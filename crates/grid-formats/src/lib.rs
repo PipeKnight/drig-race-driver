@@ -18,6 +18,7 @@ pub mod daynight;
 pub mod deformation;
 pub mod entities;
 pub mod etc2;
+pub mod game_fs;
 pub mod graphics_grade;
 pub mod grid;
 pub mod ground_cover;

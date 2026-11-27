@@ -45,7 +45,7 @@ fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<u8> {
 fn tree_distances(root: &Path, route: &Route) -> Result<BTreeMap<String, [f32; 3]>, Box<dyn Error>> {
     let path = root.join(route.file("tree_attributes.xml"));
     let mut distances = BTreeMap::new();
-    if !path.is_file() {
+    if !grid_formats::game_fs::is_file(&path) {
         return Ok(distances);
     }
     let bytes = read(&path)?;

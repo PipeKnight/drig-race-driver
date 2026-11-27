@@ -1,6 +1,6 @@
 use std::{
     env,
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -31,7 +31,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut bytes = Vec::new();
     // Limit an inspection to 256 MiB and detect growth while reading.
-    File::open(&path)?
+    grid_formats::game_fs::open(&path)?
         .take(256 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > 256 * 1024 * 1024 {

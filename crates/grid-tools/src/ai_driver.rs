@@ -75,7 +75,7 @@ pub fn read_characteristics(
 }
 
 fn read_doc(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    Ok(std::fs::read(path)?)
+    Ok(grid_formats::game_fs::read(path)?)
 }
 
 /// Racing-line polyline in AI link order: closed on circuits, open on

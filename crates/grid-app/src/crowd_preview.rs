@@ -314,8 +314,8 @@ pub(crate) fn unique_texture<'t,'a>(textures:&'t [texture::Texture<'a>],id:&[u8]
     Ok(result)
 }
 fn bounded_source_bytes(path:&Path,limit:u64)->AnyResult<Vec<u8>>{
-    if std::fs::metadata(path)?.len()>limit{return Err("selected source asset exceeds diagnostic byte cap".into());}
-    let bytes=std::fs::read(path)?;if bytes.len() as u64>limit{return Err("selected source asset grew beyond byte cap".into());}Ok(bytes)
+    if grid_formats::game_fs::metadata(path)?.len()>limit{return Err("selected source asset exceeds diagnostic byte cap".into());}
+    let bytes=grid_formats::game_fs::read(path)?;if bytes.len() as u64>limit{return Err("selected source asset grew beyond byte cap".into());}Ok(bytes)
 }
 fn prepare_selected_actor(root:&Path,route:&Route,mode:Mode,request:&SelectedActorRequest)->AnyResult<Prepared>{
     if !request.bank_coordinate.is_finite(){return Err("nonfinite explicit bank coordinate".into());}
@@ -374,9 +374,9 @@ fn prepare_legacy(root: &Path, route: &Route, mode: Mode) -> AnyResult<Prepared>
         &root.join(route.track_file("organism_track_dataset.xml")),
     )?;
     let bindings = crowd_population::dataset(&dataset_graph)?;
-    let defs = std::fs::read(root.join("anims/crowdDefs.xml"))?;
+    let defs = grid_formats::game_fs::read(root.join("anims/crowdDefs.xml"))?;
     let doc = binxml::read(&defs)?;
-    let placements = std::fs::read(root.join(route.file("crowd_standing.bin")))?;
+    let placements = grid_formats::game_fs::read(root.join(route.file("crowd_standing.bin")))?;
     let catalogue = crowd_placements::read(&placements)?;
     let metadata = crowd_population::prepare(
         &catalogue, &doc, &bindings.pssg,
@@ -482,7 +482,7 @@ fn prepare_legacy(root: &Path, route: &Route, mode: Mode) -> AnyResult<Prepared>
             total: catalogue.total_instances,
         });
     }
-    let atlas = std::fs::read(root.join(&male.billboard.relative_path))?;
+    let atlas = grid_formats::game_fs::read(root.join(&male.billboard.relative_path))?;
     let tree = pssg::read_tree(&atlas)?;
     let named = texture::read_named(&tree, &[b"cr_US_billboard_d.tga", b"cr_US_billboard_m.tga"])?;
     let d = named
@@ -582,7 +582,7 @@ pub(crate) fn flash_fixture_anchors(
     {
         return Err("flash fixture needs exact admitted Detroit static crowd population".into());
     }
-    let raw = std::fs::read(root.join("anims/crowdDefs.xml"))?;
+    let raw = grid_formats::game_fs::read(root.join("anims/crowdDefs.xml"))?;
     let doc = binxml::read(&raw)?;
     let (country, _) = one(&doc, 0, "crowdDefSet", Some("usa"))?;
     let mut has_camera = [false; 2];
@@ -1374,7 +1374,7 @@ mod tests {
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
         let route = Route::new("tracks/usa/detroit/route_8").unwrap();
-        let raw = std::fs::read(root.join(route.file("crowd_standing.bin"))).unwrap();
+        let raw = grid_formats::game_fs::read(root.join(route.file("crowd_standing.bin"))).unwrap();
         let catalogue = crowd_placements::read(&raw).unwrap();
         assert_eq!(catalogue.cells.len(), 106);
         assert_eq!(catalogue.total_instances, 6854);
@@ -1534,7 +1534,7 @@ mod selected_cli_tests {
         assert_eq!(banks.len(),6,"three fixture datasets should reference six distinct banks");
         let mut total=0;
         for file in &banks {
-            let bytes=std::fs::read(root.join(file)).unwrap();let tree=pssg::read_tree(&bytes).unwrap();
+            let bytes=grid_formats::game_fs::read(root.join(file)).unwrap();let tree=pssg::read_tree(&bytes).unwrap();
             let catalogue=grid_formats::mesh::read_object_meshes(&tree).unwrap();let bindings=grid_formats::material::read_texture_bindings(&tree).unwrap();let mut instances=0;
             for i in 0..tree.nodes.len(){if tree.name(i)!=b"SKINNODE"{continue;}
                 let skin=tree.string(i,b"id").unwrap();let meta=grid_formats::scene::read_skin(&tree,&catalogue,skin).unwrap();

@@ -2,13 +2,13 @@
 use std::{fs, io::Write, path::Path};
 pub fn run(cqtc: bool) -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 3 || fs::metadata(&args[0])?.len() > 2 * 1024 * 1024 + 22044 {
+    if args.len() != 3 || grid_formats::game_fs::metadata(&args[0])?.len() > 2 * 1024 * 1024 + 22044 {
         return Err("usage: grid-packed-contacts PC08_INPUT local/OUTPUT PRIVATE_CD01".into());
     }
-    if fs::metadata(&args[2])?.len() != 712 {
+    if grid_formats::game_fs::metadata(&args[2])?.len() != 712 {
         return Err("invalid private sampling extent".into());
     }
-    let table = fs::read(&args[2])?;
+    let table = grid_formats::game_fs::read(&args[2])?;
     if &table[..8] != b"CD01\x2c\0\0\0" {
         return Err("invalid private sampling header".into());
     }
@@ -21,7 +21,7 @@ pub fn run(cqtc: bool) -> Result<(), Box<dyn std::error::Error>> {
             )
         })
     });
-    let b = fs::read(&args[0])?;
+    let b = grid_formats::game_fs::read(&args[0])?;
     if b.len() < 44 || &b[..4] != if cqtc { b"CC01" } else { b"PC08" } {
         return Err("invalid packed candidate framing".into());
     }

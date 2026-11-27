@@ -890,7 +890,7 @@ mod tests {
             let s = Series::load(&root, name).unwrap();
             for l in s.supported_layouts() {
                 assert!(
-                    root.join(&l.route).join("ai_track.xml").is_file(),
+                    grid_formats::game_fs::is_file(root.join(&l.route).join("ai_track.xml")),
                     "{}",
                     l.route
                 );
@@ -917,8 +917,8 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn free_race_fields_follow_the_original_blocks() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         let liveries = |f: &Field| {
             f.entries
@@ -1003,8 +1003,8 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn lemans_series_fields_come_from_lemans_restrictions() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         // DBR9: 15 rows for vehicle 29 with lemans_24 = 0, one in dbr_00 (the
         // player takes it).
@@ -1038,8 +1038,8 @@ mod tests {
         let routes: Vec<&str> = series.layouts.iter().map(|l| l.route.as_str()).collect();
         assert_eq!(routes, [crate::route::LE_MANS]);
         assert_eq!(series.cars.len(), 14);
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         // DBR9: 16 cars, the 24 Hours entrants (two Audi R10 LMP1s, four
         // Courage C65 LMP2s) instead of the Le Mans Series field.

@@ -99,8 +99,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let root = Path::new(&args[0]);
-    let table = std::fs::read(&args[1])?;
-    let events = Some(grid_tools::body_impact_parameters::read(&std::fs::read(
+    let table = grid_formats::game_fs::read(&args[1])?;
+    let events = Some(grid_tools::body_impact_parameters::read(&grid_formats::game_fs::read(
         &args[2],
     )?)?);
     let cars: usize = args[3].parse()?;
@@ -123,7 +123,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // GRID_DEFORMATION_PARAMETERS=private DF01: every car deforms, as in the
     // windowed race.
     let deformation = match std::env::var_os("GRID_DEFORMATION_PARAMETERS") {
-        Some(path) => Some(grid_tools::deformation_parameters::read(&std::fs::read(
+        Some(path) => Some(grid_tools::deformation_parameters::read(&grid_formats::game_fs::read(
             path,
         )?)?),
         None => None,
@@ -161,7 +161,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let progress = grid_tools::lap_progress::load_route(root, &route)?.progress;
     // GRID_AI_CHARACTERISTICS=private TSV: per-driver characteristics (row k = car k).
     let characteristics = match std::env::var_os("GRID_AI_CHARACTERISTICS") {
-        Some(path) => grid_tools::ai_driver::read_characteristics(&std::fs::read_to_string(path)?)?,
+        Some(path) => grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(path)?)?,
         None => Vec::new(),
     };
     let characteristic = |car: usize, name: &str| {
@@ -492,7 +492,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(v) => {
             let (path, tick) = v.rsplit_once(':').ok_or("GRID_STATE_INJECT=FILE:TICK")?;
             let mut rows = Vec::new();
-            for line in std::fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
+            for line in grid_formats::game_fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
                 let f: Vec<f32> = line.split_whitespace().map(str::parse).collect::<Result<_, _>>()?;
                 if f.len() != 25 {
                     return Err("GRID_STATE_INJECT row: car, 16 pose, 4 linear, 4 angular".into());
@@ -512,7 +512,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         match std::env::var("GRID_CONTROL_REPLAY") {
             Ok(path) => {
                 let mut replay = std::collections::HashMap::new();
-                for line in std::fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
+                for line in grid_formats::game_fs::read_to_string(path)?.lines().filter(|l| !l.starts_with('#')) {
                     let f: Vec<&str> = line.split_whitespace().collect();
                     if f.len() != 5 {
                         return Err("GRID_CONTROL_REPLAY row: tick car throttle brake steering".into());

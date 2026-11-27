@@ -173,12 +173,12 @@ pub(crate) fn ray_report(
     width: u32,
     height: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let track = grid_tools::track::Track::read(&std::fs::read(root.join(route.file("track.jpk")))?)?;
+    let track = grid_tools::track::Track::read(&grid_formats::game_fs::read(root.join(route.file("track.jpk")))?)?;
     let vec = |s: &str| -> Result<Vec3, Box<dyn std::error::Error>> {
         let v: Vec<f32> = s.split(',').map(str::parse).collect::<Result<_, _>>()?;
         Ok(Vec3::new(*v.first().ok_or("x")?, *v.get(1).ok_or("y")?, *v.get(2).ok_or("z")?))
     };
-    for line in std::fs::read_to_string(file)?.lines().filter(|l| !l.trim().is_empty()) {
+    for line in grid_formats::game_fs::read_to_string(file)?.lines().filter(|l| !l.trim().is_empty()) {
         let f: Vec<_> = line.split_whitespace().collect();
         let [eye, look, px, py] = f[..] else { return Err(format!("ray line {line:?}: eye look px py").into()) };
         let (eye, look, px, py) = (vec(eye)?, vec(look)?, px.parse::<f32>()?, py.parse::<f32>()?);
@@ -252,7 +252,7 @@ fn shader_groups(root: &Path, route: &Route) -> BTreeMap<String, (String, Option
         ("land/", route.track_file("land.pssg")),
         ("objects/", route.track_file("objects.pssg")),
     ] {
-        let Ok(bytes) = std::fs::read(root.join(&file)) else { continue };
+        let Ok(bytes) = grid_formats::game_fs::read(root.join(&file)) else { continue };
         let Ok(tree) = pssg::read_tree(&bytes) else { continue };
         let Ok(constants) = material::read_constants(&tree) else { continue };
         let bindings = material::read_texture_bindings(&tree).unwrap_or_default();
@@ -494,7 +494,7 @@ pub(crate) fn install(
     if poses.is_empty() {
         return Err("graphics audit: the route has no gate line".into());
     }
-    let track = grid_tools::track::Track::read(&std::fs::read(root.join(route.file("track.jpk")))?)?;
+    let track = grid_tools::track::Track::read(&grid_formats::game_fs::read(root.join(route.file("track.jpk")))?)?;
     let grounded = ground_poses(&mut poses, |p| super::float_audit::ground(&track, p).ok().flatten());
     std::fs::create_dir_all(&config.directory)?;
     println!(

@@ -389,8 +389,8 @@ impl WorldRecord {
 
     /// [`Self::from_database`] from the installation at `root`.
     pub fn load(root: &std::path::Path, route: &str, car: &str) -> Self {
-        let db = std::fs::read(root.join("database/schema.bin"))
-            .and_then(|s| std::fs::read(root.join("database/database.bin")).map(|d| (s, d)))
+        let db = grid_formats::game_fs::read(root.join("database/schema.bin"))
+            .and_then(|s| grid_formats::game_fs::read(root.join("database/database.bin")).map(|d| (s, d)))
             .ok()
             .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok());
         Self(db.and_then(|db| Self::from_database(&db, route, car)))
@@ -1181,8 +1181,8 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn world_records_come_from_the_track_model_and_grade() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         let mut found = 0;
         for route in grid_tools::route::CIRCUITS {

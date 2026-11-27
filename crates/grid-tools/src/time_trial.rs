@@ -70,7 +70,7 @@ fn ns(seconds: f64) -> Result<u64> {
 fn read(path: &Path) -> Result<BTreeMap<Key, Best>> {
     let mut rows = BTreeMap::new();
     let mut bytes = Vec::new();
-    match fs::File::open(path) {
+    match grid_formats::game_fs::open(path) {
         Ok(f) => {
             f.take(65537).read_to_end(&mut bytes)?;
         }
@@ -262,7 +262,7 @@ mod tests {
         );
         fs::write(&path, b"malformed file stays intact").unwrap();
         assert!(loaded.record(key, &result(49.), "test-d").is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"malformed file stays intact");
+        assert_eq!(grid_formats::game_fs::read(&path).unwrap(), b"malformed file stays intact");
         fs::remove_file(path).unwrap();
     }
 }

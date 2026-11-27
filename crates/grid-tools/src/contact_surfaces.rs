@@ -184,7 +184,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn purchased_materials_without_mechanics_read_the_initializer_record() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let s = Surfaces::read(&std::fs::read(root.join("surface_materials.xml")).unwrap()).unwrap();
+        let s = Surfaces::read(&grid_formats::game_fs::read(root.join("surface_materials.xml")).unwrap()).unwrap();
         for code in [*b"WARN", *b"RESE", *b"RESD", *b"UNRE", *b"FBND"] {
             let (index, m) = s.contact(code).unwrap();
             assert_eq!(s.code(index as u32 + 1), Some(code));

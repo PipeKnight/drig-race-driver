@@ -281,11 +281,11 @@ impl Setup {
     pub fn load(root: &Path) -> Result<Self, String> {
         let read = |name: &str| {
             let path = root.join("forcefeedback").join(name);
-            let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let size = grid_formats::game_fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             if size.len() > MAXIMUM_TEXT as u64 {
                 return Err(format!("{} exceeds 1 MiB", path.display()));
             }
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+            grid_formats::game_fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
         };
         Self::parse(&read("devicesetup.xml")?, &read("effectsetup.xml")?, &read("carsetup.xml")?)
     }

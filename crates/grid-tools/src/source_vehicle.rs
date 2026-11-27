@@ -121,7 +121,7 @@ pub struct WheelPose {
 fn read(root: &Path, relative: &str, bound: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(root.join(relative)).map_err(|e| format!("{relative}: {e}"))?
+    grid_formats::game_fs::open(root.join(relative)).map_err(|e| format!("{relative}: {e}"))?
         .take(bound + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > bound {
@@ -1746,7 +1746,7 @@ mod tests {
     fn source_driving_deformation_callbacks() {
         std::thread::Builder::new().stack_size(16*1024*1024).spawn(||{
             let root=std::env::var_os("GRID_GAME_ROOT").unwrap();let root=Path::new(&root);
-            let read_env=|name|std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+            let read_env=|name|grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
             let table=read_env("GRID_CONTACT_DIRECTIONS");
             let (limit,bulk)=crate::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS")).unwrap();
             let mut runtime=Runtime::lacetti(root,"slot_00",200679).unwrap();
@@ -1820,7 +1820,7 @@ mod tests {
     fn source_driving_source_deformation() {
         std::thread::Builder::new().stack_size(16*1024*1024).spawn(||{
             let root=std::env::var_os("GRID_GAME_ROOT").unwrap();let root=Path::new(&root);
-            let table=std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+            let table=grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
             let mut runtime=Runtime::lacetti(root,"slot_00",200679).unwrap();
             let history=runtime.state.car.owner.vehicle[0x290/4..0x300/4].to_vec();
             let preserved=runtime.state.car.owner.vehicle[0xc780/4];
@@ -1890,7 +1890,7 @@ mod tests {
         std::thread::Builder::new().stack_size(16*1024*1024).spawn(|| {
             let root=std::env::var_os("GRID_GAME_ROOT").unwrap();let root=Path::new(&root);
             let runtime=Runtime::lacetti(root,"slot_00",200679).unwrap();
-            let table=std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+            let table=grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
             let ned=read(root,"cars/lac/lac.ned",16*1024*1024).unwrap();
             let offset=std::array::from_fn(|j|f32::from_bits(runtime.state.car.owner.vehicle[0x1630/4+j]));
             let mut geometry=crate::body_geometry::BodyGeometry::read(&ned,offset,&table).unwrap();
@@ -1957,9 +1957,9 @@ mod tests {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
                 let table =
-                    std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+                    grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
                 let data =
-                    std::fs::read(std::env::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
+                    grid_formats::game_fs::read(std::env::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
                 let parameters = crate::body_impact_parameters::read(&data).unwrap();
                 let mut baseline = Runtime::lacetti(root, "slot_00", 200679).unwrap();
                 let mut active = Runtime::lacetti(root, "slot_00", 200679).unwrap();
@@ -2088,8 +2088,8 @@ mod tests {
     fn source_driving_body_events() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
-        let data = std::fs::read(std::env::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let data = grid_formats::game_fs::read(std::env::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
         let parameters = crate::body_impact_parameters::read(&data).unwrap();
         let mut runtime = Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let geometry = runtime.prepare_body_geometry(root, &table).unwrap();
@@ -2304,7 +2304,7 @@ mod tests {
     fn source_driving_cqtc_boundary() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let mut enabled = Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let geometry = enabled.prepare_body_geometry(root, &table).unwrap();
         assert!(enabled.track.has_boundary());
@@ -2440,7 +2440,7 @@ mod tests {
     fn dynamic_props_leave_an_untouched_drive_identical() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let mut plain = Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let plain_geometry = plain.prepare_body_geometry(root, &table).unwrap();
         let mut armed = Runtime::lacetti(root, "slot_00", 200679).unwrap();
@@ -2477,7 +2477,7 @@ mod tests {
         let root = Path::new(&root);
         let mut enabled = Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let mut legacy = Runtime::lacetti(root, "slot_00", 200679).unwrap();
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let ned = read(root, "cars/lac/lac.ned", 16 * 1024 * 1024).unwrap();
         let offset = std::array::from_fn(|j| {
             f32::from_bits(enabled.state.car.owner.vehicle[0x1630 / 4 + j])
@@ -2684,7 +2684,7 @@ mod tests {
             [0., 0., 1., 0.],
             [0., height, 0., 1.],
         ];
-        let table = std::fs::read(
+        let table = grid_formats::game_fs::read(
             std::env::var_os("GRID_CONTACT_DIRECTIONS").expect("private directions required"),
         )
         .unwrap();

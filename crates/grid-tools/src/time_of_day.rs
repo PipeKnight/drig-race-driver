@@ -42,8 +42,8 @@ pub enum Mode {
 impl Mode {
     /// From the route's `track_model` row (folder, file and route strings).
     pub fn for_route(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
-        let schema = std::fs::read(root.join("database/schema.bin"))?;
-        let data = std::fs::read(root.join("database/database.bin"))?;
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin"))?;
+        let data = grid_formats::game_fs::read(root.join("database/database.bin"))?;
         let db = grid_formats::database::read(&schema, &data)?;
         let parts: Vec<&str> = route.path().split('/').collect();
         let (folder, file, layout) = (parts[1], parts[2], parts[3]);
@@ -191,10 +191,10 @@ impl Timeline {
     /// The track's `daynight.xml`; `None` when it ships none.
     pub fn load(root: &Path, route: &Route) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let path = root.join(route.track_file("daynight.xml"));
-        if !path.exists() {
+        if !grid_formats::game_fs::exists(&path) {
             return Ok(None);
         }
-        let bytes = std::fs::read(path)?;
+        let bytes = grid_formats::game_fs::read(path)?;
         if bytes.len() > 1024 * 1024 {
             return Err("daynight source exceeds bound".into());
         }

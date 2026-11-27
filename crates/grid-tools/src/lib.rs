@@ -79,7 +79,7 @@ pub fn read_database(
     root: &std::path::Path,
 ) -> Result<grid_formats::database::Database, Box<dyn std::error::Error>> {
     let file = |name: &str| {
-        std::fs::read(root.join(name)).map_err(|e| format!("{name}: {e}"))
+        grid_formats::game_fs::read(root.join(name)).map_err(|e| format!("{name}: {e}"))
     };
     Ok(grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?)?)
 }

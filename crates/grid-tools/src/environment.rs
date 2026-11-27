@@ -78,14 +78,14 @@ impl Environment {
 
     pub fn for_route(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
         let own = route.file("lighting.xml");
-        let lighting_file = if root.join(&own).is_file() {
+        let lighting_file = if grid_formats::game_fs::is_file(root.join(&own)) {
             own
         } else {
             route.track_file("lighting.xml")
         };
-        let lighting = track_environment::read_lighting(&std::fs::read(root.join(&lighting_file))?)
+        let lighting = track_environment::read_lighting(&grid_formats::game_fs::read(root.join(&lighting_file))?)
             .map_err(|e| format!("{lighting_file}: {e}"))?;
-        let weather_fx = track_environment::read_weather_fx(&std::fs::read(root.join("effects/weather_fx.xml"))?)
+        let weather_fx = track_environment::read_weather_fx(&grid_formats::game_fs::read(root.join("effects/weather_fx.xml"))?)
             .map_err(|e| format!("effects/weather_fx.xml: {e}"))?;
         Ok(Self {
             lighting_file,

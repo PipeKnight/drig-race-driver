@@ -298,7 +298,7 @@ fn strip(tree: &pssg::Tree, id: &[u8]) -> Result<(UVec2, Vec<u8>), Box<dyn Error
 /// `simplefonts/<name>_font.xml` with its strip from `simple_fonts.pssg`.
 /// The strip is stored bottom-up: read upright, glyph 0 is at the top.
 fn font(root: &Path, name: &str) -> Result<Font, Box<dyn Error>> {
-    let xml = std::fs::read_to_string(root.join(format!("simplefonts/{name}_font.xml")))?;
+    let xml = grid_formats::game_fs::read_to_string(root.join(format!("simplefonts/{name}_font.xml")))?;
     let f = interior::read_simple_font(&xml)?;
     let bytes = crate::read(&root.join("simplefonts/simple_fonts.pssg"))?;
     let tree = pssg::read_tree(&bytes)?;
@@ -707,11 +707,11 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
         let mut checked = 0;
         for stem in ["350", "cam", "gto", "ply", "rx7", "s15", "sky"] {
-            let bytes = std::fs::read(root.join(format!("interiors/{stem}/int_{stem}.pssg"))).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(format!("interiors/{stem}/int_{stem}.pssg"))).unwrap();
             let tree = pssg::read_tree(&bytes).unwrap();
             let sources = grid_formats::mesh::read_static_meshes(&tree).unwrap();
             let draws = scene::read_static_draws(&tree, &sources).unwrap();
-            let xml = std::fs::read_to_string(root.join(format!("interiors/{stem}/int_{stem}.xml"))).unwrap();
+            let xml = grid_formats::game_fs::read_to_string(root.join(format!("interiors/{stem}/int_{stem}.xml"))).unwrap();
             let dash = prepare(&root, &xml, &tree, &draws).unwrap();
             for d in &dash.displays {
                 let Kind::Needle { sweep, dummy: false, .. } = d.kind else { continue };

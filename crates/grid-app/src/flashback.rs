@@ -556,7 +556,7 @@ fn grade(world: &mut World, balance: Option<Balance>) {
 
 pub fn install(app: &mut App, ai_difficulty: f32, root: &std::path::Path) {
     let path = root.join("postprocess/effects.xml");
-    match std::fs::read(&path)
+    match grid_formats::game_fs::read(&path)
         .map_err(|e| e.to_string())
         .and_then(|b| Effects::read(&b).map_err(|e| format!("{e:?}")))
     {
@@ -1166,7 +1166,7 @@ mod transition_tests {
     #[ignore]
     fn shipped_effects_and_every_car_on_car_camera() {
         let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
-        let e = Effects::read(&std::fs::read(root.join("postprocess/effects.xml")).unwrap()).unwrap();
+        let e = Effects::read(&grid_formats::game_fs::read(root.join("postprocess/effects.xml")).unwrap()).unwrap();
         assert_eq!((e.whiteout.contrast, e.whiteout.brightness, e.whiteout.maximum), (0.5, 0.75, 0.75));
         assert_eq!(e.flashback.colour, 0.4156);
         assert_eq!(e.flashback.tint_amount, 0.2987);
@@ -1182,7 +1182,7 @@ mod transition_tests {
         let mut cars = 0;
         for entry in std::fs::read_dir(root.join("cars")).unwrap() {
             let stem = entry.unwrap().file_name().to_string_lossy().into_owned();
-            if !root.join(format!("cars/{stem}/cameras.xml")).exists() {
+            if !grid_formats::game_fs::exists(root.join(format!("cars/{stem}/cameras.xml"))) {
                 continue;
             }
             let views = crate::camera::Views::load(&root, &stem).unwrap();

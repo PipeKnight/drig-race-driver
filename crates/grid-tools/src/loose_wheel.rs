@@ -34,7 +34,7 @@ impl WheelNodes {
     /// From the car's `_highLOD.pssg`, LOD0 draws: every draw of joint
     /// `<lod>_tyre_<suffix>` / `<lod>_wheel_<suffix>` through its rest matrix.
     pub fn read(root: &Path, car: &Car) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join(car.file("_highLOD.pssg")))?;
+        let bytes = grid_formats::game_fs::read(root.join(car.file("_highLOD.pssg")))?;
         let tree = pssg::read_tree(&bytes)?;
         let sources = mesh::read_meshes(&tree)?;
         let draws = scene::read_draws(&tree, &sources, b"LOD0_")?;

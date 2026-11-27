@@ -1,7 +1,7 @@
 //! Independent granular engine presentation. Never writes vehicle state.
 //! Source time tables select short windows; no original mixer equivalence.
 use grid_formats::audio_dictionary;
-use std::{fs, io::Read, path::Path, sync::Arc};
+use std::{io::Read, path::Path, sync::Arc};
 
 pub const RATE: u32 = 48_000;
 const GRAIN: usize = 6144; // 128 ms, 50% overlap at the output rate.
@@ -20,7 +20,7 @@ pub struct EngineBank {
 }
 fn bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut b = Vec::new();
-    fs::File::open(path)?
+    grid_formats::game_fs::open(path)?
         .take(limit as u64 + 1)
         .read_to_end(&mut b)?;
     if b.len() > limit {

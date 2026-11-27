@@ -241,7 +241,7 @@ mod tests {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
         for stem in ["lac", "bmw", "n12"] {
             let path = std::path::Path::new(&root).join(format!("interiors/{stem}/int_{stem}.pssg"));
-            let bytes = std::fs::read(path).unwrap();
+            let bytes = crate::game_fs::read(path).unwrap();
             let tree = crate::pssg::read_tree(&bytes).unwrap();
             let sources = crate::mesh::read_static_meshes(&tree).unwrap();
             let draws = crate::scene::read_static_draws(&tree, &sources).unwrap();
@@ -283,7 +283,7 @@ mod tests {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
         for stem in ["lac", "bmw"] {
             let path = std::path::Path::new(&root).join(format!("interiors/{stem}/int_{stem}.xml"));
-            let text = std::fs::read_to_string(path).unwrap();
+            let text = crate::game_fs::read_to_string(path).unwrap();
             assert_eq!(
                 read_active_nodes(&text).unwrap(),
                 [

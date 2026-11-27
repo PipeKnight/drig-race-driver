@@ -457,7 +457,7 @@ fn cubes(
 }
 
 fn prepare(root: &Path, pattern_names: &[String]) -> Result<Prepared, String> {
-    let read = |p: &str| std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes: Vec<Vec<u8>> = PACKAGES.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
     let trees: Vec<pssg::Tree> = bytes
         .iter()
@@ -503,10 +503,10 @@ fn prepare(root: &Path, pattern_names: &[String]) -> Result<Prepared, String> {
             let path = ["PSSG", "pssg"]
                 .iter()
                 .map(|ext| PathBuf::from(format!("frontend/fonts/{}.{ext}", t.font)))
-                .find(|p| root.join(p).is_file())
+                .find(|p| grid_formats::game_fs::is_file(root.join(p)))
                 .ok_or(format!("font {} missing", t.font))?;
             let bytes =
-                std::fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
+                grid_formats::game_fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
             let tree = read_tree(&bytes, &path.display().to_string())?;
             Some(osd_scene::font(
                 osd::read_font(&tree).map_err(|e| format!("{}: {e}", path.display()))?,

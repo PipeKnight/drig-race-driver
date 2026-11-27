@@ -237,7 +237,7 @@ fn append_group(
     Ok(true)
 }
 fn atlas(root: &Path, relative: &str) -> AnyResult<(Vec<u8>, Vec<u8>)> {
-    let bytes = std::fs::read(grid_tools::install::resolve_case(root, relative))?;
+    let bytes = grid_formats::game_fs::read(grid_tools::install::resolve_case(root, relative))?;
     let tree = pssg::read_tree(&bytes)?;
     atlas_from_tree(&tree)
 }
@@ -309,9 +309,9 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     let dataset = population::dataset(&graph)?;
     let (user, region) = context(&dataset.pssg)?;
     let shared = grid_tools::tyre_smoke::read_xml(&root.join("anims/organism_static_dataset.xml"))?;
-    let raw = std::fs::read(grid_tools::install::resolve_case(root, &shared_resource(&shared, "xml", "typeDefs")?))?;
+    let raw = grid_formats::game_fs::read(grid_tools::install::resolve_case(root, &shared_resource(&shared, "xml", "typeDefs")?))?;
     let defs = binxml::read(&raw)?;
-    let bytes = std::fs::read(root.join(route.file("crowd_standing.bin")))?;
+    let bytes = grid_formats::game_fs::read(root.join(route.file("crowd_standing.bin")))?;
     let (source, moving) = match crowd_placements::read_with_paths(&bytes) {
         Ok(source) => (source.crowd, source.moving),
         Err(error) => {
@@ -342,13 +342,13 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     let animation_bank_bytes = metadata
         .dataset_resources
         .get("hla")
-        .and_then(|resource| std::fs::read(grid_tools::install::resolve_case(root, &resource.relative_path)).ok());
+        .and_then(|resource| grid_formats::game_fs::read(grid_tools::install::resolve_case(root, &resource.relative_path)).ok());
     let animation_bank = animation_bank_bytes
         .as_deref()
         .and_then(|bytes| pssg::read_tree(bytes).ok());
     let selector_bytes = shared_resource(&shared, "binary", "hla")
         .ok()
-        .and_then(|path| std::fs::read(grid_tools::install::resolve_case(root, &path)).ok());
+        .and_then(|path| grid_formats::game_fs::read(grid_tools::install::resolve_case(root, &path)).ok());
     let selector = selector_bytes
         .as_deref()
         .and_then(|bytes| binxml::read(bytes).ok());
@@ -487,7 +487,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             let props = grid_tools::install::resolve_case(root, &shared_resource(&shared, "pssg", "props")?);
             let definitions = grid_tools::install::resolve_case(root, &shared_resource(&shared, "binary", "props")?);
             let rods = near::flag_rod::Rods::read(
-                &std::fs::read(props)?, &std::fs::read(definitions)?,
+                &grid_formats::game_fs::read(props)?, &grid_formats::game_fs::read(definitions)?,
             )?;
             Ok(Some(flag_render::Prepared::new(bank, rods)?))
         })();
@@ -1784,7 +1784,7 @@ fn follow_card_lighting(
 }
 
 pub(crate) fn install_route(app: &mut App, root: &Path, route: &Route) -> AnyResult<()> {
-    match std::fs::metadata(root.join(route.file("crowd_standing.bin"))) {
+    match grid_formats::game_fs::metadata(root.join(route.file("crowd_standing.bin"))) {
         Ok(_) => {
             let flags = app.world().contains_resource::<super::replay::Replay>();
             let mut prepared = prepare_scene(root, route, flags)?;
@@ -2067,8 +2067,8 @@ mod tests {
         let props_path = shared_resource(&shared, "pssg", "props").unwrap();
         let definitions_path = shared_resource(&shared, "binary", "props").unwrap();
         let rods = near::flag_rod::Rods::read(
-            &std::fs::read(root.join(props_path)).unwrap(),
-            &std::fs::read(root.join(definitions_path)).unwrap(),
+            &grid_formats::game_fs::read(root.join(props_path)).unwrap(),
+            &grid_formats::game_fs::read(root.join(definitions_path)).unwrap(),
         ).unwrap();
         let mut meshes = Assets::<Mesh>::default();
         let mut images = Assets::<Image>::default();

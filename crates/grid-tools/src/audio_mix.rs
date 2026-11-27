@@ -132,7 +132,7 @@ fn number(e: &binxml::Element, name: &str) -> Result<f32, String> {
 impl Table {
     pub fn load(root: &Path) -> Result<Self, String> {
         let path = root.join("audio/GroupModeVolumes.bin");
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Self::parse(&bytes)
     }
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {

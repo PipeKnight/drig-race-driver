@@ -1032,7 +1032,7 @@ mod renderables_tests {
     #[ignore = "requires GRID_GAME_ROOT"]
     fn renderables_match_one_scan_per_id_on_the_nurburgring_objects() {
         let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").unwrap());
-        let bytes = std::fs::read(root.join("tracks/europe/nurburgring/objects.pssg")).unwrap();
+        let bytes = crate::game_fs::read(root.join("tracks/europe/nurburgring/objects.pssg")).unwrap();
         let tree = crate::pssg::read_tree(&bytes).unwrap();
         let meshes = crate::mesh::read_static_meshes(&tree).unwrap();
         let index = Renderables::new(&tree, &meshes).unwrap();
@@ -1072,7 +1072,7 @@ mod renderables_tests {
     #[ignore = "requires GRID_GAME_ROOT"]
     fn an_anchor_only_armco_renderable_resolves_to_its_root_lod_on_washington() {
         let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").unwrap());
-        let bytes = std::fs::read(root.join("tracks/usa/washington/objects.pssg")).unwrap();
+        let bytes = crate::game_fs::read(root.join("tracks/usa/washington/objects.pssg")).unwrap();
         let tree = crate::pssg::read_tree(&bytes).unwrap();
         let meshes = crate::mesh::read_object_meshes(&tree).unwrap();
         let index = Renderables::new(&tree, &meshes).unwrap();

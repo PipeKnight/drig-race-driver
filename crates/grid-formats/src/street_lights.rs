@@ -117,7 +117,7 @@ mod tests {
     fn purchased_street_lights() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         for (track, count) in [("europe/le_mans", 162), ("japan/haruna", 4)] {
-            let bytes = std::fs::read(root.join(format!("tracks/{track}/street_lights.xml"))).unwrap();
+            let bytes = crate::game_fs::read(root.join(format!("tracks/{track}/street_lights.xml"))).unwrap();
             let lights = read(&crate::binxml::read(&bytes).unwrap()).unwrap();
             assert_eq!(lights.len(), count, "{track}");
             for l in &lights {

@@ -43,14 +43,14 @@ fn point(matrix: &Matrix) -> Vec3 {
 fn purchased_rigid_marshal_rods_follow_the_same_animated_hand_hierarchy() {
     let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
     assert!(root.is_absolute());
-    let read = |file| std::fs::read(root.join("anims").join(file)).unwrap();
+    let read = |file| grid_formats::game_fs::read(root.join("anims").join(file)).unwrap();
     let props_bytes = read("props.pssg");
     let props = pssg::read_tree(&props_bytes).unwrap();
     let catalogue = mesh::read_static_meshes(&props).unwrap();
     let draws = scene::Renderables::new(&props, &catalogue).unwrap();
     let bindings = material::read_texture_bindings(&props).unwrap();
     let clip_resource = "anims/crowd_anims.pssg";
-    let bank_bytes = std::fs::read(root.join(clip_resource)).unwrap();
+    let bank_bytes = grid_formats::game_fs::read(root.join(clip_resource)).unwrap();
     let bank = pssg::read_tree(&bank_bytes).unwrap();
     let hlaxml = read("crowd_hla.xml");
     let hla = binxml::read(&hlaxml).unwrap();

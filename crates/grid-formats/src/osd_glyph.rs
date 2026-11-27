@@ -209,7 +209,7 @@ mod tests {
     fn post_race_glyphs_expand_through_the_front_end_packages() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let files = ["fePersistentDatabase.pssg", "feNonPersistentDatabase.pssg", "fe_DLC_0.pssg"];
-        let bytes: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(root.join("frontend").join(f)).unwrap()).collect();
+        let bytes: Vec<Vec<u8>> = files.iter().map(|f| crate::game_fs::read(root.join("frontend").join(f)).unwrap()).collect();
         let trees: Vec<_> = bytes.iter().map(|b| crate::pssg::read_tree(b).unwrap()).collect();
         let scenes: Vec<Scene> = trees.iter().map(|t| crate::osd::read_scene(t).unwrap()).collect();
         let refs: Vec<&Scene> = scenes.iter().collect();

@@ -75,7 +75,7 @@ pub(crate) fn prepare(
         let bank = if let Some(&id) = ids.get(&label) {
             id
         } else {
-            let profile = grid_formats::skidmarks::read(&std::fs::read_to_string(
+            let profile = grid_formats::skidmarks::read(&grid_formats::game_fs::read_to_string(
                 root.join(format!("skidmarks/{label}_tm.xml")),
             )?)?;
             let relative = format!("skidmarks/{label}_tm.pssg");

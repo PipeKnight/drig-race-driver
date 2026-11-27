@@ -1763,7 +1763,7 @@ mod tests {
     fn screens_match_the_original_states_file() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = std::path::Path::new(&root);
-        let bytes = std::fs::read(root.join("system/states.bin")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("system/states.bin")).unwrap();
         let doc = grid_formats::binxml::read(&bytes).unwrap();
         let attr = |i: usize, key: &str| {
             doc.elements[i]

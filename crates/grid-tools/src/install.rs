@@ -66,7 +66,7 @@ impl FileIndex {
     /// exact path (so the caller's open reports the missing file).
     pub fn resolve(&self, relative: &str) -> PathBuf {
         let exact = self.root.join(relative);
-        if exact.exists() {
+        if grid_formats::game_fs::exists(&exact) {
             return exact;
         }
         self.find(relative).unwrap_or(exact)
@@ -83,7 +83,7 @@ impl FileIndex {
 /// Only a miss lists directories, one per path component.
 pub fn resolve_case(root: &Path, relative: &str) -> PathBuf {
     let exact = root.join(relative);
-    if exact.exists() {
+    if grid_formats::game_fs::exists(&exact) {
         return exact;
     }
     walk_case(root, relative).unwrap_or(exact)
@@ -247,7 +247,7 @@ pub fn discover(steam_roots: &[PathBuf]) -> Result<PathBuf, Vec<PathBuf>> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     for steam in steam_roots {
         let vdf = steam.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(text) = std::fs::read_to_string(&vdf) {
+        if let Ok(text) = grid_formats::game_fs::read_to_string(&vdf) {
             libraries.extend(library_folders(&text));
         }
         libraries.push(steam.clone());
@@ -255,7 +255,7 @@ pub fn discover(steam_roots: &[PathBuf]) -> Result<PathBuf, Vec<PathBuf>> {
     let mut tried = Vec::new();
     for library in libraries {
         let apps = library.join("steamapps");
-        let dir = std::fs::read_to_string(apps.join(format!("appmanifest_{STEAM_APP_ID}.acf")))
+        let dir = grid_formats::game_fs::read_to_string(apps.join(format!("appmanifest_{STEAM_APP_ID}.acf")))
             .ok()
             .and_then(|acf| install_dir(&acf))
             .unwrap_or_else(|| "Grid".into());

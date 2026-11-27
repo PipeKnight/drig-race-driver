@@ -226,7 +226,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn purchased_lacetti_has_two_door_slots_and_quarter_turn_roof_slot() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let text = std::fs::read_to_string(std::path::Path::new(&root).join("cars/lac/decals.xml"))
+        let text = crate::game_fs::read_to_string(std::path::Path::new(&root).join("cars/lac/decals.xml"))
             .unwrap();
         let p = read_numbers(&text).unwrap();
         assert_eq!(p.len(), 3);

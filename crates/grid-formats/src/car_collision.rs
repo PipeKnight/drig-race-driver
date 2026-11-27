@@ -215,7 +215,7 @@ mod tests {
     fn purchased_ground_clearances() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         for (stem, expected) in [("lac", 0.07f32), ("lc7", 0.07), ("spk", 0.05), ("b05", 0.05)] {
-            let bytes = std::fs::read(root.join(format!("cars/{stem}/{stem}.ned"))).unwrap();
+            let bytes = crate::game_fs::read(root.join(format!("cars/{stem}/{stem}.ned"))).unwrap();
             let doc = crate::binxml::read(&bytes).unwrap();
             assert_eq!(ground_clearance(&doc).unwrap(), expected, "{stem}");
         }

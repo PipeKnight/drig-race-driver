@@ -688,7 +688,7 @@ impl Catalog {
         props: &Props,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let read = |p: &str| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-            let bytes = std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
+            let bytes = grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
             if bytes.len() > 256 << 20 {
                 return Err("dynamic prop source exceeds bound".into());
             }
@@ -3395,7 +3395,7 @@ mod tests {
         ] {
             let mut seen = std::collections::BTreeSet::new();
             let first = Route::new(&format!("tracks/{track}/route_0")).unwrap();
-            let bytes = std::fs::read(root.join(first.track_file("objects.pssg"))).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(first.track_file("objects.pssg"))).unwrap();
             let tree = pssg::read_tree(&bytes).unwrap();
             let sources = grid_formats::mesh::read_object_meshes(&tree).unwrap();
             let renderables = grid_formats::scene::Renderables::new(&tree, &sources).unwrap();
@@ -3555,7 +3555,7 @@ mod tests {
         ] {
             let mut seen = std::collections::BTreeSet::new();
             let first = Route::new(&format!("tracks/{track}/route_0")).unwrap();
-            let bytes = std::fs::read(root.join(first.track_file("objects.pssg"))).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(first.track_file("objects.pssg"))).unwrap();
             let tree = pssg::read_tree(&bytes).unwrap();
             let sources = grid_formats::mesh::read_object_meshes(&tree).unwrap();
             let renderables = grid_formats::scene::Renderables::new(&tree, &sources).unwrap();
@@ -3859,7 +3859,7 @@ mod tests {
         // all its track slots from the box and slid down through the road.
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let mut runtime = crate::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let geometry = runtime.prepare_body_geometry(root, &table).unwrap();
         let track = runtime.track();
@@ -3928,7 +3928,7 @@ mod tests {
         // meets the ground from the first step.
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let mut runtime = crate::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let geometry = runtime.prepare_body_geometry(root, &table).unwrap();
         let track = runtime.track();
@@ -3980,7 +3980,7 @@ mod tests {
         // road and they fell out of the world.
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         for path in crate::route::CIRCUITS {
             let route = Route::new(path).unwrap();
             let mut runtime =
@@ -4054,7 +4054,7 @@ mod tests {
         // other piece on the other circuits is pressed by the road.
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         for path in crate::route::CIRCUITS {
             let route = Route::new(path).unwrap();
             let mut runtime =

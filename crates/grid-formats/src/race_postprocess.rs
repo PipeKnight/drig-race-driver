@@ -382,12 +382,12 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT and original postprocess data"]
     fn purchased_type2_race_postprocess_corpus() {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
-        let global = fs::read(root.join("postprocess/effects.xml")).unwrap();
-        let render = fs::read(root.join("frontend/persistentdatarender.xml")).unwrap();
-        let common = fs::read(root.join("frontend/persistentdatacommon.xml")).unwrap();
+        let global = crate::game_fs::read(root.join("postprocess/effects.xml")).unwrap();
+        let render = crate::game_fs::read(root.join("frontend/persistentdatarender.xml")).unwrap();
+        let common = crate::game_fs::read(root.join("frontend/persistentdatacommon.xml")).unwrap();
 
         let load = |route: &str| {
-            let track = fs::read(root.join(route).join("effects.xml")).unwrap();
+            let track = crate::game_fs::read(root.join(route).join("effects.xml")).unwrap();
             let pause = PauseSources {
                 common: &common,
                 render: &render,

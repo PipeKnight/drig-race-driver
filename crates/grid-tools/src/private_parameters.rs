@@ -374,10 +374,10 @@ mod tests {
     #[ignore = "needs the purchased grid.exe and the private Python outputs"]
     fn derived_parameters_equal_the_python_output() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let exe = std::fs::read(root.join("grid.exe")).unwrap();
+        let exe = grid_formats::game_fs::read(root.join("grid.exe")).unwrap();
         let bp01 = body_impact(&exe).unwrap();
         let df01 = deformation(&exe).unwrap();
-        let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+        let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
         assert_eq!(bp01, read("GRID_BODY_EVENT_PARAMETERS"));
         assert_eq!(df01, read("GRID_DEFORMATION_PARAMETERS"));
         crate::body_impact_parameters::read(&bp01).unwrap();
@@ -399,8 +399,8 @@ mod tests {
                     .join("../../local/body-contact-directions.bin")
             });
         let (Ok(exe), Ok(prepared)) = (
-            std::fs::read(std::path::Path::new(&root).join("grid.exe")),
-            std::fs::read(&prepared),
+            grid_formats::game_fs::read(std::path::Path::new(&root).join("grid.exe")),
+            grid_formats::game_fs::read(&prepared),
         ) else {
             eprintln!("skipped: grid.exe or the prepared CD01 is absent");
             return;

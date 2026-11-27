@@ -152,7 +152,7 @@ mod tests {
     fn reads_the_shipped_english_table() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let path = std::path::Path::new(&root).join("language/language_eng.lng");
-        let language = read(&std::fs::read(path).unwrap()).unwrap();
+        let language = read(&crate::game_fs::read(path).unwrap()).unwrap();
         // 4,907 pairs, a few ids repeated.
         assert!(language.len() > 4_800, "{}", language.len());
         assert_eq!(

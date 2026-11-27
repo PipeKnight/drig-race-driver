@@ -6,7 +6,7 @@ use std::{io::Read, path::Path};
 
 pub fn load(root: &Path, route: &Route) -> Result<Sequence, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(root.join(route.track_file("start_lights.xml")))?
+    grid_formats::game_fs::open(root.join(route.track_file("start_lights.xml")))?
         .take(64 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > 64 * 1024 {

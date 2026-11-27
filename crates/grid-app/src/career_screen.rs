@@ -1442,7 +1442,7 @@ pub fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
                 .arg("--career-result")
                 .arg(&result);
             if auto().is_some() {
-                let profile = std::fs::read_to_string(dir.join(PROFILE)).unwrap_or_default();
+                let profile = grid_formats::game_fs::read_to_string(dir.join(PROFILE)).unwrap_or_default();
                 race.args(["--drive-ticks", auto_ticks(&profile)]);
             }
             Some(race)
@@ -2746,7 +2746,7 @@ impl Screen {
     fn collect(&mut self) -> Result<(), String> {
         let result_path = self.dir.join(RESULT);
         let event_path = self.dir.join(EVENT);
-        if let (Some(e), Ok(text)) = (&mut self.current, std::fs::read_to_string(&result_path)) {
+        if let (Some(e), Ok(text)) = (&mut self.current, grid_formats::game_fs::read_to_string(&result_path)) {
             let mut out = read_race_out(&text)?;
             let race = e.next().cloned().unwrap_or_else(|| Planned {
                 route: String::new(),
@@ -2878,7 +2878,7 @@ impl Screen {
     }
 
     fn refresh_offers(&mut self, routes: &BTreeMap<i32, String>, labels: &Labels, root: &Path) {
-        self.offers = offers(&self.cat, &self.career, routes, labels, |p| root.join(p).exists());
+        self.offers = offers(&self.cat, &self.career, routes, labels, |p| grid_formats::game_fs::exists(root.join(p)));
         // While Le Mans is pending, Team Entry lists the Le Mans events and
         // Driver Offers the Le Mans offers (0x651A10) [V].
         let pending = self.lemans_pending();
@@ -2908,7 +2908,7 @@ impl Screen {
         } else {
             self.career.driver_offers_shown(&self.cat)
         };
-        self.driver_offers = offer_runs(&self.cat, &ids, routes, labels, |p| root.join(p).exists());
+        self.driver_offers = offer_runs(&self.cat, &ids, routes, labels, |p| grid_formats::game_fs::exists(root.join(p)));
         // A Le Mans offer needs its series' field on the drawn layout.
         self.driver_offers.retain(|o| {
             let Some(series) = cat.driver_offers.get(&o.offer_id).and_then(|d| cat.event(d.event_id)).and_then(|e| lemans_series(cat, e)) else {
@@ -2957,7 +2957,7 @@ impl Screen {
                 &run.car,
                 livery_index(&offer.livery),
                 std::slice::from_ref(&run.race),
-                |p| root.join(p).exists(),
+                |p| grid_formats::game_fs::exists(root.join(p)),
                 seed,
             )
         };
@@ -3011,7 +3011,7 @@ impl Screen {
                 &offer.car,
                 0,
                 &offer.races,
-                |p| root.join(p).exists(),
+                |p| grid_formats::game_fs::exists(root.join(p)),
                 seed,
             ),
         };
@@ -3145,7 +3145,7 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     // A save from before the leaderboards port, or a seeded founded team.
     career.ensure_leaderboards(&cat);
-    let current = match std::fs::read_to_string(dir.join(EVENT)) {
+    let current = match grid_formats::game_fs::read_to_string(dir.join(EVENT)) {
         Ok(text) => Some(InProgress::read(&text)?),
         Err(_) => None,
     };
@@ -4312,8 +4312,8 @@ speech_event_wins = 0
 
     fn catalogue() -> (Catalogue, BTreeMap<i32, String>, PathBuf) {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         (Catalogue::load(&root).unwrap(), track_routes(&db), root)
     }
@@ -4331,7 +4331,7 @@ speech_event_wins = 0
         career.add_money(&cat, cat.start_money);
         assert!(career.team_founded);
         assert_eq!(career.money, 0);
-        let offers = offers(&cat, &career, &routes, &Labels::default(), |p| root.join(p).exists());
+        let offers = offers(&cat, &career, &routes, &Labels::default(), |p| grid_formats::game_fs::exists(root.join(p)));
         let bmw = offers.iter().find(|o| o.event_id == 7).expect("bmw_si_tour offered");
         assert_eq!(bmw.car, "bmw");
         assert_eq!(bmw.field_cars, ["bmw"]);
@@ -4347,7 +4347,7 @@ speech_event_wins = 0
             "bmw",
             0,
             &bmw.races,
-            |p| root.join(p).exists(),
+            |p| grid_formats::game_fs::exists(root.join(p)),
             1,
         );
         assert_eq!(field.len(), 20);
@@ -4450,7 +4450,7 @@ speech_event_wins = 0
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn head_to_heads_race_the_rival_alone() {
         let (cat, routes, root) = catalogue();
-        let exists = |p: &str| root.join(p).exists();
+        let exists = |p: &str| grid_formats::game_fs::exists(root.join(p));
         let mut c = new_career(&cat);
         c.add_money(&cat, cat.start_money);
         c.reputation = [2_000_000; 5];
@@ -4523,7 +4523,7 @@ speech_event_wins = 0
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn an_ebay_car_becomes_the_events_car() {
         let (cat, routes, root) = catalogue();
-        let exists = |p: &str| root.join(p).exists();
+        let exists = |p: &str| grid_formats::game_fs::exists(root.join(p));
         let mut c = new_career(&cat);
         c.add_money(&cat, cat.start_money);
         c.reputation[Region::Europe as usize] = 80000;
@@ -4610,7 +4610,7 @@ speech_event_wins = 0
     fn a_new_career_drives_offers_until_the_team_is_founded() {
         let (cat, routes, root) = catalogue();
         let mut career = new_career(&cat);
-        let exists = |p: &str| root.join(p).exists();
+        let exists = |p: &str| grid_formats::game_fs::exists(root.join(p));
         assert!(offers(&cat, &career, &routes, &Labels::default(), exists).is_empty());
         let runs = offer_runs(&cat, &career.driver_offers_shown(&cat), &routes, &Labels::default(), exists);
         let ids: Vec<i32> = runs.iter().map(|r| r.offer_id).collect();
@@ -4925,7 +4925,7 @@ speech_event_wins = 0
         let mut settings = crate::settings::Settings::new();
         settings.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
         let design = settings.team_livery.unwrap_or_else(|| panic!("{line:?}"));
-        assert!(root.join("cars/user_liveries/liveries").join(&design.pattern).is_file(), "{line}");
+        assert!(grid_formats::game_fs::is_file(root.join("cars/user_liveries/liveries").join(&design.pattern)), "{line}");
         let _ = std::fs::remove_file(dir.join(EVENT));
         s.career.refuse_lemans();
         assert_eq!(s.landing(Page::Home), Page::SeasonEnd);

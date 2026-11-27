@@ -211,7 +211,7 @@ mod tests {
             let car = crate::load(
                 std::path::Path::new(&root),
                 &crate::Route::default(),
-                &crate::CarModel::default(),
+                (&crate::CarModel::default(), 0),
                 lod,
                 false,
                 false,

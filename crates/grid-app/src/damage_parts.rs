@@ -710,7 +710,7 @@ pub(crate) fn install(
                 return;
             }
         };
-        let shards = std::fs::read(root.join(model.file(".ppts")))
+        let shards = grid_formats::game_fs::read(root.join(model.file(".ppts")))
             .map_err(|e| e.to_string())
             .and_then(|b| read_ppts(&b))
             .unwrap_or_else(|error| {
@@ -2071,7 +2071,7 @@ mod tests {
         assert!(c.front > c.rear && c.half_width > 0.5 && c.roof > 1.);
         assert!(c.boot_max_angle <= 5.);
         let shards =
-            read_ppts(&std::fs::read(Path::new(&root).join("cars/lac/lac.ppts")).unwrap()).unwrap();
+            read_ppts(&grid_formats::game_fs::read(Path::new(&root).join("cars/lac/lac.ppts")).unwrap()).unwrap();
         assert_eq!(
             shards.keys().cloned().collect::<Vec<_>>(),
             [

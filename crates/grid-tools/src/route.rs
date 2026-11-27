@@ -805,14 +805,14 @@ mod tests {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = std::path::Path::new(&root);
         let surfaces = crate::contact_surfaces::Surfaces::read(
-            &std::fs::read(root.join("surface_materials.xml")).unwrap(),
+            &grid_formats::game_fs::read(root.join("surface_materials.xml")).unwrap(),
         )
         .unwrap();
         let car = surfaces.physical(*b"CAR_").unwrap().1;
         for path in CIRCUITS {
             let route = Route::new(path).unwrap();
             let mut keys = std::collections::BTreeSet::new();
-            let bytes = std::fs::read(root.join(route.file("track.jpk"))).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(route.file("track.jpk"))).unwrap();
             for entry in jpk::inspect(&bytes).unwrap().entries {
                 keys.extend(
                     collision::read_vcqtc(&bytes[entry.stored_data])
@@ -820,7 +820,7 @@ mod tests {
                         .materials,
                 );
             }
-            let boundary = std::fs::read(root.join(route.file("boundarylines.cqtc"))).unwrap();
+            let boundary = grid_formats::game_fs::read(root.join(route.file("boundarylines.cqtc"))).unwrap();
             keys.extend(cqtc::read(&boundary).unwrap().materials);
             let different: Vec<_> = keys
                 .iter()

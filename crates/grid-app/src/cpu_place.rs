@@ -266,12 +266,12 @@ mod imp {
     }
 
     fn schedstat(tid: i32) -> Option<(u64, u64)> {
-        let text = std::fs::read_to_string(format!("/proc/self/task/{tid}/schedstat")).ok()?;
+        let text = grid_formats::game_fs::read_to_string(format!("/proc/self/task/{tid}/schedstat")).ok()?;
         super::parse_schedstat(&text)
     }
 
     fn read_u32(path: &str) -> Option<u32> {
-        std::fs::read_to_string(path).ok()?.trim().parse().ok()
+        grid_formats::game_fs::read_to_string(path).ok()?.trim().parse().ok()
     }
 
     fn read_capacities() -> Vec<u32> {

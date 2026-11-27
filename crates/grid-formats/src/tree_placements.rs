@@ -211,7 +211,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn purchased_donington_placements_are_complete() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let b = std::fs::read(
+        let b = crate::game_fs::read(
             std::path::Path::new(&root).join("tracks/europe/donington/route_0/trees.bin"),
         )
         .unwrap();

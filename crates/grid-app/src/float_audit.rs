@@ -252,7 +252,7 @@ pub fn run(
     textures: &BTreeMap<String, Vec<u8>>,
     out: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let track = Track::read(&std::fs::read(root.join(route.file("track.jpk")))?)?;
+    let track = Track::read(&grid_formats::game_fs::read(root.join(route.file("track.jpk")))?)?;
     let mut file = std::io::BufWriter::new(
         std::fs::OpenOptions::new().write(true).create_new(true).open(out)?,
     );
@@ -263,7 +263,7 @@ pub fn run(
     let mut vertices = BTreeMap::<&str, (usize, usize)>::new();
     let mut untextured = BTreeMap::<&str, usize>::new();
     // Light-shaft cards are light in the air by design (light_shafts.rs).
-    let objects = std::fs::read(root.join(route.track_file("objects.pssg")))?;
+    let objects = grid_formats::game_fs::read(root.join(route.track_file("objects.pssg")))?;
     let light_shafts = super::object_materials::light_shaft_materials(&grid_formats::pssg::read_tree(&objects)?)?;
     let mut drawn = Drawn::default();
     for part in parts.iter().filter(|p| !p.material.starts_with("objects/")) {
@@ -387,7 +387,7 @@ pub fn run(
     let (mut grass_all, mut grass_raised, mut grass_near) = (0, 0, 0);
     let grs = root.join(route.track_file("grass.grs"));
     if grs.is_file() {
-        let patches = grid_formats::ground_cover::read_patches(&std::fs::read(grs)?)?;
+        let patches = grid_formats::ground_cover::read_patches(&grid_formats::game_fs::read(grs)?)?;
         let line = gate_line(root, route)?;
         let reach = draw_distance(root, route)?;
         for (i, patch) in patches.iter().enumerate() {
@@ -451,7 +451,7 @@ pub fn run(
 pub(crate) fn gate_line(root: &Path, route: &Route) -> Result<Vec<Vec3>, Box<dyn std::error::Error>> {
     use grid_formats::{binxml, progress};
     let path = root.join(route.file("progress_track.xml"));
-    if !path.is_file() {
+    if !grid_formats::game_fs::is_file(&path) {
         return Ok(Vec::new());
     }
     let progress = progress::read(&binxml::read(&super::read(&path)?)?)?;
@@ -473,7 +473,7 @@ pub(crate) fn gate_line(root: &Path, route: &Route) -> Result<Vec<Vec3>, Box<dyn
 fn draw_distance(root: &Path, route: &Route) -> Result<f32, Box<dyn std::error::Error>> {
     use grid_formats::{binxml, ground_cover};
     let path = root.join(route.track_file("ground_cover.xml"));
-    let lods = if path.is_file() {
+    let lods = if grid_formats::game_fs::is_file(&path) {
         ground_cover::read_distances(&binxml::read(&super::read(&path)?)?)?.lods
     } else {
         [150., 0., 0., 0.]

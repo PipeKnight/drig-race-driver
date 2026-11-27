@@ -247,7 +247,7 @@ mod tests {
             ("japan/haruna/route_1/lighting.xml", true, 90.5, 0., 1000., false),
             ("japan/shibuya/lighting.xml", true, 93.6, 0.03, 100., false),
         ] {
-            let bytes = std::fs::read(root.join("tracks").join(file)).unwrap();
+            let bytes = crate::game_fs::read(root.join("tracks").join(file)).unwrap();
             assert_eq!(bytes[0] != b'<', binary, "{file}");
             let l = read_lighting(&bytes).unwrap();
             assert_eq!(l.scalar("heightangle"), Some(height), "{file}");
@@ -257,7 +257,7 @@ mod tests {
             assert!(!l.headlights(), "{file}");
             assert_eq!(l.rainfall, None, "{file}");
         }
-        let fx = read_weather_fx(&std::fs::read(root.join("effects/weather_fx.xml")).unwrap()).unwrap();
+        let fx = read_weather_fx(&crate::game_fs::read(root.join("effects/weather_fx.xml")).unwrap()).unwrap();
         assert!(fx.enabled && !fx.rainfall && fx.windscreen && !fx.windscreen_drops && !fx.wipers);
     }
 }

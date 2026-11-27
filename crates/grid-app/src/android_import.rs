@@ -17,7 +17,7 @@ type Derive = fn(&[u8]) -> Result<Vec<u8>, String>;
 
 /// `None` when all three tables derive; otherwise the error text.
 fn derive_tables(grid: &Path) -> Option<String> {
-    let exe = match std::fs::read(grid.join("grid.exe")) {
+    let exe = match grid_formats::game_fs::read(grid.join("grid.exe")) {
         Ok(exe) => exe,
         Err(e) => return Some(format!("grid.exe: {e}")),
     };

@@ -89,7 +89,7 @@ pub struct Config {
 
 impl Config {
     pub fn read(root: &Path, model: &Car) -> Result<Self, String> {
-        let bytes = std::fs::read(root.join(model.file(".ned"))).map_err(|e| e.to_string())?;
+        let bytes = grid_formats::game_fs::read(root.join(model.file(".ned"))).map_err(|e| e.to_string())?;
         let doc = binxml::read(&bytes).map_err(|e| format!("{e:?}"))?;
         Self::from_ned(&doc)
     }

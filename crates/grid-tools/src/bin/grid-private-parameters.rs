@@ -12,7 +12,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "usage: grid-private-parameters GRID_EXE BP01_OUTPUT DF01_OUTPUT [CD01_OUTPUT]".into(),
         );
     }
-    let exe = std::fs::read(&args[0])?;
+    let exe = grid_formats::game_fs::read(&args[0])?;
     let mut outputs = vec![
         (&args[1], body_impact(&exe)?),
         (&args[2], deformation(&exe)?),

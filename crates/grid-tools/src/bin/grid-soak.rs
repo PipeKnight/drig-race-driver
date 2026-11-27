@@ -118,21 +118,21 @@ fn private_path(variable: &str, local: &str) -> Option<PathBuf> {
 fn load_private() -> Result<Private> {
     let mut private = Private::default();
     if let Some(p) = private_path("GRID_CONTACT_DIRECTIONS", "body-contact-directions.bin") {
-        private.table = Some(std::fs::read(p)?);
+        private.table = Some(grid_formats::game_fs::read(p)?);
     }
     if let Some(p) = private_path("GRID_BODY_EVENT_PARAMETERS", "body-impact-parameters.bin") {
-        private.events = Some(grid_tools::body_impact_parameters::read(&std::fs::read(
+        private.events = Some(grid_tools::body_impact_parameters::read(&grid_formats::game_fs::read(
             p,
         )?)?);
     }
     if let Some(p) = private_path("GRID_DEFORMATION_PARAMETERS", "deformation-parameters.bin") {
-        private.deformation = Some(grid_tools::deformation_parameters::read(&std::fs::read(
+        private.deformation = Some(grid_tools::deformation_parameters::read(&grid_formats::game_fs::read(
             p,
         )?)?);
     }
     if let Some(p) = private_path("GRID_AI_CHARACTERISTICS", "ai-driver-characteristics.tsv") {
         private.characteristics =
-            grid_tools::ai_driver::read_characteristics(&std::fs::read_to_string(p)?)?;
+            grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(p)?)?;
     }
     if private.table.is_none() {
         return Err("the soak needs body contacts: set GRID_CONTACT_DIRECTIONS (private CD01)".into());
@@ -787,7 +787,7 @@ fn command_perf(options: Options) -> Result<i32> {
         soak_perf::set_affinity(mask)?;
     }
     let budgets = match &options.budget {
-        Some(p) => Some(soak_perf::parse_budgets(&std::fs::read_to_string(p)?)?),
+        Some(p) => Some(soak_perf::parse_budgets(&grid_formats::game_fs::read_to_string(p)?)?),
         None => None,
     };
     let wanted: Option<Vec<&str>> = options.tracks.as_deref().map(|t| t.split(',').collect());
@@ -995,7 +995,7 @@ fn command_perf(options: Options) -> Result<i32> {
 }
 
 fn command_replay(options: Options, file: &Path) -> Result<i32> {
-    let text = std::fs::read_to_string(file)?;
+    let text = grid_formats::game_fs::read_to_string(file)?;
     let mut scenario = None;
     let mut steps = Vec::new();
     for line in text.lines() {
@@ -1037,7 +1037,7 @@ fn command_replay(options: Options, file: &Path) -> Result<i32> {
 }
 
 fn command_replay_log(options: Options, file: &Path) -> Result<i32> {
-    let log = AppLog::parse(&String::from_utf8_lossy(&std::fs::read(file)?))?;
+    let log = AppLog::parse(&String::from_utf8_lossy(&grid_formats::game_fs::read(file)?))?;
     let mut scenario = log.scenario(options.grid_position, options.route.as_deref());
     scenario.seed = 0;
     let mut steps = log.steps();

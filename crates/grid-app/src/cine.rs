@@ -51,7 +51,7 @@ impl Cine {
         };
         let fps = fps.ok_or("GRID_CINE needs --render-fps")? as f32;
         let (mut controls, mut keys, mut window, mut directory) = (Vec::new(), Vec::new(), None, None);
-        for line in std::fs::read_to_string(&script)?.lines() {
+        for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.first().copied() {
                 Some("inputs") => controls = read_inputs(w.get(1).ok_or("inputs PATH")?)?,
@@ -122,7 +122,7 @@ impl Cine {
 
 fn read_inputs(path: &str) -> Result<Vec<Controls>, Box<dyn std::error::Error>> {
     let mut records: Vec<(u64, Controls)> = Vec::new();
-    for line in std::fs::read_to_string(path)?.lines() {
+    for line in grid_formats::game_fs::read_to_string(path)?.lines() {
         let Some(rest) = line.strip_prefix("drive_input version=1 segment=0 ") else {
             continue;
         };

@@ -12,7 +12,7 @@ use crate::{
     mech_audio::{self, Backfire, Exhaust, Turbo},
 };
 use grid_formats::{audio_car_setup, audio_dictionary, tuning, vehicle_properties};
-use std::{fs, io::Read, path::Path, sync::Arc};
+use std::{io::Read, path::Path, sync::Arc};
 
 pub const LAYERS: [&str; 6] = [
     "dn_en",
@@ -53,7 +53,7 @@ pub struct Bank {
 }
 fn bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?
+    grid_formats::game_fs::open(path)?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {

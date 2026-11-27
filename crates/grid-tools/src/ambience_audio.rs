@@ -68,7 +68,7 @@ fn number(e: &binxml::Element, name: &str) -> Option<f32> {
     attr(e, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite())
 }
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+    grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The route's `track_model.local_audio_ambience`.

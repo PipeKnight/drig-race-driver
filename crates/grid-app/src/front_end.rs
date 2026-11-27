@@ -1129,7 +1129,7 @@ mod tests {
             assert_eq!(app.world().resource::<FrontEnd>().values, chosen);
             // Back saves to the settings file, keeping its other sections.
             tap(&mut app, KeyCode::Escape);
-            let saved = std::fs::read_to_string(&file).unwrap();
+            let saved = grid_formats::game_fs::read_to_string(&file).unwrap();
             assert_eq!(
                 saved,
                 "[osd]\nminimap = off\n[assists]\ntcs=25% stability=on braking=50% gearbox=manual\n"

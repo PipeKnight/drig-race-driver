@@ -58,7 +58,7 @@ pub type Caps = [i32; 5];
 
 /// `raceload.jpk#characterlodsettings.xml`'s set `name`.
 pub fn caps(root: &Path, name: &str) -> Result<Caps, Box<dyn Error>> {
-    let bytes = std::fs::read(root.join("raceload.jpk"))?;
+    let bytes = grid_formats::game_fs::read(root.join("raceload.jpk"))?;
     let archive = jpk::inspect(&bytes)?;
     let entry = (archive.entries.iter())
         .find(|e| e.name == b"characterlodsettings.xml")

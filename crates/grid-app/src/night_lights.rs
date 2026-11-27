@@ -386,7 +386,7 @@ fn extract_cookies(
 /// the headlight beam, right half the street light).
 fn load_cookie(root: &Path, route: &Route) -> Result<Image, String> {
     let relative = route.track_file("headlights.pssg");
-    let bytes = std::fs::read(root.join(&relative)).map_err(|e| format!("{relative}: {e}"))?;
+    let bytes = grid_formats::game_fs::read(root.join(&relative)).map_err(|e| format!("{relative}: {e}"))?;
     let tree = pssg::read_tree(&bytes).map_err(|e| e.to_string())?;
     let textures = texture::read_textures(&tree).map_err(|e| e.to_string())?;
     let source = ["headlight.dds", "headlight.tga"]
@@ -667,8 +667,8 @@ mod tests {
                     .find(|d| d.join("pbr_functions.wgsl").is_file())
             })
             .expect("set GRID_BEVY_SHADER_DIR: bevy_pbr 0.19.1 not found in the cargo registry");
-        let l = std::fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
-        let f = std::fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
+        let l = grid_formats::game_fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
+        let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
         let (pl, pf) = patch_pair(&l, &f).unwrap();
         assert!(pl.contains("fn grid_night_term(") && pl.contains("fn spot_light("));
         assert_eq!(pf.matches(MARKER).count(), 1);

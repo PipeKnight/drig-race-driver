@@ -157,10 +157,10 @@ pub fn prepare(root: &Path, mode: Mode, anchors: &[Anchor]) -> AnyResult<Prepare
     })
 }
 pub(crate) fn source_dds(path: &Path) -> AnyResult<Vec<u8>> {
-    if std::fs::metadata(path)?.len() > 1024 * 1024 {
+    if grid_formats::game_fs::metadata(path)?.len() > 1024 * 1024 {
         return Err("flash resource size limit".into());
     }
-    let raw = std::fs::read(path)?;
+    let raw = grid_formats::game_fs::read(path)?;
     let tree = pssg::read_tree(&raw)?;
     let textures = texture::read_named(&tree, &[b"flash3.tga"])?;
     if textures.len() != 1 {

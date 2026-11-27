@@ -48,7 +48,7 @@ pub(crate) fn ktx2(
 ) -> Result<Vec<u8>, String> {
     let name = format!("{:016x}-{}-v{ENCODER_VERSION}.ktx2", fnv1a(dds), dds.len());
     let path = dir().join(name);
-    if let Ok(bytes) = std::fs::read(&path) {
+    if let Ok(bytes) = grid_formats::game_fs::read(&path) {
         HITS.fetch_add(1, Ordering::Relaxed);
         return Ok(bytes);
     }
@@ -247,7 +247,7 @@ mod tests {
             "tracks/europe/donington/tracksplit.pssg",
             "tracks/europe/donington/objectstextures.pssg",
         ] {
-            let bytes = std::fs::read(root.join(file)).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(file)).unwrap();
             let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
             for t in grid_formats::texture::read_textures(&tree).unwrap() {
                 if t.format == Format::Bgra8 {

@@ -56,7 +56,7 @@ fn mass(car: &Runtime) -> f32 {
 fn lose_front_left(stem: &str, route: &str) {
     let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
     let root = Path::new(&root);
-    let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+    let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
     let model = Car::new(stem).unwrap();
     let route = Route::new(route).unwrap();
     let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
@@ -257,7 +257,7 @@ fn a_shared_world_car_loses_a_wheel_without_retiring() {
     run(|| {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let mut multi = MultiRuntime::lacetti(root, &["slot_00", "slot_01"], &table, None).unwrap();
         for _ in 0..60 {
             multi.tick(&[DRIVE, DRIVE]).unwrap();
@@ -298,7 +298,7 @@ fn detached_panels_become_bodies_and_end_lying_flat_on_the_road() {
     run(|| {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let model = Car::new("lac").unwrap();
         let route = Route::new(crate::route::DONINGTON).unwrap();
         let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();

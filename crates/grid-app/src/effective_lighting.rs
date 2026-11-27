@@ -603,7 +603,7 @@ mod static_colour_corpus_tests {
         for relative in paths {
             let path = root.join(relative);
             let raw =
-                grid_formats::track_environment::read_lighting(&std::fs::read(&path).unwrap())
+                grid_formats::track_environment::read_lighting(&grid_formats::game_fs::read(&path).unwrap())
                     .unwrap();
             let linked = match raw.params.get("spec_linked").map(String::as_str) {
                 Some("0") => {

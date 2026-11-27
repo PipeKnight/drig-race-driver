@@ -1321,7 +1321,7 @@ struct Prepared {
 }
 
 fn prepare(root: &Path) -> Result<Prepared, String> {
-    let read = |p: &str| std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes: Vec<Vec<u8>> = PACKAGES.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
     let trees: Vec<pssg::Tree> =
         bytes.iter().zip(PACKAGES).map(|(b, p)| pssg::read_tree(b).map_err(|e| format!("{p}: {e}"))).collect::<Result<_, _>>()?;
@@ -1358,9 +1358,9 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
             let path = ["PSSG", "pssg"]
                 .iter()
                 .map(|ext| PathBuf::from(format!("frontend/fonts/{}.{ext}", t.font)))
-                .find(|p| root.join(p).is_file())
+                .find(|p| grid_formats::game_fs::is_file(root.join(p)))
                 .ok_or(format!("font {} missing", t.font))?;
-            let bytes = std::fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bytes = grid_formats::game_fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
             let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             fonts.insert(t.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{}: {e}", path.display()))?));
         }

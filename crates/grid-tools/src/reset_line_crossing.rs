@@ -95,11 +95,11 @@ impl ResetLines {
         route: &crate::route::Route,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let path = root.join(route.file("resetlines.cqtc"));
-        if !path.is_file() {
+        if !grid_formats::game_fs::is_file(&path) {
             return Ok(None);
         }
-        let mesh = std::fs::read(&path)?;
-        let surfaces = std::fs::read(root.join("surface_materials.xml"))?;
+        let mesh = grid_formats::game_fs::read(&path)?;
+        let surfaces = grid_formats::game_fs::read(root.join("surface_materials.xml"))?;
         if mesh.len() > 4 << 20 || surfaces.len() > 16 << 20 {
             return Err("reset-line source exceeds bound".into());
         }
@@ -393,7 +393,7 @@ mod tests {
         let root = std::path::PathBuf::from(
             std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"),
         );
-        let doc_bytes = std::fs::read(root.join("surface_materials.xml")).unwrap();
+        let doc_bytes = grid_formats::game_fs::read(root.join("surface_materials.xml")).unwrap();
         let records = reset_records(&binxml::read(&doc_bytes).unwrap());
         assert_eq!(records[b"FBND"].kind, Kind::FinalBoundary);
         let mut with = Vec::new();
@@ -407,7 +407,7 @@ mod tests {
                     )) else {
                         continue;
                     };
-                    if !root.join(route.path()).is_dir() {
+                    if !grid_formats::game_fs::is_dir(root.join(route.path())) {
                         continue;
                     }
                     if let Some(lines) = ResetLines::read_route(&root, &route).unwrap() {

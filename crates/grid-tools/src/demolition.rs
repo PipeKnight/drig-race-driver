@@ -50,7 +50,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join("gameconfig/demolition_derby.xml"))?;
+        let bytes = grid_formats::game_fs::read(root.join("gameconfig/demolition_derby.xml"))?;
         let doc = grid_formats::binxml::read(&bytes)?;
         let e = doc.elements.first().ok_or("demolition_derby.xml empty")?;
         if e.name != "DemolitionDerbySettings" {

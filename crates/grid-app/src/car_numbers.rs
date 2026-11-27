@@ -611,7 +611,7 @@ mod tests {
         let textures = texture::read_named(&tree, &[b"lac_main.tga"]).unwrap();
         let original = textures[0].validated_dds().0;
         let (w, h, before) = base(&original).unwrap();
-        let text = std::fs::read_to_string(root.join("cars/lac/decals.xml")).unwrap();
+        let text = grid_formats::game_fs::read_to_string(root.join("cars/lac/decals.xml")).unwrap();
         let p = grid_formats::car_decals::read_numbers(&text).unwrap();
         let glyphs = font(&root, Number::parse("01").unwrap()).unwrap();
         let output = compose(&original, &p, &glyphs, Number::parse("01").unwrap()).unwrap();

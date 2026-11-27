@@ -4,7 +4,7 @@ use grid_world::{
     impact_producer as kernel,
 };
 use std::{
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::Write,
     path::Path,
 };
@@ -60,10 +60,10 @@ fn run_mode(callback: bool, serial: bool, owned: bool) -> Result<(), Box<dyn std
     if args.len() != 2 {
         return Err("usage: grid-impact-producer INPUT.bin local/OUTPUT.bin".into());
     }
-    if fs::metadata(&args[0])?.len() > 64 * 1024 * 1024 {
+    if grid_formats::game_fs::metadata(&args[0])?.len() > 64 * 1024 * 1024 {
         return Err("input exceeds limit".into());
     }
-    let data = fs::read(&args[0])?;
+    let data = grid_formats::game_fs::read(&args[0])?;
     let mut cursor = 0;
     let header = take(&data, &mut cursor, 8)?;
     let cases = word(header, 4) as usize;

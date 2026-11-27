@@ -41,7 +41,7 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
   - practice and the body-contact test drive: not events; their launchers stay.
 - Stand-in cars: Drift GP and Freestyle Drift still offer the BMW and the Lacetti, and most touge cars are not ported; the help line says so (AUTHORED). The original's drift cars (cor, gto, imp, mop, rx7, s15, soa) race since F768 and make up the Drift Battle field; Drift GP and Freestyle do not offer them yet.
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
-- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded). Livery (`team`) is not offered.
+- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded). The team livery (`team`) is not offered. A Livery row after Car appears only when the chosen car has liveries from mods: it offers Original (00) and each mod livery by its mod folder name, writes `[game] livery` and resets to Original when the car changes (docs/MODS.md section 5, AUTHORED).
 - Look: the pause menu's panel (AUTHORED, docs/PAUSE_MENU.md) on a plain background. The original's garage scene and glyphs are not ported.
 
 ## Controls

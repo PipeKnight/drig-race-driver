@@ -242,7 +242,7 @@ impl Props {
     }
     pub fn read_route(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
         let read = |p: &str| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-            let bytes = std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
+            let bytes = grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
             if bytes.len() > 64 << 20 {
                 return Err("entity source exceeds bound".into());
             }
@@ -786,7 +786,7 @@ mod tests {
     fn a_car_deep_in_a_tyre_wall_is_never_pushed_down() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         let cases: [(&str, usize, [[f32; 4]; 4]); 2] = [
             (
                 // Nuerburgring tyrewall_black_yok, replay tick 2239 (0.9 m deep).

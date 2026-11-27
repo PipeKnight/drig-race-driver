@@ -44,7 +44,7 @@ fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
     e.attributes.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
 }
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+    grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl Bank {
@@ -692,7 +692,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn every_mec_bank_holds_the_mechanical_samples() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let dictionary = std::fs::read(root.join("audio/CMSamples.dic")).unwrap();
+        let dictionary = grid_formats::game_fs::read(root.join("audio/CMSamples.dic")).unwrap();
         let names: Vec<String> = audio_dictionary::read(&dictionary)
             .unwrap()
             .banks

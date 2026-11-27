@@ -50,7 +50,7 @@ pub fn read_route(
     route: &Route,
 ) -> Result<progress::Progress, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(root.join(route.file("progress_track.xml")))?
+    grid_formats::game_fs::open(root.join(route.file("progress_track.xml")))?
         .take(16 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > 16 * 1024 * 1024 {
@@ -301,7 +301,7 @@ mod tests {
             let route = Route::new(path).unwrap();
             let prepared = load_route(root, &route).unwrap();
             let raw = {
-                let bytes = std::fs::read(root.join(route.file("progress_track.xml"))).unwrap();
+                let bytes = grid_formats::game_fs::read(root.join(route.file("progress_track.xml"))).unwrap();
                 let doc = binxml::read(&bytes).unwrap();
                 progress::read(&doc).unwrap()
             };

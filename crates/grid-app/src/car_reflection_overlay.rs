@@ -168,7 +168,7 @@ impl Tuning {
     /// From the installation's `raceload.jpk`.
     pub fn read(root: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
         use grid_formats::{binxml, jpk};
-        let bytes = std::fs::read(root.join("raceload.jpk"))?;
+        let bytes = grid_formats::game_fs::read(root.join("raceload.jpk"))?;
         let archive = jpk::inspect(&bytes)?;
         let entry = (archive.entries.iter())
             .find(|e| e.name == b"materials.xml")
@@ -841,7 +841,7 @@ mod tests {
         cars.sort_by_key(|e| e.file_name());
         for car in cars {
             let id = car.file_name().to_string_lossy().into_owned();
-            let Ok(bytes) = std::fs::read(car.path().join(format!("{id}_highLOD.pssg"))) else {
+            let Ok(bytes) = grid_formats::game_fs::read(car.path().join(format!("{id}_highLOD.pssg"))) else {
                 continue;
             };
             let tree = grid_formats::pssg::read_tree(&bytes).unwrap();

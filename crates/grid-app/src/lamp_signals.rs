@@ -355,13 +355,13 @@ mod tests {
             let Ok(model) = grid_tools::car::Car::new(stem) else {
                 continue;
             };
-            if !root.join(model.file("_highLOD.pssg")).is_file() {
+            if !grid_formats::game_fs::is_file(root.join(model.file("_highLOD.pssg"))) {
                 continue;
             }
             let mut car = crate::load(
                 root,
                 &grid_tools::route::Route::default(),
-                &model,
+                (&model, 0),
                 "LOD0_",
                 false,
                 false,

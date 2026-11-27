@@ -1435,7 +1435,7 @@ fn wheel_bindings(root: &std::path::Path, settings: &Settings, map: &mut ActionM
     let wheel = crate::force_feedback::windows::device().wheel.as_ref()?;
     let original = [1, 2, 3, 5].into_iter().find_map(|n| {
         let path = root.join("ActionMap").join(format!("actionMapPreset{n}.xml"));
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = grid_formats::game_fs::read_to_string(path).ok()?;
         let preset = action_map::read(&text).ok()?;
         (preset.device_type == wheel.name).then_some((n, preset))
     });
@@ -1467,11 +1467,11 @@ fn wheel_bindings(_: &std::path::Path, _: &Settings, _: &mut ActionMap) -> Optio
 }
 
 fn read_preset(path: &std::path::Path) -> Result<(ActionMap, Vec<String>), String> {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let size = grid_formats::game_fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > 1 << 20 {
         return Err("preset exceeds 1 MiB".into());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = grid_formats::game_fs::read_to_string(path).map_err(|e| e.to_string())?;
     let preset = action_map::read(&text).map_err(|e| e.to_string())?;
     // 83A130 matches a non-wheel XInput device to this scheme type.
     if preset.scheme_type != "xinputScheme" {

@@ -1557,7 +1557,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -1623,7 +1623,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -1687,7 +1687,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -1816,7 +1816,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -1888,7 +1888,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -1963,7 +1963,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = || {
                     Some(
@@ -2042,7 +2042,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2109,7 +2109,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2169,7 +2169,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2233,7 +2233,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2295,7 +2295,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2354,7 +2354,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2422,7 +2422,7 @@ mod tests {
                 let f = |b: &contact_groups::Body, o: usize| f32::from_bits(b[o / 4]);
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2632,7 +2632,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2762,7 +2762,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -2850,7 +2850,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3016,7 +3016,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3130,7 +3130,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3236,7 +3236,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3344,7 +3344,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3436,7 +3436,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3552,7 +3552,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3667,7 +3667,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))
@@ -3776,7 +3776,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
                 let table = read("GRID_CONTACT_DIRECTIONS");
                 let events = Some(
                     crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS"))

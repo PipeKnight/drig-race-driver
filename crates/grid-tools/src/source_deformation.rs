@@ -15,7 +15,7 @@ pub struct Prepared {
 }
 fn read(path: &Path, bound: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    grid_formats::game_fs::open(path)?
         .take(bound + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > bound {

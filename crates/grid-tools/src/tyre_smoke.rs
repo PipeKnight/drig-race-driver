@@ -163,7 +163,7 @@ pub fn parse_plain(text: &str) -> Result<Node, Error> {
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, Error> {
-    let bytes = std::fs::read(path)?;
+    let bytes = grid_formats::game_fs::read(path)?;
     if bytes.len() > 4 << 20 {
         return Err("effect source exceeds bound".into());
     }
@@ -1678,7 +1678,7 @@ pub fn load_textures(
     names: &[&str],
 ) -> Result<HashMap<String, (Vec<u8>, u32)>, Error> {
     use grid_formats::{pssg, texture};
-    let bytes = std::fs::read(root.join("effects/textures/pfx_textures.pssg"))?;
+    let bytes = grid_formats::game_fs::read(root.join("effects/textures/pfx_textures.pssg"))?;
     if bytes.len() > 64 << 20 {
         return Err("particle texture package exceeds bound".into());
     }

@@ -290,7 +290,7 @@ mod tests {
             .join("tracks")
             .join(track)
             .join("route_0/replay_camera_config.xml");
-        read(&std::fs::read(path).unwrap()).unwrap()
+        read(&crate::game_fs::read(path).unwrap()).unwrap()
     }
 
     #[test]

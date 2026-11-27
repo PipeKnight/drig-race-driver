@@ -82,7 +82,7 @@ fn number(e: &binxml::Element, name: &str) -> Option<f32> {
     attr(e, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite())
 }
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+    grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 fn children<'d, 'a>(doc: &'d binxml::Document<'a>, i: usize) -> impl Iterator<Item = &'d binxml::Element<'a>> {
     doc.elements[doc.elements[i].children.clone()].iter()
@@ -292,7 +292,7 @@ pub struct Heights {
 
 impl Heights {
     pub fn of(root: &Path, model: &crate::car::Car) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join(model.file(".ned")))?;
+        let bytes = grid_formats::game_fs::read(root.join(model.file(".ned")))?;
         let doc = binxml::read(&bytes)?;
         let mesh = grid_formats::car_collision::read(&doc)?;
         Ok(Self { bottom: mesh.bounds.min[1], roof: mesh.bounds.max[1] })

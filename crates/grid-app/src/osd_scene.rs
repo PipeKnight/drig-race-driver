@@ -768,7 +768,7 @@ pub(crate) fn sampler([u, v]: [grid_formats::texture::Wrap; 2]) -> ImageSampler 
 /// Loads the scene and fonts; `Err` leaves the app without the OSD (the
 /// plain HUD panels then stay).
 pub fn install(app: &mut App, root: &Path) -> Result<(), String> {
-    let read = |p: &str| std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes = read("Osd/dial2.pssg")?;
     let tree = grid_formats::pssg::read_tree(&bytes).map_err(|e| format!("dial2.pssg: {e}"))?;
     let scene = osd::read_scene(&tree).map_err(|e| format!("dial2.pssg: {e}"))?;
@@ -1480,7 +1480,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn the_original_cubes_fall_back_in_order() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let read = |p: &str| std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
+        let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
         let osd = ("Osd/dial2.pssg", ["env_soft.dds", "env_sharp.dds"]);
         // b_persistent holds only reflection_load.dds, so the results'
         // reflection_soft/sharp fall back to the race OSD's cubes.
@@ -1499,7 +1499,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn the_original_time_font_sets_a_lap_time_on_its_baseline() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let bytes = std::fs::read(root.join("frontend/fonts/swiss_time.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("frontend/fonts/swiss_time.pssg")).unwrap();
         let f = font(osd::read_font(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap());
         // race_time's box: 0..105 x 0..24, left aligned.
         let m = layout(&f, "0:05.600", 0., 105.04, 0., 24.);

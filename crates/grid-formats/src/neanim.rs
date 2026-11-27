@@ -265,7 +265,7 @@ mod tests {
         }
         assert!(files.len() >= 88, "{}", files.len());
         for file in files {
-            let bytes = std::fs::read(&file).unwrap();
+            let bytes = crate::game_fs::read(&file).unwrap();
             let tree = crate::pssg::read_tree(&bytes).unwrap();
             let sets = read_sets(&tree).unwrap_or_else(|e| panic!("{}: {e:?}", file.display()));
             assert!(sets.iter().all(|s| !s.clips.is_empty()), "{}", file.display());
@@ -279,7 +279,7 @@ mod tests {
     #[ignore = "needs GRID_GAME_ROOT"]
     fn shipped_lacetti_steering_clip() {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
-        let bytes = std::fs::read(std::path::Path::new(&root).join("interiors/lac/int_lac_anims.pssg")).unwrap();
+        let bytes = crate::game_fs::read(std::path::Path::new(&root).join("interiors/lac/int_lac_anims.pssg")).unwrap();
         let tree = crate::pssg::read_tree(&bytes).unwrap();
         let sets = read_sets(&tree).unwrap();
         let names: Vec<&str> = sets[0].clips.iter().map(|c| c.name.as_str()).collect();
@@ -305,7 +305,7 @@ mod tests {
         // The centre key (t = 61/30 s) is the file's bind: a quaternion
         // (x, y, z, w) is the rotation whose row-vector matrix has the rows
         // R^T, as `scene::matrix` stores them.
-        let interior = std::fs::read(std::path::Path::new(&root).join("interiors/lac/int_lac.pssg")).unwrap();
+        let interior = crate::game_fs::read(std::path::Path::new(&root).join("interiors/lac/int_lac.pssg")).unwrap();
         let tree = crate::pssg::read_tree(&interior).unwrap();
         let node = (0..tree.nodes.len())
             .find(|&i| tree.name(i) == b"NODE" && tree.string(i, b"id").ok() == Some(b"steering_wheel".as_slice()))

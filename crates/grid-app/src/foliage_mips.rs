@@ -133,7 +133,7 @@ mod tests {
     fn purchased_maple_keeps_base_and_decoded_rgb_and_full_mips() {
         use bevy::{asset::RenderAssetUsages, image::ImageSampler};
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let bytes = std::fs::read(
+        let bytes = grid_formats::game_fs::read(
             std::path::Path::new(&root).join("tracks/europe/donington/treestextures.pssg"),
         )
         .unwrap();

@@ -42,7 +42,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join("gameconfig/touge.xml"))?;
+        let bytes = grid_formats::game_fs::read(root.join("gameconfig/touge.xml"))?;
         let doc = grid_formats::binxml::read(&bytes)?;
         let e = doc.elements.first().ok_or("touge.xml empty")?;
         if e.name != "TougeSettings" {

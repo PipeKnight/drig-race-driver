@@ -594,7 +594,7 @@ mod tests {
         let mut yaw_keys = 0usize;
         let mut longest_position_curve = 0usize;
         for path in paths {
-            let bytes = std::fs::read(&path).unwrap();
+            let bytes = crate::game_fs::read(&path).unwrap();
             let parsed = read_with_paths(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let c = &parsed.crowd;
             let mut moving = parsed.moving.iter();

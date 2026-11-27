@@ -85,8 +85,8 @@ fn shell_sort(v: &mut [(f32, usize)]) {
 
 impl Cells {
     pub fn load(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
-        let placements = std::fs::read(root.join(route.file("crowd_standing.bin")))?;
-        let defs = std::fs::read(root.join("anims/crowdDefs.xml"))?;
+        let placements = grid_formats::game_fs::read(root.join(route.file("crowd_standing.bin")))?;
+        let defs = grid_formats::game_fs::read(root.join("anims/crowdDefs.xml"))?;
         Self::parse(&placements, &defs)
     }
 
@@ -252,7 +252,7 @@ impl Gasps {
 impl Bank {
     pub fn load(root: &Path) -> Result<Arc<Self>, String> {
         let audio = root.join("audio");
-        let read = |name: &str| std::fs::read(audio.join(name)).map_err(|e| format!("{name}: {e}"));
+        let read = |name: &str| grid_formats::game_fs::read(audio.join(name)).map_err(|e| format!("{name}: {e}"));
         let dictionary = read("CMSamples.dic")?;
         let dictionary = audio_dictionary::read(&dictionary).map_err(|e| format!("{e:?}"))?;
         let (banks, infos, data) = (read("autoplaybanks.bin")?, read("CollisionInfos.bin")?, read("env_crowd.WIP")?);
@@ -883,7 +883,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn shipped_crowd_cells_and_spawns() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
-        let defs = std::fs::read(root.join("anims/crowdDefs.xml")).unwrap();
+        let defs = grid_formats::game_fs::read(root.join("anims/crowdDefs.xml")).unwrap();
         let seated = seated_sets(&defs).unwrap();
         println!("crowd version=1 seated_sets={seated:?}");
         assert!(seated.iter().any(|s| s == "m_gr") && seated.iter().any(|s| s == "f_gr"), "{seated:?}");

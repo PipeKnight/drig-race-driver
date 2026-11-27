@@ -110,7 +110,7 @@ impl SourceSky {
 /// track's [I: same order as lighting.xml, grid_tools::environment].
 pub fn sky_file(root: &Path, route: &Route) -> String {
     let own = route.file("sky.pssg");
-    if root.join(&own).is_file() {
+    if grid_formats::game_fs::is_file(root.join(&own)) {
         own
     } else {
         route.track_file("sky.pssg")
@@ -460,7 +460,7 @@ mod tests {
         ] {
             let route = Route::new(&format!("tracks/{track}/route_0")).unwrap();
             let file = sky_file(root, &route);
-            let bytes = std::fs::read(root.join(&file)).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join(&file)).unwrap();
             let tree = pssg::read_tree(&bytes).unwrap();
             let sky = grid_formats::sky::read(&tree).unwrap();
             let slots = if track == "europe/le_mans" { 6 } else { 1 };

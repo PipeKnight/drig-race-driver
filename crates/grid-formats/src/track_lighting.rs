@@ -460,7 +460,7 @@ mod tests {
         walk(&std::path::Path::new(&root).join("tracks"), &mut files);
         assert!(files.len() >= 23, "{}", files.len());
         for file in files {
-            let bytes = std::fs::read(&file).unwrap();
+            let bytes = crate::game_fs::read(&file).unwrap();
             read_sun(&bytes).unwrap_or_else(|e| panic!("{}: {e:?}", file.display()));
             read_sun_colour(&bytes).unwrap_or_else(|e| panic!("{}: {e:?}", file.display()));
         }
@@ -470,7 +470,7 @@ mod tests {
     fn purchased_donington_saved_fog_controls() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         let bytes =
-            std::fs::read(std::path::Path::new(&root).join("tracks/europe/donington/lighting.xml"))
+            crate::game_fs::read(std::path::Path::new(&root).join("tracks/europe/donington/lighting.xml"))
                 .unwrap();
         let fog = read_fog(&bytes).unwrap();
         assert_eq!(fog.distance, 500.);

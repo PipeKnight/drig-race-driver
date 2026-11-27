@@ -522,7 +522,7 @@ pub fn append(root: &Path, stem: &str, car: &mut Car, anchor: Mat4, suit: Option
     let sources = mesh::read_static_meshes(&tree)?;
     let draws = scene::read_static_draws(&tree, &sources)?;
     let mut animated = crate::interior_anim::Interior::load(root, stem, &tree, anchor)?;
-    let xml = std::fs::read_to_string(file(stem, "xml"))?;
+    let xml = grid_formats::game_fs::read_to_string(file(stem, "xml"))?;
     let dash = crate::dash::prepare(root, &xml, &tree, &draws)?;
     let mut groups = BTreeMap::new();
     for i in (0..tree.nodes.len()).filter(|&i| tree.name(i) == b"SHADERINSTANCE") {

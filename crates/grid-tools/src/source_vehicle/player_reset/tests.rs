@@ -83,7 +83,7 @@ fn speed(car: &Runtime) -> f32 {
 
 fn assets() -> (PathBuf, Vec<u8>) {
     let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-    let table = std::fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+    let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
     (root, table)
 }
 

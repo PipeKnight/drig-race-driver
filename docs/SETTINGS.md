@@ -22,8 +22,10 @@ Grammar:
 | Section | Key | Values | CLI equivalent |
 |---|---|---|---|
 | `[game]` | `root` | `auto` (default: search Steam) or a folder | `--game-root` |
+| | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
 | | `route` | `tracks/<region>/<track>/<route>` | `--route` |
 | | `car` | `cars/<stem>` name, e.g. `lac` (default) or `bmw` | `--car` |
+| | `livery` | the player's livery number `NN` of `cars/<stem>/livery_NN` (default 0, the original's). A number whose high-detail package is missing falls back to 0 with a log line. The event menu writes it for a mod livery ([MODS.md](MODS.md) section 5) | `--livery` |
 | | `opponent_cars` | `STEM[,STEM...]`, cycled over the opponents (default: the player's car) | `--opponent-cars` |
 | | `series` | `pro_tuned`, `touring`, `gt1`, `gt2`, `le_mans_series`: the free-race series; the route must be in its pool, the opponents are its original free-race field (docs/SERIES.md; GRID_SERIES_SEED fixes the draw) | `--series` |
 | | `series_seed` | the seed of the series' field and grid (career Le Mans races, F507); `GRID_SERIES_SEED` overrides it, else the clock | – |
@@ -45,7 +47,7 @@ Grammar:
 | | `speech`, `music` | 0..100, percent (default 100): the pause menu's Speech and Music Volume, saved for later (the port plays no speech or music yet) | none |
 | `[front_end]` | `show` | `on` (default) / `off`: the Race Options front end with Driver Aids before the race ([DRIVER_AIDS.md](DRIVER_AIDS.md)); never shown for scripted or autopilot runs | none |
 | `[front_end]` | `event_menu` | `on` (default) / `off`: Android starts in the event menu ([EVENT_MENU.md](EVENT_MENU.md)); off = the old direct start. The desktop opens the menu with `--menu` only | none |
-| `[event]` | `type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`, `difficulty`, `grid` | the event menu's last choice, written by the menu and read only by it ([EVENT_MENU.md](EVENT_MENU.md)) | none |
+| `[event]` | `type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`, `difficulty`, `grid`, `livery` | the event menu's last choice, written by the menu and read only by it ([EVENT_MENU.md](EVENT_MENU.md)) | none |
 | `[osd]` | `lap_timer`, `position`, `minimap`, `dials` | `on` (default) / `off`: the pause menu's Screen Setup, the HUD's lap group, race position, minimap and dial (docs/RACE_HUD.md) | none |
 | `[osd]` | `fps` | `on` / `off`: frame-rate counter at the top (FPS, mean and worst frame time of the last second) and one `frame_stats` log line per second; default `on` on Android, `off` on the desktop, where F9 toggles it ([ANDROID.md](ANDROID.md) "Frame rate") | none |
 | `[video]` | `render_height` | `auto`, `native` or rows 240..4320: the 3D view renders at most this many rows (window aspect) and is stretched over the window; HUD, menus and touch zones stay at the window's resolution (F556); never above native. `auto`: dynamic rows by the frame time (F556, F559, F571): 480-720 with the mobile preset; on the desktop from native down to half of native, rounded up to 24 rows, starting and staying at native while frames are on time (F573); on a high-DPI window (scale factor above 1) the ceiling is at most 1440 rows, upscaled (F642). Default `auto` on Android (mobile preset) and macOS (F642), `native` on other desktops ([ANDROID.md](ANDROID.md) "Frame rate") | none |
@@ -129,7 +131,7 @@ It holds `settings.ini`, the time-trial records (`playtest/time-trial-records.ts
 
 `grid-app` without `--game-root` and without `[game] root` searches the libraries and logs `game_root path=…`. The asset test `install::tests::discovers_the_installed_game` checks that discovery finds `GRID_GAME_ROOT` on this PC.
 
-**Not done:** the readers (about 88 `root.join(...)` sites in grid-app and grid-tools) still open exact paths. On Windows that is correct; routing them through `FileIndex::resolve` belongs to P7 (the Linux case-sensitivity run), which can measure which names actually differ.
+**Not done:** the readers still open exact paths (since 2026-11-27 all of them go through `grid_formats::game_fs`, the mods overlay of [MODS.md](MODS.md), which is the one place a case-insensitive lookup would go). On Windows that is correct; routing them through `FileIndex::resolve` belongs to P7 (the Linux case-sensitivity run), which can measure which names actually differ.
 
 ## 4. BP01 and DF01 from the user's grid.exe
 

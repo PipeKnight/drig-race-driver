@@ -196,7 +196,7 @@ fn load(root: &Path) -> Result<Loaded, Box<dyn std::error::Error>> {
     let surface_bytes = super::read(&root.join("surface_materials.xml"))?;
     let surface_doc = binxml::read(&surface_bytes)?;
     let surface_particles = kickup::surface_particles(&surface_doc);
-    let materials = kickup::read_materials(&std::fs::read_to_string(
+    let materials = kickup::read_materials(&grid_formats::game_fs::read_to_string(
         root.join("effects/particleMaterials.xml"),
     )?)?;
     let mut system_index: BTreeMap<String, usize> = BTreeMap::new();

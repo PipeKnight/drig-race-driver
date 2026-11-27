@@ -8,7 +8,7 @@ use std::{io::Read, path::Path};
 /// 0x732970 stores them). A missing file yields an empty list.
 pub fn load(root: &Path, route: &Route) -> Result<Vec<Light>, Box<dyn std::error::Error>> {
     let path = root.join(route.track_file("street_lights.xml"));
-    let file = match std::fs::File::open(&path) {
+    let file = match grid_formats::game_fs::open(&path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),

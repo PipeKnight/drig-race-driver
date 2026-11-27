@@ -1139,7 +1139,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn dial2_scene_and_osd_fonts_read() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let bytes = std::fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let bytes = crate::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
         let tree = crate::pssg::read_tree(&bytes).unwrap();
         let scene = read_scene(&tree).unwrap();
         assert_eq!(scene.textures.len(), 53);
@@ -1184,13 +1184,13 @@ mod tests {
                 println!("texture {} {}x{} {:?}", String::from_utf8_lossy(t.id), t.width, t.height, t.format);
             }
         }
-        let fonts = text_fonts(&std::fs::read(root.join("Osd/sceneconfig.xml")).unwrap()).unwrap();
+        let fonts = text_fonts(&crate::game_fs::read(root.join("Osd/sceneconfig.xml")).unwrap()).unwrap();
         assert_eq!(fonts.get("big_lap_number"), Some(&3));
         assert_eq!(fonts.get("race_time"), Some(&4));
         assert_eq!(fonts.get("name"), Some(&1));
         assert_eq!(fonts.get("drift_text"), Some(&2));
         for font in ["microgramma_osd.PSSG", "swiss_bold_osd_2d.PSSG", "micro_drift.pssg", "micro_lap.pssg", "swiss_time.pssg"] {
-            let bytes = std::fs::read(root.join("frontend/fonts").join(font)).unwrap();
+            let bytes = crate::game_fs::read(root.join("frontend/fonts").join(font)).unwrap();
             let tree = crate::pssg::read_tree(&bytes).unwrap();
             let parsed = read_font(&tree).unwrap();
             let glyphs = &parsed.glyphs;
@@ -1215,7 +1215,7 @@ mod tests {
     fn front_end_scenes_read_their_vertex_colours() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         for file in ["fePersistentDatabase.pssg", "feNonPersistentDatabase.pssg", "fe_DLC_0.pssg"] {
-            let bytes = std::fs::read(root.join("frontend").join(file)).unwrap();
+            let bytes = crate::game_fs::read(root.join("frontend").join(file)).unwrap();
             let tree = crate::pssg::read_tree(&bytes).unwrap();
             let scene = read_scene(&tree).unwrap_or_else(|e| panic!("{file}: {e}"));
             let meshes: Vec<&Mesh> = scene.nodes.iter().filter_map(|n| n.render.as_ref().map(|r| &r.mesh)).collect();

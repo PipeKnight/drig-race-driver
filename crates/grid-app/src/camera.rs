@@ -430,7 +430,7 @@ impl Views {
 
     pub fn load(root: &Path, stem: &str) -> Result<Self, String> {
         let path = grid_tools::install::resolve_case(root, &format!("cars/{stem}/cameras.xml"));
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let def = vehicle_views::read(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Self::from_definition(&def)
     }
@@ -2158,7 +2158,7 @@ pub fn profile_path() -> PathBuf {
 /// earlier authored chase with a log line.
 pub fn install(app: &mut App, root: &Path, stem: &str, fov: Fov) {
     let path = profile_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = grid_formats::game_fs::read_to_string(&path).unwrap_or_default();
     let views = Views::load(root, stem).unwrap_or_else(|error| {
         println!("drive_camera event=fallback error={error:?}");
         Views::fallback()
@@ -2272,7 +2272,7 @@ mod tests {
         let mut out = String::new();
         let mut previous: Option<f64> = None;
         let mut previous_sample: Option<Sample> = None;
-        for line in std::fs::read_to_string(input).unwrap().lines() {
+        for line in grid_formats::game_fs::read_to_string(input).unwrap().lines() {
             let t: f64 = line.split('\t').next().unwrap().parse().unwrap();
             let v: Vec<f32> = line.split('\t').map(|x| x.parse().unwrap()).collect();
             // Car +0x10 rows from CM02 captures (columns 73..), else the identity;
@@ -3283,7 +3283,7 @@ mod tests {
         let mut failed = Vec::new();
         for entry in std::fs::read_dir(root.join("cars")).unwrap() {
             let stem = entry.unwrap().file_name().to_string_lossy().into_owned();
-            if !root.join(format!("cars/{stem}/cameras.xml")).exists() {
+            if !grid_formats::game_fs::exists(root.join(format!("cars/{stem}/cameras.xml"))) {
                 continue;
             }
             cars += 1;
@@ -3305,7 +3305,7 @@ mod tests {
         let mut stems: Vec<String> = std::fs::read_dir(root.join("cars"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|s| root.join(format!("cars/{s}/cameras.xml")).exists())
+            .filter(|s| grid_formats::game_fs::exists(root.join(format!("cars/{s}/cameras.xml"))))
             .collect();
         stems.sort();
         for stem in stems {
@@ -3342,7 +3342,7 @@ mod tests {
         let Ok(path) = crate::dev::var("GRID_SHAKE_TABLE") else {
             return;
         };
-        let bytes = std::fs::read(path).unwrap();
+        let bytes = grid_formats::game_fs::read(path).unwrap();
         let header = 10 + u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
         let emulated: Vec<f32> = bytes[header..].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         assert_eq!(emulated.len(), SHAKE_TABLE);

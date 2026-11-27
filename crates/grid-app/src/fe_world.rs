@@ -285,7 +285,7 @@ pub fn drawn(scene: &osd::Scene<'_>, root: usize) -> (Vec<Placed>, usize) {
 
 /// Spawns the world and its camera; returns the camera (for the UI over it).
 pub fn install(app: &mut App, install_root: &Path, spec: &Spec) -> Result<Entity, String> {
-    let read = |p: &str| std::fs::read(install_root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let read = |p: &str| grid_formats::game_fs::read(install_root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes = read(spec.package)?;
     let tree = grid_formats::pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", spec.package))?;
     let scene = osd::read_scene(&tree).map_err(|e| format!("{}: {e}", spec.package))?;
@@ -578,7 +578,7 @@ mod tests {
     #[ignore = "needs the GRID install (GRID_GAME_ROOT)"]
     fn the_loading_world_reads_from_the_install() {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
-        let bytes = std::fs::read(Path::new(&root).join(LOADING.package)).unwrap();
+        let bytes = grid_formats::game_fs::read(Path::new(&root).join(LOADING.package)).unwrap();
         let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
         let scene = osd::read_scene(&tree).unwrap();
         let cam = scene.cameras.iter().find(|c| scene.nodes[c.node].id == "camera=load_cam").unwrap();
@@ -598,7 +598,7 @@ mod tests {
         let meshes = nodes.iter().filter(|p| scene.nodes[p.node].render.is_some()).count();
         assert_eq!((meshes, screens), (6, 16));
         // Every drawn texture is a stub in the database and full in the bundle.
-        let bundle_bytes = std::fs::read(Path::new(&root).join(LOADING.bundle)).unwrap();
+        let bundle_bytes = grid_formats::game_fs::read(Path::new(&root).join(LOADING.bundle)).unwrap();
         let bundle = grid_formats::pssg::read_tree(&bundle_bytes).unwrap();
         for name in ["extra_text.tga", "sky.tga", "tarmac_d.tga", "tarmac_logo.tga"] {
             let stub = scene.textures.iter().find(|t| t.id == name.as_bytes()).unwrap();
@@ -613,7 +613,7 @@ mod tests {
         assert!((camera.transform(30.).translation.x - -148.6768).abs() < 0.01);
         // The loading tweaks orbit it by at most about 0.1 rad about its
         // target, keeping the distance.
-        let render = std::fs::read_to_string(Path::new(&root).join("frontend/persistentdatarender.xml")).unwrap();
+        let render = grid_formats::game_fs::read_to_string(Path::new(&root).join("frontend/persistentdatarender.xml")).unwrap();
         let tweaks = crate::camera_noise::Tweaks::read(&render, LOADING.tweaks).unwrap();
         assert_eq!((tweaks.rotation[0], tweaks.rate), (0.1, 0.066));
         camera.noise = Some(crate::camera_noise::CameraNoise::new(tweaks));
@@ -632,7 +632,7 @@ mod tests {
         let cubes = grid_formats::osd::read_cubemaps(&bundle).unwrap();
         let ids: Vec<_> = cubes.iter().map(|c| (c.id.as_str(), c.size)).collect();
         assert_eq!(ids, [(LOADING.reflection, 128)]);
-        let params = std::fs::read_to_string(Path::new(&root).join("frontend/fe_paramcontrol.xml")).unwrap();
+        let params = grid_formats::game_fs::read_to_string(Path::new(&root).join("frontend/fe_paramcontrol.xml")).unwrap();
         let get = |name| group_value(&params, LOADING.lights, LOADING.zone, name);
         assert_eq!((get("r_gamma"), get("r_scale")), (Some(1.), Some(1.)));
         assert_eq!(group_value(&params, LOADING.lights, None, "r_gamma"), Some(1.5));

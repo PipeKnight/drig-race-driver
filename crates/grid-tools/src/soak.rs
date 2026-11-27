@@ -2235,7 +2235,7 @@ mod tests {
     fn no_road_at_tells_the_fall_start_from_the_failure_point() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let route = crate::route::Route::new("tracks/europe/istanbul_park/route_0").unwrap();
-        let bytes = std::fs::read(std::path::Path::new(&root).join(route.file("track.jpk"))).unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join(route.file("track.jpk"))).unwrap();
         let track = crate::track::Track::read(&bytes).unwrap();
         assert!(no_road_at(&track, [590.0, 11.95]));
         assert!(!no_road_at(&track, [604.14, 10.21]));
@@ -2258,7 +2258,7 @@ mod tests {
     fn hole_on_path_finds_the_pocket_a_piece_flew_over() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let route = crate::route::Route::new("tracks/europe/istanbul_park/route_0").unwrap();
-        let bytes = std::fs::read(std::path::Path::new(&root).join(route.file("track.jpk"))).unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join(route.file("track.jpk"))).unwrap();
         let track = crate::track::Track::read(&bytes).unwrap();
         assert_eq!(track.triangles_under([572.9, 12.9]), 1);
         assert_eq!(track.triangles_under([600.7, -13.2]), 0);

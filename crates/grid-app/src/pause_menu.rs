@@ -617,7 +617,7 @@ pub struct Labels(pub Option<Language>);
 impl Labels {
     pub fn load(root: &std::path::Path) -> Self {
         let path = root.join("language").join("language_eng.lng");
-        match std::fs::read(&path)
+        match grid_formats::game_fs::read(&path)
             .map_err(|e| e.to_string())
             .and_then(|b| grid_formats::language::read(&b).map_err(|e| e.to_string()))
         {
@@ -1636,7 +1636,7 @@ mod tests {
     fn menus_match_the_original_states_file() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = std::path::Path::new(&root);
-        let bytes = std::fs::read(root.join("system/states.bin")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("system/states.bin")).unwrap();
         let doc = grid_formats::binxml::read(&bytes).unwrap();
         let attr = |i: usize, key: &str| {
             doc.elements[i]

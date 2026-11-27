@@ -250,8 +250,8 @@ mod tests {
         let root = std::path::PathBuf::from(
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = crate::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = crate::game_fs::read(root.join("database/database.bin")).unwrap();
         let r = read(&schema, &data).unwrap();
         assert!(r.len() > 300);
         assert_eq!(select(&r, "lac_00").unwrap().unwrap().as_str(), "01");

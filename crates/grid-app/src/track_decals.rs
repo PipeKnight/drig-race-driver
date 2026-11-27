@@ -32,7 +32,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn installed_decal_group_and_vertex_alpha() {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT purchased resource root");
-        let bytes = std::fs::read(std::path::Path::new(&root).join("tracks/europe/donington/tracksplit.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join("tracks/europe/donington/tracksplit.pssg")).unwrap();
         let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
         let names = materials(&tree).unwrap();
         assert_eq!(names, BTreeSet::from(["don_decals_01".into(), "don_decals_02".into()]));

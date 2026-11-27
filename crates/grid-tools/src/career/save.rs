@@ -284,5 +284,5 @@ pub fn store(path: &std::path::Path, c: &Career) -> Result<(), Box<dyn std::erro
 }
 
 pub fn load(path: &std::path::Path) -> Result<Career, Box<dyn std::error::Error>> {
-    Ok(read(&std::fs::read_to_string(path)?)?)
+    Ok(read(&grid_formats::game_fs::read_to_string(path)?)?)
 }

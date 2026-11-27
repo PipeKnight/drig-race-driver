@@ -1114,7 +1114,7 @@ mod graphics_settings_tests {
                 } else if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("lighting.xml"))
                     && !path.to_string_lossy().contains("frontend")
                 {
-                    let lighting = grid_formats::track_environment::read_lighting(&std::fs::read(&path).unwrap()).unwrap();
+                    let lighting = grid_formats::track_environment::read_lighting(&grid_formats::game_fs::read(&path).unwrap()).unwrap();
                     let phong = Phong::from_lighting(&lighting, 18_000., false);
                     let phong = phong.unwrap_or_else(|| panic!("{}", path.display()));
                     assert!(phong.colour.iter().all(|c| c.is_finite() && *c >= 0.), "{}", path.display());
@@ -1328,7 +1328,7 @@ mod night_fill_consumed_fixture_tests {
             let environment = Environment::for_route(&root, &route).unwrap();
             assert_eq!(environment.mode(), mode);
             assert_eq!(environment.lighting_file.replace('\\', "/"), lighting_file);
-            let input = std::fs::read(root.join(&environment.lighting_file)).unwrap();
+            let input = grid_formats::game_fs::read(root.join(&environment.lighting_file)).unwrap();
             let sun_adaptation = grid_formats::track_lighting::read_sun_colour(&input).unwrap();
             let source = &environment.lighting;
             let raw_sun = source.rgb("backlight_suncolour").unwrap();

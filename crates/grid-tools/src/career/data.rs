@@ -558,18 +558,18 @@ impl Catalogue {
         let mut catalogue = Self::from_database(&crate::read_database(root)?)?;
         let rewards = root.join("gameconfig/rewards.xml");
         if rewards.exists() {
-            let bytes = std::fs::read(rewards)?;
+            let bytes = grid_formats::game_fs::read(rewards)?;
             catalogue.assist_rewards =
                 AssistRewards::from_document(&grid_formats::binxml::read(&bytes)?)?;
         }
         let ebay = root.join("gameconfig/ebay.xml");
         if ebay.exists() {
-            let bytes = std::fs::read(ebay)?;
+            let bytes = grid_formats::game_fs::read(ebay)?;
             catalogue.ebay = super::ebay::Settings::from_document(&grid_formats::binxml::read(&bytes)?)?;
         }
         let setup = root.join("gameconfig/season_leaderboards_setup.xml");
         if setup.exists() {
-            let bytes = std::fs::read(setup)?;
+            let bytes = grid_formats::game_fs::read(setup)?;
             catalogue.leaderboard_setup =
                 super::leaderboard::Setup::from_document(&grid_formats::binxml::read(&bytes)?)?;
         }

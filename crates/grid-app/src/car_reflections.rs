@@ -164,7 +164,7 @@ const MAIN_OBJ_SIZE: f32 = 0.004;
 fn route_refmap(root: &std::path::Path, route: &grid_tools::route::Route) -> (f32, f32) {
     let mut size = REFMAP_OBJ_SIZE;
     let mut dist = REFMAP_DIST;
-    if let Ok(bytes) = std::fs::read(root.join(route.file("route_overrides.xml")))
+    if let Ok(bytes) = grid_formats::game_fs::read(root.join(route.file("route_overrides.xml")))
         && let Ok(document) = grid_formats::binxml::read(&bytes)
         && let Some(values) = document.elements.iter().find(|e| e.name == "default")
     {
@@ -732,7 +732,7 @@ mod tests {
                 let each: Vec<Option<Vec3>> = ["land.pssg", "tracksplit.pssg"]
                     .into_iter()
                     .map(|file| {
-                        let bytes = std::fs::read(root.join(route.track_file(file))).ok()?;
+                        let bytes = grid_formats::game_fs::read(root.join(route.track_file(file))).ok()?;
                         static_node(&grid_formats::pssg::read_tree(&bytes).ok()?)
                     })
                     .collect();

@@ -438,7 +438,7 @@ struct Live {
 
 /// Adds the panel to the loading app, lit for the world's `camera`.
 pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String> {
-    let read = |p: &str| std::fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let spec = &crate::fe_world::LOADING;
     let bytes = read(spec.package)?;
     let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", spec.package))?;
@@ -476,7 +476,7 @@ pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String>
         let path = ["PSSG", "pssg"]
             .iter()
             .map(|ext| format!("frontend/fonts/{}.{ext}", l.layout.font))
-            .find(|p| root.join(p).is_file())
+            .find(|p| grid_formats::game_fs::is_file(root.join(p)))
             .ok_or(format!("font {} missing", l.layout.font))?;
         let bytes = read(&path)?;
         let tree = pssg::read_tree(&bytes).map_err(|e| format!("{path}: {e}"))?;
@@ -822,7 +822,7 @@ mod tests {
         let root = std::env::var("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
         let root = Path::new(&root);
         let spec = &crate::fe_world::LOADING;
-        let bytes = std::fs::read(root.join(spec.package)).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join(spec.package)).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let scene = osd::read_scene(&tree).unwrap();
         let lines = lines(&scene).unwrap();
@@ -844,7 +844,7 @@ mod tests {
                 assert!(v.z < 0. && ndc.x.abs() < 1.2 && ndc.y.abs() < 1.2, "line {} in {} ends off screen: {ndc:?}", l.line, n + 1);
             }
         }
-        let common = std::fs::read_to_string(root.join("frontend/persistentdatacommon.xml")).unwrap();
+        let common = grid_formats::game_fs::read_to_string(root.join("frontend/persistentdatacommon.xml")).unwrap();
         assert_eq!(Timing::read(&common), Some(TIMING));
         let fonts: Vec<_> = lines.iter().map(|l| root.join(format!("frontend/fonts/{}.PSSG", l.layout.font))).collect();
         assert!(fonts.iter().all(|f| f.is_file() || f.with_extension("pssg").is_file()), "{fonts:?}");

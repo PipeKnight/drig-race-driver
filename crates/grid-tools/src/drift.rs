@@ -251,7 +251,7 @@ impl Settings {
 
     /// `gameconfig/drift.xml` of the installation.
     pub fn load(root: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join("gameconfig/drift.xml"))?;
+        let bytes = grid_formats::game_fs::read(root.join("gameconfig/drift.xml"))?;
         Ok(Self::from_document(&grid_formats::binxml::read(&bytes)?)?)
     }
 }
@@ -263,7 +263,7 @@ pub fn close_drift_flags(
     route: &crate::route::Route,
 ) -> Result<Vec<[f32; 3]>, Box<dyn std::error::Error>> {
     use grid_formats::{entities, pssg};
-    let read = |path: String| std::fs::read(root.join(path));
+    let read = |path: String| grid_formats::game_fs::read(root.join(path));
     let placements = read(route.file("objects.ens"))?;
     let types = read(route.track_file("objecttypes.pssg"))?;
     let placements = pssg::read_tree(&placements)?;

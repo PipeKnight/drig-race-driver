@@ -88,7 +88,7 @@ mod tests {
                 let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
                 let base = if matches!(stem, "main" | "lib" | "mod") { parent.to_owned() } else { parent.join(stem) };
                 for candidate in [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")] {
-                    if let Ok(module) = std::fs::read_to_string(&candidate) {
+                    if let Ok(module) = grid_formats::game_fs::read_to_string(&candidate) {
                         out.push((candidate, module));
                         break;
                     }
@@ -110,7 +110,7 @@ mod tests {
         }
         let (mut modules, mut with_device, mut outside) = (0, 0, Vec::new());
         for file in &files {
-            let text = std::fs::read_to_string(file).expect("read a source file");
+            let text = grid_formats::game_fs::read_to_string(file).expect("read a source file");
             for (path, module) in test_modules(file, &text) {
                 modules += 1;
                 if DEVICE.iter().any(|call| module.contains(call)) {

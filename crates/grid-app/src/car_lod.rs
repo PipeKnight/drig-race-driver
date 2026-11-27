@@ -21,7 +21,7 @@ static SETTING: OnceLock<Option<Setting>> = OnceLock::new();
 pub fn load(root: &Path) {
     let enabled = crate::dev::var("GRID_CAR_LOD").map_or(true, |v| v != "0");
     let setting = enabled
-        .then(|| std::fs::read_to_string(root.join("cars/carlodsettings.xml")).ok())
+        .then(|| grid_formats::game_fs::read_to_string(root.join("cars/carlodsettings.xml")).ok())
         .flatten()
         .and_then(|text| Setting::parse(&text, race_set(QUALITY)));
     match &setting {

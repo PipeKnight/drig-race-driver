@@ -12,7 +12,7 @@ use bevy::{
 };
 use grid_formats::{pssg, scene, texture};
 use grid_tools::{environment::Environment, route::Route};
-use std::{error::Error, fs, path::Path};
+use std::{error::Error, path::Path};
 
 const ATLAS_SIZE: u32 = 128;
 const MAX_CARS: usize = 20;
@@ -67,7 +67,7 @@ pub(crate) struct GroundAo {
 }
 
 fn read_shape(path: &Path, layer: u32) -> Result<(Shape, Vec<u8>), Box<dyn Error>> {
-    let data = fs::read(path)?;
+    let data = grid_formats::game_fs::read(path)?;
     let tree = pssg::read_tree(&data)?;
     let root = (0..tree.nodes.len())
         .find(|&node| {

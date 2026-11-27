@@ -25,7 +25,7 @@ pub(crate) fn race_app_on(route: grid_tools::route::Route, models: &[&str], laps
     use grid_tools::car::Car;
     let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
     let root = Path::new(&root);
-    let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+    let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
     let table = read("GRID_CONTACT_DIRECTIONS");
     let events = Some(
         grid_tools::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap(),
@@ -894,8 +894,8 @@ fn a_time_limited_le_mans_race_ends_at_the_limit_and_ranks_by_progress() {
             .unwrap()
             .with_time_limit(LIMIT)
             .unwrap();
-        let schema = std::fs::read(root.join("database/schema.bin")).unwrap();
-        let data = std::fs::read(root.join("database/database.bin")).unwrap();
+        let schema = grid_formats::game_fs::read(root.join("database/schema.bin")).unwrap();
+        let data = grid_formats::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = grid_formats::database::read(&schema, &data).unwrap();
         let lac = grid_tools::series::lemans_class(&db, &grid_tools::car::Car::new("lac").unwrap())
             .unwrap();

@@ -89,7 +89,7 @@ impl Settings {
     /// From the car's carsetup row, its gear.ini and engine.ini, and the
     /// Gearwhine CollisionInfo.
     pub fn load(root: &Path, car: &Car) -> Result<Self, String> {
-        let read = |path: &str| std::fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"));
+        let read = |path: &str| grid_formats::game_fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"));
         let setup = read("audio/carsetup.bin")?;
         let setup = audio_car_setup::read(&setup, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
         let gear = read(setup.gear_ini)?;

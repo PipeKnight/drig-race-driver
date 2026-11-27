@@ -202,7 +202,7 @@ impl RuleSet {
 
     /// `gameconfig/rules.xml` of the installation at `root`.
     pub fn load(root: &Path, format: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let bytes = std::fs::read(root.join("gameconfig/rules.xml"))?;
+        let bytes = grid_formats::game_fs::read(root.join("gameconfig/rules.xml"))?;
         Self::parse(&grid_formats::binxml::read(&bytes)?, format)
     }
 }

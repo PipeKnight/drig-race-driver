@@ -47,7 +47,7 @@ fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+    grid_formats::game_fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Interleaved PCM16 of a WIP record: the four-byte prefix is skipped

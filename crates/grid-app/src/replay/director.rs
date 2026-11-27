@@ -363,7 +363,7 @@ impl Director {
 
     pub fn load(root: &std::path::Path, route: &grid_tools::route::Route) -> Result<Self, String> {
         let path = root.join(route.file("replay_camera_config.xml"));
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let config = replay_cameras::read(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self::from_config(&config))
     }

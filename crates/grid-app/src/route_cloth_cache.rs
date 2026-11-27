@@ -172,12 +172,12 @@ pub(crate) fn append(
     }
     let asset_path = root.join(route.track_file("cloth.xml"));
     let cache_path = root.join(route.file("clothFile.bin"));
-    if !asset_path.is_file() || !cache_path.is_file() {
+    if !grid_formats::game_fs::is_file(&asset_path) || !grid_formats::game_fs::is_file(&cache_path) {
         return Ok(());
     }
-    let xml = std::fs::read(asset_path)?;
+    let xml = grid_formats::game_fs::read(asset_path)?;
     let shapes = shapes(&xml)?;
-    let states = states(&std::fs::read(cache_path)?)?;
+    let states = states(&grid_formats::game_fs::read(cache_path)?)?;
     if states.is_empty() {
         return Ok(());
     }

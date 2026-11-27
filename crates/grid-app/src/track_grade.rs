@@ -29,10 +29,10 @@ const COLOUR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const LUMINANCE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::error::Error>> {
-    let global = std::fs::read(root.join("postprocess/effects.xml"))?;
+    let global = grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?;
     let mut selected = None;
     for path in [route.file("effects.xml"), route.track_file("effects.xml")] {
-        match std::fs::read(root.join(&path)) {
+        match grid_formats::game_fs::read(root.join(&path)) {
             Ok(bytes) => {
                 selected = Some((path, bytes));
                 break;
@@ -41,8 +41,8 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
             Err(error) => return Err(error.into()),
         }
     }
-    let render = std::fs::read(root.join("frontend/persistentdatarender.xml"))?;
-    let common = std::fs::read(root.join("frontend/persistentdatacommon.xml"))?;
+    let render = grid_formats::game_fs::read(root.join("frontend/persistentdatarender.xml"))?;
+    let common = grid_formats::game_fs::read(root.join("frontend/persistentdatacommon.xml"))?;
     let effects = race_postprocess::read(
         &global,
         selected.as_ref().map(|(_, bytes)| bytes.as_slice()),

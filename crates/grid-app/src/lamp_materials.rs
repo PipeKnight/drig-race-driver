@@ -441,7 +441,7 @@ mod tests {
         let mut car = super::super::load(
             std::path::Path::new(&root),
             &grid_tools::route::Route::default(),
-            &grid_tools::car::Car::default(),
+            (&grid_tools::car::Car::default(), 0),
             "LOD0_",
             false,
             false,

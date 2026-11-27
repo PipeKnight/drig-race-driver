@@ -478,7 +478,7 @@ mod tests {
                 ("_lowLOD.pssg", "_gen_low.pssg"),
             ] {
                 let source = model.file(detail);
-                if !root.join(&source).is_file() {
+                if !grid_formats::game_fs::is_file(root.join(&source)) {
                     continue;
                 }
                 let bytes = crate::read(&root.join(&source)).unwrap();

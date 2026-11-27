@@ -575,7 +575,7 @@ impl Rules {
     pub fn load(root: &Path) -> Result<Self, String> {
         let read = |name: &str| {
             let path = root.join("audio").join(name);
-            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+            grid_formats::game_fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
         };
         Self::parse(&read("eventSpeech.bin")?, Bank::parse(&read("audioEventSpeech.bin")?)?)
     }
@@ -3481,7 +3481,7 @@ mod tests {
         assert_eq!(rules.settings.minimum_silence, 7.);
         assert_eq!((rules.settings.max_in_queue, rules.settings.reduction, rules.settings.previous_queue), (5, 5, 5));
         assert_eq!(rules.bank.speeches.len(), 907);
-        let bytes = std::fs::read(root.join("audio/eventSpeech.bin")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("audio/eventSpeech.bin")).unwrap();
         let unknown = rules.unknown_params(&bytes);
         println!("speech version=1 unknown_params={unknown:?}");
         assert_eq!(unknown, Vec::<String>::new());

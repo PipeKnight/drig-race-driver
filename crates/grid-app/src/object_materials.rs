@@ -307,7 +307,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn shibuya_big_screens_add_their_emissive_map() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let bytes = std::fs::read(std::path::Path::new(&root).join("tracks/japan/shibuya/objects.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join("tracks/japan/shibuya/objects.pssg")).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let emissive = emissive_materials(&tree).unwrap();
         let screens: Vec<_> = emissive.keys().filter(|k| k.starts_with("objects/big_screen")).collect();
@@ -345,7 +345,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn detroit_stand_glass_does_not_use_the_concrete_fence_cutout() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let bytes = std::fs::read(std::path::Path::new(&root).join("tracks/usa/detroit/objects.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join("tracks/usa/detroit/objects.pssg")).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let glass = glass_materials(&tree).unwrap();
         let stand = "objects/gg_building_grandstand_01_j_04";
@@ -655,7 +655,7 @@ mod sidedness_tests {
             ("usa/detroit", "concrete_fence_white_end_01", ""),
             ("europe/donington", "building_grandstand_01_g_01", "building_m_01"),
         ] {
-            let bytes = std::fs::read(root.join("tracks").join(track).join("objects.pssg")).unwrap();
+            let bytes = grid_formats::game_fs::read(root.join("tracks").join(track).join("objects.pssg")).unwrap();
             let tree = pssg::read_tree(&bytes).unwrap();
             let materials = two_sided_materials(&tree).unwrap();
             assert!(materials.contains(&format!("objects/{selected}")), "{track}");

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1011](F1011.md) | 2026-11-30 | Mods folder: player mods shadow install files, extra liveries beside the originals |
 | [F1010](F1010.md) | 2026-11-30 | Project site: the owner's disclaimer stays in the README only |
 | [F1009](F1009.md) | 2026-11-30 | Project site: Support DRIG section; progress chart draws late-starting series from their first measurement |
 | [F1008](F1008.md) | 2026-11-30 | DRIG project website on GitHub Pages |

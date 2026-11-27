@@ -89,7 +89,7 @@ fn attr<'a>(e: &binxml::Element<'a>, name: &str) -> Option<&'a str> {
         .map(|(_, v)| *v)
 }
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let bytes = std::fs::read(path)?;
+    let bytes = grid_formats::game_fs::read(path)?;
     if bytes.len() > limit {
         return Err("tyre audio source exceeds bound".into());
     }

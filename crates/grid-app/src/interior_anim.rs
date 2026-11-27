@@ -50,7 +50,7 @@ impl Interior {
     /// `anchor`; `None` without the file.
     pub fn load(root: &Path, stem: &str, tree: &pssg::Tree, anchor: Mat4) -> Result<Option<Self>, Box<dyn Error>> {
         let path = grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}_anims.pssg"));
-        if !path.is_file() {
+        if !grid_formats::game_fs::is_file(&path) {
             return Ok(None);
         }
         let sets = neanim::read_sets(&pssg::read_tree(&read(&path)?)?)?;

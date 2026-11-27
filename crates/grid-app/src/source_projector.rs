@@ -391,7 +391,7 @@ pub(crate) fn transport_intensity(normalized_source_weight: f32) -> Result<f32, 
 /// No fallback to a particular track and no generated replacement cookie.
 pub(crate) fn load_cookie(root: &Path, route: &Route) -> Result<(Image, String), String> {
     let relative = route.track_file("headlights.pssg");
-    let bytes = std::fs::read(root.join(&relative)).map_err(|e| format!("{relative}: {e}"))?;
+    let bytes = grid_formats::game_fs::read(root.join(&relative)).map_err(|e| format!("{relative}: {e}"))?;
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("source headlight container exceeds diagnostic bound".into());
     }
@@ -621,8 +621,8 @@ mod tests {
         let dir = std::path::PathBuf::from(
             crate::dev::var_os("GRID_BEVY_SHADER_DIR").expect("set primary shader path"),
         );
-        let l = std::fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
-        let f = std::fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
+        let l = grid_formats::game_fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
+        let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
         let (pl, pf) = patch_pair(&l, &f, true, params()).unwrap();
         assert_eq!(pl.matches(ADAPTER_MARKER).count(), 1);
         assert_eq!(pf.matches(ADAPTER_MARKER).count(), 1);
@@ -711,7 +711,7 @@ mod actual_shader_asset_ecs_tests {
         let dir = std::path::PathBuf::from(
             crate::dev::var_os("GRID_BEVY_SHADER_DIR").expect("GRID_BEVY_SHADER_DIR required"),
         );
-        std::fs::read_to_string(dir.join(name)).unwrap()
+        grid_formats::game_fs::read_to_string(dir.join(name)).unwrap()
     }
     fn wgsl(shader: &Shader) -> &str {
         match &shader.source {

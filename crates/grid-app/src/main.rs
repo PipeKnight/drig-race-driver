@@ -970,7 +970,7 @@ fn diffuse(material: &str, model: &CarModel) -> Option<String> {
 fn read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use std::io::Read;
     // The path in the error: on a phone a missing pushed file must be named.
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = grid_formats::game_fs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let limit = 256 * 1024 * 1024;
     if file.metadata()?.len() > limit {
         return Err("resource exceeds viewer limit".into());
@@ -999,7 +999,7 @@ fn track_label(route: &Route) -> String {
 fn load(
     root: &Path,
     route: &Route,
-    model: &CarModel,
+    (model, livery): (&CarModel, usize),
     lod: &str,
     track: bool,
     include_batches: bool,
@@ -1011,7 +1011,7 @@ fn load(
     };
     load_package(
         root,
-        (route, model),
+        (route, model, livery),
         lod,
         track,
         include_batches,
@@ -1022,7 +1022,7 @@ fn load(
 
 fn load_package(
     root: &Path,
-    (route, model): (&Route, &CarModel),
+    (route, model, livery): (&Route, &CarModel, usize),
     lod: &str,
     track: bool,
     include_batches: bool,
@@ -1158,7 +1158,7 @@ fn load_package(
     let texture_paths = if track {
         vec![mesh_path.to_owned()]
     } else {
-        vec![model.livery(0), model.file("_gen_high.pssg")]
+        vec![model.livery(livery), model.file("_gen_high.pssg")]
     };
     for path in texture_paths {
         let bytes = read(&root.join(&path))?;
@@ -1275,7 +1275,7 @@ fn append_land(
         println!("source_land appended=false draws=0 source={file} reason=valid-empty-optional-package physics=unchanged");
         return Ok(());
     }
-    let land = load_package(root, (route, model), "LOD0_", true, false, &file, false)?;
+    let land = load_package(root, (route, model, 0), "LOD0_", true, false, &file, false)?;
     let draws = land.parts.len();
     for mut part in land.parts {
         part.name = format!("land/{}", part.name);
@@ -1308,10 +1308,10 @@ fn append_route_split(
     car: &mut Car,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let file = route.file("routesplit.pssg");
-    if !root.join(&file).is_file() {
+    if !grid_formats::game_fs::is_file(root.join(&file)) {
         return Ok(());
     }
-    let split = load_package(root, (route, model), "LOD0_", true, false, &file, false)?;
+    let split = load_package(root, (route, model, 0), "LOD0_", true, false, &file, false)?;
     let draws = split.parts.len();
     for mut part in split.parts {
         part.name = format!("route/{}", part.name);
@@ -1359,7 +1359,7 @@ fn ornament_types(
 ) -> Result<ornament_lod::Levels, Box<dyn std::error::Error>> {
     let mut distances: BTreeMap<String, [f32; 3]> = BTreeMap::new();
     let path = root.join(route.file("ornament_attributes.xml"));
-    if path.is_file() {
+    if grid_formats::game_fs::is_file(&path) {
         let bytes = read(&path)?;
         let document = binxml::read(&bytes)?;
         for element in document.elements.iter().filter(|e| e.name == "ornament_attributes") {
@@ -1610,7 +1610,7 @@ fn append_objects(
     ] {
         // Not every track ships the Le Mans sponsor package (Long Beach has
         // none); a binding that needs it still fails as unresolved below.
-        if container == "lemans_sponsors.pssg" && !root.join(&path).is_file() {
+        if container == "lemans_sponsors.pssg" && !grid_formats::game_fs::is_file(root.join(&path)) {
             continue;
         }
         let bytes = read(&root.join(path))?;
@@ -2037,7 +2037,7 @@ fn main() {
 /// pushed or imported into the app's storage (docs/ANDROID.md), else the
 /// Steam libraries.
 fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(match root {
+    let root = match root {
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
         None => grid_tools::install::discover(&grid_tools::install::steam_roots()).map_err(
@@ -2047,7 +2047,29 @@ fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error
                 )
             },
         )?,
-    })
+    };
+    install_mods(&root);
+    Ok(root)
+}
+
+/// Applies the player's mods folder over `root` once per process (docs/MODS.md),
+/// with one `mods ...` summary line. Without mod files nothing is installed and
+/// every read takes the original path.
+fn install_mods(root: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Some(dir) = settings::mods_dir() else {
+            println!("mods off");
+            return;
+        };
+        match grid_formats::game_fs::Overlay::scan(root, &dir) {
+            Ok(overlay) => {
+                println!("{}", overlay.report().line());
+                grid_formats::game_fs::install(overlay);
+            }
+            Err(error) => eprintln!("mods dir={}: {error}; running without mods", dir.display()),
+        }
+    });
 }
 fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn std::error::Error>> {
     let bytes = read(&root.join(route.file("track.jpk")))?;
@@ -2167,7 +2189,7 @@ fn append_car(
     m: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let prefix = model_prefix(m);
-    let mut source = load(root, &Route::default(), model, lod, false, false)?;
+    let mut source = load(root, &Route::default(), (model, 0), lod, false, false)?;
     for part in &mut source.parts {
         part.material = format!("{prefix}{}", part.material);
         for matrix in &mut part.matrices {
@@ -2344,16 +2366,46 @@ fn low_lod(
     low
 }
 /// Shipped high-detail liveries `livery_00..` of a model (Lacetti 10, BMW 13).
+/// The installation's own: liveries a mod adds are the player's choice only
+/// (docs/MODS.md section 5), so the opponents' field stays the original's.
 fn livery_count(root: &Path, model: &CarModel) -> usize {
     (0..100)
         .take_while(|&i| root.join(model.livery(i)).is_file())
         .count()
 }
 /// Opponent `k`'s livery index: the series entry's, else its own shipped
-/// livery (01, 02, ...; the player keeps 00).
-fn opponent_livery(root: &Path, model: &CarModel, series_liveries: &[Option<usize>], k: usize) -> usize {
+/// livery (01, 02, ...; the player keeps 00). An opponent in the player's
+/// car whose own livery is the player's chosen one wears 00 instead.
+fn opponent_livery(
+    root: &Path,
+    model: &CarModel,
+    series_liveries: &[Option<usize>],
+    k: usize,
+    player: (&CarModel, usize),
+) -> usize {
     let count = livery_count(root, model).max(1);
-    series_liveries.get(k - 1).copied().flatten().filter(|&i| i < count).unwrap_or(k % count)
+    series_liveries.get(k - 1).copied().flatten().filter(|&i| i < count).unwrap_or_else(|| {
+        let own = k % count;
+        if own != 0 && own == player.1 && model.stem() == player.0.stem() { 0 } else { own }
+    })
+}
+/// The player's livery number: `wanted` when its high-detail package
+/// exists (from the installation or a mod), else 00. Logs the choice when it
+/// is not the default.
+fn choose_player_livery(root: &Path, model: &CarModel, wanted: usize) -> usize {
+    if wanted == 0 {
+        return 0;
+    }
+    if !grid_formats::game_fs::is_file(root.join(model.livery(wanted))) {
+        println!("player_livery wanted={wanted:02} car={} missing; using 00", model.stem());
+        return 0;
+    }
+    let source = grid_formats::game_fs::extra_liveries(model.stem())
+        .into_iter()
+        .find(|(n, _)| *n == wanted)
+        .map_or_else(|| "install".to_owned(), |(_, m)| format!("mod:{m}"));
+    println!("player_livery index={wanted:02} car={} source={source}", model.stem());
+    wanted
 }
 
 /// Livery package `livery_NN` of field model `m`, keyed like its textures.
@@ -2508,6 +2560,7 @@ pub(crate) fn race_app(
         .transpose()?;
     let mut series = profile.series.clone();
     let mut car_chosen = profile.car.is_some();
+    let mut wanted_livery = profile.livery.unwrap_or(0);
     // Opponent k's livery package in a series event (docs/SERIES.md).
     let mut series_liveries: Vec<Option<usize>> = profile
         .opponent_liveries
@@ -2802,6 +2855,12 @@ pub(crate) fn race_app(
             "--car" => {
                 player_car = CarModel::new(&args.next().ok_or("--car needs a cars/<stem> name")?)?;
                 car_chosen = true;
+            }
+            "--livery" => {
+                wanted_livery = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("--livery needs a livery number")?
             }
             "--series" => {
                 let name = args.next().ok_or("--series needs a series name")?.to_ascii_lowercase();
@@ -3440,7 +3499,7 @@ pub(crate) fn race_app(
     println!("game_root path={}", root.display());
     // The first loader's error names only an OS error; say what is missing.
     #[cfg(target_os = "android")]
-    if !root.join("tracks").is_dir() {
+    if !grid_formats::game_fs::is_dir(root.join("tracks")) {
         return Err(format!(
             "no game data in {}: this APK carries none; start the app again to import your GRID folder, or push the data (docs/ANDROID.md)",
             root.display()
@@ -3474,6 +3533,7 @@ pub(crate) fn race_app(
         }
         println!("{}", event.log_line());
     }
+    let player_livery = choose_player_livery(&root, &player_car, wanted_livery);
     // Persisted play preferences never configure controlled tools, captures or probes.
     // This uses parsed mode state, not car/route/profile identity or a filename whitelist.
     let display_research = reference || smoke_policy_explicit || native_smoke_arm.is_some()
@@ -4350,7 +4410,7 @@ pub(crate) fn race_app(
                 let parameters = Parameters::new(&ai, difficulty, |_| 1.)?;
                 let characteristics = match &ai_characteristics {
                     Some(path) => grid_tools::ai_driver::read_characteristics(
-                        &std::fs::read_to_string(path)?,
+                        &grid_formats::game_fs::read_to_string(path)?,
                     )?,
                     None => Vec::new(),
                 };
@@ -4606,7 +4666,7 @@ pub(crate) fn race_app(
     let mut car = if collision {
         load_collision(&root, &route)?
     } else {
-        load(&root, &route, &player_car, &lod, track, include_batches)?
+        load(&root, &route, (&player_car, player_livery), &lod, track, include_batches)?
     };
     // Distinct car models of the field (0 = the player's) and each car's model.
     let mut field = Field {
@@ -4715,11 +4775,14 @@ pub(crate) fn race_app(
             let opponents = driving.as_ref().and_then(|d| d.opponents.as_ref()).map_or(&[][..], |o| &o.multi.cars[1..]);
             let stems: Vec<&str> = (1..=opponents.len()).map(|k| field.models[field.car_model[k]].stem()).collect();
             // Each car's suit from its livery (docs/COCKPIT.md "Suit tint"):
-            // the player wears livery 00.
-            let liveries: Vec<String> = std::iter::once(format!("{}_00", player_car.stem()))
+            // the player wears the chosen livery; a mod's livery has no suit
+            // of its own and keeps 00's.
+            let suit_livery = if player_livery < livery_count(&root, &player_car) { player_livery } else { 0 };
+            let liveries: Vec<String> = std::iter::once(format!("{}_{suit_livery:02}", player_car.stem()))
                 .chain((1..=opponents.len()).map(|k| {
                     let model = &field.models[field.car_model[k]];
-                    format!("{}_{:02}", model.stem(), opponent_livery(&root, model, &series_liveries, k))
+                    let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
+                    format!("{}_{index:02}", model.stem())
                 }))
                 .collect();
             let suits = suit::read(&root, &liveries).unwrap_or_else(|error| {
@@ -4756,7 +4819,7 @@ pub(crate) fn race_app(
             for k in 1..opponents.multi.cars.len() {
                 let m = field.car_model[k];
                 let model = &field.models[m];
-                let index = opponent_livery(&root, model, &series_liveries, k);
+                let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
                 car.liveries.push(load_livery(&root, model, m, index)?);
             }
             println!(
@@ -5367,7 +5430,7 @@ pub(crate) fn race_app(
             // The virtual race's driver skill: the player 1.0 (0x62B170 without a
             // driver row), opponent k its characteristics row's virtual_performance.
             let characteristics = match &ai_characteristics {
-                Some(path) => grid_tools::ai_driver::read_characteristics(&std::fs::read_to_string(path)?)?,
+                Some(path) => grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(path)?)?,
                 None => Vec::new(),
             };
             let performances: Vec<f32> = (0..12)
@@ -8557,7 +8620,7 @@ mod driving_tests {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         let root = Path::new(&root);
         let bmw = CarModel::new(grid_tools::car::BMW).unwrap();
-        let car = load(root, &Route::default(), &bmw, "LOD0_", false, false).unwrap();
+        let car = load(root, &Route::default(), (&bmw, 0), "LOD0_", false, false).unwrap();
         let runtime =
             grid_tools::source_vehicle::Runtime::load(root, &Route::default(), &bmw, "slot_00", 1)
                 .unwrap();
@@ -8700,12 +8763,12 @@ mod driving_tests {
                 let mut track_car = None;
                 for r in 0..10 {
                     let route = Route::new(&format!("tracks/{region}/{track}/route_{r}")).unwrap();
-                    if !root.join(route.file("routesplit.pssg")).is_file() {
+                    if !grid_formats::game_fs::is_file(root.join(route.file("routesplit.pssg"))) {
                         continue;
                     }
                     let car = track_car.get_or_insert_with(|| {
                         let file = route.track_file("tracksplit.pssg");
-                        load_package(root, (&route, &model), "LOD0_", true, false, &file, false)
+                        load_package(root, (&route, &model, 0), "LOD0_", true, false, &file, false)
                             .unwrap()
                     });
                     let mut car = Car {
@@ -8754,7 +8817,7 @@ mod driving_tests {
         let car = load(
             root,
             &Route::default(),
-            &CarModel::default(),
+            (&CarModel::default(), 0),
             "LOD0_",
             false,
             false,
@@ -8847,13 +8910,13 @@ mod driving_tests {
     #[test]
     #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
     fn body_geometry_keyboard_pause_reset_and_failure_recovery() {
-        let table = std::fs::read(crate::dev::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(crate::dev::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         exercise_keyboard_recovery(Some(&table), false);
     }
     #[test]
     #[ignore = "requires purchased sources and private body/deformation inputs"]
     fn deformation_keyboard_pause_reset_and_failure_recovery() {
-        let table = std::fs::read(crate::dev::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let table = grid_formats::game_fs::read(crate::dev::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
         exercise_keyboard_recovery(Some(&table), true);
     }
     /// F864: each field's dents projected from a part's fixed data have the bits
@@ -8866,7 +8929,7 @@ mod driving_tests {
         use std::time::Instant;
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let read_env = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+        let read_env = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
         let mut runtime =
             grid_tools::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let mut geometry = runtime
@@ -8881,7 +8944,7 @@ mod driving_tests {
             grid_tools::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS"))
                 .unwrap(),
         );
-        let car = load(root, &Route::default(), &CarModel::default(), "LOD0_", false, false)
+        let car = load(root, &Route::default(), (&CarModel::default(), 0), "LOD0_", false, false)
             .unwrap();
         let selected: Vec<_> = car
             .parts
@@ -8979,7 +9042,7 @@ mod driving_tests {
     fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let read_env = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
+        let read_env = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
         let mut runtime =
             grid_tools::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
         let mut geometry = runtime
@@ -9000,7 +9063,7 @@ mod driving_tests {
         let car = load(
             root,
             &Route::default(),
-            &CarModel::default(),
+            (&CarModel::default(), 0),
             "LOD0_",
             false,
             false,
@@ -9414,13 +9477,13 @@ mod driving_tests {
         });
         if table.is_some() {
             let parameters =
-                std::fs::read(crate::dev::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
+                grid_formats::game_fs::read(crate::dev::var_os("GRID_BODY_EVENT_PARAMETERS").unwrap()).unwrap();
             runtime.body_events =
                 Some(grid_tools::body_impact_parameters::read(&parameters).unwrap());
         }
         if deformation {
             let (limit, bulk) = grid_tools::deformation_parameters::read(
-                &std::fs::read(crate::dev::var_os("GRID_DEFORMATION_PARAMETERS").unwrap()).unwrap(),
+                &grid_formats::game_fs::read(crate::dev::var_os("GRID_DEFORMATION_PARAMETERS").unwrap()).unwrap(),
             )
             .unwrap();
             runtime
@@ -10178,7 +10241,7 @@ mod driving_tests {
         // Track and prop contacts as in the owner's build, when available.
         let geometry = crate::dev::var_os("GRID_CONTACT_DIRECTIONS").map(|path| {
             runtime
-                .prepare_body_geometry(root, &std::fs::read(path).unwrap())
+                .prepare_body_geometry(root, &grid_formats::game_fs::read(path).unwrap())
                 .unwrap()
         });
         let start = StartSequence::load(root, route).unwrap();
@@ -10443,7 +10506,7 @@ mod driving_tests {
             CarModel::new("bmw").unwrap(),
             CarModel::new("stk").unwrap(),
         ];
-        let mut car = load(&root, &Route::default(), &models[0], "LOD0_", false, false).unwrap();
+        let mut car = load(&root, &Route::default(), (&models[0], 0), "LOD0_", false, false).unwrap();
         let bare = tread_sources(
             &car,
             &Field {

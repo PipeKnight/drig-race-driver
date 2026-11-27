@@ -969,7 +969,7 @@ pub fn run_supervised_from(
             if let Some(status) = current.try_wait()? {
                 break Err(status.code().unwrap_or(1));
             }
-            if let Ok(text) = std::fs::read_to_string(&go)
+            if let Ok(text) = grid_formats::game_fs::read_to_string(&go)
                 && let Some((code, at)) = parse_go(&text)
             {
                 break Ok((code, at));
@@ -1208,7 +1208,7 @@ mod tests {
             _ => None,
         })
         .unwrap();
-        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap().trim().to_owned();
+        let read = |name: &str| grid_formats::game_fs::read_to_string(dir.join(name)).unwrap().trim().to_owned();
         assert_eq!(code, 0);
         assert_eq!(read("menu.env"), outer.display().to_string());
         assert_eq!(read("race.env"), outer.display().to_string());

@@ -31,12 +31,12 @@ impl Private {
     pub fn bytes(&self, root: &Path, kind: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         use grid_tools::private_parameters as p;
         let bytes = match self {
-            Self::File(path) => std::fs::read(path)
+            Self::File(path) => grid_formats::game_fs::read(path)
                 .map_err(|e| format!("private {kind} file {}: {e}", path.display()))?,
             Self::Derive => {
-                let exe = std::fs::read(root.join("grid.exe")).or_else(|_| {
+                let exe = grid_formats::game_fs::read(root.join("grid.exe")).or_else(|_| {
                     let index = grid_tools::install::FileIndex::build(root)?;
-                    std::fs::read(index.resolve("grid.exe"))
+                    grid_formats::game_fs::read(index.resolve("grid.exe"))
                 })?;
                 match kind {
                     "BP01" => p::body_impact(&exe)?,
@@ -301,6 +301,17 @@ fn seconds_list(value: &str) -> Option<Vec<f32>> {
 
 static DIAGNOSTICS: OnceLock<Diagnostics> = OnceLock::new();
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static MODS_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// The mods folder of this run (`[game] mods`, docs/MODS.md): `<data dir>/mods`
+/// unless set; None when `off`.
+pub fn mods_dir() -> Option<PathBuf> {
+    match MODS_DIR.get().cloned().flatten() {
+        None => Some(data_dir().join("mods")),
+        Some(dir) if dir.as_os_str().is_empty() => None,
+        Some(dir) => Some(dir),
+    }
+}
 
 /// The run's diagnostics (the legacy variables when no settings were loaded,
 /// as in unit tests).
@@ -434,12 +445,18 @@ pub struct Settings {
     /// Number of files actually selected by load; diagnostic admission provenance only.
     pub loaded_file_count: usize,
     pub root: Option<PathBuf>,
+    /// `[game] mods`: the player's mods folder (docs/MODS.md). None: `<data dir>/mods`;
+    /// an empty path: `off`. A relative path is relative to the data dir.
+    pub mods: Option<PathBuf>,
     pub route: Option<String>,
     /// `[game] subroute`: a point-to-point route's direction, 0 (the
     /// `forwards` progress route) or 1 (`reverse`; docs/TOUGE.md).
     pub subroute: Option<u8>,
     /// `[game] car` / `opponent_cars` (docs/CAR_GENERALIZATION.md).
     pub car: Option<String>,
+    /// `[game] livery`: the player's livery number (`livery_NN`; default 00).
+    /// Numbers past the installation's are mod liveries (docs/MODS.md).
+    pub livery: Option<usize>,
     pub opponent_cars: Option<String>,
     /// `[game] opponent_liveries`: each opponent's livery package index
     /// (`livery_NN`), in car order (the career field, docs/CAREER_SCREEN.md).
@@ -685,6 +702,13 @@ impl Settings {
                 ("game", "root") => {
                     self.root = (!value.eq_ignore_ascii_case("auto")).then(|| value.into())
                 }
+                ("game", "mods") => {
+                    self.mods = match value {
+                        "auto" => None,
+                        "off" => Some(PathBuf::new()),
+                        dir_value => Some(data_dir.join(dir_value)),
+                    }
+                }
                 ("game", "route") => self.route = Some(value.into()),
                 ("game", "subroute") => {
                     self.subroute = Some(
@@ -696,6 +720,9 @@ impl Settings {
                     )
                 }
                 ("game", "car") => self.car = Some(value.into()),
+                ("game", "livery") => {
+                    self.livery = Some(value.parse().map_err(|_| "[game] livery must be a livery number")?)
+                }
                 ("game", "opponent_cars") => self.opponent_cars = Some(value.into()),
                 ("game", "opponent_liveries") => {
                     self.opponent_liveries = Some(
@@ -923,7 +950,7 @@ impl Settings {
                 (
                     "event",
                     "type" | "route" | "car" | "laps" | "opponents" | "time" | "direction" | "difficulty"
-                    | "grid",
+                    | "grid" | "livery",
                 ) => {
                     self.event.retain(|(k, _)| *k != key);
                     self.event.push((key.to_string(), value.to_string()));
@@ -1217,7 +1244,7 @@ pub fn write_replacing(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<
 }
 
 pub fn save_video(path: &Path, video: &crate::front_end::Video) -> Result<(), String> {
-    let old = match std::fs::read_to_string(path) {
+    let old = match grid_formats::game_fs::read_to_string(path) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -1242,7 +1269,7 @@ pub fn save_driver_aids(
     path: &Path,
     aids: &grid_tools::source_vehicle::assists::Assists,
 ) -> Result<(), String> {
-    let old = match std::fs::read_to_string(path) {
+    let old = match grid_formats::game_fs::read_to_string(path) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -1280,7 +1307,7 @@ const TUNE_KEYS: [&str; 6] = [
 /// `[sound] effects`, `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
-    let old = match std::fs::read_to_string(path) {
+    let old = match grid_formats::game_fs::read_to_string(path) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -1380,7 +1407,7 @@ pub fn parse_size(value: &str) -> Option<(u32, u32)> {
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn window_preferences(args: &[String], dir: &Path) -> (Option<WindowMode>, Option<(u32, u32)>) {
     let mut settings = Settings::default();
-    if let Ok(text) = std::fs::read_to_string(dir.join("settings.ini")) {
+    if let Ok(text) = grid_formats::game_fs::read_to_string(dir.join("settings.ini")) {
         let _ = settings.apply(text.trim_start_matches('\u{feff}'), dir);
     }
     let _ = settings.apply(&crate::player::overrides(args), dir);
@@ -1424,7 +1451,7 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     }
     let mut settings = Settings::new();
     for file in &files {
-        if std::fs::metadata(file)
+        if grid_formats::game_fs::metadata(file)
             .map_err(|e| format!("settings file {}: {e}", file.display()))?
             .len()
             > 64 * 1024
@@ -1433,7 +1460,7 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
         }
         settings
             // A byte-order mark (Windows editors, PowerShell 5) is not a key.
-            .apply(std::fs::read_to_string(file)?.trim_start_matches('\u{feff}'), &dir)
+            .apply(grid_formats::game_fs::read_to_string(file)?.trim_start_matches('\u{feff}'), &dir)
             .map_err(|e| format!("settings file {}: {e}", file.display()))?;
         println!("settings_file path={}", file.display());
     }
@@ -1449,6 +1476,7 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     println!("data_dir path={}", dir.display());
     let _ = DATA_DIR.set(dir);
     let _ = DIAGNOSTICS.set(settings.diagnostics.clone());
+    let _ = MODS_DIR.set(settings.mods.clone());
     Ok(settings)
 }
 
@@ -1533,7 +1561,7 @@ mod tests {
         let file = dir.join("settings.ini");
         write_replacing(&file, "[video]\n").unwrap();
         write_replacing(&file, "[event]\nroute = x\n").unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[event]\nroute = x\n");
+        assert_eq!(grid_formats::game_fs::read_to_string(&file).unwrap(), "[event]\nroute = x\n");
         // A file the game may not write in place (on Android: pushed by adb as the shell
         // user, mode 644) is replaced through the folder the game owns.
         #[cfg(unix)]
@@ -1541,7 +1569,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
             write_replacing(&file, "[event]\nroute = y\n").unwrap();
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), "[event]\nroute = y\n");
+            assert_eq!(grid_formats::game_fs::read_to_string(&file).unwrap(), "[event]\nroute = y\n");
         }
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["settings.ini"]);
@@ -1766,7 +1794,7 @@ display_mode_hz = 30
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "ini") {
                 let mut s = Settings::default();
-                s.apply(&std::fs::read_to_string(&path).unwrap(), Path::new("local"))
+                s.apply(&grid_formats::game_fs::read_to_string(&path).unwrap(), Path::new("local"))
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 s.assists().unwrap();
                 s.input().unwrap();
@@ -1782,7 +1810,7 @@ display_mode_hz = 30
         // The settings.ini that push_android_data.ps1 writes, the bundled APK
         // ships and the code-only APK's import writes (one template, P10)
         // uses `key = value` in [input] too.
-        let text = std::fs::read_to_string(
+        let text = grid_formats::game_fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../android/app/src/main/assets/grid-import/settings.ini"),
         )
@@ -1837,7 +1865,7 @@ display_mode_hz = 30
         std::fs::write(&file, old).unwrap();
         save_video(&file, &video).unwrap();
         let mut s = Settings::new();
-        s.apply(&std::fs::read_to_string(&file).unwrap(), &dir).unwrap();
+        s.apply(&grid_formats::game_fs::read_to_string(&file).unwrap(), &dir).unwrap();
         assert_eq!(crate::front_end::Video::from_settings(&s), video);
         assert_eq!(s.osd_minimap, Some(false));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1879,7 +1907,7 @@ display_mode_hz = 30
         std::fs::write(&file, old).unwrap();
         // Sound and Screen Setup: the input tunes stay as they were.
         save_options(&file, &o, false).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = grid_formats::game_fs::read_to_string(&file).unwrap();
         assert!(text.contains("steering_deadzone=0.3"), "{text}");
         let read = |text: &str| {
             let mut s = Settings::new();
@@ -1894,7 +1922,7 @@ display_mode_hz = 30
         assert_eq!((s.osd_lap_timer, s.osd_mph, s.osd_fps), (Some(false), Some(true), Some(true)));
         // Advanced: the tunes replace the old items, the device stays.
         save_options(&file, &o, true).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = grid_formats::game_fs::read_to_string(&file).unwrap();
         // Lines before the first header are `[assists]`: linearity goes there.
         assert!(
             text.starts_with("# mine\nlinearity=0.55\n[input]\ndevice=wheel # wheel\nsteering_deadzone=0.1 "),
@@ -1908,7 +1936,7 @@ display_mode_hz = 30
         assert!((s.assists().unwrap().wheel_response - o.wheel_response()).abs() < 1e-6);
         // Saving again changes nothing.
         save_options(&file, &o, true).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(grid_formats::game_fs::read_to_string(&file).unwrap(), text);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2008,7 +2036,7 @@ mod shared_display_preferences_tests {
         std::fs::create_dir_all(&dir).unwrap(); let file=dir.join("settings.ini");
         std::fs::write(&file,"[video]\ntone_map=reinhard\npost_saturation=0.9\n").unwrap();
         save_video(&file,&crate::front_end::Video::from_settings(&profile)).unwrap();
-        let mut saved=Settings::default(); saved.apply(&std::fs::read_to_string(&file).unwrap(),&dir).unwrap();
+        let mut saved=Settings::default(); saved.apply(&grid_formats::game_fs::read_to_string(&file).unwrap(),&dir).unwrap();
         assert_eq!(saved.tone_map,profile.tone_map); assert_eq!(saved.post_saturation,profile.post_saturation);
         std::fs::remove_dir_all(dir).unwrap();
     }

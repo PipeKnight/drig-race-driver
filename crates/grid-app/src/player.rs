@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(left[0], "drig-20261125T101403Z-0123456789ab.log");
         assert!(names.iter().all(|n| left.contains(n)));
         for other in others {
-            assert_eq!(std::fs::read_to_string(dir.join(other)).unwrap(), other);
+            assert_eq!(grid_formats::game_fs::read_to_string(dir.join(other)).unwrap(), other);
         }
         assert!(run_log::prune(&dir, RUN_LOGS_KEPT).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();

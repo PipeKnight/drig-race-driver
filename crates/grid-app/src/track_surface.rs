@@ -412,7 +412,7 @@ fn read_source(root: &Path, route: &Route) -> Result<Source, Box<dyn std::error:
     let tree = pssg::read_tree(&bytes)?;
     let mut source = read_surfaces(&tree, &tree).map_err(|e| format!("{file}: {e}"))?;
     let split = route.file("routesplit.pssg");
-    if root.join(&split).is_file() {
+    if grid_formats::game_fs::is_file(root.join(&split)) {
         let bytes = super::read(&root.join(&split))?;
         let split_tree = pssg::read_tree(&bytes)?;
         let part = read_surfaces(&split_tree, &tree).map_err(|e| format!("{split}: {e}"))?;
@@ -1186,7 +1186,7 @@ mod tests {
             // textures.
             for r in 1..10 {
                 let route = Route::new(&format!("tracks/{track}/route_{r}")).unwrap();
-                if !root.join(route.file("routesplit.pssg")).is_file() {
+                if !grid_formats::game_fs::is_file(root.join(route.file("routesplit.pssg"))) {
                     continue;
                 }
                 let source = read_source(root, &route).unwrap();
@@ -1282,7 +1282,7 @@ mod tests {
         let root = std::path::PathBuf::from(
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
-        let bytes = std::fs::read(root.join("tracks/japan/shibuya/land.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("tracks/japan/shibuya/land.pssg")).unwrap();
         let surface = read_optional_bytes(&bytes).unwrap();
         assert!(surface.definitions.is_empty());
         assert!(surface.draws.is_empty());

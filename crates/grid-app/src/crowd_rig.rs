@@ -264,10 +264,10 @@ fn named(tree: &pssg::Tree<'_>, kind: &[u8], id: &[u8]) -> AnyResult<usize> {
 }
 fn stored_forearm_row(root: &Path, rig: &Rig, coordinate: Option<StoredCoordinate>, retained: &mut Option<[anim_packet::Key4; 2]>) -> AnyResult<[f32; 16]> {
     let path = root.join("anims/crowd_anims.pssg");
-    if std::fs::metadata(&path)?.len() != 1_389_508 {
+    if grid_formats::game_fs::metadata(&path)?.len() != 1_389_508 {
         return Err("selected crowd bank size differs".into());
     }
-    let bank = std::fs::read(path)?;
+    let bank = grid_formats::game_fs::read(path)?;
     if bank.len() != 1_389_508 {
         return Err("selected crowd bank changed size".into());
     }
@@ -496,10 +496,10 @@ pub(crate) fn prepare_sweep(root: &Path) -> AnyResult<Actor> {
 }
 fn prepare_actor(root: &Path, input: PoseInput) -> AnyResult<Actor> {
     let path = root.join("anims/cr_female_usa.pssg");
-    if std::fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
+    if grid_formats::game_fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
         return Err("near actor package exceeds bound".into());
     }
-    let bytes = std::fs::read(path)?;
+    let bytes = grid_formats::game_fs::read(path)?;
     if bytes.len() > 16 * 1024 * 1024 {
         return Err("near actor package grew beyond bound".into());
     }

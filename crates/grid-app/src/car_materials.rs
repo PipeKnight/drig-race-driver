@@ -120,7 +120,7 @@ mod tests {
         use grid_formats::{mesh, pssg, scene};
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         let bytes =
-            std::fs::read(std::path::Path::new(&root).join("cars/lac/lac_highLOD.pssg")).unwrap();
+            grid_formats::game_fs::read(std::path::Path::new(&root).join("cars/lac/lac_highLOD.pssg")).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let meshes = mesh::read_meshes(&tree).unwrap();
         let mut draws = 0;

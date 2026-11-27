@@ -285,7 +285,7 @@ mod tests {
             };
             for suffix in ["_highLOD.pssg", "_lowLOD.pssg"] {
                 let path = model.file(suffix);
-                if !root.join(&path).is_file() {
+                if !grid_formats::game_fs::is_file(root.join(&path)) {
                     continue;
                 }
                 let bytes = crate::read(&root.join(&path)).unwrap();

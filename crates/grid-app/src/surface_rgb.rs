@@ -279,7 +279,7 @@ mod tests {
             .unwrap_or_else(|| {
                 std::path::PathBuf::from("C:/Program Files (x86)/Steam/steamapps/common/Grid")
             });
-        let bytes = std::fs::read(root.join("tracks/europe/donington/tracksplit.pssg")).unwrap();
+        let bytes = grid_formats::game_fs::read(root.join("tracks/europe/donington/tracksplit.pssg")).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let maps = texture::read_named(&tree, &[b"don_rumble_strip_03_d.tga"]).unwrap();
         assert_eq!(maps.len(), 1);

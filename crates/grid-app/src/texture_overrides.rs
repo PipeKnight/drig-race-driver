@@ -3,7 +3,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    fs,
     path::Path,
 };
 
@@ -18,7 +17,7 @@ fn read_private(path: &Path, private: &Path, limit: u64) -> Result<Vec<u8>, Box<
                 .into(),
         );
     }
-    Ok(fs::read(path)?)
+    Ok(grid_formats::game_fs::read(path)?)
 }
 
 /// Version1 intentionally accepts only the writer's complete opaque BGRA8 DDS.

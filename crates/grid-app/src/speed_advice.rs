@@ -95,7 +95,7 @@ impl Table {
     /// route or the class has none).
     pub fn load(root: &std::path::Path, route: &str, class: &str) -> Result<Option<Self>, String> {
         let path = root.join(route).join("reducedmechanics.jpk");
-        match std::fs::read(&path) {
+        match grid_formats::game_fs::read(&path) {
             Ok(bytes) => Self::parse(&bytes, class),
             Err(_) => Ok(None),
         }

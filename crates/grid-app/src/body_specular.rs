@@ -181,7 +181,7 @@ mod tests {
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
         );
         let bytes =
-            std::fs::read(root.join("cars/lac/livery_00/textures_high/lac_tex_high_00.pssg"))
+            grid_formats::game_fs::read(root.join("cars/lac/livery_00/textures_high/lac_tex_high_00.pssg"))
                 .unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let textures = texture::read_named(&tree, &[b"lac_main_m1.tga"]).unwrap();

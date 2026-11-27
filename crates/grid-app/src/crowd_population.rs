@@ -1353,9 +1353,9 @@ mod tests {
         )
         .unwrap();
         let bindings = super::dataset(&graph).unwrap();
-        let definition_raw = std::fs::read(root.join("anims/crowdDefs.xml")).unwrap();
+        let definition_raw = grid_formats::game_fs::read(root.join("anims/crowdDefs.xml")).unwrap();
         let definitions = grid_formats::binxml::read(&definition_raw).unwrap();
-        let placement_raw = std::fs::read(root.join(route.file("crowd_standing.bin"))).unwrap();
+        let placement_raw = grid_formats::game_fs::read(root.join(route.file("crowd_standing.bin"))).unwrap();
         let placements = grid_formats::crowd_placements::read(&placement_raw).unwrap();
         let prepared = prepare(
             &placements,

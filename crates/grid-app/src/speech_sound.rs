@@ -163,7 +163,7 @@ pub(crate) fn list_files(args: &[String]) -> Result<(), Box<dyn std::error::Erro
     let names = audio_name(&profile).map(speech::player_name_lines).into_iter().flatten();
     for line in Rules::load(&root)?.playable_lines().into_iter().chain(names) {
         let path = line.path(std::path::Path::new(""), LANGUAGE);
-        if root.join(&path).is_file() {
+        if grid_formats::game_fs::is_file(root.join(&path)) {
             println!("{}", path.to_string_lossy().replace('\\', "/"));
         }
     }
@@ -396,7 +396,7 @@ fn tick(
     let fresh = sound.last != Some(now) && now.1 != 0 && driving.failure.is_none();
     let since = sound.last.replace(now);
     let root = sound.root.clone();
-    let exists = |line: &Line| line.path(&root, LANGUAGE).is_file();
+    let exists = |line: &Line| grid_formats::game_fs::is_file(line.path(&root, LANGUAGE));
     // A flashback jump-in: 0x452520(0) and `usedFlashback` [I: taken when the flashback manager
     // counts one used].
     let used = flashback.as_ref().map_or(0, |f| f.manager.used);
@@ -467,7 +467,7 @@ fn tick(
     }
     if let Some(line) = out.play {
         let path = line.path(&root, LANGUAGE);
-        match std::fs::read(&path) {
+        match grid_formats::game_fs::read(&path) {
             Ok(bytes) => {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 sound.ends = time + samples.len() as f64 / f64::from(speech::LINE_RATE);

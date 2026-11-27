@@ -175,7 +175,7 @@ impl Data {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let catch_up = match &settings.catch_up {
             Some(user) => {
-                let bytes = std::fs::read(root.join("ai/catchup.xml"))?;
+                let bytes = grid_formats::game_fs::read(root.join("ai/catchup.xml"))?;
                 Some(
                     ai::catch_up(&binxml::read(&bytes)?, user)?
                         .ok_or(format!("catchup.xml has no config {user}"))?,
@@ -183,7 +183,7 @@ impl Data {
             }
             None => None,
         };
-        let bytes = std::fs::read(root.join("ai/ai_choreographer.xml"))?;
+        let bytes = grid_formats::game_fs::read(root.join("ai/ai_choreographer.xml"))?;
         let choreographer = ai::choreographer(&binxml::read(&bytes)?, discipline)?;
         Ok(Self {
             catch_up,
@@ -1216,7 +1216,7 @@ mod tests {
             ]
         );
         let s5 = ai::catch_up(
-            &binxml::read(&std::fs::read(Path::new(&root).join("ai/catchup.xml")).unwrap())
+            &binxml::read(&grid_formats::game_fs::read(Path::new(&root).join("ai/catchup.xml")).unwrap())
                 .unwrap(),
             "rd_5_star",
         )

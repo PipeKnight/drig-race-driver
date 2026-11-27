@@ -154,7 +154,7 @@ mod tests {
     fn shipped(stem: &str) -> Views {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         let path = std::path::Path::new(&root).join(format!("cars/{stem}/cameras.xml"));
-        read(&std::fs::read(path).unwrap()).unwrap()
+        read(&crate::game_fs::read(path).unwrap()).unwrap()
     }
 
     #[test]
