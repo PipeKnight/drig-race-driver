@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1025](F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |
 | [F1024](F1024.md) | 2026-11-30 | Row 139: empty OSD minimap mesh caused the slab_allocator use-after-free errors |
 | [F1023](F1023.md) | 2026-11-30 | Race start in the one-window host |
 | [F1022](F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |

@@ -23,7 +23,7 @@
 //!   its own app ([`screen_app`], `crate::race_app`) attached by the host in
 //!   front_end_host.rs (docs/FRONT_END_FLOW.md section 5);
 //!   `GRID_FRONT_END=processes` keeps [`supervise`], one process per screen.
-//!   On Android the activity is restarted (`MainActivity.relaunch`). Leaving a race that was started
+//!   Android runs the same host in its one activity. Leaving a race that was started
 //!   from the menu (results Continue/Exit, Retire, Finish Test Drive) returns
 //!   here, as the original's `end_race_finish_race` returns to its front end.
 use crate::pause_menu::{Labels, Nav, Repeat, View};
@@ -40,9 +40,10 @@ pub const MENU_GO: i32 = 20;
 pub const BACK_TO_MENU: i32 = 21;
 /// The event profile the menu writes into the data dir.
 pub const PROFILE: &str = "event-menu.ini";
-/// Android: present when the next start is the chosen race, not the menu.
+/// Android, before the one-window host: present when the next start was the
+/// chosen race. No longer written; an old build's leftover is removed.
 #[cfg(target_os = "android")]
-pub const GO_MARKER: &str = "event-menu.go";
+const OLD_GO_MARKER: &str = "event-menu.go";
 /// Android, developer builds: the next start's arguments, one per line, for
 /// an unattended bench run (tools/android_bench.ps1; consumed on start).
 #[cfg(target_os = "android")]
@@ -1106,9 +1107,6 @@ pub fn leave(exit: &mut MessageWriter<AppExit>, from_menu: bool) {
         return;
     }
     log_line!("drive_event_menu version=1 event=back_to_menu");
-    #[cfg(target_os = "android")]
-    crate::android::relaunch();
-    #[cfg(not(target_os = "android"))]
     exit.write(AppExit::from_code(BACK_TO_MENU as u8));
 }
 
@@ -1277,9 +1275,9 @@ pub(crate) fn experimental(dir: &Path) -> bool {
         && grid_tools::series::is_experimental(&saved(&s.event).key)
 }
 
-/// Android: the arguments of this start. A start after the menu's Continue
-/// (the marker file) runs the chosen event; otherwise the menu opens, unless
-/// `[front_end] event_menu = off`, which keeps the old direct start.
+/// Android: the arguments of this start: the menu (its races run in the same
+/// host, front_end_host.rs), unless `[front_end] event_menu = off`, which
+/// keeps the old direct start, or a developer bench.
 #[cfg(target_os = "android")]
 pub fn android_args() -> Vec<String> {
     let dir = crate::settings::default_data_dir();
@@ -1299,16 +1297,9 @@ pub fn android_args() -> Vec<String> {
         println!("android_bench args={args:?} env={env:?}");
         return args;
     }
-    let marker = dir.join(GO_MARKER);
-    if marker.is_file() {
-        // Consumed first, so a crash in the race opens the menu next time.
-        let _ = std::fs::remove_file(&marker);
-        return vec![
-            "--settings".into(),
-            dir.join(PROFILE).display().to_string(),
-            "--from-menu".into(),
-        ];
-    }
+    // The menu now starts its races in the same activity (front_end_host.rs);
+    // a marker an older build left would otherwise never go.
+    let _ = std::fs::remove_file(dir.join(OLD_GO_MARKER));
     let menu = crate::settings::load(&[])
         .map(|s| s.event_menu != Some(false))
         .unwrap_or(true);
@@ -1434,7 +1425,7 @@ impl Catalog {
 }
 
 /// Runs the menu as its own app (`--menu-screen`). Exits with [`MENU_GO`]
-/// after Continue (Android: restarts into the race), 0 after Back.
+/// after Continue, 0 after Back.
 pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match screen_app(args, false)?.run() {
         AppExit::Error(code) => crate::log_out::exit(i32::from(code.get())),
@@ -1750,8 +1741,7 @@ fn update(
     }
 }
 
-/// Saves the choice in `[event]` and writes the event profile (and on
-/// Android the marker that makes the next start the race).
+/// Saves the choice in `[event]` and writes the event profile.
 fn go(saving: &Saving, kind: Kind, choice: &Choice) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
@@ -1770,8 +1760,6 @@ fn go(saving: &Saving, kind: Kind, choice: &Choice) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
     crate::settings::write_replacing(&saving.profile, profile(kind, choice))
         .map_err(|e| format!("{}: {e}", saving.profile.display()))?;
-    #[cfg(target_os = "android")]
-    crate::settings::write_replacing(&dir.join(GO_MARKER), b"go\n").map_err(|e| e.to_string())?;
     Ok(())
 }
 

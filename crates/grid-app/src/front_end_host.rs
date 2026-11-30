@@ -37,8 +37,11 @@
 //!   desktop launcher's `--settings` race and every Android race start open
 //!   the host at Loading → Race, so the window and the event loop run while
 //!   the race builds (F1020: GameActivity's `surfaceCreated` waited for the
-//!   whole race load). On Android the menu is still its own process and the
-//!   event menu's Continue and Back still start a new one (F1019).
+//!   whole race load).
+//! - Android menu ([`hosts_menu`]): the event menu opens in the host too, so
+//!   the menu, Loading and the race it starts share one activity, window and
+//!   process; Continue and Back to menu switch apps here instead of
+//!   restarting the activity (F1019's per-screen relaunch is gone).
 //! - Window handle (Android): the native window goes on suspend and a new
 //!   one comes on resume (bevy_winit removes and re-inserts the outer
 //!   `RawHandleWrapper`); `follow_handle` passes that on to the attached
@@ -177,6 +180,14 @@ pub fn hosts_race(args: &[String], android: bool, processes: bool, supervised: b
     !excluded && !processes && !supervised && (android || launcher)
 }
 
+/// Whether a `--menu-screen` start opens the menu in the host ([`run`]):
+/// on Android, where the menu, its races and Back to menu all run in one
+/// activity; the desktop's `--menu-screen` is the process supervisor's
+/// child, a window of its own.
+pub fn hosts_menu(args: &[String], android: bool) -> bool {
+    android && args.iter().any(|a| a == "--menu-screen")
+}
+
 /// [`hosts_race`] for this process: its platform and environment.
 pub fn hosts_this_race(args: &[String]) -> bool {
     use crate::transition::{GO_ENV, HANDED_ENV, READY_ENV};
@@ -189,7 +200,7 @@ pub fn hosts_this_race(args: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::hosts_race;
+    use super::{hosts_menu, hosts_race};
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(String::from).collect()
@@ -202,6 +213,17 @@ mod tests {
         // Developer starts without a profile keep their own window.
         assert!(!hosts_race(&args("--drive --route tracks/x"), false, false, false));
         assert!(!hosts_race(&[], false, false, false));
+    }
+
+    #[test]
+    fn only_the_android_menu_is_hosted() {
+        assert!(hosts_menu(&args("--menu-screen"), true));
+        assert!(hosts_menu(&args("--menu-screen --data-dir d"), true));
+        // The desktop's menu screen is a supervised child of its own.
+        assert!(!hosts_menu(&args("--menu-screen"), false));
+        assert!(!hosts_menu(&[], true));
+        assert!(!hosts_menu(&args("--settings d/event-menu.ini --from-menu"), true));
+        assert!(!hosts_menu(&args("--career-screen"), true));
     }
 
     #[test]
@@ -424,8 +446,8 @@ mod host {
         }
     }
 
-    /// `grid-app --menu ...` on the desktop. Returns the exit code.
-    #[cfg(not(target_os = "android"))]
+    /// The menu first: `grid-app --menu ...` on the desktop, every menu
+    /// start on Android ([`super::hosts_menu`]). Returns the exit code.
     pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
         open(args, event_menu::passed_on(args), None)
     }

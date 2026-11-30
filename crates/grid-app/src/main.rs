@@ -1993,7 +1993,12 @@ fn main() {
             }
         }
     }
-    let result = if args.iter().any(|a| a == "--menu-screen") {
+    let result = if front_end_host::hosts_menu(&args, cfg!(target_os = "android")) {
+        // Android: the menu, Loading and the races it starts in the one-window
+        // host, in this activity and process (no relaunch per screen, F1019).
+        let rest: Vec<String> = args.into_iter().filter(|a| a != "--menu-screen").collect();
+        hosted(front_end_host::run(&rest))
+    } else if args.iter().any(|a| a == "--menu-screen") {
         let rest: Vec<String> = args.into_iter().filter(|a| a != "--menu-screen").collect();
         event_menu::screen(&rest)
     } else if args.iter().any(|a| a == "--career-screen") {
@@ -2004,14 +2009,7 @@ fn main() {
         // -> Race in the one-window host, whose window and event loop run
         // while the race builds (F1020: GameActivity's surfaceCreated waited
         // for the whole race load).
-        match front_end_host::run_race(&args) {
-            Ok(0) => Ok(()),
-            #[cfg(not(target_os = "android"))]
-            Ok(code) => crate::log_out::exit(code),
-            #[cfg(target_os = "android")]
-            Ok(code) => Err(format!("the race ended with exit code {code}").into()),
-            Err(error) => Err(error),
-        }
+        hosted(front_end_host::run_race(&args))
     } else {
         #[cfg(not(target_os = "android"))]
         let menu_flags = event_menu::launcher_menu_flags(&args);
@@ -2041,6 +2039,19 @@ fn main() {
         crate::log_out::exit(1);
     }
 }
+/// The end of a host run in `main`: success at 0; another code ends the
+/// process with it on the desktop and is an error on Android, whose activity
+/// has no exit code (the menu's Back and a race left without the menu end
+/// with 0).
+fn hosted(result: Result<i32, Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {
+    match result {
+        Ok(0) => Ok(()),
+        Ok(code) if cfg!(target_os = "android") => Err(format!("the front end ended with exit code {code}").into()),
+        Ok(code) => crate::log_out::exit(code),
+        Err(error) => Err(error),
+    }
+}
+
 /// The game folder: `[game] root` / `--game-root`, else on Android the data
 /// pushed or imported into the app's storage (docs/ANDROID.md), else the
 /// Steam libraries.

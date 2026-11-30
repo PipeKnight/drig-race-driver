@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1025](log/F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |
 | [F1024](log/F1024.md) | 2026-11-30 | Row 139: empty OSD minimap mesh caused the slab_allocator use-after-free errors |
 | [F1023](log/F1023.md) | 2026-11-30 | Race start in the one-window host |
 | [F1022](log/F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F968](log/F0968.md) | 2026-11-27 | Backlog row 155: owner question on windscreen and body dirt build-up during a race |
 | [F967](log/F0967.md) | 2026-11-27 | Phone GPU batch 8: no cockpit mirror pass on the mobile preset |
 | [F966](log/F0966.md) | 2026-11-27 | Phone: mirror update interval and mirror cull/far measured in the cockpit |
-| [F965](log/F0965.md) | 2026-11-27 | Phone: parallel encoder finish becomes the mobile default |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

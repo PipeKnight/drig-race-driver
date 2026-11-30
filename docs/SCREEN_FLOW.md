@@ -74,7 +74,7 @@ The window is shown in `PostUpdate` (`transition::add_window_show`), never in `L
 
 A child that exits without a marker (a crash, a close) returns its code to the supervisor as before. If the new child dies during the hand-off, the old one is killed and the code is passed on.
 
-Android keeps `android::relaunch()` (one activity, its own markers); `exit_with` routes `Next::Code` there.
+Android has no supervisor: its menu and races run in the one-window host in one activity (F1025, docs/FRONT_END_FLOW.md section 5), so `exit_with` writes the exit code there as on the desktop.
 
 ### 2.3 Launcher races return to the menu
 

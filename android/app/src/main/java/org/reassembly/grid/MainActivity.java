@@ -22,6 +22,14 @@ public class MainActivity extends GameActivity {
         System.loadLibrary("grid_android");
     }
 
+    /**
+     * True while a MainActivity of this process exists (onCreate to
+     * onDestroy). It is singleTask, so a start while one exists brings it to
+     * the front (LauncherActivity.startGame) instead of making a second one,
+     * which would block in the native library (F1019).
+     */
+    static volatile boolean alive;
+
     private volatile String logPath;
     private final PadBridge pads = new PadBridge(this);
     private final Rumble rumble = new Rumble(this);
@@ -29,6 +37,7 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         RelaunchActivity.gameStartedInThisProcess = true;
+        alive = true;
         super.onCreate(savedInstanceState);
         // A lap has no touch input yet (P11); keep the screen on while driving.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -74,6 +83,7 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        alive = false;
         // The native library (winit, Bevy) cannot start twice in one process;
         // end the process so the next start is a fresh one. Before
         // super.onDestroy: GameActivity's native destroy waits for the game
@@ -84,21 +94,6 @@ public class MainActivity extends GameActivity {
             Process.killProcess(Process.myPid());
         }
         super.onDestroy();
-    }
-
-    /**
-     * Called by android.rs (event menu Continue, Back to menu): ends this
-     * process and starts the game again in a new one, through
-     * RelaunchActivity in its own process (the native library cannot start
-     * twice in one process).
-     */
-    public void relaunch() {
-        runOnUiThread(() -> {
-            startActivity(new Intent(this, RelaunchActivity.class)
-                    .putExtra(RelaunchActivity.EXTRA_PID, Process.myPid())
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            finish();
-        });
     }
 
     /**

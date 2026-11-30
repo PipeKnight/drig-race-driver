@@ -208,15 +208,20 @@ public class LauncherActivity extends Activity {
             return;
         }
         gameStarted = true;
-        if (RelaunchActivity.gameStartedInThisProcess) {
-            // This process already ran the game (Android kept it and routed
-            // this start here, F1019): a second MainActivity would block in
-            // the native library. RelaunchActivity ends it and starts again.
+        if (MainActivity.alive) {
+            // The game runs in this process (a second launcher intent, e.g.
+            // from a shortcut): MainActivity is singleTask, so this start
+            // brings it to the front with its menu or race as it was.
+            Log.i(TAG, "startGame: the game is running; bringing it to the front");
+        } else if (RelaunchActivity.gameStartedInThisProcess) {
+            // This process ran the game and its activity is gone (Android
+            // kept the process and routed this start here, F1019): the native
+            // library cannot start twice in one process, so RelaunchActivity
+            // ends it and starts again in a new one.
             if (!getIntent().getBooleanExtra(RelaunchActivity.EXTRA_RELAUNCHED, false)) {
                 Log.w(TAG, "startGame: this process already ran the game; restarting it");
                 startActivity(new Intent(this, RelaunchActivity.class)
                         .putExtra(RelaunchActivity.EXTRA_PID, Process.myPid())
-                        .putExtra(RelaunchActivity.EXTRA_STALE, true)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 finish();
                 return;

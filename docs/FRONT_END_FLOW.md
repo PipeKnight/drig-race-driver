@@ -491,6 +491,14 @@ same window. Not hosted: `--render`, `--headless`, `--help`, `--help-dev`, `--ge
 starts (`GRID_HANDOFF_*` set). The hosted window opens at the player's window settings and
 takes the race's `[graphics]` size when the race attaches.
 
+On Android the menu opens in the host too (`hosts_menu`, F1025): the app's `--menu-screen`
+start runs `front_end_host::run`, so the menu, Loading and the races it starts are apps the
+host attaches in the one `MainActivity`, window and process, and Continue and Back to menu
+switch them as on the desktop. Until F1025 the menu was its own activity start and Continue and
+Back restarted the process through `RelaunchActivity` (F1019). `MainActivity` is `singleTask`,
+so a second launcher start brings the running game forward instead of opening a second game
+activity, which would block in the native library.
+
 On Android the host reads no window settings (the window is the activity's surface; the host
 follows its size and density, `android_display::follow`), has no gilrs backend (pads come
 through `android_pad.rs`), and passes the native window on: Android drops it on suspend and
@@ -510,8 +518,6 @@ before it makes the new one (`front_end version=1 event=window_handle present=..
 - `GRID_FRONT_END=processes` keeps the older supervisor: one process per screen
   (`event_menu::supervise`, EVENT_MENU.md "Processes").
 - The career screen keeps its supervisor (`career_screen.rs`).
-- Android's event menu is still its own app, and its Continue and the race's Back still
-  relaunch the activity (F1019); the race in that activity runs in the host.
 - Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
   exist in the port yet; it would go Race → Loading → Race.
 

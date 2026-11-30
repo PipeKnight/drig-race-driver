@@ -31,7 +31,7 @@ const ANDROID_LOG_ERROR: c_int = 6;
 /// the file (64 KiB, flushed at most every 0.5 s from the calling thread) and
 /// the owner's phone then showed every log as 0 bytes; now each line is
 /// written as one write() at once, off the game threads, so a hard kill
-/// (relaunch, swipe away) loses at most the lines still in this channel.
+/// (swipe away, process end) loses at most the lines still in this channel.
 static LOG_FILE: OnceLock<Mutex<std::sync::mpsc::Sender<String>>> = OnceLock::new();
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static FATAL_SHOWN: AtomicBool = AtomicBool::new(false);
@@ -171,20 +171,6 @@ pub fn fatal(message: &str) {
     });
     if shown.is_none() {
         log(true, "error screen: MainActivity.showFatal failed");
-    }
-}
-
-/// Restarts the game in a new process (`MainActivity.relaunch` through
-/// `RelaunchActivity`): the event menu's Continue and Back to menu
-/// (event_menu.rs). winit and Bevy cannot start twice in one process.
-pub fn relaunch() {
-    log(false, "relaunch: restarting the game process");
-    let done = with_activity(|env, activity| {
-        env.call_method(activity, "relaunch", "()V", &[])?;
-        Ok(())
-    });
-    if done.is_none() {
-        log(true, "relaunch: MainActivity.relaunch failed");
     }
 }
 

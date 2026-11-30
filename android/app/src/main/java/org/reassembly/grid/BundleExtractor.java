@@ -204,8 +204,8 @@ final class BundleExtractor {
         if (!dataDir.isDirectory() && !dataDir.mkdirs()) {
             throw new IOException("cannot create " + dataDir);
         }
-        // One copy at a time across processes (F451): each event-menu
-        // relaunch is a new process, and two copies replacing the same files
+        // One copy at a time across processes (F451): a restart
+        // (RelaunchActivity) is a new process, and two copies replacing the same files
         // made files vanish under a running race. The lock ends with the
         // process; a copy that finished meanwhile is not repeated.
         try (java.io.RandomAccessFile lockFile = new java.io.RandomAccessFile(new File(dataDir, LOCK), "rw");

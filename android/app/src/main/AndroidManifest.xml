@@ -28,6 +28,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="false"
+            android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode"
             android:theme="@style/Theme.AppCompat.NoActionBar">
@@ -35,8 +36,9 @@
                 android:name="android.app.lib_name"
                 android:value="grid_android" />
         </activity>
-        <!-- Restarts the game process (event menu, docs/EVENT_MENU.md); its own
-             process waits for the game's to end. -->
+        <!-- Restarts a game process whose native game already ran (F1019); its
+             own process ends the old one first. MainActivity is singleTask:
+             one game activity per process, the menu and races inside it. -->
         <activity
             android:name=".RelaunchActivity"
             android:exported="false"

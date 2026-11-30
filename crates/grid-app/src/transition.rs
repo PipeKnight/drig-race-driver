@@ -351,11 +351,8 @@ fn exit_with(next: Next, exit: &mut MessageWriter<AppExit>) {
         Next::Close => {
             exit.write(AppExit::Success);
         }
-        Next::Code(_code) => {
-            #[cfg(target_os = "android")]
-            crate::android::relaunch();
-            #[cfg(not(target_os = "android"))]
-            exit.write(AppExit::from_code(_code));
+        Next::Code(code) => {
+            exit.write(AppExit::from_code(code));
         }
     }
 }

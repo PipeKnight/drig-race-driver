@@ -14,11 +14,13 @@ import java.io.File;
 import java.util.List;
 
 /**
- * Starts the game again after its process ended (event menu Continue and
- * Back to menu, docs/EVENT_MENU.md). Runs in its own process (":relaunch"),
- * waits until the game's process is gone (MainActivity.onDestroy ends it),
- * ends it if it is still there, then opens LauncherActivity, which starts a
- * fresh game process.
+ * Starts the game in a fresh process when a start reached a process whose
+ * native game already ran and whose MainActivity is gone
+ * (LauncherActivity.startGame): the native library (winit, Bevy) cannot
+ * start twice in one process. Runs in its own process (":relaunch"), ends
+ * the old one, waits until the activity manager no longer lists it, then
+ * opens LauncherActivity. The menu and its races no longer come here: they
+ * share one activity (front_end_host.rs, docs/EVENT_MENU.md).
  *
  * The wait asks the activity manager, not /proc (F1019): Android mounts /proc
  * with hidepid=invisible and a release APK's processes are not dumpable, so
@@ -30,15 +32,8 @@ import java.util.List;
  */
 public class RelaunchActivity extends Activity {
     static final String EXTRA_PID = "pid";
-    /** The caller's process cannot run the game again: end it without waiting. */
-    static final String EXTRA_STALE = "stale";
     /** Set on the LauncherActivity this activity opens (no second bounce). */
     static final String EXTRA_RELAUNCHED = "relaunched";
-    /**
-     * Longest wait for the old process; MainActivity.onDestroy normally ends
-     * it within a second.
-     */
-    private static final long WAIT_MS = 5000;
     /** Longest wait for the activity manager to drop a process we ended. */
     private static final long KILL_WAIT_MS = 3000;
 
@@ -56,9 +51,8 @@ public class RelaunchActivity extends Activity {
         black.setBackgroundColor(Color.BLACK);
         setContentView(black);
         int pid = getIntent().getIntExtra(EXTRA_PID, 0);
-        boolean stale = getIntent().getBooleanExtra(EXTRA_STALE, false);
         new Thread(() -> {
-            waitForGameProcess(pid, stale);
+            endGameProcess(pid);
             runOnUiThread(() -> {
                 startActivity(new Intent(this, LauncherActivity.class)
                         .putExtra(EXTRA_RELAUNCHED, true)
@@ -71,29 +65,20 @@ public class RelaunchActivity extends Activity {
     }
 
     /**
-     * Returns once the activity manager no longer lists the game's process
-     * (this app's main process): first waiting for it to end itself, then
-     * ending it. A new activity would otherwise start in that process.
+     * Ends the game's process (this app's main process) and returns once the
+     * activity manager no longer lists it: a new activity would otherwise
+     * start in that process.
      */
-    private void waitForGameProcess(int pid, boolean stale) {
-        long start = SystemClock.uptimeMillis();
+    private void endGameProcess(int pid) {
         int game = gameProcess();
         // /proc visibility only for the log: false on a release APK (see above).
         boolean procVisible = pid > 0 && new File("/proc/" + pid).exists();
-        Log.i("grid", "relaunch: game process " + game + " (caller " + pid + ", stale=" + stale
+        Log.i("grid", "relaunch: game process " + game + " (caller " + pid
                 + ", /proc visible=" + procVisible + ")");
-        long until = start + (stale ? 0 : WAIT_MS);
-        while (game != 0 && SystemClock.uptimeMillis() < until) {
-            SystemClock.sleep(50);
-            game = gameProcess();
-        }
         if (game == 0) {
-            Log.i("grid", "relaunch: game process ended after "
-                    + (SystemClock.uptimeMillis() - start) + " ms");
             return;
         }
-        Log.w("grid", "relaunch: old process " + game + " still running after "
-                + (SystemClock.uptimeMillis() - start) + " ms; ending it");
+        Log.w("grid", "relaunch: ending old process " + game);
         Process.killProcess(game);
         long killed = SystemClock.uptimeMillis();
         while (game != 0 && SystemClock.uptimeMillis() < killed + KILL_WAIT_MS) {
