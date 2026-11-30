@@ -389,8 +389,8 @@ impl Catalog {
                     "legal_touge" => Kind::ProTouge,
                     "Demolition_D" => Kind::Demolition,
                     "Le_Mans" => Kind::LeMans,
-                    // Open wheel, muscle, club and prestige are not ported
-                    // (docs/SERIES.md, docs/DISCIPLINES.md).
+                    // Any other free-race discipline is not offered
+                    // (docs/EVENT_MENU.md).
                     _ => continue,
                 };
                 let Ok(series) = grid_tools::series::Series::from_database(db, &name) else {

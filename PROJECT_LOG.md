@@ -45,8 +45,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Front end: event menu (Race Day) with Race Options Difficulty and Grid Position; every screen
   fades through black with "Loading" and hands off to the next window without a desktop gap;
   launcher races return to the menu (F756, docs/SCREEN_FLOW.md). The career screen does not use it yet.
-- Open: career run 13 (Le Mans) not rerun after F530; Okutama does not load (row 82); retire timer and
-  marshal flags (rows 45–47); Drift Battle stand-in cars (row 52).
+- Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift still offer stand-in
+  cars (F768). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
 
 ### Audio
 - Engine (continuous mixer, gear shifts F528, every car's bank loads F519), tyres, collisions (F479),
@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1000](log/F1000.md) | 2026-11-30 | Stale event menu, career screen and state notes corrected |
 | [F999](log/F0999.md) | 2026-11-30 | Progress: local scenario run 10 of 12 with game data; README kept on progress-preview |
 | [F998](log/F0998.md) | 2026-11-30 | Progress measurement: game code ported/documented by bytes, content, scenarios, badges |
 | [F997](log/F0997.md) | 2026-11-27 | Phone shadow filter back to the quality's filter: fast filter caused present stalls |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F943](log/F0943.md) | 2026-11-26 | Android CPU batch 2: lazy Transit, coalesced mesh upload, static driver figures |
 | [F942](log/F0942.md) | 2026-11-26 | Phone mip skip: owner's combined look (mipskip2_1024+1) with a 64 px floor |
 | [F941](log/F0941.md) | 2026-11-26 | AGENTS.md: Codex waits use one long yield, no 1-second polling |
-| [F940](log/F0940.md) | 2026-11-26 | Codex audit reads code-mode exec cells and wait calls |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

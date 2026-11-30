@@ -4,8 +4,8 @@
 //!
 //! - The screen shows money, the five regional reputations, the licences and
 //!   the season, and lists the open events (`Career::event_open`) that the
-//!   port can run: circuit races (`competition_format` 1, head-to-heads too,
-//!   no Le Mans selection) with a raceable car (`series::RACEABLE`) and
+//!   port can run: circuit races (`competition_format` 1, head-to-heads and
+//!   Le Mans selection events too, F478/F507) with a raceable car (`series::RACEABLE`) and
 //!   enough surveyed layouts in their `event_track_pool`.
 //! - An event's races are the first `num_competitions` pool layouts by
 //!   `order_index` (AUTHORED: the original's draw is not traced), each with

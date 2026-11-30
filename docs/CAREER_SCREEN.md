@@ -51,9 +51,9 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 
 - Status (GRID World page; the other pages show the Bank Account line): money, total reputation and overall rank, the five regional reputations with each region's rank (`Career::rank`), licences out of 7 (`Career::licences`) and the season (`season_number`, `season_state`, counted entries).
 - Open events: `Career::event_open` events that the port can run:
-  - circuit races: `competition_format_id` 1, not head-to-head, no `use_lemans_selection`;
+  - circuit races: `competition_format_id` 1, including head-to-heads (F478) and Le Mans selection events (F507), but not a Le Mans selection head-to-head;
   - at least one `event_vehicle` model in `series::RACEABLE` whose `cars/<stem>` folder exists. The first one is the player's car, and every one is used for the field;
-  - `num_competitions` usable layouts in the event's `event_track_pool`: lap races (no time limit) on a layout the port has raced (the `Series::supported_layouts` rule: `route::CIRCUITS` or a `series::SURVEYED_TRACKS` circuit), with the route folder present.
+  - `num_competitions` usable layouts in the event's `event_track_pool`: lap races (no time limit, except the time-limited Le Mans 24 Hours, F507) on a layout the port has raced (the `Series::supported_layouts` rule: `route::CIRCUITS` or a `series::SURVEYED_TRACKS` circuit), with the route folder present.
 - During an event: its races, each finished place, the event standings so far, and the next race (layout, laps, grid slot), or Abandon event.
 - After the last race: the payout lines (Championship position, Prize Money, Teammate Prize Money, Team Win Bonus, Sponsorship Money, total, Balance, Season's Earnings, reputation with its base and bonus, new sponsor offers).
 - Text is plain English (AUTHORED). An event's name is `db_<name>` from the language file when that string exists, else the database name.

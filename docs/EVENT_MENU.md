@@ -22,10 +22,12 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 
 | Discipline | Source | Routes | Cars | Rows |
 |---|---|---|---|---|
-| Race | AUTHORED (the launchers' race) | `route::CIRCUITS` (6) | Lacetti, BMW 320si | Laps 1–10 (3), Opponents 1–11 (11) |
+| Race | AUTHORED (the launchers' race) | `route::CIRCUITS` (11) | Lacetti, BMW 320si | Laps 1–10 (3), Opponents 1–11 (11) |
 | Time Trial | AUTHORED (`main_menu_time_trial_button_title`) | `route::CIRCUITS` | every raceable car | Laps (3) |
-| Pro Tuned, Touring Cars, GT1, GT2 | `free_race_discipline` | pool ∩ raced tracks (`Series::supported_layouts` rule), 21 each | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
-| Le Mans Series | `le_mans_series` (F409) | pool ∩ raced tracks (4) | the series' raceable cars (7) | Laps (3); the original's 15–17-car field; experimental like its launcher (the desktop supervisor sets `GRID_SERIES_EXPERIMENTAL=1` for this race), help line says so |
+| Race - Dodge Viper | AUTHORED (`race_viper`, F615) | Washington route 0 (`VIPER_RACE`) | the Viper `vip` | Laps 1–10 (3), Opponents (11) |
+| Pro Tuned, Touring Cars, GT1, GT2; since F457 also Prototype, Pro Muscle, Open Wheel, Club GT and Prestige | `free_race_discipline` | pool ∩ raced tracks (`Series::supported_layouts` rule; 21 each for the first four) | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
+| Le Mans Series | `le_mans_series` (F409) | pool ∩ raced tracks (4) | the series' raceable cars (7) | Laps (3); the original's 15–17-car field; no longer experimental since F463 (`series::is_experimental` is false for every series, docs/SERIES.md) |
+| 24 Hours of Le Mans | `Le_Mans` (F429, F430) | Circuit de la Sarthe (`route::LE_MANS`) | the discipline's raceable cars | Laps (8, the career events' cap [D]) and Time (`free_race_times`): race type 3, time-limited (docs/LE_MANS.md) |
 | Drift Battle | `drift_battle` | pool ∩ raced tracks (9) | the `drift_battle` pool's raceable drift cars (`Series::raceable_cars`, F768); the field is the original's grid fill | Laps (2), Opponents 1–7 (7, pool `max_cars` − 1) |
 | Drift GP | `drift_gp` | pool ∩ raced tracks (9) | the `drift_gp` pool's raceable drift cars (7, `Series::raceable_cars`) | Laps (2) |
 | Freestyle Drift | `Free_Drift` | the four Yokohama arenas | the `Free_Drift` pool's raceable drift cars (7) | Time (`free_race_times`; 2 minutes AUTHORED default) |
@@ -36,7 +38,6 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 - The numbers in brackets are the counts with the owner's full installation (log line `drive_event_menu ... event=open types=...`).
 - Race Options rows (docs/SCREEN_FLOW.md §3): Difficulty (Basic … Extreme, default Normal) on every type but Time Trial, and Grid Position (Front, Middle, Back, Random, default Random) on Race, the circuit series, Drift Battle, Le Mans and Demolition Derby. The original asks them on its Race Options screen; DRIG asks before the race process builds its grid. Saved as `[event] difficulty` and `[event] grid`.
 - Not offered:
-  - the 24 Hours of Le Mans, open wheel, muscle, club and prestige: not ported (docs/SERIES.md, docs/DISCIPLINES.md);
   - practice and the body-contact test drive: not events; their launchers stay.
 - Stand-in cars: Drift GP and Freestyle Drift still offer the BMW and the Lacetti, and most touge cars are not ported; the help line says so (AUTHORED). The original's drift cars (cor, gto, imp, mop, rx7, s15, soa) race since F768 and make up the Drift Battle field; Drift GP and Freestyle do not offer them yet.
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
