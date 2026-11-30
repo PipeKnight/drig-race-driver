@@ -187,6 +187,10 @@ If your game is not in a Steam library, set `[game] root` in `local\settings.ini
 
 More detail, including gamepad, wheel and driver-aid settings: [docs/TRY_THE_PROTOTYPE.md](docs/TRY_THE_PROTOTYPE.md) and [docs/DRIVER_AIDS.md](docs/DRIVER_AIDS.md).
 
+### Mods
+
+Files placed in a `mods` folder next to your settings (one subfolder per mod, holding files under the game's own relative paths, for example `cars/lac/livery_00/textures_high/lac_tex_high_00.pssg`) are used instead of the installed game's files. A mod whose folder holds a `drig-mod.ini` with `liveries = extra` adds its car liveries as extra choices in the event menu and keeps the originals. DRIG only reads what you put there; it does not download or point to mods. Layout, priority and per-platform folders: [docs/MODS.md](docs/MODS.md).
+
 ### Android
 
 The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own copy. See [docs/ANDROID.md](docs/ANDROID.md).
