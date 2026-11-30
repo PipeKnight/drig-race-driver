@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Package the Windows player release without an archive: DRIG-vVERSION-windows-x86_64.exe (grid-app
-without dev-tools), DRIG-vVERSION-LICENSES.txt (every licence notice in one file) and SHA256SUMS.txt (docs/SETTINGS.md).
+Package the Windows player release: DRIG-vVERSION-windows-x86_64.exe (grid-app without dev-tools),
+DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the RecompLauncher zip and SHA256SUMS.txt (docs/SETTINGS.md).
 
 .DESCRIPTION
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_desktop.ps1
@@ -11,14 +11,17 @@ Builds `cargo build --release --locked -p grid-app --bin grid-app --no-default-f
 machine-wide build lock with GRID_BUILD_REVISION set to the checkout's revision (12 hex digits,
 "-dirty" when the work tree has changes), then writes the release files into the MAIN checkout's
 local\release\vVERSION\ (the default -OutDir), whichever worktree runs it. Owner rule of 2026-11-24:
-no zip assets; the exe is published directly and the licence notices travel as one plain-text
-file. The exe embeds what it needs (font, shaders) and reads only the player's GRID installation.
-Code and notices only: never game data. Existing files of the same name are replaced.
+the exe is published directly and the licence notices travel as one plain-text file. Owner rule of
+2026-11-30: the release also carries DRIG-vVERSION-windows-x86_64.zip for RecompLauncher, holding the
+same exe, recomplauncher.json and the notices file at its top (docs/RECOMPLAUNCHER.md); the bare exe
+stays the direct download. The exe embeds what it needs (font, shaders) and reads only the player's
+GRID installation. Code and notices only: never game data. Existing files of the same name are replaced.
 
-SHA256SUMS.txt lists every release file in the folder (.exe, .txt notices, .AppImage, .dmg, .gz),
+SHA256SUMS.txt lists every release file in the folder (.exe, .zip, .txt notices, .AppImage, .dmg, .gz),
 so other platforms can drop theirs there and rerun with -NoBuild.
 
-Prints a verdict line: package=pass exe=... sha256=... notices=... revision=..., or package=fail reason=...
+Prints a verdict line: package=pass exe=... sha256=... notices=... zip=... revision=... recomplauncher=ok|stale
+(whether recomplauncher.json names this exe), or package=fail reason=...
 #>
 param(
     [string]$Version,
@@ -84,10 +87,26 @@ foreach ($n in $notices) {
 $outNotices = Join-Path $OutDir "DRIG-v$Version-LICENSES.txt"
 [IO.File]::WriteAllText($outNotices, $text.ToString().Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding($false)))
 
+# The RecompLauncher zip: exe, manifest and notices at the top, no folder (docs/RECOMPLAUNCHER.md).
+$manifest = Join-Path $root 'recomplauncher.json'
+if (-not (Test-Path -LiteralPath $manifest)) { Fail "missing $manifest" }
+$outZip = Join-Path $OutDir "DRIG-v$Version-windows-x86_64.zip"
+if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::Open($outZip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($f in @($outExe, $manifest, $outNotices)) {
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f, (Split-Path -Leaf $f), [IO.Compression.CompressionLevel]::Optimal)
+    }
+} finally { $zip.Dispose() }
+
 # SHA256SUMS.txt lists every release file in the folder (other platforms may add theirs).
 $sums = Get-ChildItem -LiteralPath $OutDir -File |
-    Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.txt', '.gz', '.AppImage', '.dmg' } |
+    Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.zip', '.txt', '.gz', '.AppImage', '.dmg' } |
     Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name }
 [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $outExe).Hash.ToLowerInvariant()
-Write-Output "package=pass exe=$outExe sha256=$hash notices=$outNotices sums=$(@($sums).Count) revision=$revision"
+# recomplauncher.json names this exe in start.program (docs/RECOMPLAUNCHER.md); a stale name
+# does not stop the package, it is reported for the release notes.
+$launcher = if ((Get-Content -LiteralPath $manifest -Raw).Contains("`"DRIG-v$Version-windows-x86_64.exe`"")) { 'ok' } else { 'stale' }
+Write-Output "package=pass exe=$outExe sha256=$hash notices=$outNotices zip=$outZip sums=$(@($sums).Count) revision=$revision recomplauncher=$launcher"

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "DRIG",
+  "repo": "PipeKnight/drig-race-driver",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Race Driver: GRID (2008) PC folder (the Steam install, with grid.exe and cars)",
+      "role": "game",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "grid.exe" }
+    }
+  ],
+  "start": {
+    "program": [
+      "DRIG-v0.1.0-windows-x86_64.exe",
+      "DRIG-v0.1.0-linux-x86_64.AppImage",
+      "drig"
+    ],
+    "args": ["--game-root", "{input:game}", "--data-dir", "{data}"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/settings.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "window",
+      "label": "Display",
+      "help": "Full screen is borderless on the current display.",
+      "group": "Video",
+      "choices": [
+        { "label": "Window", "set": { "video/window": "windowed" } },
+        { "label": "Full screen", "set": { "video/window": "fullscreen" } }
+      ],
+      "defaults": { "video/window": "windowed" }
+    },
+    {
+      "id": "render_height",
+      "label": "3D resolution",
+      "help": "Rows the 3D view draws; menus and the HUD stay sharp. Dynamic lowers it when frames run late.",
+      "group": "Video",
+      "choices": [
+        { "label": "Native", "set": { "video/render_height": "native" } },
+        { "label": "Dynamic", "set": { "video/render_height": "auto" } },
+        { "label": "1080 rows", "set": { "video/render_height": "1080" } },
+        { "label": "720 rows", "set": { "video/render_height": "720" } }
+      ],
+      "defaults": { "video/render_height": "native" }
+    },
+    {
+      "id": "shadows",
+      "label": "Shadows",
+      "help": "Size of the sun's shadow maps. Medium and High are the original's; Low and Ultra are DRIG's own.",
+      "group": "Video",
+      "choices": [
+        { "label": "Off", "set": { "video/shadows": "off" } },
+        { "label": "Low", "set": { "video/shadows": "low" } },
+        { "label": "Medium", "set": { "video/shadows": "medium" } },
+        { "label": "High", "set": { "video/shadows": "high" } },
+        { "label": "Ultra", "set": { "video/shadows": "ultra" } }
+      ],
+      "defaults": { "video/shadows": "high" }
+    },
+    {
+      "id": "fps",
+      "label": "Frame-rate counter",
+      "help": "Frames per second at the top of the screen. F9 toggles it in the game.",
+      "group": "Video",
+      "choices": [
+        { "label": "Off", "set": { "osd/fps": "off" } },
+        { "label": "On", "set": { "osd/fps": "on" } }
+      ],
+      "defaults": { "osd/fps": "off" }
+    },
+    {
+      "id": "speed_units",
+      "label": "Speed units",
+      "group": "HUD",
+      "choices": [
+        { "label": "km/h", "set": { "osd/speed_units": "kph" } },
+        { "label": "mph", "set": { "osd/speed_units": "mph" } }
+      ],
+      "defaults": { "osd/speed_units": "kph" }
+    }
+  ],
+  "saves": [
+    "{data}/career.save",
+    "{data}/career-event.txt",
+    "{data}/career-race.ini",
+    "{data}/career-race.result",
+    "{data}/event-menu.ini",
+    "{data}/settings.ini",
+    "{data}/camera.ini",
+    "{data}/playtest/time-trial-records.tsv"
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/playtest" }],
+    "mods": [{ "path": "{data}/mods" }],
+    "data": [{ "path": "{data}" }]
+  },
+  "actions": [
+    { "id": "open_logs", "label": "Open Logs", "help": "Run logs, one per start (the newest ten are kept).", "open": "logs" },
+    { "id": "open_mods", "label": "Open Mods Folder", "help": "Files here replace the game's own files of the same path.", "open": "mods" }
+  ],
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" }
+  }
+}

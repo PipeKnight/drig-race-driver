@@ -9,8 +9,8 @@ Proton, or a copy from Windows). This does not run or convert the original Windo
 
 | File | Contents |
 |---|---|
-| `DRIG-v<ver>-linux-x86_64.tar.gz` | folder `DRIG-v<ver>-linux-x86_64/` with `drig`, `LICENSE`, `LICENSES/`, `README.txt`, `build.json` |
-| `DRIG-v<ver>-linux-x86_64.AppImage` | the same files in a type 2 AppImage (squashfs); start with `chmod +x` and run |
+| `DRIG-v<ver>-linux-x86_64.tar.gz` | folder `DRIG-v<ver>-linux-x86_64/` with `drig`, `LICENSE`, `LICENSES/`, `README.txt`, `build.json`, `recomplauncher.json` |
+| `DRIG-v<ver>-linux-x86_64.AppImage` | the same files in a type 2 AppImage (squashfs), `recomplauncher.json` at its root; start with `chmod +x` and run |
 | `SHA256SUMS.txt` | one line per package |
 
 The tarball also suits launchers inside a Flatpak sandbox, where an AppImage cannot mount itself.
@@ -20,7 +20,9 @@ The tarball also suits launchers inside a Flatpak sandbox, where an AppImage can
 Both packages are portable (row 129, `settings::portable_anchor`). The tarball keeps
 settings, records, replays and logs in a folder next to `drig`. The AppImage keeps them next to
 the `.AppImage` file: its runtime sets `$APPIMAGE` to that file and the engine anchors the data
-folder there, never inside the read-only mounted image. `--data-dir DIR` overrides both.
+folder there, never inside the read-only mounted image. `--data-dir DIR` overrides both. Under
+RecompLauncher, which runs the unpacked AppImage without `$APPIMAGE`, `RECOMPLAUNCHER_DATA` gives
+the folder ([RECOMPLAUNCHER.md](RECOMPLAUNCHER.md)).
 
 ### Game files
 

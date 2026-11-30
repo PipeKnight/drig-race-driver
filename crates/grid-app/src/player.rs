@@ -529,6 +529,47 @@ mod tests {
         text.split_whitespace().map(str::to_owned).collect()
     }
 
+    /// The repository's `recomplauncher.json` (docs/RECOMPLAUNCHER.md) as
+    /// `"key": "value"` pairs, in file order.
+    fn launcher_manifest_pairs() -> Vec<(String, String)> {
+        let text = include_str!("../../../recomplauncher.json");
+        let mut pairs = Vec::new();
+        for (i, _) in text.match_indices("\": \"") {
+            let key = text[..i].rsplit('"').next().unwrap();
+            let value = text[i + 4..].split('"').next().unwrap();
+            pairs.push((key.to_owned(), value.to_owned()));
+        }
+        pairs
+    }
+
+    #[test]
+    fn recomplauncher_manifest_matches_the_player_flags_and_settings() {
+        let text = include_str!("../../../recomplauncher.json");
+        // The launcher's arguments, with sample paths for its tokens, are a
+        // player start; the value must be a separate argument, since
+        // `--game-root=PATH` is not a player flag.
+        let launcher = r#""args": ["--game-root", "{input:game}", "--data-dir", "{data}"]"#;
+        assert!(text.contains(launcher), "start.args changed");
+        assert_eq!(start(&args("--game-root D:/Grid --data-dir D:/drig/recompdata")), Start::Menu);
+        assert_eq!(start(&args("--game-root=D:/Grid")), Start::Developer);
+        // The Windows release exe is named by the version (tools/package_desktop.ps1).
+        let exe = format!("\"DRIG-v{}-windows-x86_64.exe\"", env!("CARGO_PKG_VERSION"));
+        assert!(text.contains(&exe), "recomplauncher.json start.program needs {exe}");
+        // Every value a launcher setting writes into settings.ini is one the
+        // settings file accepts.
+        let keys: Vec<_> = launcher_manifest_pairs().into_iter().filter(|(k, _)| k.contains('/')).collect();
+        assert!(keys.len() >= 10, "{keys:?}");
+        for (key, value) in keys {
+            let (section, name) = key.split_once('/').unwrap();
+            let file = format!("[{section}]
+{name} = {value}
+");
+            crate::settings::Settings::new()
+                .apply(&file, std::path::Path::new("."))
+                .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+        }
+    }
+
     #[test]
     fn player_flags_open_the_front_end() {
         assert_eq!(start(&[]), Start::Menu);

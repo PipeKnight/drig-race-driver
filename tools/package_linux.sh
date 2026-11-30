@@ -9,8 +9,10 @@
 #
 # --tools DIR caches the pinned appimagetool and AppImage runtime (downloaded from their official
 # GitHub releases when missing; every use checks the SHA-256 below). Writes into --out:
-#   DRIG-vVERSION-linux-x86_64.tar.gz   folder with drig, LICENSE, LICENSES/, README.txt, build.json
-#   DRIG-vVERSION-linux-x86_64.AppImage the same files in an AppImage (type 2, squashfs)
+#   DRIG-vVERSION-linux-x86_64.tar.gz   folder with drig, LICENSE, LICENSES/, README.txt, build.json,
+#                                       recomplauncher.json (docs/RECOMPLAUNCHER.md)
+#   DRIG-vVERSION-linux-x86_64.AppImage the same files in an AppImage (type 2, squashfs); its
+#                                       recomplauncher.json sits at the AppDir root
 #   SHA256SUMS.txt                      lines for both, replacing older lines of the same names
 # No game files are included. Ends with one VERDICT line.
 set -euo pipefail
@@ -99,6 +101,9 @@ stage="$work/$name"
 mkdir -p "$stage"
 install -m 755 "$binary" "$stage/drig"
 install -m 644 LICENSE "$stage/LICENSE"
+# RecompLauncher reads its manifest from the top of the tarball's folder and from the
+# AppImage's root (docs/RECOMPLAUNCHER.md).
+install -m 644 recomplauncher.json "$stage/recomplauncher.json"
 cp -r LICENSES "$stage/LICENSES"
 install -m 644 crates/grid-app/assets/fonts/FiraMono-LICENSE "$stage/LICENSES/FiraMono-OFL-1.1.txt"
 cat > "$stage/build.json" <<EOF
@@ -150,6 +155,7 @@ mkdir -p "$appdir/usr/bin" "$appdir/usr/share/doc/drig"
 install -m 755 "$stage/drig" "$appdir/usr/bin/drig"
 cp -r "$stage/LICENSE" "$stage/LICENSES" "$stage/README.txt" "$stage/build.json" "$appdir/usr/share/doc/drig/"
 install -m 644 crates/grid-app/assets/macos/DRIG.png "$appdir/drig.png"
+install -m 644 "$stage/recomplauncher.json" "$appdir/recomplauncher.json"
 cat > "$appdir/drig.desktop" <<EOF
 [Desktop Entry]
 Type=Application

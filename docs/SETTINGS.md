@@ -111,12 +111,13 @@ device=pad
 
 `--data-dir DIR` sets it. Otherwise (backlog row 129, portable by default; `settings::default_data_dir`):
 
-1. the owner's checkout: `local/` when the current folder has one (the launchers start in the repository root), so records stay at `local/playtest/time-trial-records.tsv` and renders under `local/` as before;
-2. Android: the app's own storage (`AndroidApp::internal_data_path()` / `external_data_path()`, P9);
-3. portable: `DRIG-data/` next to the executable. On macOS it goes next to `DRIG.app`, not inside the bundle; in a Linux AppImage it goes next to the `.AppImage` file (`$APPIMAGE`), since the program runs from a read-only mount. The first file written makes the folder. At start a probe file is written and removed to check that the folder (or, before it exists, its parent) takes files;
-4. when that folder is not writable (for example under `C:\Program Files`), the per-user folder, and the log says `data_dir mode=per-user reason=not-writable`: Windows `%APPDATA%\GRID Reassembly`; macOS `~/Library/Application Support/GRID Reassembly`; Linux `$XDG_DATA_HOME/grid-reassembly` or `~/.local/share/grid-reassembly`.
+1. RecompLauncher (desktop only): the folder in `RECOMPLAUNCHER_DATA` when it holds an absolute path, the launcher's `{data}` = `{install}/recompdata` ([RECOMPLAUNCHER.md](RECOMPLAUNCHER.md)); the log says `data_dir mode=recomplauncher`. The launcher sets it only for games it starts, so every other start is unchanged;
+2. the owner's checkout: `local/` when the current folder has one (the launchers start in the repository root), so records stay at `local/playtest/time-trial-records.tsv` and renders under `local/` as before;
+3. Android: the app's own storage (`AndroidApp::internal_data_path()` / `external_data_path()`, P9);
+4. portable: `DRIG-data/` next to the executable. On macOS it goes next to `DRIG.app`, not inside the bundle; in a Linux AppImage it goes next to the `.AppImage` file (`$APPIMAGE`), since the program runs from a read-only mount. The first file written makes the folder. At start a probe file is written and removed to check that the folder (or, before it exists, its parent) takes files;
+5. when that folder is not writable (for example under `C:\Program Files`), the per-user folder, and the log says `data_dir mode=per-user reason=not-writable`: Windows `%APPDATA%\GRID Reassembly`; macOS `~/Library/Application Support/GRID Reassembly`; Linux `$XDG_DATA_HOME/grid-reassembly` or `~/.local/share/grid-reassembly`.
 
-Builds before v0.1.0 used the per-user folder of step 4 whenever there was no `local/`. Data there is not moved: copy `settings.ini` and `playtest/` into `DRIG-data/` to keep it, or start with `--data-dir` naming the old folder.
+Builds before v0.1.0 used the per-user folder of step 5 whenever there was no `local/`. Data there is not moved: copy `settings.ini` and `playtest/` into `DRIG-data/` to keep it, or start with `--data-dir` naming the old folder.
 
 It holds `settings.ini`, the time-trial records (`playtest/time-trial-records.tsv`), `camera.ini` (the last in-race view, `current_camera = IDENT`, written by the app on exit like the original's profile key; [CAMERA_VIEWS.md](CAMERA_VIEWS.md)) and private files named by relative paths. `--render` output must be under it (it was `local/`). Run logs: a start without a terminal or redirect writes `playtest/drig-<UTC time>-<revision>.log` (section 6, "Run logs"); the owner's launchers redirect stdout to `local\playtest\manual-*.log` themselves; on Android see [ANDROID.md](ANDROID.md) "Errors and the log file".
 
@@ -211,7 +212,7 @@ The `dev-tools` Cargo feature of grid-app is on by default. The owner's builds, 
 
     cargo build --release --locked -p grid-app --bin grid-app --no-default-features
 
-`tools\package_desktop.ps1` runs that build and writes the Windows release files with no archive (owner rule of 2026-11-24): `DRIG-vVERSION-windows-x86_64.exe`, `DRIG-vVERSION-LICENSES.txt` (the GPL and every bundled library and font notice in one file) and `SHA256SUMS.txt`. The exe embeds its font and shaders and runs from an otherwise empty folder. [PLAYER_README.md](PLAYER_README.md) is the source of the Windows section of the release notes. The player build differs from the developer build in four ways:
+`tools\package_desktop.ps1` runs that build and writes the Windows release files: `DRIG-vVERSION-windows-x86_64.exe`, published directly (owner rule of 2026-11-24), `DRIG-vVERSION-LICENSES.txt` (the GPL and every bundled library and font notice in one file), `DRIG-vVERSION-windows-x86_64.zip` for RecompLauncher (the exe, `recomplauncher.json` and the notices; owner rule of 2026-11-30, [RECOMPLAUNCHER.md](RECOMPLAUNCHER.md)) and `SHA256SUMS.txt`. The exe embeds its font and shaders and runs from an otherwise empty folder. [PLAYER_README.md](PLAYER_README.md) is the source of the Windows section of the release notes. The player build differs from the developer build in four ways:
 
 - It reads no diagnostic `GRID_*` environment variable (`dev::var`, crates/grid-app/src/dev.rs). The variables it still reads are the ones the program passes to its own child processes (`GRID_SERIES_EXPERIMENTAL`, the screen hand-off variables in transition.rs) and the smoke switches `GRID_MENU_AUTO` / `GRID_MENU_LOOPS` ([EVENT_MENU.md](EVENT_MENU.md)). Every run takes the default path.
 - It ignores the `[diagnostics]` settings section and logs `settings_diagnostics ignored=N`.

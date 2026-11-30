@@ -344,6 +344,12 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 fn choose_data_dir() -> PathBuf {
+    if !cfg!(target_os = "android")
+        && let Some(dir) = launcher_data_dir(std::env::var_os("RECOMPLAUNCHER_DATA"))
+    {
+        println!("data_dir mode=recomplauncher dir={}", dir.display());
+        return dir;
+    }
     if Path::new("local").is_dir() {
         return "local".into();
     }
@@ -373,6 +379,16 @@ fn choose_data_dir() -> PathBuf {
             dir
         }
     }
+}
+
+/// The data folder RecompLauncher gives a game it starts (`RECOMPLAUNCHER_DATA`,
+/// its `{data}` = `{install}/recompdata`, made before the start): used when
+/// set to an absolute path, so the launcher's install keeps everything DRIG
+/// writes even without `--data-dir` and an unpacked AppImage never writes
+/// under `{install}/usr/bin`. Unset (every start outside the launcher), the
+/// data dir is chosen as before.
+fn launcher_data_dir(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|dir| dir.is_absolute())
 }
 
 /// The folder the portable data folder goes in: the executable's folder;
@@ -1574,6 +1590,15 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["settings.ini"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_data_dir_needs_an_absolute_path() {
+        let absolute = std::env::temp_dir().join("recompdata");
+        assert_eq!(launcher_data_dir(Some(absolute.clone().into())), Some(absolute));
+        assert_eq!(launcher_data_dir(None), None);
+        assert_eq!(launcher_data_dir(Some("".into())), None);
+        assert_eq!(launcher_data_dir(Some("recompdata".into())), None);
     }
 
     #[test]
