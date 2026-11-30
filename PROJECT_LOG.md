@@ -45,8 +45,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Front end: event menu (Race Day) with Race Options Difficulty and Grid Position; every screen
   fades through black with "Loading" and hands off to the next window without a desktop gap;
   launcher races return to the menu (F756, docs/SCREEN_FLOW.md). The career screen does not use it yet.
-- Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift still offer stand-in
-  cars (F768). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
+- Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift offer the seven drift
+  cars (F783). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
 
 ### Audio
 - Engine (continuous mixer, gear shifts F528, every car's bank loads F519), tyres, collisions (F479),
@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1017](log/F1017.md) | 2026-11-30 | Drift cars retired at the start: low-speed grip 0/0 (owner Yokohama report) |
 | [F1016](log/F1016.md) | 2026-11-30 | Public APK release key: first signed build, certificate pin, explicit signing schemes |
 | [F1015](log/F1015.md) | 2026-11-30 | App renamed to DRIG in user-visible names |
 | [F1014](log/F1014.md) | 2026-11-30 | Public code-only Android APK: player build, content check, release signing |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F960](log/F0960.md) | 2026-11-26 | Phone A/B night: shadow map, fill light, mip skip, shadow filter, auto rows, cull, mirror |
 | [F959](log/F0959.md) | 2026-11-26 | Metal GPU timestamps fixed (owner PR 87) |
 | [F958](log/F0958.md) | 2026-11-26 | Mac traces of build 1546e211 (Donington, Istanbul): 120 Hz cadence judder |
-| [F957](log/F0957.md) | 2026-11-26 | Owner report: choppy mix of several car engines in the chase camera (backlog row 154) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

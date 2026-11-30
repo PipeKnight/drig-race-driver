@@ -20,6 +20,25 @@ fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
     (a[1] * b[1] + a[0] * b[0]) + (a[3] * b[3] + a[2] * b[2])
 }
 
+/// Low-speed grip amount of A00E10 (A017F3..A0181D): `(+21FC - speed) /
+/// (+21FC - +21F8)`, clamped by two SSE `comiss`/`jbe` tests (0 > q gives 0,
+/// then q > 1 gives 1). An unordered compare takes neither, so the original
+/// keeps a NaN quotient, as `f32::clamp` does; infinities clamp to 0 or 1 in
+/// both. NaN comes only from 0/0: equal bounds (the seven drift cars author
+/// both as 0) and a speed equal to them, reached by the reverse-direction
+/// test when +1648 is still the exact zero of the first tick after placement.
+/// The original multiplies that NaN into the grip (the drift cars' +2200 of
+/// -0 does not cancel it); the port uses 0 instead, the amount the forward
+/// test `speed < +21FC` gives at that speed (Rust-only, F1017).
+fn low_speed_amount(upper: f32, lower: f32, speed: f32) -> f32 {
+    let quotient = (upper - speed) / (upper - lower);
+    if quotient.is_nan() {
+        0.
+    } else {
+        quotient.clamp(0., 1.)
+    }
+}
+
 /// The material callback resolves source tokens, including retained history
 /// identities. Both buffers commit only after every stage succeeds.
 #[allow(
@@ -56,7 +75,7 @@ pub fn apply(
         || s.f(0x1160) == 0.
         // No guard on +21F8 == +21FC: the drift cars author both as zero, and
         // A00E10 (A0180A) divides by their difference only on the low-speed
-        // branch, where the quotient clamps exactly as below (F768).
+        // branch (`low_speed_amount`, F768, F1017).
         || s.f(0x12a8) < 0.
         || s.f(0x12a8) > 4.
         || (0..4).any(|i| {
@@ -272,7 +291,7 @@ pub fn apply(
                     || (dot(s.vector(0x15c0), s.vector(0x1600)) < 0. && gear == 1)
                 {
                     s.words[0x2204 / 4] |= 1;
-                    let t = ((s.f(0x21fc) - speed) / (s.f(0x21fc) - s.f(0x21f8))).clamp(0., 1.);
+                    let t = low_speed_amount(s.f(0x21fc), s.f(0x21f8), speed);
                     grip = (1. - s.f(0x2200) * t) * grip;
                 } else {
                     s.words[0x2204 / 4] &= !255;
@@ -420,5 +439,19 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.0, "authored late material failure");
+    }
+
+    /// A0180E..A0181D: infinities clamp as the original's two compares do;
+    /// the 0/0 of equal bounds at their own speed gives 0, not NaN (F1017).
+    #[test]
+    fn low_speed_amount_clamps_and_maps_zero_over_zero_to_zero() {
+        assert_eq!(low_speed_amount(6., 0., 3.), 0.5);
+        assert_eq!(low_speed_amount(6., 0., -6.), 1.);
+        assert_eq!(low_speed_amount(6., 0., 9.), 0.);
+        assert_eq!(low_speed_amount(0., 0., -0.5), 1.);
+        assert_eq!(low_speed_amount(0., 0., 0.5), 0.);
+        assert_eq!(low_speed_amount(0., 0., 0.).to_bits(), 0);
+        assert_eq!(low_speed_amount(0., 0., -0.).to_bits(), 0);
+        assert_eq!(low_speed_amount(2., 2., 2.).to_bits(), 0);
     }
 }

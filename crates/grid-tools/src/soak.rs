@@ -2203,6 +2203,68 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// Owner report 2026-11-30 (F1017): AI Silvias retired on the grid of a
+    /// Yokohama race ("suspension/grip wrapper exceeds finite range"). The
+    /// countdown hold revs the AI at full throttle in first gear from tick 1,
+    /// when +1648 is still the exact zero of placement; the drift cars' equal
+    /// zero low-speed bounds made the grip amount 0/0. Each drift model's field
+    /// starts on a Yokohama race layout, a Long Beach race and a Long Beach
+    /// Drift GP layout (two cars) without a retirement or world error.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS (GRID_AI_CHARACTERISTICS optional)"]
+    fn drift_fields_start_without_retiring_on_the_grid() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let private = Private {
+                    table: Some(read("GRID_CONTACT_DIRECTIONS")),
+                    events: Some(crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap()),
+                    deformation: Some(
+                        crate::deformation_parameters::read(&read("GRID_DEFORMATION_PARAMETERS")).unwrap(),
+                    ),
+                    // Optional: the pre-push gate unsets it for tests.
+                    characteristics: std::env::var_os("GRID_AI_CHARACTERISTICS")
+                        .map(|p| {
+                            let text = grid_formats::game_fs::read(p).unwrap();
+                            crate::ai_driver::read_characteristics(&String::from_utf8(text).unwrap()).unwrap()
+                        })
+                        .unwrap_or_default(),
+                };
+                let layouts = [
+                    (crate::route::YOKOHAMA, 12),
+                    (crate::route::LONG_BEACH, 12),
+                    ("tracks/usa/long_beach/route_1", 2),
+                ];
+                for stem in ["cor", "imp", "mop", "gto", "soa", "s15", "rx7"] {
+                    for (route, cars) in layouts {
+                        let mut scenario = Scenario::generate(1, Profile::Quick, private.available(), cars);
+                        scenario.route = route.into();
+                        scenario.cars = cars;
+                        scenario.grid_position = scenario.grid_position.min(cars);
+                        scenario.characteristics = !private.characteristics.is_empty();
+                        scenario.laps = Some(3);
+                        scenario.car = Car::new(stem).unwrap();
+                        scenario.opponent_cars.clear();
+                        let mut session = Session::new(root, &scenario, &private).unwrap();
+                        let held = Controls { throttle: 1., ..Default::default() };
+                        for tick in 1..=30 {
+                            let step = session.step(held, None);
+                            assert!(step.is_ok(), "{stem} {route} tick {tick}: {step:?}");
+                            if let Some((Kind::Retired, message)) = session.check() {
+                                panic!("{stem} {route} tick {tick}: {message}");
+                            }
+                        }
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     #[test]
     fn support_needs_a_near_contact_pushing_up() {
         let centre = [590., 21.3, 12.];
