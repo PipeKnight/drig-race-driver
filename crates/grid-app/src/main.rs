@@ -120,15 +120,10 @@ mod ffb;
 mod macos_pad;
 mod event_menu;
 mod front_end_host;
-#[cfg(not(target_os = "android"))]
 mod loading_screen;
-#[cfg(not(target_os = "android"))]
 mod loading_stats;
-#[cfg(not(target_os = "android"))]
 mod camera_noise;
-#[cfg(not(target_os = "android"))]
 mod camera_spring;
-#[cfg(not(target_os = "android"))]
 mod fe_world;
 mod fe3d;
 mod balance_pass;
@@ -2004,6 +1999,19 @@ fn main() {
     } else if args.iter().any(|a| a == "--career-screen") {
         let rest: Vec<String> = args.into_iter().filter(|a| a != "--career-screen").collect();
         career_screen::screen(&rest)
+    } else if front_end_host::hosts_this_race(&args) {
+        // A launcher's race (desktop) and every Android race start: Loading
+        // -> Race in the one-window host, whose window and event loop run
+        // while the race builds (F1020: GameActivity's surfaceCreated waited
+        // for the whole race load).
+        match front_end_host::run_race(&args) {
+            Ok(0) => Ok(()),
+            #[cfg(not(target_os = "android"))]
+            Ok(code) => crate::log_out::exit(code),
+            #[cfg(target_os = "android")]
+            Ok(code) => Err(format!("the race ended with exit code {code}").into()),
+            Err(error) => Err(error),
+        }
     } else {
         #[cfg(not(target_os = "android"))]
         let menu_flags = event_menu::launcher_menu_flags(&args);
@@ -5846,9 +5854,10 @@ pub(crate) fn race_app(
     if from_menu || to_menu {
         app.insert_resource(event_menu::FromMenu);
     }
-    // A launcher's race starts the menu itself and hands off to it.
+    // A launcher's race starts the menu itself and hands off to it; in the
+    // one-window host the host opens the menu (front_end_host::run_race).
     #[cfg(not(target_os = "android"))]
-    if to_menu {
+    if to_menu && !hosted {
         app.insert_resource(transition::SelfHandoff::new(event_menu::spawn_menu));
     }
     if let Some(path) = career_result {

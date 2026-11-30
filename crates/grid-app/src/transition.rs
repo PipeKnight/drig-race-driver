@@ -802,7 +802,6 @@ pub const AT_ENV: &str = "GRID_WINDOW_AT";
 pub const HANDED_ENV: &str = "GRID_HANDOFF_SHOW";
 /// The ready marker of the screen that started this supervisor
 /// ([`SelfHandoff`]): the supervisor's first process writes it.
-#[cfg(not(target_os = "android"))]
 pub const OUTER_READY_ENV: &str = "GRID_HANDOFF_OUTER_READY";
 
 /// The frame on which a hidden window shows (after its first black frames).
@@ -835,10 +834,8 @@ pub fn window_at() -> Option<IVec2> {
 /// Written once: when the window shows, or, failing that, when it is
 /// dropped (the process ends without showing), so the waiting screen never
 /// waits the full limit.
-#[cfg(not(target_os = "android"))]
 pub struct OuterReady(Option<PathBuf>);
 
-#[cfg(not(target_os = "android"))]
 impl OuterReady {
     pub fn from_env() -> Self {
         Self(std::env::var_os(OUTER_READY_ENV).map(PathBuf::from))
@@ -860,7 +857,6 @@ impl OuterReady {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 impl Drop for OuterReady {
     fn drop(&mut self) {
         self.write();

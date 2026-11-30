@@ -4,12 +4,13 @@
 # 1-lap races with 3 opponents, GRID_RESULTS_CONTINUE leaves the results, and
 # GRID_MENU_AUTO presses Continue in the first menu round and Back in the
 # next. Sound is 0 in a scratch data dir under local/. Expects, in order:
-#   race (launcher) -> results -> back_to_menu -> hand-off -> menu -> Go ->
-#   hand-off -> race -> results -> back_to_menu -> hand-off -> menu -> quit,
-#   exit 0, and the menu's front-end sound source (F772) on the way.
-# -FrontEnd host (default) runs the menu in the one-window host
-# (front_end_host.rs), the path the owner plays: the launcher race hands off
-# to it, and Menu -> Race -> Menu are screens of that one window.
+#   race (launcher) -> results -> back_to_menu -> menu -> Go -> race ->
+#   results -> back_to_menu -> menu -> quit, exit 0, and the menu's
+#   front-end sound source (F772) on the way.
+# -FrontEnd host (default) runs everything in the one-window host
+# (front_end_host.rs), the path the owner plays: the launcher race is its
+# first screen (Loading -> Race, `run_race`), and Race -> Menu -> Race ->
+# Menu are screens of that one window, with no hand-off.
 # -FrontEnd processes sets GRID_FRONT_END=processes: one process per screen,
 # each change a hand-off.
 # -WindowShots (GRID_WINDOW_SHOTS, default 1.5 s) makes every screen save a
@@ -67,14 +68,14 @@ $seconds = [int]((Get-Date) - $started).TotalSeconds
 
 # The flow, in order; each step must follow the previous one.
 $hostSteps = @(
+    @('launcher race builds in the host', 'front_end version=1 event=build screen=Race'),
+    @('one window opens', 'front_end version=1 event=open window=one'),
+    @('launcher race attaches', 'front_end version=1 event=attach screen=Race'),
     @('launcher race fades in', 'reason=race_start'),
     @('launcher race back to menu', 'drive_event_menu version=1 event=back_to_menu'),
-    @('launcher race hands off', 'event=handoff code=21'),
-    @('one window opens hidden', 'front_end version=1 event=open window=one'),
+    @('launcher race leaves', 'front_end version=1 event=exit screen=Race code=21'),
     @('menu opens', 'drive_event_menu version=1 event=open'),
-    @('window shows', 'front_end version=1 event=handoff_ready'),
-    @('launcher race exits', 'event=exit next=Code\(21\) waited='),
-    @('menu attaches first', 'front_end version=1 event=attach screen=Menu'),
+    @('menu attaches', 'front_end version=1 event=attach screen=Menu'),
     @('menu sound starts', 'hud_audio version=1 event=queued .*cues=menu,screen'),
     @('menu Go', 'drive_event_menu version=1 event=go '),
     @('menu leaves', 'front_end version=1 event=exit screen=Menu code=20'),

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1023](F1023.md) | 2026-11-30 | Race start in the one-window host |
 | [F1022](F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |
 | [F1021](F1021.md) | 2026-11-30 | Root cause of the UTF-8 code page startup crash and a sortmodes DLL fix |
 | [F1020](F1020.md) | 2026-11-30 | Android start stall: the race loads before winit polls, so GameActivity's surfaceCreated waits |

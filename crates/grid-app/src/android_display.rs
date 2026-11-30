@@ -50,18 +50,8 @@ impl Display {
     }
 }
 
-fn update(mut display: ResMut<Display>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
-    let Some(app) = bevy::android::ANDROID_APP.get() else {
-        return;
-    };
-    let Some(native) = app.native_window() else {
-        return;
-    };
-    let (w, h) = (native.width(), native.height());
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    let scale = app.config().density().map_or(1., |dpi| dpi as f32 / 160.);
+/// The window to the native surface's size and the display density.
+fn fit(window: &mut Window, w: i32, h: i32, scale: f32) {
     if w > 0
         && h > 0
         && (window.physical_width() != w as u32
@@ -79,6 +69,41 @@ fn update(mut display: ResMut<Display>, mut windows: Query<&mut Window, With<Pri
             .resolution
             .set_physical_resolution(w as u32, h as u32);
     }
+}
+
+fn density_scale() -> f32 {
+    bevy::android::ANDROID_APP
+        .get()
+        .and_then(|app| app.config().density())
+        .map_or(1., |dpi| dpi as f32 / 160.)
+}
+
+/// The one-window host's window follows the native surface
+/// (front_end_host.rs), without the refresh hint and the cap, which the
+/// race's own [`install`] keeps.
+pub fn follow(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    let Some(app) = bevy::android::ANDROID_APP.get() else {
+        return;
+    };
+    let Some(native) = app.native_window() else {
+        return;
+    };
+    if let Ok(mut window) = windows.single_mut() {
+        fit(&mut window, native.width(), native.height(), density_scale());
+    }
+}
+
+fn update(mut display: ResMut<Display>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    let Some(app) = bevy::android::ANDROID_APP.get() else {
+        return;
+    };
+    let Some(native) = app.native_window() else {
+        return;
+    };
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    fit(&mut window, native.width(), native.height(), density_scale());
     let ptr = native.ptr().as_ptr();
     if (display.refresh_hz.is_some() || display.sent) && display.hinted != Some(ptr as usize) {
         // 0 Hz clears an earlier hint (no preference).

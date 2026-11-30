@@ -476,21 +476,42 @@ black before leaving the menu or the race, and the race's fade in, are F756's ov
 (`transition.rs`, docs/SCREEN_FLOW.md): each screen app plays it itself, so the host shows
 menu → black → loading screen → race fading in from black.
 
+**Races started without the menu (F-entry "Race start in the one-window host").**
+`front_end_host::hosts_race` decides. A desktop `--settings FILE` race (the
+`launchers/Play GRID *.cmd` race launchers) and every Android race start open the host at
+Loading → Race (`run_race`): the race is the first screen built, with the start's own
+arguments, and the window and the event loop run while it builds. On Android this is the fix
+for the start hang (F1020): GameActivity's `surfaceCreated` waits, without a timeout, until the
+native side has taken the window, and a race built before its own event loop held that wait
+for the whole load (about 7 s, MIUI `APP_SCOUT_HANG`). When a hosted desktop race leaves to the
+menu, the host opens the menu with the launcher's menu flags (`launcher_menu_flags`), in the
+same window. Not hosted: `--render`, `--headless`, `--help`, `--help-dev`, `--geometry-ray`,
+`--menu-screen` and `--career-screen` runs, dev `--drive`/`--route` starts without
+`--settings` on the desktop, `GRID_FRONT_END=processes`, and a race the older supervisor
+starts (`GRID_HANDOFF_*` set). The hosted window opens at the player's window settings and
+takes the race's `[graphics]` size when the race attaches.
+
+On Android the host reads no window settings (the window is the activity's surface; the host
+follows its size and density, `android_display::follow`), has no gilrs backend (pads come
+through `android_pad.rs`), and passes the native window on: Android drops it on suspend and
+makes a new one on resume, bevy_winit removes and re-inserts the outer `RawHandleWrapper`, and
+`follow_handle` removes and re-inserts the attached app's, so its renderer drops the old surface
+before it makes the new one (`front_end version=1 event=window_handle present=..`).
+
 **Kept outside the host:**
 
-- `--settings FILE` (the `launchers/Play GRID *.cmd` race launchers) runs the race straight in its own
-  app, as before: winit allows one event loop per process, so the host cannot start after the
-  race's own loop. When such a race leaves to the menu, it starts `grid-app --menu` as a new
-  process (docs/SCREEN_FLOW.md section 2.3), which runs the host. The host keeps the hand-off
-  contract: with `GRID_HANDOFF_OUTER_READY` set, its window opens hidden at `GRID_WINDOW_AT`,
-  shows after the shown screen's third update and then writes the race's ready marker
-  (`front_end version=1 event=handoff_ready`), so the race exits with no desktop between them.
-  Starting launcher races inside the host itself is open work.
+- A launcher race started by the older supervisor, or a dev start without `--settings`, runs
+  in its own app as before. When such a race leaves to the menu, it starts `grid-app --menu` as
+  a new process (docs/SCREEN_FLOW.md section 2.3), which runs the host. The host keeps the
+  hand-off contract: with `GRID_HANDOFF_OUTER_READY` set, its window opens hidden at
+  `GRID_WINDOW_AT`, shows after the shown screen's third update and then writes the race's
+  ready marker (`front_end version=1 event=handoff_ready`), so the race exits with no desktop
+  between them.
 - `GRID_FRONT_END=processes` keeps the older supervisor: one process per screen
   (`event_menu::supervise`, EVENT_MENU.md "Processes").
 - The career screen keeps its supervisor (`career_screen.rs`).
-- Android keeps relaunching the activity per screen: a NativeActivity owns its own event loop
-  and surface, and the host path was not verified there.
+- Android's event menu is still its own app, and its Continue and the race's Back still
+  relaunch the activity (F1019); the race in that activity runs in the host.
 - Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
   exist in the port yet; it would go Race → Loading → Race.
 

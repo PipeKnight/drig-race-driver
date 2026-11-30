@@ -1161,7 +1161,6 @@ pub fn menu_after(flags: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 
 /// The menu's flags after a launcher's race: the launcher's, without its
 /// race profile (the menu reads its own saved choice).
-#[cfg(not(target_os = "android"))]
 pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
     passed_on(args)
         .chunks(2)
@@ -1172,7 +1171,6 @@ pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
 }
 
 /// The flags a supervised child gets from the supervisor's own arguments.
-#[cfg(not(target_os = "android"))]
 pub(crate) fn passed_on(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -1250,8 +1248,8 @@ pub fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 const ROUND_ENV: &str = "GRID_MENU_ROUND";
 
 /// The menu's round in the one-window front end (front_end_host.rs), which
-/// counts the races itself instead of setting `GRID_MENU_ROUND`.
-#[cfg(not(target_os = "android"))]
+/// counts the menu's own Go presses instead of setting `GRID_MENU_ROUND`; a
+/// launcher race the host started with (`run_race`) does not count.
 pub(crate) static HOST_ROUND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Diagnostics `GRID_MENU_AUTO`: whether this menu presses Continue (its
@@ -1267,13 +1265,11 @@ fn auto_continue() -> bool {
 /// gate's event-menu default, docs/TOOLCHAIN.md "Build gate"): the menu
 /// presses Continue after 3 s with its current choice, and the supervisor
 /// runs that race as a scripted run of TICKS ticks, so `GRID_AUTOPILOT` drives.
-#[cfg(not(target_os = "android"))]
 pub(crate) fn auto_ticks() -> Option<u64> {
     crate::dev::var("GRID_MENU_AUTO").ok()?.parse().ok()
 }
 
 /// Whether the saved choice is an experimental event (Le Mans Series).
-#[cfg(not(target_os = "android"))]
 pub(crate) fn experimental(dir: &Path) -> bool {
     let mut s = crate::settings::Settings::new();
     grid_formats::game_fs::read_to_string(dir.join("settings.ini"))

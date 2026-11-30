@@ -31,8 +31,18 @@
 //! - States for the screens built on this ([`FrontEnd`]) are kept in the host
 //!   world; see docs/FRONT_END_FLOW.md "Port state machine".
 //! - `GRID_FRONT_END=processes` keeps the older one-process-per-screen
-//!   supervisor (`event_menu::supervise`). The career screen and Android
-//!   still use their relaunch paths (docs/FRONT_END_FLOW.md).
+//!   supervisor (`event_menu::supervise`). The career screen still uses its
+//!   own path (docs/FRONT_END_FLOW.md).
+//! - A race started without the menu ([`run_race`], [`hosts_race`]): a
+//!   desktop launcher's `--settings` race and every Android race start open
+//!   the host at Loading → Race, so the window and the event loop run while
+//!   the race builds (F1020: GameActivity's `surfaceCreated` waited for the
+//!   whole race load). On Android the menu is still its own process and the
+//!   event menu's Continue and Back still start a new one (F1019).
+//! - Window handle (Android): the native window goes on suspend and a new
+//!   one comes on resume (bevy_winit removes and re-inserts the outer
+//!   `RawHandleWrapper`); `follow_handle` passes that on to the attached
+//!   app, whose renderer then drops and remakes its surface.
 //! - Gamepads (AUTHORED): the host has the process's one gamepad backend
 //!   (SDL on macOS, gilrs elsewhere; each gilrs instance leaves a thread behind when
 //!   dropped, gilrs 0.11.2 `ff::server`) and forwards the pads' connection,
@@ -87,7 +97,6 @@ pub(crate) fn hosted(plugins: PluginGroupBuilder, gpu: Gpu) -> PluginGroupBuilde
 /// Waits on every kept device so that wgpu frees what a dropped app left
 /// (buffers, textures, pipelines): a kept device outlives its apps, and wgpu
 /// reclaims dropped resources only when the device is polled.
-#[cfg(not(target_os = "android"))]
 pub(crate) fn reclaim_devices() {
     let devices = DEVICES.lock().unwrap_or_else(|e| e.into_inner());
     for (gpu, resources) in devices.iter() {
@@ -97,7 +106,6 @@ pub(crate) fn reclaim_devices() {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 /// Keeps a built app's device for the next screens of its kind, if none is
 /// kept yet. The device is in the app's worlds after its plugins' `finish`.
 pub(crate) fn keep_device(gpu: Gpu, app: &bevy::app::App) {
@@ -141,10 +149,91 @@ pub(crate) fn keep_device(gpu: Gpu, app: &bevy::app::App) {
     ));
 }
 
-#[cfg(not(target_os = "android"))]
+/// Flags that make a start no interactive race (an offscreen render, a
+/// headless run, help, a geometry audit) or another screen.
+const NOT_HOSTED: [&str; 7] = [
+    "--render",
+    "--headless",
+    "--help",
+    "--help-dev",
+    "--geometry-ray",
+    "--menu-screen",
+    "--career-screen",
+];
+
+/// Whether this start's race runs in the host's window ([`run_race`]): every
+/// race start on Android, and a desktop launcher's race (`--settings`
+/// PROFILE); not the starts of [`NOT_HOSTED`], a race the process
+/// supervisor started (`supervised`: its hand-off variables are set) or one
+/// under `GRID_FRONT_END=processes` (`processes`). Other developer starts
+/// (`--drive --route ...`) keep their own window.
+pub fn hosts_race(args: &[String], android: bool, processes: bool, supervised: bool) -> bool {
+    let excluded = args.iter().any(|a| {
+        NOT_HOSTED
+            .iter()
+            .any(|flag| a == flag || a.strip_prefix(flag).is_some_and(|rest| rest.starts_with('=')))
+    });
+    let launcher = args.iter().any(|a| a == "--settings" || a.starts_with("--settings="));
+    !excluded && !processes && !supervised && (android || launcher)
+}
+
+/// [`hosts_race`] for this process: its platform and environment.
+pub fn hosts_this_race(args: &[String]) -> bool {
+    use crate::transition::{GO_ENV, HANDED_ENV, READY_ENV};
+    let supervised = [GO_ENV, READY_ENV, HANDED_ENV]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
+    let processes = crate::dev::var("GRID_FRONT_END").is_ok_and(|v| v == "processes");
+    hosts_race(args, cfg!(target_os = "android"), processes, supervised)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hosts_race;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn launcher_races_are_hosted_on_the_desktop() {
+        assert!(hosts_race(&args("--settings p.ini"), false, false, false));
+        assert!(hosts_race(&args("--settings=p.ini --aa fxaa"), false, false, false));
+        // Developer starts without a profile keep their own window.
+        assert!(!hosts_race(&args("--drive --route tracks/x"), false, false, false));
+        assert!(!hosts_race(&[], false, false, false));
+    }
+
+    #[test]
+    fn every_android_race_start_is_hosted() {
+        assert!(hosts_race(&[], true, false, false));
+        assert!(hosts_race(&args("--settings d/event-menu.ini --from-menu"), true, false, false));
+        // The bench (tools/android_bench.ps1).
+        assert!(hosts_race(&args("--settings d/bench.ini --drive-ticks 600"), true, false, false));
+    }
+
+    #[test]
+    fn non_races_and_supervised_races_are_not_hosted() {
+        for line in [
+            "--settings p.ini --render local/a.png",
+            "--settings p.ini --render=local/a.png",
+            "--settings p.ini --headless --drive --drive-ticks 10",
+            "--settings p.ini --help",
+            "--settings p.ini --geometry-ray 1,2",
+            "--menu-screen",
+            "--career-screen --settings p.ini",
+        ] {
+            assert!(!hosts_race(&args(line), false, false, false), "{line}");
+            assert!(!hosts_race(&args(line), true, false, false), "{line}");
+        }
+        assert!(!hosts_race(&args("--settings p.ini"), false, true, false));
+        assert!(!hosts_race(&args("--settings p.ini"), false, false, true));
+        assert!(!hosts_race(&[], true, false, true));
+    }
+}
+
 pub use host::*;
 
-#[cfg(not(target_os = "android"))]
 mod host {
     use crate::event_menu;
     use bevy::app::{AppExit, PluginsState};
@@ -265,6 +354,8 @@ mod host {
         frozen: bool,
         /// Host pad entity -> this app's entity for it.
         pads: HashMap<Entity, Entity>,
+        /// The window handle the app has (`follow_handle`).
+        handle: Option<RawHandleWrapper>,
     }
 
     struct Host {
@@ -334,8 +425,26 @@ mod host {
     }
 
     /// `grid-app --menu ...` on the desktop. Returns the exit code.
+    #[cfg(not(target_os = "android"))]
     pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        let flags = event_menu::passed_on(args);
+        open(args, event_menu::passed_on(args), None)
+    }
+
+    /// A race started without the menu ([`super::hosts_race`]): the host
+    /// opens at Loading → Race with `args` as the race's arguments, so the
+    /// window and the event loop run while the race builds. Leaving to the
+    /// menu (desktop) opens the menu here with the launcher's flags. Returns
+    /// the exit code.
+    pub fn run_race(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+        open(args, event_menu::launcher_menu_flags(args), Some(args.to_vec()))
+    }
+
+    /// The host with the menu first, or the race of `race`.
+    fn open(
+        args: &[String],
+        flags: Vec<String>,
+        race: Option<Vec<String>>,
+    ) -> Result<i32, Box<dyn std::error::Error>> {
         let dir = flags
             .windows(2)
             .rev()
@@ -350,9 +459,16 @@ mod host {
             return Err("GRID_MENU_LOOPS needs GRID_MENU_AUTO=TICKS".into());
         }
         // The player's window (player.rs, docs/SETTINGS.md section 6).
+        #[cfg(not(target_os = "android"))]
         let (mode, resolution) = crate::settings::window_preferences(args, &dir);
+        // Android: the window is the activity's surface (android_display.rs).
+        #[cfg(target_os = "android")]
+        let (mode, resolution): (Option<crate::settings::WindowMode>, Option<(u32, u32)>) = {
+            let _ = args;
+            (None, None)
+        };
         let fullscreen = mode == Some(crate::settings::WindowMode::Fullscreen);
-        let fixed = fullscreen || resolution.is_some();
+        let fixed = fullscreen || resolution.is_some() || cfg!(target_os = "android");
         let size = resolution.map_or(Vec2::new(1280., 800.), |(w, h)| Vec2::new(w as f32, h as f32));
         // Started by a launcher race (the hand-off, docs/SCREEN_FLOW.md
         // section 2.3): the window opens hidden where the race's was and
@@ -402,7 +518,8 @@ mod host {
             bevy::app::TerminalCtrlCHandlerPlugin,
             bevy::asset::AssetPlugin::default(),
             bevy::winit::WinitPlugin::default(),
-            #[cfg(not(target_os = "macos"))]
+            // Android: android_pad.rs reads the pads (MainActivity's PadBridge).
+            #[cfg(not(any(target_os = "macos", target_os = "android")))]
             bevy::gilrs::GilrsPlugin,
             bevy::state::app::StatesPlugin,
         ))
@@ -413,6 +530,10 @@ mod host {
         .add_systems(Update, (collect, drive).chain());
         #[cfg(target_os = "macos")]
         crate::macos_pad::install(&mut app);
+        // The window follows the native surface; the attached app gets its
+        // size from here (`sync_in`).
+        #[cfg(target_os = "android")]
+        app.add_systems(PreUpdate, crate::android_display::follow);
         let mut host = Host {
             flags,
             dir,
@@ -431,7 +552,10 @@ mod host {
             outer,
             hidden_frames: hidden.then_some(0),
         };
-        host.start(Screen::Menu);
+        match race {
+            Some(args) => host.build_screen(Screen::Race, args),
+            None => host.start(Screen::Menu),
+        }
         app.world_mut().insert_non_send(host);
         println!("front_end version=1 event=open window=one");
         Ok(match app.run() {
@@ -494,6 +618,11 @@ mod host {
                     args.push(ticks.to_string());
                 }
             }
+            self.build_screen(screen, args);
+        }
+
+        /// Builds `screen` with `args`, and the loading screen in front of it.
+        fn build_screen(&mut self, screen: Screen, args: Vec<String>) {
             println!("front_end version=1 event=build screen={screen:?}");
             // The loading screen and the screen behind it build at the same
             // time; the loading screen is small and attaches first.
@@ -598,6 +727,7 @@ mod host {
             if shown.frozen {
                 return None;
             }
+            follow_handle(world, outer, shown);
             forward(shown.app.world_mut(), shown.window, events);
             forward_pads(world, shown, pads);
             sync_in(world, outer, shown);
@@ -615,18 +745,21 @@ mod host {
             let screen = shown.screen;
             println!("front_end version=1 event=exit screen={screen:?} code={code}");
             match (screen, code) {
-                (Screen::Menu, event_menu::MENU_GO) => self.start(Screen::Race),
+                (Screen::Menu, event_menu::MENU_GO) => {
+                    // GRID_MENU_AUTO_RACES counts the menu's own races, not
+                    // a launcher race the host started with (run_race); the
+                    // loops smoke ends by its own count instead.
+                    if self.loops.is_none() {
+                        event_menu::HOST_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    self.start(Screen::Race)
+                }
                 (Screen::Race, event_menu::BACK_TO_MENU) => {
                     // Free the race before the menu is built.
                     self.shown = None;
                     super::reclaim_devices();
-                    match &mut self.loops {
-                        Some(loops) => loops.done += 1,
-                        // GRID_MENU_AUTO_RACES; the loops smoke ends by
-                        // its own count instead.
-                        None => {
-                            event_menu::HOST_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
+                    if let Some(loops) = &mut self.loops {
+                        loops.done += 1;
                     }
                     self.start(Screen::Menu);
                 }
@@ -704,13 +837,14 @@ mod host {
             if let Some(holder) = inner_world.get::<RawHandleWrapperHolder>(inner) {
                 *holder.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.clone());
             }
-            inner_world.entity_mut(inner).insert(handle);
+            inner_world.entity_mut(inner).insert(handle.clone());
             let mut shown = Shown {
                 app,
                 screen,
                 window: inner,
                 frozen: false,
                 pads: HashMap::new(),
+                handle: Some(handle),
             };
             // The pads connected now, as gilrs reports them at startup.
             let connections: Vec<_> = connected
@@ -933,6 +1067,44 @@ mod host {
                 world.write_message(Rumble { pad, ..request });
             }
         }
+    }
+
+    /// The outer window's raw handle → the attached app's window. Android
+    /// drops the native window on suspend (bevy_winit removes the outer
+    /// `RawHandleWrapper` and runs one more update) and makes a new one on
+    /// resume. The inner window loses its handle too, so its renderer drops
+    /// the surface (bevy_render `extract_windows`), and gets the new one for
+    /// a new surface. A changed handle is removed for one update first, so
+    /// the old surface goes before the new one is made.
+    fn follow_handle(world: &World, outer: Entity, shown: &mut Shown) {
+        let now = world.get::<RawHandleWrapper>(outer);
+        let same = match (&shown.handle, now) {
+            (Some(had), Some(now)) => had.get_window_handle() == now.get_window_handle(),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let next = if shown.handle.is_some() { None } else { now.cloned() };
+        let inner = shown.app.world_mut();
+        if let Some(holder) = inner.get::<RawHandleWrapperHolder>(shown.window) {
+            *holder.0.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        }
+        match &next {
+            Some(handle) => {
+                inner.entity_mut(shown.window).insert(handle.clone());
+            }
+            None => {
+                inner.entity_mut(shown.window).remove::<RawHandleWrapper>();
+            }
+        }
+        println!(
+            "front_end version=1 event=window_handle screen={:?} present={}",
+            shown.screen,
+            next.is_some()
+        );
+        shown.handle = next;
     }
 
     /// Outer → inner: size, scale factor, focus and cursor.
