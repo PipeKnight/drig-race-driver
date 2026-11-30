@@ -603,6 +603,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
+| readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |
 | shadow_dropouts | Classify one-frame sun shadow caster dropouts (`GRID_SHADOW_TRACE=1`, shadow_cull.rs) by cause and match them with blink_detect events (row 115). | [shadow_dropouts.py](shadow_dropouts.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |

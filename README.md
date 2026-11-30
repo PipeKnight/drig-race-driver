@@ -1,6 +1,38 @@
+<div align="center">
+
+<a href="https://github.com/PipeKnight/drig-race-driver"><img src="docs/assets/banner.svg" alt="DRIG banner" width="100%"></a>
+
 # DRIG: an open-source engine for Race Driver: GRID (2008)
 
-[![CI](https://github.com/PipeKnight/drig-race-driver/actions/workflows/ci.yml/badge.svg)](https://github.com/PipeKnight/drig-race-driver/actions/workflows/ci.yml)
+**DRIG: an open-source reimplementation of Race Driver: GRID (2008) for modern systems**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/PipeKnight/drig-race-driver/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/PipeKnight/drig-race-driver/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/PipeKnight/drig-race-driver?include_prereleases&style=flat-square&label=release&color=ff5a1f)](https://github.com/PipeKnight/drig-race-driver/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/PipeKnight/drig-race-driver/total?style=flat-square&label=downloads&color=ffb000)](https://github.com/PipeKnight/drig-race-driver/releases)
+[![Stars](https://img.shields.io/github/stars/PipeKnight/drig-race-driver?style=flat-square&color=yellow)](https://github.com/PipeKnight/drig-race-driver/stargazers)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
+[![Last commit](https://img.shields.io/github/last-commit/PipeKnight/drig-race-driver/main?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/commits/main)
+[![Issues](https://img.shields.io/github/issues/PipeKnight/drig-race-driver?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/issues)
+
+<!-- PROGRESS-BADGES: start (decompilation / parity progress, docs/PROGRESS.md) -->
+[![Game code ported](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-code.json)](docs/PROGRESS.md#1-current-numbers)
+[![Game code documented](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-documented.json)](docs/PROGRESS.md#1-current-numbers)
+[![Content working](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-content.json)](docs/PROGRESS.md#4-content)
+[![Gameplay scenarios](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-scenarios.json)](docs/PROGRESS.md#5-gameplay-scenarios)
+<!-- PROGRESS-BADGES: end -->
+
+<br>
+
+**[Download](https://github.com/PipeKnight/drig-race-driver/releases/latest)** ·
+**[Install](#download-and-play)** ·
+**[Changelog](https://github.com/PipeKnight/drig-race-driver/releases)** ·
+**[Build from source](#developers-building-from-source)** ·
+**[Screenshots](#screenshots)** ·
+**[Report an issue](https://github.com/PipeKnight/drig-race-driver/issues)**
+
+</div>
+
+---
 
 DRIG is a reimplementation of Codemasters' Race Driver: GRID (2008) in Rust with the [Bevy](https://bevyengine.org/) engine. The goal is a 1:1 recreation: the same handling, AI, damage, events and menus as the original game, running on a modern, open codebase.
 
@@ -27,6 +59,7 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
 | Linux | `DRIG-vX-linux-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
+| Android | experimental arm64 build; see [Android](#android) |
 
 No game data is included. You need your own installed copy of Race Driver: GRID (2008) for PC. DRIG looks for it in your Steam libraries. If your copy is somewhere else, start DRIG with `--game-root "D:\Games\GRID"` (any path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
@@ -59,13 +92,54 @@ Early and experimental, but you can already race. What works today:
 
 Expect crashes, physics blow-ups, missing features and visual differences from the original. Fidelity work is tracked in [docs/FIDELITY_BACKLOG.md](docs/FIDELITY_BACKLOG.md). What comes next, in order: [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Screenshots
+
+All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included, with game data read from a purchased copy. Captured with [tools/readme_screenshots.py](tools/readme_screenshots.py).
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/shibuya.jpg"><img src="docs/assets/screenshots/shibuya.jpg" alt="Shibuya, Tokyo: Chevrolet Lacetti, chase camera" width="100%"></a><br><b>Shibuya, Tokyo</b><br><sub>Chevrolet Lacetti, chase camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/yokohama.jpg"><img src="docs/assets/screenshots/yokohama.jpg" alt="Yokohama Docks: Nissan Silvia, cockpit camera" width="100%"></a><br><b>Yokohama Docks</b><br><sub>Nissan Silvia, cockpit camera</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/long-beach.jpg"><img src="docs/assets/screenshots/long-beach.jpg" alt="Long Beach: Toyota Supra, chase camera" width="100%"></a><br><b>Long Beach</b><br><sub>Toyota Supra, chase camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/san-francisco.jpg"><img src="docs/assets/screenshots/san-francisco.jpg" alt="San Francisco: BMW 320si, far chase camera" width="100%"></a><br><b>San Francisco</b><br><sub>BMW 320si, far chase camera</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/spa.jpg"><img src="docs/assets/screenshots/spa.jpg" alt="Spa-Francorchamps: Aston Martin DBR9, chase camera" width="100%"></a><br><b>Spa-Francorchamps</b><br><sub>Aston Martin DBR9, chase camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/milan.jpg"><img src="docs/assets/screenshots/milan.jpg" alt="Milan: Koenigsegg CCX, cockpit camera" width="100%"></a><br><b>Milan</b><br><sub>Koenigsegg CCX, cockpit camera</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/istanbul.jpg"><img src="docs/assets/screenshots/istanbul.jpg" alt="Istanbul Park: Mazda 787B, chase camera" width="100%"></a><br><b>Istanbul Park</b><br><sub>Mazda 787B, chase camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/haruna.jpg"><img src="docs/assets/screenshots/haruna.jpg" alt="Haruna, Midnight Touge (night): Chevrolet Lacetti, chase camera" width="100%"></a><br><b>Haruna, Midnight Touge (night)</b><br><sub>Chevrolet Lacetti, chase camera</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/donington.jpg"><img src="docs/assets/screenshots/donington.jpg" alt="Donington Park, Open Wheel: Dallara F3, chase camera" width="100%"></a><br><b>Donington Park, Open Wheel</b><br><sub>Dallara F3, chase camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/detroit-derby.jpg"><img src="docs/assets/screenshots/detroit-derby.jpg" alt="Detroit Demolition Derby: stock car, far chase camera" width="100%"></a><br><b>Detroit Demolition Derby</b><br><sub>stock car, far chase camera</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/le-mans.jpg"><img src="docs/assets/screenshots/le-mans.jpg" alt="Le Mans 24 Hours: Aston Martin DBR9, cockpit camera" width="100%"></a><br><b>Le Mans 24 Hours</b><br><sub>Aston Martin DBR9, cockpit camera</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/menu.jpg"><img src="docs/assets/screenshots/menu.jpg" alt="Race Day event menu: text layout for now; the original menu art is next on the roadmap" width="100%"></a><br><b>Race Day event menu</b><br><sub>text layout for now; the original menu art is next on the roadmap</sub></td>
+  </tr>
+</table>
+
 ## What you need
 
 - A legally purchased copy of **Race Driver: GRID** (2008) for PC, for example from Steam. The engine finds the Steam installation by itself.
 - One of:
   - Windows 10 or 11 with a reasonably modern GPU;
   - Linux on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, SteamOS 3 or newer) and a working Vulkan driver. So far it was tested only in WSLg on Windows 11, not on native Linux hardware;
-  - macOS on Apple Silicon.
+  - macOS on Apple Silicon;
+  - an arm64 phone with Android 12 or newer (experimental, see [Android](#android)).
+
+DRIG draws through [wgpu](https://wgpu.rs/), Bevy's graphics layer, which picks the API for your system:
+
+| Platform | Graphics API |
+| --- | --- |
+| Windows x64 | Vulkan; DirectX 12 when no suitable Vulkan GPU is found |
+| Linux x64 | Vulkan |
+| macOS (Apple Silicon) | Metal |
+| Android arm64 | Vulkan |
 
 ## Building and running
 
@@ -87,7 +161,7 @@ This developer build includes the diagnostic tools (the `dev-tools` feature): `-
 cargo build --release -p grid-app --no-default-features
 ```
 
-Then double-click **Play GRID.cmd** in the repository root and pick an event in the Race Day menu ([event menu](docs/EVENT_MENU.md)). The other `Play GRID *.cmd` launchers start one event directly, for example `Play GRID Le Mans 24 Hours.cmd` or `Play GRID Drift Battle.cmd`.
+Then double-click **launchers/Play GRID.cmd** and pick an event in the Race Day menu ([event menu](docs/EVENT_MENU.md)). The other `launchers/Play GRID *.cmd` launchers start one event directly, for example `launchers/Play GRID Le Mans 24 Hours.cmd` or `launchers/Play GRID Drift Battle.cmd`.
 
 You can also run the executable directly:
 
@@ -137,6 +211,21 @@ The original `grid.exe` is studied with Ghidra and other reverse-engineering too
 
 Research notes for each subsystem live in [docs/](docs/). The current state is [PROJECT_LOG.md](PROJECT_LOG.md); the running record of findings, decisions and verification is one file per entry in [log/](log/INDEX.md).
 
+## Documentation
+
+| Topic | Where |
+| --- | --- |
+| Settings, data folder and command-line options | [docs/SETTINGS.md](docs/SETTINGS.md) |
+| Event menu (Race Day) and career screen | [docs/EVENT_MENU.md](docs/EVENT_MENU.md), [docs/CAREER_SCREEN.md](docs/CAREER_SCREEN.md) |
+| Trying the prototype: controls, wheels, pads, driver aids | [docs/TRY_THE_PROTOTYPE.md](docs/TRY_THE_PROTOTYPE.md), [docs/DRIVER_AIDS.md](docs/DRIVER_AIDS.md) |
+| Android, macOS, Linux | [docs/ANDROID.md](docs/ANDROID.md), [docs/MACOS.md](docs/MACOS.md), [docs/LINUX.md](docs/LINUX.md) |
+| Rendering and performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| Roadmap and fidelity backlog | [docs/ROADMAP.md](docs/ROADMAP.md), [docs/FIDELITY_BACKLOG.md](docs/FIDELITY_BACKLOG.md) |
+| Toolchain, builds and git hooks | [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) |
+| Reverse-engineering notes | [docs/re/README.md](docs/re/README.md) |
+| Index of every research note | [docs/INDEX.md](docs/INDEX.md) |
+| Project state and log | [PROJECT_LOG.md](PROJECT_LOG.md), [log/INDEX.md](log/INDEX.md) |
+
 ## Repository layout
 
 | Path | Contents |
@@ -156,12 +245,28 @@ Forks, bug reports and pull requests are welcome. Most of the code is written by
 
 After cloning, install the git hooks once: `py -I tools/hooks/install.py` (or `python3 tools/hooks/install.py`). On every commit they refuse game files, binaries, large files, conflict markers, broken Markdown links and scripts that do not parse ([docs/TOOLCHAIN.md](docs/TOOLCHAIN.md), "Git hooks").
 
+## Progress
+
+[docs/PROGRESS.md](docs/PROGRESS.md) measures how far DRIG is from the original game, in the style
+of other decompilation projects, and keeps a dated history:
+
+- **Game code**: the share of the original executable's game code (by bytes, and by function count)
+  that is documented, ported to Rust and verified against the original. Code that Bevy and the
+  Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are counted
+  separately and left out of the denominator.
+- **Content**: the share of the original routes, cars, race formats, disciplines and game modes
+  that work in DRIG.
+- **Gameplay scenarios**: the fixed scenario suite described below.
+
+![DRIG progress history](docs/progress/history.svg)
+
 ## Fidelity backlog progress
 
 The [Fidelity Backlog](docs/FIDELITY_BACKLOG.md) tracks known discrepancies and related tasks.
 [GitHub Actions](https://github.com/PipeKnight/drig-race-driver/actions/workflows/fidelity-progress.yml)
-reports open and closed items and publishes a JSON report for each run. The percentage is backlog
-completion. Game parity and matching decompilation require separate measurements.
+reports open and closed items and publishes a JSON report for each run. Rows are added as
+discrepancies are found, so the counts are no completion measure; game parity is measured in
+[docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Fixed gameplay scenarios
 
@@ -169,7 +274,9 @@ completion. Game parity and matching decompilation require separate measurements
 runs the [versioned scenario suite](tools/scenario_progress.py) and publishes a per-commit summary
 and a JSON report. Suite v1 covers lap timing and race classification, flashbacks, drift scoring
 and career rules, and reserves two headless driving scenarios that still need automated checks.
-Its verified percentage is the share of the fixed scenario list that passed.
+Its verified percentage is the share of the fixed scenario list that passed. CI has no game data,
+so its score is capped at 6 of 12; the [progress page](docs/PROGRESS.md) also records the last
+local run with game data.
 It measures headless behavior within that suite. Binary matching, graphics, audio and full races
 in the interactive app are outside its scope.
 
@@ -227,6 +334,8 @@ When publishing binaries under GPLv3, provide the corresponding source for that 
 the scripts needed to build and install it, and retain the applicable third-party notices.
 
 Each release ships `DRIG-vX-LICENSES.txt` beside the programs, with the GPL and the notices of the third-party libraries and the font DRIG includes.
+
+The banner and the screenshots in `docs/assets/` belong to this project: the banner is original artwork, and the screenshots show DRIG's own renderer drawing game data from a purchased copy. They contain no extracted game files.
 
 ## Disclaimer
 

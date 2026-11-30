@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1003](log/F1003.md) | 2026-11-30 | README redesign: banner, badges, link row, screenshot gallery |
 | [F1002](log/F1002.md) | 2026-11-30 | Move the Play GRID launchers into launchers/ |
 | [F1001](log/F1001.md) | 2026-11-30 | Progress history back to 2026-10-06 and generated PROGRESS.md figures |
 | [F1000](log/F1000.md) | 2026-11-30 | Stale event menu, career screen and state notes corrected |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F946](log/F0946.md) | 2026-11-26 | Phone batch 1 verdicts: lighting is the lights, not env maps; -Shadows bench probe |
 | [F945](log/F0945.md) | 2026-11-26 | Claude Code token audit script and findings |
 | [F944](log/F0944.md) | 2026-11-26 | Static driver figures off by default until the phone A/B |
-| [F943](log/F0943.md) | 2026-11-26 | Android CPU batch 2: lazy Transit, coalesced mesh upload, static driver figures |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

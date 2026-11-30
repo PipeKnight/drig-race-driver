@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="t d">
+  <title id="t">DRIG</title>
+  <desc id="d">DRIG banner: an open-source reimplementation of Race Driver: GRID (2008) for modern systems, written in Rust with Bevy. Original artwork for this project.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="0.55" stop-color="#151b26"/>
+      <stop offset="1" stop-color="#1d1420"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.55" r="0.6">
+      <stop offset="0" stop-color="#ff5a1f" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ff5a1f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="letters" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#e6e9ef"/>
+      <stop offset="1" stop-color="#aab2c0"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff3b30" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#ff3b30"/>
+      <stop offset="1" stop-color="#ffb000"/>
+    </linearGradient>
+    <linearGradient id="speed" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="1"/>
+    </linearGradient>
+    <mask id="flagfade">
+      <rect x="860" y="0" width="420" height="360" fill="url(#fade)"/>
+    </mask>
+    <pattern id="checker" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="skewX(-14)">
+      <rect width="40" height="40" fill="#ffffff" fill-opacity="0.07"/>
+      <rect width="20" height="20" fill="#ffffff" fill-opacity="0.85"/>
+      <rect x="20" y="20" width="20" height="20" fill="#ffffff" fill-opacity="0.85"/>
+    </pattern>
+    <clipPath id="card">
+      <rect width="1280" height="360" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1280" height="360" fill="url(#bg)"/>
+    <rect width="1280" height="360" fill="url(#glow)"/>
+
+    <!-- abstract circuit outline (original drawing, not any real track map) -->
+    <path d="M 760 300 C 860 300 900 250 960 250 C 1040 250 1050 310 1130 310 C 1210 310 1240 250 1220 200 C 1200 150 1120 170 1080 130 C 1040 90 1080 50 1010 45 C 930 40 900 110 830 110 C 760 110 740 60 680 70 C 610 82 620 170 660 220 C 690 260 700 300 760 300 Z"
+          fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="14" stroke-linejoin="round"/>
+    <path d="M 760 300 C 860 300 900 250 960 250 C 1040 250 1050 310 1130 310 C 1210 310 1240 250 1220 200 C 1200 150 1120 170 1080 130 C 1040 90 1080 50 1010 45 C 930 40 900 110 830 110 C 760 110 740 60 680 70 C 610 82 620 170 660 220 C 690 260 700 300 760 300 Z"
+          fill="none" stroke="#ff5a1f" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 12"/>
+
+    <!-- chequered band on the right, fading in -->
+    <g mask="url(#flagfade)">
+      <rect x="860" y="0" width="420" height="80" fill="url(#checker)" opacity="0.55"/>
+    </g>
+
+    <!-- speed lines -->
+    <g fill="url(#speed)">
+      <rect x="40" y="134" width="150" height="4" rx="2"/>
+      <rect x="10" y="168" width="200" height="6" rx="3"/>
+      <rect x="70" y="204" width="130" height="4" rx="2"/>
+      <rect x="0" y="236" width="190" height="3" rx="1.5"/>
+    </g>
+
+    <!-- DRIG wordmark: geometric block letters drawn for this banner -->
+    <g transform="translate(232 72) skewX(-12)" fill="url(#letters)" fill-rule="evenodd">
+      <!-- D -->
+      <path d="M0 0 H72 Q112 0 112 40 V110 Q112 150 72 150 H0 Z M32 30 V120 H66 Q80 120 80 106 V44 Q80 30 66 30 Z"/>
+      <!-- R -->
+      <path transform="translate(134 0)" d="M0 0 H78 Q114 0 114 36 V54 Q114 82 88 89 L118 150 H83 L56 92 H32 V150 H0 Z M32 30 V62 H70 Q82 62 82 51 V41 Q82 30 70 30 Z"/>
+      <!-- I -->
+      <path transform="translate(274 0)" d="M0 0 H32 V150 H0 Z"/>
+      <!-- G -->
+      <path transform="translate(328 0)" d="M114 0 H42 Q0 0 0 42 V108 Q0 150 42 150 H114 V68 H58 V96 H82 V120 H46 Q32 120 32 106 V44 Q32 30 46 30 H114 Z"/>
+    </g>
+
+    <!-- accent stripe under the wordmark -->
+    <path d="M 200 248 L 700 248 L 692 262 L 192 262 Z" fill="url(#accent)"/>
+
+    <!-- tagline (generic system fonts) -->
+    <text x="232" y="302" fill="#c9d1d9" font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="24" font-weight="600" textLength="960" lengthAdjust="spacingAndGlyphs">An open-source reimplementation of Race Driver: GRID (2008) for modern systems</text>
+    <text x="232" y="332" fill="#8b949e" font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18" letter-spacing="2">RUST · BEVY · WINDOWS · LINUX · MACOS · ANDROID</text>
+  </g>
+</svg>
