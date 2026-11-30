@@ -97,7 +97,3 @@ The original `grid.exe` is studied with Ghidra and other reverse-engineering too
 DRIG is an independent project. It is not affiliated with, endorsed by or connected to Codemasters or Electronic Arts. "Race Driver: GRID" and related names are trademarks of their respective owners. You need your own copy of the original game to play.
 
 New versions of DRIG are distributed under the [GNU General Public License, version 3 or any later version](https://github.com/PipeKnight/drig-race-driver/blob/main/LICENSE) (`GPL-3.0-or-later`). The banner and the screenshots belong to the project: the banner is original artwork, and the screenshots show DRIG's own renderer drawing game data from a purchased copy. They contain no extracted game files.
-
-## Disclaimer
-
-{{< disclaimer >}}

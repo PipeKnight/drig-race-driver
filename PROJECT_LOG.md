@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1010](log/F1010.md) | 2026-11-30 | Project site: the owner's disclaimer stays in the README only |
 | [F1009](log/F1009.md) | 2026-11-30 | Project site: Support DRIG section; progress chart draws late-starting series from their first measurement |
 | [F1008](log/F1008.md) | 2026-11-30 | DRIG project website on GitHub Pages |
 | [F1007](log/F1007.md) | 2026-11-30 | README: Support DRIG section and Sponsor badge |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F953](log/F0953.md) | 2026-11-26 | Bundle list generator keeps played speech lines in the speech section |
 | [F952](log/F0952.md) | 2026-11-26 | Disk audit by owner: tools/disk_audit.py |
 | [F951](log/F0951.md) | 2026-11-26 | Android bundle lists regenerated for G435's route cloth files |
-| [F950](log/F0950.md) | 2026-11-26 | Phone fill-light probe (partial): about 1 heavy ms |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

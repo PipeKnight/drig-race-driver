@@ -3,8 +3,8 @@
 The project website at https://pipeknight.github.io/drig-race-driver/ (Russian at `/ru/`) is a small
 static Hugo site in `site/`, deployed to GitHub Pages by `.github/workflows/pages.yml`. It presents
 what the README says for players: banner, screenshot gallery, progress numbers, status, how to try
-it, support (GitHub Sponsors), documentation links, legal notes and the owner's disclaimer, quoted
-verbatim.
+it, support (GitHub Sponsors), documentation links and legal notes. The owner's disclaimer stays
+in the README only (owner, 2026-11-30).
 
 ## What it reads from the repository
 
@@ -32,7 +32,7 @@ dispatch. It installs Hugo 0.170.0 (sha256-checked), builds with `hugo build -s 
 `tools/prepush.ps1` classifies `site/*` as non-code (tier 0), like `.github/*`.
 
 When the README changes what it tells players (status list, downloads, support, documentation
-table, disclaimer), update both `_index.md` files to match. New screenshots need a row in
+table), update both `_index.md` files to match. New screenshots need a row in
 `site/data/screenshots.toml`.
 
 ## Local preview
