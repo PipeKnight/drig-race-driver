@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1004](log/F1004.md) | 2026-11-30 | CI: one run per main push so the badge never shows a cancelled run |
 | [F1003](log/F1003.md) | 2026-11-30 | README redesign: banner, badges, link row, screenshot gallery |
 | [F1002](log/F1002.md) | 2026-11-30 | Move the Play GRID launchers into launchers/ |
 | [F1001](log/F1001.md) | 2026-11-30 | Progress history back to 2026-10-06 and generated PROGRESS.md figures |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F947](log/F0947.md) | 2026-11-26 | Phone warm chain: main thread bound when warm; tonemap dropped |
 | [F946](log/F0946.md) | 2026-11-26 | Phone batch 1 verdicts: lighting is the lights, not env maps; -Shadows bench probe |
 | [F945](log/F0945.md) | 2026-11-26 | Claude Code token audit script and findings |
-| [F944](log/F0944.md) | 2026-11-26 | Static driver figures off by default until the phone A/B |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

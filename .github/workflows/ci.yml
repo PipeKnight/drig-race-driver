@@ -14,8 +14,11 @@ on:
 permissions:
   contents: read
 
+# Pull requests share one group per branch and cancel superseded runs. Pushes to main get one group
+# per commit: with a shared group, a pending run was cancelled when the next push queued, the latest
+# finished run was "cancelled" and the README badge showed "failing" without a failed check (F1004).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
