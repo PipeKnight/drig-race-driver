@@ -21,7 +21,7 @@ Measured 2026-11-30 on `8b360088b4f2`.
 | of which **verified** | 5.65% (1.80%) |
 | Game code **documented** | 32.27% (12.44%) |
 | Original **content** working (mean of five categories) | **78.9%** |
-| Gameplay **scenarios** | CI can pass at most 6 of 12 (no game data); F992 passed 10 of 12 with game data |
+| Gameplay **scenarios** | **10 of 12** locally with game data (2 have no automated check yet); CI can pass at most 6 of 12 |
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 

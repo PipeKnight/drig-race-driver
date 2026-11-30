@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F999](F0999.md) | 2026-11-30 | Progress: local scenario run 10 of 12 with game data; README kept on progress-preview |
 | [F998](F0998.md) | 2026-11-30 | Progress measurement: game code ported/documented by bytes, content, scenarios, badges |
 | [F997](F0997.md) | 2026-11-27 | Phone shadow filter back to the quality's filter: fast filter caused present stalls |
 | [F996](F0996.md) | 2026-11-27 | Owner APK from 31a276ca: Mac gamepad and dynres on main |
