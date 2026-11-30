@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1018](log/F1018.md) | 2026-11-30 | sortmodes d3d9 proxy A/B, drift prototype, phone import and relaunch hang |
 | [F1017](log/F1017.md) | 2026-11-30 | Drift cars retired at the start: low-speed grip 0/0 (owner Yokohama report) |
 | [F1016](log/F1016.md) | 2026-11-30 | Public APK release key: first signed build, certificate pin, explicit signing schemes |
 | [F1015](log/F1015.md) | 2026-11-30 | App renamed to DRIG in user-visible names |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F961](log/F0961.md) | 2026-11-26 | Phone GPU batch 6: the fast shadow filter becomes the mobile default |
 | [F960](log/F0960.md) | 2026-11-26 | Phone A/B night: shadow map, fill light, mip skip, shadow filter, auto rows, cull, mirror |
 | [F959](log/F0959.md) | 2026-11-26 | Metal GPU timestamps fixed (owner PR 87) |
-| [F958](log/F0958.md) | 2026-11-26 | Mac traces of build 1546e211 (Donington, Istanbul): 120 Hz cadence judder |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
