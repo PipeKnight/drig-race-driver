@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1013](log/F1013.md) | 2026-11-30 | README: Sponsor badge removed from the badge row |
 | [F1012](log/F1012.md) | 2026-11-30 | RecompLauncher support: manifest, packages, launcher data folder |
 | [F1011](log/F1011.md) | 2026-11-30 | Mods folder: player mods shadow install files, extra liveries beside the originals |
 | [F1010](log/F1010.md) | 2026-11-30 | Project site: the owner's disclaimer stays in the README only |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F956](log/F0956.md) | 2026-11-26 | Phone GPU batch 5: mip skip 2 >=1024 + 1 becomes the mobile default |
 | [F955](log/F0955.md) | 2026-11-26 | Phone GPU batch 4: shadow lookups cost ~5 ms; fast shadow filter probe |
 | [F954](log/F0954.md) | 2026-11-26 | Disk audit covers all repositories and agent projects on the PC |
-| [F953](log/F0953.md) | 2026-11-26 | Bundle list generator keeps played speech lines in the speech section |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

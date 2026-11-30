@@ -13,7 +13,6 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/PipeKnight/drig-race-driver/main?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/commits/main)
 [![Issues](https://img.shields.io/github/issues/PipeKnight/drig-race-driver?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/issues)
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/PipeKnight)
 
 <!-- PROGRESS-BADGES: start (decompilation / parity progress, docs/PROGRESS.md) -->
 [![Game code ported](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-code.json)](docs/PROGRESS.md#1-current-numbers)
