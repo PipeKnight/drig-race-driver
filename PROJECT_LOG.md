@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1020](log/F1020.md) | 2026-11-30 | Android start stall: the race loads before winit polls, so GameActivity's surfaceCreated waits |
 | [F1019](log/F1019.md) | 2026-11-30 | Android relaunch hang fixed: wait through the activity manager, not /proc |
 | [F1018](log/F1018.md) | 2026-11-30 | sortmodes d3d9 proxy A/B, drift prototype, phone import and relaunch hang |
 | [F1017](log/F1017.md) | 2026-11-30 | Drift cars retired at the start: low-speed grip 0/0 (owner Yokohama report) |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F963](log/F0963.md) | 2026-11-27 | Phone GPU batch 7: mirror cost measured, mirror-only cut switches |
 | [F962](log/F0962.md) | 2026-11-27 | Phone: pre-rotation pair, mirror cost in the cockpit, Continue fix confirmed |
 | [F961](log/F0961.md) | 2026-11-26 | Phone GPU batch 6: the fast shadow filter becomes the mobile default |
-| [F960](log/F0960.md) | 2026-11-26 | Phone A/B night: shadow map, fill light, mip skip, shadow filter, auto rows, cull, mirror |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
