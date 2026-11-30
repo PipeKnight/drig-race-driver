@@ -9,6 +9,15 @@ def gridBundleAssets = project.findProperty('gridBundleAssets')
 // The source revision in the log file names (CrashLog.fileName): the same
 // GRID_BUILD_REVISION tools/build_android.ps1 sets for the Rust library.
 def gridRevision = System.getenv('GRID_BUILD_REVISION') ?: 'unversioned'
+// Public code-only release (tools/build_android.ps1 -Player): the DRIG version
+// and a versionCode that grows with it, so Android installs a newer release
+// over an older one. The debug builds keep 0.1.0 / 1.
+def gridVersionName = project.findProperty('gridVersionName') ?: '0.1.0'
+def gridVersionCode = (project.findProperty('gridVersionCode') ?: '1') as int
+// Fail closed: a release-type build never packs the private game data.
+if (gridBundleAssets && gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+    throw new GradleException('gridBundleAssets is for the PRIVATE debug APK only; a release build must not pack game data (docs/ANDROID.md "Public APK")')
+}
 
 android {
     namespace 'org.reassembly.grid'
@@ -22,8 +31,8 @@ android {
         // owner phones run Android 12 or newer.
         minSdk 31
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode gridVersionCode
+        versionName gridVersionName
         ndk {
             abiFilters 'arm64-v8a'
         }

@@ -31,7 +31,11 @@ Steps, each skippable:
              Once every new APK is in place, the other *.apk files in local\android\apk are
              deleted (owner, 2026-11-02: old APKs go when new ones are built); the small .json
              manifests stay as the record.
-                                                      -NoApk, -NoProfileApk, -KeepApkWorktree
+             In the same worktree, tools\package_android.ps1 -NoPrompt builds and signs the PUBLIC
+             code-only DRIG-v<version>-android-arm64.apk into local\release\v<version>\ (and its
+             SHA256SUMS.txt) with the owner's release key. Without the key or a stored password it
+             builds nothing and the draft says "public APK not built" with the reason.
+                                         -NoApk, -NoProfileApk, -NoPublicApk, -KeepApkWorktree
   test order local\android\<APK test order>.txt: the previous APK names and sizes become the new
              ones, the "updated" time and the upper end of the F range move on, and when the
              bundled data did not change the previous revision joins the "no data copy" lists.
@@ -57,6 +61,7 @@ param(
     [switch]$NoPortable,
     [switch]$NoApk,
     [switch]$NoProfileApk,
+    [switch]$NoPublicApk,
     [switch]$NoTestOrder,
     [switch]$KeepApkWorktree,
     # Allow a linked worktree as the checkout (tests on a scratch worktree).
@@ -189,7 +194,7 @@ if (-not $NoMerge) { $plan += "merge $upstream $($upRev.Substring(0, 12)) into $
 if (-not $NoPrototype) { $plan += 'update_prototype' }
 if ($Gate) { $plan += 'build gate' }
 if (-not $NoPortable) { $plan += "portable copy in $portable" }
-if (-not $NoApk) { $plan += "APKs of $($upRev.Substring(0, 12)): $Event$(if (-not $NoProfileApk) { ' + profile' })" }
+if (-not $NoApk) { $plan += "APKs of $($upRev.Substring(0, 12)): $Event$(if (-not $NoProfileApk) { ' + profile' })$(if (-not $NoPublicApk) { ' + public (signed, if the release key exists)' })" }
 if (-not $NoTestOrder -and -not $NoApk) { $plan += 'APK test order' }
 $plan += "draft $draftPath"
 Write-Host "release: preflight passed in $root"
@@ -277,6 +282,7 @@ if (-not $NoPortable) {
 # ---- APKs --------------------------------------------------------------------------------------
 $apks = New-Object System.Collections.Generic.List[object]
 $apkRev = $upRev.Substring(0, 12)
+$publicApkLine = 'not built'
 if (-not $NoApk) {
     Step 'apk' {
         $wt = Join-Path $Local "release\apk-src-$apkRev"
@@ -308,6 +314,22 @@ if (-not $NoApk) {
                 $manifest = Get-Content -LiteralPath "$built.json" -Raw | ConvertFrom-Json
                 $apks.Add([pscustomobject]@{ Name = $name; Bytes = (Get-Item -LiteralPath $out).Length; Sha256 = Get-Sha $out
                     Bundle = $manifest.bundled_data.version; Seconds = [int]((Get-Date) - $t0).TotalSeconds; Suffix = $v.Suffix })
+            }
+            # The public code-only APK (docs/ANDROID.md "Public APK"): signed with the owner's key,
+            # never the bundled data. A missing key or password is a note, not a release failure.
+            $publicScript = Join-Path $wt 'tools\package_android.ps1'
+            if ($NoPublicApk) { $script:publicApkLine = 'not built (-NoPublicApk)' }
+            elseif (-not (Test-Path -LiteralPath $publicScript)) { $script:publicApkLine = "not built ($upstream has no tools\package_android.ps1)" }
+            else {
+                $log = Join-Path $releaseDir 'apk-public.log'
+                $t0 = Get-Date
+                $lock = Enter-BuildLock -Purpose 'release_playable public APK' -HoldMinutes 65
+                try { $code = Invoke-Script $log $publicScript "-NoPrompt -GameRoot `"$GameRoot`"" $wt }
+                finally { Exit-BuildLock $lock }
+                $verdict = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^package_android=' }) | Select-Object -Last 1
+                if ($code -eq 0) { $script:publicApkLine = "$verdict; built in $([int]((Get-Date) - $t0).TotalSeconds) s" }
+                elseif ($code -eq 2) { $script:publicApkLine = "NOT BUILT: $verdict" }
+                else { throw "release: package_android.ps1 failed ($code); see $log" }
             }
             # Old APKs go once all new ones exist (owner, 2026-11-02); a failed build keeps them.
             $keep = @($apks | ForEach-Object { $_.Name })
@@ -415,6 +437,7 @@ $md.Add("- Desktop features: $(if($build){@($build.desktop_features) -join ','}e
 $md.Add("- Portable copy: $portableLine.")
 foreach ($a in $apks) { $md.Add("- APK $($a.Name): $($a.Bytes) bytes, sha256 $($a.Sha256), bundle $($a.Bundle.Substring(0, 12)), built in $($a.Seconds) s.") }
 if ($bundleNote) { $md.Add("- $bundleNote.") }
+if (-not $NoApk) { $md.Add("- Public APK: $publicApkLine.") }
 $md.Add("- APK test order: $testOrderLine.")
 if ($changedAssets.Count) { $md.Add("- Launchers/settings changed by the merge: $($changedAssets -join ', ').") }
 foreach ($n in $notes) { $md.Add("- Note: $n") }

@@ -47,7 +47,9 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | File | What it does | Doc |
 |---|---|---|
 | [android_bench.ps1](android_bench.ps1) | Phone GPU bench over USB with no touch (docs/ANDROID_GPU.md section 7): installs the profile APK, starts a scripted autopilot race with the Performance test Auto cycle, … | [ANDROID_GPU](../docs/ANDROID_GPU.md) |
+| [android_release_key.ps1](android_release_key.ps1) | Creates DRIG's Android release signing key, once, for the owner (docs/ANDROID.md "Public APK"). | [ANDROID](../docs/ANDROID.md) |
 | [build_android.ps1](build_android.ps1) | Builds the Android debug APK of the prototype (P9, docs/ANDROID.md). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [package_android.ps1](package_android.ps1) | Package the public Android release: DRIG-vVERSION-android-arm64.apk, code only, signed with the owner's release key, and SHA256SUMS.txt (docs/ANDROID.md "Public APK"). | [ANDROID](../docs/ANDROID.md) |
 | [push_android_data.ps1](push_android_data.ps1) | Copies the owner's own GRID data for a solo Donington drive to the phone (P9, docs/ANDROID.md). | [ANDROID](../docs/ANDROID.md) |
 
 ## Capture and recording of the original (live process, macros, debugger)
@@ -603,6 +605,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
+| public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |
@@ -612,6 +615,7 @@ description is the first header found. Rows with a single file are validators wi
 | source_boundary_plans | Scheduled source driving regressions; no whole-original-frame oracle. | [validate_source_boundary_plans.py](validate_source_boundary_plans.py) | [SCHEDULED_DONINGTON_CONTACTS](../docs/SCHEDULED_DONINGTON_CONTACTS.md) |
 | source_drive | Source-only startup, retained original world and independent driving semantics. | [validate_source_drive.py](validate_source_drive.py) |  |
 | stack_sample | Sample a hung thread's call stacks with Windows' own dbghelp (no debugger needed; docs/SCREEN_FLOW.md §2.2). | [stack_sample.ps1](stack_sample.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
+| test_check_public_apk | Exercise tools/check_public_apk.py on synthetic APKs: a code-only layout passes, game data fails closed. | [tests/test_check_public_apk.py](tests/test_check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | test_crash_repro | Run one libtest binary N times in parallel mode and print a crash verdict (F922: the grid-app test process killed by an access violation in a GPU driver). | [test_crash_repro.ps1](test_crash_repro.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_hooks | Self-test of the git hooks (tools/hooks/check_commit.py through .githooks/): real commits in a scratch repository, one per rule, each expected to pass or be refused. | [hooks/test_hooks.py](hooks/test_hooks.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_temporal_audit | Synthetic reverse-Z visibility controls for analyze_temporal_audit history classification. | [test_temporal_audit.py](test_temporal_audit.py) | [TEMPORAL_COLOUR_AUDIT](../docs/TEMPORAL_COLOUR_AUDIT.md) |

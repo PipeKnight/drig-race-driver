@@ -17,7 +17,7 @@ same exe, recomplauncher.json and the notices file at its top (docs/RECOMPLAUNCH
 stays the direct download. The exe embeds what it needs (font, shaders) and reads only the player's
 GRID installation. Code and notices only: never game data. Existing files of the same name are replaced.
 
-SHA256SUMS.txt lists every release file in the folder (.exe, .zip, .txt notices, .AppImage, .dmg, .gz),
+SHA256SUMS.txt lists every release file in the folder (.exe, .zip, .apk, .txt notices, .AppImage, .dmg, .gz),
 so other platforms can drop theirs there and rerun with -NoBuild.
 
 Prints a verdict line: package=pass exe=... sha256=... notices=... zip=... revision=... recomplauncher=ok|stale
@@ -102,7 +102,7 @@ try {
 
 # SHA256SUMS.txt lists every release file in the folder (other platforms may add theirs).
 $sums = Get-ChildItem -LiteralPath $OutDir -File |
-    Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.zip', '.txt', '.gz', '.AppImage', '.dmg' } |
+    Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.zip', '.apk', '.txt', '.gz', '.AppImage', '.dmg' } |
     Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name }
 [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $outExe).Hash.ToLowerInvariant()

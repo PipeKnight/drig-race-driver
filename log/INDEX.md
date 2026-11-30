@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1014](F1014.md) | 2026-11-30 | Public code-only Android APK: player build, content check, release signing |
 | [F1013](F1013.md) | 2026-11-30 | README: Sponsor badge removed from the badge row |
 | [F1012](F1012.md) | 2026-11-30 | RecompLauncher support: manifest, packages, launcher data folder |
 | [F1011](F1011.md) | 2026-11-30 | Mods folder: player mods shadow install files, extra liveries beside the originals |

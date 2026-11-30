@@ -1,6 +1,6 @@
-# DRIG for Windows: player notes
+# DRIG for Windows and Android: player notes
 
-Source of the Windows section of the release notes. Nothing packages this
+Source of the Windows and Android sections of the release notes. Nothing packages this
 file: the release publishes the program itself, `DRIG-vVERSION-windows-x86_64.exe`,
 with `DRIG-vVERSION-LICENSES.txt` and `SHA256SUMS.txt` (tools/package_desktop.ps1,
 docs/SETTINGS.md section 6).
@@ -63,6 +63,37 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
 
 In-game updates are not available yet. Download the new exe into the same
 folder and delete the old one: both versions use the same DRIG-data.
+
+## Android
+
+The release also has `DRIG-vVERSION-android-arm64.apk`. Like the exe it holds
+no game data: on the first start it copies the needed files from your own
+GRID folder (docs/ANDROID.md, "Importing the game data").
+
+You need Android 12 or newer on a 64-bit ARM phone (almost every phone since
+2019; there is no 32-bit or x86 build). During the import the phone needs
+room for the copied GRID folder plus the 830 MB the app keeps.
+
+1. Copy the GRID folder of your Windows installation (Steam:
+   `steamapps\common\Grid`, the folder with `grid.exe`) to the phone, into a
+   sub-folder such as `Documents/GRID`. Android's folder picker cannot choose
+   the storage root or `Download` itself.
+2. Copy the APK to the phone, open it in the Files app and allow that app to
+   install unknown apps. If Play Protect warns about an unknown developer,
+   choose "Install anyway".
+3. Start **GRID Reassembly**, tap **Choose GRID folder** and pick
+   `Documents/GRID`. The app checks the files, copies the 1957 it needs
+   (about 830 MB) and then opens the menu. If the import is interrupted, the
+   next start offers **Continue**.
+4. After the import you can delete `Documents/GRID`.
+
+A newer APK installs over the old one and keeps the imported files. A test
+build from someone else is signed with another key: Android then refuses the
+update, and uninstalling first also deletes the imported files, so the next
+start imports again.
+
+Problems are written to `Download/GRID-Reassembly` (`import-*.txt` for the
+import, `log-*.txt` for the game); attach them to a bug report.
 
 ## Licence
 

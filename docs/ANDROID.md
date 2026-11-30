@@ -117,14 +117,78 @@ Unit tests (desktop JVM, `gradle -p android testDebugUnitTest`, 7 tests of the f
 - Not covered: a crash inside Java or the system before the Rust code starts (for example the library failing to load) appears only in logcat.
 - [V] Java compiles, both APK variants build, the extraction tests pass, `cargo ndk … clippy -D warnings` is clean. [N] The error screen, the log file and the copy have not been seen on a phone; no device or ARM emulator was available.
 
+## Public APK (release)
+
+The APK attached to a GitHub release, beside the Windows, macOS and Linux files: `DRIG-vX.Y.Z-android-arm64.apk`. It carries only DRIG's code; the player imports the GRID files from their own installation ("Importing the game data" below). Never publish a `-BundleData` APK: it holds the owner's game files.
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_android.ps1
+```
+
+1. `tools\build_android.ps1 -Player` builds it:
+   - `cargo ndk … build --release --lib -p grid-app --no-default-features`: the player feature set, like the Windows exe (no `dev-tools`, no `profile`);
+   - `gradle assembleRelease` with `versionName` = the workspace version and `versionCode` = X·10000 + Y·100 + Z (0.1.0 → 100), so a newer release installs over an older one;
+   - output: the unsigned `local/android/apk/grid-<rev>-player-unsigned.apk` with its `.json`.
+
+   It fails closed:
+   - `-Player` refuses `-BundleData` and `-Profile`;
+   - `build.gradle` refuses `gridBundleAssets` in any release-type build;
+   - `android/app/src/main/assets` may hold only `grid-import/import.txt` and `grid-import/settings.ini`.
+2. **Import manifest check:**
+   - `make_import_manifest.ps1 -Check -KeepStage` stages the installation's subset again and stops the build when the committed `import.txt` differs.
+   - The desktop race check then runs Donington and Washington on that stage, the files an import copies (`trace_bundle_files.ps1 -Stage`, as for the bundle, F897). The check exe keeps the default features.
+   - Before this change the manifest had not been regenerated since F615 (27 October 2026): 47 files the bundle had gained were missing (crowd animations, front-end databases and fonts, the driver model, `rules.xml`, `effects.xml`, pit speech, …). An imported phone would have stopped in its first race with os error 2, like F896.
+3. **Content check:** `py -I tools/check_public_apk.py APK` lists every entry and fails (exit 1) when any of these is found:
+   - an entry outside the code-only layout: manifest, dex, `resources.arsc`, `res/`, `META-INF/`, kotlin metadata, `lib/arm64-v8a/*.so`, the two import assets and three exact build outputs (`assets/dexopt/baseline.prof`/`.profm`, ART baseline profiles; `DebugProbesKt.bin`, a kotlinx-coroutines stub);
+   - any other `assets/` file;
+   - a game-file extension;
+   - a file whose SHA-256 equals one the import manifest lists, which catches a GRID file under another name;
+   - another ABI.
+
+   `tools/tests/test_check_public_apk.py` covers it with synthetic APKs (9 cases). A bundled PRIVATE APK fails it with 7799 offending entries.
+4. **Signing** (`package_android.ps1`):
+   - The APK is signed with the owner's release key, never the debug key, and written as `DRIG-v<version>-android-arm64.apk` to the main checkout's `local\release\v<version>\`. `SHA256SUMS.txt` there is then rewritten; `.apk` and `.zip` are in the same extension list as `package_desktop.ps1`'s.
+   - Order of the steps: `zipalign -c -P 16 4` (4-byte and 16 KB page alignment), `apksigner sign` (v2/v3; minSdk 31 needs no v1), `apksigner verify --print-certs`, then the content check again on the signed file.
+   - `tools\release_playable.ps1` runs it with `-NoPrompt` in its APK worktree; `-NoPublicApk` skips it. Without the key or a stored password the draft says "Public APK: NOT BUILT" with the reason.
+
+**Release key (the owner's, once).** The keystore is the main checkout's ignored `local\android\signing\drig-release.p12` (PKCS12, alias `drig`, RSA 4096). Only the owner creates it and chooses its password:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_release_key.ps1 -SavePassword
+```
+
+- keytool asks for the password.
+- `-SavePassword` keeps it encrypted with Windows DPAPI for this Windows user (`drig-release.pass.dpapi`), so release runs can sign unattended. Without it, `package_android.ps1` takes `DRIG_ANDROID_KS_PASS`, or apksigner asks.
+- The script refuses to replace an existing key.
+- **Back up the `.p12` and the password off this PC.** Every later release must be signed with the same key, or installed copies cannot update.
+- The first signing writes the certificate's SHA-256 to `android/release-signing-cert.txt` (commit it). Later signings fail when the certificate differs.
+
+**Same package, other key.** The public APK keeps `applicationId org.reassembly.grid`; the native sensor code names the package. Android installs an update only when the signing key matches. So:
+- switching between a debug-signed development or PRIVATE APK and the release-signed public one needs an uninstall first;
+- an uninstall deletes the app's data folder, which holds the imported files.
+
+**Requirements:** Android 12 (API 31) or newer, and a 64-bit ARM phone (arm64-v8a only; no 32-bit ARM, no x86). The GPU needs OpenGL ES 3.0 (manifest), and the game renders through Vulkan.
+
+**Phone checklist (owner; nothing below has run on a phone yet):**
+1. Uninstall any earlier GRID Reassembly / DRIG build (debug-signed builds have another key).
+2. Copy `DRIG-vX.Y.Z-android-arm64.apk` to the phone and install it ("Installing the APK yourself" below).
+3. Copy the GRID folder (Steam: `steamapps\common\Grid`, the folder with `grid.exe`) into a sub-folder such as `Documents/GRID`. The whole folder works; only the manifest's files are read.
+4. Start the app.
+   - Expected: the import screen.
+   - Tap **Choose GRID folder** and pick `Documents/GRID`. Note the check result.
+5. Note the import time and the "copied X of Y MB" figure: 1957 files, about 830 MB.
+   - Optionally kill the app mid-copy and check that **Continue** resumes.
+6. After the import the event menu should open. Start the Donington race and drive a lap; then try the Viper race at Washington.
+7. Send `Download/GRID-Reassembly/import-*.txt` and `log-*.txt` (or report "no file").
+
 ## Installing the APK yourself (no adb)
 
 1. Copy the APK to the phone: connect it by USB in "File transfer" mode and copy the APK (from `C:\Dev\Reassembly\local\android\apk\`) into `Download`. A cloud drive also works, but only your own private one: the bundled APK must not be shared.
 2. On the phone, open the file in Files (Xiaomi: File Manager) and tap it. Android asks you to allow that app to "install unknown apps"; allow it once.
-3. If Play Protect warns about an unknown developer, choose "Install anyway". The APK is signed with this PC's debug key.
+3. If Play Protect warns about an unknown developer, choose "Install anyway". A development or PRIVATE APK is signed with this PC's debug key; the public release APK with the owner's release key ("Public APK" above).
 4. The app is called **GRID Reassembly**. To update it, install a newer APK over it. That works while the signing key stays the same (APKs built on this PC). If Android says "App not installed" or reports a conflicting package, uninstall the old app first (this deletes its data folder; the bundled APK copies it again).
 
-Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three owner phones qualify. The code-only APK is about 90 MB; the bundled one about 233 MB and needs about 245 MB more free space for the copied data.
+Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three owner phones qualify. The code-only APK is about 101 MB (release build); the bundled one about 233 MB and needs about 245 MB more free space for the copied data.
 
 ### What does not work yet
 
@@ -258,12 +322,12 @@ The phone starts in the event menu (Race Day, [EVENT_MENU.md](EVENT_MENU.md)); i
 
 The code-only APK (`tools\build_android.ps1` without `-BundleData`) carries no game data. On a start without data it explains what is needed and lets the user pick their own copy of the GRID folder. This is the path for anyone who owns the game: no PC tools, nothing proprietary in the APK.
 
-**What the user does.** Copy the GRID folder of the installation (Steam: `steamapps\common\Grid`) to the phone, for example over USB into `Documents/GRID`, start the app, tap **Choose GRID folder** and pick that folder (the one with `grid.exe`, or the folder above it). The whole folder (several GB) works; only the 394 needed files (248 MB) are read. Afterwards the copy in Documents can be deleted. Android's picker cannot pick the storage root, `Download` itself or `Android/data` (Android 11+), so a sub-folder such as `Documents/GRID` is needed.
+**What the user does.** Copy the GRID folder of the installation (Steam: `steamapps\common\Grid`) to the phone, for example over USB into `Documents/GRID`, start the app, tap **Choose GRID folder** and pick that folder (the one with `grid.exe`, or the folder above it). The whole folder (several GB) works; only the 1957 needed files (830 MB) are read. Afterwards the copy in Documents can be deleted. Android's picker cannot pick the storage root, `Download` itself or `Android/data` (Android 11+), so a sub-folder such as `Documents/GRID` is needed.
 
 **Flow** (`ImportFlow.java`, worker thread; the screens are plain Android views):
 1. **Start screen** with the steps, the needed and the free space, and **Choose GRID folder** / **Close**. The system picker (`ACTION_OPEN_DOCUMENT_TREE`, starting in Documents) returns a tree URI; the app takes a persistable read permission and remembers it, so an interrupted import can continue after a restart.
 2. **Find:** the picked folder itself when it holds `grid.exe`, else a folder directly inside it (a folder named Grid first). Names are matched ignoring case (a copy from Windows may differ in case); the copies get the manifest's spelling, which the game expects on Android's case-sensitive storage.
-3. **Check** against `import.txt` (committed: 394 lines of size, SHA-256 and path, version c32bec7e…; the same subset `push_android_data.ps1` stages and the bundled APK carries): missing files and files of another size are listed on screen (up to 12, then "… and N more"), with **Choose another folder**. Then free space: the bytes still to copy + 64 MB.
+3. **Check** against `import.txt` (committed: 1957 lines of size, SHA-256 and path, version 5221a740… since the public APK work; it had been stale since F615; the same subset `push_android_data.ps1` stages and the bundled APK carries): missing files and files of another size are listed on screen (up to 12, then "… and N more"), with **Choose another folder**. Then free space: the bytes still to copy + 64 MB.
 4. **Copy** with a progress bar (MB done of total, current file) into `files/Grid/`, each file through `name.part`, hashed on the way. A file whose SHA-256 differs from the manifest is not copied; at the end they are listed with **Choose another folder** and **Use these files anyway** (copies them unverified; the game may then fail to start).
 5. **Resume:** each verified file is appended to `files/.import-progress` (`sha256<TAB>path`). A later run skips a file that is in the journal with the manifest's hash and has the right size. After a kill or a crash the next start shows **The last import did not finish** (copied X of Y MB) with **Continue** (same folder, while the permission is held) and **Choose GRID folder**.
 6. **Native check:** `NativeCheck.deriveTables` loads `libgrid_android.so` and derives CD01, BP01 and DF01 from the imported `grid.exe` exactly as the game does at start (`android_import.rs`, `grid_tools::private_parameters`), logging `import_derive kind=… sha256=…`. A failure is shown on screen.
@@ -277,7 +341,7 @@ The code-only APK (`tools\build_android.ps1` without `-BundleData`) carries no g
 
 **Errors:** on screen, and in `Download/GRID-Reassembly/import-<time>-<revision>.txt`; logcat tag `grid`, lines `import: …`.
 
-**Updating the manifest:** after changing the file list in `push_android_data.ps1`, run `powershell -NoProfile -File tools\make_import_manifest.ps1` (stages into the ignored `local/android/import-stage`, hashes, deletes the stage) and commit `import.txt`. A new manifest version makes phones import again; only changed or new files are copied, since the journal keeps the hashes.
+**Updating the manifest:** after changing the file list in `push_android_data.ps1`, run `powershell -NoProfile -File tools\make_import_manifest.ps1` (stages into the ignored `local/android/import-stage`, hashes, deletes the stage) and commit `import.txt`. `make_import_manifest.ps1 -Check` only compares (exit 1 when stale); `build_android.ps1 -Player` runs it. A new manifest version makes phones import again; only changed or new files are copied, since the journal keeps the hashes.
 
 **Checks [V]:** `GridImporterTest` (desktop JVM): manifest parsing rejects bad lines and paths; the GRID folder is found directly or inside the picked folder, any case; a copy keeps the manifest spelling and finishes with the marker and `settings.ini`; missing and wrong-size files are reported; an interrupted import resumes without copying finished files and copies a deleted one again; other contents are reported and copied only when accepted; an edited `settings.ini` stays; the committed manifest parses; with `GRID_GAME_ROOT` the owner's installation imports with every hash equal (about 3 s on the desktop). `cargo ndk … clippy -D warnings` clean. [N] Not tried on a phone: the picker, SAF read speed, the screens and pad focus.
 

@@ -419,7 +419,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [ORIGINAL_POSTPROCESS.md](ORIGINAL_POSTPROCESS.md) Original GRID final-colour merge contracts — Static resource and instruction evidence for the original postprocessing chain; not a completed renderer port or proof …
 - [PER_VIEW_FOLIAGE.md](PER_VIEW_FOLIAGE.md) Per-view foliage in shadows, reflections and temporal inputs — 19October2026.
 - [PIPELINE_WARMUP.md](PIPELINE_WARMUP.md) Pipeline warm-up: objects missing while their pipeline compiles (row 113) — Owner's report on prototype 170678e6ce36 (Washington race start): "иногда кадр словно моргает, я не понял это из-за …
-- [PLAYER_README.md](PLAYER_README.md) DRIG for Windows: player notes — Source of the Windows section of the release notes.
+- [PLAYER_README.md](PLAYER_README.md) DRIG for Windows and Android: player notes — Source of the Windows and Android sections of the release notes.
 - [progress/badge-code.json](progress/badge-code.json) badge-code.json — data file
 - [progress/badge-content.json](progress/badge-content.json) badge-content.json — data file
 - [progress/badge-documented.json](progress/badge-documented.json) badge-documented.json — data file

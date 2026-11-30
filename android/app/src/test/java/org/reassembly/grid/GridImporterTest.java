@@ -264,7 +264,7 @@ public class GridImporterTest {
     /**
      * The owner's installation imports cleanly with the committed manifest:
      * every file found, sizes and hashes equal. Runs only with GRID_GAME_ROOT
-     * set (like the Rust asset tests); copies about 250 MB to a temp folder.
+     * set (like the Rust asset tests); copies about 830 MB to a temp folder.
      */
     @Test
     public void theInstallationImportsWithTheCommittedManifest() throws Exception {

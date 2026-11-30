@@ -2,6 +2,18 @@
 #
 #   powershell -NoProfile -File tools\build_android.ps1              # code only
 #   powershell -NoProfile -File tools\build_android.ps1 -BundleData  # PRIVATE: with game data
+#   powershell -NoProfile -File tools\build_android.ps1 -Player      # public, unsigned
+#
+# -Player is the public code-only APK (docs/ANDROID.md "Public APK"): the
+# player feature set (--no-default-features, no dev-tools), Gradle
+# assembleRelease with the workspace version, and no game file. It refuses
+# -BundleData and -Profile, refuses any asset beside the two import files,
+# checks that the committed import manifest matches the installation
+# (make_import_manifest.ps1 -Check), runs Donington and Washington on the
+# files an import copies (the desktop race check below), and runs
+# tools/check_public_apk.py on the result. Output:
+# local/android/apk/grid-<rev>-player-unsigned.apk; tools/package_android.ps1
+# signs it with the owner's release key.
 #
 # 1. cargo ndk builds libgrid_android.so (release profile, arm64-v8a, API 31)
 #    into android/app/build/rust-jniLibs;
@@ -28,6 +40,8 @@
 param(
     [string]$Tools = 'C:\Users\debros\Tools',
     [switch]$BundleData,
+    # -Player: the public code-only release APK (unsigned; see above).
+    [switch]$Player,
     # -Profile: grid-app feature `profile` (on-device per-system tables in the
     # log, docs/PERFORMANCE.md "Phone bisection"); the APK name ends in -profile.
     [switch]$Profile,
@@ -51,6 +65,7 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
 $lock = $null
+if ($Player -and ($BundleData -or $Profile)) { throw '-Player is the public code-only APK: it cannot be combined with -BundleData or -Profile' }
 
 function Pick([string]$name, [string]$default) {
     $value = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -119,16 +134,44 @@ try {
     $env:GRID_BUILD_REVISION = $revision.Substring(0, 12) + $(if ($dirty) { '-dirty' } else { '' })
     $gradleArgs = @('-p', (Join-Path $root 'android'), '--no-daemon', '--console=plain')
     $bundle = $null
+    # The desktop race check (below): the staged files and the events to run.
+    $checkStage = $null
+    $checkEvents = @()
     if ($BundleData) {
         $bundleRoot = Join-Path $root 'local\android\bundle\assets'
         $bundle = Stage-Bundle $bundleRoot
         $gradleArgs += "-PgridBundleAssets=$bundleRoot"
+        $checkStage = Join-Path $bundleRoot 'grid-data'
+        $checkEvents = @($Event, 'donington', 'washington') | Select-Object -Unique
+    }
+    $importStage = Join-Path $root 'local\android\import-stage'
+    $versionName = $null
+    if ($Player) {
+        # Fail closed on the source: the only assets are the import manifest
+        # and the default settings (the private bundle comes from local/ by
+        # -PgridBundleAssets, which a release build refuses in build.gradle).
+        $assetDir = Join-Path $root 'android\app\src\main\assets'
+        $assets = @(Get-ChildItem -LiteralPath $assetDir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($assetDir.Length + 1).Replace('\', '/') } | Sort-Object)
+        if (($assets -join ',') -ne 'grid-import/import.txt,grid-import/settings.ini') { throw "android/app/src/main/assets holds more than the two import files: $($assets -join ', ')" }
+        $cargoToml = [IO.File]::ReadAllText((Join-Path $root 'Cargo.toml'))
+        if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^version = "(\d+)\.(\d+)\.(\d+)"') { throw 'no workspace version in Cargo.toml' }
+        $versionName = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+        $versionCode = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
+        $gradleArgs += @("-PgridVersionName=$versionName", "-PgridVersionCode=$versionCode")
+        if (-not $Clippy) {
+            # The phone imports exactly the manifest's files; a stale manifest
+            # imports a set the first race cannot run on (os error 2).
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\make_import_manifest.ps1') -GameRoot $GameRoot -Check -KeepStage | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'the import manifest is stale or the staging failed (make_import_manifest.ps1 -Check, log above)' }
+            $checkStage = $importStage
+            $checkEvents = @('donington', 'washington')
+        }
     }
     $jni = Join-Path $root 'android\app\build\rust-jniLibs'
     if (Test-Path -LiteralPath $jni) { Remove-Item -LiteralPath $jni -Recurse -Force }
     $started = Get-Date
     # One build at a time on this PC (tools/build_lock.ps1): cargo ndk and Gradle under one lock.
-    $lock = Enter-BuildLock -Purpose $(if ($Clippy) { 'build_android -Clippy' } elseif ($Profile) { 'build_android -Profile' } else { 'build_android' }) -HoldMinutes 65  # 2 x 1617 s, the longest APK build (2026-11-23), plus the bundle check (F897)
+    $lock = Enter-BuildLock -Purpose $(if ($Clippy) { 'build_android -Clippy' } elseif ($Player) { 'build_android -Player' } elseif ($Profile) { 'build_android -Profile' } else { 'build_android' }) -HoldMinutes 65  # 2 x 1617 s, the longest APK build (2026-11-23), plus the bundle check (F897)
     # Without the seed a build dir compiles Bevy for aarch64 once per variant,
     # about 15 min each (docs/TOOLCHAIN.md, "Build and test cost").
     if (-not $NoSeed) {
@@ -142,18 +185,22 @@ try {
     # and the APK build stops when the app read a file outside the bundle or
     # logged a file error. The exe goes to its own target dir, so a build in
     # the main checkout never replaces the owner's target\release\grid-app.exe.
-    if ($bundle -and -not $Clippy) {
+    # The public APK runs the same check on the import stage: the files the
+    # phone's import copies (the manifest's list), so the first race after an
+    # import cannot miss a file either. The check exe keeps the default
+    # features (dev-tools only adds diagnostic switches, it reads no other file).
+    if ($checkStage -and -not $Clippy) {
         $checkTarget = Join-Path $root 'local\android\bundle-check'
         & cargo build --release -p grid-app --target-dir $checkTarget
         if ($LASTEXITCODE -ne 0) { throw 'the desktop build for the bundle check failed' }
         # Every event the bundle's menu offers (Donington and the Viper race at
         # Washington in every bundle, F615), on the case-sensitive stage (F921).
-        foreach ($checked in @($Event, 'donington', 'washington') | Select-Object -Unique) {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\trace_bundle_files.ps1') -Event $checked -Stage (Join-Path $bundleRoot 'grid-data') -Exe (Join-Path $checkTarget 'release\grid-app.exe') -Characteristics $Characteristics -GameRoot $GameRoot | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "the staged bundle failed its desktop run of $checked (trace_bundle_files.ps1 -Stage, log above): regenerate android/events/*.files with tools\trace_bundle_files.ps1, add the file to push_android_data.ps1, or find the lookup that missed an unread file" }
+        foreach ($checked in $checkEvents) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\trace_bundle_files.ps1') -Event $checked -Stage $checkStage -Exe (Join-Path $checkTarget 'release\grid-app.exe') -Characteristics $Characteristics -GameRoot $GameRoot | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "the staged data ($checkStage) failed its desktop run of $checked (trace_bundle_files.ps1 -Stage, log above): regenerate android/events/*.files with tools\trace_bundle_files.ps1, add the file to push_android_data.ps1 (and make_import_manifest.ps1 for the public APK), or find the lookup that missed an unread file" }
         }
     }
-    $features = if ($Profile) { @('--features', 'profile') } else { @() }
+    $features = @(if ($Profile) { '--features', 'profile' } elseif ($Player) { '--no-default-features' })
     if ($Clippy) {
         & cargo ndk -t arm64-v8a -P 31 clippy --release --lib -p grid-app @features -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'cargo ndk clippy failed' }
@@ -167,16 +214,26 @@ try {
     # leave dead space (a 172 MB file holding 90 MB of entries); start fresh.
     $apkDir = Join-Path $root 'android\app\build\outputs\apk'
     if (Test-Path -LiteralPath $apkDir) { Remove-Item -LiteralPath $apkDir -Recurse -Force }
-    & $gradle @gradleArgs assembleDebug
-    if ($LASTEXITCODE -ne 0) { throw 'Gradle assembleDebug failed' }
-    $apk = Join-Path $root 'android\app\build\outputs\apk\debug\app-debug.apk'
+    $task = if ($Player) { 'assembleRelease' } else { 'assembleDebug' }
+    & $gradle @gradleArgs $task
+    if ($LASTEXITCODE -ne 0) { throw "Gradle $task failed" }
+    $apk = if ($Player) { Join-Path $root 'android\app\build\outputs\apk\release\app-release-unsigned.apk' } else { Join-Path $root 'android\app\build\outputs\apk\debug\app-debug.apk' }
     $outDir = Join-Path $root 'local\android\apk'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $variant = if ($Profile) { '-profile' } else { '' }
     if ($bundle -and $Event -ne 'donington') { $variant = "-$Event$variant" }
-    $name = if ($bundle) { "grid-$($env:GRID_BUILD_REVISION)-bundled-PRIVATE$variant-debug.apk" } else { "grid-$($env:GRID_BUILD_REVISION)$variant-debug.apk" }
+    $name = if ($bundle) { "grid-$($env:GRID_BUILD_REVISION)-bundled-PRIVATE$variant-debug.apk" } elseif ($Player) { "grid-$($env:GRID_BUILD_REVISION)-player-unsigned.apk" } else { "grid-$($env:GRID_BUILD_REVISION)$variant-debug.apk" }
     $out = Join-Path $outDir $name
     Copy-Item -LiteralPath $apk -Destination $out -Force
+    $contentCheck = $null
+    if ($Player) {
+        $contentCheck = (& py -I (Join-Path $root 'tools\check_public_apk.py') $out | Out-String).Trim()
+        Write-Host $contentCheck
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -LiteralPath $out -Force
+            throw 'the public APK failed its content check (check_public_apk.py, above); the APK was deleted'
+        }
+    }
     foreach ($f in @(Get-ChildItem -LiteralPath $outDir -Filter 'grid-*.apk' -File | Where-Object { -not $_.Name.StartsWith("grid-$($env:GRID_BUILD_REVISION)-") })) {
         Remove-Item -LiteralPath $f.FullName -Force
         Write-Host "build_android: deleted old APK $($f.Name)"
@@ -192,6 +249,9 @@ try {
         so_bytes = (Get-Item -LiteralPath $so).Length
         bundled_data = $bundle
         profile = [bool]$Profile
+        player = [bool]$Player
+        version_name = $versionName
+        content_check = $contentCheck
         event = $(if ($bundle) { $Event } else { $null })
         rustc = (& rustc --version)
         ndk = $ndk
@@ -202,5 +262,6 @@ try {
     $manifest | ConvertTo-Json
 } finally {
     Exit-BuildLock $lock
+    if ($Player -and (Test-Path -LiteralPath $importStage)) { Remove-Item -LiteralPath $importStage -Recurse -Force }
     Pop-Location
 }
