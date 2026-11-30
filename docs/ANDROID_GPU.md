@@ -90,6 +90,11 @@ Sources (from the coordinator's research; the pages were not re-read for this en
   - Bevy blocks Adreno 730 and older, except the 720 (`gpu_preprocessing.rs:1328–1333`).
   - The adapter offers `MULTI_DRAW_INDIRECT_COUNT`. Reports on whether multi-draw-indirect-count is slow on Adreno disagree, so the `no_indirect` row measures it.
 - BC textures are native on Adreno 7xx.
+- **Skinned meshes take the uniform skin path on Adreno (row 158, 2026-11-27).**
+  - Observed on the Adreno 740 (Vulkan driver of 06/04/23): with Bevy's storage-buffer skin path (`joint_matrices[current_skin_index + i]`, one storage buffer for all skins), no skinned mesh was drawn. The cockpit driver was missing (run A, owner: hands not visible), with no pipeline or validation error. With `GRID_BEVY_SKIN_UNIFORM=1` (the uniform path: one dynamic-offset uniform block per skin, no batching), the hands were on the wheel (run B2), at the same GPU time. Logs: `local/tyre-ab/phone-A`, `phone-B2`.
+  - Interpretation: the driver mishandles the storage-indexed skinning; which part (the index read through the mesh-uniform buffer or the storage binding) is not known.
+  - Fix: vendored `bevy_pbr` `skins_use_uniform_buffers` chooses the uniform path on every Adreno (`bevy_render::get_adreno_model` of the recorded adapter), the same model check Bevy uses for its own Adreno quirks. Only the 740 is tested; older and newer Adreno models are assumed to share the fault. `GRID_BEVY_SKIN_UNIFORM=0` or `=1` overrides; the log line `skin_path uniform=... adreno=...` shows the choice.
+  - The tyre walls' damage slab (`tyrewall_black_a_damage`, six `Point_*` joints) is the other skinned mesh in a race. Missing, it fits row 149's report (the wall gone after a hit, top tyres hanging). The owner checks it on the next APK.
 - **Thermal throttling.** Android's ADPF thermal headroom API reports it, and Google recommends runs of 15+ minutes. The owner's runs are minutes long, so the numbers here are early-run numbers.
 - **Profiling without root.** Android Performance Analyzer or AGI (Android GPU Inspector) work on a debuggable APK, and the profile APK is debuggable.
 

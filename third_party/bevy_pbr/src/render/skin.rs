@@ -169,7 +169,30 @@ impl SkinUniformInfo {
 /// Returns true if skinning must use uniforms (and dynamic offsets) because
 /// storage buffers aren't supported on the current platform.
 pub fn skins_use_uniform_buffers(limits: &WgpuLimits) -> bool {
+    // DRIG patch (row 158): also on Adreno GPUs, whose driver draws nothing for meshes
+    // skinned from the joint storage buffer (Adreno 740, Vulkan driver of 06/04/23: the
+    // cockpit driver and the skinned tyre-wall slabs vanished; the uniform path draws them).
+    // `GRID_BEVY_SKIN_UNIFORM=1` or `=0` overrides the choice for A/B runs. Decided once,
+    // after the render resources exist, so every pipeline, layout and buffer agrees.
+    static DRIG_UNIFORM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     bevy_render::storage_buffers_are_unsupported(limits)
+        || *DRIG_UNIFORM.get_or_init(|| {
+            let adreno = bevy_render::drig_render_adapter().and_then(bevy_render::get_adreno_model);
+            let switch = std::env::var("GRID_BEVY_SKIN_UNIFORM").ok();
+            let uniform = drig_skin_uniform_choice(switch.as_deref(), adreno);
+            tracing::info!("skin_path uniform={uniform} adreno={adreno:?} switch={switch:?}");
+            uniform
+        })
+}
+
+/// DRIG patch (row 158): the uniform skin path for an `GRID_BEVY_SKIN_UNIFORM` value ("1" on,
+/// "0" off) or, without one, for an Adreno GPU (`adreno` is its model number).
+pub fn drig_skin_uniform_choice(switch: Option<&str>, adreno: Option<u32>) -> bool {
+    match switch {
+        Some("1") => true,
+        Some("0") => false,
+        _ => adreno.is_some(),
+    }
 }
 
 /// Uploads the buffers containing the joints to the GPU.

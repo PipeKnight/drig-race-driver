@@ -189,6 +189,9 @@ impl RenderResources {
     ) {
         let RenderResources(device, queue, adapter_info, render_adapter, instance, ..) = self;
 
+        // DRIG patch (row 158): record the adapter for limit-only decisions (lib.rs).
+        crate::drig_note_render_adapter(&adapter_info);
+
         let compressed_image_format_support =
             CompressedImageFormatSupport(CompressedImageFormats::from_features(device.features()));
 

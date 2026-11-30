@@ -17,8 +17,11 @@
 //! opponent driver's level change fades like the car's (`ornament_lod::Fade`,
 //! F708). The player's driver and a camera cut switch at once.
 //!
-//! The phone's static figures (`crate::mobile::static_drivers`, F943) bake
-//! the player's driver too, in its s = 0 pose.
+//! The phone's static figures (`crate::mobile::static_drivers`, F943; on
+//! under the mobile preset by the owner's decision of 2026-11-27) bake the
+//! player's exterior driver too, in its s = 0 pose: no joint entities, no
+//! skin, only its root follows the car. The head-cam figure (`crate::driver`)
+//! stays skinned and animated.
 //!
 //! `GRID_EXTERIOR_DRIVERS=0` leaves them out (comparisons).
 use crate::driver::Model;

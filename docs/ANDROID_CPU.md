@@ -80,14 +80,14 @@ minor lever there. APK 50f84fe0 render breakdown (ms per frame): `r_encode` 9.78
   ranges into one scratch buffer (one `write_buffer`) and copies them into the slabs with one command buffer
   pushed to Bevy's `PendingCommandBuffers`. Queue writes run before the command buffers of the same submit, so
   Bevy's own writes to those slabs this frame still land first; unaligned ranges keep `write_buffer`.
-- **Static driver figures** (owner decision, 2026-11-26). Switch: `GRID_STATIC_DRIVERS` (`mobile::static_drivers`),
-  phone-only by design, but off by default until the phone pair shows a gain (the body no longer leans, which the owner can see; F944). The opponents' figures were already baked static meshes.
-  The player's figure outside the head-cam is now baked too, in its s = 0 pose, with no joint entities. The
-  head-cam figure keeps joint entities only for the arms' moving joints. Every other joint's skin matrix is a
-  fixed frame in its part or in the arm joint that carries it, folded into the inverse bind matrices. The body
-  holds `exterior_pose(0)` and no longer leans; the arms and fingers still reach the wheel, gear and handbrake. Test:
-  `driver::tests::static_figure_keeps_only_moving_arm_joints` (every cockpit). A figure under a moving car still
-  costs one `GlobalTransform` per remaining entity, so the gain is the removed entities only.
+- **Static driver figures** (owner decisions, 2026-11-26 and 2026-11-27). Switch: `GRID_STATIC_DRIVERS`
+  (`mobile::static_drivers`): on by default under the mobile preset, off on the desktop; `=1`/`=0` overrides.
+  Every figure outside the head-cam is a baked static mesh: the opponents' figures always were, and the
+  player's figure outside the head-cam is baked in its s = 0 pose, with no joint entities, no skinning and
+  no per-frame uploads (only its root follows the car). The head-cam figure is always the full skinned,
+  posed figure (F631) on every build: the F943 arms-only head-cam figure is gone (the owner wants the
+  cockpit driver dynamic). The phone pair (F987) measured no gain from the switch; it is on for the
+  phone by the owner's decision, not for speed.
 - **Transform probe.** `GRID_TRANSFORM_BURST_MS=0` prints `transform_burst` every frame, now with `same`: the
   number of changed `Transform`s whose value equals the last one seen (written without a change).
 
@@ -142,7 +142,7 @@ Filled from the phone's A/B pairs (section 6); rank = measured phone gain.
 | – | Compute pool threads | `GRID_COMPUTE_THREADS=4`, `=8` | 39/33.5 → 39/33.5 (4), 40/34.5 (8) | not measured | measured (pair 8): neutral, the `=8` edge is one run; no change |
 | – | Lazy Transit command buffer (F943) | `GRID_WGPU_LAZY_TRANSIT=1` | 44/40 → 45/40; avg 23.0 → 22.6 ms | not measured | measured (b1, F987, one run per arm): within the same-arm spread. Off |
 | – | Coalesced mesh-stream upload (F943) | `GRID_MESH_STREAM_COPY=1` | 44/40 → 44/41 | not measured | measured (b2, F987, one run per arm): within the spread, no catch-up spiral; frames ≥ 50 ms 0.13 → 0.21 %. Off |
-| – | Static driver figures (F943, owner decision) | `GRID_STATIC_DRIVERS=1` (off by default, F944) | 43/40 → 44/40 | not measured | measured (b3, F987, one run per arm): within the spread, so no gain that would justify the static figures. Stays off |
+| – | Static driver figures (F943, owner decision) | `GRID_STATIC_DRIVERS` (on under the mobile preset by the owner's decision of 2026-11-27, overriding F944) | 43/40 → 44/40 | not measured | measured (b3, F987, one run per arm): within the spread. On for the phone by decision, not for speed; the head-cam figure stays dynamic |
 
 Ranks in brackets are expectations before phone numbers (interpretation, not measurement).
 
@@ -195,7 +195,7 @@ Reading: under heat, a heavy view still needs about 15–20 % less main and rend
 
 **Queue 3 on APK 2fde6a80** (phone executor, 2026-11-27, F987; plain `lean` now includes the single-threaded schedules; owner-approved shortcuts: starts at ≤ 38 °C, batch 2 as AB with one run per arm; evidence `local/android-bench/cpu1/p11-adpf`, `b1`…`b3`, `p10a-scale-auto`):
 - Pair 11, ADPF at a 30 cap: 31/30 FPS in both arms; main 22.4 → 23.1 ms; frames ≥ 50 ms 0.28 → 0.40 %. Neutral to slightly worse; not promoted.
-- Batch 2: lazy Transit 44/40 → 45/40 (avg 23.0 → 22.6 ms); mesh-stream copy 44/40 → 44/41, no catch-up spiral; static drivers 43/40 → 44/40. All three inside the same-arm spread, so no repeats; all stay off.
+- Batch 2: lazy Transit 44/40 → 45/40 (avg 23.0 → 22.6 ms); mesh-stream copy 44/40 → 44/41, no catch-up spiral; static drivers 43/40 → 44/40. All three inside the same-arm spread, so no repeats; all stay off (static drivers since 2026-11-27 on for the phone by the owner's decision, §3).
 - Pair 10a, `scale,cap` with `render_height = auto`, 15-minute soaks: the governor applies `steps=[Scale, Cap]` and the dynamic ceiling drops 720 → 576, but the height sits at its 480-row floor most of the time in both arms; 30.4–30.5 FPS and 98 % of seconds at 29+ in both. A measured no-op on this phone.
 
 **E-core proxy, parallel finish off → on** (F935; a cheap first read, not a phone result):

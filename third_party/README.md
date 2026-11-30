@@ -49,6 +49,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   otherwise copy the new release here and re-apply the marked changes, checking that no new
   code path changes the two buffers without setting the flag. After any change here, the
   coordinator refreshes the shared build seed (`tools/build_seed.ps1`).
+- Patched again (row 158): `src/lib.rs` keeps the render device's `RenderAdapterInfo` in a
+  `OnceLock` (`drig_note_render_adapter`, `drig_render_adapter`), filled by
+  `RenderResources::unpack_into` in `src/settings.rs`, so that decisions whose callers pass only
+  the device limits (bevy_pbr `skins_use_uniform_buffers`) can apply Bevy's Adreno model check.
 - Patched again (F935): `GRID_BEVY_PARALLEL_FINISH=1` defers every render
   system's `CommandEncoder::finish` to the submit and runs them in parallel on the compute pool.
   - `src/renderer/render_context.rs`: `PendingCommandBuffers` keeps finished buffers and
@@ -161,6 +165,16 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     new one every frame, so the SSAO bind group over it never hit the cache.
   - `src/atmosphere/mod.rs` (F905): re-exports `AtmosphereBindGroups` and
     `AtmosphereProbeBindGroups`, made `pub` (were `pub(crate)`) so the test below can read them.
+  - `src/render/skin.rs` (row 158): `skins_use_uniform_buffers` also returns true on every
+    Qualcomm Adreno GPU (`bevy_render::get_adreno_model` of the adapter recorded in bevy_render),
+    so every skinned mesh (cockpit driver, tyre-wall slabs) takes Bevy's uniform-buffer skin path
+    there. On the Adreno 740 (Vulkan driver of 06/04/23) the storage path drew no skinned mesh at
+    all, without a validation error; the uniform path draws them at the same GPU cost (phone A/B,
+    F-entry of row 158). Other Adreno models are assumed to share the fault, like Bevy's own
+    Adreno quirks; desktop GPUs keep the storage path. `GRID_BEVY_SKIN_UNIFORM=1` or `=0`
+    overrides the choice. The decision is made once and logged (`skin_path uniform=...`); all
+    callers choose their path through this function. `drig_skin_uniform_choice` holds the rule;
+    test `skin_path_is_uniform_on_adreno_unless_switched` in `crates/grid-app/src/mobile.rs`.
 - Why: Bevy recreated about 160-260 of these bind groups per frame (F873). Each creation and drop
   goes through wgpu's device and hub locks, the Vulkan descriptor-allocator mutex and the
   pending-writes path, which other render systems take at the same time (F886 profile: create_bind_group

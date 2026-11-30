@@ -208,14 +208,14 @@ The interior (0x859FC0, before the driver):
 - Not ported, or [I]:
   - the knob's rotation interpolation (the port slerps by the same fraction as the translation; the original uses an approximation not decoded);
   - HPatternPointlessDummy's frame (taken as the inverse of the lever's rest frame);
-  - car +0x198D (the feed skips gear requests while it is set; meaning unknown, read as is);
+  - car +0x198D (the feed skips gear requests while it is set; meaning unknown, read as is). Car setup sets it to 1 (`standard_car.rs`); the first gear change writes `+0x1970 && !+0x1972` there (0 for the manual and automatic gearboxes), and only the automatic low-speed selection of first gear or reverse clears it otherwise. The feed seeds its previous gear with the first gear it sees after the byte clears, as 0x85F8F0 does. So a standing start in first gear makes no reach at the 1→2 shift; every later shift reaches (2026-11-30 desktop check: lac, s15, bmw, nsx);
   - LOD: the original accepts gear requests only at driver LOD < 2; the port runs them in every view (the driver is drawn only in the head-cam).
 - A limb whose interior lacks its dummy keeps its FK pose [I]. Before, a missing `D_Lfoot_Dummy` failed the whole cockpit, so b05, b06, c65 and lc7 had no head-cam interior (since F631).
 - Checks:
   - `reach::tests` (state machine, timers, crossfades, steeringother, sequential and H-pattern shifts, handbrake).
   - `driver::tests::lacetti_right_hand_reaches_the_levers` (ignored, GRID_GAME_ROOT): the row, and the right hand within 1 mm of each lever dummy while holding it and back on the wheel after.
   - `driver::tests::every_cockpit_reaches_its_levers`: all 42 cockpits with a row. A hand holding a lever is within 1 µm of its dummy, except nsx and sup (H-pattern, gear 2): the knob is 0.533–0.535 m from the shoulder with a 0.532 m arm, so the solver straightens the arm 2–5 mm short, as the original's does.
-  - Renders: the other views and the head-cam at rest are 0 px; at full throttle the right hand leaves the rim about 0.4 s after the 1→2 shift and returns (the lever is below the head-cam's view).
+  - Renders: the other views and the head-cam at rest are 0 px; at full throttle the right hand leaves the rim about 0.4 s after the 1→2 shift and returns (the lever is below the head-cam's view). The F664 renders showed a reach at the 1→2 shift; on main of 2026-11-30 the first reach is at 2→3 (lac tick 204, s15 101), with the same `reach.rs` and +0x198D writes, cause of the difference not found. Per shift the hand is off the rim about 1.5 s (reach 0.5 s, lever about 0.5 s, return 0.5 s; longer under the stay rule). In the head-cam the hand drops below the frame or behind the HUD dial, and the lever is not in view, so the shift is easy to miss.
 
 ## Lean
 

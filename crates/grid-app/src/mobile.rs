@@ -52,19 +52,25 @@ pub fn enabled() -> bool {
     })
 }
 
-/// Static driver figures (owner, 2026-11-26, F943): when on, the
-/// drivers hold one pose and only the player's arms and hands in the head-cam
-/// move. The player's driver outside the head-cam is baked into static
-/// meshes like the opponents' (`exterior_driver`), and the head-cam driver
-/// keeps joint entities only for its arms (`driver::Driver::anchors`), so the
-/// still joints no longer cost a `GlobalTransform` each frame. Car parts,
-/// damage and detachment are untouched. Off by default on every platform
-/// until the phone shows a gain (coordinator, 2026-11-26: the body no longer
-/// leans, which the owner can see, and the PC proxy frame change was within
-/// noise); `GRID_STATIC_DRIVERS=1` turns it on.
+/// Static driver figures (F943; owner, 2026-11-27): every driver outside
+/// the head-cam holds one pose baked into its meshes, the opponents' Neutral
+/// (as on every build) and the player's at s = 0 (`exterior_driver`): no
+/// joint entities, no per-frame skinning or uploads. The head-cam's driver
+/// stays the full skinned, posed figure (`driver::attach`). On with the
+/// mobile preset, off on the desktop; `GRID_STATIC_DRIVERS=1` or `=0`
+/// overrides.
 pub fn static_drivers() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::dev::var("GRID_STATIC_DRIVERS").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| static_drivers_for(crate::dev::var("GRID_STATIC_DRIVERS").ok().as_deref(), enabled()))
+}
+
+/// [`static_drivers`] for the switch's value and the preset.
+fn static_drivers_for(switch: Option<&str>, mobile: bool) -> bool {
+    match switch {
+        Some("1") => true,
+        Some("0") => false,
+        _ => mobile,
+    }
 }
 
 /// Static mesh (not a car part) with a bounding radius under
@@ -250,6 +256,29 @@ pub fn install(_app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_drivers_follow_the_preset_unless_switched() {
+        assert!(static_drivers_for(None, true));
+        assert!(!static_drivers_for(None, false));
+        assert!(static_drivers_for(Some("1"), false));
+        assert!(!static_drivers_for(Some("0"), true));
+        assert!(static_drivers_for(Some("x"), true));
+    }
+
+    /// Row 158: skinned meshes take Bevy's uniform skin path on every Adreno GPU (the
+    /// storage path draws nothing there) and the storage path elsewhere, unless
+    /// `GRID_BEVY_SKIN_UNIFORM` says "1" or "0" (vendored bevy_pbr skin.rs).
+    #[test]
+    fn skin_path_is_uniform_on_adreno_unless_switched() {
+        use bevy::pbr::drig_skin_uniform_choice as uniform;
+        assert!(uniform(None, Some(740)));
+        assert!(uniform(None, Some(610)));
+        assert!(!uniform(None, None));
+        assert!(uniform(Some("1"), None));
+        assert!(!uniform(Some("0"), Some(740)));
+        assert!(uniform(Some("x"), Some(740)));
+    }
 
     /// `cullNNN` ranges every static mesh by its size, from 40 m up; the
     /// nearer of it and `far_props` wins; nothing without a switch.

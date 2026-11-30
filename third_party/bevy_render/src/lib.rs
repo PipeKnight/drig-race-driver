@@ -527,6 +527,21 @@ fn insert_future_resources(render_creation: &RenderCreation, main_world: &mut Wo
     success
 }
 
+// DRIG patch (row 158): the adapter of the render device, recorded when the render
+// resources are installed (`RenderResources::unpack_into`), for decisions whose callers only
+// pass the device limits (`bevy_pbr::render::skins_use_uniform_buffers`).
+static DRIG_RENDER_ADAPTER: OnceLock<RenderAdapterInfo> = OnceLock::new();
+
+/// DRIG patch (row 158): records the render device's adapter; the first call wins.
+pub fn drig_note_render_adapter(adapter_info: &RenderAdapterInfo) {
+    let _ = DRIG_RENDER_ADAPTER.set(adapter_info.clone());
+}
+
+/// DRIG patch (row 158): the render device's adapter, once the render resources exist.
+pub fn drig_render_adapter() -> Option<&'static RenderAdapterInfo> {
+    DRIG_RENDER_ADAPTER.get()
+}
+
 /// If the [`RenderAdapterInfo`] is a Qualcomm Adreno, returns its model number.
 ///
 /// This lets us work around hardware bugs.
