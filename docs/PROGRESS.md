@@ -5,31 +5,31 @@ original **game code** is documented, ported and verified; how much of the origi
 (routes, cars, disciplines, modes) works; and how many fixed **gameplay scenarios** pass. The
 numbers live in [progress/progress.json](progress/progress.json), the README badges read
 `progress/badge-*.json`, and [progress/history.tsv](progress/history.tsv) with
-[progress/history.svg](progress/history.svg) keeps one row per measurement day.
+[progress/history.svg](progress/history.svg) keeps one row per measurement day, reconstructed back to
+the start of the project on 2026-10-06 for the code (section 8).
 
 ![DRIG progress history](progress/history.svg)
 
 ## 1. Current numbers
 
-<!-- progress-numbers: refreshed by hand from `py -I tools/progress_report.py --summary` -->
+<!-- progress:code -->
+Measured 2026-11-30 on `1d2559e9684b`.
 
-Measured 2026-11-30 on `8b360088b4f2`.
+| Original game code | By bytes | By functions |
+|---|---:|---:|
+| **Ported** | 1,074,330 of 5,677,316 (18.92%) | 1,350 of 22,246 (6.07%) |
+| of which **verified** | 320,961 of 5,677,316 (5.65%) | 401 of 22,246 (1.80%) |
+| **Documented** | 1,831,819 of 5,677,316 (32.27%) | 2,767 of 22,246 (12.44%) |
 
-| Measure | Value |
-|---|---|
-| Original game code **ported**, by bytes (by functions) | **18.92%** (6.07%) |
-| of which **verified** | 5.65% (1.80%) |
-| Game code **documented** | 32.27% (12.44%) |
-| Original **content** working (mean of five categories) | **78.9%** |
-| Gameplay **scenarios** | **10 of 12** locally with game data (2 have no automated check yet); CI can pass at most 6 of 12 |
+- Original **content** working: **78.9%**, the mean of five categories (routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0%; section 4).
+- Gameplay **scenarios**: **10 of 12** passed in the last local run with game data (2026-11-30, `80e627b2cb5a`); 2 have no automated check yet, and CI can pass at most 6 of 12 (section 5).
+- DRIG's **Rust code**: 273,078 non-blank lines in 526 files under `crates/` without the probes, plus 22,992 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
-- 14.4% is replaced by the engine: the PSSG renderer, the Neon platform layer, file and archive I/O, and the database runtime.
-- 8.2% is third-party and runtime libraries: CRT, DemonWare, FreeType, zlib and the advertising SDK.
-- 0.4% is compiler-generated initializers.
-
-The game share is uncertain within 74.6-81.3% (section 3.5).
+- 14.4% (5,298 functions) is replaced by the engine (Bevy, Rust readers): the PSSG renderer, the Neon platform layer, file and archive I/O, and the database runtime.
+- 8.2% (3,037 functions) is third-party and runtime libraries: CRT, DemonWare, FreeType, zlib and the advertising SDK.
+- 0.4% (1,312 functions) is compiler-generated initializers: dynamic initializers and `atexit` thunks.
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
@@ -44,8 +44,12 @@ The game share is uncertain within 74.6-81.3% (section 3.5).
 | Loading & data | 33,695 | 55.1% | 30.0% | 10.4% |
 
 Only 31.7% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+<!-- /progress:code -->
 
-Content scores by category: routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0% (section 4).
+The game share is uncertain within 74.6-81.3% (section 3.5).
+
+The figures between the `progress` markers in this page are written by `tools/progress_report.py`;
+edit the text around them, not inside.
 
 ## 2. Prior art
 
@@ -163,13 +167,45 @@ count as much as the 92 routes). The states come from the docs and the event men
 time of measurement (2026-11-30, inventory by route, car and discipline); they are claims of the
 cited entries, not a fresh run of every item.
 
+<!-- progress:content -->
+Measured 2026-11-30:
+
+| Category | Original items | Working | Partial | Missing | Score |
+|---|---:|---:|---:|---:|---:|
+| routes | 92 | 77 | 10 | 5 | 89.1% |
+| cars | 44 | 35 | 8 | 1 | 88.6% |
+| formats | 9 | 5 | 4 | 0 | 77.8% |
+| disciplines | 18 | 14 | 4 | 0 | 88.9% |
+| modes | 5 | 1 | 3 | 1 | 50.0% |
+| **Content** (mean of the categories) | | | | | **78.9%** |
+<!-- /progress:content -->
+
 ## 5. Gameplay scenarios
 
 [tools/scenario_progress.py](../tools/scenario_progress.py) runs the fixed, versioned scenario
 suite (v1: 12 scenarios). Six scenarios need the original game data and two of those have no
 automated check yet, so **CI can pass at most 6 of 12**; its score is capped by game data, not a
 regression. progress.json also records the last local run with `--game-root` (date, revision,
-passed, failed, not run).
+passed, failed, not run, and the status of each scenario).
+
+<!-- progress:scenarios -->
+| Scenario | Check | Local run with game data (2026-11-30, `80e627b2cb5a`) | CI |
+|---|---|---|---|
+| `lap-timing` | Three laps, best lap and finish time | passed | runs on every push |
+| `lapped-opponent` | A lapped opponent still owes the full race distance | passed | runs on every push |
+| `timed-race` | A timed race ends at the limit and ranks by progress | passed | runs on every push |
+| `flashback-limit` | Jumping in uses one flashback until the allowance runs out | passed | runs on every push |
+| `drift-scoring` | A drift accumulates score, changes rating and banks points | passed | runs on every push |
+| `career-payout` | An event pays prize money, reputation and sponsors | passed | runs on every push |
+| `bmw-tour-grid` | BMW Si Tour layout order, lap counts and starting field | passed | needs game data, not run |
+| `le-mans-payout` | Le Mans pays by class out of the event prize pool | passed | needs game data, not run |
+| `rookie-career` | Driver offers lead to forming a team with the shipped career tables | passed | needs game data, not run |
+| `drift-settings` | The shipped drift settings match the decoded values | passed | needs game data, not run |
+| `traffic-jarama` | Jarama route 0, quick seed 22: 5,000 ticks with no soak failure | no automated check | no automated check |
+| `donington-race` | Donington route 0: 12 AI Lacettis, one lap, all cars finish within 12,000 ticks without physics failure | no automated check | no automated check |
+
+CI results: [scenario-progress workflow runs](https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml).
+<!-- /progress:scenarios -->
 
 ## 6. Fidelity backlog
 
@@ -186,14 +222,44 @@ On the owner's PC (needs the private function list and unpacked executable in th
 py -I tools/re/derive_code_regions.py            # only when functions.tsv or the signatures changed
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -HoldMinutes 40 py -I tools\scenario_progress.py --game-root "C:\Program Files (x86)\Steam\steamapps\common\Grid" --json local\progress\scenarios-local.json
 py -I tools/progress_report.py --scenarios local/progress/scenarios-local.json
+py -I tools/progress_backfill.py                 # only to rebuild the reconstructed history (section 8)
 ```
 
 Edit [progress/content.tsv](progress/content.tsv) when a route, car, discipline or mode starts
-working. The report rewrites `docs/progress/` and replaces today's history row; commit the result.
+working. The report rewrites `docs/progress/` and the generated figures in this page, and replaces
+today's history row; commit the result.
 The [DRIG progress workflow](../.github/workflows/progress.yml) checks that the badges and the chart
-match the committed JSON (`--check`) and publishes `--summary` as the job summary; CI cannot
+and this page's figures match the committed JSON (`--check`) and publishes `--summary` as the job summary; CI cannot
 measure the code itself because the function list is private.
 
 A chart generated by the report and committed was chosen over a GitHub Pages deployment or a chart
 built in CI: the code numbers can only be measured locally anyway, the SVG needs no dependency or
 write token, and GitHub renders it in this page and in the README.
+
+## 8. History
+
+The first measured row is 2026-11-30. The earlier code rows (`source` = `backfill` in
+[progress/history.tsv](progress/history.tsv)) were reconstructed by
+[tools/progress_backfill.py](../tools/progress_backfill.py): for each day from 2026-10-06 it takes
+the last first-parent commit of `main` by committer date, mines that commit's docs, log,
+PROJECT_LOG.md and Rust comments with today's `mine_symbols.py` rules, and measures the result
+against today's function list and classification. The denominator (5,677,316 game bytes) is
+therefore the same on every day, and a day's numbers say how much of today's game code the records
+of that day already covered. 2026-10-06, the day the project started with no engine code, is set
+to 0.
+
+- **Not reconstructed:** content and scenarios. The content inventory was first written on
+  2026-11-30 and the scenario suite did not exist earlier, so those cells are empty before
+  2026-11-30 (except 0 on 2026-10-06). Nothing is interpolated.
+- **Days without a commit:** such a day gets the state of the last commit before it, which is what
+  `main` held that day, not an estimate. The chart joins two points only when they are at most 7
+  days apart and would draw a longer gap as separate dots; the current history has no such gap.
+- **Method step on 2026-11-30:** the measured row reads the committed `docs/re/symbols.tsv`, which
+  also holds curated rows the miner does not produce (4,797 rows against 4,601 re-mined at the same
+  commit). Re-mined, 2026-11-30 gives documented 32.09%, ported 19.01%, verified 5.63%; measured,
+  32.27%, 18.92%, 5.65%. The step between the last reconstructed and the first measured row is
+  this method difference (at most 0.18 points), not progress.
+- **Assumption:** the 2026-10-21 history rewrite changed commit authorship, not file contents or
+  committer dates, so the rewritten commits stand for the state of each day. Observation: 25
+  first-parent commits have an author date different from the committer date; the backfill uses the
+  committer date.

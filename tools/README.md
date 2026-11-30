@@ -601,6 +601,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
 | phone_proxy | Phone proxy: predicts how a source change moves the Xiaomi 13 Ultra frame from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.ps1](phone_proxy.ps1) | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
+| progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |

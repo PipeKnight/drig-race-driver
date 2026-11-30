@@ -1,6 +1,6 @@
 {
   "date": "2026-11-30",
-  "revision": "9e631cf381eb",
+  "revision": "1d2559e9684b",
   "code": {
     "functions": 31893,
     "bytes": 7372082,
@@ -529,6 +529,12 @@
     },
     "pct": 78.9
   },
+  "rust": {
+    "files": 526,
+    "lines": 273078,
+    "probe_files": 188,
+    "probe_lines": 22992
+  },
   "scenarios": {
     "suite_version": 1,
     "total": 12,
@@ -540,6 +546,20 @@
       "failed": 0,
       "not_run": 2,
       "revision": "80e627b2cb5a",
+      "scenarios": {
+        "lap-timing": "passed",
+        "lapped-opponent": "passed",
+        "timed-race": "passed",
+        "flashback-limit": "passed",
+        "drift-scoring": "passed",
+        "career-payout": "passed",
+        "bmw-tour-grid": "passed",
+        "le-mans-payout": "passed",
+        "rookie-career": "passed",
+        "drift-settings": "passed",
+        "traffic-jarama": "not_run",
+        "donington-race": "not_run"
+      },
       "date": "2026-11-30"
     }
   }

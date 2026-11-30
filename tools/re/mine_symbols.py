@@ -325,29 +325,36 @@ def build_rows(mentions: list, funcs) -> dict[int, dict]:
     return rows
 
 
-def collect(funcs) -> list:
-    times = git_mtimes()
+def collect(funcs, files: dict | None = None, times: dict | None = None) -> list:
+    """files: relative path -> object with read_text() (default: the checkout's files);
+    tools/progress_backfill.py passes the blobs of a past commit with times={}."""
+    if files is None:
+        repo = rc.REPO
+        files = {p.relative_to(repo).as_posix(): p for d, pat in (("docs", "*.md"), ("log", "*.md"), ("crates", "*.rs"))
+                 if (repo / d).is_dir() for p in (repo / d).rglob(pat)}
+        if (repo / "PROJECT_LOG.md").exists():
+            files["PROJECT_LOG.md"] = repo / "PROJECT_LOG.md"
+    times = git_mtimes() if times is None else times
     mentions: list = []
-    repo = rc.REPO
-    for p in sorted((repo / "docs").rglob("*.md")):
-        rel = p.relative_to(repo).as_posix()
+
+    def order(rels):  # the order of sorted() Paths on Windows: by casefolded path parts
+        return sorted(rels, key=lambda r: tuple(r.lower().split("/")))
+
+    for rel in order(r for r in files if r.startswith("docs/") and r.endswith(".md")):
         if rel.startswith(("docs/re/", "docs/reference/", "docs/templates/")):
             continue
-        scan_markdown(p, rel, "doc", funcs, times.get(rel, 0), mentions)
+        scan_markdown(files[rel], rel, "doc", funcs, times.get(rel, 0), mentions)
     # log/F0530.md and log/G0129.md hold one entry each (F532 layout); log/legacy/ and the
     # old monolithic PROJECT_LOG.md carry their entry ids in header lines
-    logs = [repo / "PROJECT_LOG.md"]
-    if (repo / "log").is_dir():
-        logs += [p for p in sorted((repo / "log").rglob("*.md")) if p.name != "INDEX.md"]
-    for p in logs:
-        rel = p.relative_to(repo).as_posix()
-        fm = re.fullmatch(r"([FG])0*(\d+)\.md", p.name)
-        scan_markdown(p, rel, "log", funcs, times.get(rel, 0), mentions, f"{fm.group(1)}{fm.group(2)}" if fm else None)
-    for p in sorted((repo / "crates").rglob("*.rs")):
-        rel = p.relative_to(repo).as_posix()
+    logs = ["PROJECT_LOG.md"] if "PROJECT_LOG.md" in files else []
+    logs += order(r for r in files if r.startswith("log/") and r.endswith(".md") and not r.endswith("/INDEX.md"))
+    for rel in logs:
+        fm = re.fullmatch(r"([FG])0*(\d+)\.md", rel.rsplit("/", 1)[-1])
+        scan_markdown(files[rel], rel, "log", funcs, times.get(rel, 0), mentions, f"{fm.group(1)}{fm.group(2)}" if fm else None)
+    for rel in order(r for r in files if r.startswith("crates/") and r.endswith(".rs")):
         if "/target/" in rel:
             continue
-        scan_rust(p, rel, funcs, times.get(rel, 0), mentions)
+        scan_rust(files[rel], rel, funcs, times.get(rel, 0), mentions)
     return mentions
 
 

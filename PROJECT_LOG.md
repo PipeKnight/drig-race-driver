@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1001](log/F1001.md) | 2026-11-30 | Progress history back to 2026-10-06 and generated PROGRESS.md figures |
 | [F1000](log/F1000.md) | 2026-11-30 | Stale event menu, career screen and state notes corrected |
 | [F999](log/F0999.md) | 2026-11-30 | Progress: local scenario run 10 of 12 with game data; README kept on progress-preview |
 | [F998](log/F0998.md) | 2026-11-30 | Progress measurement: game code ported/documented by bytes, content, scenarios, badges |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F944](log/F0944.md) | 2026-11-26 | Static driver figures off by default until the phone A/B |
 | [F943](log/F0943.md) | 2026-11-26 | Android CPU batch 2: lazy Transit, coalesced mesh upload, static driver figures |
 | [F942](log/F0942.md) | 2026-11-26 | Phone mip skip: owner's combined look (mipskip2_1024+1) with a 64 px floor |
-| [F941](log/F0941.md) | 2026-11-26 | AGENTS.md: Codex waits use one long yield, no 1-second polling |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

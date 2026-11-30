@@ -37,10 +37,13 @@ import subsystems  # noqa: E402
 OUT = ROOT / "docs" / "progress"
 REGIONS = ROOT / "docs" / "re" / "code_regions.tsv"
 CONTENT = OUT / "content.tsv"
+PROGRESS_DOC = ROOT / "docs" / "PROGRESS.md"
+SCENARIO_RUNS = "https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml"
 STATUSES = ("unknown", "documented", "ported", "verified")
 CONTENT_SCORE = {"working": 1.0, "partial": 0.5, "missing": 0.0}
 HISTORY_COLUMNS = ["date", "revision", "game_bytes", "documented_pct", "ported_pct", "verified_pct",
-                   "content_pct", "scenarios_passed", "scenarios_total"]
+                   "content_pct", "scenarios_passed", "scenarios_total", "source"]
+MAX_GAP_DAYS = 7  # the chart joins measurements at most this far apart (docs/PROGRESS.md section 8)
 CLASS_TITLES = {"game": "Game code", "replaced": "Replaced by the engine (Bevy, Rust readers)",
                 "library": "Third-party and runtime libraries", "generated": "Compiler-generated initializers"}
 
@@ -117,7 +120,8 @@ def fill_subsystems(groups, direct):
     return out
 
 
-def measure_code() -> dict:
+def measure_code(symbols: list[dict] | None = None) -> dict:
+    """symbols: rows like symbols.tsv (default: the committed file); progress_backfill.py passes mined rows."""
     funcs = load_functions()
     regions = load_regions()
     starts = [s for s, _, _ in regions]
@@ -125,7 +129,7 @@ def measure_code() -> dict:
     for e, _ in funcs:
         r = bisect.bisect_right(starts, e) - 1
         groups.append(regions[r][2] if r >= 0 and e < regions[r][1] else "game")
-    status, direct = per_function(funcs, rc.read_symbols())
+    status, direct = per_function(funcs, rc.read_symbols() if symbols is None else symbols)
     subs = fill_subsystems(groups, direct)
 
     def blank():
@@ -181,6 +185,20 @@ def measure_content() -> dict:
     return {"categories": cats, "pct": round(sum(c["pct"] for c in cats.values()) / len(cats), 1)}
 
 
+def measure_rust() -> dict:
+    """Non-blank lines of DRIG's Rust source under crates/, the research probes counted apart."""
+    out = {"files": 0, "lines": 0, "probe_files": 0, "probe_lines": 0}
+    for f in (ROOT / "crates").rglob("*.rs"):
+        rel = f.relative_to(ROOT).as_posix()
+        if "/target/" in rel:
+            continue
+        n = sum(1 for line in f.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+        pre = "probe_" if rel.startswith("crates/grid-probes/") else ""
+        out[pre + "files"] += 1
+        out[pre + "lines"] += n
+    return out
+
+
 def measure_scenarios(local_json: Path | None, previous: dict | None) -> dict:
     import scenario_progress as sp
     ci = [s for s in sp.SCENARIOS if not s.requires_game_data]
@@ -194,6 +212,7 @@ def measure_scenarios(local_json: Path | None, previous: dict | None) -> dict:
             raise SystemExit(f"{local_json}: suite version {rep.get('suite_version')} != {sp.SUITE_VERSION}")
         out["local"] = {"passed": rep["passed"], "failed": rep["failed"], "not_run": rep["not_run"],
                         "revision": rep["revision"][:12],
+                        "scenarios": {c["id"]: c["status"] for c in rep["scenarios"]},
                         "date": dt.date.fromtimestamp(local_json.stat().st_mtime).isoformat()}
     elif previous and "local" in previous:
         out["local"] = previous["local"]
@@ -215,10 +234,10 @@ def badges(p: dict) -> dict[str, dict]:
         else f"CI {sc['ci_runnable']}/{sc['total']} max"
     return {
         "badge-code.json": {"schemaVersion": 1, "label": "game code ported",
-                            "message": f"{g['ported_pct_bytes']:.1f}% of bytes",
+                            "message": f"{g['ported_pct_bytes']:.1f}%",
                             "color": color(g["ported_pct_bytes"])},
         "badge-documented.json": {"schemaVersion": 1, "label": "game code documented",
-                                  "message": f"{g['documented_pct_bytes']:.1f}% of bytes",
+                                  "message": f"{g['documented_pct_bytes']:.1f}%",
                                   "color": color(g["documented_pct_bytes"])},
         "badge-content.json": {"schemaVersion": 1, "label": "content",
                                "message": f"{p['content']['pct']:.0f}% working", "color": color(p["content"]["pct"])},
@@ -233,7 +252,8 @@ def history_row(p: dict) -> dict:
     return {"date": p["date"], "revision": p["revision"], "game_bytes": str(p["code"]["classes"]["game"]["bytes"]),
             "documented_pct": f"{g['documented_pct_bytes']:.2f}", "ported_pct": f"{g['ported_pct_bytes']:.2f}",
             "verified_pct": f"{g['verified_pct_bytes']:.2f}", "content_pct": f"{p['content']['pct']:.1f}",
-            "scenarios_passed": str(loc.get("passed", "")), "scenarios_total": str(p["scenarios"]["total"])}
+            "scenarios_passed": str(loc.get("passed", "")), "scenarios_total": str(p["scenarios"]["total"]),
+            "source": "measured"}
 
 
 def read_history() -> list[dict]:
@@ -241,11 +261,14 @@ def read_history() -> list[dict]:
     if not path.exists():
         return []
     with path.open(encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f, delimiter="\t"))
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    for r in rows:  # rows written before the source column were measured
+        r["source"] = r.get("source") or "measured"
+    return rows
 
 
 def write_history(rows: list[dict]) -> None:
-    text = "\t".join(HISTORY_COLUMNS) + "\n" + "".join("\t".join(r[c] for c in HISTORY_COLUMNS) + "\n" for r in rows)
+    text = "\t".join(HISTORY_COLUMNS) + "\n" + "".join("\t".join(r.get(c) or "" for c in HISTORY_COLUMNS) + "\n" for r in rows)
     (OUT / "history.tsv").write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -276,15 +299,32 @@ def chart(rows: list[dict]) -> str:
         out.append(f'<line class="g" x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}"/>'
                    f'<text x="{l - 6}" y="{y + 4:.1f}" text-anchor="end">{v:.0f}%</text>')
     if rows:
-        out.append(f'<text x="{l}" y="{h - 12}">{rows[0]["date"]}</text>')
-        if d1 > d0:
-            out.append(f'<text x="{w - r}" y="{h - 12}" text-anchor="end">{rows[-1]["date"]}</text>')
+        first, last = dt.date.fromordinal(d0), dt.date.fromordinal(d1)
+        ticks = [first] + [dt.date(y, m, 1) for y in range(first.year, last.year + 1) for m in range(1, 13)
+                           if first < dt.date(y, m, 1) <= last and (dt.date(y, m, 1) - first).days >= 10]
+        if d1 > d0 and (last - ticks[-1]).days >= 10:
+            ticks.append(last)
+        for n, day in enumerate(ticks):
+            x = px(day.toordinal())
+            anchor = "start" if n == 0 and len(ticks) > 1 else "end" if n and day == last else "middle"
+            out.append(f'<line class="g" x1="{x:.1f}" x2="{x:.1f}" y1="{h - b}" y2="{h - b + 4}"/>'
+                       f'<text x="{x:.1f}" y="{h - 12}" text-anchor="{anchor}">{day.isoformat()}</text>')
     for n, (key, label, col) in enumerate(series):
-        pts = [(px(d), py_(float(x[key]))) for d, x in zip(days, rows) if x[key] != ""]
-        if len(pts) > 1:
-            out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'
-                       + " ".join(f"{a:.1f},{c:.1f}" for a, c in pts) + '"/>')
-        out += [f'<circle cx="{a:.1f}" cy="{c:.1f}" r="3" fill="{col}"/>' for a, c in pts[-1:]]
+        # a line joins only measurements at most MAX_GAP_DAYS apart; a longer gap was not
+        # reconstructed, so its ends stay separate dots instead of an interpolated line
+        runs: list[list[tuple[int, float]]] = []
+        for d, x in zip(days, rows):
+            if x[key] == "":
+                continue
+            if runs and d - runs[-1][-1][0] <= MAX_GAP_DAYS:
+                runs[-1].append((d, float(x[key])))
+            else:
+                runs.append([(d, float(x[key]))])
+        for run in runs:
+            if len(run) > 1:
+                out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'
+                           + " ".join(f"{px(d):.1f},{py_(v):.1f}" for d, v in run) + '"/>')
+            out += [f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="3" fill="{col}"/>' for d, v in run[-1:]]
         ly = t + 14 + 18 * n
         out.append(f'<rect x="{w - r + 12}" y="{ly - 8}" width="10" height="10" fill="{col}"/>'
                    f'<text x="{w - r + 27}" y="{ly + 1}">{label}</text>')
@@ -330,6 +370,92 @@ def summary(p: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+CLASS_NOTES = {
+    "replaced": "the PSSG renderer, the Neon platform layer, file and archive I/O, and the database runtime",
+    "library": "CRT, DemonWare, FreeType, zlib and the advertising SDK",
+    "generated": "dynamic initializers and `atexit` thunks",
+}
+
+
+def count_of(n: int, d: int) -> str:
+    return f"{n:,} of {d:,} ({100 * n / d:.2f}%)"
+
+
+def cumulative(bucket: dict, status: str, unit: str) -> int:
+    return sum(bucket[s][unit] for s in STATUSES[STATUSES.index(status):])
+
+
+def doc_blocks(p: dict) -> dict[str, str]:
+    """The generated parts of docs/PROGRESS.md, between <!-- progress:NAME --> and <!-- /progress:NAME -->."""
+    import scenario_progress as sp
+    c, game = p["code"], p["code"]["classes"]["game"]
+    sc, content = p["scenarios"], p["content"]
+    loc = sc.get("local")
+
+    code = [f"Measured {p['date']} on `{p['revision']}`.", "",
+            "| Original game code | By bytes | By functions |", "|---|---:|---:|"]
+    for s, title in (("ported", "**Ported**"), ("verified", "of which **verified**"), ("documented", "**Documented**")):
+        code.append(f"| {title} | {count_of(cumulative(game, s, 'bytes'), game['bytes'])} | "
+                    f"{count_of(cumulative(game, s, 'functions'), game['functions'])} |")
+    cats = ", ".join(f"{k} {v['pct']}%" for k, v in content["categories"].items())
+    code += ["", f"- Original **content** working: **{content['pct']}%**, the mean of five categories ({cats}; section 4)."]
+    if loc:
+        scen = (f"**{loc['passed']} of {sc['total']}** passed in the last local run with game data "
+                f"({loc['date']}, `{loc['revision']}`)")
+    else:
+        scen = "no local run with game data recorded"
+    code.append(f"- Gameplay **scenarios**: {scen}; {sc['no_automated_check']} have no automated check yet, "
+                f"and CI can pass at most {sc['ci_runnable']} of {sc['total']} (section 5).")
+    if "rust" in p:
+        r = p["rust"]
+        code.append(f"- DRIG's **Rust code**: {r['lines']:,} non-blank lines in {r['files']:,} files under `crates/` without the probes, "
+                    f"plus {r['probe_lines']:,} lines of one-off research probes in `crates/grid-probes`.")
+    code += ["", f"The game code is {100 * game['bytes'] / c['bytes']:.1f}% of the {c['bytes']:,} bytes in the "
+             f"executable's {c['functions']:,} functions, which is {game['bytes']:,} bytes in {game['functions']:,} "
+             "functions. The rest is not counted:", ""]
+    for k in ("replaced", "library", "generated"):
+        if k in c["classes"]:
+            b = c["classes"][k]
+            code.append(f"- {100 * b['bytes'] / c['bytes']:.1f}% ({b['functions']:,} functions) is "
+                        f"{CLASS_TITLES[k][0].lower() + CLASS_TITLES[k][1:]}: {CLASS_NOTES[k]}.")
+    code += ["", "| Subsystem (game code) | Bytes | Documented | Ported | Verified |", "|---|---:|---:|---:|---:|"]
+    for b in c["subsystems"].values():
+        h = headline(b)
+        code.append(f"| {b['title']} | {b['bytes']:,} | {h['documented_pct_bytes']:.1f}% | "
+                    f"{h['ported_pct_bytes']:.1f}% | {h['verified_pct_bytes']:.1f}% |")
+    code += ["", f"Only {c['subsystem_direct_share_bytes']}% of the game bytes have a subsystem from their own "
+             "symbols.tsv rows. The rest take it from a neighbour (section 3.4)."]
+
+    cont = [f"Measured {p['date']}:", "", "| Category | Original items | Working | Partial | Missing | Score |",
+            "|---|---:|---:|---:|---:|---:|"]
+    for k, b in content["categories"].items():
+        cont.append(f"| {k} | {b['items']} | {b['working']} | {b['partial']} | {b['missing']} | {b['pct']}% |")
+    cont.append(f"| **Content** (mean of the categories) | | | | | **{content['pct']}%** |")
+
+    local_status = (loc or {}).get("scenarios", {})
+    head = f"Local run with game data ({loc['date']}, `{loc['revision']}`)" if loc else "Local run with game data"
+    scen_rows = [f"| Scenario | Check | {head} | CI |", "|---|---|---|---|"]
+    for s in sp.SCENARIOS:
+        if s.test is None:
+            ci, local = "no automated check", "no automated check"
+        else:
+            ci = "needs game data, not run" if s.requires_game_data else "runs on every push"
+            local = local_status.get(s.id, "not recorded").replace("_", " ")
+        scen_rows.append(f"| `{s.id}` | {s.description} | {local} | {ci} |")
+    scen_rows += ["", f"CI results: [scenario-progress workflow runs]({SCENARIO_RUNS})."]
+    return {"code": "\n".join(code), "content": "\n".join(cont), "scenarios": "\n".join(scen_rows)}
+
+
+def apply_blocks(text: str, blocks: dict[str, str]) -> str:
+    for name, body in blocks.items():
+        start, end = f"<!-- progress:{name} -->", f"<!-- /progress:{name} -->"
+        i, j = text.find(start), text.find(end)
+        if i < 0 or j < i:
+            raise SystemExit(f"{PROGRESS_DOC.name}: markers {start} ... {end} are missing")
+        text = text[:i + len(start)] + "\n" + body + "\n" + text[j:]
+    return text
+
+
 def derived_files(p: dict, history: list[dict]) -> dict[str, str]:
     files = {name: json.dumps(b, indent=2) + "\n" for name, b in badges(p).items()}
     files["history.svg"] = chart(history)
@@ -357,18 +483,23 @@ def main() -> int:
         if args.check:
             bad = [n for n, text in derived_files(previous, read_history()).items()
                    if not (OUT / n).exists() or (OUT / n).read_text(encoding="utf-8") != text]
-            print(("DIFFERS: " + ", ".join(bad)) if bad else "OK: badges and chart match progress.json")
+            doc = PROGRESS_DOC.read_text(encoding="utf-8")
+            if apply_blocks(doc, doc_blocks(previous)) != doc:
+                bad.append(PROGRESS_DOC.name)
+            print(("DIFFERS: " + ", ".join(bad)) if bad else "OK: badges, chart and PROGRESS.md figures match progress.json")
             return 1 if bad else 0
         return 0
 
     p = {"date": dt.date.today().isoformat(), "revision": revision(), "code": measure_code(),
-         "content": measure_content(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
+         "content": measure_content(), "rust": measure_rust(), "scenarios": measure_scenarios(args.scenarios, previous and previous.get("scenarios"))}
     OUT.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8", newline="\n")
     history = [r for r in read_history() if r["date"] != p["date"]] + [history_row(p)]
     write_history(history)
     for name, text in derived_files(p, history).items():
         (OUT / name).write_text(text, encoding="utf-8", newline="\n")
+    doc = PROGRESS_DOC.read_text(encoding="utf-8")
+    PROGRESS_DOC.write_text(apply_blocks(doc, doc_blocks(p)), encoding="utf-8", newline="\n")
     g, cls = p["code"]["game"], p["code"]["classes"]
     print(f"progress: game code {100 * cls['game']['bytes'] / p['code']['bytes']:.1f}% of bytes; "
           f"documented {g['documented_pct_bytes']:.2f}%, ported {g['ported_pct_bytes']:.2f}%, "
