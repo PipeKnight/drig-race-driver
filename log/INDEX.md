@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1016](F1016.md) | 2026-11-30 | Public APK release key: first signed build, certificate pin, explicit signing schemes |
 | [F1015](F1015.md) | 2026-11-30 | App renamed to DRIG in user-visible names |
 | [F1014](F1014.md) | 2026-11-30 | Public code-only Android APK: player build, content check, release signing |
 | [F1013](F1013.md) | 2026-11-30 | README: Sponsor badge removed from the badge row |

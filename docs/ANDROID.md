@@ -148,7 +148,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_android.ps1
    `tools/tests/test_check_public_apk.py` covers it with synthetic APKs (9 cases). A bundled PRIVATE APK fails it with 7799 offending entries.
 4. **Signing** (`package_android.ps1`):
    - The APK is signed with the owner's release key, never the debug key, and written as `DRIG-v<version>-android-arm64.apk` to the main checkout's `local\release\v<version>\`. `SHA256SUMS.txt` there is then rewritten; `.apk` and `.zip` are in the same extension list as `package_desktop.ps1`'s.
-   - Order of the steps: `zipalign -c -P 16 4` (4-byte and 16 KB page alignment), `apksigner sign` (v2/v3; minSdk 31 needs no v1), `apksigner verify --print-certs`, then the content check again on the signed file.
+   - Order of the steps: `zipalign -c -P 16 4` (4-byte and 16 KB page alignment), `apksigner sign` (v2 and v3 set explicitly; v1 and v4 off: minSdk 31 needs no JAR signature and no `.idsig` file is left beside the APK), `apksigner verify --print-certs`, then the content check again on the signed file.
    - `tools\release_playable.ps1` runs it with `-NoPrompt` in its APK worktree; `-NoPublicApk` skips it. Without the key or a stored password the draft says "Public APK: NOT BUILT" with the reason.
 
 **Release key (the owner's, once).** The keystore is the main checkout's ignored `local\android\signing\drig-release.p12` (PKCS12, alias `drig`, RSA 4096). Only the owner creates it and chooses its password:

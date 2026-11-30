@@ -102,7 +102,8 @@ if ($env:DRIG_ANDROID_KS_PASS) {
     Write-Host 'apksigner asks for the release keystore password.'
 }
 try {
-    & $apksigner sign --ks $ks --ks-key-alias drig @passArgs --out $tmp $unsigned
+    # Explicit schemes: v2 + v3 (minSdk 31 needs no v1 JAR files in META-INF); no v4 .idsig beside the APK.
+    & $apksigner sign --ks $ks --ks-key-alias drig @passArgs --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $tmp $unsigned
     $signed = $LASTEXITCODE
 } finally {
     if ($tempVar) { Remove-Item Env:\DRIG_ANDROID_KS_PASS -ErrorAction SilentlyContinue }
