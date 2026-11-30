@@ -103,7 +103,7 @@ pub fn init() {
     log(
         false,
         &format!(
-            "GRID Reassembly {} (android, revision {})",
+            "DRIG {} (android, revision {})",
             env!("CARGO_PKG_VERSION"),
             super::BUILD_REVISION
         ),

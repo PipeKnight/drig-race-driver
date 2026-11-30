@@ -3192,7 +3192,7 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         // window was (transition::window).
         primary_window: Some(crate::transition::window(
             Window {
-                title: "GRID Reassembly - Career".into(),
+                title: "DRIG - Career".into(),
                 resolution: (1280, 800).into(),
                 position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
                 present_mode: profile.present_mode.unwrap_or_default(),

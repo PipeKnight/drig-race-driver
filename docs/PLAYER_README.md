@@ -81,7 +81,7 @@ room for the copied GRID folder plus the 830 MB the app keeps.
 2. Copy the APK to the phone, open it in the Files app and allow that app to
    install unknown apps. If Play Protect warns about an unknown developer,
    choose "Install anyway".
-3. Start **GRID Reassembly**, tap **Choose GRID folder** and pick
+3. Start **DRIG**, tap **Choose GRID folder** and pick
    `Documents/GRID`. The app checks the files, copies the 1957 it needs
    (about 830 MB) and then opens the menu. If the import is interrupted, the
    next start offers **Continue**.

@@ -1488,7 +1488,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         // Centred like a supervised race window, or where the last race's
         // window was (transition::window).
         primary_window: Some(crate::transition::window(Window {
-            title: "GRID Reassembly".into(),
+            title: "DRIG".into(),
             resolution: (1280, 800).into(),
             position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
             present_mode: profile.present_mode.unwrap_or_default(),

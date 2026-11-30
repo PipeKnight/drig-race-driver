@@ -33,7 +33,7 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
     let mut app = App::new();
     let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "GRID Reassembly".into(),
+            title: "DRIG".into(),
             present_mode: profile.present_mode.unwrap_or_default(),
             ..default()
         }),

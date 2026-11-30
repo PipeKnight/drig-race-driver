@@ -38,7 +38,7 @@ public class ErrorActivity extends Activity {
         column.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("GRID Reassembly stopped");
+        title.setText("DRIG stopped");
         title.setTextColor(Color.rgb(255, 120, 90));
         title.setTextSize(22);
         column.addView(title);

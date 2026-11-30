@@ -176,7 +176,7 @@ public class LauncherActivity extends Activity {
         int pad = (int) (32 * getResources().getDisplayMetrics().density);
         column.setPadding(pad, pad, pad, pad);
         TextView title = new TextView(this);
-        title.setText("GRID Reassembly\nFirst start: copying the game data");
+        title.setText("DRIG\nFirst start: copying the game data");
         title.setTextColor(Color.WHITE);
         title.setTextSize(20);
         title.setGravity(Gravity.CENTER);

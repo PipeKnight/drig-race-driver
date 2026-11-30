@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1015](log/F1015.md) | 2026-11-30 | App renamed to DRIG in user-visible names |
 | [F1014](log/F1014.md) | 2026-11-30 | Public code-only Android APK: player build, content check, release signing |
 | [F1013](log/F1013.md) | 2026-11-30 | README: Sponsor badge removed from the badge row |
 | [F1012](log/F1012.md) | 2026-11-30 | RecompLauncher support: manifest, packages, launcher data folder |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F958](log/F0958.md) | 2026-11-26 | Mac traces of build 1546e211 (Donington, Istanbul): 120 Hz cadence judder |
 | [F957](log/F0957.md) | 2026-11-26 | Owner report: choppy mix of several car engines in the chase camera (backlog row 154) |
 | [F956](log/F0956.md) | 2026-11-26 | Phone GPU batch 5: mip skip 2 >=1024 + 1 becomes the mobile default |
-| [F955](log/F0955.md) | 2026-11-26 | Phone GPU batch 4: shadow lookups cost ~5 ms; fast shadow filter probe |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

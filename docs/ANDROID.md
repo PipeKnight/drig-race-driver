@@ -112,7 +112,7 @@ Unit tests (desktop JVM, `gradle -p android testDebugUnitTest`, 7 tests of the f
 
 - **Log file:** every start creates `Download/GRID-Reassembly/log-<UTC yyyyMMddTHHmmssZ>-<revision>.txt` (the 12-digit `GRID_BUILD_REVISION`, through `BuildConfig.GRID_REVISION`; the desktop run logs use the same scheme, SETTINGS.md section 6 "Run logs") in the phone's shared Downloads folder (Files / File Manager → Downloads → GRID-Reassembly). It is written through MediaStore, which needs no permission on Android 10+. It gets everything the game prints (stdout and stderr), errors marked `E`, each line with seconds since start. The ten newest files are kept; older ones are deleted. Logcat (`adb logcat -s grid`) still gets the same lines.
 - **Empty logs (F445):** the P12 profiling change (20f4c5d) buffered the file (64 KiB, flushed at most every 0.5 s from the calling thread). From then on the owner's phone listed every log as 0 B (nine files on 19.10, both the drift and the profile APK). The exact mechanism is not proven without the phone [I]; the file is now written by a writer thread, one write() per line as soon as it arrives (as before P12, but off the game threads), so a hard kill keeps every line already handed over. A failed write is reported to logcat (`log file: write failed: …`).
-- **On-screen error:** a start-up error (for example missing game data) or a Rust panic opens a "GRID Reassembly stopped" screen with the message and the log file path. It runs in its own process, so it stays when the game process exits. "Close" ends both processes.
+- **On-screen error:** a start-up error (for example missing game data) or a Rust panic opens a "DRIG stopped" screen with the message and the log file path. It runs in its own process, so it stays when the game process exits. "Close" ends both processes.
 - Without game data the message is "no game data in …/files/Grid: this APK carries none; …" (an Android-only check in `run()`; on the desktop the first loader's error is unchanged).
 - Not covered: a crash inside Java or the system before the Rust code starts (for example the library failing to load) appears only in logcat.
 - [V] Java compiles, both APK variants build, the extraction tests pass, `cargo ndk … clippy -D warnings` is clean. [N] The error screen, the log file and the copy have not been seen on a phone; no device or ARM emulator was available.
@@ -170,7 +170,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_release_key.ps
 **Requirements:** Android 12 (API 31) or newer, and a 64-bit ARM phone (arm64-v8a only; no 32-bit ARM, no x86). The GPU needs OpenGL ES 3.0 (manifest), and the game renders through Vulkan.
 
 **Phone checklist (owner; nothing below has run on a phone yet):**
-1. Uninstall any earlier GRID Reassembly / DRIG build (debug-signed builds have another key).
+1. Uninstall any earlier DRIG or GRID Reassembly build (debug-signed builds have another key).
 2. Copy `DRIG-vX.Y.Z-android-arm64.apk` to the phone and install it ("Installing the APK yourself" below).
 3. Copy the GRID folder (Steam: `steamapps\common\Grid`, the folder with `grid.exe`) into a sub-folder such as `Documents/GRID`. The whole folder works; only the manifest's files are read.
 4. Start the app.
@@ -186,7 +186,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_release_key.ps
 1. Copy the APK to the phone: connect it by USB in "File transfer" mode and copy the APK (from `C:\Dev\Reassembly\local\android\apk\`) into `Download`. A cloud drive also works, but only your own private one: the bundled APK must not be shared.
 2. On the phone, open the file in Files (Xiaomi: File Manager) and tap it. Android asks you to allow that app to "install unknown apps"; allow it once.
 3. If Play Protect warns about an unknown developer, choose "Install anyway". A development or PRIVATE APK is signed with this PC's debug key; the public release APK with the owner's release key ("Public APK" above).
-4. The app is called **GRID Reassembly**. To update it, install a newer APK over it. That works while the signing key stays the same (APKs built on this PC). If Android says "App not installed" or reports a conflicting package, uninstall the old app first (this deletes its data folder; the bundled APK copies it again).
+4. The app is called **DRIG** (earlier builds were called GRID Reassembly). To update it, install a newer APK over it. That works while the signing key stays the same (APKs built on this PC). If Android says "App not installed" or reports a conflicting package, uninstall the old app first (this deletes its data folder; the bundled APK copies it again).
 
 Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three owner phones qualify. The code-only APK is about 101 MB (release build); the bundled one about 233 MB and needs about 245 MB more free space for the copied data.
 

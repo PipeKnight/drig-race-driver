@@ -188,7 +188,7 @@ final class ImportFlow {
     }
 
     private static void welcome(LauncherActivity activity) {
-        LinearLayout column = column(activity, "GRID Reassembly: your game files are needed");
+        LinearLayout column = column(activity, "DRIG: your game files are needed");
         text(activity, column, "This app is an independent engine for Race Driver: GRID (2008) and "
                 + "carries no game data. It uses the files of your own copy of the game.\n\n"
                 + "1. On your PC, copy the GRID folder of your installation (Steam: "

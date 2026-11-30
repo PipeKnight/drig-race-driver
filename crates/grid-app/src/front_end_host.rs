@@ -384,7 +384,7 @@ mod host {
             bevy::input::InputPlugin,
             WindowPlugin {
                 primary_window: Some(Window {
-                    title: "GRID Reassembly".into(),
+                    title: "DRIG".into(),
                     resolution: (size.x as u32, size.y as u32).into(),
                     position,
                     visible: !hidden,
