@@ -55,7 +55,7 @@ The decrypted list and the decompiled functions stay private under `local/re-cac
 ## Fixes
 
 - **Per-process code page** (earlier workaround): an `activeCodePage` manifest in a private executable copy (`en-US`, or the owner's locale) avoids the match.
-- **Proxy DLL** (this work): the [dirt-d3d9-sortmodes](https://github.com/vladimir-djokic/dirt-d3d9-sortmodes) proxy, patched locally to wrap the exe's `StrStrIA` import. An empty needle returns NULL, and every other call goes to the real function. It is general: no exe addresses, on by default, `[compat] empty_search_fix=0` turns it off. A pull request to the upstream repository is prepared but not sent; it needs the owner's approval.
+- **Proxy DLL** (this work): the [dirt-d3d9-sortmodes](https://github.com/vladimir-djokic/dirt-d3d9-sortmodes) proxy, patched locally to wrap the exe's `StrStrIA` import. An empty needle returns NULL, and every other call goes to the real function. It is general: no exe addresses, on by default, `[compat] empty_search_fix=0` turns it off. With the owner's approval it was sent upstream on 30 November 2026 as [vladimir-djokic/dirt-d3d9-sortmodes#1](https://github.com/vladimir-djokic/dirt-d3d9-sortmodes/pull/1) (fork PipeKnight/dirt-d3d9-sortmodes, branch `fix-utf8-codepage`).
 - **DRIG** does not run this check and is not affected.
 
 ## Verification (30 November 2026, MSVC x86 build of the patched proxy)

@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1022](log/F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |
 | [F1021](log/F1021.md) | 2026-11-30 | Root cause of the UTF-8 code page startup crash and a sortmodes DLL fix |
 | [F1020](log/F1020.md) | 2026-11-30 | Android start stall: the race loads before winit polls, so GameActivity's surfaceCreated waits |
 | [F1019](log/F1019.md) | 2026-11-30 | Android relaunch hang fixed: wait through the activity manager, not /proc |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F965](log/F0965.md) | 2026-11-27 | Phone: parallel encoder finish becomes the mobile default |
 | [F964](log/F0964.md) | 2026-11-26 | Refresh-divisor frame pacing for all platforms (macOS, Android; Windows opt-in) |
 | [F963](log/F0963.md) | 2026-11-27 | Phone GPU batch 7: mirror cost measured, mirror-only cut switches |
-| [F962](log/F0962.md) | 2026-11-27 | Phone: pre-rotation pair, mirror cost in the cockpit, Continue fix confirmed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
