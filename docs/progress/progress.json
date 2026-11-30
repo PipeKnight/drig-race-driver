@@ -1,0 +1,539 @@
+{
+  "date": "2026-11-30",
+  "revision": "8b360088b4f2",
+  "code": {
+    "functions": 31893,
+    "bytes": 7372082,
+    "classes": {
+      "game": {
+        "functions": 22246,
+        "bytes": 5677316,
+        "unknown": {
+          "functions": 19479,
+          "bytes": 3845497
+        },
+        "documented": {
+          "functions": 1417,
+          "bytes": 757489
+        },
+        "ported": {
+          "functions": 949,
+          "bytes": 753369
+        },
+        "verified": {
+          "functions": 401,
+          "bytes": 320961
+        }
+      },
+      "generated": {
+        "functions": 1312,
+        "bytes": 28798,
+        "unknown": {
+          "functions": 1310,
+          "bytes": 26502
+        },
+        "documented": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 2,
+          "bytes": 2296
+        }
+      },
+      "library": {
+        "functions": 3037,
+        "bytes": 606928,
+        "unknown": {
+          "functions": 3000,
+          "bytes": 593066
+        },
+        "documented": {
+          "functions": 32,
+          "bytes": 7156
+        },
+        "ported": {
+          "functions": 4,
+          "bytes": 5519
+        },
+        "verified": {
+          "functions": 1,
+          "bytes": 1187
+        }
+      },
+      "replaced": {
+        "functions": 5298,
+        "bytes": 1059040,
+        "unknown": {
+          "functions": 5141,
+          "bytes": 947296
+        },
+        "documented": {
+          "functions": 127,
+          "bytes": 60803
+        },
+        "ported": {
+          "functions": 22,
+          "bytes": 6729
+        },
+        "verified": {
+          "functions": 8,
+          "bytes": 44212
+        }
+      }
+    },
+    "groups": {
+      "game": {
+        "functions": 22246,
+        "bytes": 5677316,
+        "unknown": {
+          "functions": 19479,
+          "bytes": 3845497
+        },
+        "documented": {
+          "functions": 1417,
+          "bytes": 757489
+        },
+        "ported": {
+          "functions": 949,
+          "bytes": 753369
+        },
+        "verified": {
+          "functions": 401,
+          "bytes": 320961
+        }
+      },
+      "generated/initializers": {
+        "functions": 1312,
+        "bytes": 28798,
+        "unknown": {
+          "functions": 1310,
+          "bytes": 26502
+        },
+        "documented": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 2,
+          "bytes": 2296
+        }
+      },
+      "library/ad_sdk": {
+        "functions": 87,
+        "bytes": 26967,
+        "unknown": {
+          "functions": 87,
+          "bytes": 26967
+        },
+        "documented": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "library/crt": {
+        "functions": 979,
+        "bytes": 159348,
+        "unknown": {
+          "functions": 950,
+          "bytes": 145762
+        },
+        "documented": {
+          "functions": 24,
+          "bytes": 6880
+        },
+        "ported": {
+          "functions": 4,
+          "bytes": 5519
+        },
+        "verified": {
+          "functions": 1,
+          "bytes": 1187
+        }
+      },
+      "library/demonware": {
+        "functions": 1512,
+        "bytes": 270550,
+        "unknown": {
+          "functions": 1504,
+          "bytes": 270274
+        },
+        "documented": {
+          "functions": 8,
+          "bytes": 276
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "library/freetype": {
+        "functions": 406,
+        "bytes": 128311,
+        "unknown": {
+          "functions": 406,
+          "bytes": 128311
+        },
+        "documented": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "library/zlib": {
+        "functions": 53,
+        "bytes": 21752,
+        "unknown": {
+          "functions": 53,
+          "bytes": 21752
+        },
+        "documented": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "ported": {
+          "functions": 0,
+          "bytes": 0
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "replaced/data_io": {
+        "functions": 1240,
+        "bytes": 262307,
+        "unknown": {
+          "functions": 1207,
+          "bytes": 251131
+        },
+        "documented": {
+          "functions": 23,
+          "bytes": 8880
+        },
+        "ported": {
+          "functions": 10,
+          "bytes": 2296
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "replaced/platform": {
+        "functions": 2330,
+        "bytes": 472229,
+        "unknown": {
+          "functions": 2247,
+          "bytes": 381012
+        },
+        "documented": {
+          "functions": 65,
+          "bytes": 43458
+        },
+        "ported": {
+          "functions": 10,
+          "bytes": 3547
+        },
+        "verified": {
+          "functions": 8,
+          "bytes": 44212
+        }
+      },
+      "replaced/renderer": {
+        "functions": 1728,
+        "bytes": 324504,
+        "unknown": {
+          "functions": 1687,
+          "bytes": 315153
+        },
+        "documented": {
+          "functions": 39,
+          "bytes": 8465
+        },
+        "ported": {
+          "functions": 2,
+          "bytes": 886
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      }
+    },
+    "subsystems": {
+      "physics": {
+        "title": "Physics & vehicle",
+        "functions": 3191,
+        "bytes": 1178400,
+        "unknown": {
+          "functions": 2562,
+          "bytes": 649949
+        },
+        "documented": {
+          "functions": 370,
+          "bytes": 244274
+        },
+        "ported": {
+          "functions": 214,
+          "bytes": 209588
+        },
+        "verified": {
+          "functions": 45,
+          "bytes": 74589
+        }
+      },
+      "ai": {
+        "title": "AI drivers",
+        "functions": 1840,
+        "bytes": 364749,
+        "unknown": {
+          "functions": 1559,
+          "bytes": 237539
+        },
+        "documented": {
+          "functions": 135,
+          "bytes": 45874
+        },
+        "ported": {
+          "functions": 53,
+          "bytes": 22236
+        },
+        "verified": {
+          "functions": 93,
+          "bytes": 59100
+        }
+      },
+      "race": {
+        "title": "Race rules & career",
+        "functions": 4385,
+        "bytes": 847228,
+        "unknown": {
+          "functions": 3877,
+          "bytes": 644361
+        },
+        "documented": {
+          "functions": 224,
+          "bytes": 65353
+        },
+        "ported": {
+          "functions": 115,
+          "bytes": 37659
+        },
+        "verified": {
+          "functions": 169,
+          "bytes": 99855
+        }
+      },
+      "camera": {
+        "title": "Camera & replay",
+        "functions": 2109,
+        "bytes": 705304,
+        "unknown": {
+          "functions": 1861,
+          "bytes": 462215
+        },
+        "documented": {
+          "functions": 118,
+          "bytes": 96629
+        },
+        "ported": {
+          "functions": 117,
+          "bytes": 128226
+        },
+        "verified": {
+          "functions": 13,
+          "bytes": 18234
+        }
+      },
+      "ui": {
+        "title": "UI & front end",
+        "functions": 4838,
+        "bytes": 870183,
+        "unknown": {
+          "functions": 4490,
+          "bytes": 713915
+        },
+        "documented": {
+          "functions": 171,
+          "bytes": 68019
+        },
+        "ported": {
+          "functions": 139,
+          "bytes": 66043
+        },
+        "verified": {
+          "functions": 38,
+          "bytes": 22206
+        }
+      },
+      "audio": {
+        "title": "Audio",
+        "functions": 2583,
+        "bytes": 675827,
+        "unknown": {
+          "functions": 2214,
+          "bytes": 461378
+        },
+        "documented": {
+          "functions": 136,
+          "bytes": 51221
+        },
+        "ported": {
+          "functions": 211,
+          "bytes": 148414
+        },
+        "verified": {
+          "functions": 22,
+          "bytes": 14814
+        }
+      },
+      "render": {
+        "title": "Rendering & effects (game side)",
+        "functions": 2981,
+        "bytes": 942501,
+        "unknown": {
+          "functions": 2640,
+          "bytes": 615940
+        },
+        "documented": {
+          "functions": 244,
+          "bytes": 171744
+        },
+        "ported": {
+          "functions": 77,
+          "bytes": 126152
+        },
+        "verified": {
+          "functions": 20,
+          "bytes": 28665
+        }
+      },
+      "input": {
+        "title": "Input & force feedback",
+        "functions": 279,
+        "bytes": 59429,
+        "unknown": {
+          "functions": 242,
+          "bytes": 45088
+        },
+        "documented": {
+          "functions": 16,
+          "bytes": 5898
+        },
+        "ported": {
+          "functions": 21,
+          "bytes": 8443
+        },
+        "verified": {
+          "functions": 0,
+          "bytes": 0
+        }
+      },
+      "data": {
+        "title": "Loading & data",
+        "functions": 40,
+        "bytes": 33695,
+        "unknown": {
+          "functions": 34,
+          "bytes": 15112
+        },
+        "documented": {
+          "functions": 3,
+          "bytes": 8477
+        },
+        "ported": {
+          "functions": 2,
+          "bytes": 6608
+        },
+        "verified": {
+          "functions": 1,
+          "bytes": 3498
+        }
+      }
+    },
+    "subsystem_direct_share_bytes": 31.7,
+    "game": {
+      "documented_pct_bytes": 32.27,
+      "ported_pct_bytes": 18.92,
+      "verified_pct_bytes": 5.65,
+      "documented_pct_functions": 12.44,
+      "ported_pct_functions": 6.07,
+      "verified_pct_functions": 1.8
+    }
+  },
+  "content": {
+    "categories": {
+      "routes": {
+        "items": 92,
+        "working": 77,
+        "partial": 10,
+        "missing": 5,
+        "pct": 89.1
+      },
+      "cars": {
+        "items": 44,
+        "working": 35,
+        "partial": 8,
+        "missing": 1,
+        "pct": 88.6
+      },
+      "formats": {
+        "items": 9,
+        "working": 5,
+        "partial": 4,
+        "missing": 0,
+        "pct": 77.8
+      },
+      "disciplines": {
+        "items": 18,
+        "working": 14,
+        "partial": 4,
+        "missing": 0,
+        "pct": 88.9
+      },
+      "modes": {
+        "items": 5,
+        "working": 1,
+        "partial": 3,
+        "missing": 1,
+        "pct": 50.0
+      }
+    },
+    "pct": 78.9
+  },
+  "scenarios": {
+    "suite_version": 1,
+    "total": 12,
+    "ci_runnable": 6,
+    "needs_game_data": 6,
+    "no_automated_check": 2
+  }
+}

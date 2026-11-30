@@ -1,0 +1,34 @@
+start	end	class	group	functions	bytes	own_evidence	evidence
+0x00401080	0x006BF195	game	game	11299	2319403	995	game=995 replaced/data_io=2 library/crt=1 replaced/renderer=1
+0x006BF1A0	0x006C0F44	replaced	replaced/data_io	74	5651	3	replaced/data_io=3 game=1
+0x006C0F50	0x0086510C	game	game	5200	1462001	522	game=522 replaced/platform=6 library/demonware=4 replaced/renderer=2 replaced/data_io=1
+0x00865110	0x008BFE82	replaced	replaced/platform	1329	302955	19	replaced/platform=19 game=6 replaced/renderer=5 replaced/data_io=5
+0x008BFE90	0x008E08DC	game	game	731	110833	16	game=16
+0x008E08E0	0x008EDDCE	library	library/demonware	249	44196	3	library/demonware=3 game=1
+0x008EDDD0	0x00A33086	game	game	3224	1193381	472	game=472 replaced/data_io=4 replaced/platform=3 replaced/renderer=1
+0x00A33090	0x00A5A94B	library	library/demonware	869	152264	232	library/demonware=232 game=4 library/crt=1
+0x00A5A950	0x00A5B06E	library	library/crt	30	1663	8	library/crt=8
+0x00A5B070	0x00A650EA	library	library/demonware	235	39261	26	library/demonware=26
+0x00A650F0	0x00A7022C	game	game	331	38054	50	game=50 replaced/platform=1
+0x00A70230	0x00A71B88	replaced	replaced/platform	21	6331	5	replaced/platform=5
+0x00A71BD0	0x00A7EC8D	game	game	236	49046	35	game=35 replaced/renderer=1 replaced/data_io=1 replaced/platform=1
+0x00A7EEC0	0x00A94814	replaced	replaced/platform	509	67728	12	replaced/platform=12
+0x00A94820	0x00A9C244	replaced	replaced/data_io	100	22143	6	replaced/data_io=6
+0x00A9C250	0x00A9E8A2	replaced	replaced/platform	31	6734	3	replaced/platform=3
+0x00A9E910	0x00AB2B35	replaced	replaced/data_io	230	70866	7	replaced/data_io=7
+0x00AB2B40	0x00AC7E1E	replaced	replaced/platform	327	69001	10	replaced/platform=10 game=8 replaced/renderer=4 replaced/data_io=2
+0x00AC7E20	0x00AD6197	replaced	replaced/data_io	310	46791	6	replaced/data_io=6 game=4
+0x00AD61A0	0x00AFCFAA	game	game	214	156117	80	game=80 replaced/platform=1
+0x00AFCFB0	0x00B04134	replaced	replaced/platform	113	19480	8	replaced/platform=8 game=2
+0x00B04140	0x00B0A8AF	replaced	replaced/data_io	96	22628	11	replaced/data_io=11 replaced/platform=3
+0x00B0A8B0	0x00B5B7DD	game	game	862	295375	114	game=114 replaced/platform=3
+0x00B5B7E0	0x00B76BBB	replaced	replaced/data_io	430	94228	18	replaced/data_io=18 replaced/platform=2 game=1
+0x00B76BC0	0x00B84A15	game	game	149	53106	45	game=45 replaced/platform=2
+0x00B84A20	0x00BEBBF7	replaced	replaced/renderer	1728	324504	22	replaced/renderer=22 game=5 library/freetype=1 replaced/data_io=1
+0x00BEBC00	0x00C1568F	library	library/crt	859	138750	383	library/crt=383 game=14
+0x00C15690	0x00C3E772	library	library/freetype	406	128311	13	library/freetype=13
+0x00C3E780	0x00C44889	library	library/zlib	53	21752	5	library/zlib=5
+0x00C44890	0x00C4E608	library	library/demonware	159	34829	13	library/demonware=13 game=2
+0x00C4E650	0x00C535B0	library	library/crt	90	18935	6	library/crt=6 library/ad_sdk=1
+0x00C535D0	0x00C5A597	library	library/ad_sdk	87	26967	5	library/ad_sdk=5
+0x00C5A5A0	0x00C883C1	generated	generated/initializers	1312	28798	1312	generated/initializers=1312

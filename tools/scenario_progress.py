@@ -130,6 +130,10 @@ def main():
 
     print(f"## Fixed gameplay scenarios v{SUITE_VERSION}\n")
     print(f"Commit: `{revision}`\n")
+    if game_root is None:
+        capped = sum(case.test is not None and not case.requires_game_data for case in SCENARIOS)
+        print(f"Run without game data: at most {capped} of {len(SCENARIOS)} scenarios can pass here; "
+              "the rest need a local copy of GRID (`--game-root`) or have no automated check yet.\n")
     print("| Scope | Passed | Failed | Not run | Total | Verified |")
     print("| --- | ---: | ---: | ---: | ---: | ---: |")
     for label, row in (
@@ -146,7 +150,8 @@ def main():
         if case["status"] == "not_run":
             status += " (no automated check)" if case["test"] is None else " (needs game data)"
         print(f"| `{case['id']}` | {case['description']} | {status} |")
-    print("\nVerified percentage is passed scenarios divided by all scenarios in the group.")
+    print("\nVerified percentage is passed scenarios divided by all scenarios in the group; without game data")
+    print("it is capped by the scenarios that need it (docs/PROGRESS.md).")
     return int(report["failed"] > 0)
 
 

@@ -20,12 +20,13 @@ Columns:
 
 ## Progress reporting
 
-The [Fidelity backlog progress workflow](https://github.com/PipeKnight/drig-race-driver/actions/workflows/fidelity-progress.yml)
+The [Fidelity backlog items workflow](https://github.com/PipeKnight/drig-race-driver/actions/workflows/fidelity-progress.yml)
 counts the numbered rows in the table below. Mark a completed item with `**closed**` at the start
 of its discrepancy, or `**closed (F123)**` in the owner column when using that existing convention.
 The report also recognizes legacy `**done**` at the start of a discrepancy and explicit closure after
 an opening strikethrough. A strikethrough alone, a partial fix or an owner check pending keeps an
-item open. Newly recorded items increase the denominator.
+item open. The workflow reports open and closed counts only: rows are added as discrepancies are
+found, so their ratio is no completion measure. Overall progress is measured in [PROGRESS.md](PROGRESS.md).
 
 Completion is the share of recorded items closed. The backlog mixes original-game discrepancies
 with player reports and engineering tasks, so game parity and matching decompilation need separate

@@ -41,11 +41,10 @@ def backlog_counts(markdown):
         raise ValueError("numbered fidelity backlog table is missing or empty")
     closed = sum(rows.values())
     return {
-        "metric": "fidelity_backlog_completion",
+        "metric": "fidelity_backlog_items",
         "total": len(rows),
         "open": len(rows) - closed,
         "closed": closed,
-        "percent": round(100 * closed / len(rows), 2),
     }
 
 
@@ -61,12 +60,13 @@ def main():
     except (OSError, ValueError) as error:
         parser.exit(1, f"{args.backlog}: {error}\n")
 
-    print("## Fidelity backlog completion\n")
-    print("| Open | Closed | Total | Completion |")
-    print("| ---: | ---: | ---: | ---: |")
-    print("| {open} | {closed} | {total} | {percent:.2f}% |".format(**counts))
-    print("\nCompletion is closed items divided by all numbered Fidelity Backlog items.")
-    print("Game parity and matching decompilation require their own measurements.")
+    print("## Fidelity backlog items\n")
+    print("| Open | Closed | Total |")
+    print("| ---: | ---: | ---: |")
+    print("| {open} | {closed} | {total} |".format(**counts))
+    print("\nThe backlog lists known discrepancies, not the whole game: rows are added as they are found,")
+    print("so the closed share is no measure of completeness. Code, content and scenario progress are")
+    print("measured in docs/PROGRESS.md.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+# Original GRID content and its state in DRIG, read by tools/progress_report.py (docs/PROGRESS.md section 4).
+# status: working = offered and runs; partial = runs with gaps, or loads and laps but is not offered; missing.
+# count = the number of original items the row stands for. Edit when an item changes state.
+category	item	count	status	evidence
+routes	Donington, Nurburgring, Istanbul Park, Jarama (all routes)	14	working	SERIES.md Layouts (F401); series.rs SURVEYED_TRACKS
+routes	Long Beach, Milan (all routes)	12	working	SERIES.md (F401, F463)
+routes	Spa, Le Mans (all routes)	6	working	F425, F428-F430, F463
+routes	Yokohama (circuit, surveyed routes, freestyle arenas)	10	working	F399, F407; event_menu.rs
+routes	Shibuya, Okutama (all routes)	14	working	F425, F463, F663; TRACK_READERS.md section 4
+routes	San Francisco routes offered	5	working	SERIES.md (F463)
+routes	San Francisco route 2 (solo car wrecks)	1	missing	SERIES.md (F463)
+routes	Detroit routes offered (including the two Derby stadiums)	8	working	F421
+routes	Detroit routes 0 and 2 (wreck)	2	missing	F421
+routes	Washington routes offered	5	working	CAREER_LOCATIONS.md (F520)
+routes	Washington routes 2, 5, 7 (lap solo, not offered)	3	partial	F523; series.rs comment
+routes	Washington routes 3, 8 (wreck)	2	missing	F520
+routes	Haruna routes offered	3	working	route.rs HARUNA_RACED (F407, F520)
+routes	Haruna routes 0, 2, 3, 5, 6, 7, 8 (load and lap, not offered)	7	partial	TOUGE.md (F407)
+cars	Touring, Pro Tuned, GT1 and GT2 cars	14	working	CAR_GENERALIZATION.md (F338); SERIES.md (F401, F406)
+cars	Porsche 911 GT3 (weak solo)	1	partial	FIDELITY_BACKLOG row 2
+cars	Prototype and LMP cars	9	working	F420, F457
+cars	Muscle, open wheel, Club GT and Prestige cars	11	working	F457, F463
+cars	Stock car (Demolition Derby)	1	working	F421
+cars	Drift cars (Drift Battle only; Drift GP and Freestyle use stand-ins)	7	partial	F768 Open
+cars	Traffic car (Midnight Touge traffic)	1	missing	DISCIPLINES.md Touge
+formats	single_race, single_demolition_race, drift_battle, pro_touge, endurance	5	working	DISCIPLINES.md sections 1.4 and 5 (F308, F421, F387, F412, F428)
+formats	drift_grand_prix, drift_freestyle, midnight_touge, head_to_head	4	partial	DISCIPLINES.md section 5; CAREER_SCREEN.md (F478, F520)
+disciplines	Touring_Car, Pro_Tuned, open_wheel, GT1, GT2, Club_GT, Prestige, Pro_Muscle, Classic_Muscle, Prototype, Endurance, Stock_Car, Drift_Battle, Pro_Touge	14	working	SERIES.md Summary; DISCIPLINES.md
+disciplines	Drift_GP, Free_Drift, Downhill_Drift, Midnight_Touge	4	partial	DISCIPLINES.md section 5
+modes	Race Day (free race)	1	working	EVENT_MENU.md (F414, F756)
+modes	GRID World career (circuit events only, text-list screens)	1	partial	CAREER_SCREEN.md (F424-F522, F771)
+modes	Time Trial (authored solo laps)	1	partial	TIME_TRIAL_EVENT.md (F276)
+modes	Test drive (practice launchers only)	1	partial	EVENT_MENU.md Not offered
+modes	Multiplayer (LAN and online)	1	missing	IMPLEMENTATION_PLAN.md

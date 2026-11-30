@@ -1,4 +1,4 @@
-name: Fidelity backlog progress
+name: Fidelity backlog items
 
 on:
   push:
@@ -22,14 +22,14 @@ permissions:
 
 jobs:
   fidelity-progress:
-    name: Fidelity backlog progress
+    name: Fidelity backlog items
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test the report
         run: python3 -I -m unittest discover -s tools/tests -p test_fidelity_progress.py
-      - name: Report open and closed backlog items
+      - name: Count open and closed backlog items
         shell: bash
         run: |
           python3 -I tools/fidelity_progress.py --json fidelity-progress.json \

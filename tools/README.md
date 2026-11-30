@@ -34,7 +34,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [push_main.ps1](push_main.ps1) | Rebase onto origin/main, run prepush and push HEAD to main, holding the build lock from the rebase to the push. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [rebuild_macos.py](rebuild_macos.py) | Rebuild fresh origin/main as a private macOS DMG without changing the current checkout. | [MACOS](../docs/MACOS.md) |
 | [release_playable.ps1](release_playable.ps1) | The coordinator's playable release: merge origin/main, rebuild the PC prototype, refresh the portable copy, build both private APKs and draft the log entry … | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
-| [scenario_progress.py](scenario_progress.py) | Run the versioned gameplay scenario suite and report its results. |  |
+| [scenario_progress.py](scenario_progress.py) | Run the versioned gameplay scenario suite and report its results. | [PROGRESS](../docs/PROGRESS.md) |
 | [seed_build_dir.ps1](seed_build_dir.ps1) | Seed this checkout's empty cargo build dir from another checkout's build dir. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [split_project_log.py](split_project_log.py) | Split the old single-file PROJECT_LOG.md into one file per entry under log/. |  |
 | [tests/test_fidelity_progress.py](tests/test_fidelity_progress.py) | Regression tests for the fidelity backlog report and its status conventions. |  |
@@ -162,6 +162,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [prepare_dlaa_preset_probe.py](prepare_dlaa_preset_probe.py) | Prepare a private pinned dlss_wgpu hint/frame-time/exposure probe; never edit Cargo's cache. | [DLAA_PRESET_RESEARCH](../docs/DLAA_PRESET_RESEARCH.md) |
 | [prepare_surface_edge_candidate.py](prepare_surface_edge_candidate.py) | Prepare an audited curb/asphalt RGB transition; source alpha stays separate. | [CURB_SURFACE_SEAMS](../docs/CURB_SURFACE_SEAMS.md) |
 | [prepare_texture_candidate.py](prepare_texture_candidate.py) | Package an opaque diffuse upscale privately, preserving mean linear colour. | [TEXTURE_OVERRIDES](../docs/TEXTURE_OVERRIDES.md) |
+| [re/derive_code_regions.py](re/derive_code_regions.py) | Derive docs/re/code_regions.tsv: which address ranges of .text are game code, replaced engine layers or libraries. | [PROGRESS](../docs/PROGRESS.md) |
 | [re/GhidraMaster.ps1](re/GhidraMaster.ps1) | Dot-source from tools/run_ghidra_*.ps1: runs Ghidra headless scripts on the shared master project (<main checkout>/local/ghidra-master, program grid-unpacked.exe) … | [re/README](../docs/re/README.md) |
 | [re/grid_re.py](re/grid_re.py) | Address helpers for the unpacked GRID executable (local/compatibility/grid-unpacked.exe). | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [re/harvest_projects.py](re/harvest_projects.py) | Export user names/comments from every Ghidra project under local/ (main checkout and worktrees). | [re/README](../docs/re/README.md) |
@@ -169,6 +170,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [re/merge_symbols.py](re/merge_symbols.py) | Merge names/comments exported by tools/ghidra/ExportSymbols.java into docs/re/symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/mine_symbols.py](re/mine_symbols.py) | Mine original-executable addresses from docs, the project log and Rust comments into symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/re_common.py](re/re_common.py) | Shared paths and helpers for the tools/re reverse-engineering scripts. |  |
+| [re/subsystems.py](re/subsystems.py) | Map project docs to game subsystems, for derive_code_regions.py and progress_report.py. | [PROGRESS](../docs/PROGRESS.md) |
 | [render_grid_engine_trace.py](render_grid_engine_trace.py) | Private telemetry-driven twelve-voice PCM experiment; not a native mixer port. | [ENGINE_AUDIO_REPLAY](../docs/ENGINE_AUDIO_REPLAY.md) |
 | [run_ghidra_address_refs.ps1](run_ghidra_address_refs.ps1) | (no header comment) | [CAR_TO_CAR_DEFORMATION_RESEARCH](../docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md) |
 | [run_ghidra_behavior_survey.ps1](run_ghidra_behavior_survey.ps1) | (no header comment) | [PHYSICAL_SHAPE_ATTACHMENT](../docs/PHYSICAL_SHAPE_ATTACHMENT.md) |
@@ -599,6 +601,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
 | phone_proxy | Phone proxy: predicts how a source change moves the Xiaomi 13 Ultra frame from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.ps1](phone_proxy.ps1) | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
+| progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |
 | shadow_dropouts | Classify one-frame sun shadow caster dropouts (`GRID_SHADOW_TRACE=1`, shadow_cull.rs) by cause and match them with blink_detect events (row 115). | [shadow_dropouts.py](shadow_dropouts.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |

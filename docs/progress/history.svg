@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" width="640" height="260" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif" font-size="11">
+<style>text{fill:#57606a}.g{stroke:#d0d7de;stroke-width:1}@media (prefers-color-scheme:dark){text{fill:#8b949e}.g{stroke:#30363d}}</style>
+<line class="g" x1="44" x2="490" y1="226.0" y2="226.0"/><text x="38" y="230.0" text-anchor="end">0%</text>
+<line class="g" x1="44" x2="490" y1="173.5" y2="173.5"/><text x="38" y="177.5" text-anchor="end">25%</text>
+<line class="g" x1="44" x2="490" y1="121.0" y2="121.0"/><text x="38" y="125.0" text-anchor="end">50%</text>
+<line class="g" x1="44" x2="490" y1="68.5" y2="68.5"/><text x="38" y="72.5" text-anchor="end">75%</text>
+<line class="g" x1="44" x2="490" y1="16.0" y2="16.0"/><text x="38" y="20.0" text-anchor="end">100%</text>
+<text x="44" y="248">2026-11-30</text>
+<circle cx="267.0" cy="158.2" r="3" fill="#3b82f6"/>
+<rect x="502" y="22" width="10" height="10" fill="#3b82f6"/><text x="517" y="31">Game code documented</text>
+<circle cx="267.0" cy="186.3" r="3" fill="#16a34a"/>
+<rect x="502" y="40" width="10" height="10" fill="#16a34a"/><text x="517" y="49">Game code ported</text>
+<circle cx="267.0" cy="214.1" r="3" fill="#a855f7"/>
+<rect x="502" y="58" width="10" height="10" fill="#a855f7"/><text x="517" y="67">Game code verified</text>
+<circle cx="267.0" cy="60.3" r="3" fill="#f59e0b"/>
+<rect x="502" y="76" width="10" height="10" fill="#f59e0b"/><text x="517" y="85">Content working</text>
+</svg>

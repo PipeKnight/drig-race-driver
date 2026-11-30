@@ -30,8 +30,8 @@ class FidelityProgressTests(unittest.TestCase):
             + "\n## Closed in this sweep\n\n- Fixed item 1.\n"
         )
         report = backlog_counts(text)
-        self.assertEqual((report["total"], report["open"], report["closed"], report["percent"]),
-                         (8, 4, 4, 50.0))
+        self.assertEqual((report["total"], report["open"], report["closed"]), (8, 4, 4))
+        self.assertNotIn("percent", report)
 
     def test_rejects_duplicate_item(self):
         with self.assertRaisesRegex(ValueError, "duplicate backlog item 1"):

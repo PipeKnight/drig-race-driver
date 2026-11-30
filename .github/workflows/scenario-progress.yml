@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      - name: Run and report fixed scenarios
+      - name: Run and report fixed scenarios (capped, CI has no game data)
         shell: bash
         run: |
           python3 -I tools/scenario_progress.py --json scenario-progress.json \
