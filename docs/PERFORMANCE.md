@@ -4310,7 +4310,8 @@ Per pair, `r_encode` -0.16/-0.17/-0.18 ms (derby) and -0.19/-0.11/-0.12 ms (Doni
 - `enc_tail` (the `finish` encoding) is most of `r_encode`. Next: split it by pass (shadow views,
   prepass, transparent), for example by draw counts per phase, before changing more draws.
 - Every run, including HEAD, logs two `bevy_render::slab_allocator` "Use-after-free" errors. They
-  predate this change and are not explained yet.
+  predate this change. F1024 traced them to the minimap's empty placeholder ribbon mesh and removed
+  them (backlog row 139).
 
 ## Encode: indirect-call validation only where DX12 can be chosen (F868)
 

@@ -443,6 +443,8 @@ impl Material for Fe3dMaterial {
 /// The mesh of a front-end node of `family` for [`Fe3dMaterial`]:
 /// positions, normals, UVs and the [`ATTRIBUTE_BOUNDS`] glow vector.
 pub fn mesh(m: &osd::Mesh, bounds: &[f32; 6], family: u32) -> Mesh {
+    // The bounds vector matches the degenerate triangle of an empty mesh.
+    let m = &*crate::osd_scene::drawable(m);
     let mut mesh = crate::osd_scene::mesh(m);
     let q: Vec<[f32; 3]> = if family == GMPD {
         // [D] o8 = TEXCOORD1.xyz; [I] zero without the stream.

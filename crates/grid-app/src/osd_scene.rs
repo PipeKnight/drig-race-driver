@@ -378,13 +378,10 @@ fn glyphs(font: &Font, chars: &[char], em: f32, tracking: f32, mut pen: f32, bas
     }
     // An empty text keeps one degenerate triangle: Bevy's mesh allocator
     // does not accept empty buffers.
-    if out.positions.is_empty() {
-        out.positions = vec![[0.; 3]; 3];
-        out.normals = vec![[0., 0., 1.]; 3];
-        out.uvs = vec![[0.; 2]; 3];
-        out.indices = vec![0, 1, 2];
+    match drawable(&out) {
+        std::borrow::Cow::Owned(degenerate) => degenerate,
+        std::borrow::Cow::Borrowed(_) => out,
     }
-    out
 }
 
 /// A Bevy mesh of OSD triangles (missing normals face +z, missing UVs 0).
@@ -392,7 +389,26 @@ pub fn mesh(m: &osd::Mesh) -> Mesh {
     bevy_mesh(m)
 }
 
+/// `m`, or one degenerate triangle when it has no vertices or no
+/// triangles. Bevy's mesh allocator allocates no slab for a zero-length
+/// buffer, then still copies it and logs "Use-after-free: attempted to copy
+/// element data for an unallocated key" for the vertex and the index buffer
+/// (FIDELITY_BACKLOG row 139: the minimap's empty placeholder ribbon).
+pub(crate) fn drawable(m: &osd::Mesh) -> std::borrow::Cow<'_, osd::Mesh> {
+    if !m.positions.is_empty() && !m.indices.is_empty() {
+        return std::borrow::Cow::Borrowed(m);
+    }
+    std::borrow::Cow::Owned(osd::Mesh {
+        positions: vec![[0.; 3]; 3],
+        normals: vec![[0., 0., 1.]; 3],
+        uvs: vec![[0.; 2]; 3],
+        indices: vec![0, 1, 2],
+        ..osd::Mesh::default()
+    })
+}
+
 fn bevy_mesh(m: &osd::Mesh) -> Mesh {
+    let m = &*drawable(m);
     let n = m.positions.len();
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone());
@@ -1254,6 +1270,29 @@ fn visibility(osd: Option<Res<Osd>>, mut query: Query<&mut Visibility>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 139: an empty OSD mesh (the minimap's placeholder ribbon, an
+    /// empty text, a front-end node) still uploads non-empty vertex and
+    /// index buffers, so Bevy's slab allocator has a key to copy into.
+    #[test]
+    fn empty_osd_meshes_upload_one_degenerate_triangle() {
+        let empty = osd::Mesh::default();
+        let no_triangles = osd::Mesh { positions: vec![[1., 2., 3.]; 4], ..osd::Mesh::default() };
+        for m in [&empty, &no_triangles] {
+            let mesh = mesh(m);
+            assert_eq!(mesh.count_vertices(), 3);
+            assert_eq!(mesh.indices().map(|i| i.len()), Some(3));
+            let front = crate::fe3d::mesh(m, &[0.; 6], 0);
+            assert_eq!(front.count_vertices(), 3);
+            assert_eq!(front.indices().map(|i| i.len()), Some(3));
+        }
+        let quad = osd::Mesh {
+            positions: vec![[0.; 3], [1., 0., 0.], [1., 1., 0.]],
+            indices: vec![0, 1, 2],
+            ..osd::Mesh::default()
+        };
+        assert!(matches!(drawable(&quad), std::borrow::Cow::Borrowed(_)));
+    }
 
     fn glyph(code: char, width: f32, height: f32, advance: f32, by: f32) -> osd::Glyph {
         osd::Glyph {
