@@ -440,4 +440,5 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [SUN_SHADOWS.md](SUN_SHADOWS.md) Sun shadows: the original's cascades and the port's — How the original renders its sun shadows (cascade count, map size, caster selection) and how the port's Bevy cascades …
 - [TEMPORAL_AA_DIAGNOSTICS.md](TEMPORAL_AA_DIAGNOSTICS.md) Temporal-AA input audit (implementation design, not a completed fix) — 19 October2026.
 - [TEMPORAL_COLOUR_AUDIT.md](TEMPORAL_COLOUR_AUDIT.md) Paired HDR temporal-colour audit — G201, 20 October 2026.
+- [UTF8_CODEPAGE_STARTUP_CRASH.md](UTF8_CODEPAGE_STARTUP_CRASH.md) UTF-8 code page startup crash: root cause — Recorded: 30 November 2026.
 - [WATER.md](WATER.md) Water: the original's water.fx and its port (row 108) — Owner's report (2026-11-02, Washington, screenshot 33): a black void where the river is.

@@ -4,7 +4,7 @@ Recorded: 6 October 2026, Europe/Kiev. Research only; no engine implementation.
 
 **Result:** exact reference binary identified and startup crash reproduced. The immediate exception is an invalid read from `0x10` in a string-formatting routine. CPU-affinity, refresh-rate and windowed-mode probes all reproduce the same exception. The initiating startup failure remains unresolved; a usable original-game baseline has not been established.
 
-**Later result:** [controlled memory/encoding experiments](COMPATIBILITY_MEMORY_PATCHES.md) identify a startup remedy in a private unpacked copy: Windows 11 per-process `activeCodePage=en-US`. Matched UTF-8 control reproduces the original exception; owner confirms the legacy copy reaches the main menu. The original Steam installation remains preserved. The internal failing API and race/driving compatibility remain unresolved; the initial findings below are retained as historical evidence.
+**Later result:** [controlled memory/encoding experiments](COMPATIBILITY_MEMORY_PATCHES.md) identify a startup remedy in a private unpacked copy: Windows 11 per-process `activeCodePage=en-US`. Matched UTF-8 control reproduces the original exception; owner confirms the legacy copy reaches the main menu. The original Steam installation remains preserved. The internal failing API was later found to be `StrStrIA` ([UTF8_CODEPAGE_STARTUP_CRASH.md](UTF8_CODEPAGE_STARTUP_CRASH.md), F1021); race/driving compatibility remains unresolved; the initial findings below are retained as historical evidence.
 
 ## Installation and binary identity
 

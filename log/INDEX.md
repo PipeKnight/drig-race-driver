@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1021](F1021.md) | 2026-11-30 | Root cause of the UTF-8 code page startup crash and a sortmodes DLL fix |
 | [F1020](F1020.md) | 2026-11-30 | Android start stall: the race loads before winit polls, so GameActivity's surfaceCreated waits |
 | [F1019](F1019.md) | 2026-11-30 | Android relaunch hang fixed: wait through the activity manager, not /proc |
 | [F1018](F1018.md) | 2026-11-30 | sortmodes d3d9 proxy A/B, drift prototype, phone import and relaunch hang |

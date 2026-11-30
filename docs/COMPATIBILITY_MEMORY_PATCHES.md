@@ -52,6 +52,10 @@ Windows 11's [application manifest documentation](https://learn.microsoft.com/en
 
 [dirt-d3d9-sortmodes](https://github.com/vladimir-djokic/dirt-d3d9-sortmodes) is a d3d9.dll proxy that sorts and filters the adapter mode list, for EGO games that overflow a fixed mode pool on displays with many modes. Built from source (commit 758445f2) with MSVC x86 and tested against the UTF-8-manifest control in the research copy: the driver reports 232 modes; without the proxy, with all 232 sorted, and with only 4 modes (`only_aspect=16:9`, `refresh=165`), every run (2 per variant) still ends in `0xc0000005` at RVA `0x801796`. The mode-list overflow is therefore not this PC's startup failure; H003 stands. The proxy may still help on displays where the overflow is the actual crash. Details and hashes: log F1018.
 
+## Root cause found (F1021)
+
+The failing API is `StrStrIA`. Under code page 65001 it reports an empty search string as found in any text that contains a non-ASCII character. GRID's background check of window and process names has an empty entry, so it reports a hit and the game exits; the `0x801796` fault comes from the shutdown path. A `StrStrIA` import wrapper in the sortmodes proxy fixes it without a manifest. Details: [UTF8_CODEPAGE_STARTUP_CRASH.md](UTF8_CODEPAGE_STARTUP_CRASH.md).
+
 ## Download provenance
 
 Checked existing research tools before installing these portable dependencies. Official URLs were taken from the author's reviewed Steam script; no third-party repack downloaded. NTCore `4gb_patch.exe` version `1.0.0.1`; Steamless release `3.1.0.3` (CLI file-version field reports `3.1.0.0`); GridMTFix resource archive tag `v0.3`. Executables are unsigned; no upstream asset SHA-256 was provided for these older releases. These are recorded local hashes, not independent signature verification:
