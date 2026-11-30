@@ -777,7 +777,7 @@ pub enum Row {
 pub enum Command {
     /// Continue: start this event.
     Go(Choice),
-    /// Back on the screen: close the menu.
+    /// Yes on the exit prompt (Back, then Yes): close the game.
     Quit,
 }
 
@@ -790,6 +790,9 @@ pub struct Menu {
     repeat: Repeat,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
+    /// The exit prompt (`pc_exit_prompt_*`) Back opens on this top screen:
+    /// the selected answer, 0 = No, 1 = Yes (row 159).
+    exit_prompt: Option<usize>,
 }
 
 fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
@@ -815,6 +818,7 @@ impl Menu {
             cursor: 0,
             repeat: Repeat::default(),
             sounds: Vec::new(),
+            exit_prompt: None,
         }
         .at_continue()
     }
@@ -941,15 +945,30 @@ impl Menu {
 
     /// One frame of input; queues its widget sound in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
-        let (cursor, choice) = (self.cursor, self.choice.clone());
+        let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
         let command = self.navigate(nav);
-        let side = self.rows().get(self.cursor) != Some(&Row::Continue);
-        let cue = crate::hud_sound::menu_cue(&nav, command.is_some(), self.cursor != cursor, self.choice != choice, side);
+        let side = self.exit_prompt.is_none() && self.rows().get(self.cursor) != Some(&Row::Continue);
+        let place = command.is_some() || prompt.is_some() != self.exit_prompt.is_some();
+        let cue = crate::hud_sound::menu_cue(&nav, place, self.cursor != cursor || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b), self.choice != choice, side);
         self.sounds.extend(cue);
+        self.sounds.extend(crate::hud_sound::overlay_cue(prompt.is_some(), self.exit_prompt.is_some()));
         command
     }
 
     fn navigate(&mut self, nav: Nav) -> Option<Command> {
+        // The exit prompt, as the pause menu's ScreenYesNo: any direction
+        // flips the answer, Back is No, Select takes the answer.
+        if let Some(answer) = self.exit_prompt {
+            if nav.left || nav.right || nav.up || nav.down {
+                self.exit_prompt = Some(1 - answer);
+            }
+            if nav.back || (nav.select && answer == 0) {
+                self.exit_prompt = None;
+            } else if nav.select {
+                return Some(Command::Quit);
+            }
+            return None;
+        }
         let rows = self.rows();
         let n = rows.len();
         self.cursor = self.cursor.min(n - 1);
@@ -972,8 +991,9 @@ impl Menu {
             // Select on a value row moves on, towards Continue.
             self.cursor = (self.cursor + 1).min(n - 1);
         }
+        // The menu is the top screen: Back asks before the game closes.
         if nav.back {
-            return Some(Command::Quit);
+            self.exit_prompt = Some(1);
         }
         None
     }
@@ -981,18 +1001,32 @@ impl Menu {
     /// Mouse: a click selects a row; a click on the selected row changes it
     /// to the next value, or on Continue starts the event.
     pub fn click(&mut self, index: usize) -> Option<Command> {
-        let (cursor, choice) = (self.cursor, self.choice.clone());
+        let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
         let command = self.pick(index);
         let nav = Nav {
             select: true,
             ..default()
         };
-        let cue = crate::hud_sound::menu_cue(&nav, command.is_some(), self.cursor != cursor, self.choice != choice, false);
+        let place = command.is_some() || prompt.is_some() != self.exit_prompt.is_some();
+        let moved = self.cursor != cursor || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b);
+        let cue = crate::hud_sound::menu_cue(&nav, place, moved, self.choice != choice, false);
         self.sounds.extend(cue);
+        self.sounds.extend(crate::hud_sound::overlay_cue(prompt.is_some(), self.exit_prompt.is_some()));
         command
     }
 
     fn pick(&mut self, index: usize) -> Option<Command> {
+        if let Some(answer) = self.exit_prompt {
+            if index > 1 {
+                return None;
+            }
+            if index != answer {
+                self.exit_prompt = Some(index);
+                return None;
+            }
+            self.exit_prompt = None;
+            return (index == 1).then_some(Command::Quit);
+        }
         let rows = self.rows();
         let row = *rows.get(index)?;
         if self.cursor != index {
@@ -1010,6 +1044,19 @@ impl Menu {
         let t = self.kind();
         let c = &self.choice;
         let l = |id: &str, fallback: &str| label(labels, id, fallback);
+        if let Some(answer) = self.exit_prompt {
+            let rows = [("overlay_popup_generic_decline", "No"), ("overlay_popup_generic_accept", "Yes")]
+                .iter()
+                .enumerate()
+                .map(|(i, (id, fallback))| (l(id, fallback), String::new(), true, i == answer))
+                .collect();
+            return View {
+                title: l("pc_exit_prompt_title", "Exit Game"),
+                subtitle: l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?"),
+                rows,
+                help: "Select: choose    Back: return to the menu".into(),
+            };
+        }
         let rows = self
             .rows()
             .into_iter()
@@ -1644,7 +1691,7 @@ fn spawn(mut commands: Commands) {
         });
 }
 
-// Android restarts the activity instead of exiting.
+// Android has no GRID_MENU_AUTO diagnostics (`time`, `auto_quit`).
 #[cfg_attr(target_os = "android", allow(unused_variables, unused_mut))]
 #[allow(clippy::too_many_arguments)]
 fn update(
@@ -1676,21 +1723,27 @@ fn update(
         nav.select = true;
     }
     // Diagnostics GRID_MENU_AUTO: Continue with the current choice 3 s after
-    // start (each menu is its own process or, in the host, its own app).
+    // start (each menu is its own process or, in the host, its own app), or
+    // close without the exit prompt once its rounds are done.
+    let mut auto_quit = false;
     #[cfg(not(target_os = "android"))]
     if auto_ticks().is_some() && time.elapsed_secs() >= 3. {
         if auto_continue() {
             menu.cursor = menu.rows().len() - 1;
             nav.select = true;
         } else {
-            nav.back = true;
+            auto_quit = true;
         }
     }
-    let mut command = menu.step(nav);
+    let prompt = menu.exit_prompt.is_some();
+    let mut command = if auto_quit { Some(Command::Quit) } else { menu.step(nav) };
     for (interaction, row) in &clicks {
         if *interaction == Interaction::Pressed {
             command = command.or(menu.click(row.0));
         }
+    }
+    if menu.exit_prompt.is_some() != prompt {
+        log_line!("drive_event_menu version=1 event=exit_prompt open={}", u8::from(!prompt));
     }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
@@ -1725,17 +1778,15 @@ fn update(
             }
         }
         Some(Command::Quit) => {
-            // Android: Back is the system's (the activity stays).
-            #[cfg(not(target_os = "android"))]
-            {
-                *done = true;
-                log_line!("drive_event_menu version=1 event=quit");
-                fade.leave(
-                    crate::transition::Next::Close,
-                    crate::transition::Speed::Quick,
-                    "menu_quit",
-                );
-            }
+            // Yes on the exit prompt: the game closes on every platform
+            // (Android: main.rs `hosted` finishes the activity).
+            *done = true;
+            log_line!("drive_event_menu version=1 event=quit");
+            fade.leave(
+                crate::transition::Next::Close,
+                crate::transition::Speed::Quick,
+                "menu_quit",
+            );
         }
         None => {}
     }
@@ -1961,10 +2012,21 @@ env PATH=/x
         menu.step(press(|n| n.left = true));
         menu.step(press(|n| n.up = true));
         assert!(matches!(menu.step(press(|n| n.select = true)), Some(Command::Go(_))));
-        assert_eq!(menu.step(press(|n| n.back = true)), Some(Command::Quit));
+        assert_eq!(menu.step(press(|n| n.back = true)), None);
+        assert_eq!(menu.step(press(|n| n.back = true)), None);
         assert_eq!(
             std::mem::take(&mut menu.sounds),
-            [Cue::UdlrMove, Cue::ItemDiscrete, Cue::ItemDiscrete, Cue::UdlrMove, Cue::Select, Cue::Back]
+            [
+                Cue::UdlrMove,
+                Cue::ItemDiscrete,
+                Cue::ItemDiscrete,
+                Cue::UdlrMove,
+                Cue::Select,
+                Cue::Back,
+                Cue::OverlayOn,
+                Cue::Back,
+                Cue::OverlayOff
+            ]
         );
         // Mouse: selecting a row moves, a click on the selected row steps it.
         menu.click(0);
@@ -2067,7 +2129,42 @@ env PATH=/x
         assert_eq!(m.choice.key, "time_trial");
         assert!(!m.rows().contains(&Row::Opponents));
         assert!(!m.rows().contains(&Row::Difficulty) && !m.rows().contains(&Row::Grid));
-        assert_eq!(m.step(press(|n| n.back = true)), Some(Command::Quit));
+        assert_eq!(m.step(press(|n| n.back = true)), None);
+        assert_eq!(m.step(press(|n| n.select = true)), Some(Command::Quit));
+    }
+
+    /// Back on the menu (the top screen; Escape, the menu's Back zone or the
+    /// phone's Back key) opens Exit Game on Yes: Back or No returns to the
+    /// menu as it was, Yes quits; a click on the other answer moves to it, a
+    /// click on the selected answer takes it (row 159).
+    #[test]
+    fn back_asks_before_the_game_closes() {
+        use grid_tools::hud_audio::Cue;
+        let labels = Labels::default();
+        let mut m = Menu::new(catalog(), &Choice::default());
+        let (cursor, choice) = (m.cursor, m.choice.clone());
+        assert_eq!(m.step(press(|n| n.back = true)), None);
+        let view = m.view(&labels);
+        assert_eq!((view.title.as_str(), view.rows.len()), ("Exit Game", 2));
+        assert!(view.rows[1].3 && !view.rows[0].3, "Yes is selected first");
+        // Back closes the prompt; the menu is unchanged.
+        assert_eq!(m.step(press(|n| n.back = true)), None);
+        assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
+        assert_ne!(m.view(&labels).title, "Exit Game");
+        // No closes it too; a direction flips the answer without changing the menu.
+        m.step(press(|n| n.back = true));
+        m.step(press(|n| n.right = true));
+        assert_eq!(m.step(press(|n| n.select = true)), None);
+        assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
+        // Mouse or touch: the other answer moves, the selected one is taken.
+        m.step(press(|n| n.back = true));
+        m.sounds.clear();
+        assert_eq!(m.click(0), None);
+        assert_eq!(m.exit_prompt, Some(0));
+        assert_eq!(m.click(5), None, "rows past the two answers do nothing");
+        assert_eq!(m.click(1), None);
+        assert_eq!(m.click(1), Some(Command::Quit));
+        assert_eq!(m.sounds, [Cue::UdlrMove, Cue::UdlrMove, Cue::Select, Cue::OverlayOff]);
     }
 
     /// A car with a mod livery gets a Livery row after Car: Original (00)

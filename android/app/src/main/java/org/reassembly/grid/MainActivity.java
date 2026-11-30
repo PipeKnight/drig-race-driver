@@ -13,6 +13,7 @@ import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -41,6 +42,10 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         // A lap has no touch input yet (P11); keep the screen on while driving.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, pads::backInvoked);
+        }
     }
 
     @Override
@@ -55,12 +60,15 @@ public class MainActivity extends GameActivity {
         super.onStop();
     }
 
+    // System Back and a keyboard's Escape go to the game as keyboard keys
+    // (PadBridge.systemKey, F1027); where predictive back delivers no key
+    // event, the dispatcher's callback does the same (onCreate).
     // Gamepads (P11b): winit would turn stick motion into fake touches and
     // drop the other axes, so pad events go to android_pad.rs instead and
     // never reach GameActivity, winit or Android's DPAD/BACK fallbacks.
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        return pads.key(event) || super.dispatchKeyEvent(event);
+        return pads.key(event) || pads.systemKey(event) || super.dispatchKeyEvent(event);
     }
 
     @Override

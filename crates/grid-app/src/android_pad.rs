@@ -12,6 +12,7 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 use bevy::input::gamepad::{GamepadAxis, GamepadButton};
+use bevy::input::keyboard::{Key, KeyCode};
 
 /// Android `KeyEvent.KEYCODE_*` values (android/keycodes.h).
 mod key {
@@ -36,6 +37,7 @@ mod key {
     pub const BUTTON_START: i32 = 108;
     pub const BUTTON_SELECT: i32 = 109;
     pub const BUTTON_MODE: i32 = 110;
+    pub const ESCAPE: i32 = 111;
 }
 
 /// Android's pad keys on Bevy's (Xbox) layout, as gilrs maps desktop pads.
@@ -161,6 +163,51 @@ impl PadState {
     }
 }
 
+/// Android keys that are keyboard keys for the game, whatever device sent
+/// them: the system Back key ([`crate::input::ANDROID_BACK`], a second
+/// Escape) and a keyboard's Escape. GameActivity's text input listener takes
+/// key events before winit sees them, so `PadBridge.systemKey` (and, where
+/// predictive back takes the key away, an `OnBackInvokedCallback`) forwards
+/// them here (F1027).
+pub fn system_key(code: i32) -> Option<(KeyCode, Key)> {
+    match code {
+        key::BACK => Some((crate::input::ANDROID_BACK, Key::BrowserBack)),
+        key::ESCAPE => Some((KeyCode::Escape, Key::Escape)),
+        _ => None,
+    }
+}
+
+/// Orders the system-key changes into frames: at most one change per key per
+/// frame, later ones wait. Actions sample `pressed` once per frame
+/// (input::sample), so a press and its release in one frame (a quick tap, the
+/// predictive back callback) would otherwise never be seen.
+#[derive(Debug, Default)]
+pub struct SystemKeys {
+    pending: Vec<(i32, bool)>,
+}
+
+impl SystemKeys {
+    /// Queues new `(code, down)` changes and returns this frame's.
+    pub fn frame(&mut self, new: impl IntoIterator<Item = (i32, bool)>) -> Vec<(i32, bool)> {
+        self.pending.extend(new);
+        // A stalled game must not grow the queue without bound.
+        if self.pending.len() > 64 {
+            self.pending.drain(..self.pending.len() - 64);
+        }
+        let mut now: Vec<(i32, bool)> = Vec::new();
+        let mut later = Vec::new();
+        for (code, down) in self.pending.drain(..) {
+            if now.iter().chain(&later).any(|(c, _)| *c == code) {
+                later.push((code, down));
+            } else {
+                now.push((code, down));
+            }
+        }
+        self.pending = later;
+        now
+    }
+}
+
 /// What `PadBridge.java` reports, keyed by Android's input device id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadEvent {
@@ -192,17 +239,20 @@ mod bridge {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
+    use bevy::input::ButtonState;
     use bevy::input::InputSystems;
     use bevy::input::gamepad::{
         GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent,
         RawGamepadButtonChangedEvent, RawGamepadEvent,
     };
+    use bevy::input::keyboard::KeyboardInput;
     use bevy::prelude::*;
+    use bevy::window::PrimaryWindow;
     use jni::JNIEnv;
     use jni::objects::{JClass, JString};
     use jni::sys::{jboolean, jfloat, jint};
 
-    use super::{AXES, BUTTONS, Motion, PadEvent, PadState};
+    use super::{AXES, BUTTONS, Motion, PadEvent, PadState, SystemKeys, system_key};
 
     /// Filled on the UI thread by the JNI calls, drained once per frame.
     static QUEUE: Mutex<Vec<PadEvent>> = Mutex::new(Vec::new());
@@ -228,8 +278,52 @@ mod bridge {
     #[derive(Default)]
     struct Pads(HashMap<i32, Pad>);
 
+    /// `PadBridge.systemKey` changes, `(KEYCODE_*, down)`, filled like
+    /// [`QUEUE`].
+    static KEYS: Mutex<Vec<(i32, bool)>> = Mutex::new(Vec::new());
+
     pub fn install(app: &mut App) {
-        app.add_systems(PreUpdate, bridge_system.before(InputSystems));
+        app.add_systems(
+            PreUpdate,
+            (bridge_system, system_key_system).before(InputSystems),
+        );
+    }
+
+    /// Sends the system keys as keyboard input of the primary window, one
+    /// change per key per frame ([`SystemKeys`]).
+    fn system_key_system(
+        mut keyboard: MessageWriter<KeyboardInput>,
+        mut system_keys: Local<SystemKeys>,
+        window: Query<Entity, With<PrimaryWindow>>,
+    ) {
+        let new = match KEYS.lock() {
+            Ok(mut keys) => std::mem::take(&mut *keys),
+            Err(_) => return,
+        };
+        let keys = system_keys.frame(new);
+        let Ok(window) = window.single() else {
+            return;
+        };
+        for (code, down) in keys {
+            if let Some((key_code, logical_key)) = system_key(code) {
+                println!(
+                    "drive_input_android_key code={code} down={}",
+                    u8::from(down)
+                );
+                keyboard.write(KeyboardInput {
+                    key_code,
+                    logical_key,
+                    state: if down {
+                        ButtonState::Pressed
+                    } else {
+                        ButtonState::Released
+                    },
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -409,6 +503,18 @@ mod bridge {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_reassembly_grid_PadBridge_nativeSystemKey(
+        _env: JNIEnv,
+        _class: JClass,
+        code: jint,
+        down: jboolean,
+    ) {
+        if let Ok(mut keys) = KEYS.lock() {
+            keys.push((code, down != 0));
+        }
+    }
+
+    #[unsafe(no_mangle)]
     #[allow(clippy::too_many_arguments)]
     pub extern "system" fn Java_org_reassembly_grid_PadBridge_nativeMotion(
         _env: JNIEnv,
@@ -457,6 +563,43 @@ mod tests {
         // Volume and letter keys are not pad buttons.
         assert_eq!(button(24), None);
         assert_eq!(button(29), None);
+    }
+
+    #[test]
+    fn system_keys_are_the_keyboard_back_keys() {
+        assert_eq!(
+            system_key(key::BACK).map(|k| k.0),
+            Some(crate::input::ANDROID_BACK)
+        );
+        assert_eq!(system_key(key::ESCAPE).map(|k| k.0), Some(KeyCode::Escape));
+        assert_eq!(system_key(key::BUTTON_A), None);
+    }
+
+    /// A tap inside one frame still gives one frame pressed, then released;
+    /// other keys are not held up; nothing is lost or reordered.
+    #[test]
+    fn system_keys_change_once_per_frame() {
+        let mut keys = SystemKeys::default();
+        assert_eq!(
+            keys.frame([(4, true), (4, false), (111, true)]),
+            [(4, true), (111, true)]
+        );
+        assert_eq!(keys.frame([(111, false)]), [(4, false), (111, false)]);
+        assert_eq!(keys.frame([]), []);
+        // Two taps in one frame: four frames, press and release alternating.
+        let taps = [(4, true), (4, false), (4, true), (4, false)];
+        let frames = [
+            keys.frame(taps),
+            keys.frame([]),
+            keys.frame([]),
+            keys.frame([]),
+        ]
+        .concat();
+        assert_eq!(frames, taps);
+        // A stalled game keeps only the latest changes.
+        let flood: Vec<_> = (0..100).map(|i| (4, i % 2 == 0)).collect();
+        assert_eq!(keys.frame(flood).len(), 1);
+        assert!(keys.pending.len() < 64);
     }
 
     #[test]

@@ -17,6 +17,7 @@ final class PadBridge implements InputManager.InputDeviceListener {
     private static native void nativeConnected(int id, String name, int vendor, int product);
     private static native void nativeDisconnected(int id);
     private static native void nativeKey(int id, int keyCode, boolean down);
+    private static native void nativeSystemKey(int keyCode, boolean down);
     private static native void nativeMotion(
             int id, float lx, float ly, float rx, float ry, float lt, float rt, float hatX, float hatY);
 
@@ -186,6 +187,39 @@ final class PadBridge implements InputManager.InputDeviceListener {
             nativeKey(device.getId(), code, false);
         }
         return true;
+    }
+
+    /**
+     * True for the system Back key and a keyboard's Escape from any device
+     * that is not a pad (pads went through {@link #key} first): they reach
+     * the game as keyboard keys (android_pad.rs system_key). GameActivity's
+     * text input listener would take them before winit (F1027). Taking Back
+     * here also keeps Android's own Back (finish the activity) out: the game
+     * decides, and its main menu asks before it exits (row 159).
+     */
+    boolean systemKey(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_BACK && code != KeyEvent.KEYCODE_ESCAPE) {
+            return false;
+        }
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            nativeSystemKey(code, true);
+        } else if (action == KeyEvent.ACTION_UP) {
+            nativeSystemKey(code, false);
+        }
+        return true;
+    }
+
+    /**
+     * Predictive back (Android 13+ when enabled, the default for targetSdk
+     * 36 from Android 16) delivers no KEYCODE_BACK; the dispatcher calls
+     * this instead. A press and release; android_pad.rs spreads them over
+     * two frames.
+     */
+    void backInvoked() {
+        nativeSystemKey(KeyEvent.KEYCODE_BACK, true);
+        nativeSystemKey(KeyEvent.KEYCODE_BACK, false);
     }
 
     /** True when the event came from a pad's sticks and was taken. */

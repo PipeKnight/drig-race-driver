@@ -2045,7 +2045,13 @@ fn main() {
 /// with 0).
 fn hosted(result: Result<i32, Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {
     match result {
-        Ok(0) => Ok(()),
+        Ok(0) => {
+            // Exit Game in the menu (row 159): the activity would otherwise
+            // stay on a dead surface after the game thread returns.
+            #[cfg(target_os = "android")]
+            crate::android::finish();
+            Ok(())
+        }
         Ok(code) if cfg!(target_os = "android") => Err(format!("the front end ended with exit code {code}").into()),
         Ok(code) => crate::log_out::exit(code),
         Err(error) => Err(error),

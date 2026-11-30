@@ -192,8 +192,8 @@ Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three own
 
 ### What does not work yet
 
-- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Not yet tried on a phone. A Bluetooth keyboard may also work through GameActivity, but this is untested.
-- **Gamepads (P11b):** code since F404, see "Gamepads" below; not yet tried on a phone. A Bluetooth keyboard may work through winit, but this is untested.
+- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Not yet tried on a phone. A Bluetooth keyboard may also work through GameActivity, but this is untested; GameActivity's text input listener takes key events before winit on the phone (F1027), so only Escape and the system Back key are known to reach the game (`PadBridge.systemKey`).
+- **Gamepads (P11b):** code since F404, see "Gamepads" below; not yet tried on a phone. A Bluetooth keyboard may work through winit, but this is untested (see Controls: only Escape and Back are forwarded, F1027).
 - **Data without the bundled APK:** since F405 the code-only APK imports the user's own GRID folder ("Importing the game data" below); adb still works. Not yet tried on a phone.
 - **Not measured yet:** frame rate (the counter below now shows it), thermal behaviour and memory on a phone (P12). Audio is not paused on suspend yet, so it may keep playing in the background [I].
 
@@ -271,7 +271,7 @@ Tilt and touch are not original GRID inputs, so the layout and the defaults are 
 | CENTRE | left of II, only with tilt | re-centre the tilt neutral |
 | VIEW / LOOK | bottom centre | Change View; Look Back while held |
 
-A thin bar above VIEW/LOOK shows the tilt value. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
+A thin bar above VIEW/LOOK shows the tilt value. While the pause menu, the post-race screens or a replay own the input, the driving zones are hidden and the menu zones appear at the side edges: UP/DOWN and `<`/`>` on the left, OK and BACK on the right (BACK also leaves a replay). The phone's system Back key is a second Escape (`input::ANDROID_BACK`, F1027): `MainActivity.dispatchKeyEvent` hands Back and a keyboard's Escape from every non-pad device to `PadBridge.systemKey`, which sends them to android_pad.rs as keyboard keys (GameActivity's text input listener `gti.InputConnection` takes key events before winit, so they never arrived; a press and release inside one frame are spread over two frames for the per-frame action sample); with predictive back (default for targetSdk 36 from Android 16, no key event) an `OnBackInvokedCallback` does the same [I: not tried, the phone runs Android 13]. In the race it opens the pause menu, in every menu screen it goes back one step, in the event menu it opens Exit Game, whose Yes closes the game and removes it from the recent-apps list. A finger can slide from one zone to another; the zone under it counts each frame. A finger that is down when the layer changes (OK resumes the race, II pauses it) is ignored until lifted, so OK does not turn into GAS. At most 8 touches count (Bevy issue #16798).
 
 **Settings** (`[input]` section of `settings.ini`, docs/SETTINGS.md):
 

@@ -11,6 +11,14 @@ use bevy::input::{
     },
 };
 use bevy::prelude::*;
+
+/// Android's system Back key (`KEYCODE_BACK` = 4), as winit would report it
+/// (no physical key: an unidentified Android key code). GameActivity's text
+/// input listener takes key events before winit, so `PadBridge.systemKey`
+/// takes Back from every non-pad device and android_pad.rs sends it as this
+/// key; Android's own Back (finish the activity) never runs and the game
+/// decides (row 159, F1027).
+pub const ANDROID_BACK: KeyCode = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Android(4));
 use grid_formats::action_map::{self, CalibrationType};
 use grid_tools::source_vehicle::{
     Controls,
@@ -317,7 +325,9 @@ impl ActionMap {
     /// the original (F349; C looked back before); Delete and PageDown look left
     /// and right (preset 0). Pause is Escape as in the
     /// original, with P kept as before. The menu keys are preset 0's: arrows
-    /// and numpad 4/6/8/2, Enter, Escape, Ctrl (Button3).
+    /// and numpad 4/6/8/2, Enter, Escape, Ctrl (Button3). The phone's
+    /// system Back key ([`ANDROID_BACK`]) is a second Escape: Pause, Menu
+    /// Back and Replay Exit, so every screen's one-step-back works by it.
     pub fn keyboard() -> Self {
         use Action::*;
         let pedal = Calibration::new(CalibrationType::UniPositive, 0., 1., 0.5);
@@ -336,13 +346,13 @@ impl ActionMap {
             (LookBack, &[KeyCode::End], button),
             (LookLeft, &[KeyCode::Delete], button),
             (LookRight, &[KeyCode::PageDown], button),
-            (Pause, &[KeyCode::Escape, KeyCode::KeyP], button),
+            (Pause, &[KeyCode::Escape, KeyCode::KeyP, ANDROID_BACK], button),
             (MenuLeft, &[KeyCode::ArrowLeft, KeyCode::Numpad4], button),
             (MenuRight, &[KeyCode::ArrowRight, KeyCode::Numpad6], button),
             (MenuUp, &[KeyCode::ArrowUp, KeyCode::Numpad8], button),
             (MenuDown, &[KeyCode::ArrowDown, KeyCode::Numpad2], button),
             (MenuSelect, &[KeyCode::Enter, KeyCode::NumpadEnter], button),
-            (MenuBack, &[KeyCode::Escape], button),
+            (MenuBack, &[KeyCode::Escape, ANDROID_BACK], button),
             // Preset 0's Instant Replay and `<!-- Replay Actions -->` keys
             // (docs/REPLAY.md); Replay Jump In is Flashback
             // (docs/FLASHBACK.md). Replay Save (S) is not ported.
@@ -354,7 +364,7 @@ impl ActionMap {
             (ReplayPrevCamera, &[KeyCode::F7], button),
             (ReplayNextLap, &[KeyCode::F5], button),
             (ReplayPreviousLap, &[KeyCode::F4], button),
-            (ReplayExit, &[KeyCode::Escape], button),
+            (ReplayExit, &[KeyCode::Escape, ANDROID_BACK], button),
             (ReplayJumpIn, &[KeyCode::F12], button),
             // AUTHORED (no shipped key): slow motion and frame step.
             (ReplaySlowMotion, &[KeyCode::F6], button),

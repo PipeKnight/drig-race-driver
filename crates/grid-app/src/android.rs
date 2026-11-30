@@ -292,6 +292,15 @@ pub fn rumble(left: u8, right: u8) {
     });
 }
 
+/// `Activity.finishAndRemoveTask()`: the player chose Exit Game (row 159). The
+/// activity finishes and leaves the recent-apps list; MainActivity.onDestroy
+/// then ends the process, so the next start is a fresh one.
+pub fn finish() {
+    if with_activity(|env, activity| env.call_method(activity, "finishAndRemoveTask", "()V", &[]).map(drop)).is_none() {
+        log(true, "exit: MainActivity.finishAndRemoveTask failed");
+    }
+}
+
 /// Attaches the calling thread to the VM until it ends, so frequent `with_activity` calls from
 /// it do not attach and detach each time (the FFB thread).
 pub fn attach_thread() {
