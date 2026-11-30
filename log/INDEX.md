@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1006](F1006.md) | 2026-11-30 | Sponsor button: .github/FUNDING.yml |
 | [F1005](F1005.md) | 2026-11-30 | Adreno uniform skin path: cockpit driver and tyre-wall slab on Android; static exterior drivers; gear-shift reach check |
 | [F1004](F1004.md) | 2026-11-30 | CI: one run per main push so the badge never shows a cancelled run |
 | [F1003](F1003.md) | 2026-11-30 | README redesign: banner, badges, link row, screenshot gallery |
