@@ -11,6 +11,7 @@ enableRobotsTXT = true
   repo = "https://github.com/PipeKnight/drig-race-driver"
   author = "PipeKnight"
   authorSite = "https://pipeknight.github.io/"
+  sponsors = "https://github.com/sponsors/PipeKnight"
 
 # The banner, the screenshots and the progress numbers are read from docs/ at build time, so the
 # site shows what the README shows. Nothing from docs/ is copied into site/.
@@ -57,6 +58,10 @@ enableRobotsTXT = true
       name = "Docs"
       url = "#documentation"
       weight = 4
+    [[languages.en.menus.main]]
+      name = "Support"
+      url = "#support"
+      weight = 5
 
   [languages.ru]
     locale = "ru"
@@ -81,6 +86,10 @@ enableRobotsTXT = true
       name = "Документация"
       url = "#documentation"
       weight = 4
+    [[languages.ru.menus.main]]
+      name = "Поддержать"
+      url = "#support"
+      weight = 5
 
 [markup.goldmark.renderer]
   unsafe = true  # allows small hand-written HTML blocks in content

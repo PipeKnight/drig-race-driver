@@ -1,5 +1,5 @@
 date	revision	game_bytes	documented_pct	ported_pct	verified_pct	content_pct	scenarios_passed	scenarios_total	source
-2026-10-06			0.00	0.00	0.00	0.0			backfill
+2026-10-06			0.00	0.00	0.00				backfill
 2026-10-07	bdd85b38f2ef	5677316	2.39	0.00	0.00				backfill
 2026-10-08	500a2f79616e	5677316	2.51	0.00	0.00				backfill
 2026-10-09	3cb6ef4fe646	5677316	3.32	0.00	0.00				backfill

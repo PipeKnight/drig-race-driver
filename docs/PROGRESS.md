@@ -246,14 +246,16 @@ PROJECT_LOG.md and Rust comments with today's `mine_symbols.py` rules, and measu
 against today's function list and classification. The denominator (5,677,316 game bytes) is
 therefore the same on every day, and a day's numbers say how much of today's game code the records
 of that day already covered. 2026-10-06, the day the project started with no engine code, is set
-to 0.
+to 0 for the game code series.
 
 - **Not reconstructed:** content and scenarios. The content inventory was first written on
   2026-11-30 and the scenario suite did not exist earlier, so those cells are empty before
-  2026-11-30 (except 0 on 2026-10-06). Nothing is interpolated.
+  2026-11-30, 2026-10-06 included. Nothing is interpolated: the chart draws such a series from its
+  first measurement, notes "measured since" that day in the legend, and labels a lone point with
+  its value.
 - **Days without a commit:** such a day gets the state of the last commit before it, which is what
   `main` held that day, not an estimate. The chart joins two points only when they are at most 7
-  days apart and would draw a longer gap as separate dots; the current history has no such gap.
+  days apart and draws a longer gap as separate dots; the current history has no such gap.
 - **Method step on 2026-11-30:** the measured row reads the committed `docs/re/symbols.tsv`, which
   also holds curated rows the miner does not produce (4,797 rows against 4,601 re-mined at the same
   commit). Re-mined, 2026-11-30 gives documented 32.09%, ported 19.01%, verified 5.63%; measured,

@@ -8,8 +8,9 @@ committed symbols.tsv. The rows are measured like progress_report.py: the same p
 local/re-cache/functions.tsv and docs/re/code_regions.tsv, so the denominator never changes.
 
 Content and scenarios are not reconstructed (content.tsv is a hand inventory first made on
-2026-11-30, the scenario suite is newer than most of the history): their cells stay empty except
-the 0 of the start day. Rows measured by progress_report.py are kept; the chart is regenerated.
+2026-11-30, the scenario suite is newer than most of the history): their cells stay empty, the start
+day included, and the chart draws them from their first measurement. Rows measured by
+progress_report.py are kept; the chart is regenerated.
 
   py -I tools/progress_backfill.py              # rewrite the backfilled rows and the chart
   py -I tools/progress_backfill.py --head       # also mine HEAD and compare with the measured method
@@ -84,8 +85,8 @@ def mine(sha: str, funcs) -> list[dict]:
 def row(day: dt.date, sha: str, code: dict | None) -> dict:
     r = {c: "" for c in pr.HISTORY_COLUMNS}
     r.update(date=day.isoformat(), revision=sha[:12], source=BACKFILL)
-    if code is None:  # the start day: no engine code, nothing documented or working
-        r.update(game_bytes="", documented_pct="0.00", ported_pct="0.00", verified_pct="0.00", content_pct="0.0")
+    if code is None:  # the start day: no engine code, nothing documented or ported; content was not measured
+        r.update(game_bytes="", documented_pct="0.00", ported_pct="0.00", verified_pct="0.00")
     else:
         g = code["game"]
         r.update(game_bytes=str(code["classes"]["game"]["bytes"]), documented_pct=f"{g['documented_pct_bytes']:.2f}",

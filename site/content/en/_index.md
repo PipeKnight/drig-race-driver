@@ -66,6 +66,14 @@ The builds are not signed by Microsoft or notarized by Apple, so the system may 
 
 Each release's notes list what was tested on each system. `SHA256SUMS.txt` in the release lets you check your download. Found a problem? Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach the run log from `DRIG-data/playtest/`, your GPU, CPU, driver version and resolution, and the event, track and car.
 
+## Support DRIG {#support}
+
+DRIG is free and open source. If you would like to help it along, you can sponsor its development on [GitHub Sponsors](https://github.com/sponsors/PipeKnight), monthly or once. Sponsorship helps cover development tools and leaves more time for testing builds, tracking down bugs and improving race performance. It comes with no rewards, early access or release dates; every build stays free for everyone.
+
+{{< sponsor >}}
+
+Trying a build and reporting what happened ([Try it](#try-it)) helps just as much. Thank you.
+
 ## Documentation {#documentation}
 
 | Topic | Where |

@@ -309,7 +309,8 @@ def chart(rows: list[dict]) -> str:
             anchor = "start" if n == 0 and len(ticks) > 1 else "end" if n and day == last else "middle"
             out.append(f'<line class="g" x1="{x:.1f}" x2="{x:.1f}" y1="{h - b}" y2="{h - b + 4}"/>'
                        f'<text x="{x:.1f}" y="{h - 12}" text-anchor="{anchor}">{day.isoformat()}</text>')
-    for n, (key, label, col) in enumerate(series):
+    ly = t + 14
+    for key, label, col in series:
         # a line joins only measurements at most MAX_GAP_DAYS apart; a longer gap was not
         # reconstructed, so its ends stay separate dots instead of an interpolated line
         runs: list[list[tuple[int, float]]] = []
@@ -324,10 +325,19 @@ def chart(rows: list[dict]) -> str:
             if len(run) > 1:
                 out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'
                            + " ".join(f"{px(d):.1f},{py_(v):.1f}" for d, v in run) + '"/>')
-            out += [f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="3" fill="{col}"/>' for d, v in run[-1:]]
-        ly = t + 14 + 18 * n
+                out += [f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="3" fill="{col}"/>' for d, v in run[-1:]]
+            else:  # a lone measurement: a larger dot with its value, so it does not read as a broken line
+                (d, v), = run
+                out.append(f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="4" fill="{col}"/>'
+                           f'<text x="{px(d) - 7:.1f}" y="{py_(v) + 4:.1f}" text-anchor="end" '
+                           f'style="fill:{col};font-weight:600">{v:g}%</text>')
         out.append(f'<rect x="{w - r + 12}" y="{ly - 8}" width="10" height="10" fill="{col}"/>'
                    f'<text x="{w - r + 27}" y="{ly + 1}">{label}</text>')
+        if runs and runs[0][0][0] > d0:  # a series measured only from a later day says so
+            ly += 13
+            out.append(f'<text x="{w - r + 12}" y="{ly + 1}" font-size="10">measured since '
+                       f'{dt.date.fromordinal(runs[0][0][0]).isoformat()}</text>')
+        ly += 18
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
