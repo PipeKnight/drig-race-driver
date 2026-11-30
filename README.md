@@ -13,6 +13,7 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/PipeKnight/drig-race-driver/main?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/commits/main)
 [![Issues](https://img.shields.io/github/issues/PipeKnight/drig-race-driver?style=flat-square)](https://github.com/PipeKnight/drig-race-driver/issues)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/PipeKnight)
 
 <!-- PROGRESS-BADGES: start (decompilation / parity progress, docs/PROGRESS.md) -->
 [![Game code ported](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FPipeKnight%2Fdrig-race-driver%2Fmain%2Fdocs%2Fprogress%2Fbadge-code.json)](docs/PROGRESS.md#1-current-numbers)
@@ -28,7 +29,8 @@
 **[Changelog](https://github.com/PipeKnight/drig-race-driver/releases)** ·
 **[Build from source](#developers-building-from-source)** ·
 **[Screenshots](#screenshots)** ·
-**[Report an issue](https://github.com/PipeKnight/drig-race-driver/issues)**
+**[Report an issue](https://github.com/PipeKnight/drig-race-driver/issues)** ·
+**[Sponsor](https://github.com/sponsors/PipeKnight)**
 
 </div>
 
@@ -205,6 +207,12 @@ Testers are welcome, on any system and any hardware. Play a few events and tell 
 
 For detailed diagnostics, build the developer version from source ([Developers](#developers-building-from-source)) and run it with `--help-dev` to see its options.
 
+## Support DRIG
+
+DRIG is free and open source. If you would like to help it along, you can sponsor its development on [GitHub Sponsors](https://github.com/sponsors/PipeKnight), monthly or once. Sponsorship helps cover development tools and leaves more time for testing builds, tracking down bugs and improving race performance. It comes with no rewards, early access or release dates; every build stays free for everyone.
+
+Trying a build and reporting what happened ([Reporting bugs and testing](#reporting-bugs-and-testing)) helps just as much. Thank you.
+
 ## How it is made
 
 The original `grid.exe` is studied with Ghidra and other reverse-engineering tools. Its behaviour is then written again in Rust and checked against the original: recorded driving, AI and audio traces, plus bit-exact comparisons of individual routines. The port does not reuse original code or bundle original data.
@@ -241,7 +249,7 @@ Research notes for each subsystem live in [docs/](docs/). The current state is [
 
 ## Contributing
 
-Forks, bug reports and pull requests are welcome. Most of the code is written by AI coding agents; their working rules are in [AGENTS.md](AGENTS.md). Never commit original game files, extracted assets or memory dumps.
+Forks, bug reports and pull requests are welcome. DRIG is written with the help of AI coding agents; their working rules are in [AGENTS.md](AGENTS.md). Never commit original game files, extracted assets or memory dumps.
 
 After cloning, install the git hooks once: `py -I tools/hooks/install.py` (or `python3 tools/hooks/install.py`). On every commit they refuse game files, binaries, large files, conflict markers, broken Markdown links and scripts that do not parse ([docs/TOOLCHAIN.md](docs/TOOLCHAIN.md), "Git hooks").
 

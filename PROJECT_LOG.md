@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1007](log/F1007.md) | 2026-11-30 | README: Support DRIG section and Sponsor badge |
 | [F1006](log/F1006.md) | 2026-11-30 | Sponsor button: .github/FUNDING.yml |
 | [F1005](log/F1005.md) | 2026-11-30 | Adreno uniform skin path: cockpit driver and tyre-wall slab on Android; static exterior drivers; gear-shift reach check |
 | [F1004](log/F1004.md) | 2026-11-30 | CI: one run per main push so the badge never shows a cancelled run |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F950](log/F0950.md) | 2026-11-26 | Phone fill-light probe (partial): about 1 heavy ms |
 | [F949](log/F0949.md) | 2026-11-26 | Token economy rules from the Claude session audit |
 | [F948](log/F0948.md) | 2026-11-26 | Phone GPU batch 1: lighting, render360, shadows and tonemap win on the phone; Game Turbo game list costs 3.4 GPU ms; Continue fixed |
-| [F947](log/F0947.md) | 2026-11-26 | Phone warm chain: main thread bound when warm; tonemap dropped |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
