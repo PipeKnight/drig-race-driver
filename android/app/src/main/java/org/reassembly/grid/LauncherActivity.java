@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Process;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -207,6 +208,21 @@ public class LauncherActivity extends Activity {
             return;
         }
         gameStarted = true;
+        if (RelaunchActivity.gameStartedInThisProcess) {
+            // This process already ran the game (Android kept it and routed
+            // this start here, F1019): a second MainActivity would block in
+            // the native library. RelaunchActivity ends it and starts again.
+            if (!getIntent().getBooleanExtra(RelaunchActivity.EXTRA_RELAUNCHED, false)) {
+                Log.w(TAG, "startGame: this process already ran the game; restarting it");
+                startActivity(new Intent(this, RelaunchActivity.class)
+                        .putExtra(RelaunchActivity.EXTRA_PID, Process.myPid())
+                        .putExtra(RelaunchActivity.EXTRA_STALE, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                finish();
+                return;
+            }
+            Log.e(TAG, "startGame: the relaunched start is still in the old game process");
+        }
         startActivity(new Intent(this, MainActivity.class));
         finish();
     }

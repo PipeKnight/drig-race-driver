@@ -28,6 +28,7 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        RelaunchActivity.gameStartedInThisProcess = true;
         super.onCreate(savedInstanceState);
         // A lap has no touch input yet (P11); keep the screen on while driving.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -73,12 +74,16 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
         // The native library (winit, Bevy) cannot start twice in one process;
-        // end the process so the next start is a fresh one.
+        // end the process so the next start is a fresh one. Before
+        // super.onDestroy: GameActivity's native destroy waits for the game
+        // thread to end, which the Bevy loop never does, so the main thread
+        // blocked there and never got here (F1019, phone logcat).
         if (isFinishing()) {
+            Log.i("grid", "MainActivity finishing: ending process " + Process.myPid());
             Process.killProcess(Process.myPid());
         }
+        super.onDestroy();
     }
 
     /**
