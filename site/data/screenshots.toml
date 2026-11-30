@@ -1,0 +1,86 @@
+# Screenshot gallery, in README order. The files are docs/assets/screenshots, captured with
+# tools/readme_screenshots.py. Titles and notes follow the README captions.
+
+[[shot]]
+file = "shibuya.jpg"
+title_en = "Shibuya, Tokyo"
+note_en = "Chevrolet Lacetti, chase camera"
+title_ru = "Сибуя, Токио"
+note_ru = "Chevrolet Lacetti, камера сзади"
+
+[[shot]]
+file = "yokohama.jpg"
+title_en = "Yokohama Docks"
+note_en = "Nissan Silvia, cockpit camera"
+title_ru = "Доки Йокогамы"
+note_ru = "Nissan Silvia, камера из кокпита"
+
+[[shot]]
+file = "long-beach.jpg"
+title_en = "Long Beach"
+note_en = "Toyota Supra, chase camera"
+title_ru = "Лонг-Бич"
+note_ru = "Toyota Supra, камера сзади"
+
+[[shot]]
+file = "san-francisco.jpg"
+title_en = "San Francisco"
+note_en = "BMW 320si, far chase camera"
+title_ru = "Сан-Франциско"
+note_ru = "BMW 320si, дальняя камера сзади"
+
+[[shot]]
+file = "spa.jpg"
+title_en = "Spa-Francorchamps"
+note_en = "Aston Martin DBR9, chase camera"
+title_ru = "Спа-Франкоршам"
+note_ru = "Aston Martin DBR9, камера сзади"
+
+[[shot]]
+file = "milan.jpg"
+title_en = "Milan"
+note_en = "Koenigsegg CCX, cockpit camera"
+title_ru = "Милан"
+note_ru = "Koenigsegg CCX, камера из кокпита"
+
+[[shot]]
+file = "istanbul.jpg"
+title_en = "Istanbul Park"
+note_en = "Mazda 787B, chase camera"
+title_ru = "Истанбул Парк"
+note_ru = "Mazda 787B, камера сзади"
+
+[[shot]]
+file = "haruna.jpg"
+title_en = "Haruna, Midnight Touge (night)"
+note_en = "Chevrolet Lacetti, chase camera"
+title_ru = "Харуна, ночной тоге"
+note_ru = "Chevrolet Lacetti, камера сзади"
+
+[[shot]]
+file = "donington.jpg"
+title_en = "Donington Park, Open Wheel"
+note_en = "Dallara F3, chase camera"
+title_ru = "Донингтон-Парк, Open Wheel"
+note_ru = "Dallara F3, камера сзади"
+
+[[shot]]
+file = "detroit-derby.jpg"
+title_en = "Detroit Demolition Derby"
+note_en = "stock car, far chase camera"
+title_ru = "Дерби на выживание в Детройте"
+note_ru = "сток-кар, дальняя камера сзади"
+
+[[shot]]
+file = "le-mans.jpg"
+title_en = "Le Mans 24 Hours"
+note_en = "Aston Martin DBR9, cockpit camera"
+title_ru = "24 часа Ле-Мана"
+note_ru = "Aston Martin DBR9, камера из кокпита"
+
+[[shot]]
+file = "menu.jpg"
+title_en = "Race Day event menu"
+note_en = "text layout for now; the original menu art is next on the roadmap"
+title_ru = "Меню событий Race Day"
+note_ru = "пока текстовая раскладка; оригинальное оформление меню — следующее в плане работ"

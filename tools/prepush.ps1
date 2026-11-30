@@ -246,6 +246,7 @@ function Get-Class([string]$Path) {
         return New-Class 0 '' 'tool script, not used by any crate'
     }
     if ($p -like '.github/*') { return New-Class 0 '' 'GitHub Actions CI: runs on GitHub, not a cargo input (docs/TOOLCHAIN.md, "Continuous integration")' }
+    if ($p -like 'site/*') { return New-Class 0 '' 'project website: Hugo source built by .github/workflows/pages.yml, not a cargo input (docs/PROJECT_SITE.md)' }
     if ($p -like 'android/*') { return New-Class 0 '' 'Android project files: no cargo check covers them; build an APK (tools\build_android.ps1)' }
     if ($p -like '*.cmd') { return New-Class 0 '' 'launcher: covered by the build gate smoke runs, not here' }
     if ($p -like 'docs/*' -or $p -like 'log/*' -or $p -like '.githooks/*' -or $p -like '*.md' -or $p -in @('LICENSE', '.gitignore', '.gitattributes')) {
@@ -334,7 +335,7 @@ $CacheRoot = 'C:\cargo-build\prepush-cache'
 function Test-KeyPath([string]$p, [hashtable]$NamedTools) {
     if ($p -like 'crates/*' -or $p -like 'settings/*' -or $p -eq 'android/app/src/main/assets/grid-import/settings.ini') { return $true }
     if ($p -like 'tools/*') { return ($p -eq 'tools/identity.tsv' -or $NamedTools.ContainsKey($p)) }
-    if ($p -like 'docs/*' -or $p -like 'log/*' -or $p -like '.githooks/*' -or $p -like '.github/*' -or $p -like 'android/*' -or $p -like '*.md' -or $p -like '*.cmd' -or $p -in @('LICENSE', '.gitignore')) { return $false }
+    if ($p -like 'docs/*' -or $p -like 'log/*' -or $p -like '.githooks/*' -or $p -like '.github/*' -or $p -like 'site/*' -or $p -like 'android/*' -or $p -like '*.md' -or $p -like '*.cmd' -or $p -in @('LICENSE', '.gitignore')) { return $false }
     return $true
 }
 function Get-CodeKey {

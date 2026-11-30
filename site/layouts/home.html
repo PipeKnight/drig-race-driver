@@ -1,0 +1,15 @@
+{{ define "main" }}
+<section class="hero">
+  <img class="banner" src="{{ "assets/banner.svg" | relURL }}" width="1280" height="360" alt="{{ T "bannerAlt" }}">
+  <h1>{{ T "heroTitle" }}</h1>
+  <p class="lead">{{ T "heroLead" }}</p>
+  <p class="actions">
+    <a class="button primary" href="{{ site.Params.repo }}/releases/latest">{{ T "downloadLatest" }}</a>
+    <a class="button" href="{{ site.Params.repo }}/releases">{{ T "allReleases" }}</a>
+    <a class="button" href="{{ site.Params.repo }}">{{ T "sourceOnGitHub" }}</a>
+  </p>
+</section>
+<div class="prose">
+{{ .Content }}
+</div>
+{{ end }}

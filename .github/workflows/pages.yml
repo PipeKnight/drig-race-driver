@@ -1,0 +1,74 @@
+# Builds the project site (site/, Hugo) and deploys it to GitHub Pages at
+# https://pipeknight.github.io/drig-race-driver/ (docs/PROJECT_SITE.md). It runs only when the
+# site, the images it shows or the progress numbers change; it does not touch ci.yml or the
+# progress workflows.
+name: Project site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/assets/**
+      - docs/progress/progress.json
+      - docs/progress/history.svg
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HUGO_VERSION: 0.170.0
+  # sha256 of hugo_0.170.0_linux-amd64.tar.gz from the release's checksums file
+  HUGO_SHA256: 0930754ec22ad2dd1a252f8c31a5e57faccc9d15f1c3d381ddafcb96eeb8aef0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install Hugo
+        run: |
+          curl -fsSLo hugo.tar.gz "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_${HUGO_VERSION}_linux-amd64.tar.gz"
+          echo "${HUGO_SHA256}  hugo.tar.gz" | sha256sum -c -
+          mkdir -p "${HOME}/.local/hugo"
+          tar -xzf hugo.tar.gz -C "${HOME}/.local/hugo" hugo
+          echo "${HOME}/.local/hugo" >> "${GITHUB_PATH}"
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Build
+        env:
+          HUGO_ENVIRONMENT: production
+        run: |
+          hugo version
+          hugo build -s site --gc --minify --baseURL "${{ steps.pages.outputs.base_url }}/"
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ./site/public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

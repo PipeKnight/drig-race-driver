@@ -1,0 +1,15 @@
+{{- /* Progress numbers from docs/progress/progress.json, written by tools/progress_report.py (docs/PROGRESS.md). */ -}}
+{{- $p := hugo.Data.progress.progress }}
+{{- $g := $p.code.game }}
+{{- $s := $p.scenarios }}
+<ul class="stats">
+  <li><span class="stat-value">{{ lang.FormatNumber 1 $g.ported_pct_bytes }}%</span><span class="stat-label">{{ T "statPorted" }}</span></li>
+  <li><span class="stat-value">{{ lang.FormatNumber 1 $g.verified_pct_bytes }}%</span><span class="stat-label">{{ T "statVerified" }}</span></li>
+  <li><span class="stat-value">{{ lang.FormatNumber 1 $g.documented_pct_bytes }}%</span><span class="stat-label">{{ T "statDocumented" }}</span></li>
+  <li><span class="stat-value">{{ lang.FormatNumber 1 $p.content.pct }}%</span><span class="stat-label">{{ T "statContent" }}</span></li>
+  <li><span class="stat-value">{{ $s.local.passed }}/{{ $s.total }}</span><span class="stat-label">{{ T "statScenarios" (dict "ci" $s.ci_runnable "total" $s.total) }}</span></li>
+</ul>
+<p class="meta">{{ T "statMeasured" (dict "date" (time.Format ":date_long" (time.AsTime $p.date)) "rev" $p.revision) | safeHTML }}</p>
+<figure class="chart">
+  <img src="{{ "progress/history.svg" | relURL }}" width="640" height="260" loading="lazy" alt="{{ T "historyAlt" }}">
+</figure>

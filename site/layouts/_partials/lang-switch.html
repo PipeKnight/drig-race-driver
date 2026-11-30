@@ -1,0 +1,7 @@
+{{- /* Link to this page's translation, or to the other language's home. */ -}}
+{{- $target := "" }}
+{{- range .Translations }}{{ $target = . }}{{ end }}
+{{- if not $target }}{{ range hugo.Sites }}{{ if ne .Language.Lang site.Language.Lang }}{{ $target = .Home }}{{ end }}{{ end }}{{ end }}
+{{- with $target }}
+<a class="lang" href="{{ .RelPermalink }}" hreflang="{{ .Language.Locale }}" lang="{{ .Language.Locale }}" title="{{ T "switchLanguageLabel" }}">{{ T "switchLanguageShort" }}</a>
+{{- end }}

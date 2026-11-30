@@ -1,0 +1,14 @@
+{{- /* Screenshot gallery from data/screenshots.toml; the images are docs/assets/screenshots. */ -}}
+{{- $lang := site.Language.Lang }}
+<ul class="gallery">
+  {{- range hugo.Data.screenshots.shot }}
+  {{- $title := index . (printf "title_%s" $lang) }}
+  {{- $note := index . (printf "note_%s" $lang) }}
+  {{- $src := printf "assets/screenshots/%s" .file | relURL }}
+  <li>
+    <a href="{{ $src }}"><img src="{{ $src }}" width="1280" height="720" loading="lazy" alt="{{ $title }}: {{ $note }}"></a>
+    <span class="shot-title">{{ $title }}</span>
+    <span class="shot-note">{{ $note }}</span>
+  </li>
+  {{- end }}
+</ul>

@@ -1,0 +1,86 @@
+# DRIG project site (https://pipeknight.github.io/drig-race-driver/), built and deployed by
+# .github/workflows/pages.yml with Hugo 0.170.0. How to build and preview: docs/PROJECT_SITE.md.
+baseURL = "https://pipeknight.github.io/drig-race-driver/"
+title = "DRIG"
+defaultContentLanguage = "en"
+defaultContentLanguageInSubdir = false
+disableKinds = ["taxonomy", "term", "section", "rss"]
+enableRobotsTXT = true
+
+[params]
+  repo = "https://github.com/PipeKnight/drig-race-driver"
+  author = "PipeKnight"
+  authorSite = "https://pipeknight.github.io/"
+
+# The banner, the screenshots and the progress numbers are read from docs/ at build time, so the
+# site shows what the README shows. Nothing from docs/ is copied into site/.
+[module]
+  [[module.mounts]]
+    source = "static"
+    target = "static"
+  [[module.mounts]]
+    source = "../docs/assets"
+    target = "static/assets"
+  [[module.mounts]]
+    source = "../docs/progress"
+    target = "static/progress"
+    files = ["history.svg"]
+  [[module.mounts]]
+    source = "data"
+    target = "data"
+  [[module.mounts]]
+    source = "../docs/progress"
+    target = "data/progress"
+    files = ["progress.json"]
+
+[languages]
+  [languages.en]
+    locale = "en"
+    label = "English"
+    contentDir = "content/en"
+    weight = 1
+    [languages.en.params]
+      description = "DRIG: an open-source reimplementation of Race Driver: GRID (2008) for modern systems, written in Rust with the Bevy engine."
+    [[languages.en.menus.main]]
+      name = "Screenshots"
+      url = "#screenshots"
+      weight = 1
+    [[languages.en.menus.main]]
+      name = "Progress"
+      url = "#progress"
+      weight = 2
+    [[languages.en.menus.main]]
+      name = "Try it"
+      url = "#try-it"
+      weight = 3
+    [[languages.en.menus.main]]
+      name = "Docs"
+      url = "#documentation"
+      weight = 4
+
+  [languages.ru]
+    locale = "ru"
+    label = "Русский"
+    contentDir = "content/ru"
+    weight = 2
+    [languages.ru.params]
+      description = "DRIG — открытая реимплементация Race Driver: GRID (2008) для современных систем на Rust и движке Bevy."
+    [[languages.ru.menus.main]]
+      name = "Скриншоты"
+      url = "#screenshots"
+      weight = 1
+    [[languages.ru.menus.main]]
+      name = "Прогресс"
+      url = "#progress"
+      weight = 2
+    [[languages.ru.menus.main]]
+      name = "Как попробовать"
+      url = "#try-it"
+      weight = 3
+    [[languages.ru.menus.main]]
+      name = "Документация"
+      url = "#documentation"
+      weight = 4
+
+[markup.goldmark.renderer]
+  unsafe = true  # allows small hand-written HTML blocks in content
