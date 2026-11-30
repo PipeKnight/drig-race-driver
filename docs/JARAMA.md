@@ -63,7 +63,7 @@ route 1's at (248.6, -74.0) heading -z. Both have 68 gates over 3903 m and the r
   31.958 / 26.165 / 33.041, checkpoints at gates 24 and 46). All 12 classified: winner AI 1 in
   1:31.792, player +0.989, last +10.064. No failure, retirement or auto-reset. As on the other
   circuits, the window stays open after the finish; the run was ended by the 480 s timeout.
-- Launcher `Play GRID Race Jarama.cmd` runs `settings/race-jarama.ini` (race.ini with
+- Launcher `launchers/Play GRID Race Jarama.cmd` runs `settings/race-jarama.ini` (race.ini with
   `[game] route = tracks/europe/jarama/route_1`; three laps, 11 opponents, back of the grid).
 - App tests: `pause_menu::race_tests::a_race_finishing_at_a_later_gate_is_classified` (one
   autopilot lap at Jarama with 3 opponents, through the stats to the classified results;

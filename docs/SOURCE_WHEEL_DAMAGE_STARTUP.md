@@ -26,7 +26,7 @@ All five purchased-source release tests pass. Authored shallow and center-plane 
 
 The actual source boundary test and rebuilt app complete600 full-throttle ticks at steering0.25: first difference from packed-only at tick165,176 body contacts, final Y=-14.807243 versus packed-only -147.81863. The app's132 sparse samples include100 contact-bearing rows and no simulation failure. Its inspected final image shows Lacetti beside the barrier. This is a barrier-sliding check, not a lap or arbitrary-heavy-crash proof. Existing gamepad poll error `0x80070057` recurs; scripted validation completes.
 
-Three Bevy input/presentation/recovery tests,188 regular library tests, formatting, warnings-denied all-target Clippy, four Python syntax checks and whitespace checks pass. Rebuilt playable app SHA-256: `2dad35aca0379be2a48f55b9b5dbe99cbcd8916be4fd3b2636c14f1f0be53261`. **Play GRID Body Contacts.cmd** selects the experimental contact mode.
+Three Bevy input/presentation/recovery tests,188 regular library tests, formatting, warnings-denied all-target Clippy, four Python syntax checks and whitespace checks pass. Rebuilt playable app SHA-256: `2dad35aca0379be2a48f55b9b5dbe99cbcd8916be4fd3b2636c14f1f0be53261`. **launchers/Play GRID Body Contacts.cmd** selects the experimental contact mode.
 
 ## Failures and evidence
 

@@ -1,7 +1,7 @@
 # Collision gaps: barrier sinking and non-colliding props (research)
 
 15 October 2026, Claude Code research session. Read-only investigation of two owner
-reports from **Play GRID Time Trial.cmd** / **Play GRID Body Contacts.cmd**
+reports from **launchers/Play GRID Time Trial.cmd** / **launchers/Play GRID Body Contacts.cmd**
 (Lacetti, Donington):
 
 1. The car sometimes visibly sinks into a barrier before the collision response.

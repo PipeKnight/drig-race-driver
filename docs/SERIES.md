@@ -33,8 +33,8 @@ New code:
   class before, so their runs are unchanged. grid-opponent-race keeps `GRID_AI_CLASS` as an override.
 - `grid_tools::series`: `Series` (cars and track pool of a free-race discipline), `build_field` (the
   original's free-race field), `Mt` (the original's MT19937), `Event` (prepared race).
-- grid-app: `[game] series = NAME` / `--series NAME`; launchers `Play GRID Series Pro Tuned.cmd`
-  (settings/series-pro-tuned.ini, Donington National) and `Play GRID Series Touring.cmd`
+- grid-app: `[game] series = NAME` / `--series NAME`; launchers `launchers/Play GRID Series Pro Tuned.cmd`
+  (settings/series-pro-tuned.ini, Donington National) and `launchers/Play GRID Series Touring.cmd`
   (settings/series-touring.ini, Istanbul Park route_3). `GRID_SERIES_SEED=N` fixes the field seed.
 - Reader fixes: the mesh reader accepts a declared `maximumIndex` above the used maximum (one DBR9
   mesh); `source_deformation::load` no longer allows only `lac`/`bmw`.
@@ -160,8 +160,8 @@ native probe of 0x9E0240, and suspension travel stops.
   12/12 on 17 layouts, 11 at Jarama route_1, 8 and 10 on the Long Beach reverse layouts (F401: 0, 5
   and 3 — F402's robustness work also landed in between).
 - `series::RACEABLE` now includes the six GT1 and two GT2 cars; launchers
-  `Play GRID Series GT1.cmd` (settings/series-gt1.ini, Nürburgring GP, DBR9) and
-  `Play GRID Series GT2.cmd` (settings/series-gt2.ini, Istanbul Park route_1, Spyker). App run of the
+  `launchers/Play GRID Series GT1.cmd` (settings/series-gt1.ini, Nürburgring GP, DBR9) and
+  `launchers/Play GRID Series GT2.cmd` (settings/series-gt2.ini, Istanbul Park route_1, Spyker). App run of the
   GT1 profile (GRID_AUTOPILOT, seed 3, 9000 ticks): field dbr_05, dbr_06, dbr_07, c6r_04, c6r_04,
   sal_02..04, ccg_00..02, valid lap 1:52.759 (`local/gtfix/series-gt1*`).
 - Tests 674 passed, 0 failed (`--include-ignored`, absolute GRID_* paths); new: `FloorLift`,
@@ -219,7 +219,7 @@ the results table (header + 20 rows). Deformation readers now accept a negative 
 weight: the C65, B05, LC70 and R10 cabins have damage −1 [D], and 0x9E7CE0 only multiplies by it (the
 port's 0..100 range was an authored guard).
 
-Launcher `Play GRID Series Le Mans.cmd` (settings/series-le-mans.ini, Donington GP, DBR9, back of
+Launcher `launchers/Play GRID Series Le Mans.cmd` (settings/series-le-mans.ini, Donington GP, DBR9, back of
 the GT1 group). Every Le Mans Series field holds 2–3 LC70s, which still ground (below), so the
 launcher sets GRID_SERIES_EXPERIMENTAL=1. Results (F413): the Class column of
 `post_race_results_lemans` [D: header `post_race_positions_table_car_class_header`, class names
@@ -414,7 +414,7 @@ limit, not in wrecks. The open-wheel pile-up is the known traffic family (FIDELI
 - `series::RACEABLE` gains the 13 cars.
 - `series::CIRCUIT_SERIES` gains the five series, and the event menu offers them;
   `is_experimental("pro_muscle")` is true.
-- Launchers `Play GRID Series {Prototype,Open Wheel,GT Club,Prestige}.cmd` with
+- Launchers `launchers/Play GRID Series {Prototype,Open Wheel,GT Club,Prestige}.cmd` with
   `settings/series-{prototype,open-wheel,gt-club,prestige}.ini` (3 laps, back of the grid).
 
 ## More layouts and the Mustang Boss (F463) [V unless marked]

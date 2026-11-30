@@ -992,7 +992,7 @@ first-Extract and first-Window experiments are retained, including the observer'
 initial merged-order failure. Neither errors nor skipped stages are relabelled
 successful draws.
 
-The historical G293 version of Play GRID BMW Smoke.cmd used a separate baseline
+The historical G293 version of launchers/Play GRID BMW Smoke.cmd used a separate baseline
 executable and isolated manual profile. The accepted enhanced Motion/Lacetti launchers and executables remain
 unchanged. NativeDLAA/HDR, other cars/routes/opponents/damage and dark wheel
 rings remain separate work. Private evidence: local/graphics/bmw-boundary-live01/
@@ -1029,7 +1029,7 @@ Evidence: ignored local/graphics/native-late-pipe-cpu01/gate02 and source02.json
 
 ### Maintained baseline smoke entrypoint
 
-`Play GRID BMW Smoke.cmd` now selects the ordinary checkout's
+`launchers/Play GRID BMW Smoke.cmd` now selects the ordinary checkout's
 `target/release/grid-app.exe`, rather than an absent ignored trial binary.
 It keeps the explicit G293 baseline BMW/Istanbul0 keyboard profile and creates
 fresh private data, log and exit-code files per session, after clearing inherited
@@ -1143,7 +1143,7 @@ G304 fresh F591/F592 regression: native Istanbul Off/Late on the new partial-str
 
 ## Integrated ordinary BMW entrypoint (G315/G317/G318, 28 October 2026)
 
-The maintained Play GRID BMW Smoke.cmd uses this checkout target/release/grid-app.exe with fresh private settings/logs and explicit baseline BMW/Istanbul grouped-live flags. The integrated default-feature770ec artifact passes the full1254-test gate, four identities and24quick-soak cases, plus two fresh90-frame Off/Live autopilot controls. Selected dense smoke attenuates glass/lens/skid ghosts; the same artifact also logs a real Window terminal replay and exits0 through the maintained launcher. Full private source/artifact/runtime evidence is in G318. This does not enable the policy for ordinary Derby, all cars/damage or native DLAA; those remain distinct contexts.
+The maintained launchers/Play GRID BMW Smoke.cmd uses this checkout target/release/grid-app.exe with fresh private settings/logs and explicit baseline BMW/Istanbul grouped-live flags. The integrated default-feature770ec artifact passes the full1254-test gate, four identities and24quick-soak cases, plus two fresh90-frame Off/Live autopilot controls. Selected dense smoke attenuates glass/lens/skid ghosts; the same artifact also logs a real Window terminal replay and exits0 through the maintained launcher. Full private source/artifact/runtime evidence is in G318. This does not enable the policy for ordinary Derby, all cars/damage or native DLAA; those remain distinct contexts.
 
 
 ## General automatic integration (G329)

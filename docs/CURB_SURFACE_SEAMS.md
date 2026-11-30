@@ -66,7 +66,7 @@ Final pre-F427 checkpoint: quick soak24/24pass120000ticks/6.7min wall,0auto-rese
 
 ## Optional playable comparison
 
-Play GRID Graphics Curbs.cmd selects this private curb pilot plus source-alpha surface reflectance; ordinary Play GRID Graphics.cmd keeps source RGB. It requires a graphics executable advertising --surface-rgb-overrides and the private surface-textures01 manifest/source DDS/carrier. Older b9 rejects this opt-in deliberately; don't interpret that as an installed new build until the manifest records promotion.
+launchers/Play GRID Graphics Curbs.cmd selects this private curb pilot plus source-alpha surface reflectance; ordinary launchers/Play GRID Graphics.cmd keeps source RGB. It requires a graphics executable advertising --surface-rgb-overrides and the private surface-textures01 manifest/source DDS/carrier. Older b9 rejects this opt-in deliberately; don't interpret that as an installed new build until the manifest records promotion.
 
 Extracted actual CMD flow passes five cases with help/spawn stubbed: ordinary, Surfaces, Curbs, unsupported older build, missing files. First draft's nested error exit returned success; flattened guard fixes it, retry passes. No game window/input during these checks.
 
@@ -76,4 +76,4 @@ Runtime2c5f9cadd020/SHA2197f800...12ee122 passes727tests, workspace feature/defa
 
 The full38-edge source curb perimeter has one non-batch neighbour per edge. All12asphalt edges support the chosen track1 donor; other grass/curb end joins remain separate quality checks. Default renderer excludes batchmaterial, so raw duplicate batch edges are not proof of rendered z-fighting. Private source/validation retained.
 
-For a material-only comparison use **Play GRID Graphics Surfaces.cmd versus Play GRID Graphics Curbs.cmd**: both select the same source-alpha surface reflectance mode. Ordinary Graphics also keeps that optional reflection mask off. Curbs remains a selected private experiment, not a globally accepted neural texture replacement.
+For a material-only comparison use **launchers/Play GRID Graphics Surfaces.cmd versus launchers/Play GRID Graphics Curbs.cmd**: both select the same source-alpha surface reflectance mode. Ordinary Graphics also keeps that optional reflection mask off. Curbs remains a selected private experiment, not a globally accepted neural texture replacement.

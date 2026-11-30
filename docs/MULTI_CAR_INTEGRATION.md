@@ -98,7 +98,7 @@ and steer). Each `FixedUpdate` tick swaps the player runtime into the shared wor
 ticks all cars once (opponents on the handbrake during the time-trial countdown hold),
 and swaps back, so the player's HUD, timing, tyre/engine sound and reset logic are
 unchanged. R resets every car and driver. C holds a look-back camera
-(`GRID_LOOK_BACK=1` forces it for scripted renders). `Play GRID Race.cmd` starts
+(`GRID_LOOK_BACK=1` forces it for scripted renders). `launchers/Play GRID Race.cmd` starts
 practice with 3 opponents and the private CD01/BP01 files from `local\`
 (`GRID_PLAY_OPPONENTS` overrides the count).
 
@@ -136,7 +136,7 @@ Asset test `shared_world_deformation_matches_single_car_and_survives_contact`:
 - Two deforming cars, one ramming the other: 843 car-contact records, no failure, bulk
   calls [81, 75], shared seed.
 
-`grid-app --opponents N --deformation DF01` is now accepted, and `Play GRID Race.cmd`
+`grid-app --opponents N --deformation DF01` is now accepted, and `launchers/Play GRID Race.cmd`
 adds the private DF01 file when it is present. Scripted 600-tick wall run with 3
 opponents: 313 bulk calls, no failure. Opponent meshes do not show dents yet (their
 physics geometry deforms).

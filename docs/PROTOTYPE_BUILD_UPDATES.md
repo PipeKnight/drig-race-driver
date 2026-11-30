@@ -2,12 +2,12 @@
 
 Latest verified refresh: **d6fda712f68d** (clean), built 15 October 2026 ~14:16 UTC, release SHA256
 0b60c9a3e45ed39117fce9c8f4d1db50b8aeb0e2ed5a09e7e93f0e63b1a40a76, manifest
-local/playtest/build-20261015T1416213281353Z/. `Play GRID Race.cmd` races a 12-car field like the original (11 AI opponents, you
+local/playtest/build-20261015T1416213281353Z/. `launchers/Play GRID Race.cmd` races a 12-car field like the original (11 AI opponents, you
 start 12th). Source driving and Bevy checks pass.
 
 Previous refresh: **e43a04a469b2** (clean), built 15 October 2026, release SHA256
 118ad703d27581ce6b89699f81f9cea1638a6fd4748be2aa334396f45448aa7a, manifest
-local/playtest/build-20261015T1409272751025Z/. `Play GRID Race.cmd` now races 7 AI opponents from the back of the grid;
+local/playtest/build-20261015T1409272751025Z/. `launchers/Play GRID Race.cmd` now races 7 AI opponents from the back of the grid;
 the HUD shows the gap to the cars ahead and behind. Source driving and Bevy checks pass.
 
 Previous refresh: **37df9b2** (clean), built 15 October 2026, release SHA256
@@ -38,7 +38,7 @@ and each opponent wears its own shipped Lacetti livery. Source driving and Bevy 
 
 Previous refresh: **53d9d141847b** (clean), built 15 October 2026 ~13:25 UTC, release SHA256
 f272f137ff18988187d8456e9e6250cbc52e7ef1ee8680f7f4f8c12e9e23835d, manifest
-local/playtest/build-20261015T1324326272094Z/. `Play GRID Race.cmd` now runs a three-lap race
+local/playtest/build-20261015T1324326272094Z/. `launchers/Play GRID Race.cmd` now runs a three-lap race
 against 3 AI cars with a countdown, live position and a race result ([RACE_MODE.md](RACE_MODE.md)).
 Includes car-to-car dents (44d2e88). Source driving and Bevy checks pass.
 
@@ -56,7 +56,7 @@ dents (previously they would have mirrored the player's). Source driving and Bev
 
 Previous refresh: **25588defd910** (clean), built 15 October 2026 ~10:03 UTC, release SHA256
 518185161d427b2e4d5cff416123ad5e056aa1ff7a44e6572e516c085ee0df1a, manifest
-local/playtest/build-20261015T1002215607632Z/. Opponents in `Play GRID Race.cmd` are now driven
+local/playtest/build-20261015T1002215607632Z/. Opponents in `launchers/Play GRID Race.cmd` are now driven
 by the ported original GRID AI ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)): racing line, brake
 lines, corner speeds and braking from the shipped AI data at Normal difficulty, following the
 car ahead. No overtaking/avoidance behaviours yet. Source driving and Bevy checks pass.
@@ -64,7 +64,7 @@ car ahead. No overtaking/avoidance behaviours yet. Source driving and Bevy check
 Previous refresh: **c6e78b2fb6e4** (clean), built 15 October 2026 ~09:43 UTC, release SHA256
 540de548e6079de6b86b80f73c3a1cd7f35c272bdf6ae6e976507de35eb20f6e, manifest
 local/playtest/build-20261015T0942495186847Z/. Adds opponent cars in one shared physical world
-with car-to-car contacts: `Play GRID Race.cmd` starts practice with 3 opponents, and with impact
+with car-to-car contacts: `launchers/Play GRID Race.cmd` starts practice with 3 opponents, and with impact
 damage when local\deformation-parameters.bin is present. C holds a look-back camera. Opponents
 use a temporary pursuit driver, not GRID AI
 ([F288/F289](MULTI_CAR_INTEGRATION.md#f288-opponents-in-the-playable-app-15-october-2026-claude-code)).
@@ -113,9 +113,9 @@ Source driving and Bevy checks pass; an offscreen 290-tick time-trial launch ren
 See [standing start and grid hold](LAUNCH_AND_GRID_START.md). Owner launch playtest pending. The helper
 needs `git` on PATH and PowerShell 7 (Windows PowerShell 5.1 treats Cargo's stderr as failure).
 
-Previous refresh: **0cb4405fc491-dirty**, built15October(client date),14October22:16:17UTC. New **Play GRID Time Trial.cmd** selects three valid laps with countdown, frozen results and private personal bests; the existing launchers keep free practice. Eleven source-driving and seven Bevy checks pass. Three complete diagnostic event traces match across captured debug/release runs; the600-tick render preserves all310 logged physical/deformation records frombc90482. See [time-trial rules, checks and limits](TIME_TRIAL_EVENT.md). Audio is unchanged and remains an approximate original-style implementation, deferred at the owner's request.
+Previous refresh: **0cb4405fc491-dirty**, built15October(client date),14October22:16:17UTC. New **launchers/Play GRID Time Trial.cmd** selects three valid laps with countdown, frozen results and private personal bests; the existing launchers keep free practice. Eleven source-driving and seven Bevy checks pass. Three complete diagnostic event traces match across captured debug/release runs; the600-tick render preserves all310 logged physical/deformation records frombc90482. See [time-trial rules, checks and limits](TIME_TRIAL_EVENT.md). Audio is unchanged and remains an approximate original-style implementation, deferred at the owner's request.
 
-The owner requested periodic prototype updates on 13 October 2026. After verified driving changes, rebuild the release app and keep **Play GRID Prototype.cmd** and **Play GRID Body Contacts.cmd** using that executable. Preserve an active owner session and continue offline work until the app is closed.
+The owner requested periodic prototype updates on 13 October 2026. After verified driving changes, rebuild the release app and keep **launchers/Play GRID Prototype.cmd** and **launchers/Play GRID Body Contacts.cmd** using that executable. Preserve an active owner session and continue offline work until the app is closed.
 
 `tools/update_prototype.ps1` checks the purchased-source driving tests and Bevy input/presentation/recovery tests, then builds the app offline using the existing Rust toolchain. It embeds the source revision in the window title and startup log. A build made with uncommitted changes is marked `dirty`; a plain Cargo build without this variable says `unversioned`.
 
@@ -254,7 +254,7 @@ Both existing launchers still point at `target/release/grid-app.exe`. Documentat
 
 The latest clean build is **3443c31c8365** (full revision `3443c31c8365c0b1b881b24a8a90acde67fd5d14`), built at `2026-10-13T08:23:22.5543404Z`, executable SHA-256 `5e9875d9679167321d894f4ea36b516674a55e548924d0724c4744236992f301`. Six purchased-source tests and all three Bevy tests pass. Private manifest/logs: `local/playtest/build-20261013T0823033172500Z/`; the current-build pointer identifies this executable.
 
-Use **Play GRID Body Contacts.cmd** for experimental registered body impacts and physical barriers; `EVENTS` appears in the title. It supplies the prepared BP01 data, whose hash is recorded with CD01 in the build manifest. The ordinary launcher retains its existing mode. Details, validation and limitations are in [body-impact runtime](BODY_IMPACT_RUNTIME.md).
+Use **launchers/Play GRID Body Contacts.cmd** for experimental registered body impacts and physical barriers; `EVENTS` appears in the title. It supplies the prepared BP01 data, whose hash is recorded with CD01 in the build manifest. The ordinary launcher retains its existing mode. Details, validation and limitations are in [body-impact runtime](BODY_IMPACT_RUNTIME.md).
 
 The refreshed executable completed another600-tick source barrier run with132 telemetry samples,176 body contacts and no simulation failure. The log confirms event mode and a damage RNG change from`ac7e1d7f` to`2a73550a`. Additive version1 telemetry now records event mode, owned RNG, raw impact flag, suspension gain and nine damage levels; the existing summarizer accepts it. The impact flag is retained state, not a counter of events in that sample. This makes subsequent owner sessions inspectable without guessing from appearances.
 

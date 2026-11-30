@@ -55,7 +55,7 @@ stacks has `track.jpk` geometry within 2 m sideways.
   --ai-characteristics TSV --drive-ticks 6000`, `long-beach-race-app.log`): 5.0 s countdown;
   autopilot lap 1 valid 1:22.763 (28.746 / 28.600 / 25.417); all 12 classified (winner AI 1
   1:23.024, player +1.369, last +7.936); no failure, retirement or auto-reset.
-- Launcher `Play GRID Race Long Beach.cmd` with `settings/race-long-beach.ini` (race.ini with
+- Launcher `launchers/Play GRID Race Long Beach.cmd` with `settings/race-long-beach.ini` (race.ini with
   `[game] route = tracks/usa/long_beach/route_0`).
 
 ## 4. Headless behaviour

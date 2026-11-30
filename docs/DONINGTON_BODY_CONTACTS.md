@@ -64,7 +64,7 @@ driver 616.92 were reused. No new tool was installed.
 
 ## Try this mode on the owner's PC
 
-Double-click **Play GRID Body Contacts.cmd** in the project root. It uses the
+Double-click **launchers/Play GRID Body Contacts.cmd** in the project folder. It uses the
 already built executable and the private prepared table at
 `local/body-contact-directions.bin`. **BODY** in the window title confirms this
 mode; its number is the fresh body-contact count from the last successful tick.
@@ -72,7 +72,7 @@ Body-hit ticks are also logged. The usual arrows/WASD, Space, P, R and Escape
 controls apply. R restores the initial car/world and the reserved pool. A
 simulation failure pauses and retains the last successful state; R recovers.
 
-The ordinary **Play GRID Prototype.cmd** still launches the wheel-only mode.
+The ordinary **launchers/Play GRID Prototype.cmd** still launches the wheel-only mode.
 Its optional second argument selects a private CD01 table. Both launchers write
 private playtest logs. The new launcher has been reviewed but not double-click
 tested; the equivalent executable path and application recovery behavior were

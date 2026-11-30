@@ -1,6 +1,6 @@
 # Career screen (career entry)
 
-18 October 2026, Claude Code (F424). Code: `crates/grid-app/src/career_screen.rs`. Launcher: `Play GRID Career.cmd` (`grid-app --career`).
+18 October 2026, Claude Code (F424). Code: `crates/grid-app/src/career_screen.rs`. Launcher: `launchers/Play GRID Career.cmd` (`grid-app --career`).
 
 A minimal career front end. It runs one own-team career event at a time with the existing race code and pays it with `grid_tools::career` (F416, [CAREER_RESEARCH.md](CAREER_RESEARCH.md)). It sits beside the event menu (F414, [EVENT_MENU.md](EVENT_MENU.md)), with the same process model, and does not change that menu's rows.
 

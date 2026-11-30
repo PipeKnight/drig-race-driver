@@ -48,4 +48,4 @@ Private dlss_wgpu4.0.0 cargo check passes with SDK310.5.3 and reused tools. Thre
 
 ## Delivery
 
-Accepted3bfc2d1/SHA bbc1dc55... installed in dedicated graphics executables after exact-path process guard. Primary Play GRID Graphics.cmd uses it; normal primary executable and owner note unchanged. Atomic hard links refer to the immutable owned candidate (future updates replace paths, never write executable bytes in place). Immediate rollback is the existing2197/F427 candidate archive. Source pushed on codex/grid-graphics; main26cac51 integration remains separate. AA is still SMAA Ultra.
+Accepted3bfc2d1/SHA bbc1dc55... installed in dedicated graphics executables after exact-path process guard. Primary launchers/Play GRID Graphics.cmd uses it; normal primary executable and owner note unchanged. Atomic hard links refer to the immutable owned candidate (future updates replace paths, never write executable bytes in place). Immediate rollback is the existing2197/F427 candidate archive. Source pushed on codex/grid-graphics; main26cac51 integration remains separate. AA is still SMAA Ultra.

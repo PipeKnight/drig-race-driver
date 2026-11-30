@@ -3028,7 +3028,7 @@ raw `local/mt/wbench/`) gives the per-tick cost by launcher:
 
 | Launch | µs per tick |
 |---|---|
-| cmd `> file 2>&1` (the owner's `Play GRID Prototype.cmd`) | 21.3–22.4 |
+| cmd `> file 2>&1` (the owner's `launchers/Play GRID Prototype.cmd`) | 21.3–22.4 |
 | PowerShell `Start-Process -RedirectStandardOutput` | 245.6–253.2 |
 | same, one buffered write per tick | 73.7 |
 

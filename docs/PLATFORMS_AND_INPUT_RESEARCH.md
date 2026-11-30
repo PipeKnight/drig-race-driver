@@ -126,7 +126,7 @@ Consequence: each platform is deterministic for itself, but an Android lap is **
 | Install root hard-coded to `C:\Program Files (x86)\Steam\steamapps\common\Grid` | `grid-app/src/main.rs:1004`, `--game-root` at `:1086`; `tools/update_prototype.ps1:1`; the extractor scripts | everything except this PC | settings file plus discovery (Steam `libraryfolders.vdf` on Windows/Linux/Deck; the app data dir on Android) |
 | CLI flags (`--drive`, `--opponents`, `--route`, `--assists`, `--grid-position`, …) parsed by hand from `std::env::args()` | `main.rs:1028-1170`; `process::exit(1)` at `:862` | Android/iOS (no argv); awkward on the Deck | `Settings` struct loaded from a file (and a future menu); CLI stays as a desktop override |
 | Environment switches `GRID_FREE_LOOK`, `GRID_EFFECTS_CAMERA`, `GRID_GROUND_EFFECTS`, `GRID_GROUND_TRACE`, `GRID_AUTOPILOT`, `GRID_PROP_SCRIPT(_SPEED)`, `GRID_LOOK_BACK`, `GRID_DAMAGE_ZONES`, `GRID_DAMAGE_CAMERA` | `free_look.rs:46`, `ground_effect_assets.rs:63,78,99`, `main.rs:1342,1547,1560,2522`, `damage_parts.rs:842,846` | Android (no shell) | diagnostics fields in the same settings file |
-| Launchers `Play GRID *.cmd` (cmd.exe; `GRID_PLAY_*` variables, `local\assists.txt`, logs in `local\playtest\`) | repo root | all non-Windows | shell scripts on Linux/macOS; the settings file on Android |
+| Launchers `launchers/Play GRID *.cmd` (cmd.exe; `GRID_PLAY_*` variables, `local\assists.txt`, logs in `local\playtest\`) | `launchers/` | all non-Windows | shell scripts on Linux/macOS; the settings file on Android |
 | CWD-relative writes: `local/playtest/time-trial-records.tsv`; renders forced under `local/` | `time_trial.rs:22`, `main.rs:1387` | Android (read-only CWD) | per-platform data dir (`AndroidApp::internal_data_path()`, XDG, `%APPDATA%`) |
 | Private parameter files CD01 (712 B), BP01 (28 B), DF01 (252 B) for body contacts, opponents/race and damage | `main.rs:1238-1255`; produced by `tools/extract_*.py` (Python + Capstone) | any user other than the owner | BP01 and DF01 read plain data from the purchased `grid.exe` (SHA-256 `dd7b0933…`): port the readers to Rust and run them at import. **CD01** was made by interpreting an initializer in the *Steamless-unpacked* image, because the Steam `grid.exe` code section is SteamStub 2.1 encrypted (docs/COMPATIBILITY_MEMORY_PATCHES.md). ✔ P6 (7.4, docs/CONTACT_DIRECTIONS.md): the initializer only copies `.rdata` words, so an address recipe reads CD01 from the Steam file too |
 | Whole-file `std::fs` reads from a real directory tree | `main.rs:350-363`, `source_vehicle.rs:91`, `dynamic_props.rs:250` | fine on Android **inside the app's own directories**; not for SAF `content://` URIs | import into app-specific storage first (section 3) |
@@ -528,7 +528,7 @@ Effort is in focused agent sessions. Sessions in the same row group can run in p
 
 ### 7.1 Done: P1 and P2 (F325)
 
-Code: `crates/grid-app/src/input.rs` (action layer, human record, edge queue, gamepad source, `[input]` settings), `crates/grid-formats/src/action_map.rs` (preset reader), `crates/grid-app/src/assists.rs` (sectioned settings file, shift request), `main.rs` wiring, `Play GRID Prototype.cmd`.
+Code: `crates/grid-app/src/input.rs` (action layer, human record, edge queue, gamepad source, `[input]` settings), `crates/grid-formats/src/action_map.rs` (preset reader), `crates/grid-app/src/assists.rs` (sectioned settings file, shift request), `main.rs` wiring, `launchers/Play GRID Prototype.cmd`.
 
 **Action layer (ORIGINAL).**
 

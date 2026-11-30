@@ -74,7 +74,7 @@ Wrapped repair6f774b1 actual GPU checks pass: high/low30FPS one-second sequences
 
 Actual local front-rim first angular mode at old crossingframe6->7 changes-0.006274 in old kernel and+0.000117 with wrapped kernel; adjacent pre-cross values nearly agree. This supports removal of the measured discontinuity at that threshold, not a global perceptual quality guarantee (motion-periodic-first-mode01.json). Low-speed gentler0.25 preserves more detail than0.5; exposure still opt-in, source geometry/player-only scene approximation/staticcalipers/grazing/reverse/braking/actualmonitor acceptance remain open.
 
-Play GRID Graphics Wheels.cmd is an explicit optional preset using8.333ms sidewall/spoke exposure, adaptivefloor0.25. Standard graphics and reflections launchers keep rotational exposure off. The base launcher also accepts probe-wheels as its third mode for future combined use; prior combinedprobe path tested before wrapped repair, that new combination still needs a fresh GPUcheck. No input/physics changes; owner can compare normal and wheel launchers.
+launchers/Play GRID Graphics Wheels.cmd is an explicit optional preset using8.333ms sidewall/spoke exposure, adaptivefloor0.25. Standard graphics and reflections launchers keep rotational exposure off. The base launcher also accepts probe-wheels as its third mode for future combined use; prior combinedprobe path tested before wrapped repair, that new combination still needs a fresh GPUcheck. No input/physics changes; owner can compare normal and wheel launchers.
 
 
 ## Owner high-speed feedback, 16 October 2026

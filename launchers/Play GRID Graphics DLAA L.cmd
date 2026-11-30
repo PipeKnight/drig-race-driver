@@ -1,6 +1,6 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 exit /b 1
 set "GRID_GRAPHICS_EXE=local\graphics\dlaa-l-2a4ea21a\grid-app.exe"
 set "GRID_GRAPHICS_ROOT=C:\Program Files (x86)\Steam\steamapps\common\Grid"

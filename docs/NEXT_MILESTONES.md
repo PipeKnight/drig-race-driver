@@ -24,7 +24,7 @@ This is perceived improvement, not a1:1sound pass.
    autonomous laps and offline original-code probes provide starting evidence.
    Fix demonstrated differences; do not tune merely to an assumed feel.
 2. Implemented and released: configurable finite event, countdown, finish/results
-   and private PBs, exposed by Play GRID Time Trial.cmd. Three actual-physics
+   and private PBs, exposed by launchers/Play GRID Time Trial.cmd. Three actual-physics
    diagnostic laps complete and captured debug/release traces match. Existing
    free practice is retained. See [rules and evidence](TIME_TRIAL_EVENT.md).
 3. Owner completion and saved PB across launches remain to observe; scripted

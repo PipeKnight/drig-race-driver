@@ -16,7 +16,7 @@ Default source-specular mode isOff, so the original diffuse-alpha specular weigh
 
 Existing --surface-specular source-base applies the mixed mask to GGX baseF0 (after texture filtering/blending). In the sun-facing matched view it removes the broad pale wet-looking veil and restores asphalt detail; dry grass remains matte. The native road crop changes strongly (mean absolute RGB code difference41.68), which is an image diagnostic, not a physical reflectance measurement. Near the start-line camera the reduction is less dramatic, confirming the angular dependence.
 
-Recommended first road correction: retain authored roughness/lighting while using this source mask, rather than flatten every road into fully matte material. The adaptation also affects base environment reflections and is not exact original direct-Phong parity. It is already selectable in primary Play GRID Graphics Surfaces.cmd. Ordinary Play GRID Graphics.cmd and its default settings are unchanged in this check. Further default promotion should retain curbs/paint distinctions and validate moving low-angle views.
+Recommended first road correction: retain authored roughness/lighting while using this source mask, rather than flatten every road into fully matte material. The adaptation also affects base environment reflections and is not exact original direct-Phong parity. It is already selectable in primary launchers/Play GRID Graphics Surfaces.cmd. Ordinary launchers/Play GRID Graphics.cmd and its default settings are unchanged in this check. Further default promotion should retain curbs/paint distinctions and validate moving low-angle views.
 
 ## Paint finding
 

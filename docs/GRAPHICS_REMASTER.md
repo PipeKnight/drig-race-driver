@@ -47,7 +47,7 @@ Private evidence is under this checkout's `local/graphics/`:
 
 First commit attempt failed because the new worktree had no Git author configured. Restored the existing `Codex <codex@local>` identity **only for this worktree**. Initial static captures had a pre-commit build header and are retained as pilots; final captures above were rerun with the correct `b476fe3` header.
 
-Run `Play GRID Graphics.cmd` from this checkout for the separate experimental driving build (default 1920 x 1080; maximize the window as desired). Optional first argument is the purchased game folder; optional second argument is `3840x2160`. It uses private collision/event/deformation parameters when present, logs under `local/graphics/`, and does not replace the primary launchers. Manual driving, audible output and native-window DPI behaviour for this build have not been observed in this run.
+Run `launchers/Play GRID Graphics.cmd` from this checkout for the separate experimental driving build (default 1920 x 1080; maximize the window as desired). Optional first argument is the purchased game folder; optional second argument is `3840x2160`. It uses private collision/event/deformation parameters when present, logs under `local/graphics/`, and does not replace the primary launchers. Manual driving, audible output and native-window DPI behaviour for this build have not been observed in this run.
 
 Reproduce a 4K comparison:
 

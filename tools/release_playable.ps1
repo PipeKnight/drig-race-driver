@@ -21,7 +21,7 @@ Steps, each skippable:
   gate       tools\build_gate.ps1 after building grid-soak (18-24 min); off unless -Gate.
              A failed gate stops the release before the copies.
   portable   target\release\grid-app.exe -> local\portable\GRID-Reassembly\target\release, and
-             the settings\*.ini and non-Graphics Play GRID*.cmd launchers that changed or are new.
+             the settings\*.ini and non-Graphics launchers\Play GRID*.cmd that changed or are new.
                                                                                    -NoPortable
   apk        a temporary detached worktree of origin/main in local\release\apk-src-<rev>,
              tools\build_android.ps1 -BundleData -Event drift-nurburgring, and -BundleData -Profile
@@ -263,12 +263,12 @@ if (-not $NoPortable) {
         }
         $synced = @()
         $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'settings') -Filter '*.ini' -File | ForEach-Object { @{ Src = $_.FullName; Rel = "settings\$($_.Name)" } })
-        $sources += @(Get-ChildItem -LiteralPath $root -Filter 'Play GRID*.cmd' -File | Where-Object { $_.Name -notlike 'Play GRID Graphics*' -and ($desktopNative -or $_.Name -ne 'Play GRID DLAA.cmd') } | ForEach-Object { @{ Src = $_.FullName; Rel = $_.Name } })
+        $sources += @(Get-ChildItem -LiteralPath (Join-Path $root 'launchers') -Filter 'Play GRID*.cmd' -File | Where-Object { $_.Name -notlike 'Play GRID Graphics*' -and ($desktopNative -or $_.Name -ne 'Play GRID DLAA.cmd') } | ForEach-Object { @{ Src = $_.FullName; Rel = "launchers\$($_.Name)" } })
         foreach ($s in $sources) {
             $d = Join-Path $portable $s.Rel
             if (-not (Test-Path -LiteralPath $d) -or (Get-Sha $d) -ne (Get-Sha $s.Src)) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null; Copy-Item -LiteralPath $s.Src -Destination $d -Force; $synced += $s.Rel }
         }
-        $optionalLauncher=Join-Path $portable 'Play GRID DLAA.cmd'
+        $optionalLauncher=Join-Path $portable 'launchers\Play GRID DLAA.cmd'
         if(-not $desktopNative -and (Test-Path -LiteralPath $optionalLauncher)){Remove-Item -LiteralPath $optionalLauncher -ErrorAction Stop}
         $script:portableLine = "exe sha256 $copied; launchers/settings updated: $(if ($synced.Count -gt 8) { "$($synced.Count) files ($(($synced | Select-Object -First 8) -join ', '), ...)" } elseif ($synced.Count) { $synced -join ', ' } else { 'none' })"
     }

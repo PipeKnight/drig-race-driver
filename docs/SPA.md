@@ -77,7 +77,7 @@ cause.
 
 ## 3. App
 
-- Launcher `Play GRID Race Spa.cmd` runs `settings/race-spa.ini`: three laps, 11 opponents,
+- Launcher `launchers/Play GRID Race Spa.cmd` runs `settings/race-spa.ini`: three laps, 11 opponents,
   back of the grid.
 - App tests:
   - `pause_menu::race_tests::retire_from_race_shows_the_results_on_*` includes

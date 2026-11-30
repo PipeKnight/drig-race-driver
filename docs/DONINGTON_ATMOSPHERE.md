@@ -56,7 +56,7 @@ Private evidence: fog-ghidra01/{74167d,743483}.c.txt; fog-ghidra03/731dfe.c.txt;
 
 Linear source8b9919fbf5c6, release build59.27s, executable SHA256 c5b9842062bfc45f962a62d45d8c826438e95e9937fb9a87ae30ae6d2a55c545: static and1200tick native3840x2160 captures inspected. haze-linear4k01 and haze-linear-drive4k01 render without unexpected WARN/ERROR (only known nil-UUID gilrs warning); forced RGBA8 path, no BC upload. Physical endpoint matches haze-off exactly. The far fade remains strong under the authored PBR lighting, strips remain visible; default haze stays off. Precise localized comparison in haze-linear-validation01.json; no whole-image fidelity score or phone verification claimed. Full test/check provenance is recorded separately before integration.
 
-Optional local preview: `Play GRID Graphics Atmosphere.cmd` launches the source forest plus source distance haze; optional first argument is the purchased game root, second is resolution (for example3840x2160). Ordinary/Wheels/Textures launchers keep haze off. This preview exposes a comparison, not a new default or a claim that vegetation/walls are finished.
+Optional local preview: `launchers/Play GRID Graphics Atmosphere.cmd` launches the source forest plus source distance haze; optional first argument is the purchased game root, second is resolution (for example3840x2160). Ordinary/Wheels/Textures launchers keep haze off. This preview exposes a comparison, not a new default or a claim that vegetation/walls are finished.
 
 
 ## Distant-wall shader hypothesis checked

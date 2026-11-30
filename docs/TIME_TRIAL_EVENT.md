@@ -8,7 +8,7 @@ unchanged except silence while the event car is frozen.
 
 ## Playing
 
-After the checked release refresh, use **Play GRID Time Trial.cmd** from the
+After the checked release refresh, use **launchers/Play GRID Time Trial.cmd** from the
 workspace. It selects three laps with the locally prepared body contacts, body
 impact events and deformation data. The two existing launchers retain free
 practice. All launchers use target/release/grid-app.exe and private logs under

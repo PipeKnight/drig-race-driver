@@ -302,7 +302,7 @@ lap timing (`local/disciplines/runs/`: 4 cars, 9000 ticks, laps 85–97 s, no fa
 - `post_race.rs`: drift flow stats (`drift_total`) → scoreboard → drift results, Retire → scoreboard;
   results in score order with a Score column.
 - `[drive] discipline = drift_battle` / `--discipline drift_battle` (needs laps and opponents);
-  `settings/drift-battle.ini`, launcher `Play GRID Drift Battle.cmd`: longbeach_cl, 2 laps [D: the
+  `settings/drift-battle.ini`, launcher `launchers/Play GRID Drift Battle.cmd`: longbeach_cl, 2 laps [D: the
   career event], 7 AI cars [D: free-race battle maximum 8]; since F768 the field is drawn from the
   original's `drift_battle` pool of drift cars (`series = drift_battle`, docs/SERIES.md), the player
   drives the Silvia (s15, AUTHORED choice from the pool) from a random grid slot (the original's Race
@@ -575,7 +575,7 @@ them as obstacles. The Yokohama Docks route 1 and 9 bases (bHeavy 2000) stopped 
 
 ### 4.4 Routes (F367)
 
-Launch options (`settings/drift-battle-*.ini`, `Play GRID Drift Battle *.cmd`, 2 laps, 7 AI cars as
+Launch options (`settings/drift-battle-*.ini`, `launchers/Play GRID Drift Battle *.cmd`, 2 laps, 7 AI cars as
 `drift-battle.ini`): nurburgring_spr (route_1), istanbul_int (route_1), jarama_r (route_1),
 jarama_gp (route_0). Headless 4-car drift battles on all of them and on the reverse layouts
 longbeach_cl_r (Long Beach route_4), nurburgring_spr_r (Nürburgring route_3) and istanbul_int_r
@@ -584,7 +584,7 @@ route_3 every car 1–2 valid laps (104–141 s), Nürburgring route_3 two cars 
 stopped with wheel terminal damage; Long Beach route_4 three cars 1 lap (118–245 s); Jarama route_0
 three cars 2 laps (96–106 s), route_1 three cars 2 laps, one with terminal damage at 0.13 laps.
 Close-drift flags: 17, 11, 10, 16, 16. F436: the three reverse layouts are launch options too
-(`settings/drift-battle-{long-beach,nurburgring,istanbul}-reverse.ini`, `Play GRID Drift Battle *
+(`settings/drift-battle-{long-beach,nurburgring,istanbul}-reverse.ini`, `launchers/Play GRID Drift Battle *
 Reverse.cmd`, same field and laps). The event menu already listed them, because the Drift Battle
 pool holds them and their tracks are surveyed.
 
@@ -692,7 +692,7 @@ the original's rule and stays as is.
 5. **Touge**: Haruna point-to-point routes, two-run timing, touge.xml penalties and the alongside
    rules, midnight traffic; needs Haruna and Japanese cars, point-to-point lap timing. F407: Haruna
    drives start to finish in both directions (subroutes, open AI line, run timing; docs/TOUGE.md),
-   solo, two-car and in the app (`Play GRID Touge Haruna.cmd`). [V] pro_touge sets the touge state
+   solo, two-car and in the app (`launchers/Play GRID Touge Haruna.cmd`). [V] pro_touge sets the touge state
    0 and midnight_touge state 1 (random direction). F412: Pro Touge's two runs (run 2 reverse, slots
    swapped), the penalty windows and counts [V] and the results; who takes a penalty is AUTHORED
    (the alongside gate 0x6441B0 is not ported); traffic not ported.
@@ -765,7 +765,7 @@ pre-results scene, or on the grid) was not traced.
   player is banked and every rival estimated (skill 1.0 without the private table).
 - Results: one row per rival ("AI k", the player's car label), ordered by score; heading
   "drift gp"; HUD without the battle multiplier.
-- `settings/drift-gp.ini` and `Play GRID Drift GP.cmd`: longbeach_cl, 2 laps (career Drift GPs
+- `settings/drift-gp.ini` and `launchers/Play GRID Drift GP.cmd`: longbeach_cl, 2 laps (career Drift GPs
   run 1–3 laps [D]).
 - `grid-opponent-race --discipline drift_grand_prix` runs one car (an AI drift driver with the
   drift_battle config stands in for the player, AUTHORED) and estimates the rivals.

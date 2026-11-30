@@ -1,6 +1,6 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 exit /b 1
 rem Usage: Play GRID Career.cmd [GAME_FOLDER]
 rem Opens the career screen (docs\CAREER_SCREEN.md): money, reputation, licences and

@@ -56,7 +56,7 @@ seeds were 33..36, then 37..40, until the Demolition Derby and Spa took those). 
 outside the default set (1..24); an eleventh of the long seeds move to Le Mans
 from their own stream (`seed ^ 0x1e3a…`).
 
-Launcher: `Play GRID Race Le Mans.cmd` (settings/race-le-mans.ini: two laps,
+Launcher: `launchers/Play GRID Race Le Mans.cmd` (settings/race-le-mans.ini: two laps,
 Lacetti, 11 opponents, back of the grid).
 
 The 24-hour DBR9 field (below, §2.5) at Sarthe, 16 cars, 14000 ticks: 10
@@ -151,7 +151,7 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   by 0x4EC820 with the time on the race clock (the shared results table
   prints `1440:00.000`; the Class column comes from F413's `CarClasses`).
   The event menu offers it (`Kind::LeMans`, `free_race_times` minutes).
-- Launcher `Play GRID Le Mans 24 Hours.cmd` (settings/le-mans-24.ini: DBR9,
+- Launcher `launchers/Play GRID Le Mans 24 Hours.cmd` (settings/le-mans-24.ini: DBR9,
   720 s, back of the GT1 group; no GRID_SERIES_EXPERIMENTAL since F420).
 - AUTHORED / not ported: the career trigger (+0x50 setter), the race-wide
   results factor, the expiry observer (+0xF1E4),

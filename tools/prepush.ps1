@@ -47,7 +47,7 @@ Decision table, first matching row wins; a path no row names is full:
   tools/**                                                 docs, unless Rust code (not a comment) names the
                                                            file (then workspace); tools/identity.tsv
                                                            is full
-  docs/**, log/**, *.md, LICENSE, .gitignore, .gitattributes, .githooks/**, .github/**, *.cmd (launchers), android/**
+  docs/**, log/**, *.md, LICENSE, .gitignore, .gitattributes, .githooks/**, .github/**, *.cmd (launchers/), android/**
                                                            docs (launchers: build gate smoke;
                                                            android/: build an APK yourself)
 

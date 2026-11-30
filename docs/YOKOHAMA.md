@@ -56,8 +56,8 @@ Evidence (ignored, this worktree's `local/track-readers/`): `survey-*/japan_yoko
   25.293 / 27.982 / 26.975); all 12 classified, winner AI 1 1:15.808, player
   sixth (+6.063). Ended by the timeout (the window stays open after the finish,
   as on the other circuits).
-- Launchers: `Play GRID Race Yokohama.cmd` (`settings/race-yokohama.ini`, three
-  laps, 11 opponents, back of the grid) and `Play GRID Drift Battle
+- Launchers: `launchers/Play GRID Race Yokohama.cmd` (`settings/race-yokohama.ini`, three
+  laps, 11 opponents, back of the grid) and `launchers/Play GRID Drift Battle
   Yokohama.cmd` (`settings/drift-battle-yokohama.ini`, two laps, 7 AI BMWs).
 - App tests: `pause_menu::race_tests::retire_from_race_shows_the_results_on_*`
   and `flashback::race_tests::a_flashback_resumes_the_race_on_*`

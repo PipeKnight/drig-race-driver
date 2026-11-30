@@ -64,7 +64,7 @@ Tags: [V] observed, [D] data, [I] interpretation, AUTHORED port choice.
 
 ### App
 
-- `discipline = demolition_derby` (laps and opponents), via `settings/demolition-derby.ini` and `Play GRID Demolition Derby.cmd`.
+- `discipline = demolition_derby` (laps and opponents), via `settings/demolition-derby.ini` and `launchers/Play GRID Demolition Derby.cmd`.
 - The AI uses the `single_demolition_race` section.
 - `demolition_event` applies the not-moving rule to the AI cars. A disqualified car stays on track with its controls off (`rtRemoveFromTrack` false [D]).
 - The flipped player is disqualified and goes to the results; disqualified cars read "Disqualified".

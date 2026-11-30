@@ -1,6 +1,6 @@
 # Race mode with AI opponents (F293)
 
-15 October 2026, Claude Code. `Play GRID Race.cmd` now runs a **three-lap race** against 3 cars
+15 October 2026, Claude Code. `launchers/Play GRID Race.cmd` now runs a **three-lap race** against 3 cars
 driven by the ported GRID AI ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)). It runs as
 `--time-trial-laps 3 --opponents 3` with body contacts and events, plus impact damage when
 `local\deformation-parameters.bin` exists.
@@ -53,7 +53,7 @@ driven by the ported GRID AI ([AI_DRIVER_PORT.md](AI_DRIVER_PORT.md)). It runs a
 ## Grid position (F295)
 
 `--grid-position N` (with `--opponents`) puts the player on grid slot N (1 = pole); the
-opponents fill the other slots in order. `Play GRID Race.cmd` starts the player at the back
+opponents fill the other slots in order. `launchers/Play GRID Race.cmd` starts the player at the back
 (`GRID_PLAY_GRID` overrides). Autopilot check from position 4 of 4: P2 by the last sector of lap 1.
 
 ## Opponent engine sound (F295)
@@ -86,7 +86,7 @@ difference along the AI line divided by the player's speed (floor 10 m/s). Autho
 
 The live original runs 12 AI driver objects (a 12-car touring field), and the route has 20 grid slots.
 The prototype's shared world caps at 8 cars: the 64-slot contact pool and 256-row solver guards are
-bounded-domain limits of the port, not original values. `Play GRID Race.cmd` now starts 7 AI opponents
+bounded-domain limits of the port, not original values. `launchers/Play GRID Race.cmd` now starts 7 AI opponents
 with the player at the back (8th). A windowed 8-car race with damage, eight engine mixers and
 characteristics runs in real time (36.6 s simulated at 38.1 s wall clock, including startup).
 
@@ -96,7 +96,7 @@ The contact-pool and solver-row guards now use one bound, `grid_world::MAX_WORLD
 contacts and 1,024 rows. They are still port guards, but no longer cap the field at 8. The shared world
 uses 24 contact slots per car, clamped to 64–256, so one- and two-car worlds keep their 64-slot layout
 and the bit-identical tests are unchanged. `MultiRuntime` allows 1–12 cars and `--opponents`
-1–11. `Play GRID Race.cmd` now matches the original's 12-car touring field: 11 AI opponents with the
+1–11. `launchers/Play GRID Race.cmd` now matches the original's 12-car touring field: 11 AI opponents with the
 player starting 12th.
 
 Checks:

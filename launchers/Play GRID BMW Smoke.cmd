@@ -1,6 +1,6 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 exit /b 1
 rem Maintained default-feature BMW/Istanbul smoke-order option; ordinary launchers stay unchanged.
 rem Never inherit research switches or the owner's stored event/damage profile.

@@ -81,7 +81,7 @@
 ### Шаг 5. Codex — Codex
 
 - Перенастроить проект в приложении Codex на `C:\Dev\Reassembly`.
-- Проверить свой worktree после `repair`: `git status`, `git fetch`, сборку, `Play GRID Graphics.cmd`.
+- Проверить свой worktree после `repair`: `git status`, `git fetch`, сборку, `launchers/Play GRID Graphics.cmd`.
 - Отчитаться владельцу.
 
 ### Шаг 6. Claude Code — владелец и Claude

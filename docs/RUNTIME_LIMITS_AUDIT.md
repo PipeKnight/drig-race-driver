@@ -11,7 +11,7 @@ Status: research and documentation only. No runtime code was changed. The audit 
 - **Exclusions:** test modules and the offline tool binaries in `grid-tools/src/bin`.
 - **Evidence:** private, under `local/runtime-limits-audit/` (disassembly snippets for AD8480, AD8BA0, A74F00, A749A0, 5F5D00, B24EF0, B78530, AD9300, 7D4940, 7D6A30, 8A98B0, 890A10, 89F1B0, 8981B0, 892480 and B18E70; route extents in `route-extents.tsv`).
 
-Tags: **[V]** verified statically (this audit or a cited doc), **[I]** inferred, **[Live]** existing read-only live capture, **AUTHORED** a port choice with no original counterpart, **port guard** a validation/harness bound chosen during porting research (not an original value). Likelihood H/M/L/None is for a 12-car race on Donington launched by `Play GRID Race.cmd` unless stated; "route" means it depends on the `--route` circuit.
+Tags: **[V]** verified statically (this audit or a cited doc), **[I]** inferred, **[Live]** existing read-only live capture, **AUTHORED** a port choice with no original counterpart, **port guard** a validation/harness bound chosen during porting research (not an original value). Likelihood H/M/L/None is for a 12-car race on Donington launched by `launchers/Play GRID Race.cmd` unless stated; "route" means it depends on the `--route` circuit.
 
 ## 1. How a failure reaches the player
 

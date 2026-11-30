@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1002](F1002.md) | 2026-11-30 | Move the Play GRID launchers into launchers/ |
 | [F1001](F1001.md) | 2026-11-30 | Progress history back to 2026-10-06 and generated PROGRESS.md figures |
 | [F1000](F1000.md) | 2026-11-30 | Stale event menu, career screen and state notes corrected |
 | [F999](F0999.md) | 2026-11-30 | Progress: local scenario run 10 of 12 with game data; README kept on progress-preview |

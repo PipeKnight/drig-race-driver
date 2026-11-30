@@ -1,9 +1,9 @@
 # Donington boundary contacts in the driving prototype
 
-F240, 12 October 2026. The optional **Play GRID Body Contacts.cmd** mode now
+F240, 12 October 2026. The optional **launchers/Play GRID Body Contacts.cmd** mode now
 loads the separate source `boundarylines.cqtc` as well as the packed track.
 The purchased Lacetti mesh generates fresh boundary contacts before physical
-solving. The ordinary **Play GRID Prototype.cmd** remains the wheel-only mode.
+solving. The ordinary **launchers/Play GRID Prototype.cmd** remains the wheel-only mode.
 
 The previously failing 600-tick full-throttle, steering=0.25 script now stays
 beside a Donington barrier instead of falling through the unsupported world.

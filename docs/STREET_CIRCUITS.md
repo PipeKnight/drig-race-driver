@@ -104,8 +104,8 @@ car; not a route fault. The soak does not count it as pressed down at spawn.
 
 ## 3. App
 
-- Launchers: `Play GRID Race Milan.cmd`, `Play GRID Race Shibuya.cmd` and
-  `Play GRID Race San Francisco.cmd` run `settings/race-{milan,shibuya,san-francisco}.ini`: three
+- Launchers: `launchers/Play GRID Race Milan.cmd`, `launchers/Play GRID Race Shibuya.cmd` and
+  `launchers/Play GRID Race San Francisco.cmd` run `settings/race-{milan,shibuya,san-francisco}.ini`: three
   laps, 11 opponents, back of the grid.
 - App tests:
   - `pause_menu::race_tests::retire_from_race_shows_the_results_on_*` includes the

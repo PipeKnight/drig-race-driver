@@ -5,7 +5,7 @@
 #              (runs first and alone).
 #   2. memory: a 10-minute 12-Lacetti race (tools/build_gate/memory-race.ini); fails when private bytes grow faster than
 #              -SlopeLimit after a 2-minute warm-up (F482's audio leak grew 5-8 MB/s).
-#   3. smoke:  every launcher profile (settings/*.ini, the Play GRID*.cmd races; Codex's
+#   3. smoke:  every launcher profile (settings/*.ini, the launchers/Play GRID*.cmd races; Codex's
 #              Graphics launchers excluded) and the event menu's default event, 60 s each.
 #              Fails on an ERROR line, "driving paused", an audio source failure, a panic, an
 #              early exit, peak private bytes over -MemoryCapMB or average FPS under -FpsFloor.
@@ -159,7 +159,7 @@ if (-not $SkipSmoke) {
         })
     }
     if (-not $Only -or 'menu-default' -match $Only) {
-        # Play GRID.cmd: the event menu's default event, Continue pressed by GRID_MENU_AUTO.
+        # launchers/Play GRID.cmd: the event menu's default event, Continue pressed by GRID_MENU_AUTO.
         $specs.Add([pscustomobject]@{
             Name = 'menu-default'; Kind = 'smoke'; Env = @{ GRID_AUTOPILOT = '1'; GRID_MENU_AUTO = "$ticks" }; Extra = ''
             Lead = @('--menu'); Args = @('--game-root', $GameRoot)

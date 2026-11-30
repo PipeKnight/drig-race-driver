@@ -403,7 +403,7 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
 
 ## 5. Port state machine (AUTHORED)
 
-`grid-app --menu` on the desktop (`Play GRID.cmd`) runs the event menu, the loading screen and
+`grid-app --menu` on the desktop (`launchers/Play GRID.cmd`) runs the event menu, the loading screen and
 the race in one process and one window (`crates/grid-app/src/front_end_host.rs`, F-entry
 "One-window front end").
 
@@ -478,7 +478,7 @@ menu → black → loading screen → race fading in from black.
 
 **Kept outside the host:**
 
-- `--settings FILE` (the `Play GRID *.cmd` race launchers) runs the race straight in its own
+- `--settings FILE` (the `launchers/Play GRID *.cmd` race launchers) runs the race straight in its own
   app, as before: winit allows one event loop per process, so the host cannot start after the
   race's own loop. When such a race leaves to the menu, it starts `grid-app --menu` as a new
   process (docs/SCREEN_FLOW.md section 2.3), which runs the host. The host keeps the hand-off

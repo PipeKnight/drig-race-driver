@@ -1,6 +1,6 @@
 # Settings file, install discovery and private parameters (P5)
 
-Step P5 of [PLATFORMS_AND_INPUT_RESEARCH.md](PLATFORMS_AND_INPUT_RESEARCH.md) section 7: portability groundwork for the Android build. Code: `crates/grid-app/src/settings.rs`, `crates/grid-tools/src/install.rs`, `crates/grid-tools/src/private_parameters.rs`, `crates/grid-tools/src/bin/grid-private-parameters.rs`, `settings/*.ini`, the `Play GRID *.cmd` launchers.
+Step P5 of [PLATFORMS_AND_INPUT_RESEARCH.md](PLATFORMS_AND_INPUT_RESEARCH.md) section 7: portability groundwork for the Android build. Code: `crates/grid-app/src/settings.rs`, `crates/grid-tools/src/install.rs`, `crates/grid-tools/src/private_parameters.rs`, `crates/grid-tools/src/bin/grid-private-parameters.rs`, `settings/*.ini`, the `launchers/Play GRID *.cmd` launchers.
 
 ## 1. Settings file
 
@@ -151,28 +151,28 @@ CD01 is derived too since F359 (P6, docs/CONTACT_DIRECTIONS.md). `contact_direct
 
 ## 5. Launchers
 
-`Play GRID.cmd [GAME_FOLDER]` runs `grid-app --menu`: the in-game event menu (Race Day, [EVENT_MENU.md](EVENT_MENU.md)); leaving a race returns to it. The launchers below start their event directly, as before.
+`launchers/Play GRID.cmd [GAME_FOLDER]` runs `grid-app --menu`: the in-game event menu (Race Day, [EVENT_MENU.md](EVENT_MENU.md)); leaving a race returns to it. The launchers below start their event directly, as before.
 
-`Play GRID Prototype.cmd [GAME_FOLDER] [PROFILE]` runs `grid-app --settings settings\PROFILE.ini` (default `practice`). The other launchers are thin wrappers that pass a profile; since F359 none needs a prepared private file:
+`launchers/Play GRID Prototype.cmd [GAME_FOLDER] [PROFILE]` runs `grid-app --settings settings\PROFILE.ini` (default `practice`). The other launchers are thin wrappers that pass a profile; since F359 none needs a prepared private file:
 
 | Launcher | Profile | Contents |
 |---|---|---|
-| Play GRID Prototype.cmd | `settings/practice.ini` | free practice |
-| Play GRID Body Contacts.cmd | `settings/body-contacts.ini` | derived CD01/BP01/DF01 |
-| Play GRID Time Trial.cmd | `settings/time-trial.ini` | as above, 3 laps |
-| Play GRID Race.cmd | `settings/race.ini` | 3 laps, 11 opponents, back of the grid, AI characteristics when present |
-| Play GRID Drift Battle.cmd | `settings/drift-battle.ini` | Drift Battle ([DISCIPLINES.md](DISCIPLINES.md)): Long Beach route_1, 2 laps, 7 BMW opponents |
-| Play GRID Drift Battle Nurburgring.cmd | `settings/drift-battle-nurburgring.ini` | Drift Battle on Nürburgring route_1 (nurburgring_spr) |
-| Play GRID Drift Battle Istanbul.cmd | `settings/drift-battle-istanbul.ini` | Drift Battle on Istanbul Park route_1 (istanbul_int) |
-| Play GRID Drift Battle Jarama.cmd | `settings/drift-battle-jarama.ini` | Drift Battle on Jarama route_1 (jarama_r) |
-| Play GRID Series Prototype.cmd | `settings/series-prototype.ini` | Prototype series, Istanbul Park GP (F457) |
-| Play GRID Series Open Wheel.cmd | `settings/series-open-wheel.ini` | Open Wheel series, Donington GP (F457) |
-| Play GRID Series GT Club.cmd | `settings/series-gt-club.ini` | GT Club series, Donington GP (F457) |
-| Play GRID Series Prestige.cmd | `settings/series-prestige.ini` | Prestige series, Istanbul Park GP (F457) |
-| Play GRID Drift Battle Jarama GP.cmd | `settings/drift-battle-jarama-gp.ini` | Drift Battle on Jarama route_0 (jarama_gp) |
-| Play GRID Drift Battle Long Beach Reverse.cmd | `settings/drift-battle-long-beach-reverse.ini` | Drift Battle on Long Beach route_4 (longbeach_cl_r) |
-| Play GRID Drift Battle Nurburgring Reverse.cmd | `settings/drift-battle-nurburgring-reverse.ini` | Drift Battle on Nürburgring route_3 (nurburgring_spr_r) |
-| Play GRID Drift Battle Istanbul Reverse.cmd | `settings/drift-battle-istanbul-reverse.ini` | Drift Battle on Istanbul Park route_3 (istanbul_int_r) |
+| launchers/Play GRID Prototype.cmd | `settings/practice.ini` | free practice |
+| launchers/Play GRID Body Contacts.cmd | `settings/body-contacts.ini` | derived CD01/BP01/DF01 |
+| launchers/Play GRID Time Trial.cmd | `settings/time-trial.ini` | as above, 3 laps |
+| launchers/Play GRID Race.cmd | `settings/race.ini` | 3 laps, 11 opponents, back of the grid, AI characteristics when present |
+| launchers/Play GRID Drift Battle.cmd | `settings/drift-battle.ini` | Drift Battle ([DISCIPLINES.md](DISCIPLINES.md)): Long Beach route_1, 2 laps, 7 BMW opponents |
+| launchers/Play GRID Drift Battle Nurburgring.cmd | `settings/drift-battle-nurburgring.ini` | Drift Battle on Nürburgring route_1 (nurburgring_spr) |
+| launchers/Play GRID Drift Battle Istanbul.cmd | `settings/drift-battle-istanbul.ini` | Drift Battle on Istanbul Park route_1 (istanbul_int) |
+| launchers/Play GRID Drift Battle Jarama.cmd | `settings/drift-battle-jarama.ini` | Drift Battle on Jarama route_1 (jarama_r) |
+| launchers/Play GRID Series Prototype.cmd | `settings/series-prototype.ini` | Prototype series, Istanbul Park GP (F457) |
+| launchers/Play GRID Series Open Wheel.cmd | `settings/series-open-wheel.ini` | Open Wheel series, Donington GP (F457) |
+| launchers/Play GRID Series GT Club.cmd | `settings/series-gt-club.ini` | GT Club series, Donington GP (F457) |
+| launchers/Play GRID Series Prestige.cmd | `settings/series-prestige.ini` | Prestige series, Istanbul Park GP (F457) |
+| launchers/Play GRID Drift Battle Jarama GP.cmd | `settings/drift-battle-jarama-gp.ini` | Drift Battle on Jarama route_0 (jarama_gp) |
+| launchers/Play GRID Drift Battle Long Beach Reverse.cmd | `settings/drift-battle-long-beach-reverse.ini` | Drift Battle on Long Beach route_4 (longbeach_cl_r) |
+| launchers/Play GRID Drift Battle Nurburgring Reverse.cmd | `settings/drift-battle-nurburgring-reverse.ini` | Drift Battle on Nürburgring route_3 (nurburgring_spr_r) |
+| launchers/Play GRID Drift Battle Istanbul Reverse.cmd | `settings/drift-battle-istanbul-reverse.ini` | Drift Battle on Istanbul Park route_3 (istanbul_int_r) |
 
 Changes in behaviour: BP01 and DF01 are now always derived from `grid.exe` instead of being used only when `local\*.bin` existed (the bytes are equal on this PC). The game folder argument is optional. `local\assists.txt`, `GRID_PLAY_ASSISTS`, `GRID_PLAY_INPUT`, `GRID_PLAY_OPPONENTS` and `GRID_PLAY_GRID` still work; the launcher turns them into command-line flags. Equivalent without any variables: `target\release\grid-app.exe --settings settings\race.ini`.
 
@@ -182,7 +182,7 @@ The launchers are the owner's test fixtures (backlog row 133). They stay in the 
 
 ### Player flags (backlog row 134)
 
-These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the menu window, as `Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs).
+These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the menu window, as `launchers/Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs).
 
 | Flag | Meaning | Settings key |
 |---|---|---|
@@ -258,7 +258,7 @@ The common automatic smoke selector remains unchanged, including HDR/MSAA4 and
 DLAA/HDR1 attachment domains. Explicit native research profiles keep their own
 narrow admission. Source-only policy/CPU controls do not establish GPU rendering
 or visual equivalence: see G360 for actual gate and representative A/B outcomes.
-Normal Play GRID.cmd and Play GRID DLAA.cmd keep the baseline display defaults;
+Normal launchers/Play GRID.cmd and launchers/Play GRID DLAA.cmd keep the baseline display defaults;
 no Reinhard or saturation override is forced. The owner preferred that image in
 the matched comparison (G362). The two optional display controls remain available
 for deliberate experiments. Their exact settings alone do not reproduce the

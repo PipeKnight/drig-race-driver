@@ -177,8 +177,8 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ### Launchers
 
-- `Play GRID Touge Haruna.cmd` (`settings/touge-haruna.ini`): route 1 downhill, one AI opponent, one run.
-- `Play GRID Drift Freestyle.cmd` (`settings/drift-freestyle.ini`): arena route 3, 90 s, BMW.
+- `launchers/Play GRID Touge Haruna.cmd` (`settings/touge-haruna.ini`): route 1 downhill, one AI opponent, one run.
+- `launchers/Play GRID Drift Freestyle.cmd` (`settings/drift-freestyle.ini`): arena route 3, 90 s, BMW.
 
 ### Tests
 
@@ -239,7 +239,7 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
   - Run 2 swaps the grid slots [I].
   - Cars without both runs rank last.
 - **Headless:** `touge::run_pro_touge` and the probe `grid-pro-touge ROOT CD01 BP01 [ROUTE] [CARS] [TICKS]`.
-- **App:** `discipline = pro_touge` with one opponent (`settings/pro-touge.ini`, `Play GRID Pro Touge.cmd`).
+- **App:** `discipline = pro_touge` with one opponent (`settings/pro-touge.ini`, `launchers/Play GRID Pro Touge.cmd`).
   - The race block builds run 2 at start-up: the reverse subroute, the player in the other slot.
   - `touge_event` counts the penalties. After run 1 it waits for both cars, up to 30 s after the player's finish (AUTHORED), then swaps in run 2 with a new countdown.
   - The results screen opens only after run 2, ordered by total. Columns: Total Times in the time column, Round 1 and Round 2 (run time plus penalty) in the last two.

@@ -115,7 +115,7 @@ comparable tick for tick.
   1:54.816, player +1.130, last +7.568); no failure, retirement or auto-reset.
   The capture keeps the window open after the finish (as on Nürburgring, F304) and
   was ended by the 420 s timeout.
-- Launcher: `Play GRID Race Istanbul.cmd` runs the race profile
+- Launcher: `launchers/Play GRID Race Istanbul.cmd` runs the race profile
   `settings/race-istanbul.ini` (= `race.ini` with `[game] route =
   tracks/europe/istanbul_park/route_0`). The prototype launcher's banner still
   says "Lacetti at Donington".

@@ -191,7 +191,7 @@ An untuned material keeps its saved `SpecularValues` (Lacetti paint 300 / 64, 1.
 ## 2. The port before this work
 
 - **Default playable:** reflects the source sky only (image-based lighting).
-- **`scene_probe.rs`** (Codex), launcher "Play GRID Graphics Reflections":
+- **`scene_probe.rs`** (Codex), launcher "launchers/Play GRID Graphics Reflections":
   - six Bevy `Camera3d` views at 256, 512 or 1024 render the whole layer-0 scene: every LOD the main camera would pick, a 10 km far plane, foliage and opponents;
   - only the player car is excluded, through layer 1;
   - each frame the faces are copied into a cube that Bevy's `GeneratedEnvironmentMapLight` filters;

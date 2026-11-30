@@ -1,8 +1,8 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 exit /b 1
-set "GRID_GRAPHICS_EXE=local\graphics\reflections-9abb921\grid-app.exe"
+set "GRID_GRAPHICS_EXE=local\graphics\lamp-signals-4faf708d\grid-app.exe"
 set "GRID_GRAPHICS_ROOT=C:\Program Files (x86)\Steam\steamapps\common\Grid"
 if not "%~1"=="" set "GRID_GRAPHICS_ROOT=%~1"
 set "GRID_GRAPHICS_RESOLUTION=1920x1080"
@@ -11,12 +11,12 @@ set "GRID_GRAPHICS_AA=dlaa"
 if /I "%~3"=="smaa" set "GRID_GRAPHICS_AA=smaa"
 if /I "%~3"=="taa" set "GRID_GRAPHICS_AA=taa"
 if not exist "%GRID_GRAPHICS_EXE%" (
-  echo Optional native graphics build is missing. See docs\NATIVE_DLAA.md.
+  echo Optional native graphics build is missing. See docs\LAMP_REFLECTOR_RESEARCH.md.
   popd
   pause
   exit /b 2
 )
-if not exist "local\graphics\reflections-9abb921\nvngx_dlss.dll" (
+if not exist "local\graphics\lamp-signals-4faf708d\nvngx_dlss.dll" (
   echo The private DLAA runtime is missing beside the executable.
   popd
   pause
@@ -29,12 +29,12 @@ set "GRID_GRAPHICS_CONTACTS=--body-contacts derive"
 if exist "local\body-contact-directions.bin" set "GRID_GRAPHICS_CONTACTS=--body-contacts local\body-contact-directions.bin"
 if exist "local\body-impact-parameters.bin" set "GRID_GRAPHICS_CONTACTS=%GRID_GRAPHICS_CONTACTS% --body-events local\body-impact-parameters.bin"
 if exist "local\deformation-parameters.bin" set "GRID_GRAPHICS_CONTACTS=%GRID_GRAPHICS_CONTACTS% --deformation local\deformation-parameters.bin"
-set "GRID_GRAPHICS_LOG=local\graphics\manual-reflections-dlaa-%RANDOM%-%RANDOM%.log"
-echo Environment reflection comparison; AA: %GRID_GRAPHICS_AA%; resolution: %GRID_GRAPHICS_RESOLUTION%.
+set "GRID_GRAPHICS_LOG=local\graphics\manual-signals-dlaa-%RANDOM%-%RANDOM%.log"
+echo Optional brake/reverse lamp signals; AA: %GRID_GRAPHICS_AA%; resolution: %GRID_GRAPHICS_RESOLUTION%.
 echo No upscaling or frame generation. Unsupported devices use SMAA; see log.
 echo Arrows/WASD drive; Space handbrake; Escape/P pause; R restart.
 echo Private log: %GRID_GRAPHICS_LOG%
-"%GRID_GRAPHICS_EXE%" --drive --route tracks/europe/donington/route_0 --car lac --graphics enhanced --ibl source --sun source --trees coverage --numbers source --body-occlusion source-ambient --body-specular source-base --reflections probe --probe-update moving --probe-size 1024 --paint-environment 0.5 --aa "%GRID_GRAPHICS_AA%" --resolution "%GRID_GRAPHICS_RESOLUTION%" --game-root "%GRID_GRAPHICS_ROOT%" %GRID_GRAPHICS_CONTACTS% > "%GRID_GRAPHICS_LOG%" 2>&1
+"%GRID_GRAPHICS_EXE%" --drive --route tracks/europe/donington/route_0 --car lac --graphics enhanced --ibl source --sun source --trees coverage --numbers source --body-occlusion source-ambient --body-specular source-base --reflections probe --probe-update moving --probe-size 1024 --paint-environment 0.5 --lamp-reflectors combined --lamp-signals live --aa "%GRID_GRAPHICS_AA%" --resolution "%GRID_GRAPHICS_RESOLUTION%" --game-root "%GRID_GRAPHICS_ROOT%" %GRID_GRAPHICS_CONTACTS% > "%GRID_GRAPHICS_LOG%" 2>&1
 set "GRID_GRAPHICS_EXIT=%ERRORLEVEL%"
 echo Exited with code %GRID_GRAPHICS_EXIT%.
 popd

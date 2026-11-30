@@ -1,6 +1,6 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 exit /b 1
 rem Usage: Play GRID Prototype.cmd [GAME_FOLDER] [PROFILE]
 rem PROFILE names a settings file in settings\ (default: practice). The app reads

@@ -5,7 +5,7 @@ The experimental keyboard driving build is available now. On 12 October the owne
 ## Launch on this PC
 
 1. Open the Reassembly project folder.
-2. Double-click **Play GRID Prototype.cmd** in its root. The release executable is already built on this PC; no additional tools are needed to try it.
+2. Double-click **launchers/Play GRID Prototype.cmd** in the project folder. The release executable is already built on this PC; no additional tools are needed to try it.
 3. Wait for the track to load, then click the game window once to give it keyboard focus.
 4. Start gently down the straight. Release throttle and brake before corners; tap steering to make small corrections. This build uses keyboard controls and automatic transmission. Its source initialization is based on assisted settings, but original-game handling fidelity has not been calibrated against the recording.
 5. Try following the circuit. There is no lap counter yet; reaching the start line again is a manual playtest result, not an automatically validated lap.
@@ -30,7 +30,7 @@ Useful first-drive feedback: whether left/right and braking feel correct, whethe
 
 ## Other checkouts
 
-An optional **Play GRID Body Contacts.cmd** mode now joins the source body mesh
+An optional **launchers/Play GRID Body Contacts.cmd** mode now joins the source body mesh
 to Donington's packed-track and separate CQTC boundary contacts. A 600-tick
 scripted barrier-sliding check passes in both Rust builds and the rendered app;
 the corresponding packed-only control falls off the supported world. Selected

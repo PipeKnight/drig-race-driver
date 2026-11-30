@@ -44,7 +44,7 @@ The note requires new DDS uploads through `texture_upload::image`, after `PreSta
 
 ## Two-material playable pilot, 17 October2026
 
-`Play GRID Graphics Textures.cmd` selects two explicitly experimental building diffuse maps; normal graphics and Wheels presets retain source textures. The private package must exist at local/graphics/texture-pilot02/buildings-two.overrides.tsv; the launcher fails clearly when absent. Proprietary originals and derived pixels are not distributed in Git. The owner PC has the package in both main C:/Dev/Reassembly and the graphics checkout; source files are write-once and runtime checks compare the exact purchased DDS.
+`launchers/Play GRID Graphics Textures.cmd` selects two explicitly experimental building diffuse maps; normal graphics and Wheels presets retain source textures. The private package must exist at local/graphics/texture-pilot02/buildings-two.overrides.tsv; the launcher fails clearly when absent. Proprietary originals and derived pixels are not distributed in Git. The owner PC has the package in both main C:/Dev/Reassembly and the graphics checkout; source files are write-once and runtime checks compare the exact purchased DDS.
 
 Inventory of objectstextures.pssg and patchup_ot.pssg shows391TEXTURE records each: the former contains4x4references, while the latter carries real images. Never upscale those4x4stubs. Six real opaque sources exported through the existing validated Rust example and inspected. Selected repeating brick building_a_01_d and blue corrugated-metal building_b_01_d, both512x512; flat blue and door atlas with tiny signage excluded. Existing generalx4plus portable20220424/RTX4070/tile256/threads1:1:1/OMP2,64pixelwrap context; packaged2048x2048/BGRA8/full12linear-lightmips,44,739,496candidatebytes. No clipping; residual mean-linear colour error up to0.38%brickblue and1.00%metalred after8bitquantization, not exact radiometric equality. Fine cracks/grain are AI-authored, not recovered source truth.
 
@@ -55,7 +55,7 @@ Private full provenance/model hashes/inference/export logs, source comparisons, 
 
 ## Lacetti body pilot — 18 October 2026
 
-`Play GRID Graphics Body.cmd` selects one private opaque player body atlas via the existing shared upload path; pass `"" 3840x2160` for native4K. It requires `local/graphics/materials-livery01/body-realesrgan8k01.overrides.tsv`, its reference DDS and the candidate DDS. No original installation writes; other maps and opponent livery banks remain unchanged. The ordinary graphics launcher keeps source textures.
+`launchers/Play GRID Graphics Body.cmd` selects one private opaque player body atlas via the existing shared upload path; pass `"" 3840x2160` for native4K. It requires `local/graphics/materials-livery01/body-realesrgan8k01.overrides.tsv`, its reference DDS and the candidate DDS. No original installation writes; other maps and opponent livery banks remain unchanged. The ordinary graphics launcher keeps source textures.
 
 Actual livery00 main diffuse is2048x2048 BC1/12mips. Compare original, Lanczos4x and installed Real-ESRGANx4plus8192 in native4K, with full14linear-light mips/opaque BGRA8. Candidate357914068bytes stays within existing512MiB/file and1GiB combined bounds; no limit changed. Source DDS9324de60... matches the renderer's original bytes; candidatefb02ff6e... . Inference tool/model hashes in private materials-livery01/pilot-provenance01.json; no new installation or commercial-quality parity claim.
 
