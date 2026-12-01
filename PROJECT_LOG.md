@@ -54,7 +54,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
 - Hosted Career presents the shipped driver and team loading tables for ordinary own-team
   points events (Fnew-show-both-original-standings-dur-2a93). Desktop regular grid races play the
-  authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f) and use
+  authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f;
+  one-window Donington Career PASS in Fnew-verify-the-authored-race-start-i-ff47) and use
   Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
   The finish replay and the no-recording branch share the overlay clock
   (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
