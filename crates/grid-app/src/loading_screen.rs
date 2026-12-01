@@ -18,6 +18,7 @@
 use crate::pause_menu::Labels;
 use crate::transition::{RingImage, draw_rings, loading_row, ring_image};
 use bevy::prelude::*;
+use std::path::Path;
 
 /// `load_world_fade_up` [D persistentdatacommon.xml].
 const FADE_UP: f32 = 0.5;
@@ -29,7 +30,8 @@ struct Fade;
 pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
-    let text = Labels::load(&root).get("loading").to_owned();
+    let labels = Labels::load(&root);
+    let text = labels.get("loading").to_owned();
     let mut app = App::new();
     let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -53,7 +55,7 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
     let world = if crate::dev::var_os("GRID_LOADING_WORLD").is_some_and(|v| v == "off") {
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
-        crate::fe_world::install(&mut app, &root, &crate::fe_world::LOADING)
+        install_world(&mut app, &root, &labels)
     };
     let camera = match world {
         Ok(camera) => Some(camera),
@@ -62,14 +64,6 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
             None
         }
     };
-    // The stat panel of the player's profile facts (loading_stats.rs), in the
-    // world; `GRID_LOADING_STATS=off` leaves it out for A/B shots.
-    if let Some(camera) = camera
-        && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
-        && let Err(e) = crate::loading_stats::install(&mut app, &root, camera)
-    {
-        eprintln!("loading screen: no stat panel ({e})");
-    }
     // The player's controls, as in the menus: the pad's right stick (Fe View
     // Tweak) turns the world's camera on its spring (camera_spring.rs).
     if camera.is_some() {
@@ -80,6 +74,29 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
     }
     app.insert_resource(WorldCamera(camera));
     Ok(app)
+}
+
+fn install_world(app: &mut App, root: &Path, labels: &Labels) -> Result<Entity, String> {
+    use crate::fe_world::{self, WorldAssets};
+    use grid_formats::{osd, pssg};
+
+    let spec = &fe_world::LOADING;
+    let read = |path: &str| grid_formats::game_fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"));
+    let database_bytes = read(spec.package)?;
+    let tree = pssg::read_tree(&database_bytes).map_err(|e| format!("{}: {e}", spec.package))?;
+    let scene = osd::read_scene(&tree).map_err(|e| format!("{}: {e}", spec.package))?;
+    let bundle_bytes = read(spec.bundle)?;
+    let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{}: {e}", spec.bundle))?;
+    let params_bytes = read("frontend/fe_paramcontrol.xml")?;
+    let params = String::from_utf8_lossy(&params_bytes);
+    let assets = WorldAssets { scene, bundle, params: &params };
+    let camera = fe_world::install(app, root, spec, &assets)?;
+    if !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
+        && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels)
+    {
+        eprintln!("loading screen: no stat panel ({e})");
+    }
+    Ok(camera)
 }
 
 #[derive(Resource)]

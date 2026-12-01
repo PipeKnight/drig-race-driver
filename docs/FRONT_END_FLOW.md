@@ -119,6 +119,8 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   root, camera and lighting group. Open: the floor reflection (`loading_reflection`) and the
   `fe_loading_world` post effect. The noise rotation, the stick spring, the cube reflection and
   the stat panel are ported (next items); the particle emitter draws nothing (below).
+  F1033 shares the parsed database, bundle, lighting XML and localization between the world
+  and its stat panel. They borrow the data during app construction.
 - **Cube reflection (F813, static analysis).** `fe3d_tracksurface.cg.fp` in full [D, shaderpack
   disassembly]: V = normalize(eye − pos), N = normalize(normal), f = sat((1 − N·V)^FresnelPower);
   R = N(−2 N·V) + V; ray = normalize(−R / (r_max − r_min)); d = 2·ray (1e-5 on an axis at zero);
@@ -269,10 +271,13 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
 - **Which fact is shown** [D static, F821]. Each slot carries a mode mask (first dword of the
   slot, set by 0x4EA770): 1 for slots 0–2, 5, 9, 10, 21, 22, 32 (biggest rep, top speed, total
   distance, career results, instant replays, favourite discipline, driver offers, win streak,
-  biggest drift); 2 for the career slots 3, 4, 6–8, 11–15, 24, 25, 28, 29, 33; 4 for the drift
+   biggest drift); 2 for the career slots 3, 4, 6–8, 11–15, 24, 25, 28, 29, 33; 4 for the drift
   slots 16–20; 8 touge speed (23); 0x10 Le Mans (30, 31); 0x20 online (26, 27); 0x40 the awards
-  34–37. The collector 0x4EF1A0 builds the current mask with 0x4D6D40: 1 always, 2 in career
-  mode, 4 when the profile's drift statistic is above 0, 8 for touge, 0x10 from profile stat
+   34–37. The collector 0x4EF1A0 builds the current mask with 0x4D6D40: 1 always; 2 requires
+   the flag returned by `loading_fact_profile_flag` (0x628F20) and success of
+   `read_profile_team_name` (0x5E8980), which rejects an absent or empty `Player_TeamName`
+   (F1033). The flag's writer remains open; loading a career save alone is the port's approximation.
+   The remaining bits include 4 when the profile's drift statistic is above 0, 8 for touge, 0x10 from profile stat
   0x6A1B10, 0x80/0x100/0x200 online; it never sets 0x20 or 0x40, so the online and award slots
   never show. For each slot whose mask meets it, the builder 0x4E4ED0 (a 38-case switch) fills
   the three texts and says whether the slot is valid: some cases always are (5 career results),
@@ -386,8 +391,16 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
   game+0xBA0 (read by FUN_004C9930) equals 1 and the predicate FUN_004CA6A0 on game+0xA0 is true.
   Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
-  [I] mode 1 is career; the predicate tests an event that is set up and finished (a count
-  at +0x18 has reached +0x14). Free race always shows the stat panel.
+  [I] mode 1 is career. [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
+  first field, a zero dword at +0xC and clear bytes at +0x1C and +0x1F; if +0x11 is set it also
+  requires `u32(+0x14) <= u32(+0x18)`. Treating the count comparison alone as event completion
+  omits the other gates; their owners remain open.
+- [D, F1033] Joining state IDs in the shipped `flow.bin` and `states.bin` yields 24 selectors.
+  The career race-entry standings path shows driver and team standings, optional Hall of Fame
+  and sponsor/teammate pages and then `ScreenLoadingStats`. On career race exit the corresponding
+  standings path instead joins the rewards entry; the other (`stats`) link goes directly there.
+  A shared selector can therefore return a link, but the next screen still depends on the caller's
+  flow node.
 - [V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
   - its parse method 0x57BA80 maps `type` to_garage → 0 and to_race → 1 at +0x3C;
   - its enter method 0x582C90 registers with the `limbo` component, passes the type to the

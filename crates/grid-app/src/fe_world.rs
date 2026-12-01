@@ -283,28 +283,29 @@ pub fn drawn(scene: &osd::Scene<'_>, root: usize) -> (Vec<Placed>, usize) {
     (nodes, screens)
 }
 
+/// Parsed data shared by a front-end world and the screens it places.
+pub struct WorldAssets<'a> {
+    pub scene: osd::Scene<'a>,
+    pub bundle: grid_formats::pssg::Tree<'a>,
+    pub params: &'a str,
+}
+
 /// Spawns the world and its camera; returns the camera (for the UI over it).
-pub fn install(app: &mut App, install_root: &Path, spec: &Spec) -> Result<Entity, String> {
-    let read = |p: &str| grid_formats::game_fs::read(install_root.join(p)).map_err(|e| format!("{p}: {e}"));
-    let bytes = read(spec.package)?;
-    let tree = grid_formats::pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", spec.package))?;
-    let scene = osd::read_scene(&tree).map_err(|e| format!("{}: {e}", spec.package))?;
-    let bundle_bytes = read(spec.bundle)?;
-    let bundle = grid_formats::pssg::read_tree(&bundle_bytes).map_err(|e| format!("{}: {e}", spec.bundle))?;
-    let params = String::from_utf8_lossy(&read("frontend/fe_paramcontrol.xml")?).into_owned();
+pub fn install(app: &mut App, install_root: &Path, spec: &Spec, assets: &WorldAssets<'_>) -> Result<Entity, String> {
+    let WorldAssets { scene, bundle, params } = assets;
     let lights = |name: &str| format!("no {} {name}", spec.lights);
-    let ambient = group_colour(&params, spec.lights, spec.zone, "ambient").ok_or_else(|| lights("ambient"))?;
-    let value = |name: &str| group_value(&params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
-    let vector = |name: &str| group_vector(&params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
+    let ambient = group_colour(params, spec.lights, spec.zone, "ambient").ok_or_else(|| lights("ambient"))?;
+    let value = |name: &str| group_value(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
+    let vector = |name: &str| group_vector(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
     let min_gamma = vector("r_min")?.extend(value("r_gamma")?);
     let max_scale = vector("r_max")?.extend(value("r_scale")?);
-    let cubes = grid_formats::osd::read_cubemaps(&bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
+    let cubes = grid_formats::osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
     let cube = cubes
         .iter()
         .find(|c| c.id == spec.reflection)
         .ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
     let root = scene.node(spec.root).ok_or(format!("no {}", spec.root))?;
-    let (nodes, screens) = drawn(&scene, root);
+    let (nodes, screens) = drawn(scene, root);
     let camera_id = format!("camera={}", spec.camera);
     let camera = scene
         .cameras
@@ -312,12 +313,15 @@ pub fn install(app: &mut App, install_root: &Path, spec: &Spec) -> Result<Entity
         .find(|c| scene.nodes[c.node].id == camera_id)
         .ok_or(format!("no {camera_id}"))?;
     let target = scene.node(&format!("target={}", spec.camera)).ok_or(format!("no target={}", spec.camera))?;
-    let render = String::from_utf8_lossy(&read("frontend/persistentdatarender.xml")?).into_owned();
+    let render_path = "frontend/persistentdatarender.xml";
+    let render_bytes = grid_formats::game_fs::read(install_root.join(render_path))
+        .map_err(|e| format!("{render_path}: {e}"))?;
+    let render = String::from_utf8_lossy(&render_bytes);
     let tweaks = crate::camera_noise::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} camera tweaks", spec.tweaks))?;
     let spring = crate::camera_spring::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} spring tweaks", spec.tweaks))?;
     let world_camera = WorldCamera {
-        eye: path(&scene, camera.node),
-        target: path(&scene, target),
+        eye: path(scene, camera.node),
+        target: path(scene, target),
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
     };
@@ -354,7 +358,7 @@ pub fn install(app: &mut App, install_root: &Path, spec: &Spec) -> Result<Entity
                 let name = m.texture("TDiffuseMap").or_else(|| m.texture("DiffuseMap"));
                 let texture = match name {
                     Some(name) if !textures.contains_key(name) => {
-                        let full = grid_formats::texture::read_named(&bundle, &[name.as_bytes()])
+                        let full = grid_formats::texture::read_named(bundle, &[name.as_bytes()])
                             .map_err(|e| format!("{}: {name}: {e}", spec.bundle))?;
                         let stub = scene.textures.iter().zip(&scene.wraps).find(|(t, _)| t.id == name.as_bytes());
                         // The bundle's copy, with the database node's addressing.
@@ -362,7 +366,7 @@ pub fn install(app: &mut App, install_root: &Path, spec: &Spec) -> Result<Entity
                             (Some(t), stub) => {
                                 let wrap = match stub {
                                     Some((_, &wrap)) => wrap,
-                                    None => grid_formats::texture::wrap(&bundle, t.id)
+                                    None => grid_formats::texture::wrap(bundle, t.id)
                                         .unwrap_or([grid_formats::texture::Wrap::Repeat; 2]),
                                 };
                                 Some((t.validated_dds().0, wrap))

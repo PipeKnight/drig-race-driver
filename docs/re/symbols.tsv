@@ -524,6 +524,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00476720	noise3_evaluate	func	crates/grid-app/src/camera_noise.rs:114 grid-app::camera_noise::Generator	docs/FRONT_END_FLOW.md:182	F812	[D]	Generator	0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
 0x00477940		func	not ported	docs/GARAGE_WORLD.md:25		[V]		[V] 0x4CC8E0 fills the `dynamic_screen_list` with an item for each `targetzone_01..99` found that has `magnets`. The garage named items are matched through 0...
 0x00477B80		func	not ported	docs/FRONT_END_FLOW.md:311		[V]		up `loading_stats` through FUN_00477B80 and reads exactly these keys (`definedanimations` to
+0x004787A0	measure_fe_play_to_span	func	not ported	docs/GARAGE_WORLD.md:48	F1033	[V]		FEPLAYTOTRIGGERS duration callback: advances the measured key cursor and returns the absolute span.
 0x00478990		func	crates/grid-formats/src/osd.rs:199 grid-formats::osd	docs/RACE_HUD.md:890		[D]		lookup by nickname (0x478990) [D]. Empty for other animations.
 0x00479930	screen_back_sound	func	crates/grid-app/src/career_screen.rs:3464 grid-app::career_screen::sounds ; crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio ; crates/grid-app/src/hud_sound.rs:50 grid-app::hud_sound::menu_cue	docs/AUDIO_RESEARCH.md:2308	F772	[V]		screen back 0x479930, `ScreenOverlay` 0x49CFA0 / 0x4936A0), played now.
 0x004799E0	screen_enter_whoosh	func	crates/grid-tools/src/hud_audio.rs:245 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2306	F772	[V]		not a function entry in the master analysis; Base screen enter (0x4799E0) and leave (0x479A10).
@@ -647,7 +648,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C9950	load_estimate_a	func	not ported	docs/FRONT_END_FLOW.md:323	F821	[D]		estimate (manager +0xC, 0x4C9950/0x4C9960) the timers are fitted into the time left (+0x218)
 0x004C9960	load_estimate_b	func	not ported	docs/FRONT_END_FLOW.md	F821	[D]		load estimate getter used to fit the stat timers (not ported: no estimate)
 0x004C9A70	param_read_vector	func	crates/grid-app/src/fe_world.rs:244 grid-app::fe_world::group_vector	docs/FRONT_END_FLOW.md:131	F819 F813	[D]	group_vector	reader 0x4C9A70 stores them in that order, whatever the file's comment
-0x004CA6A0		func	not ported	docs/FRONT_END_FLOW.md:364		[V]		game+0xBA0 (read by FUN_004C9930) equals 1 and the predicate FUN_004CA6A0 on game+0xA0 is true.
+0x004CA6A0	can_show_loading_standings	func	not ported	docs/FRONT_END_FLOW.md:391	F1033	[V]		Eligibility gate used by StateLoadingScreenSelect; mode is checked by the caller.
 0x004CAD80	available	func	crates/grid-tools/src/flashback.rs:72 grid-tools::flashback::available ; crates/grid-app/src/replay.rs:276 grid-app::replay	docs/FLASHBACK.md:68	F366	[D]		0x542A00: 0x937150 and 0x4CAD80).
 0x004CADD0		func	not ported	docs/FLASHBACK.md:70		[D]		Using one: `used += 1` (0x6A2260) through 0x4CADD0, called only from 0x59AFA0 [D], the enter
 0x004CB040		func	not ported	docs/CAREER_RESEARCH.md:236		[V]		+0xB0 (0x4CB040). Routine A (0x665560) and B (0x665890) add the event's credited money after each
@@ -846,6 +847,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00581E30	finish_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:42	F1031	[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, saves the previous zone, writes the destination immediately, clears the pending flag and...
 0x00581E40	enable_garage_thumb_tweak	func	not ported	docs/GARAGE_WORLD.md:42	F1031	[V]		[V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, saves the previous zone, writes the destination immediately, clears the pending flag and...
 0x00582750	restore	func	crates/grid-app/src/camera.rs:491 grid-app::camera::restore	docs/CAMERA_VIEWS.md:82	F349	[D]		view falls back to the first visible one, 0x582750) and saved at the end
+0x00582A70	pick_garage_load_step	func	not ported	docs/GARAGE_WORLD.md:33	F1033	[V]		Verified garage loader dispatch; see GARAGE_WORLD.
 0x00582BF0	race_setup_pick_osd_kind	func	crates/grid-app/src/race_osd.rs:279 grid-app::race_osd::lap_layout	docs/RACE_HUD.md:597	F825 F814 F810	[D]		an offline event (T 2, written by 0x611F30 through 0x582BF0 for every
 0x00582C90		func	not ported	docs/FRONT_END_FLOW.md:370		[V]		its enter method 0x582C90 registers with the `limbo` component, passes the type to the
 0x00582D20		func	not ported	docs/FRONT_END_FLOW.md:376		[V]		its message handler 0x582D20 clears the flag on a `complete` message.
@@ -873,6 +875,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0058E2E0	terminal_damage_delay_link	func	crates/grid-app/src/post_race.rs:199 grid-app::post_race::WRECK_AFTER_REST	docs/RACE_HUD.md:506 ; docs/REPLAY.md:471	F794 F770	[D]	WRECK_AFTER_REST	... and returns "done" this long after the rest (0x58E2E0) [D].
 0x0058ECCE		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x0058EB60; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x0058EE83		func	not ported	docs/GARAGE_WORLD.md:44				not a function entry in the master analysis; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
+0x0058EFB0	enter_garage_prepare	func	not ported	docs/GARAGE_WORLD.md:33	F1033	[V]		Verified garage loader dispatch; see GARAGE_WORLD.
 0x0058F070	init_garage_zone_state	func	not ported	docs/GARAGE_WORLD.md:41	F1031	[V]		[V] `register_garage_zone_factory` (0x5AFDC0) registers `create_garage_zone_state` (0x5AD6B0), which allocates 0x48 bytes and calls `init_garage_zone_state` ...
 0x00596440	vehicle_lights	func	crates/grid-tools/src/environment.rs:74 grid-tools::environment::vehicle_lights ; crates/grid-app/src/dash.rs:326 grid-app::dash::backlight_on	docs/COCKPIT.md:295 ; docs/TRACK_ENVIRONMENT.md:98	F678	[V]		the car lights on at the start (0x596440 → 0xA08DA0). The lighting
 0x00596A40	state_instant_replay_enter	func	not ported	docs/REPLAY.md:473 ; docs/FLASHBACK.md:252	F794 F780 F778	[D]	request_terminal	not a function entry in the master analysis; and its exit (terminal). The silent replay's enter 0x596A40 (its arguments read by 0x57B1B0:
@@ -993,6 +996,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005E4DD0		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:36				| 0x005E4DD0 | `bind_message` | Binds a message class to a handler. |
 0x005E7F30		func	not ported	docs/FRAME_STEPPING.md:24 ; docs/LAUNCH_AND_GRID_START.md:12 ; docs/CAR_MANAGER.md:21	F543 F280	[O]		Physics task `5E7F30` is one of the per-frame tasks. Task objects have a three-slot vtable, and
 0x005E7F97		label	not ported	docs/CONTACT_GROUPS.md:13				inside 0x005E7F30; The registered car job uses `A0A290`, whose pointer occurs at method-table`D1543C`; no direct branch or literal occurrence of synchronous`A09A80` was found b...
+0x005E8980	read_profile_team_name	func	not ported	docs/FRONT_END_FLOW.md:278	F1033	[V]		Verified loading fact mask gate; see FRONT_END_FLOW.
 0x005E8AB0	pps_controller_set_instant	func	not ported	docs/FLASHBACK.md:172		[O]		TerminalFX_01 share chain Type2 [O]. A duration ≤ 0 sets the effect at once (0x5E8AB0). The
 0x005E8B10	PostprocessRegisterGlobalLuminanceScale	func	not ported	docs/ORIGINAL_POSTPROCESS.md:422		[D]		E5EBE8, registered by `0x5E8B10` with the daynight manager. The writer at
 0x005E8BE0	pps_transition_start	func	not ported	docs/FLASHBACK.md:140		[D]		0x5E8BE0): `restoreInGameCamera` calls 0x92D110(0,0) and restores the saved in-game camera
@@ -1114,6 +1118,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0061FD50	subscribe_terminal_damage	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:442				`TerminalDamageMessage` (helper 0x61FD50, type name at 0xCB14FC) → 0x41BC70 → 0x417C10;
 0x00620A20	rear_view_mirror_slot_visitor	func	not ported					note: scene visitor (vtable 0xCE41E0) -> 0x5F9F80 for render nodes
 0x00628EF0	licence_covers_rank	func	not ported	docs/CAREER_RESEARCH.md:763	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
+0x00628F20	loading_fact_profile_flag	func	not ported	docs/FRONT_END_FLOW.md:277	F1033	[V]		Verified loading fact mask gate; see FRONT_END_FLOW.
 0x00629490	car_views_restore	func	not ported	docs/FLASHBACK.md:141		[D]		(global 0xE6E000, 0x823360 → 0x82CFB0 on the car) and the car views (0x629490);
 0x006298D0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:186				effects stopped, `0x6298D0`); effective reduction distance = reductionDist·budget.
 0x0062A5D0	is_le_mans_24	func	crates/grid-tools/src/series.rs:73 grid-tools::series::is_le_mans_24	docs/LE_MANS.md:76		[V]		not a function entry in the master analysis; The time-limited Le Mans 24 Hours (free race `Le_Mans` [V 0x62A5D0]).
@@ -4310,6 +4315,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CD8304	str_replay_driver2	global	not ported	docs/FLASHBACK.md:143		[D]		the car's `replay_driver2` view (string 0xCD8304); `selectReplayCamera` calls 0x92D110(1,0)
 0x00CD83B8	race_reset_message_vtable	vtable	crates/grid-app/src/flashback.rs:667 grid-app::flashback (in capture)	docs/FLASHBACK.md:278	F794	[D]		message (0x5ACDC0, type 0xCD83B8), whose handler 0x65B2C0 reloads the
 0x00CD83D4		global	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				| 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
+0x00CD8560	state_garage_prepare_vtable	vtable	not ported	docs/GARAGE_WORLD.md:33	F1033	[V]		Verified garage loader dispatch; see GARAGE_WORLD.
 0x00CD8AC4	state_instant_replay_vtable	vtable	not ported	docs/FLASHBACK.md:254	F780	[D]		(0x7EADD0) and zeroes every device (0x7E8450); its exit 0x57B180 (vtable 0xCD8AC4 slot 10, the
 0x00CD8D38		global	not ported	docs/RACE_HUD.md:598				(a virtual, .rdata 0xCD8D38) picks M = 2, or 4 when the game mode `[game+0x23D0]+0x50` is 4 (test
 0x00CD8D60		vtable	not ported	docs/FRONT_END_FLOW.md:368		[V]		[V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
@@ -4321,6 +4327,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CDA208	state_restart_race_vtable	vtable	not ported	docs/FLASHBACK.md:276	F794	[D]		Restart Race restores the race's flashbacks [D, round 5]: `StateRestartRace` (vtable 0xCDA208,
 0x00CDA548		vtable	not ported	docs/RACE_HUD.md:500	F763	[D]		Wreck-screen delay [D]: `StateTerminalDamageDelay` (vtable 0xCDA548; 0x5A5990 is only a shared
 0x00CDA57C	state_terminal_damage_replay_vtable	vtable	not ported	docs/REPLAY.md:151	F780	[O]		6.0, `full_replay` false; states.txt:9430) [O]; `StateTerminalDamageReplay` (vtable 0xCDA57C,
+0x00CDB270	state_garage_load_coordinator_vtable	vtable	not ported	docs/GARAGE_WORLD.md:33	F1033	[V]		Verified garage loader dispatch; see GARAGE_WORLD.
 0x00CDB624		vtable	not ported	docs/CAMERA_VIEWS.md:247		[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
 0x00CDC4F8	garage_zone_state_vtable	vtable	not ported	docs/GARAGE_WORLD.md:41	F1031	[V]		[V] `register_garage_zone_factory` (0x5AFDC0) registers `create_garage_zone_state` (0x5AD6B0), which allocates 0x48 bytes and calls `init_garage_zone_state` ...
 0x00CDD720		global	not ported	docs/GARAGE_WORLD.md:45				| `StateEditGarageCarLivery` | 0xCDD720 | 0xC734B0, 0xC734D0 (registrars) |

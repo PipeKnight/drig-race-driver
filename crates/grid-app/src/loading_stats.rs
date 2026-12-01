@@ -436,22 +436,23 @@ struct Live {
 }
 
 /// Adds the panel to the loading app, lit for the world's `camera`.
-pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String> {
+pub fn install(
+    app: &mut App,
+    root: &Path,
+    camera: Entity,
+    assets: &crate::fe_world::WorldAssets<'_>,
+    labels: &crate::pause_menu::Labels,
+) -> Result<(), String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let spec = &crate::fe_world::LOADING;
-    let bytes = read(spec.package)?;
-    let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", spec.package))?;
-    let scene = osd::read_scene(&tree).map_err(|e| format!("{}: {e}", spec.package))?;
+    let crate::fe_world::WorldAssets { scene, bundle, params } = assets;
     let anim = scene.animations.iter().find(|a| a.id == ANIMATION).ok_or(format!("no {ANIMATION}"))?;
-    let lines = lines(&scene, anim)?;
+    let lines = lines(scene, anim)?;
     let common = String::from_utf8_lossy(&read("frontend/persistentdatacommon.xml")?).into_owned();
     let timing = Timing::read(&common).ok_or("persistentdatacommon.xml: no <loading_stats> times")?;
     let cycle = Cycle::new(timing, animation_events(anim, timing.animations)?, anim.default_frame);
-    let params = String::from_utf8_lossy(&read("frontend/fe_paramcontrol.xml")?).into_owned();
-    let lights = fe3d::Lights::read(&params, spec.lights, spec.zone).unwrap_or_default();
-    let bundle_bytes = read(spec.bundle)?;
-    let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{}: {e}", spec.bundle))?;
-    let cubes = osd::read_cubemaps(&bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
+    let lights = fe3d::Lights::read(params, spec.lights, spec.zone).unwrap_or_default();
+    let cubes = osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
     let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
     // fe3d reads raw (gamma-space) texels.
     let mut cube = osd_scene::cube(cube);
@@ -461,8 +462,8 @@ pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String>
         if images.contains_key(name) {
             continue;
         }
-        for t in texture::read_named(&bundle, &[name.as_bytes()]).map_err(|e| format!("{}: {e}", spec.bundle))? {
-            let wrap = texture::wrap(&bundle, t.id).unwrap_or([texture::Wrap::Repeat; 2]);
+        for t in texture::read_named(bundle, &[name.as_bytes()]).map_err(|e| format!("{}: {e}", spec.bundle))? {
+            let wrap = texture::wrap(bundle, t.id).unwrap_or([texture::Wrap::Repeat; 2]);
             let (dds, _) = t.validated_dds();
             let image = crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
                 .map_err(|e| format!("{name}: {e}"))?;
@@ -485,7 +486,6 @@ pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String>
     }
     let fonts = lines.iter().map(|l| by_name[&l.layout.font].clone()).collect();
     let stats = Stats::read(crate::settings::data_dir());
-    let labels = crate::pause_menu::Labels::load(root);
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32);
     let mut rand = Rand(seed);
     let facts: Vec<[String; 3]> =

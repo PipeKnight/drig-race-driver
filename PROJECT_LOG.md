@@ -193,6 +193,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | Entry | Date | Title |
 |---|---|---|
 | [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
+| [F1033](log/F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
 | [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 | [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](log/F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
@@ -251,7 +252,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F977](log/F0977.md) | 2026-11-27 | Content policy: separate content packs on separate hosting |
 | [F976](log/F0976.md) | 2026-11-27 | Backlog row 140: owner to test the Broski look mods |
 | [F975](log/F0975.md) | 2026-11-27 | Backlog: Broski GRID Overhaul findings (rows 138, 140, 157) |
-| [F974](log/F0974.md) | 2026-11-27 | Backlog row 138: owner to test Life Career Prestige handling and drift |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
