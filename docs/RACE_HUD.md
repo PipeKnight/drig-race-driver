@@ -1048,12 +1048,41 @@ and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in
 centimetre-space calculation, and uses zero if the XML value is absent. The installed
 `frontend/persistentdatacommon.xml` specifies it on 32 routes (e.g. Donington 0: 8.0,
 Washington 0: −4.0, Spa 0: −5.0, Spa 1: 12.0). The enter method offsets sideways/backwards
-in the constructed frame, casts vertically at the resulting x/z (0x96B7F0), applies the
-upwards offset above the hit, and sends the matrix, style and switch flag through
-`MovePauseWorldToCamera`. The generic Results state in `states.bin` requests `instant`,
+in the constructed frame, casts from y = −10,000 to +10,000 m at the resulting x/z
+(0x96B7F0), applies `upwards_offset * up.y` above the hit, and sends the matrix, style
+and switch flag through `MovePauseWorldToCamera`. The generic Results state in `states.bin` requests `instant`,
 1000 back, 0 sideways, and 215 up. This is a fixed authored world placement; the
-car-mounted `replay_roof1/2` shots belong to Stats. The selected group's asset binding
-and the final camera pose still need validation before using this anchor in DRIG.
+car-mounted `replay_roof1/2` shots belong to Stats.
+
+**Grid record binding and position check** (Fnew-verify-the-results-camera-agains-b3e0).
+The constructor 0x90AB50 writes the same A, B and C corners as
+`grid_formats::grid::Marker::corners` at `+0x20`, `+0x30`, `+0x40` respectively. The
+anchor starts halfway between `B0` and `A1`; its direction is made from the target
+halfway between `(B0 − A0 + C0)` and `C1`, after applying the route's signed Y offset
+to that target. The two records are positions in the group vector: 0x916BF0 appends
+each recognized child as it walks the native sibling links. The grid type table
+at 0xD0E3E0 names 1 `start_standing` and 2 `start_rolling`, among other types.
+The loader uses a name token, so names such as `grid_start_standing00` are valid.
+
+The local CPU probe found the parent group of the spawn marker in `grids.pssg`, took
+its first two slot children in file order, and read them with the shared marker reader.
+It then cast an upward ray through the shared `track.jpk` collision reader.
+All six reconstructed positions hit ground. Clearance after projecting the authored
+2.15-m lift onto world Y was 2.146–2.150 m. Using slot numbers `00` and `01`
+instead moved the reconstructed eye horizontally by 5.655–144.005 m.
+
+| Route | First two file-order slot IDs | Target Y correction | Pitch change from zero offset |
+|---|---|---:|---:|
+| Donington 0 | 12 / 13 | +8 cm | +2.291° |
+| Spa 0 | 19 / 18 | −5 cm | −1.432° |
+| Spa 1 | 19 / 18 | +12 cm | +3.434° |
+| Washington 0 | 02 / 00 | −4 cm | −0.711° |
+| Istanbul Park 0 | 12 / 19 | absent | 0.000° |
+| Shibuya 0 | 11 / 10 | absent | 0.000° |
+
+These are reconstructed positions; the comparison has not sampled the camera in a
+running original. The remaining order check is whether the native PSSG loader keeps the
+same sibling order, followed by wiring the verified world anchor into the Results view.
 
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey

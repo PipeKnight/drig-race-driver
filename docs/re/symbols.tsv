@@ -2776,7 +2776,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0090A250	Tracker_speedAlongLine	func	crates/grid-tools/src/race_flags.rs:218 grid-tools::race_flags	docs/RACE_RULES_RESEARCH.md:223				Velocity along the line direction, negative going backwards (0x90A250).
 0x0090A590	CatchUp	func	crates/grid-formats/src/ai.rs:549 grid-formats::ai::CatchUp	docs/AI_MISTAKES_PACING_RESEARCH.md:414 ; docs/AI_DRIVER_RESEARCH.md:379		[V]		One `catchup.xml` config (parser 0x90A590; reset defaults where absent,
 0x0090A790	catch_up	func	crates/grid-formats/src/ai.rs:592 grid-formats::ai::catch_up	docs/AI_MISTAKES_PACING_RESEARCH.md:434				The first `catch_up` config whose `user name` is `user` (loader 0x90A790);
-0x0090AB50		func	not ported	docs/PROGRESS_AND_SPAWN.md:23				Follow-up establishes that `0x0090ab50` accepts slot IDs and constructs three world points from the marker's bounding box and transform. Its output is a rect...
+0x0090AB50		func	not ported	docs/PROGRESS_AND_SPAWN.md:23 ; docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-verify-the-results-camera-agains-b3e0	[D]		Writes the shared marker corners A, B and C at +0x20, +0x30 and +0x40.
 0x0090B5B0	class_positions	func	crates/grid-tools/src/race.rs:581 grid-tools::race::class_positions	docs/RACE_RULES_RESEARCH.md:72		[V]		order [V 0x90B5B0]: the class is `vehicle_class.lemans_sort_order`
 0x0090BDB0	along	func	crates/grid-app/src/name_tag.rs:137 grid-app::name_tag::along	docs/RACE_HUD.md:541		[I]		`length` wraps to the shorter way round), as the team path's 0x90BDB0.
 0x0090BDE0	trackpos_is_ahead	func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:130	F762	[I]		the finish) is clamped to it (0x90BDE0: "is this trackpos ahead of that one").
@@ -2835,7 +2835,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00915DE0		func	not ported	docs/TOUGE.md:59				Progress direction.** 0x915DE0 reads a progress route's `direction`: +0x19 is set unless it is `reverse` (0xCB00F8).
 0x00916730		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:718				0x911690, 0x9134F0, 0x916730, 0x9169D0, 0x4061D0;
 0x009169D0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:718				0x911690, 0x9134F0, 0x916730, 0x9169D0, 0x4061D0;
-0x00916BF0	read_slot	func	crates/grid-formats/src/grid.rs:117 grid-formats::grid::read_slot	docs/PROGRESS_AND_SPAWN.md:19 ; docs/TOUGE.md:58	F407 G130	[V]		group. [V] 0x916BF0 reads a grid group's start type and the number after
+0x00916BF0	read_slot	func	crates/grid-formats/src/grid.rs:117 grid-formats::grid::read_slot	docs/PROGRESS_AND_SPAWN.md:19 ; docs/TOUGE.md:58 ; docs/RACE_HUD.md#the-native-results-camera-anchor	F407 G130 Fnew-verify-the-results-camera-agains-b3e0	[V]		Reads grid type and subroute, then appends recognized slot records in native sibling order.
 0x00916F20		func	not ported	docs/PROGRESS_AND_SPAWN.md:23 ; docs/VEHICLE_STATE.md:25				Follow-up establishes that `0x0090ab50` accepts slot IDs and constructs three world points from the marker's bounding box and transform. Its output is a rect...
 0x00916FE0		func	crates/grid-tools/src/virtual_race.rs:327 grid-tools::virtual_race::LapEstimator ; crates/grid-tools/src/race.rs:142 grid-tools::race::estimate_laps	docs/RACE_RULES_RESEARCH.md:104				every competitor with skill 1.0 (0x916FE0).
 0x00917000		label	not ported	docs/AI_CHOREOGRAPHER_PORT.md:68				inside 0x00916FE0; | Catch-up (catchup.xml, 0x90A000–0x917000, race manager 0x5C5000) | Engine torque factor per AI from its gap to the player, clamped 0.1–2.0, written to engi...
@@ -4584,6 +4584,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D0DE88		global	not ported	docs/TRACK_LOD.md:54				`LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 0x00D0DEA0		vtable	not ported	docs/VEHICLE_STATE.md:19				The resulting bounded snapshot confirms twelve populated indexed components, consistent with the observed twelve-car race. All 56 requested blocks were reada...
 0x00D0E390		global	not ported	docs/DISCIPLINES.md:477				microseconds (0x908450: × 1e6 in 0xD0E390, truncated by 0xBF7786) into +0x28 + 8·i, summed into
+0x00D0E3E0	grid_group_types	global	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-verify-the-results-camera-agains-b3e0	[D]		Ordered ID/string pairs for standing, rolling, test drive, midnight touge, drift intro, generic start and retirement groups.
 0x00D0E77C		vtable	not ported	docs/SPEECH_AUDIO_RESEARCH.md:441				`RaceResults` (helper 0x46CCE0, vtable 0xD0E77C) → 0x41BC60, which only returns 1;
 0x00D0E898		vtable	not ported	docs/RACE_RULES_RESEARCH.md:42 ; docs/SPEECH_AUDIO_RESEARCH.md:209	F308	[V]		Race entry getters are those of docs/RACE_RULES_RESEARCH.md §1 (vtable 0xD0E898).
 0x00D0E998		global	not ported	docs/TOUGE.md:58				Grid groups.** 0x916BF0 parses a grid group's name: a start-type table, then `atoi` of the text after `subroute_` (0xD0E998) into +0x34.
