@@ -1,6 +1,6 @@
 # GRID World 3D scene (the garage) and the livery 3D preview
 
-10 November 2026, Claude Code (F809). This is static analysis only, from the master Ghidra project and the game files; there was no live run. Code: none yet. The port's career screen draws text lists (CAREER_SCREEN.md).
+Static analysis from the master Ghidra project and the game files (F809, F1031); there was no live run. The port draws the livery carousel in original art, but the career pages are still text lists (CAREER_SCREEN.md).
 
 This doc covers what draws behind the GRID World menus and the livery designer, and what the port needs to draw it. Tags: [V] verified in code, [O] observed in the files, [I] interpretation.
 
@@ -22,8 +22,7 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
 - [V] 0x4CCD80 loads the garage bundle `frontend/b_garage_%02d.pssg` once, when its flags allow it (+4/+5/+6 clear, +7 set), and then clears +7.
   - [O] The three bundles are the same size (999,645 bytes). Each holds the CUBEMAPTEXTUREs `ref_garage_sharp.dds` (DXT1 512) and `ref_garage_soft.dds` (DXT1 256).
   - [O] The generic `frontend/b_garage.pssg` is 28.9 MB with 1100 textures: the 52 livery pattern pictures `liv_pattern_pattern_N` (docs/LIVERY_CAROUSEL.md) and the `car_free_race_*` pictures among them; the rest is not surveyed.
-- [V] 0x4CC8E0 fills the `dynamic_screen_list` with an item for each `targetzone_01..99` found that has `magnets`. The garage named items are matched through 0x477940("garage", name).
-  - [I] These are the garage zones that the zone cameras move between (`garage_zone_manager`; StateGarageZone).
+- [V] 0x4CC8E0 checks `targetzone_01..99` for `magnets` and populates the corresponding magnet lists with matching items from `dynamic_screen_list`. It checks the raw item name and the garage-specific name from 0x477940.
 - [V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
   - 1: the garage's `ref_garage_sharp.dds` and `ref_garage_soft.dds`.
   - 2: one texture from +0x1CC→+0x138.
@@ -34,14 +33,24 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
 - [O] The flow.xml loader states are garage_prepare, garage_load_coordinator, garage_load_audio, garage_load_cars, garage_load_track, garage_load_patch_up and garage_wait_for_load (FRONT_END_FLOW.md).
 - [O] fe_paramcontrol.xml has a lighting group for each garage (`garage_01` from line 2, `garage_02` from 226, `garage_03` from 449). hud's fe3d `Lights::read` reads these groups.
 
-## Code references not followed yet
+## Navigation and camera dispatch (F1031)
 
-[O] code references to strings; their roles are not analysed yet:
+- [O] `system/states.bin` defines 16 `StateGarageZone` IDs. `system/flow.bin` refers to 14 of them at 34 nodes. Flow nodes refer to the ID (e.g. `g_zone_career`), not to the class name. The ten destinations are Main 1, Career 2, Multiplayer 3, Options 4, Extras 5, Car Select 6, Le Mans 8, Podium 21, Liveries 22 and Cars 23. The entries for the same destination can differ: the forced career/livery/podium states declare `instant=true`, `g_zone_carselect_s` declares `smooth=true`, and some states set `thumbTweakInZone=false`.
+- [O] `feNonPersistentDatabase.pssg` and `fe_DLC_0.pssg` both contain static `camera=zone_NN` and `target=zone_NN` identifiers and `enter_NN`/`exit_NN` names for all ten zones. Both also contain eight directed-pair camera names of the form `camera=zone_AA-BB`: 01–02/03/04/05/21 and 02–21/22/23. This is a name census only: it does not establish run direction, reversal, or the fallback when an authored animation is missing. In the PSSGs, the camera/target names contain `=`; the runtime component paths below use `camerazone_`/`targetzone_`. Their binding still needs to be traced.
+- [V] `find_garage_zone_manager` (0x4CE080) checks whether the named manager exists. Its current zone is the integer at +8. The assembly around 0x58158B compares the destination with this value, skips the dispatch if equal, and otherwise updates the value and sends `enter_NN` on `G`.
+- [V] `register_garage_zone_factory` (0x5AFDC0) registers `create_garage_zone_state` (0x5AD6B0), which allocates 0x48 bytes and calls `init_garage_zone_state` (0x58F070). The constructor installs `garage_zone_state_vtable` (0xCDC4F8). Its parser `read_garage_zone_state` (0x581DD0) reads `zone` at +0x38, `instant` at +0x44, `smooth` at +0x45 and `thumbTweakInZone` at +0x46. Defaults are −1, false, false and true.
+- [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and sets the countdown at +0x3C to 10. Only a changed destination calls `dispatch_garage_zone_transition` (0x589390). If `smooth` is set and the previous zone is nonnegative, the latter sends `zone_AA_BB_s`; otherwise it delegates to 0x586E70. `handle_garage_zone_message` (0x586DC0) consumes `complete` only when pending; its callback `finish_garage_zone_transition` (0x581E30) clears pending. `tick_garage_zone_transition` (0x57FC60) also clears pending once its float countdown goes below zero. A separate destination-number message calls `enable_garage_thumb_tweak` (0x581E40), where the thumb-tweak flag gates a camera-control message.
+- [V] `dispatch_normal_garage_zone_event` (0x586E70) sends `enter_BB` for a negative previous zone and `zone_AA_BB` otherwise. Neither this function nor 0x589390 reads `instant`; the consumer of that flag remains open. [O] The raw base nonpersistent package contains 45 pair-event names, including both `zone_01_02` and `zone_02_01` and one `_s` form, `zone_21_06_s`. This is a separate namespace from the eight camera names; an event may exist without a dedicated camera of the same pair name.
+- [V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0x9D is set and sends `enter_NN` on `G`. A separate garage-exit path at 0x59FAB0 sends `exit_NN` for a positive current zone.
+- [V] The shared screen hooks at 0x5105B0 and 0x5106C0 use `attach_garage_screen` (0x4CF220) and `detach_garage_screen` (0x4CF2B0). Attach names the screen slot `l0` or `l1`, emits a message on `G.targetzone_NN.m{0,1}.<screen component>`, returns the zone and slot for teardown, and toggles the slot. Detach uses the saved zone and slot, even if the manager's current zone changed.
+- [V] The screen hook at 0x510630 resolves a garage-specific suffix and calls `send_garage_camera_target` (0x4CF310). The message carries `G.camerazone_NN<suffix>` and `G.targetzone_NN<suffix>` (bare paths if no suffix was found), plus a third caller-supplied value. The receiver and the meaning of that third value remain open.
+
+## Remaining code references
 
 | String | String VA | Referenced at |
 |---|---|---|
 | `GarageLocationManager` | 0xCC34F8 | 0xC6E720 |
-| `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
+| `garage_zone_manager` | 0xCC1350 | 0x5882F7, 0x58EE83, 0x5AD4D0 |
 | `StateEditGarageCarLivery` | 0xCDD720 | 0xC734B0, 0xC734D0 (registrars) |
 | `StateGarageZone` | 0xCDD9D4 | 0xC73BD0, 0xC73BF0 (registrars) |
 | `pregarage` | 0xCC1D0C | 0x4D75E0 |
@@ -69,7 +78,7 @@ These steps are shared by all three garages and every car:
 1. A scene-only route. The race pipeline opens race files unconditionally: routesplit.pssg is already optional (main.rs), while progress_track.xml, the AI files and track.jpk are not.
    - Observed: `grid-app --route tracks/frontend/garage_02/route_0 --render …` stops with "The system cannot find the file specified" (local/livery-3d/garage-probe/run2.log; the same for garage_01).
    - Needed: a loader for land/objects/sky/lighting with the player's car at `grid_start_standing_0` and no race systems.
-2. The garage cameras: the intro approach spline, and the zone cameras from `garage_zone_manager` / `targetzone_NN` (the code references above).
+2. The garage cameras: the intro approach spline and the zone cameras. Trace the `instant` consumer and how pair events pick a camera/target and a key range, then use the shared `grid-formats::osd` readers for pose and channels. Check both directions of an authored pair, a pair with no dedicated camera, and same-zone screen replacement before enabling this in the normal front end.
 3. The front-end look: fe_paramcontrol `garage_0N` lights and the `ref_garage_*` cubes (mode 1) through hud's fe3d module. Do not make a second copy of its shaders.
 4. The career screen draws the menus over that scene instead of over its plain background. The livery pages then also show the car with the edited livery (the livery textures are F799's).
 

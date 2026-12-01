@@ -42,6 +42,10 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   Demolition Derby; Le Mans 24 Hours (race type 3, F429/F430). Circuit series F401/F457.
 - Career (GRID World) screen with events, fields, payouts, head-to-heads, driver offers, eBay Motors,
   Flashback Bonus, Le Mans selection events and class positions (F424–F522).
+- Original UI restoration (F1031): GRID World still uses the port's text-list layout. The original
+  zone states, screen slots and garage camera/target messages are now mapped in
+  [garage navigation](docs/GARAGE_WORLD.md#navigation-and-camera-dispatch-f1031). Next: recover the
+  transition playback and bind the original cameras and targets through the shared front-end reader.
 - Front end: event menu (Race Day) with Race Options Difficulty and Grid Position; every screen
   fades through black with "Loading" and hands off to the next window without a desktop gap;
   launcher races return to the menu (F756, docs/SCREEN_FLOW.md). The career screen does not use it yet.
@@ -185,6 +189,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](log/F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
 | [F1029](log/F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
 | [F1028](log/F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
@@ -244,7 +249,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F974](log/F0974.md) | 2026-11-27 | Backlog row 138: owner to test Life Career Prestige handling and drift |
 | [F973](log/F0973.md) | 2026-11-27 | Backlog row 138: Life Career mod ideas as data-driven extras |
 | [F972](log/F0972.md) | 2026-11-27 | Phone: CPU batch 1 pairs 1-5 and the parallel-finish soak |
-| [F971](log/F0971.md) | 2026-11-27 | Backlog row 138: any track and any car in Race Day extras |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
