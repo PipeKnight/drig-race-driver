@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1040](F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
 | [F1038](F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
 | [F1037](F1037.md) | 2026-12-01 | Prepush docs tier checks the fidelity backlog table |
