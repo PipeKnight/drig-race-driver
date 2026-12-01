@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1045](log/F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
 | [F1044](log/F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 | [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 | [F1042](log/F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F988](log/F0988.md) | 2026-11-27 | Phone mirror-off default confirmed in the GPU ranking |
 | [F987](log/F0987.md) | 2026-11-27 | Phone: ADPF, CPU batch 2, scale step and mirror confirm on the F983 APK |
 | [F986](log/F0986.md) | 2026-11-27 | Report fidelity backlog completion in CI and link DRIG catalog mentions |
-| [F985](log/F0985.md) | 2026-11-27 | Refresh pacing: the drawable wait is not frame work; re-anchor after a missed refresh |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

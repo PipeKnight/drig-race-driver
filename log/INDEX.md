@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1045](F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
 | [F1044](F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 | [F1043](F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 | [F1042](F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
