@@ -175,7 +175,20 @@ Exit code 0 when every check passed.
 | docs | no cargo: `git diff --check` (conflict markers fail, whitespace is listed), relative Markdown links on added lines must exist (links into `local/` are skipped), changed `.ps1` files must parse, changed `.py` files must parse, `tools/log_entry.py check` when that tool exists, `tools/fidelity_progress.py` (the table check of the "Fidelity backlog items" workflow) when `docs/FIDELITY_BACKLOG.md` or that tool changed (F1036), no text file under `third_party/` may contain CR (F877) | `docs/`, `log/`, `*.md`, LICENSE, .git* files, `.github/` (the CI workflow, no cargo input), launchers `*.cmd` (the build gate smoke-runs them), `android/` (no cargo check covers it: build an APK), `tools/` scripts that no Rust code names (comments do not count) |
 | crate | that crate's release tests with `--include-ignored` and `cargo clippy --release -p CRATE --all-targets -- -D warnings`; for grid-app also the render smoke (below) | `crates/grid-app/**` and `settings/**` (grid-app's tests read the profiles); `crates/grid-probes/**` (Clippy only); grid-tools binaries other than grid-opponent-race and grid-soak; grid-formats `tests/`/`examples/` |
 | workspace | the whole release test suite, workspace Clippy and the render smoke | grid-formats modules the simulation cannot reach; a `tools/` file named by Rust code outside comments |
-| full | workspace + `cargo build --release -p grid-tools --bin grid-opponent-race --bin grid-soak`, the identity check against `tools/identity.tsv`, `grid-soak quick` | `crates/grid-world/**`, the grid-tools library and its race/soak binaries, sim-reachable grid-formats modules and `lib.rs`, Cargo.lock, Cargo.toml files, build.rs, rust-toolchain, `.cargo/`, `tools/identity.tsv`, and any path the table does not name |
+| full | workspace + `cargo build --release -p grid-tools --bin grid-opponent-race --bin grid-soak`, the identity check against `tools/identity.tsv`, `grid-soak quick` | `crates/grid-world/**`, the grid-tools library and its race/soak binaries, sim-reachable grid-formats modules and `lib.rs`, the root Cargo.toml, rust-toolchain, `.cargo/`, `tools/identity.tsv`, and any path the table does not name |
+
+**Dependency changes (F994 item 2).** `third_party/<crate>/**` (the vendored patches),
+Cargo.lock, `crates/*/Cargo.toml` and `crates/*/build.rs` used to be full. Now
+`tools/dep_affected.py` maps them through Cargo.lock's reverse dependency graph to the workspace
+members that use the changed packages (for Cargo.lock: the packages whose entry changed against
+the merge base): crate tier when those are only grid-app and grid-probes, full otherwise, and
+full when the graph cannot be read. `LICENSES/**` and `third_party/README.md` are docs. In the
+week before F994, 8 of the 12 failed full gates were full only because of `third_party/` paths and
+3 more because of Cargo.lock/Cargo.toml together with `third_party/`; those patches (bevy_render,
+bevy_pbr, wgpu-core) reach grid-app alone, so those 8 now take the crate tier [grid-app]; the
+other 3 depend on which packages their Cargo.lock change touched.
+A passing higher tier covers the lower ones through the pass cache (below). Self-test:
+`py -I tools/dep_affected.py --self-test`.
 
 Why these rules. The crate graph is grid-formats → grid-tools → grid-app and grid-world →
 grid-tools; grid-world has no dependencies, grid-probes depends on formats, world and tools, and
@@ -291,31 +304,121 @@ other modules) that regex parsing cannot give safely. With the split it could sa
 A gate used to test the base it had been rebased on before it queued for the build lock. When
 another session's code commit reached main during that wait, `log_entry.py check --fix`
 renumbered the entry, the key changed and the whole gate ran again. `tools/push_main.ps1` does
-the AGENTS.md push flow in one command and takes the lock before the rebase:
+the AGENTS.md push flow in one command and takes the push lock before the rebase:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1          # rebase, check, push
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1 -DryRun  # everything but the push
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1 -NoBatch # this commit's gate alone
 ```
 
+0. Precheck (F994 item 5), once, before any queue: `prepush -Precheck` runs sanity and the
+   changed crates' own Clippy and tests (see "Why full gates failed" below). A failure stops here
+   without queue time. It does nothing for the docs and crate tiers (the gate is the same work)
+   or when a recorded pass covers it; `-NoPrecheck` skips it.
 1. fetch, rebase onto origin/main; a stop on `log/` or `PROJECT_LOG.md` is resolved with
-   `log_entry.py check --fix`, any other conflict aborts the rebase and fails. A renumbered entry
-   is amended into HEAD as the owner, and the old number in the commit message is replaced.
+   `log_entry.py check --fix`, any other conflict aborts the rebase and fails. `check --fix` then
+   numbers the new entries (`log/new-<slug>.md`, below) and renumbers taken ones; the result is
+   amended into HEAD as the owner, and `Fnew-<slug>` or the old number in the commit message is
+   replaced.
 2. `prepush -Plan`; when cargo steps will run (tier crate and up, no cached pass) it takes the
-   build lock (tier limit + 10 min) and goes back to 1.
-3. prepush runs nested in that lock (it does not give it back before `grid-soak quick`).
-4. fetch again; when main moved, give the lock back and repeat (at most `-MaxRounds`, 5);
-   otherwise push HEAD:main before giving the lock back.
+   push lock (twice the tier limit + 60 min) with priority and goes back to 1. While it waits,
+   its commit is listed in the merge queue.
+3. Merge queue (item 7): the holder cherry-picks up to `-BatchMax` (3) queued commits of other
+   sessions onto its own (their entries numbered as in 1) and runs one gate for all of them.
+4. `prepush -NoFetch -Priority`: the build lock while compiling, the gpu lock while testing,
+   both queued before every ordinary waiter (item 3).
+5. fetch again; when main moved, give the lock back and repeat (at most `-MaxRounds`, 5);
+   otherwise push HEAD:main before giving the lock back, and write each batched session's
+   result.
 
-Every session's code gate runs under the lock, so while one holds it no other session's code
-reaches main and the push goes through on the first round. Docs-only pushes and pushes from
-outside the lock (owner pull requests, Codex) can still move main; a docs-only move costs
-seconds through the pass cache. Exit 0 after the push; the last line is
-`push_main: PUSHED <head> onto <base> in N s` (or `DRY RUN: …`).
+Every session's code gate runs under the push lock, so while one holds it no other session's
+code reaches main and the push goes through on the first round. Docs-only pushes and pushes from
+outside the lock (owner pull requests, Codex) can still move main; a docs-only move costs seconds
+through the pass cache. A push_main of the old flow holds the build lock for its whole gate
+instead; both still see each other's pushes through the round's final fetch. Exit 0 after the
+push; the last line is `push_main: PUSHED <head> onto <base> in N s` (or `DRY RUN: …`).
+
+**Merge queue (F994 item 7).** A waiting push_main writes
+`C:\cargo-build\push-lock\pending\<ticks>-<pid>.json` (pid and start time, checkout, HEAD,
+base, its commits, tier). The holder, after its own rebase, takes the oldest live entries that
+have no result yet, fetches their commits from the waiter's checkout when they are not in its
+object store, cherry-picks them (`--allow-empty`; a conflict skips that entry), numbers their
+log entries and plans again (the tier is the highest of the batch). After the push it writes
+`<entry>.result.json` (`pushed`, the new main); the waiter, when it gets the lock, sees the
+result, moves its branch to origin/main (`reset --keep`) and reports
+`push_main: PUSHED (batched by pid N …)`. A failed batch gate writes `batch-failed` for each
+batched entry, resets to the holder's own commit and runs its gate alone; a batch-failed entry
+is never batched again and runs its own gate when its turn comes. A waiter of the old flow
+writes no entry and is never batched. Cost: a batch of n saves n−1 gates when it passes and adds
+one gate when it fails; the precheck stops most failing commits before they queue.
+`tools\push_main_test.ps1` (temporary origin, three clones, stub prepush that records its gates)
+checks a two-commit batch (one gate, both pushed, the waiter reports the batched push) and the
+fallback (a batch with a failing commit: three gates, the good commit pushed alone, the bad one
+fails its own gate).
+
+**Log numbers at push time (item 4).** `py -I tools/log_entry.py new "Title"` writes
+`log/new-<slug>.md` (slug: the title's words, at most 32 characters, plus 4 random hex digits)
+headed `Fnew-<slug> Title (date, author).`; `--series G` writes `Gnew-<slug>`. Refer to the entry
+as `Fnew-<slug>` (or link the file) until it is pushed. `check` without `--fix` accepts such
+files (it notes that each gets its number at push) but fails on the placeholder bullet or a
+header without the token. `check --fix` (push_main step 1) gives each the next free number,
+writes `log/F<nnnn>.md`, deletes the new- file, replaces the token and the link in every file the
+change touches (BOM and CRLF kept), stages all of it and prints
+`numbered Fnew-<slug> -> F<n>: log/F<nnnn>.md`. Two sessions no longer take the same number, so
+the rebase conflict on `log/` and the renumbering of mentions disappear. An old push_main still
+works: its `check --fix` call numbers the file and its amend commits the staged result.
+`new --numbered` (or `--number N`) keeps the old behaviour. Self-test:
+`py -I tools/log_entry_test.py`.
+
+### Why full gates failed (F994 item 5)
+
+Data: every prepush `summary.md` under C:\Dev, the Codex worktrees and E:\DRIG-local (512 runs),
+20–27 November 2026: 35 full gates, 23 passed, 12 failed (crate tier 86 passed, 17 failed;
+docs 34 and 7). The 12 failures:
+
+| Failed step | Count | Where |
+|---|---|---|
+| clippy-workspace | 4 | grid-app 3, grid-formats 1 |
+| test-workspace | 6 | all in `grid-app --bin grid-app`: the test binary crashed 3 times (STATUS_STACK_OVERFLOW twice, STATUS_ACCESS_VIOLATION once), `bin_buffers_follow_scene_changes`, `adpf::tests::target_from_env`, `mobile::tests::test_apps_get_the_large_stack_compute_pool_before_any_test` |
+| sanity | 2 | an unmerged file left by a rebase; a stale log index |
+
+- They came from three checkouts working on render changes (6, 5 and 1 failures): the same
+  change was gated again and again, each time a full gate with up to 45 min of tests.
+- Why full: 8 only because of `third_party/` patches (bevy_render, bevy_pbr, wgpu-core), 3
+  because of those plus Cargo.lock/Cargo.toml, 1 because of grid-formats' lib.rs. None touched
+  the simulation.
+- 10 of the 12 failed in the changed crate's own Clippy or tests, which the crate tier runs in a
+  median 397 s against 1310 s for a full gate, and the 2 sanity failures take seconds.
+
+Changes: item 2 sends such patches to the crate tier [grid-app]; push_main runs
+`prepush -Precheck` before it queues for the gate. Precheck runs sanity, then Clippy and the
+tests of the changed crates only (paths under `crates/<name>/` and the members a dependency
+change reaches; grid-app and grid-formats as in the crate tier, grid-tools `--lib --bins`,
+grid-world `--lib`, grid-probes Clippy only), without priority, and records its pass, so the
+gate later skips those steps through the pass cache. It does nothing when the gate's tier is
+docs or crate (the gate is the same work), when a recorded pass covers it, or when no crate
+changed. Sessions should still run `cargo td -p CRATE` while working (AGENTS.md "Check levels").
 
 ### Build lock
 
 The PC is memory-bound, so cargo builds run one at a time across all checkouts.
+
+**Three locks (F994 items 1 and 3).** The build lock used to cover a gate's test runs and
+every A/B measurement too, so sessions waited for minutes of test execution that needed no
+compiler. Now `build_lock.ps1` has three locks, each with its own folder (lock, queue,
+holds.log): `build` (`C:\cargo-build\build-lock`; compiling: build, check, clippy, doc,
+`cargo test --no-run`), `gpu` (`C:\cargo-build\gpu-lock`, `-Gpu` on the wrapper,
+`Enter-BuildLock -Kind gpu`; test runs, the render smoke, captures, A/B and timing runs) and
+`push` (`C:\cargo-build\push-lock`; push_main's rebase..push). Lock order is push → build → gpu;
+a holder of a later lock that asks for an earlier one is refused, so no two holders wait for
+each other. prepush compiles each test step with `cargo test … --no-run` under the build lock and
+runs it under the gpu lock, so another session compiles while a gate's tests run. A measurement
+that must not overlap a compile adds `-Exclusive` (build lock, then gpu lock); otherwise the
+release line and the gpu `holds.log` say how many seconds of the hold overlapped a build-lock
+hold. `-Priority` (push gates) queues before every ordinary waiter; a holder is never
+interrupted, and old clients sort priority entries first too. `-Status` prints all three.
+`tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order.
 `tools/build_lock.ps1` holds `C:\cargo-build\build-lock\lock` open without write sharing for
 the duration of a build; Windows closes the handle when the holder dies, so a crash never leaves
 a stuck lock (a leftover file of a dead pid is reported as stale and taken over). Waiters queue

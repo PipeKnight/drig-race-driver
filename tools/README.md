@@ -32,7 +32,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [owner_queue.py](owner_queue.py) | Print the owner's open queue: docs/OWNER_QUEUE.md items plus open owner rows of the fidelity backlog. | [OWNER_QUEUE](../docs/OWNER_QUEUE.md) |
 | [prepush.ps1](prepush.ps1) | Pre-push checks, scaled to what the branch changed (docs/TOOLCHAIN.md "Pre-push tiers"). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [prune_build_dirs.ps1](prune_build_dirs.ps1) | Delete cargo build dirs under C:\cargo-build that no live checkout uses. | [DISK_USAGE](../docs/DISK_USAGE.md) |
-| [push_main.ps1](push_main.ps1) | Rebase onto origin/main, run prepush and push HEAD to main, holding the build lock from the rebase to the push. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [push_main.ps1](push_main.ps1) | Rebase onto origin/main, run prepush and push HEAD to main, holding the push lock from the rebase to the push. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [rebuild_macos.py](rebuild_macos.py) | Rebuild fresh origin/main as a private macOS DMG without changing the current checkout. | [MACOS](../docs/MACOS.md) |
 | [release_playable.ps1](release_playable.ps1) | The coordinator's playable release: merge origin/main, rebuild the PC prototype, refresh the portable copy, build both private APKs and draft the log entry … | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [scenario_progress.py](scenario_progress.py) | Run the versioned gameplay scenario suite and report its results. | [PROGRESS](../docs/PROGRESS.md) |
@@ -578,6 +578,7 @@ description is the first header found. Rows with a single file are validators wi
 | commit | Git hook checks for every commit (pre-commit and commit-msg; docs/TOOLCHAIN.md "Git hooks"). | [hooks/check_commit.py](hooks/check_commit.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | deck_estimate | Steam Deck estimate analysis: per-configuration table of a tools/deck_estimate.ps1 run and its Deck scaling. | [deck_estimate.py](deck_estimate.py) | [STEAM_DECK_ESTIMATE](../docs/STEAM_DECK_ESTIMATE.md) |
 | deck_estimate | Steam Deck estimate: runs the phone bench's race on CPU/GPU stand-ins of this PC and scales it to the Deck (docs/STEAM_DECK_ESTIMATE.md). | [deck_estimate.ps1](deck_estimate.ps1) | [STEAM_DECK_ESTIMATE](../docs/STEAM_DECK_ESTIMATE.md) |
+| dep_affected | Workspace crates a dependency change can affect (F994 item 2), for tools/prepush.ps1. | [dep_affected.py](dep_affected.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | diagnose_headlight_points | Report source headlight point selection from saved per-model data (CPU only). | [diagnose_headlight_points.py](diagnose_headlight_points.py) | [TRACK_ENVIRONMENT](../docs/TRACK_ENVIRONMENT.md) |
 | disk_audit | Disk audit: which agent (Claude, Codex), project or shared data uses the disk, and what grew. | [disk_audit.py](disk_audit.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | drift_soak | Headless Drift Battle soak on every Drift Battle layout: score and AI-quality summary. | [drift_soak.py](drift_soak.py) | [DISCIPLINES](../docs/DISCIPLINES.md) |
@@ -593,6 +594,7 @@ description is the first header found. Rows with a single file are validators wi
 | install | Install the repository's git hooks once per clone (docs/TOOLCHAIN.md "Git hooks"). | [hooks/install.py](hooks/install.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | keep_awake | Temporarily prevent automatic system sleep with a renewable, expiring Windows power request. | [keep_awake.ps1](keep_awake.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lamp_fades | Compare owned lamp-fade inputs against unchanged, hash-guarded GRID code. | [build_lamp_fades_probe.cmd](build_lamp_fades_probe.cmd), [probe_lamp_fades.c](probe_lamp_fades.c), [validate_lamp_fades.py](validate_lamp_fades.py) | [LAMP_REFLECTOR_RESEARCH](../docs/LAMP_REFLECTOR_RESEARCH.md) |
+| log_entry_test | Self-test of tools/log_entry.py numbering at push time (F994 item 4). | [log_entry_test.py](log_entry_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | menu_loop_smoke | Interactive menu-loop smoke: a launcher race, its results, back to the event menu, a menu race, and quit (docs/SCREEN_FLOW.md). | [menu_loop_smoke.ps1](menu_loop_smoke.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
 | night_lights_ab | Night-light A/B and driving smoke (docs/NIGHT_LIGHTS.md): renders each route with GRID_NIGHT_LIGHTS=off and on at hour 0, from the same 12 audit cameras and as a … | [night_lights_ab.sh](night_lights_ab.sh) | [NIGHT_LIGHTS](../docs/NIGHT_LIGHTS.md) |
 | pace_spikes | Refresh pacing and spikes in a frame trace (one log with frame_stats and refresh_pace lines): pace changes with the 3 windows before each, per-pace medians, top spike … | [pace_spikes.py](pace_spikes.py) |  |
@@ -608,6 +610,7 @@ description is the first header found. Rows with a single file are validators wi
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |
 | public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
+| push_main_test | Self-test of tools\push_main.ps1: push lock, log numbering at push and the merge queue. | [push_main_test.ps1](push_main_test.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |

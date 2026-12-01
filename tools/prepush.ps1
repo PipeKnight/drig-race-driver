@@ -10,6 +10,7 @@ untracked) and runs the checks of the highest tier any file needs. Windows Power
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1 -Plan    # classify only
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1 -Full    # everything
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1 -NoCache # ignore recorded passes
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1 -Precheck # changed crates only
 
 Tiers (each also runs the ones above it):
   docs       no cargo. git diff --check (conflict markers fail), relative Markdown links on added
@@ -28,8 +29,14 @@ Tiers (each also runs the ones above it):
              tools/identity.tsv and grid-soak quick: the AGENTS.md "Check levels" gate.
 
 Decision table, first matching row wins; a path no row names is full:
-  Cargo.lock, Cargo.toml, rust-toolchain*, .cargo/**, crates/*/Cargo.toml, crates/*/build.rs
-                                                           full   (dependencies, toolchain, flags)
+  LICENSES/**, third_party/README.md                       docs   (licence texts, vendoring notes)
+  third_party/<crate>/**, Cargo.lock, crates/*/Cargo.toml, crates/*/build.rs
+                                                           the members that depend on the changed
+                                                           packages (tools/dep_affected.py, Cargo.lock's
+                                                           reverse graph, F994 item 2): crate when
+                                                           they are only grid-app and grid-probes,
+                                                           else full; full when the graph is unreadable
+  Cargo.toml (root), rust-toolchain*, .cargo/**            full   (patches, toolchain, flags)
   crates/grid-world/**                                     full   (the simulation itself)
   crates/grid-tools/src/bin/grid-opponent-race.rs, grid-soak.rs
                                                            full   (the identity and soak tools)
@@ -65,26 +72,43 @@ crate::/super:: references in both directions (a module the reachable code uses,
 that uses reachable code, since it could add impls to reachable types). Only modules outside
 that set (pure presentation readers such as the ETC2 decoder) take the workspace tier.
 
-Order and lock: sanity, Clippy, (workspace and full: grid-app build, render smoke), (full:
-race/soak build, identity), tests, (crate grid-app: grid-app build, render smoke), (full:
-grid-soak quick). The cheap checks that fail most come first. The render smoke (F714) draws one
-offscreen frame through the GPU, which no test does: a non-zero exit or a caught wgpu error fails
-it. The build lock (tools\build_lock.ps1) is taken once for the Clippy..tests stretch and given back
-before grid-soak quick or after a failure.
+Order and locks (F994 item 1): sanity; under the build lock (tools\build_lock.ps1) Clippy,
+the grid-app build (workspace, full, crate grid-app), the race/soak build (full) and every test
+step's compile (`cargo test ... --no-run`); the build lock is given back, then identity (full;
+no lock: deterministic, CPU only), and under the gpu lock the render smoke and the test runs;
+grid-soak quick (full) without a lock. Another session can compile while this gate's tests run,
+and a gate's test runs never hold up other sessions' builds. The test runs still compile the
+doctests (rustdoc builds them as it runs them), under the gpu lock. The cheap checks that fail
+most come first. The render smoke (F714) draws one offscreen frame through the GPU, which no test
+does: a non-zero exit or a caught wgpu error fails it. A lock is given back after a failure.
+-Priority (push_main passes it, item 3) queues both locks before every ordinary waiter.
 
-Pass cache: a gate that passed records its code key in C:\cargo-build\prepush-cache (machine-wide).
-A later run with the same key, i.e. the same content of every non-documentation path, the same
-tier and steps, toolchain and private inputs, runs only sanity and names the run it relies on
-(typically after a rebase onto docs/log-only commits or after log_entry.py check --fix). -NoCache
-runs everything. Details: Get-CodeKey below and docs/TOOLCHAIN.md "Pre-push tiers".
+Pass cache (v2): a run whose steps all passed records them (name and command) under its code key
+in C:\cargo-build\prepush-cache (machine-wide). The key is the content of every non-documentation
+path, this script, the toolchain and the private inputs; not the tier. A later run with the same
+key skips every step a recorded pass covers: the same step with the same command, clippy-crates
+by clippy-workspace, test-grid-formats by test-workspace, and a build step when every step that
+runs its output is covered. Passes with one key accumulate, so a full pass covers a later crate
+gate, and a crate or precheck pass covers its own steps in a later full gate (typically after a
+rebase onto docs/log-only commits or after log_entry.py check --fix). -NoCache runs everything.
+Details: Get-CodeKey below and docs/TOOLCHAIN.md "Pre-push tiers".
+
+Precheck (-Precheck, F994 item 5; push_main runs it before it queues for a gate): 10 of the
+12 full gates that failed between 20 and 27 November 2026 failed in the changed crate's own
+Clippy or tests. -Precheck runs sanity, Clippy and the tests of the changed crates only (paths
+under crates/<name>/ and the members a dependency change reaches), without priority, and records
+the pass. It does nothing when the gate's tier is docs or crate (the gate is the same work), when
+the gate already passed with this code key, or when no crate changed. Tests: grid-app and
+grid-formats as in the crate tier, grid-tools --lib --bins, grid-world --lib; grid-probes Clippy only.
 
 Time limits (docs/TOOLCHAIN.md "Build lock"): every step but
 sanity has a deadline of about twice its longest passing run in 225 gates (2026-11-23), at least
 10 min: clippy 20 (162 s; a cold build dir checks every dependency), build-grid-app 40 (868 s;
 an unseeded release build 1607 s), build-race-soak 10 (268 s), identity 10 (88 s), render-smoke 5
-(44 s), crate tests 40 (1127 s), test-workspace 45 (1258 s), soak-quick 10 (233 s). A locked
-step's deadline is capped by the gate's hold limit (-HoldMinutes; crate 65 = 2 x 1925 s, workspace
-and full 55 = 2 x 1636 s), counted from the lock's acquisition. A step that reaches its deadline is
+(44 s), crate tests 40 (1127 s), test-workspace 45 (1258 s), soak-quick 10 (233 s); a test step's
+compile (build-test-*) has its test step's limit. A locked step's deadline is capped by the hold
+limit of the lock it runs under (-HoldMinutes; crate 65 = 2 x 1925 s, workspace and full 55 =
+2 x 1636 s), counted from that lock's acquisition. A step that reaches its deadline is
 stopped with its whole process tree, orphaned test binaries included (Invoke-BuildLockProcess),
 fails as TIMEOUT with exit 124, quotes libtest's "has been running for over 60 seconds" lines and
 the last 15 log lines, and the gate gives the lock back.
@@ -112,7 +136,11 @@ param(
     [switch]$NoCache,
     # Hold limit of the gate's build lock in minutes (default by tier: crate 65, workspace and
     # full 55; "Time limits" below).
-    [double]$HoldMinutes = 0
+    [double]$HoldMinutes = 0,
+    # Queue the gate's locks before every ordinary waiter (push_main passes it; F994 item 3).
+    [switch]$Priority,
+    # Only the changed crates' Clippy and tests, before queueing a gate ("Precheck" above).
+    [switch]$Precheck
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
@@ -199,6 +227,22 @@ function Get-SimReachableFormats {
     return [pscustomobject]@{ Modules = @($modules.Keys | Sort-Object); Reachable = $reach }
 }
 
+function Get-Python {
+    if ($env:GRID_PYTHON -and (Test-Path -LiteralPath $env:GRID_PYTHON)) { return $env:GRID_PYTHON }
+    # The py launcher (Python Install Manager), as tools/log_entry.py documents; then a python
+    # that is not the Microsoft Store stub; then the Codex runtime's interpreter.
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        foreach ($c in @(Get-Command py -ErrorAction SilentlyContinue) + @(Get-Command python, python3 -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' })) {
+            $null = & $c.Source --version 2>&1
+            if ($LASTEXITCODE -eq 0) { return $c.Source }
+        }
+    } finally { $ErrorActionPreference = $saved }
+    $codex = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
+    if (Test-Path -LiteralPath $codex) { return $codex }
+    return $null
+}
+
 # ---- classification ---------------------------------------------------------------------------
 # Lines of Rust code that name one of the strings (a test reading a tools/ file); comment lines
 # and Cargo.toml comments do not count (grid-app's Cargo.toml mentions tools/build_android.ps1).
@@ -221,8 +265,10 @@ function Get-Class([string]$Path) {
     $p = $Path.Replace('\', '/')
     $leaf = Split-Path -Leaf $p
     function New-Class([int]$tier, [string]$crate, [string]$why) { [pscustomobject]@{ Path = $p; Tier = $tier; Crate = $crate; Reason = $why } }
-    if ($p -in @('Cargo.lock', 'Cargo.toml') -or $p -like 'rust-toolchain*' -or $p -like '.cargo/*' -or $p -match '^crates/[^/]+/(Cargo\.toml|build\.rs)$') {
-        return New-Class 3 '' 'dependencies, toolchain or build flags' }
+    if ($p -like 'LICENSES/*' -or $p -eq 'third_party/README.md') { return New-Class 0 '' 'licence texts or vendoring notes: no build reads them' }
+    # Tier -1: resolved below through the dependency graph (tools/dep_affected.py).
+    if ($p -like 'third_party/*' -or $p -eq 'Cargo.lock' -or $p -match '^crates/[^/]+/(Cargo\.toml|build\.rs)$') { return New-Class -1 '' 'dependency change' }
+    if ($p -eq 'Cargo.toml' -or $p -like 'rust-toolchain*' -or $p -like '.cargo/*') { return New-Class 3 '' 'workspace manifest (patches, profiles), toolchain or build flags' }
     if ($p -like 'crates/grid-world/*') { return New-Class 3 '' 'grid-world: the simulation every check runs' }
     if ($p -match '^crates/grid-tools/src/bin/(grid-opponent-race|grid-soak)\.rs$') { return New-Class 3 '' 'the identity/soak tool itself' }
     if ($p -like 'crates/grid-tools/src/bin/*') { return New-Class 1 'grid-tools' 'a grid-tools CLI other than the race and soak tools' }
@@ -257,11 +303,46 @@ function Get-Class([string]$Path) {
 }
 
 $classes = @($changed | ForEach-Object { Get-Class $_ })
+# Dependency changes (F994 item 2): the workspace members that depend on a changed vendored
+# crate, a changed Cargo.lock package or a member manifest, through Cargo.lock's reverse graph.
+# Only grid-app and grid-probes are leaves no simulation check runs; anything else is full.
+$depMembers = @()
+$depClasses = @($classes | Where-Object { $_.Tier -lt 0 })
+if ($depClasses.Count) {
+    $dep = $null; $depWhy = ''
+    $python = Get-Python
+    if (-not $python) { $depWhy = 'no Python to read the dependency graph (GRID_PYTHON)' }
+    else {
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $json = & $python -I (Join-Path $repo 'tools\dep_affected.py') --repo $repo --base $mergeBase @($depClasses | ForEach-Object { $_.Path }) 2>$null
+        $depCode = $LASTEXITCODE
+        $ErrorActionPreference = $saved
+        try { $dep = ($json -join "`n") | ConvertFrom-Json } catch { $dep = $null }
+        if ($depCode -ne 0 -or -not $dep -or $dep.error) { $depWhy = "dependency graph unreadable ($(if ($dep -and $dep.error) { $dep.error } else { "exit $depCode" }))"; $dep = $null }
+    }
+    if ($dep) { $depMembers = @($dep.members | Where-Object { $_ }) }
+    $outside = @($depMembers | Where-Object { @('grid-app', 'grid-probes') -notcontains $_ })
+    $unmapped = if ($dep) { @($dep.unmapped) } else { @() }
+    $classes = @($classes | ForEach-Object {
+        if ($_.Tier -ge 0) { return $_ }
+        $c = @()
+        if (-not $dep) { $t = 3; $r = $depWhy }
+        elseif ($unmapped -contains $_.Path) { $t = 3; $r = 'dependency change that names no package' }
+        elseif ($outside.Count) { $t = 3; $r = "dependency change reaches $($outside -join ', ') (Cargo.lock graph)" }
+        elseif (-not $depMembers.Count) { $t = 3; $r = 'dependency change that reaches no workspace member' }
+        else { $t = 1; $c = $depMembers; $r = "dependency change reaches only $($depMembers -join ', ') (Cargo.lock graph)" }
+        [pscustomobject]@{ Path = $_.Path; Tier = $t; Crate = $c; Reason = $r }
+    })
+}
 $tier = 0
 foreach ($c in $classes) { if ($c.Tier -gt $tier) { $tier = $c.Tier } }
 $why = if ($Full) { '-Full' } elseif ($classes.Count -eq 0) { 'no changes against the merge base' } else { (@($classes | Where-Object { $_.Tier -eq $tier } | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Reason)" }) -join '; ') }
 if ($Full) { $tier = 3 }
-$crates = @($classes | Where-Object { $_.Crate } | ForEach-Object { $_.Crate } | Sort-Object -Unique)
+$crates = @($classes | ForEach-Object { @($_.Crate) } | Where-Object { $_ } | Sort-Object -Unique)
+# -Precheck: every member with a changed path under crates/<name>/, plus those a dependency
+# change reaches.
+$members = @('grid-formats', 'grid-world', 'grid-tools', 'grid-app', 'grid-probes')
+$precheckCrates = @(@($changed | Where-Object { $_ -match '^crates/([^/]+)/' } | ForEach-Object { ($_ -split '/')[1] }) + $depMembers | Where-Object { $members -contains $_ } | Sort-Object -Unique)
 
 Write-Host "prepush: HEAD $($head.Substring(0, 12)), merge base $($mergeBase.Substring(0, 12)), $Base $($baseHead.Substring(0, 12)), $($changed.Count) changed path(s)"
 if ($mergeBase -ne $baseHead) { Write-Host "prepush: WARNING HEAD is not rebased on $Base; these checks do not include its newest commits. Rebase, then run again." }
@@ -287,56 +368,80 @@ $characteristics = Join-Path $PrivateDir 'ai-driver-characteristics.tsv'
 
 # ---- steps -------------------------------------------------------------------------------------
 # Cheap, often-failing checks first: Clippy (half of the failures, about 1 min) before the tests
-# (7-12 min); in the full tier the identity check (about 1.5 min) before the tests too. Steps
-# with Lock run under one hold of the build lock (taken at the first, released before the first
-# step without it), so a gate does not queue again between its own steps.
+# (7-12 min); in the full tier the identity check (about 1.5 min) before the tests too. Lock: the
+# lock a step runs under, 'build' (compiling), 'gpu' (running tests and the render smoke) or ''
+# (none). Consecutive steps of one kind share one hold, so a gate does not queue again between
+# them. Needs: the build step whose output the step runs (a covered run lets the cache skip it).
 $steps = New-Object System.Collections.Generic.List[object]
 # Minutes: the step's time limit ("Time limits" above); 0 = none (sanity runs in this process).
-function Add-Step([string]$Name, [string]$Kind, [string]$Command, [bool]$Lock = $true, [double]$Minutes = 0) { $steps.Add([pscustomobject]@{ Name = $Name; Kind = $Kind; Command = $Command; Lock = $Lock; Minutes = $Minutes }) }
-Add-Step 'sanity' 'sanity' 'diff --check, Markdown links, script parse, log tool' $false
-if ($tier -eq 1) {
-    Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($crates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') $true 20
-    foreach ($c in $crates) {
-        switch ($c) {
-            'grid-app' { Add-Step 'test-grid-app' 'cargo' 'test --release -p grid-app --no-fail-fast -- --include-ignored' $true 40 }
-            'grid-tools' { Add-Step 'test-grid-tools-bins' 'cargo' 'test --release -p grid-tools --bins --no-fail-fast -- --include-ignored' $true 40 }
-            'grid-formats' { Add-Step 'test-grid-formats' 'cargo' 'test --release -p grid-formats --lib --test * --no-fail-fast -- --include-ignored' $true 40 }
-        }
-    }
-}
-if ($tier -ge 2) { Add-Step 'clippy-workspace' 'cargo' 'clippy --release --workspace --all-targets -- -D warnings' $true 20 }
+function Add-Step([string]$Name, [string]$Kind, [string]$Command, [string]$Lock = 'build', [double]$Minutes = 0, [string]$Needs = '') {
+    $steps.Add([pscustomobject]@{ Name = $Name; Kind = $Kind; Command = $Command; Lock = $Lock; Minutes = $Minutes; Needs = $Needs }) }
+# A test step becomes two: build-<name> (`cargo test ... --no-run`, build lock) and <name> (gpu lock).
+$tests = New-Object System.Collections.Generic.List[object]
+function Add-Test([string]$Name, [string]$Command, [double]$Minutes) { $tests.Add([pscustomobject]@{ Name = $Name; Command = $Command; Minutes = $Minutes }) }
 # No test draws through the GPU, so a wgpu validation error in grid-app's renderer (F710's skinned
 # layout without a skin bind group, F714) passed every tier. One offscreen frame of Washington
 # route 0 with the Donington scene objects, looking at skinned armco (10-60 s; the start view has
 # no skinned mesh in frame and passed the faulty F710 build).
 $renderArgs = '--route tracks/usa/washington/route_0 --scene donington --camera 214,2.4,874 --look-at 223,1.0,893'
-if ($tier -ge 2 -or $crates -contains 'grid-app') {
-    Add-Step 'build-grid-app' 'cargo' 'build --release -p grid-app --bin grid-app' $true 40
-    Add-Step 'render-smoke' 'render' "grid-app $renderArgs --render" $true 5
+$appTest = 'test --release -p grid-app --no-fail-fast -- --include-ignored'
+$formatsTest = 'test --release -p grid-formats --lib --test * --no-fail-fast -- --include-ignored'
+$renderSmoke = $false; $raceSoak = $false
+Add-Step 'sanity' 'sanity' 'diff --check, Markdown links, script parse, log tool' ''
+if ($Precheck) {
+    if ($precheckCrates.Count) { Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($precheckCrates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20 }
+    foreach ($c in $precheckCrates) {
+        switch ($c) {
+            'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
+            'grid-formats' { Add-Test 'test-grid-formats' $formatsTest 40 }
+            'grid-tools' { Add-Test 'test-grid-tools' 'test --release -p grid-tools --lib --bins --no-fail-fast -- --include-ignored' 40 }
+            'grid-world' { Add-Test 'test-grid-world' 'test --release -p grid-world --lib --no-fail-fast -- --include-ignored' 40 }
+        }
+    }
+} else {
+    if ($tier -eq 1) {
+        Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($crates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20
+        foreach ($c in $crates) {
+            switch ($c) {
+                'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
+                'grid-tools' { Add-Test 'test-grid-tools-bins' 'test --release -p grid-tools --bins --no-fail-fast -- --include-ignored' 40 }
+                'grid-formats' { Add-Test 'test-grid-formats' $formatsTest 40 }
+            }
+        }
+    }
+    if ($tier -ge 2) {
+        Add-Step 'clippy-workspace' 'cargo' 'clippy --release --workspace --all-targets -- -D warnings' 'build' 20
+        Add-Test 'test-workspace' 'test --workspace --release --lib --test * --bin grid-app --no-fail-fast -- --include-ignored' 45
+    }
+    $renderSmoke = ($tier -ge 2 -or $crates -contains 'grid-app')
+    $raceSoak = ($tier -ge 3)
+    if ($renderSmoke) { Add-Step 'build-grid-app' 'cargo' 'build --release -p grid-app --bin grid-app' 'build' 40 }
+    if ($raceSoak) { Add-Step 'build-race-soak' 'cargo' 'build --release -p grid-tools --bin grid-opponent-race --bin grid-soak' 'build' 10 }
 }
-if ($tier -ge 3) {
-    Add-Step 'build-race-soak' 'cargo' 'build --release -p grid-tools --bin grid-opponent-race --bin grid-soak' $true 10
-    Add-Step 'identity' 'identity' 'grid-opponent-race solo, 12-car, 12-car DF+AI vs tools/identity.tsv' $true 10
-}
-if ($tier -ge 2) { Add-Step 'test-workspace' 'cargo' 'test --workspace --release --lib --test * --bin grid-app --no-fail-fast -- --include-ignored' $true 45 }
-# grid-soak quick builds nothing and runs for minutes: outside the lock.
-if ($tier -ge 3) { Add-Step 'soak-quick' 'soak' 'grid-soak quick' $false 10 }
-if ($HoldMinutes -le 0) { $HoldMinutes = if ($tier -eq 1) { 65 } else { 55 } }
+foreach ($x in $tests) { Add-Step "build-$($x.Name)" 'cargo' ((($x.Command -split ' -- ', 2)[0]) + ' --no-run') 'build' $x.Minutes }
+if ($raceSoak) { Add-Step 'identity' 'identity' 'grid-opponent-race solo, 12-car, 12-car DF+AI vs tools/identity.tsv' '' 10 'build-race-soak' }
+if ($renderSmoke) { Add-Step 'render-smoke' 'render' "grid-app $renderArgs --render" 'gpu' 5 'build-grid-app' }
+foreach ($x in $tests) { Add-Step $x.Name 'cargo' $x.Command 'gpu' $x.Minutes "build-$($x.Name)" }
+# grid-soak quick builds nothing and runs for minutes on the CPU: no lock.
+if ($raceSoak) { Add-Step 'soak-quick' 'soak' 'grid-soak quick' '' 10 'build-race-soak' }
+if ($HoldMinutes -le 0) { $HoldMinutes = if ($tier -eq 1 -or $Precheck) { 65 } else { 55 } }
+$runLabel = if ($Precheck) { 'precheck [' + ($precheckCrates -join ', ') + ']' } else { $TierNames[$tier] }
 
 # ---- pass cache --------------------------------------------------------------------------------
-# A gate that passed records the key of everything its cargo steps depend on; a later run with the
-# same key (typically after a rebase onto docs- or log-only commits, or after log_entry.py check
-# --fix renumbered an entry) runs only the sanity step. The key covers the content of every path
+# A run that passed records its passed steps under the key of everything its cargo steps depend
+# on; a later run with the same key (typically after a rebase onto docs- or log-only commits, or
+# after log_entry.py check --fix renumbered an entry) skips the steps those passes cover. The key covers the content of every path
 # outside documentation and CI (all of crates/, settings, Cargo.*, toolchain, .cargo, tools/identity.tsv
 # and tools files Rust code names, any unknown path; not .github/, which only GitHub runs) in the
 # working tree, not just the diff, so a
-# pass never carries over to different upstream code; plus the tier, the step commands, this
-# script, rustc -vV, ~/.cargo/config.toml and the private inputs (path, size, time). Machine-wide
+# pass never carries over to different upstream code; plus this script (and so the step
+# commands), rustc -vV, ~/.cargo/config.toml and the private inputs (path, size, time). Machine-wide
 # (C:\cargo-build\prepush-cache), so a pass in one checkout covers the same code in another.
 $CacheRoot = 'C:\cargo-build\prepush-cache'
 function Test-KeyPath([string]$p, [hashtable]$NamedTools) {
     if ($p -like 'crates/*' -or $p -like 'settings/*' -or $p -eq 'android/app/src/main/assets/grid-import/settings.ini') { return $true }
     if ($p -like 'tools/*') { return ($p -eq 'tools/identity.tsv' -or $NamedTools.ContainsKey($p)) }
+    if ($p -like 'LICENSES/*' -or $p -eq 'third_party/README.md') { return $false }
     if ($p -like 'docs/*' -or $p -like 'log/*' -or $p -like '.githooks/*' -or $p -like '.github/*' -or $p -like 'site/*' -or $p -like 'android/*' -or $p -like '*.md' -or $p -like '*.cmd' -or $p -in @('LICENSE', '.gitignore')) { return $false }
     return $true
 }
@@ -355,9 +460,7 @@ function Get-CodeKey {
     $hitText = (@(Get-RustNaming @($tools + @($tools | ForEach-Object { Split-Path -Leaf $_ }) | Sort-Object -Unique)) -join "`n")
     foreach ($t in $tools) { if ($hitText.Contains($t) -or $hitText.Contains((Split-Path -Leaf $t))) { $named[$t] = $true } }
     $text = New-Object System.Text.StringBuilder
-    [void]$text.AppendLine("prepush-key 1")
-    [void]$text.AppendLine("tier $($TierNames[$tier]) [$($crates -join ',')]")
-    foreach ($s in $steps) { [void]$text.AppendLine("step $($s.Name) $($s.Command)") }
+    [void]$text.AppendLine("prepush-key 2")
     [void]$text.AppendLine("script $((Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash)")
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     [void]$text.AppendLine("rustc $((& rustc -vV 2>$null) -join ' ')")
@@ -381,19 +484,58 @@ function Get-CachedPass([string]$Key) {
     $file = Join-Path $CacheRoot "$Key.json"
     if (-not (Test-Path -LiteralPath $file)) { return $null }
     try { $r = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json } catch { return $null }
-    if ($r.key -ne $Key -or $r.tier -ne $TierNames[$tier]) { return $null }
+    if ($r.key -ne $Key -or -not $r.passed) { return $null }
     return $r
 }
+# Coverage of one step by the recorded passes ("Pass cache" above); sanity always runs.
+function Test-StepCovered($s, $Record) {
+    if (-not $Record -or $s.Kind -eq 'sanity') { return $false }
+    $passed = @($Record.passed)
+    if ($passed -contains "$($s.Name)`t$($s.Command)") { return $true }
+    $names = @($passed | ForEach-Object { ($_ -split "`t", 2)[0] })
+    switch ($s.Name) {
+        'clippy-crates' { return ($names -contains 'clippy-workspace') }
+        'test-grid-formats' { return ($names -contains 'test-workspace') }
+        'build-test-grid-formats' { return ($names -contains 'test-workspace') }
+    }
+    return $false
+}
+function Get-Covered($Record) {
+    $cov = @{}
+    if (-not $Record) { return $cov }
+    foreach ($s in $steps) { if (Test-StepCovered $s $Record) { $cov[$s.Name] = $true } }
+    # A build step is skipped exactly when every step that runs its output is.
+    foreach ($s in $steps) {
+        $users = @($steps | Where-Object { $_.Needs -eq $s.Name })
+        if (-not $users.Count) { continue }
+        if (@($users | Where-Object { -not $cov.ContainsKey($_.Name) }).Count) { $cov.Remove($s.Name) } else { $cov[$s.Name] = $true }
+    }
+    return $cov
+}
 
-foreach ($s in $steps) { Write-Host ("  step {0,-20} {1}" -f $s.Name, $s.Command) }
+foreach ($s in $steps) { Write-Host ("  step {0,-24} {1,-5} {2}" -f $s.Name, $s.Lock, $s.Command) }
 
-$codeKey = $null; $cached = $null
+$codeKey = $null; $cached = $null; $covered = @{}
+$cargoSteps = @($steps | Where-Object { $_.Kind -ne 'sanity' })
 if ($tier -ge 1) {
     $k0 = Get-Date
     $codeKey = Get-CodeKey
     if (-not $NoCache) { $cached = Get-CachedPass $codeKey.Key }
-    Write-Host ("prepush: code key {0} ({1} paths, {2:N1} s){3}" -f $codeKey.Key.Substring(0, 16), $codeKey.Paths, ((Get-Date) - $k0).TotalSeconds,
-        $(if ($cached) { "; passed tier $($cached.tier) at $($cached.finished_local) in $($cached.out) (HEAD $($cached.head.Substring(0, 12))): cargo steps will be skipped" } elseif ($NoCache) { '; -NoCache' } else { '; no recorded pass' }))
+    $covered = Get-Covered $cached
+    $nCovered = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) }).Count
+    $coverNote = if (-not $cached) { if ($NoCache) { '; -NoCache' } else { '; no recorded pass' } }
+        elseif ($nCovered -eq $cargoSteps.Count) { "; passed $(@($cached.tiers) -join ', ') at $($cached.finished_local) in $($cached.out) (HEAD $($cached.head.Substring(0, 12))): cargo steps will be skipped" }
+        else { "; recorded passes ($(@($cached.tiers) -join ', ')) cover $nCovered of $($cargoSteps.Count) cargo steps: $((@($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name })) -join ', ')" }
+    Write-Host ("prepush: code key {0} ({1} paths, {2:N1} s){3}" -f $codeKey.Key.Substring(0, 16), $codeKey.Paths, ((Get-Date) - $k0).TotalSeconds, $coverNote)
+}
+if ($Precheck) {
+    $skipWhy = if ($tier -le 1) { "the gate's tier is $($TierNames[$tier]): it runs these checks itself" }
+        elseif (-not $precheckCrates.Count) { 'no crate changed (the gate is full for another reason)' }
+        elseif ($cached -and @($cached.tiers) -contains $TierNames[$tier]) { "the $($TierNames[$tier]) gate already passed with this code key" }
+        elseif ($cargoSteps.Count -and @($cargoSteps | Where-Object { -not $covered.ContainsKey($_.Name) }).Count -eq 0) { 'recorded passes cover it' }
+        else { $null }
+    if ($skipWhy) { Write-Host "prepush: precheck not needed: $skipWhy"; exit 0 }
+    Write-Host "prepush: precheck [$($precheckCrates -join ', ')] before a $($TierNames[$tier]) gate"
 }
 if ($Plan) { exit 0 }
 
@@ -433,22 +575,6 @@ function Invoke-CmdLine([string]$Line) {
 }
 function Invoke-Logged([string]$Log, [string]$Exe, [string]$Arguments) {
     return Invoke-CmdLine "`"$Exe`" $Arguments > `"$Log`" 2>&1"
-}
-
-function Get-Python {
-    if ($env:GRID_PYTHON -and (Test-Path -LiteralPath $env:GRID_PYTHON)) { return $env:GRID_PYTHON }
-    # The py launcher (Python Install Manager), as tools/log_entry.py documents; then a python
-    # that is not the Microsoft Store stub; then the Codex runtime's interpreter.
-    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try {
-        foreach ($c in @(Get-Command py -ErrorAction SilentlyContinue) + @(Get-Command python, python3 -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' })) {
-            $null = & $c.Source --version 2>&1
-            if ($LASTEXITCODE -eq 0) { return $c.Source }
-        }
-    } finally { $ErrorActionPreference = $saved }
-    $codex = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
-    if (Test-Path -LiteralPath $codex) { return $codex }
-    return $null
 }
 
 function Invoke-Sanity([string]$Log) {
@@ -614,25 +740,29 @@ $failedAny = $false
 $n = 0
 $gateLock = $null
 $timeoutReport = $null
-$cachedNote = if ($cached) { "cached: tier $($cached.tier) passed with the same code key at $($cached.finished_local), run $($cached.out)" } else { $null }
+$coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
+$allCovered = ($cargoSteps.Count -gt 0 -and $coveredRun.Count -eq $cargoSteps.Count)
+$cachedNote = if ($coveredRun.Count) { "$($coveredRun.Count) of $($cargoSteps.Count) cargo steps covered by passes with the same code key ($(@($cached.tiers) -join ', '); last at $($cached.finished_local), run $($cached.out))" } else { $null }
 try {
 foreach ($s in $steps) {
     $n++
     $log = Join-Path $Out ('{0:D2}-{1}.log' -f $n, $s.Name)
-    if ($cached -and $s.Kind -ne 'sanity') { $results.Add([pscustomobject]@{ Name = $s.Name; Status = 'skipped (cached pass)'; Seconds = 0; Waited = 0 }); continue }
-    if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Status = 'skipped'; Seconds = 0; Waited = 0 }); continue }
+    if ($covered.ContainsKey($s.Name)) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (cached pass)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
+    if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     $t0 = Get-Date; $waited = 0; $code = 1
-    if ($gateLock -and -not $s.Lock) { Exit-BuildLock $gateLock; $gateLock = $null }
+    # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
+    if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock; $gateLock = $null }
     if ($s.Lock -and -not $gateLock) {
-        $gateLock = Enter-BuildLock -Purpose "prepush $($TierNames[$tier]) ($(@($steps | Where-Object { $_.Lock } | ForEach-Object { $_.Name }) -join ', '))" -HoldMinutes $HoldMinutes
+        $names = @($steps | Where-Object { $_.Lock -eq $s.Lock -and -not $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name }) -join ', '
+        $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -Purpose "prepush $runLabel ($names)" -HoldMinutes $HoldMinutes
         $waited = [int]($gateLock.Acquired - $t0).TotalSeconds
     }
-    # The step's clock starts after the lock wait; a locked step ends by the gate's deadline.
+    # The step's clock starts after the lock wait; a locked step ends by its hold's deadline.
     $stepTimedOut = $false; $stepKilled = @()
     $stepDeadline = if ($s.Minutes -gt 0) { (Get-Date).AddMinutes($s.Minutes) } else { $null }
     $limitNote = "step limit $($s.Minutes) min"
     if ($s.Lock -and $gateLock -and $gateLock.Deadline -and $stepDeadline -and $gateLock.Deadline -lt $stepDeadline) {
-        $stepDeadline = $gateLock.Deadline; $limitNote = "the gate's hold limit of $HoldMinutes min"
+        $stepDeadline = $gateLock.Deadline; $limitNote = "the $($s.Lock) lock's hold limit of $HoldMinutes min"
     }
     Write-Host "prepush: $($s.Name) ..."
     switch ($s.Kind) {
@@ -674,8 +804,8 @@ foreach ($s in $steps) {
         $last = Get-Content -LiteralPath $log | Where-Object { $_ -match 'soak_(end|summary)|passed|failed' } | Select-Object -Last 1
         if ($last) { $status += " ($($last.Trim()))" }
     }
-    $results.Add([pscustomobject]@{ Name = $s.Name; Status = $status; Seconds = $secs; Waited = $waited })
-    Write-Host ("prepush: {0} {1} in {2} s{3}" -f $s.Name, $status, $secs, $(if ($waited) { " ($waited s waiting for the build lock)" } else { '' }))
+    $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $status; Seconds = $secs; Waited = $waited; Lock = $s.Lock })
+    Write-Host ("prepush: {0} {1} in {2} s{3}" -f $s.Name, $status, $secs, $(if ($waited) { " ($waited s waiting for the $($s.Lock) lock)" } else { '' }))
     # A failed gate gives the lock back at once (the remaining steps are skipped).
     if ($failedAny -and -not $KeepGoing -and $gateLock) { Exit-BuildLock $gateLock; $gateLock = $null }
 }
@@ -684,12 +814,18 @@ $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).
 $recorded = $null
-if ($codeKey -and -not $failedAny -and -not $cached) {
+$ranPassed = @($results | Where-Object { $_.Name -ne 'sanity' -and $_.Status -like 'pass*' })
+if ($codeKey -and -not $failedAny -and ($ranPassed.Count -or ($cached -and @($cached.tiers) -notcontains $runLabel))) {
     $again = Get-CodeKey
     if ($again.Key -eq $codeKey.Key) {
         New-Item -ItemType Directory -Force -Path $CacheRoot | Out-Null
+        # Passes with one key accumulate (another run may have recorded meanwhile).
+        $prev = Get-CachedPass $codeKey.Key
+        $passed = New-Object System.Collections.Generic.List[string]
+        foreach ($e in @(if ($prev) { @($prev.passed) }) + @($ranPassed | ForEach-Object { "$($_.Name)`t$($_.Command)" })) { if ($e -and -not $passed.Contains($e)) { $passed.Add($e) } }
+        $tiersDone = @(@(if ($prev) { @($prev.tiers) }) + $runLabel | Where-Object { $_ } | Select-Object -Unique)
         $record = [ordered]@{
-            key = $codeKey.Key; tier = $TierNames[$tier]; crates = @($crates); tree = $codeKey.Tree
+            key = $codeKey.Key; version = 2; tier = $runLabel; tiers = $tiersDone; passed = @($passed); crates = @($crates); tree = $codeKey.Tree
             head = $head; merge_base = $mergeBase; base = $Base; base_head = $baseHead
             worktree = $repo; out = $Out; total_s = $total
             finished_local = (Get-Date -Format 'yyyy-MM-dd HH:mm'); finished_utc = [DateTime]::UtcNow.ToString('o')
@@ -704,21 +840,21 @@ if ($codeKey -and -not $failedAny -and -not $cached) {
     } else { Write-Host 'prepush: files changed while the checks ran; pass not recorded' }
 }
 $md = New-Object System.Collections.Generic.List[string]
-$md.Add("# prepush $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+$md.Add("# prepush $(if ($Precheck) { 'precheck ' })$(Get-Date -Format 'yyyy-MM-dd HH:mm')")
 $md.Add('')
 $md.Add("- HEAD $head, merge base $mergeBase, $Base $baseHead")
 $md.Add("- $tierLine")
 $md.Add("- total $total s")
 if ($codeKey) { $md.Add("- code key $($codeKey.Key) ($($codeKey.Paths) paths)" + $(if ($recorded) { ", pass recorded in $recorded" } else { '' })) }
 if ($cachedNote) {
-    $md.Add("- cargo steps not run: the same code key passed tier $($cached.tier) at $($cached.finished_local) in $($cached.out)")
-    $md.Add("  (HEAD $($cached.head), $($cached.base) $($cached.base_head)); only sanity ran here")
+    $md.Add("- $cachedNote")
+    $md.Add("  (HEAD $($cached.head), $($cached.base) $($cached.base_head))")
 }
 $md.Add('')
-$md.Add('| step | status | seconds | lock wait |'); $md.Add('|---|---|---|---|')
-foreach ($r in $results) { $md.Add("| $($r.Name) | $($r.Status) | $($r.Seconds) | $($r.Waited) |") }
+$md.Add('| step | lock | status | seconds | lock wait |'); $md.Add('|---|---|---|---|---|')
+foreach ($r in $results) { $md.Add("| $($r.Name) | $($r.Lock) | $($r.Status) | $($r.Seconds) | $($r.Waited) |") }
 if ($timeoutReport) { $md.Add(''); $md.Add('Timeout:'); $md.Add('```'); foreach ($l in $timeoutReport) { $md.Add($l) }; $md.Add('```') }
 $md.Add(''); $md.Add('Changed paths:'); foreach ($c in $classes) { $md.Add("- $($TierNames[$c.Tier]) ``$($c.Path)`` ($($c.Reason))") }
 $md | Set-Content -LiteralPath (Join-Path $Out 'summary.md') -Encoding utf8
-Write-Host "prepush: $(if ($failedAny) { 'FAILED' } elseif ($cached) { 'passed (sanity; cargo steps by the cached pass)' } else { 'passed' }), tier $($TierNames[$tier]), $total s; logs in $Out"
+Write-Host "prepush: $(if ($failedAny) { 'FAILED' } elseif ($allCovered) { 'passed (sanity; cargo steps by the cached pass)' } elseif ($coveredRun.Count) { "passed ($($coveredRun.Count) cargo step(s) by the cached pass)" } else { 'passed' }), $(if (-not $Precheck) { 'tier ' })$runLabel, $total s; logs in $Out"
 exit $(if ($failedAny) { 1 } else { 0 })

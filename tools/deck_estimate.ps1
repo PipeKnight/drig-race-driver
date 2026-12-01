@@ -10,8 +10,8 @@
 #   - the GPU with WGPU_BACKEND=vulkan and WGPU_ADAPTER_NAME (Bevy's adapter-by-name);
 #   - the preset: desktop defaults (native rows) or GRID_MOBILE_PRESET=1 with 480 rows (the phone
 #     bench's pinned height).
-# No power plan, driver or Windows graphics setting is touched. The run phase holds the build
-# lock (tools/build_lock.ps1) so no cargo build overlaps; tools/deck_estimate.py then checks
+# No power plan, driver or Windows graphics setting is touched. The run phase holds the gpu
+# lock with -Exclusive (tools/build_lock.ps1, build lock too) so no cargo build overlaps; tools/deck_estimate.py then checks
 # from each log that the intended adapter and CPU set were used, prints the per-configuration
 # table and the Deck scaling, and ends with one VERDICT line.
 #
@@ -184,7 +184,7 @@ if (-not $CheckOnly) {
     $minutes = [int][math]::Ceiling($Configs.Count * ($TimeoutSec + 20) / 60.0) + 5
     Push-Location $root
     try {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_lock.ps1') -HoldMinutes $minutes `
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_lock.ps1') -Gpu -Exclusive -HoldMinutes $minutes `
             powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'deck_estimate.ps1') -InLock -Exe $Exe `
             -Configs ($Configs -join ',') -Ticks $Ticks -TimeoutSec $TimeoutSec -Presses $Presses -GameRoot $GameRoot -OutDir $OutDir | Out-Host
         $code = $LASTEXITCODE

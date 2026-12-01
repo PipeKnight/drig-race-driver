@@ -16,7 +16,7 @@ interpreter's own, or local/tools/pillow-*/ (a private unpacked wheel). Only fra
 own renderer are written; no game file is copied.
 
 Prints one line per shot (car label from the log, frames saved, verdict) and a final verdict.
-Run it under tools/build_lock.ps1 with -HoldMinutes that fits (about 1 minute per shot).
+Run it under tools/build_lock.ps1 -Gpu with -HoldMinutes that fits (about 1 minute per shot).
 """
 import argparse
 import os

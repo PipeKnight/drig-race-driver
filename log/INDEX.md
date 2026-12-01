@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1048](F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
+| [F1047](F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
+| [F1046](F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |
 | [F1045](F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
 | [F1044](F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 | [F1043](F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |

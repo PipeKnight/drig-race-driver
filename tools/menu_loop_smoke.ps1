@@ -17,8 +17,8 @@
 # window shot into the data dir; each of the 4 screens must save one. The
 # extra system in `Last` once kept the window hidden with no frames drawn
 # (the F773 window-show hang, reported by career-ui).
-# Prints a verdict and the log path. Run it under tools\build_lock.ps1 only
-# when it also builds; this script does not build. -CheckOnly re-checks the
+# Prints a verdict and the log path. Runs longer than a minute go under
+# tools\build_lock.ps1 -Gpu (the build lock only for a build); this script does not build. -CheckOnly re-checks the
 # log of an earlier run in -OutDir (exit code taken as 0).
 param(
     [string]$Exe = 'target\release\grid-app.exe',

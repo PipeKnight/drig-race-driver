@@ -8,8 +8,8 @@ tests, waits up to -Minutes, and records the exit code. A run that ends with an 
 its Windows Application event 1000 by process id (faulting module and offset). The test exe's own
 test_crash_report lines (grid-app test builds on Windows: faulting thread name and stack) are copied to the
 run's .crash.txt. Prints one line per run and a verdict: runs, passes, crashes, timeouts, failures and the
-faulting modules. Full output stays in -OutDir. Run it under the build lock:
-  powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -HoldMinutes 90 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_crash_repro.ps1 -Exe <grid_app-*.exe> -Runs 10 -OutDir local\gpucrash\before
+faulting modules. Full output stays in -OutDir. Run it under the gpu lock:
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Gpu -HoldMinutes 90 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_crash_repro.ps1 -Exe <grid_app-*.exe> -Runs 10 -OutDir local\gpucrash\before
 -Filter takes libtest substring filters (any matches; a comma-separated string works too); none runs the whole binary. The tests open no audio
 device, so no mute is needed. -WatchModule names a module sampled every 20 s in the test process (default
 nvwgf2umx.dll): the verdict counts the runs in which it was seen loaded.

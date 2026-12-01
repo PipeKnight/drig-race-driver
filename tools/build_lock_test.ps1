@@ -23,8 +23,14 @@ the final cleanup look only at those):
                    Get-BuildLockHangReport) on a fake test binary that prints libtest's "has
                    been running for over 60 seconds" line and hangs: exit 124, the report quotes
                    that line, no survivor.
+  gpu              while a holder keeps the build lock, the wrapper with -Gpu runs at once (the
+                   gpu lock is separate), reports how long the build lock was held by others
+                   and writes a 7-column line to gpu\holds.log; -Status lists all three locks.
+  priority         while a holder keeps the build lock, an ordinary waiter queues, then a
+                   -Priority waiter: the priority waiter runs first.
+  lock-order       a holder of the gpu lock that asks for the build lock is refused.
 
-About 90 s. Exit code 0 when every case passed.
+About 2 min. Exit code 0 when every case passed.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock_test.ps1 [-Root DIR]
 #>
@@ -34,7 +40,7 @@ if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ('build-lock-test
 $Root = [IO.Path]::GetFullPath($Root)
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 $env:GRID_BUILD_LOCK_ROOT = $Root
-Remove-Item Env:\GRID_BUILD_LOCK -ErrorAction SilentlyContinue
+foreach ($v in 'GRID_BUILD_LOCK', 'GRID_GPU_LOCK', 'GRID_PUSH_LOCK', 'GRID_GPU_LOCK_ROOT', 'GRID_PUSH_LOCK_ROOT') { Remove-Item "Env:\$v" -ErrorAction SilentlyContinue }
 $lockScript = Join-Path $PSScriptRoot 'build_lock.ps1'
 $ps = Join-Path $PSHOME 'powershell.exe'
 $tag = "bltest$PID$((Get-Date).Ticks % 100000)"
@@ -77,6 +83,18 @@ if ($Mode -eq 'nested') {
     $code = $LASTEXITCODE
     Exit-BuildLock $lock
     [IO.File]::WriteAllText($Result, (@{ code = $code; out = $out; seconds = ((Get-Date) - $t0).TotalSeconds } | ConvertTo-Json -Compress))
+} elseif ($Mode -eq 'hold') {
+    # Holds the build lock for 12 s; $Result is the marker written once it holds.
+    $lock = Enter-BuildLock -Purpose "test hold $Tag" -HoldMinutes 1
+    [IO.File]::WriteAllText($Result, 'held')
+    Start-Sleep -Seconds 12
+    Exit-BuildLock $lock
+} elseif ($Mode -eq 'order') {
+    $lock = Enter-BuildLock -Kind gpu -Purpose "test order $Tag" -HoldMinutes 1
+    $msg = 'not refused'
+    try { $b = Enter-BuildLock -Purpose "test order inner $Tag" -HoldMinutes 1 -TimeoutMinutes 0.2; Exit-BuildLock $b } catch { $msg = "$_" }
+    Exit-BuildLock $lock
+    [IO.File]::WriteAllText($Result, $msg)
 } else {
     $lock = Enter-BuildLock -Purpose "test ignore-limit $Tag" -HoldMinutes 0.05 -GraceSeconds 15
     & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\spawn.ps1" $Tag
@@ -103,7 +121,7 @@ function Get-TestWatchdogs {
     @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -Property ProcessId, CommandLine | Where-Object {
         $m = [regex]::Match("$($_.CommandLine)", '-Watchdog\s+(\S+)')
         if (-not $m.Success) { return $false }
-        try { ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($m.Groups[1].Value)) | ConvertFrom-Json).root -eq $Root } catch { $false }
+        try { ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($m.Groups[1].Value)) | ConvertFrom-Json).root.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } catch { $false }
     })
 }
 function Get-Survivors {
@@ -128,6 +146,29 @@ function Invoke-Wrapper([string[]]$WrapperArgs) {
     if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $null = $p.WaitForExit(10000) }
     $text = (@(Get-Content -LiteralPath $out, "$out.err" -ErrorAction SilentlyContinue) -join "`n")
     return [pscustomobject]@{ Code = $p.ExitCode; Out = $text; Seconds = [int]((Get-Date) - $t0).TotalSeconds }
+}
+
+# Starts the wrapper without waiting; Wait-Wrapper collects it.
+function Start-Wrapper([string[]]$WrapperArgs) {
+    $script:wrapperRuns++
+    $out = Join-Path $Root "wrapper$($script:wrapperRuns).out.txt"
+    $quoted = @(@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $lockScript) + $WrapperArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+    $p = Start-Process -FilePath $ps -ArgumentList $quoted -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    $null = $p.Handle
+    return [pscustomobject]@{ P = $p; Out = $out; T0 = Get-Date }
+}
+function Wait-Wrapper($w, [int]$Seconds = 90) {
+    if (-not $w.P.WaitForExit($Seconds * 1000)) { Stop-Process -Id $w.P.Id -Force -ErrorAction SilentlyContinue; $null = $w.P.WaitForExit(10000) }
+    $text = (@(Get-Content -LiteralPath $w.Out, "$($w.Out).err" -ErrorAction SilentlyContinue) -join "`n")
+    return [pscustomobject]@{ Code = $w.P.ExitCode; Out = $text; Seconds = [int]((Get-Date) - $w.T0).TotalSeconds }
+}
+# Starts holder.ps1 in mode hold and waits until it holds the build lock; returns the process.
+function Start-BuildHolder([string]$Name) {
+    $marker = Join-Path $Root "$Name.held"
+    $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'holder.ps1')`"", "`"$lockScript`"", 'hold', $tag, "`"$marker`"")
+    for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $marker); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath $marker)) { return $null }
+    return $h
 }
 
 $results = New-Object System.Collections.Generic.List[object]
@@ -216,6 +257,57 @@ try {
     $sv = @(Get-Survivors); if ($sv.Count) { $p += "survivors: $($sv -join ', ')" }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'step-timeout' $p $stepNote
+
+    # 6. gpu: separate from the build lock, overlap reported
+    $p = @(); $m = $null
+    $h = Start-BuildHolder 'gpu-case'
+    if (-not $h) { $p += 'holder never took the build lock' }
+    else {
+        $r = Invoke-Wrapper @('-Gpu', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Start-Sleep -Seconds 3; Write-Output 'gpu $tag'")
+        if ($r.Code -ne 0) { $p += "exit $($r.Code)" }
+        if ($r.Out -notmatch "gpu $tag") { $p += 'output did not pass through' }
+        if ($r.Seconds -gt 10) { $p += "took $($r.Seconds) s: it waited for the build lock" }
+        $m = [regex]::Match($r.Out, 'build lock was held by others for (\d+) s')
+        if (-not $m.Success) { $p += 'no overlap note' } elseif ([int]$m.Groups[1].Value -lt 2) { $p += "overlap $($m.Groups[1].Value) s, expected >= 2" }
+        $gl = @(Get-LogLines 'gpu\holds.log')
+        if (-not $gl.Count -or ($gl[-1] -split "`t").Count -ne 7) { $p += 'gpu holds.log has no 7-column line' }
+        $status = & $ps -NoProfile -ExecutionPolicy Bypass -File $lockScript -Status | Out-String
+        if ($status -notmatch 'gpu_lock: free' -or $status -notmatch 'push_lock: free' -or $status -notmatch 'build_lock: held') { $p += "-Status: $($status.Trim() -replace '\s+', ' ')" }
+        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'gpu' $p $(if ($m -and $m.Success) { "overlap $($m.Groups[1].Value) s" } else { '' })
+
+    # 7. priority: queued later, runs first
+    $p = @()
+    $order = Join-Path $Root 'order.txt'
+    $h = Start-BuildHolder 'priority-case'
+    if (-not $h) { $p += 'holder never took the build lock' }
+    else {
+        $a = Start-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Add-Content -LiteralPath '$order' -Value ordinary")
+        $queued = $false
+        for ($i = 0; $i -lt 40 -and -not $queued; $i++) { Start-Sleep -Milliseconds 250; $queued = @(Get-ChildItem -LiteralPath (Join-Path $Root 'queue') -Filter '*.json' -ErrorAction SilentlyContinue).Count -ge 1 }
+        $b = Start-Wrapper @('-Priority', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Add-Content -LiteralPath '$order' -Value priority")
+        $ra = Wait-Wrapper $a; $rb = Wait-Wrapper $b
+        if ($ra.Code -ne 0 -or $rb.Code -ne 0) { $p += "exit $($ra.Code)/$($rb.Code)" }
+        if (-not $queued) { $p += 'ordinary waiter never queued' }
+        $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
+        if ($got -ne 'priority,ordinary') { $p += "order $got" }
+        if ($rb.Out -notmatch '\(priority\)') { $p += 'no (priority) in the acquired line' }
+        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'priority' $p ''
+
+    # 8. lock-order: a gpu holder asking for the build lock is refused
+    $p = @()
+    $res = Join-Path $Root 'order.json'
+    $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'holder.ps1')`"", "`"$lockScript`"", 'order', $tag, "`"$res`"")
+    if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish in 60 s'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    $msg = if (Test-Path -LiteralPath $res) { Get-Content -Raw -LiteralPath $res } else { 'no result file' }
+    if ($msg -notmatch 'lock order is push -> build -> gpu') { $p += "not refused: $msg" }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'lock-order' $p ''
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.
     foreach ($x in @(Get-Tagged) + @(Get-TestWatchdogs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }

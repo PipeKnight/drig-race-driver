@@ -73,10 +73,13 @@ function Get-Busy {
     if ($busy.Count) { 'no:' + ($busy -join ',') } else { 'yes' }
 }
 
-function Invoke-Locked([string]$Dir, [int]$Minutes, [string[]]$Command) {
+# Builds take the build lock; -Measure takes the gpu lock with -Exclusive (build lock too), so
+# no compile overlaps the timed runs (F994 item 1).
+function Invoke-Locked([string]$Dir, [int]$Minutes, [string[]]$Command, [switch]$Measure) {
     Push-Location $Dir
     try {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_lock.ps1') -HoldMinutes $Minutes @Command | Out-Host
+        $lockArgs = if ($Measure) { @('-Gpu', '-Exclusive') } else { @() }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_lock.ps1') @lockArgs -HoldMinutes $Minutes @Command | Out-Host
         return $LASTEXITCODE
     } finally { Pop-Location }
 }
@@ -193,7 +196,7 @@ if (-not $CheckOnly) {
         '-Exe', $baseExe, '-States', ($States -join ','), '-Mask', $Mask, '-Repeat', "$Repeat", '-Ticks', "$Ticks",
         '-TimeoutSec', "$TimeoutSec", '-GameRoot', $GameRoot, '-OutDir', $OutDir)
     if ($changeExe) { $cmd += @('-CompareExe', $changeExe) }
-    $code = Invoke-Locked $root $minutes $cmd
+    $code = Invoke-Locked $root $minutes $cmd -Measure
     if ($code -ne 0) { Write-Output "phone_proxy FAIL: run phase exit $code (log under $OutDir)"; exit 1 }
     Set-Content -LiteralPath (Join-Path $OutDir 'exes.txt') -Value ("base=$baseExe rev=$Rev features=$Features`nchange=$changeExe rev=$Compare")
 }

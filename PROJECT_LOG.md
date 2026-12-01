@@ -191,6 +191,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1048](log/F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
+| [F1047](log/F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
+| [F1046](log/F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |
 | [F1045](log/F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
 | [F1044](log/F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 | [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
@@ -248,9 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F991](log/F0991.md) | 2026-11-27 | Phone display-mode tests: MIUI ignores preferredDisplayModeId; cap 120 neutral |
 | [F990](log/F0990.md) | 2026-11-27 | Row 149: lazy pieces wait for the warm-up and a hidden ViewVisibility |
 | [F989](log/F0989.md) | 2026-11-27 | Phone: CPU candidate table complete after queue 3 |
-| [F988](log/F0988.md) | 2026-11-27 | Phone mirror-off default confirmed in the GPU ranking |
-| [F987](log/F0987.md) | 2026-11-27 | Phone: ADPF, CPU batch 2, scale step and mirror confirm on the F983 APK |
-| [F986](log/F0986.md) | 2026-11-27 | Report fidelity backlog completion in CI and link DRIG catalog mentions |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
