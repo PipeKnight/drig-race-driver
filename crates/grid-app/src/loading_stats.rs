@@ -184,7 +184,7 @@ fn animation_events(animation: &osd::Animation, count: u32) -> Result<Vec<[osd::
         let name = format!("loading_{number}_{direction}");
         animation
             .event(&name)
-            .filter(|e| e.steps.iter().any(|step| matches!(step, osd::Step::PlayTo(_))))
+            .filter(|e| e.steps.iter().any(osd::Step::plays_frame))
             .cloned()
             .ok_or_else(|| format!("{}: missing playable {name}", animation.id))
     };
@@ -846,14 +846,15 @@ mod tests {
         let events = animation_events(anim, timing.animations).unwrap();
         let expected = [[6., 13. / 3.], [3., 22. / 3.], [6., 31. / 3.], [9., 22. / 3.], [12., 40. / 3.]];
         for (pair, starts) in events.iter().zip(expected) {
-            for (((event, start), duration), tangents) in pair.iter().zip(starts).zip([1.3, 0.8]).zip([[1., 0.], [0., 1.]]) {
+            for (((event, start), duration), middle) in pair.iter().zip(starts).zip([1.3, 0.8]).zip([0.625, 0.375]) {
                 let (from, _, _) = event.at(anim.default_frame, 0.);
+                let (half, _, _) = event.at(anim.default_frame, duration * 0.5);
                 let (to, cues, done) = event.at(anim.default_frame, duration);
                 assert!((from - start).abs() < 0.001 && (to - start - 4. / 3.).abs() < 0.001 && done, "{event:?}");
                 assert_eq!(event.seconds(anim.default_frame), duration);
-                assert_eq!(event.tangents, tangents);
+                assert!((half - (from + (to - from) * middle)).abs() < 0.001, "{event:?}");
                 assert_eq!(cues.last(), Some(&"stat_complete"));
-                println!("{} {from:.3}..{to:.3} over {duration}s tangents={:?}", event.name, event.tangents);
+                println!("{} {from:.3}..{to:.3} over {duration}s midpoint={half:.3}", event.name);
             }
         }
         let lines = lines(&scene, anim).unwrap();

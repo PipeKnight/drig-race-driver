@@ -888,12 +888,12 @@ each a chain of steps: `FEEVENTGOTO` (0x4BA0E0, `frame`), `FEEVENTPLAYTO` (0x4BA
 the package's LIBRARY, and many `FEANIMDATA` end in one shared tail (podium, region, medal, ko_tree
 and the row states `player`/`friends`/`activate`/`deactivate`); a lookup by nickname takes the first
 (0x478990). Advance 0x485790: with `durationOverride` D > 0 the whole event lasts D seconds, the
-natural length F (0x4855F0) is the sum of |PLAYTO frame − current frame| (GOTO jumps), u = t/D,
+natural length F (0x4855F0) sums the child budgets (bare PLAYTO uses the absolute key span), u = t/D,
 and the budget F·h(u) runs the steps in order, h(u) = (a+b−2)u³ + (3−2a−b)u² + a·u with a, b the
-in and out tangents [V for the polynomial, F1032]. D below 0 plays the natural length, 0 is instant
-for this event shape [I]. A wrapper with a timed `FEPLAYTOTRIGGERS` child has a separate clock
-in the child (see [loading stats](FRONT_END_FLOW.md#2-loading-screen-content)).
-`osd::Animation::events`, `Event::at` read and play them.
+in and out tangents [V for the polynomial, F1032]. D below 0 drains the command immediately;
+0 uses the natural length [V, F1033]. A timed child, including `FEPLAYTOTRIGGERS` or an inline
+`FEEVENT`, runs on its own clock. `Event::sample` returns cue payloads with the key;
+`Event::at` exposes the cue names to existing loading and results callers (F1055).
 
 The results and drift screens slide with `Anim!2` (`femad1332`, fePersistentDatabase): translation
 X of `helper=anim` −180 at frame 0, 0 at 1, 150 at 2. `enter` (0.4 s, tangents 1/0): GOTO 0, PLAYTO

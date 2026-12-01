@@ -46,7 +46,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   zone states, screen slots and garage camera/target messages are now mapped in
   [garage navigation](docs/GARAGE_WORLD.md#navigation-and-camera-dispatch-f1031). F1032 maps the
   camera cues, receivers and style blending for representative forward, reverse, smooth and
-  overlay transitions. Next: support cue attributes and nested timing in the shared player.
+  overlay transitions. F1055 verifies cue attributes and nested timing on the shipped base
+  and DLC events. Next: the scene-only garage loader and the camera style blend in the window.
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
@@ -191,6 +192,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1055](log/F1055.md) | 2026-12-01 | Read compound front-end events and garage camera cues |
 | [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
 | [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 | [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
@@ -250,7 +252,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F998](log/F0998.md) | 2026-11-30 | Progress measurement: game code ported/documented by bytes, content, scenarios, badges |
 | [F997](log/F0997.md) | 2026-11-27 | Phone shadow filter back to the quality's filter: fast filter caused present stalls |
 | [F996](log/F0996.md) | 2026-11-27 | Owner APK from 31a276ca: Mac gamepad and dynres on main |
-| [F995](log/F0995.md) | 2026-11-27 | Dynamic resolution: a frame that only waited for the display is not late |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

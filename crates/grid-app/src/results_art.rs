@@ -867,7 +867,7 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
                 // the node at; else where an `enter` that sets the frame
                 // leaves it; else the key nearest the saved pose (`text=team`
                 // of Anim!59: an instant `enter`, then `exit` from frame 1) [I].
-                let moves = |e: &osd::Event| e.steps.iter().any(|s| !matches!(s, osd::Step::Trigger(_)));
+                let moves = |e: &osd::Event| e.steps.iter().any(osd::Step::changes_frame);
                 let at = |t: f32| Vec3::from_array(std::array::from_fn(|k| c.components.get(k).map_or(saved[k], |k| k.sample(t))));
                 let held = match (slide(c, saved), enter.as_ref().filter(|e| moves(e))) {
                     (Some(_), _) => c.components[0].0[1].time,

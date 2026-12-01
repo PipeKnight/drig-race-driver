@@ -211,7 +211,30 @@ pub enum Step {
     /// Play to the frame.
     PlayTo(f32),
     /// Fire the named trigger (`complete`, `parameters` …).
-    Trigger(String),
+    Trigger(Cue),
+    /// A play step with a local clock and optional child cues.
+    TimedPlay { frame: f32, clock: Clock, cues: Vec<Cue> },
+    /// A named event used as an inline command.
+    Nested(Event),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clock {
+    pub duration: f32,
+    pub tangents: [f32; 2],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    pub name: String,
+    pub clock: Clock,
+    pub attributes: Vec<(String, String)>,
+}
+
+impl Cue {
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
 }
 
 /// A named front-end event (`FEEVENT`, reader 0x4B4FE0): its steps run in
@@ -220,8 +243,8 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub name: String,
-    /// `durationOverride`: above 0 the event's real length; 0 instant; below
-    /// 0 the natural length (one frame unit per second) [I].
+    /// `durationOverride`: above 0 the wrapper's duration, 0 delegates to
+    /// the local clocks when present, and below 0 drains the wrapper instantly.
     pub duration: f32,
     /// `durationIntan`, `durationOuttan`.
     pub tangents: [f32; 2],
@@ -229,19 +252,15 @@ pub struct Event {
 }
 
 impl Event {
-    /// The frames its PLAYTO steps cover from `from` (0x4855F0) [D].
+    /// The sum of the children's time budgets before the wrapper override
+    /// (0x4855F0). A bare play step contributes its absolute key span.
     pub fn length(&self, from: f32) -> f32 {
         let mut at = from;
         let mut length = 0.;
         for step in &self.steps {
-            match *step {
-                Step::Goto(f) => at = f,
-                Step::PlayTo(f) => {
-                    length += (f - at).abs();
-                    at = f;
-                }
-                Step::Trigger(_) => {}
-            }
+            let (span, end) = step.span(at);
+            length += span;
+            at = end;
         }
         length
     }
@@ -250,7 +269,7 @@ impl Event {
     pub fn seconds(&self, from: f32) -> f32 {
         if self.duration > 0. {
             self.duration
-        } else if self.duration < 0. {
+        } else if self.duration == 0. {
             self.length(from)
         } else {
             0.
@@ -261,36 +280,117 @@ impl Event {
     /// its time: h(u) = (a+b-2)u^3 + (3-2a-b)u^2 + a u, a and b its in and
     /// out tangents [I: formula; tangents D].
     pub fn ease(&self, u: f32) -> f32 {
-        let u = u.clamp(0., 1.);
-        let [a, b] = self.tangents;
-        ((a + b - 2.) * u + (3. - 2. * a - b)) * u * u + a * u
+        ease(self.tangents, u)
     }
 
     /// Where the event started at frame `from` stands `t` seconds in: the
     /// animation frame, the triggers reached so far, and whether it ended
     /// (advance 0x485790: the eased budget runs the steps in order) [D/I].
     pub fn at(&self, from: f32, t: f32) -> (f32, Vec<&str>, bool) {
-        let seconds = self.seconds(from);
-        let u = if seconds > 0. { t / seconds } else { 1. };
-        let mut budget = self.length(from) * self.ease(u);
-        let mut at = from;
-        let mut fired = Vec::new();
-        for step in &self.steps {
-            match step {
-                Step::Goto(f) => at = *f,
-                Step::PlayTo(f) => {
-                    let span = (f - at).abs();
-                    if budget < span && u < 1. {
-                        return (at + budget * (f - at).signum(), fired, false);
-                    }
-                    budget -= span;
-                    at = *f;
-                }
-                Step::Trigger(name) => fired.push(name.as_str()),
-            }
-        }
-        (at, fired, u >= 1.)
+        let (frame, cues, complete) = self.sample(from, t);
+        (frame, cues.into_iter().map(|cue| cue.name.as_str()).collect(), complete)
     }
+
+    /// Samples an event, including its ordered cue payloads. The cue list is
+    /// cumulative; a live caller dispatches only the suffix since its last sample.
+    pub fn sample(&self, from: f32, t: f32) -> (f32, Vec<&Cue>, bool) {
+        let mut cues = Vec::new();
+        let (frame, complete) = self.sample_into(from, t, &mut cues);
+        (frame, cues, complete)
+    }
+
+    fn sample_into<'a>(&'a self, from: f32, t: f32, cues: &mut Vec<&'a Cue>) -> (f32, bool) {
+        let seconds = self.seconds(from);
+        let complete = t >= seconds;
+        let mut budget = if complete {
+            f32::INFINITY
+        } else if self.duration > 0. {
+            self.length(from) * self.ease(t / seconds)
+        } else {
+            t.max(0.)
+        };
+        let mut at = from;
+        for step in &self.steps {
+            let (span, end) = step.span(at);
+            match step {
+                Step::Goto(_) => {}
+                Step::Trigger(cue) => cues.push(cue),
+                Step::PlayTo(_) if budget < span => return (at + budget * (end - at).signum(), false),
+                Step::PlayTo(_) => {}
+                Step::TimedPlay { clock, cues: child_cues, .. } => {
+                    let fraction = if span == 0. { 1. } else { (budget / span).clamp(0., 1.) };
+                    let progress = if clock.duration > 0. { ease(clock.tangents, fraction) } else { fraction };
+                    let distance = (end - at).abs();
+                    // The native child cue offsets are measured backwards from
+                    // the target in key units (0x485AF0).
+                    cues.extend(child_cues.iter().filter(|cue| {
+                        budget >= span || progress * distance >= (distance - cue.clock.duration.max(0.)).max(0.0001)
+                    }));
+                    if budget < span {
+                        return (at + (end - at) * progress, false);
+                    }
+                }
+                Step::Nested(event) => {
+                    let (frame, ended) = event.sample_into(at, budget, cues);
+                    if !ended {
+                        return (frame, false);
+                    }
+                }
+            }
+            if budget < span {
+                return (end, false);
+            }
+            budget -= span;
+            at = end;
+        }
+        (at, complete)
+    }
+}
+
+impl Step {
+    pub fn changes_frame(&self) -> bool {
+        match self {
+            Self::Trigger(_) => false,
+            Self::Nested(event) => event.steps.iter().any(Self::changes_frame),
+            _ => true,
+        }
+    }
+
+    pub fn plays_frame(&self) -> bool {
+        match self {
+            Self::PlayTo(_) | Self::TimedPlay { .. } => true,
+            Self::Nested(event) => event.steps.iter().any(Self::plays_frame),
+            _ => false,
+        }
+    }
+
+    fn span(&self, from: f32) -> (f32, f32) {
+        match self {
+            Self::Goto(frame) => (0., *frame),
+            Self::PlayTo(frame) => ((frame - from).abs(), *frame),
+            Self::Trigger(cue) => (cue.clock.duration.max(0.), from),
+            Self::TimedPlay { frame, clock, .. } => {
+                let span = if clock.duration == 0. { (frame - from).abs() } else { clock.duration.max(0.) };
+                (span, *frame)
+            }
+            Self::Nested(event) => (event.seconds(from), event.end_frame(from)),
+        }
+    }
+}
+
+impl Event {
+    fn end_frame(&self, from: f32) -> f32 {
+        self.steps.iter().fold(from, |frame, step| match step {
+            Step::Goto(frame) | Step::PlayTo(frame) | Step::TimedPlay { frame, .. } => *frame,
+            Step::Trigger(_) => frame,
+            Step::Nested(event) => event.end_frame(frame),
+        })
+    }
+}
+
+fn ease([a, b]: [f32; 2], u: f32) -> f32 {
+    let u = u.clamp(0., 1.);
+    (((a + b - 2.) * u + (3. - 2. * a - b)) * u * u + a * u).clamp(0., 1.)
 }
 
 /// A channel reference into another package, kept unresolved.
@@ -766,51 +866,79 @@ fn fe_events(tree: &Tree<'_>, fe: &BTreeMap<String, usize>, data: usize) -> Vec<
     fe_chain(tree, fe, optional_text(tree, data, b"firstchild"))
         .into_iter()
         .filter(|&e| tree.name(e) == b"FEEVENT")
-        .map(|e| {
-            let children = fe_chain(tree, fe, optional_text(tree, e, b"firstchild"));
-            // An instant wrapper with a single timed play step and otherwise
-            // instantaneous commands can use the child's clock for the whole
-            // event. Composed timelines need a separate clock per step.
-            let timed = single_timed_play(tree, e, &children);
-            let clock = timed.unwrap_or(e);
-            let steps = children
-                .into_iter()
-                .filter_map(|c| {
-                    let frame = optional_float(tree, c, b"frame");
-                    match tree.name(c) {
-                        b"FEEVENTGOTO" => Some(Step::Goto(frame)),
-                        b"FEEVENTPLAYTO" => Some(Step::PlayTo(frame)),
-                        b"FEPLAYTOTRIGGERS" if timed == Some(c) => Some(Step::PlayTo(frame)),
-                        b"FEEVENTTRIGGER" => Some(Step::Trigger(optional_text(tree, c, b"nickname").unwrap_or_default())),
-                        _ => None,
-                    }
-                })
-                .collect();
-            Event {
-                name: optional_text(tree, e, b"nickname").unwrap_or_default(),
-                duration: optional_float(tree, clock, b"durationOverride"),
-                tangents: [optional_float(tree, clock, b"durationIntan"), optional_float(tree, clock, b"durationOuttan")],
-                steps,
-            }
-        })
+        .map(|e| read_fe_event(tree, fe, e, &mut Vec::new(), &mut 4096))
         .collect()
 }
 
-fn single_timed_play(tree: &Tree<'_>, event: usize, children: &[usize]) -> Option<usize> {
-    if optional_float(tree, event, b"durationOverride") != 0. {
-        return None;
+fn read_clock(tree: &Tree<'_>, node: usize) -> Clock {
+    Clock {
+        duration: optional_float(tree, node, b"durationOverride"),
+        tangents: [optional_float(tree, node, b"durationIntan"), optional_float(tree, node, b"durationOuttan")],
     }
-    let mut timed = None;
-    for &child in children {
-        match tree.name(child) {
-            b"FEEVENTGOTO" | b"FEEVENTTRIGGER" if optional_float(tree, child, b"durationOverride") == 0. => {}
-            b"FEPLAYTOTRIGGERS" if timed.is_none() && optional_float(tree, child, b"durationOverride") > 0. => {
-                timed = Some(child);
-            }
-            _ => return None,
+}
+
+fn read_cue(tree: &Tree<'_>, node: usize) -> Cue {
+    Cue {
+        name: optional_text(tree, node, b"nickname").unwrap_or_default(),
+        clock: read_clock(tree, node),
+        attributes: children(tree, node, b"FEEVENTATTRIBUTE")
+            .filter_map(|child| Some((text(tree, child, b"name").ok()?, text(tree, child, b"value").ok()?)))
+            .collect(),
+    }
+}
+
+fn read_fe_event(
+    tree: &Tree<'_>,
+    fe: &BTreeMap<String, usize>,
+    node: usize,
+    ancestors: &mut Vec<usize>,
+    remaining: &mut usize,
+) -> Event {
+    ancestors.push(node);
+    let mut steps = Vec::new();
+    for child in fe_chain(tree, fe, optional_text(tree, node, b"firstchild")) {
+        if *remaining == 0 {
+            break;
         }
+        *remaining -= 1;
+        let frame = optional_float(tree, child, b"frame");
+        let step = match tree.name(child) {
+            b"FEEVENTGOTO" => Step::Goto(frame),
+            b"FEEVENTPLAYTO" => {
+                let clock = read_clock(tree, child);
+                if clock.duration == 0. {
+                    Step::PlayTo(frame)
+                } else {
+                    Step::TimedPlay { frame, clock, cues: Vec::new() }
+                }
+            }
+            b"FEEVENTTRIGGER" => Step::Trigger(read_cue(tree, child)),
+            b"FEPLAYTOTRIGGERS" => {
+                let mut cues: Vec<_> = fe_chain(tree, fe, optional_text(tree, child, b"firstchild"))
+                    .into_iter()
+                    .filter(|&cue| tree.name(cue) == b"FEEVENTTRIGGER")
+                    .map(|cue| read_cue(tree, cue))
+                    .collect();
+                // Stable chronological order makes successive samples a prefix.
+                let offset = |cue: &Cue| cue.clock.duration.max(0.);
+                cues.sort_by(|left, right| offset(right).total_cmp(&offset(left)));
+                Step::TimedPlay { frame, clock: read_clock(tree, child), cues }
+            }
+            b"FEEVENT" if ancestors.len() < 32 && !ancestors.contains(&child) => {
+                Step::Nested(read_fe_event(tree, fe, child, ancestors, remaining))
+            }
+            _ => continue,
+        };
+        steps.push(step);
     }
-    timed
+    ancestors.pop();
+    let clock = read_clock(tree, node);
+    Event {
+        name: optional_text(tree, node, b"nickname").unwrap_or_default(),
+        duration: clock.duration,
+        tangents: clock.tangents,
+        steps,
+    }
 }
 
 /// Every `CUBEMAPTEXTURE` of a package, in file order (an OSD scene's
@@ -1139,10 +1267,10 @@ mod tests {
             duration: 0.4,
             tangents: [1., 0.],
             steps: vec![
-                Step::Trigger("parameters".into()),
+                cue("parameters"),
                 Step::Goto(0.),
                 Step::PlayTo(0.8333),
-                Step::Trigger("complete".into()),
+                cue("complete"),
                 Step::PlayTo(1.),
             ],
         };
@@ -1155,11 +1283,88 @@ mod tests {
         // In tangent 1, out 0: starts at full speed and eases out.
         let (half, _, _) = enter.at(2., 0.2);
         assert!((half - 0.625).abs() < 1e-6, "{half}");
-        // Below 0 the event runs its natural length; 0 is instant.
-        let natural = Event { duration: -1., ..enter.clone() };
-        assert!((natural.seconds(0.) - 1.).abs() < 1e-6);
-        let instant = Event { duration: 0., ..enter };
+        let natural = Event { duration: 0., ..enter.clone() };
+        assert_eq!(natural.seconds(0.), 1.);
+        let instant = Event { duration: -1., ..enter };
+        assert_eq!(instant.seconds(0.), 0.);
         assert_eq!(instant.at(0., 0.).0, 1.);
+    }
+
+    fn cue(name: &str) -> Step {
+        Step::Trigger(Cue { name: name.into(), clock: Clock::default(), attributes: Vec::new() })
+    }
+
+    #[test]
+    fn compound_event_spends_each_childs_budget_in_order() {
+        let nested = Event {
+            name: "nested".into(),
+            duration: 0.5,
+            tangents: [1., 1.],
+            steps: vec![Step::PlayTo(1.), cue("nested_end")],
+        };
+        let event = Event {
+            name: "outer".into(),
+            duration: 0.,
+            tangents: [0., 0.],
+            steps: vec![
+                Step::Goto(0.),
+                Step::Nested(nested),
+                Step::TimedPlay {
+                    frame: 0.,
+                    clock: Clock { duration: 1., tangents: [1., 0.] },
+                    cues: vec![Cue {
+                        name: "before_target".into(),
+                        clock: Clock { duration: 0.5, ..Clock::default() },
+                        attributes: Vec::new(),
+                    }],
+                },
+                cue("end"),
+            ],
+        };
+        assert_eq!(event.seconds(2.), 1.5);
+        assert_eq!(event.at(2., 0.25), (0.5, vec![], false));
+        assert_eq!(event.at(2., 0.75), (0.703125, vec!["nested_end"], false));
+        assert_eq!(event.at(2., 1.), (0.375, vec!["nested_end", "before_target"], false));
+        assert_eq!(event.at(2., 1.5), (0., vec!["nested_end", "before_target", "end"], true));
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn garage_events_keep_camera_payloads_and_overlay_delay() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for file in ["feNonPersistentDatabase.pssg", "fe_DLC_0.pssg"] {
+            let bytes = crate::game_fs::read(root.join("frontend").join(file)).unwrap();
+            let tree = crate::pssg::read_tree(&bytes).unwrap();
+            let animations = animations(&tree).unwrap();
+            let garage = animations.iter().find(|a| a.event("zone_01_02").is_some()).unwrap();
+            for (name, start, quarter, end, camera, style, reset) in [
+                ("zone_01_02", 0., 0.296875, 1., "zone_01-02", "zone", "true"),
+                ("zone_02_01", 1., 0.703125, 0., "zone_01-02", "zone", "true"),
+                ("zone_21_06_s", 0., 0.296875, 1., "zone_06", "zonesmooth", "false"),
+            ] {
+                let event = garage.event(name).unwrap();
+                let (frame, cues, complete) = event.sample(garage.default_frame, 0.);
+                assert_eq!((frame, complete), (start, false), "{file}: {name}");
+                let setcamera = cues[0];
+                assert_eq!(setcamera.name, "setcamera");
+                assert_eq!(setcamera.attribute("camera"), Some(camera));
+                assert_eq!(setcamera.attribute("style"), Some(style));
+                assert_eq!(setcamera.attribute("reset"), Some(reset));
+                assert_eq!(cues.last().unwrap().name, "complete");
+                assert_eq!(event.at(start, 0.25).0, quarter);
+                let (frame, cues, complete) = event.at(start, 1.);
+                assert_eq!((frame, cues.last().copied(), complete), (end, Some("zone_transition_complete"), true));
+                println!("{file}: {} {name} {start} -> {quarter} -> {end}; camera={camera} style={style}", garage.owner());
+            }
+            let event = garage.event("zone_02_03").unwrap();
+            let (frame, cues, ended) = event.sample(1., 0.49);
+            assert_eq!((frame, cues.len(), ended), (1., 1, false));
+            assert_eq!(cues[0].attribute("fade"), Some("fade_to_black_quick"));
+            let (frame, cues, ended) = event.sample(1., 0.5);
+            assert_eq!((frame, ended), (1., true));
+            assert_eq!(cues[1].attribute("camera"), Some("zone_03"));
+            assert_eq!(cues.last().unwrap().attribute("fade"), Some("fade_to_clear_quick"));
+        }
     }
 
     #[test]
