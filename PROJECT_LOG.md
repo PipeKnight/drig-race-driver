@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
 | [F1051](log/F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
 | [F1050](log/F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
 | [F1049](log/F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F995](log/F0995.md) | 2026-11-27 | Dynamic resolution: a frame that only waited for the display is not late |
 | [F994](log/F0994.md) | 2026-11-27 | Push to main under the build lock; .github outside the pass key |
 | [F993](log/F0993.md) | 2026-11-27 | Correct macOS controller input and enable pad rumble |
-| [F992](log/F0992.md) | 2026-11-27 | Versioned gameplay scenario progress in CI |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
