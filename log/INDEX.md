@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1029](F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
 | [F1028](F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
 | [F1026](F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
