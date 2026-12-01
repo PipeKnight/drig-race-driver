@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 | [F1042](log/F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
 | [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 | [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F986](log/F0986.md) | 2026-11-27 | Report fidelity backlog completion in CI and link DRIG catalog mentions |
 | [F985](log/F0985.md) | 2026-11-27 | Refresh pacing: the drawable wait is not frame work; re-anchor after a missed refresh |
 | [F984](log/F0984.md) | 2026-11-27 | Phone: queue 2 confirms single-threaded schedules while throttled |
-| [F983](log/F0983.md) | 2026-11-27 | Phone: single-threaded schedules become the mobile default |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
