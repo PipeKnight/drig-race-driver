@@ -1,0 +1,733 @@
+//! Fixed-tick driving systems moved out of main.rs (FIDELITY_BACKLOG row 143): catch-up cap, the drive tick, driver actions, resets and restarts, derby endpoint and exit logs.
+
+use super::*;
+
+/// Default catch-up cap of the interactive app, in fixed ticks per frame.
+pub(crate) const MAX_TICKS_PER_FRAME: u32 = 4;
+
+/// Interactive play: at most `MAX_TICKS_PER_FRAME` fixed ticks per rendered
+/// frame (owner's choice, docs/FRAME_STEPPING.md option 2). Bevy's default
+/// clamp of 250 ms let one slow frame run about 15 catch-up ticks, so a tick
+/// near 16 ms collapsed the frame rate (F540). Beyond the cap the game time
+/// runs slower than the wall clock. The original takes one step of the frame
+/// time per frame instead (A72930); the port keeps its fixed 16 ms tick.
+pub(crate) fn cap_catch_up(app: &mut App) {
+    let ticks = settings::diagnostics()
+        .max_ticks_per_frame
+        .unwrap_or(MAX_TICKS_PER_FRAME);
+    let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
+    // 0: Bevy's own clamp, for comparisons.
+    if ticks > 0 {
+        // A whole number of fixed timesteps (the same Duration as
+        // `Time::<Fixed>::from_seconds(DELTA)`).
+        time.set_max_delta(
+            Duration::from_secs_f64(f64::from(grid_tools::source_vehicle::DELTA)) * ticks,
+        );
+    }
+    println!(
+        "frame_catch_up max_ticks_per_frame={ticks} max_delta_ms={:.1}",
+        time.max_delta().as_secs_f64() * 1000.
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive_tick(
+    mut driving: ResMut<Driving>,
+    actions: Res<input::Actions>,
+    mut shifts: ResMut<input::ShiftQueue>,
+    mut trial: Option<ResMut<time_trial::Trial>>,
+    mut prop_script: Option<ResMut<dynamic_props::PropScript>>,
+    start: Option<Res<StartSequence>>,
+    // Last `drive_input` record (segment, controls, hold) for `grid-soak replay-log`.
+    mut recorded: Local<Option<(u64, grid_tools::source_vehicle::Controls, bool)>>,
+    // The player's inputs for Flashback (logged, or given back when ticks run again).
+    mut inputs: Option<ResMut<flashback::Inputs>>,
+    cine: Option<Res<cine::Cine>>,
+    // Window runs: the race starts once the pipeline warm-up is done.
+    mut start_hold: Option<ResMut<pipeline_warmup::StartHold>>,
+    warmup: Option<Res<pipeline_warmup::Warmup>>,
+) {
+    let _tick_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DriveTick);
+    let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_TICK);
+    driving.keep_previous_poses();
+    // One queued gear edge per fixed tick, dropped when the tick does not run.
+    let shift = shifts.pop();
+    if driving.paused
+        || driving.failure.is_some()
+        || driving
+            .scripted_ticks
+            .is_some_and(|n| driving.runtime.ticks >= n)
+    {
+        return;
+    }
+    if start_hold
+        .as_mut()
+        .is_some_and(|h| h.hold(driving.runtime.ticks == 0, warmup.as_ref().is_none_or(|w| w.ready())))
+    {
+        return;
+    }
+    // Diagnostics tick_delay_ms: a forced slow tick (docs/FRAME_STEPPING.md).
+    if let Some(ms) = settings::diagnostics().tick_delay_ms.filter(|ms| *ms > 0.) {
+        std::thread::sleep(Duration::from_secs_f64(ms / 1000.));
+    }
+    // During the countdown the engine keeps running and the player may rev.
+    // Authored grid hold, not a recovered original race-start rule: the
+    // reconstructed controls engage the clutch with the handbrake (1640 ->
+    // E34), so the car stays put and releasing it at GO launches with wheelspin.
+    // Race over (every car finished or out, or ended with F): frozen result.
+    if trial.is_some()
+        && driving
+            .opponents
+            .as_ref()
+            .is_some_and(|o| o.standings.over())
+    {
+        return;
+    }
+    // After the player's finish the opponents race on until every car has
+    // finished [V: a single-player lap race ends when all cars complete the
+    // laps, docs/RACE_RULES_RESEARCH.md].
+    let cooldown = trial.as_ref().is_some_and(|t| t.finished()) && driving.opponents.is_some();
+    let held = trial.as_ref().is_some_and(|t| !t.driving()) && !cooldown;
+    if let Some(trial) = trial.as_mut()
+        && held
+    {
+        if trial.finished() {
+            return;
+        }
+        trial.countdown();
+    }
+    let driving = &mut *driving;
+    let autopilot = if !held
+        && let Some(opponents) = &mut driving.opponents
+        && let Some(pilot) = match &mut opponents.autopilot {
+            Some(pilot) => Some(pilot),
+            None if cooldown => Some(opponents.after_finish.get_or_insert_with(|| {
+                let mut pilot = opponents.drivers[0].clone();
+                pilot.reset();
+                pilot
+            })),
+            None => None,
+        } {
+        use grid_tools::ai_driver::{Other, View};
+        let car = &driving.runtime;
+        let others: Vec<Other> = opponents
+            .multi
+            .cars
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, c)| Other::of(i as u32 + 1, c))
+            .collect();
+        let view = View::of(car, opponents.multi.obstruction(0));
+        pilot.race = grid_tools::ai_driver::RaceView {
+            place: opponents.standings.position(0).saturating_sub(1) as u32,
+            cars: opponents.standings.len() as u32,
+            progress: opponents.standings.laps_covered(0) as f32,
+        };
+        let controls = pilot.controls(
+            &opponents.ai,
+            &view,
+            &others,
+            grid_tools::source_vehicle::DELTA,
+        );
+        driving.runtime.set_ai_packet(pilot.reverse_request());
+        Some(controls)
+    } else {
+        None
+    };
+    let mut applied = None;
+    let mut controls = if let Some(controls) = autopilot {
+        controls
+    } else if let Some(controls) = cine.as_ref().and_then(|c| c.controls(driving.runtime.ticks + 1)) {
+        controls
+    } else if driving.scripted_ticks.is_some()
+        && let Some(script) = prop_script.as_mut()
+    {
+        let broken_at = driving
+            .opponents
+            .as_ref()
+            .map_or(driving.runtime.dynamic_props(), |o| o.multi.dynamic_props())
+            .and_then(|p| p.events.first())
+            .map(|e| e.tick);
+        script.0.controls(
+            driving.runtime.pose(),
+            driving.runtime.velocity(),
+            broken_at,
+            driving.runtime.ticks,
+        )
+    } else if driving.scripted_ticks.is_some() {
+        grid_tools::source_vehicle::Controls {
+            handbrake: driving
+                .handbrake_from
+                .is_some_and(|t| driving.runtime.ticks >= t),
+            ..driving.scripted
+        }
+    } else {
+        let (controls, shift) = flashback::player(
+            inputs.as_deref_mut(),
+            driving.runtime.ticks + 1,
+            actions.controls(),
+            shift,
+        );
+        // The request reaches the car only with a manual gearbox; it is
+        // recorded for grid-soak replay-log.
+        if driving.runtime.assists.transmission
+            == grid_tools::source_vehicle::assists::Transmission::Manual
+        {
+            applied = shift;
+        }
+        assists::request_shift(shift, &mut driving.runtime);
+        controls
+    };
+    if held {
+        controls = grid_tools::source_vehicle::Controls {
+            throttle: controls.throttle,
+            handbrake: true,
+            ..Default::default()
+        };
+    }
+    // A reset job ignores the car's input from the fade start until the
+    // placement (0x606990), whoever drives it.
+    controls = driving.auto_reset.controls(controls);
+    // Player input record: every change, gear request and segment start.
+    let now = (driving.segment, controls, held);
+    if *recorded != Some(now) || applied.is_some() {
+        log_line!(
+            "drive_input version=1 segment={} tick={} throttle={} brake={} steering={} handbrake={} shift={} hold={}",
+            driving.segment,
+            driving.runtime.ticks + 1,
+            controls.throttle,
+            controls.brake,
+            controls.steering,
+            controls.handbrake,
+            grid_tools::soak::shift_name(applied),
+            u8::from(held)
+        );
+        *recorded = Some(now);
+    }
+    let driving = &mut *driving;
+    let result = if let Some(opponents) = &mut driving.opponents {
+        // One common shared-world tick: the player runtime occupies car slot 0.
+        use grid_tools::ai_driver::{Other, View};
+        let mut all = vec![controls];
+        // Car 0 of the shared world is the player runtime, held outside it here.
+        let cars: Vec<Other> = std::iter::once(&driving.runtime)
+            .chain(opponents.multi.cars.iter().skip(1))
+            .enumerate()
+            .map(|(i, c)| Other::of(i as u32 + 1, c))
+            .collect();
+        // Start state while held [I]: gentle blips first, hard revving in the
+        // second half of the countdown.
+        let rev_state = match trial.as_ref().map(|t| t.state.phase()) {
+            Some(grid_tools::time_trial::Phase::Countdown(left))
+                if f64::from(*left) * f64::from(grid_tools::source_vehicle::DELTA)
+                    > start.as_ref().map_or(START_SEQUENCE_SECONDS, |s| s.seconds) / 2. =>
+            {
+                2
+            }
+            _ => 3,
+        };
+        let ai_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::AiDrivers);
+        // Race manager (catch-up, choreographer) before the AI update.
+        if !held {
+            use grid_tools::race::Status;
+            let racing: Vec<bool> = (0..opponents.standings.len())
+                .map(|i| {
+                    opponents.standings.status(i) == Status::Racing
+                        && opponents.multi.retirement(i).is_none()
+                })
+                .collect();
+            opponents.pacing.tick_with_player(
+                &opponents.ai.line,
+                &driving.runtime,
+                &mut opponents.multi,
+                &mut opponents.drivers,
+                &racing,
+                grid_tools::source_vehicle::DELTA,
+            );
+            let tick = driving.runtime.ticks + 1;
+            opponents.ai_messages.retain(|&(segment, t, _)| segment == driving.segment && t + 60 > tick);
+            opponents
+                .ai_messages
+                .extend(opponents.pacing.messages.iter().map(|&m| (driving.segment, tick, m)));
+            for line in &opponents.pacing.log {
+                log_line!(
+                    "drive_ai_event version=1 segment={} tick={} {line}",
+                    driving.segment,
+                    driving.runtime.ticks + 1
+                );
+            }
+        }
+        for (i, driver) in opponents.drivers.iter_mut().enumerate() {
+            let car = &opponents.multi.cars[i + 1];
+            all.push(if held {
+                grid_tools::source_vehicle::Controls {
+                    throttle: driver.grid_rev(rev_state, grid_tools::source_vehicle::DELTA),
+                    handbrake: true,
+                    ..Default::default()
+                }
+            } else {
+                let others: Vec<Other> = cars
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != i + 1)
+                    .map(|(_, o)| *o)
+                    .collect();
+                let view = View::of(car, opponents.multi.obstruction(i + 1));
+                // Race place for the drift test (read only in drift events).
+                driver.race = grid_tools::ai_driver::RaceView {
+                    place: opponents.standings.position(i + 1).saturating_sub(1) as u32,
+                    cars: opponents.standings.len() as u32,
+                    progress: opponents.standings.laps_covered(i + 1) as f32,
+                };
+                driver.controls(
+                    &opponents.car_ai[i],
+                    &view,
+                    &others,
+                    grid_tools::source_vehicle::DELTA,
+                )
+            });
+        }
+        if !held {
+            for (car, driver) in opponents.multi.cars[1..].iter_mut().zip(&opponents.drivers) {
+                car.set_ai_packet(driver.reverse_request());
+            }
+        }
+        drop(ai_timer);
+        std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+        let multi_lap = frame_split::Lap::new(frame_split::lap::MULTI);
+        let result = opponents.multi.tick(&all);
+        drop(multi_lap);
+        std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+        if result.is_ok() {
+            // The player's own records: the report follows the player's
+            // contacts, not every contact in the field.
+            driving.runtime.last_body_contacts = opponents.multi.body_contacts_of(0);
+            // A car whose own stage failed is held and out of the race; the
+            // rest of the field races on (S3, docs/RUNTIME_LIMITS_AUDIT.md).
+            for &i in opponents.multi.newly_retired() {
+                let Some(retirement) = opponents.multi.retirement(i) else {
+                    continue;
+                };
+                let name = opponents.names.get(i).map_or("car", String::as_str);
+                log_line!(
+                    "drive_car_retired version=1 segment={} tick={} car={i} name={name:?} error={:?}",
+                    driving.segment,
+                    retirement.tick,
+                    retirement.error.0
+                );
+                opponents
+                    .standings
+                    .retire(i, grid_tools::race::Out::Retired);
+                driving.notices.push(if i == 0 {
+                    format!("Your car retired: {}. R restarts", retirement.error)
+                } else {
+                    format!("{name} retired: {}", retirement.error)
+                });
+            }
+        }
+        opponents.throttles = all[1..]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| {
+                if opponents.multi.retirement(k + 1).is_some() {
+                    0.
+                } else {
+                    c.throttle
+                }
+            })
+            .collect();
+        result
+    } else if let Some(geometry) = &mut driving.geometry {
+        if driving.runtime.deformation_enabled {
+            driving
+                .runtime
+                .tick_with_deforming_body_geometry(controls, geometry)
+        } else {
+            driving.runtime.tick_with_body_geometry(controls, geometry)
+        }
+    } else {
+        driving.runtime.tick(controls)
+    };
+    let _race_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::RaceUpdate);
+    if let Err(error) = result {
+        let text = format!("tick {}: {error}; R resets", driving.runtime.ticks + 1);
+        error!("driving paused: {text}");
+        driving.failure = Some(text);
+        driving.report("failure", controls);
+    } else {
+        // The reset job: the auto trigger (nearly still on the side or roof
+        // for 2 s) or the pause menu's request, the fade, the placement and
+        // the ghost tail. A failed placement is logged, the job ends and the
+        // car drives on where it is.
+        let clock = trial
+            .as_ref()
+            .and_then(|t| t.race_time(driving.runtime.ticks))
+            .map_or(
+                driving.runtime.ticks as f32 * grid_tools::source_vehicle::DELTA,
+                |t| t as f32,
+            );
+        let player = &mut driving.runtime;
+        let shared = driving.opponents.as_mut().map(|o| &mut o.multi);
+        let line = driving.reset_tracker.as_ref();
+        match driving.auto_reset.update(player, shared, line, clock) {
+            Ok(Some(event)) => log_reset(driving.segment, driving.runtime.ticks, &event),
+            Ok(None) => {}
+            Err(error) => {
+                driving.auto_reset.job = None;
+                if let Some(o) = &mut driving.opponents {
+                    o.multi.set_ghost(0, false);
+                }
+                log_line!(
+                    "drive_reset version=2 segment={} tick={} error={:?}",
+                    driving.segment,
+                    driving.runtime.ticks,
+                    error.0
+                );
+            }
+        }
+        // Trial bookkeeping never stops physics: a refused tick invalidates
+        // the lap and the trial clock runs on.
+        if !held
+            && let Some(trial) = trial.as_mut()
+            && trial.driving()
+            && let Err(error) = trial.tick(driving.runtime.ticks, &driving.runtime.lap_events)
+        {
+            log_line!(
+                "drive_trial_event version=1 type=refused tick={} error={:?}",
+                driving.runtime.ticks,
+                error.message
+            );
+            if !trial.invalidate(driving.runtime.ticks, &driving.runtime.lap_events)
+                && let Some(lap) = &mut driving.runtime.lap
+                && lap.elapsed().is_some()
+            {
+                lap.current_valid = false;
+            }
+        }
+        if !held
+            && let (Some(trial), Some(opponents)) = (trial.as_ref(), driving.opponents.as_mut())
+        {
+            let positions = opponents.positions(&driving.runtime);
+            let time = trial.race_time(driving.runtime.ticks).unwrap_or(0.);
+            // The player finishes through the trial, an opponent with lap
+            // timing on its own line crossing (0x912170).
+            let external: Vec<usize> = std::iter::once(0)
+                .chain((1..opponents.multi.cars.len()).filter(|&k| opponents.multi.cars[k].lap.is_some()))
+                .collect();
+            opponents
+                .standings
+                .update(&opponents.ai.line, &positions, time, &external);
+            for k in 0..opponents.multi.cars.len() {
+                // Car 0 of `multi` is the placeholder: the player's events.
+                let events = if k == 0 { &driving.runtime.lap_events } else { &opponents.multi.cars[k].lap_events };
+                for event in events {
+                    use grid_world::lap_timing::Event;
+                    if let Event::Finished(completed) = event
+                        && k > 0
+                    {
+                        opponents.standings.line_crossing(k, completed.number, time);
+                    }
+                    if matches!(event, Event::Sector { .. } | Event::Finished(_)) {
+                        opponents.split_times.record(k, time);
+                    }
+                }
+            }
+            if let grid_tools::time_trial::Phase::Finished(result) = trial.state.phase() {
+                opponents.standings.finish(0, result.seconds);
+            }
+            // Terminal damage: the player's race is over (the original's
+            // wrecked screen retires and ends the race [V]). An opponent's
+            // AI stops on the spot first (retire drive 0x79C6E0) and leaves
+            // through its removal request below.
+            use grid_tools::race::{Out, Status};
+            if driving.runtime.terminal_wheel().is_some()
+                && opponents.standings.status(0) == Status::Racing
+            {
+                opponents.standings.retire(0, Out::Wrecked);
+                let speeds = opponents.speeds(&driving.runtime);
+                opponents.standings.finalize(&speeds, time, &[0]);
+            }
+            // The autopilot's retire drive stopped the player's car (stuck or
+            // failure, removal request req+0x38): its race ends as on
+            // terminal damage (AUTHORED; the original has no AI-driven
+            // player car).
+            if opponents.autopilot.as_ref().is_some_and(|p| p.removal_requested())
+                && opponents.standings.status(0) == Status::Racing
+            {
+                opponents.standings.retire(0, Out::Wrecked);
+                let speeds = opponents.speeds(&driving.runtime);
+                opponents.standings.finalize(&speeds, time, &[0]);
+                log_line!(
+                    "drive_ai_event version=1 segment={} tick={} car=0 retired=removal",
+                    driving.segment,
+                    driving.runtime.ticks
+                );
+            }
+            for i in 1..opponents.standings.len() {
+                // Stopped by the AI's retire drive: terminal damage, stuck,
+                // failure or damage (AUTHORED: the original keeps the entry
+                // racing until the race is finalised).
+                if opponents.drivers[i - 1].removal_requested()
+                    && opponents.standings.status(i) == Status::Racing
+                {
+                    opponents.standings.retire(i, Out::Wrecked);
+                    log_line!(
+                        "drive_ai_event version=1 segment={} tick={} car={i} retired=removal",
+                        driving.segment,
+                        driving.runtime.ticks
+                    );
+                    driving
+                        .notices
+                        .push(format!("{} retired", opponents.names[i]));
+                }
+            }
+            if let Some(flags) = opponents.flags.as_mut() {
+                let cars: Vec<_> = std::iter::once(&driving.runtime)
+                    .chain(opponents.multi.cars.iter().skip(1))
+                    .map(|c| (c.pose(), c.velocity()))
+                    .collect();
+                let raised = flags.step(
+                    grid_tools::source_vehicle::DELTA,
+                    trial.race_time(driving.runtime.ticks).is_some(),
+                    &opponents.ai.line,
+                    &opponents.standings,
+                    &cars,
+                );
+                for flag in raised {
+                    log_line!(
+                        "drive_race_flag version=1 segment={} tick={} flag={} car={} position={:.1}",
+                        driving.segment,
+                        driving.runtime.ticks,
+                        flag.flag,
+                        flag.car.map_or_else(|| "none".into(), |c| c.to_string()),
+                        flag.position
+                    );
+                }
+                let p = &cars[0].0;
+                opponents.yellow_flag =
+                    flags.yellow(f64::from(opponents.ai.line.arc([p[12], p[13], p[14]])));
+            }
+            if opponents.standings.over() {
+                for line in opponents.standings.classification(&opponents.names) {
+                    log_line!("drive_race_result {line}");
+                }
+            }
+        }
+        for event in &driving.runtime.lap_events {
+            use grid_tools::lap_progress::Event;
+            let lap = driving.runtime.lap.as_ref().unwrap().lap_number();
+            let segment = driving.segment;
+            let tick = driving.runtime.ticks;
+            match event {
+                Event::Started { when } => {
+                    log_line!(
+                        "drive_lap_event version=1 segment={segment} tick={tick} type=start lap={lap} when={when:.9}"
+                    )
+                }
+                Event::Checkpoint { gate, when } => log_line!(
+                    "drive_lap_event version=1 segment={segment} tick={tick} type=checkpoint lap={lap} gate={gate} when={when:.9}"
+                ),
+                Event::Sector { sector, seconds } => log_line!(
+                    "drive_lap_event version=1 segment={segment} tick={tick} type=sector lap={lap} sector={} seconds={seconds:.9}",
+                    sector + 1
+                ),
+                Event::Finished(result) => log_line!(
+                    "drive_lap_event version=1 segment={segment} tick={tick} type=finish lap={} seconds={:.9} valid={} missed_gate={} sectors={}",
+                    result.number,
+                    result.seconds,
+                    result.valid,
+                    result
+                        .missed_gate
+                        .map_or_else(|| "none".into(), |g| g.to_string()),
+                    result
+                        .sectors
+                        .iter()
+                        .map(|s| s.map_or_else(|| "none".into(), |s| format!("{s:.9}")))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                Event::JumpInvalidated => {
+                    log_line!(
+                        "drive_lap_event version=1 segment={segment} tick={tick} type=position-jump lap={lap}"
+                    )
+                }
+            }
+        }
+        // Bounded reports: every 16th tick, the player's control changes (not
+        // the after-finish AI's continuous ones) and contacts while still
+        // racing, and the end of a script.
+        let player_out = driving
+            .opponents
+            .as_ref()
+            .is_some_and(|o| o.multi.retirement(0).is_some());
+        if (!cooldown && driving.last_controls != Some(controls))
+            || driving.runtime.ticks.is_multiple_of(16)
+            || (!player_out && driving.runtime.last_body_contacts > 0)
+            || driving.scripted_ticks == Some(driving.runtime.ticks)
+        {
+            driving.report("tick", controls);
+        }
+        driving.last_controls = Some(controls);
+    }
+    if driving.failure.is_none() && driving.scripted_ticks == Some(driving.runtime.ticks) {
+        log_line!(
+            "drive_script_complete ticks={} pose={:?} velocity={:?}",
+            driving.runtime.ticks,
+            driving.runtime.pose(),
+            driving.runtime.velocity()
+        );
+    }
+}
+
+pub(crate) fn drive_actions(
+    mut driving: ResMut<Driving>,
+    input: Res<ButtonInput<KeyCode>>,
+    actions: Option<Res<input::Actions>>,
+    mut exit: MessageWriter<AppExit>,
+    mut trial: Option<ResMut<time_trial::Trial>>,
+    replay: Option<Res<replay::Replay>>,
+    front: Option<Res<front_end::FrontEnd>>,
+) {
+    // A replay owns the keys while it plays, the front end before the race.
+    if replay.is_some_and(|r| r.owns_input()) || front.is_some_and(|f| f.open) {
+        return;
+    }
+    if input.just_pressed(KeyCode::KeyR) {
+        restart(&mut driving, trial.as_deref_mut());
+    }
+    // F after the player's finish: "Finish Race" ends the race now; cars
+    // still racing are estimated or, below 5 mph, retired [V 0x90FCD0].
+    if input.just_pressed(KeyCode::KeyF)
+        && let Some(trial) = trial.as_ref()
+        && trial.finished()
+    {
+        let driving = &mut *driving;
+        if let Some(opponents) = &mut driving.opponents
+            && !opponents.standings.over()
+        {
+            let speeds = opponents.speeds(&driving.runtime);
+            let time = trial.race_time(driving.runtime.ticks).unwrap_or(0.);
+            opponents.standings.finalize(&speeds, time, &[0]);
+            for line in opponents.standings.classification(&opponents.names) {
+                log_line!("drive_race_result {line}");
+            }
+        }
+    }
+    // Without the pause menu (no input layer) Escape still exits.
+    if actions.is_none() && input.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// One `drive_reset` log line per reset job event.
+pub(crate) fn log_reset(segment: u64, tick: u64, event: &grid_tools::source_vehicle::player_reset::Event) {
+    use grid_tools::source_vehicle::player_reset::Event;
+    match event {
+        Event::Started { auto, target } => log_line!(
+            "drive_reset version=2 segment={segment} tick={tick} event=start trigger={} target={target}",
+            if *auto { "auto" } else { "menu" }
+        ),
+        Event::Placed(r) => log_line!(
+            "drive_reset version=2 segment={segment} tick={tick} event=place point={:?} heading={:?} distance={} retries={}",
+            r.point,
+            r.heading,
+            r.distance,
+            r.retries
+        ),
+        Event::Ended => log_line!("drive_reset version=2 segment={segment} tick={tick} event=end"),
+        Event::Disqualified => {
+            log_line!("drive_reset version=2 segment={segment} tick={tick} event=disqualified")
+        }
+    }
+}
+
+/// Restart Race / R: the whole event from its start (`StateRestartRace`):
+/// every car, the shared world with its props, damage, the AI field and
+/// race manager, timing and the countdown.
+pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Trial>) {
+    driving.report("reset", driving.last_controls.unwrap_or_default());
+    driving.runtime.reset();
+    driving.auto_reset.reset();
+    if let Some(opponents) = &mut driving.opponents {
+        opponents.multi.reset();
+        for driver in &mut opponents.drivers {
+            driver.reset();
+        }
+        let positions = opponents.positions(&driving.runtime);
+        opponents.standings.reset(&opponents.ai.line, &positions);
+        if let Some(flags) = &mut opponents.flags {
+            flags.reset();
+        }
+        opponents.yellow_flag = false;
+        opponents.split_times.clear();
+        opponents.pacing.reset(&opponents.ai.line, &positions);
+        opponents.after_finish = None;
+        if let Some(pilot) = &mut opponents.autopilot {
+            pilot.reset();
+        }
+        opponents.throttles.iter_mut().for_each(|t| *t = 0.);
+    }
+    driving.segment += 1;
+    driving.last_controls = None;
+    driving.failure = None;
+    driving.notices.clear();
+    driving.paused = false;
+    if let Some(trial) = trial {
+        trial.reset();
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct DerbyEndpointReceipt;
+
+/// Selected public state only: not a complete simulation/AI/particle RNG digest.
+pub(crate) fn report_derby_car_endpoint(
+    segment: u64,
+    car: usize,
+    runtime: &grid_tools::source_vehicle::Runtime,
+    retirement: Option<&grid_tools::source_vehicle::multi::Retirement>,
+) {
+    let vehicle = &runtime.state.car.owner.vehicle;
+    // Same established damage/status words as Driving::report, retained as raw bits.
+    let damage_words = [0, 4, 8, 0x10, 0x14, 0x28, 0x2c, 0x30, 0x34]
+        .map(|offset| vehicle[(0xcdf0 + offset) / 4]);
+    let deformation = runtime.deformation_registration.as_ref()
+        .map(|d| (d.bulk_calls, d.records, d.random_seed, d.owner_toggle));
+    let retirement = retirement.map(|r| (r.tick, &r.error.0));
+    log_line!(
+        "derby_endpoint version=1 segment={segment} car={car} tick={} pose_bits={:?} velocity_bits={:?} angular_bits={:?} damage_words={damage_words:?} handling_status_word={} terminal_wheel={:?} disqualified={} damage_rng={:?} deformation={deformation:?} retirement={retirement:?} complete_rng_proof=false",
+        runtime.ticks,
+        runtime.pose().map(f32::to_bits),
+        runtime.velocity().map(f32::to_bits),
+        runtime.angular_velocity().map(f32::to_bits),
+        vehicle[0xd234 / 4],
+        runtime.terminal_wheel(),
+        runtime.disqualified(),
+        runtime.state.car.owner.damage_random_state,
+    );
+}
+
+pub(crate) fn drive_exit_log(
+    driving: Res<Driving>,
+    mut exits: MessageReader<AppExit>,
+    derby: Option<Res<DerbyEndpointReceipt>>,
+) {
+    if exits.read().next().is_some() {
+        driving.report("exit", driving.last_controls.unwrap_or_default());
+        if derby.is_some() {
+            // Car0 is held outside MultiRuntime between ticks; its slot is a placeholder.
+            let opponents = driving.opponents.as_ref();
+            let count = 1 + opponents.map_or(0, |o| o.multi.cars.len().saturating_sub(1));
+            log_line!("derby_endpoint_header version=1 segment={} tick={} cars={count} expected_cars=12 scope=selected-public-state complete_world_proof=false ai_rng=unavailable particle_rng=unavailable", driving.segment, driving.runtime.ticks);
+            report_derby_car_endpoint(driving.segment, 0, &driving.runtime,
+                opponents.and_then(|o| o.multi.retirement(0)));
+            if let Some(opponents) = opponents {
+                for (car, runtime) in opponents.multi.cars.iter().enumerate().skip(1) {
+                    report_derby_car_endpoint(driving.segment, car, runtime,
+                        opponents.multi.retirement(car));
+                }
+            }
+        }
+    }
+}
