@@ -16,7 +16,9 @@ Tiers (each also runs the ones above it):
              lines must point at existing files (links into local/ and vendored third_party/
              files are not checked: their upstream links point at rustdoc pages), changed
              .ps1 files must parse, changed .py files must parse, tools/log_entry.py check
-             when that tool exists, and no text file under third_party/ may contain CR (F877).
+             when that tool exists, tools/fidelity_progress.py (the table check of the
+             "Fidelity backlog items" workflow) when docs/FIDELITY_BACKLOG.md or that tool
+             changed (F1036), and no text file under third_party/ may contain CR (F877).
   crate      the changed leaf crates only: their release tests with --include-ignored, and
              release Clippy -D warnings for them; for grid-app also the render smoke (one
              offscreen frame of the release grid-app, F714).
@@ -522,6 +524,21 @@ function Invoke-Sanity([string]$Log) {
             $ErrorActionPreference = $saved
             $notes.Add("log_entry.py check: exit $code")
             if ($code -ne 0) { $problems.Add("tools/log_entry.py check failed: $(($msg | Select-Object -Last 5) -join ' | ')") }
+        }
+    }
+    # The "Fidelity backlog items" workflow parses the backlog table and fails on a malformed row
+    # (wrong column count, duplicate or missing item number); check it here first (F1036).
+    $backlogTool = Join-Path $repo 'tools\fidelity_progress.py'
+    $backlogChanged = @($classes | Where-Object { $_.Path -in @('docs/FIDELITY_BACKLOG.md', 'tools/fidelity_progress.py') }).Count -gt 0
+    if ($backlogChanged -and (Test-Path -LiteralPath $backlogTool)) {
+        if (-not $python) { $notes.Add('docs/FIDELITY_BACKLOG.md changed but no Python found; backlog table not checked') }
+        else {
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $msg = & $python -I $backlogTool 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $saved
+            $notes.Add("fidelity_progress.py: exit $code")
+            if ($code -ne 0) { $problems.Add("docs/FIDELITY_BACKLOG.md table check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
         }
     }
     $lines = @($notes) + @($problems)
