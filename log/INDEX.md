@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1032](F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 | [F1031](F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
 | [F1029](F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |

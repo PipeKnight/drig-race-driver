@@ -15,9 +15,9 @@
 //!   has no load estimate, so it takes the desired times [I].
 //! - How [D fePersistentDatabase.pssg]: the glyph `loading_stats_root` under
 //!   the world's `screen/loading_stats=loading_stats` instance; its `Anim!1`
-//!   moves the three helpers, and each `loading_N_in`/`_out` event plays one
-//!   segment of it ([`IN`], [`OUT`]) over the event's duration override, at
-//!   a linear rate [I]. The text nodes are `fe3d_genericGPD` (`crate::fe3d`);
+//!   moves the three helpers. The shared OSD event reader supplies the steps,
+//!   duration and easing of each `loading_N_in`/`_out` event.
+//!   The text nodes are `fe3d_genericGPD` (`crate::fe3d`);
 //!   their `TR1` (`reflection_sharp.dds`) is not in the bundle, whose only
 //!   cube is `reflection_load.dds` [D], so they reflect that [I].
 //!   `load_top#DiffuseColour`'s small key over 0–1 s is not applied [I].
@@ -175,22 +175,20 @@ pub fn order(stats: &Stats, rand: &mut Rand) -> Vec<usize> {
     v
 }
 
-/// `loading_N_in` segments of `Anim!1`, N = 1…5: (from, to) key seconds [D].
-pub const IN: [(f32, f32); 5] = seg([6., 3., 6., 9., 12.]);
-/// `loading_N_out` segments [D].
-pub const OUT: [(f32, f32); 5] = seg([13. / 3., 22. / 3., 31. / 3., 22. / 3., 40. / 3.]);
-/// The events' duration overrides [D].
-pub const IN_SECONDS: f32 = 1.3;
-pub const OUT_SECONDS: f32 = 0.8;
-
-const fn seg(from: [f32; 5]) -> [(f32, f32); 5] {
-    let mut out = [(0., 0.); 5];
-    let mut i = 0;
-    while i < 5 {
-        out[i] = (from[i], from[i] + 4. / 3.);
-        i += 1;
+/// The two events for one `loading_N` choice, in play-in/play-out order.
+fn animation_events(animation: &osd::Animation, count: u32) -> Result<Vec<[osd::Event; 2]>, String> {
+    if count == 0 || count as usize > animation.events.len() / 2 {
+        return Err(format!("{}: invalid loading animation count {count}", animation.id));
     }
-    out
+    let event = |number, direction| {
+        let name = format!("loading_{number}_{direction}");
+        animation
+            .event(&name)
+            .filter(|e| e.steps.iter().any(|step| matches!(step, osd::Step::PlayTo(_))))
+            .cloned()
+            .ok_or_else(|| format!("{}: missing playable {name}", animation.id))
+    };
+    (1..=count).map(|number| Ok([event(number, "in")?, event(number, "out")?])).collect()
 }
 
 /// `<loading_stats>` of `persistentdatacommon.xml`.
@@ -205,17 +203,17 @@ impl Timing {
     pub fn read(xml: &str) -> Option<Timing> {
         let block = &xml[xml.find("<loading_stats ")?..];
         let block = &block[..block.find("</loading_stats>")?];
-        let attr = |tag: &str, key: &str| -> Option<f32> {
+        let attr = |tag: &str, key: &str| {
             let e = &block[block.find(tag)?..];
             let e = &e[..e.find('>')?];
             let pat = format!(" {key}=\"");
             let at = e.find(&pat)? + pat.len();
-            e[at..].split('"').next()?.trim().parse().ok()
+            Some(e[at..].split('"').next()?.trim())
         };
         Some(Timing {
-            animations: attr("<loading_stats", "definedanimations")? as u32,
-            on: attr("<on_time", "desired")?,
-            off: attr("<off_time", "desired")?,
+            animations: attr("<loading_stats", "definedanimations")?.parse().ok()?,
+            on: attr("<on_time", "desired")?.parse().ok()?,
+            off: attr("<off_time", "desired")?.parse().ok()?,
         })
     }
 }
@@ -223,9 +221,8 @@ impl Timing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Playing {
     from: f32,
-    to: f32,
-    seconds: f32,
     elapsed: f32,
+    phase: usize,
 }
 
 /// What one step did.
@@ -244,6 +241,7 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub struct Cycle {
     timing: Timing,
+    events: Vec<[osd::Event; 2]>,
     busy: Option<Playing>,
     refresh: bool,
     shown: bool,
@@ -251,14 +249,14 @@ pub struct Cycle {
     off: f32,
     /// The animation number N of the current fact (1-based).
     pub n: usize,
-    /// The key time of `Anim!1` the helpers hold (0: every line off screen).
+    /// The key time of `Anim!1` the helpers hold.
     pub time: f32,
 }
 
 impl Cycle {
     /// Hidden, with refresh set [I].
-    pub fn new(timing: Timing) -> Cycle {
-        Cycle { timing, busy: None, refresh: true, shown: false, on: 0., off: 0., n: 1, time: 0. }
+    fn new(timing: Timing, events: Vec<[osd::Event; 2]>, frame: f32) -> Cycle {
+        Cycle { timing, events, busy: None, refresh: true, shown: false, on: 0., off: 0., n: 1, time: frame }
     }
 
     /// Advances by `dt`; `pick(animations)` draws N (0x5048D0).
@@ -266,16 +264,16 @@ impl Cycle {
         let mut step = Step::default();
         if let Some(p) = &mut self.busy {
             p.elapsed += dt;
-            let u = (p.elapsed / p.seconds).min(1.);
-            self.time = p.from + (p.to - p.from) * u;
-            if u >= 1. {
+            let (time, _, finished) = self.events[self.n - 1][p.phase].at(p.from, p.elapsed);
+            self.time = time;
+            if finished {
                 self.busy = None;
             }
             return step;
         }
         if self.refresh {
             self.refresh = false;
-            self.n = pick(self.timing.animations).clamp(1, IN.len());
+            self.n = pick(self.timing.animations).clamp(1, self.events.len());
             step.refreshed = true;
         }
         if self.shown {
@@ -284,7 +282,7 @@ impl Cycle {
                 self.shown = false;
                 self.refresh = true;
                 self.off = 0.;
-                self.play(OUT[self.n - 1], OUT_SECONDS);
+                self.play(1);
                 step.played_out = true;
             }
         } else {
@@ -292,16 +290,18 @@ impl Cycle {
             if self.off >= self.timing.off {
                 self.shown = true;
                 self.on = 0.;
-                self.play(IN[self.n - 1], IN_SECONDS);
+                self.play(0);
                 step.played_in = true;
             }
         }
         step
     }
 
-    fn play(&mut self, (from, to): (f32, f32), seconds: f32) {
-        self.time = from;
-        self.busy = Some(Playing { from, to, seconds, elapsed: 0. });
+    fn play(&mut self, phase: usize) {
+        let from = self.time;
+        let (time, _, finished) = self.events[self.n - 1][phase].at(from, 0.);
+        self.time = time;
+        self.busy = (!finished).then_some(Playing { from, elapsed: 0., phase });
     }
 }
 
@@ -367,9 +367,8 @@ impl Line {
 
 /// The panel's text lines in `scene`: the glyph grafted under the instance,
 /// each node between them moved by the animation's channels.
-pub fn lines(scene: &osd::Scene<'_>) -> Result<Vec<Line>, String> {
+fn lines(scene: &osd::Scene<'_>, anim: &osd::Animation) -> Result<Vec<Line>, String> {
     let instance = scene.nodes.iter().position(|n| n.name() == INSTANCE).ok_or(format!("no {INSTANCE}"))?;
-    let anim = scene.animations.iter().find(|a| a.id == ANIMATION).ok_or(format!("no {ANIMATION}"))?;
     let parent = scene.nodes[instance].parent.map_or(Mat4::IDENTITY.to_cols_array(), |p| scene.world(p));
     let placed = osd_glyph::expand_with(&[scene], 0, instance, &parent, &|_, n| scene.nodes[n].local);
     let mut out = Vec::new();
@@ -443,9 +442,11 @@ pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String>
     let bytes = read(spec.package)?;
     let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", spec.package))?;
     let scene = osd::read_scene(&tree).map_err(|e| format!("{}: {e}", spec.package))?;
-    let lines = lines(&scene)?;
+    let anim = scene.animations.iter().find(|a| a.id == ANIMATION).ok_or(format!("no {ANIMATION}"))?;
+    let lines = lines(&scene, anim)?;
     let common = String::from_utf8_lossy(&read("frontend/persistentdatacommon.xml")?).into_owned();
     let timing = Timing::read(&common).ok_or("persistentdatacommon.xml: no <loading_stats> times")?;
+    let cycle = Cycle::new(timing, animation_events(anim, timing.animations)?, anim.default_frame);
     let params = String::from_utf8_lossy(&read("frontend/fe_paramcontrol.xml")?).into_owned();
     let lights = fe3d::Lights::read(&params, spec.lights, spec.zone).unwrap_or_default();
     let bundle_bytes = read(spec.bundle)?;
@@ -520,7 +521,7 @@ pub fn install(app: &mut App, root: &Path, camera: Entity) -> Result<(), String>
         })
         .collect();
     let materials = defs.into_iter().map(|m| world.resource_mut::<Assets<Fe3dMaterial>>().add(m)).collect();
-    spawn(app, Panel { lines, fonts, materials, lights, camera: Some(camera), cycle: Cycle::new(timing), rand, facts });
+    spawn(app, Panel { lines, fonts, materials, lights, camera: Some(camera), cycle, rand, facts });
     Ok(())
 }
 
@@ -545,7 +546,7 @@ fn spawn(app: &mut App, p: Panel) {
         .map(|(l, m)| {
             world
                 .spawn((
-                    Transform::from_matrix(l.world(0.)),
+                    Transform::from_matrix(l.world(p.cycle.time)),
                     Visibility::Hidden,
                     Mesh3d::default(),
                     MeshMaterial3d(m.clone()),
@@ -635,6 +636,17 @@ mod tests {
 
     const TIMING: Timing = Timing { animations: 5, on: 1.5, off: 0. };
 
+    fn test_cycle() -> Cycle {
+        let event = |name: &str, from, to, duration| osd::Event {
+            name: name.into(),
+            duration,
+            tangents: [0., 0.],
+            steps: vec![osd::Step::Goto(from), osd::Step::PlayTo(to)],
+        };
+        let events = [event("in", 5., 8., 1.3), event("out", 9., 12., 0.8)];
+        Cycle::new(TIMING, vec![events; 5], 0.)
+    }
+
     #[test]
     fn msvc_rand_and_random_shuffle() {
         let mut r = Rand(1);
@@ -682,7 +694,7 @@ mod tests {
 
     #[test]
     fn the_cycle_flies_in_holds_and_flies_out() {
-        let mut c = Cycle::new(TIMING);
+        let mut c = test_cycle();
         assert_eq!(c.time, 0.);
         let mut pick = |n: u32| {
             assert_eq!(n, 5);
@@ -692,12 +704,14 @@ mod tests {
         // The first step takes a fact and, with no off time, starts in 3.
         let s = c.step(dt, &mut pick);
         assert!(s.refreshed && s.played_in && !s.played_out);
-        assert_eq!((c.n, c.time), (3, IN[2].0));
+        assert_eq!((c.n, c.time), (3, 5.));
         // In plays over 1.3 s to its end key.
-        for _ in 0..13 {
+        assert_eq!(c.step(dt, &mut pick), Step::default());
+        assert!(c.time > 5. && c.time < 5. + 3. * dt / 1.3, "authored easing: {}", c.time);
+        for _ in 1..13 {
             assert_eq!(c.step(dt, &mut pick), Step::default());
         }
-        assert!((c.time - IN[2].1).abs() < 1e-4, "{}", c.time);
+        assert!((c.time - 8.).abs() < 1e-4, "{}", c.time);
         // Shown for 1.5 s, then out 3.
         let mut steps = 0;
         let out = loop {
@@ -708,11 +722,11 @@ mod tests {
             }
         };
         assert!(!out.refreshed && (14..=17).contains(&steps), "{steps}");
-        assert_eq!(c.time, OUT[2].0);
+        assert_eq!(c.time, 9.);
         for _ in 0..8 {
             c.step(dt, &mut pick);
         }
-        assert!((c.time - OUT[2].1).abs() < 1e-4);
+        assert!((c.time - 12.).abs() < 1e-4);
         // Then the next fact flies in.
         let s = c.step(dt, &mut pick);
         assert!(s.refreshed && s.played_in);
@@ -796,7 +810,7 @@ mod tests {
                 materials,
                 lights: fe3d::Lights::default(),
                 camera: None,
-                cycle: Cycle::new(TIMING),
+                cycle: test_cycle(),
                 rand: Rand(1),
                 facts: vec![["Career History".to_owned(), "3 wins".into(), String::new()]],
             },
@@ -808,7 +822,7 @@ mod tests {
         let parts: Vec<_> = q.iter(app.world()).map(|(v, t)| (*v != Visibility::Hidden, t.translation)).collect();
         assert_eq!(parts.iter().filter(|(v, _)| *v).count(), 2, "header and body, no details: {parts:?}");
         let live = app.world().resource::<Live>();
-        assert!(live.cycle.time > IN[live.cycle.n - 1].0, "playing in: {}", live.cycle.time);
+        assert!(live.cycle.time > 5., "playing in: {}", live.cycle.time);
         assert_eq!(live.cursor, 0);
         // The lines left their t = 0 place (Z -250) for the segment's.
         assert!(parts.iter().all(|(_, t)| t.z > -250.), "{parts:?}");
@@ -825,7 +839,24 @@ mod tests {
         let bytes = grid_formats::game_fs::read(root.join(spec.package)).unwrap();
         let tree = pssg::read_tree(&bytes).unwrap();
         let scene = osd::read_scene(&tree).unwrap();
-        let lines = lines(&scene).unwrap();
+        let anim = scene.animations.iter().find(|a| a.id == ANIMATION).unwrap();
+        let common = grid_formats::game_fs::read_to_string(root.join("frontend/persistentdatacommon.xml")).unwrap();
+        let timing = Timing::read(&common).unwrap();
+        assert_eq!(timing, TIMING);
+        let events = animation_events(anim, timing.animations).unwrap();
+        let expected = [[6., 13. / 3.], [3., 22. / 3.], [6., 31. / 3.], [9., 22. / 3.], [12., 40. / 3.]];
+        for (pair, starts) in events.iter().zip(expected) {
+            for (((event, start), duration), tangents) in pair.iter().zip(starts).zip([1.3, 0.8]).zip([[1., 0.], [0., 1.]]) {
+                let (from, _, _) = event.at(anim.default_frame, 0.);
+                let (to, cues, done) = event.at(anim.default_frame, duration);
+                assert!((from - start).abs() < 0.001 && (to - start - 4. / 3.).abs() < 0.001 && done, "{event:?}");
+                assert_eq!(event.seconds(anim.default_frame), duration);
+                assert_eq!(event.tangents, tangents);
+                assert_eq!(cues.last(), Some(&"stat_complete"));
+                println!("{} {from:.3}..{to:.3} over {duration}s tangents={:?}", event.name, event.tangents);
+            }
+        }
+        let lines = lines(&scene, anim).unwrap();
         let cam = scene.cameras.iter().find(|c| scene.nodes[c.node].id == "camera=load_cam").unwrap();
         let view = Mat4::from_cols_array(&scene.world(cam.node)).inverse();
         let proj = Mat4::perspective_rh(cam.fov_degrees.to_radians(), 16. / 9., 0.1, 10_000.);
@@ -836,16 +867,15 @@ mod tests {
             );
             assert_eq!(l.family, fe3d::GPD);
             assert!(l.animated() > 0, "{} has no animated helper", l.node);
-            for (n, (from, to)) in IN.iter().enumerate() {
-                let p = l.world(*to).w_axis.truncate();
+            for (n, [enter, _]) in events.iter().enumerate() {
+                let (to, _, _) = enter.at(anim.default_frame, enter.seconds(anim.default_frame));
+                let p = l.world(to).w_axis.truncate();
                 let v = view.transform_point3(p);
                 let ndc = proj.project_point3(v);
-                println!("  in {} t={from}..{to} end={p:?} ndc=({:.2},{:.2}) start={:?}", n + 1, ndc.x, ndc.y, l.world(*from).w_axis.truncate());
+                println!("  in {} end={p:?} ndc=({:.2},{:.2})", n + 1, ndc.x, ndc.y);
                 assert!(v.z < 0. && ndc.x.abs() < 1.2 && ndc.y.abs() < 1.2, "line {} in {} ends off screen: {ndc:?}", l.line, n + 1);
             }
         }
-        let common = grid_formats::game_fs::read_to_string(root.join("frontend/persistentdatacommon.xml")).unwrap();
-        assert_eq!(Timing::read(&common), Some(TIMING));
         let fonts: Vec<_> = lines.iter().map(|l| root.join(format!("frontend/fonts/{}.PSSG", l.layout.font))).collect();
         assert!(fonts.iter().all(|f| f.is_file() || f.with_extension("pssg").is_file()), "{fonts:?}");
     }

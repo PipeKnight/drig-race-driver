@@ -283,11 +283,11 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
 - The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
   returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
   entered/finished at +0x3C/+0x40) [D]. The port has no such object.
-- Animations [D pssg, F821]: the glyph's `Anim!1` (14.67 s; translation and rotation of the three
-  helpers, `load_top#DiffuseColour`) is a strip of segments. Each `loading_N_in` FEEVENT is a
-  goto to a frame, a `parameters` trigger with style `loading_stat_in`, a play-to 1.333 s further
-  (duration override 1.3 s) and the sound `loading_text_in`; each `loading_N_out` a goto, a
-  play-to 1.333 s further over 0.8 s, style `loading_stat_out` and `loading_text_out`:
+- Animations [D pssg, F821/F1032]: the glyph's `Anim!1` (14.67 s; translation and rotation of the
+  three helpers, `load_top#DiffuseColour`) is a strip of segments. Each `loading_N_in` FEEVENT jumps
+  to a frame, triggers `parameters` and runs a `FEPLAYTOTRIGGERS` step 1.333 key seconds further
+  over 1.3 s (tangents 1/0). Each `loading_N_out` jumps and runs its corresponding step over
+  0.8 s (tangents 0/1). A `stat_complete` trigger follows either play step:
 
   | N | in (from → to) | out (from → to) |
   |---|---|---|
@@ -298,6 +298,19 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   | 5 | 12 → 13.333 | 13.333 → 14.667 |
 
   The keys move each line in from ±250 units and out to ±250 (or up to 200) on its own axis.
+  F1032: the hosted loading screen now plays these events through the shared PSSG event reader
+  and sampler. The stock wrappers have zero duration: the duration and easing belong to their
+  single timed child. The shared reader uses that child's clock for this event shape. Key times
+  and timing come from the installed package;
+  `definedanimations` still controls the number of choices. The table above describes the stock
+  files. The cubic used by the shared sampler matches the polynomial in 0x485790 [V static].
+  Trigger side effects and load-estimate timing are separate.
+- [V static] The registration for `FEPLAYTOTRIGGERS` at 0xC6DDA3 points to
+  `create_fe_play_to_triggers` (0x4BA1C0), which constructs a 0x64-byte object through
+  `init_fe_play_to_triggers` (0x497500). Its `fe_play_to_triggers_vtable` (0xCBB458) dispatches
+  `advance_fe_play_to_triggers` (0x485AF0) at +0x30. That method consumes the frame budget up to
+  the target in either direction and advances its own child trigger list. The flat sampler used
+  for loading pose does not run those child trigger side effects.
 
 **Timing of the stat panel**
 - [D persistentdatacommon.xml] `loading_stats definedanimations=5`; `on_time minimum=0.8 desired=1.5`;
@@ -322,7 +335,17 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   `loading_%d_out` with the same N, sets bits 1 and 4, clears bit 2 and the off timer. With a load
   estimate (manager +0xC, 0x4C9950/0x4C9960) the timers are fitted into the time left (+0x218)
   between the minimum and maximum times instead [D]; the port has no estimate and takes the
-  desired times. [I] bit 4 clears when the animation ends; the cycle starts with bit 1 set.
+  desired times. [V, F1032] `handle_loading_stat_trigger` (0x5153B0) consumes `stat_complete`
+  and clears bit 4. The port clears busy when the sampled event ends. [I] The cycle starts with
+  bit 1 set.
+- [V, F1032] Estimate branch details for a future port: 0x52B970 decrements `remaining` (+0x218)
+  every update while the first flag is set, or replaces it with 1000 s when the second flag is set.
+  The shown timer reserves `2*out + off_min + in + on_min` plus the unelapsed minimum/desired
+  hold. When there is no room for another cycle it waits for `remaining <= out` and the minimum
+  hold, then starts the final out. The hidden timer checks the remaining budget for the in,
+  out, and min/desired hold; if it cannot start another panel and `remaining + off_elapsed`
+  fits within `off_max`, it marks the final state. The original source of the initial estimate
+  and the meaning of the two flags outside this screen are still open.
 - [I] `on_time` is how long a stat stays up (at least 0.8 s, 1.5 s wanted) and `off_time` the gap
   between stats (none wanted, at most 0.95 s): stats cycle while the load runs. The `minimum` is
   the nearest thing to a minimum display time found. No minimum time for the whole loading
@@ -471,7 +494,8 @@ attaches when it is ready and the loading screen has been up for 0.8 s (the stat
 `on_time minimum`, section 2), so a fast load does not flash. The loading screen fades up from
 black over 0.5 s (`load_world_fade_up`), draws the 3D loading world (section 2, F784) and shows the `loading` string with the overlay's
 load circle at the bottom right, where the leaving screen's overlay showed them (transition.rs,
-F779). Not ported yet: the `fact_*` stat panel (the port keeps no profile statistics). The fade to
+F779). The `fact_*` panel also plays here (F821, F1032); its values are limited to counters
+available in the career save. The fade to
 black before leaving the menu or the race, and the race's fade in, are F756's overlay fade
 (`transition.rs`, docs/SCREEN_FLOW.md): each screen app plays it itself, so the host shows
 menu → black → loading screen → race fading in from black.

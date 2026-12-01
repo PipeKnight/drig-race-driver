@@ -44,11 +44,14 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   Flashback Bonus, Le Mans selection events and class positions (F424–F522).
 - Original UI restoration (F1031): GRID World still uses the port's text-list layout. The original
   zone states, screen slots and garage camera/target messages are now mapped in
-  [garage navigation](docs/GARAGE_WORLD.md#navigation-and-camera-dispatch-f1031). Next: recover the
-  transition playback and bind the original cameras and targets through the shared front-end reader.
-- Front end: event menu (Race Day) with Race Options Difficulty and Grid Position; every screen
-  fades through black with "Loading" and hands off to the next window without a desktop gap;
-  launcher races return to the menu (F756, docs/SCREEN_FLOW.md). The career screen does not use it yet.
+  [garage navigation](docs/GARAGE_WORLD.md#navigation-and-camera-dispatch-f1031). F1032 maps the
+  camera cues, receivers and style blending for representative forward, reverse, smooth and
+  overlay transitions. Next: support cue attributes and nested timing in the shared player.
+- The hosted loading facts panel now takes its key ranges, durations and easing from the original
+  PSSG events (F1032); trigger side effects and load-estimate timing remain open.
+- Front end: Race Day and launcher races use the one-window host (F1023/F1025,
+  [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career uses shared fades
+  and hand-offs, but still builds its screen and races as separate processes.
 - Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift offer the seven drift
   cars (F783). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
 
@@ -189,6 +192,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 | [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](log/F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
 | [F1029](log/F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
@@ -248,7 +252,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F975](log/F0975.md) | 2026-11-27 | Backlog: Broski GRID Overhaul findings (rows 138, 140, 157) |
 | [F974](log/F0974.md) | 2026-11-27 | Backlog row 138: owner to test Life Career Prestige handling and drift |
 | [F973](log/F0973.md) | 2026-11-27 | Backlog row 138: Life Career mod ideas as data-driven extras |
-| [F972](log/F0972.md) | 2026-11-27 | Phone: CPU batch 1 pairs 1-5 and the parallel-finish soak |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

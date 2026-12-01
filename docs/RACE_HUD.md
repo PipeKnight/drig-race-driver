@@ -890,7 +890,9 @@ and the row states `player`/`friends`/`activate`/`deactivate`); a lookup by nick
 (0x478990). Advance 0x485790: with `durationOverride` D > 0 the whole event lasts D seconds, the
 natural length F (0x4855F0) is the sum of |PLAYTO frame − current frame| (GOTO jumps), u = t/D,
 and the budget F·h(u) runs the steps in order, h(u) = (a+b−2)u³ + (3−2a−b)u² + a·u with a, b the
-in and out tangents [I: h; the tangents D]. D below 0 plays the natural length, 0 is instant [I].
+in and out tangents [V for the polynomial, F1032]. D below 0 plays the natural length, 0 is instant
+for this event shape [I]. A wrapper with a timed `FEPLAYTOTRIGGERS` child has a separate clock
+in the child (see [loading stats](FRONT_END_FLOW.md#2-loading-screen-content)).
 `osd::Animation::events`, `Event::at` read and play them.
 
 The results and drift screens slide with `Anim!2` (`femad1332`, fePersistentDatabase): translation
@@ -990,7 +992,8 @@ over the art (the stats screen has no pills).
   `Anim!79`, which left the glyphs parked out of view. Both slides' FEANIMDATA (femad1221,
   femad1204) have defaultFrame 3 (the "on" key) and no events of their own, so the screen has no
   `enter`/`exit` slide in the port and appears at once; who plays the 0 → 3 → 4 s keys per page
-  was not traced [I], and the port does not play them.
+  was not traced [I], and the port does not play them. F1032 confirmed that the presenter's trailing
+  `release_counted_reference` (0x559FA0) is an atomic reference release rather than a slide dispatch.
 Tests: `stats_pages_time_out_into_the_results`, `stats_lines_fill_their_page`, game data
 `stats_screen_lays_out`. Not ported: `update_stats_lighting`, the replay cameras behind the screen
 (`replay_roof1`, `stats_funky_camera`), the ghost-car details, the pages of the other stat ids.

@@ -516,6 +516,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00470E40		func	not ported	docs/AUDIO_RESEARCH.md:715		[O]		`start_race` (5791A0); its enter method 579210 calls 411C10 through 470E40 and, with
 0x00470FA0	glyph_stack_pos	func	not ported	docs/RACE_HUD.md:923	F825	[D]		Stacker load 0x4AA580: children sorted by position (pos 0x470FA0 = bound min on the axis, size
 0x004710B0	glyph_stack_size	func	not ported	docs/RACE_HUD.md:924	F825	[D]		0x4710B0 = max − min); start = the first child's pos; each child keeps the gap
+0x00471E70	blend_fe_camera_pose	func	not ported	docs/GARAGE_WORLD.md:47	F1032	[V]		Static trace; see linked documentation.
 0x00474100	itemflow_play_discrete	func	crates/grid-tools/src/hud_audio.rs:235 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2303	F772	[V]		not a function entry in the master analysis; move (0x4910DF), an itemflow value step (0x474100) or a step at its
 0x00474130	itemflow_play_dead_end	func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2304	F772	[V]		not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
 0x00475F70	osd_state_message_new	func	not ported	docs/RACE_HUD.md:1006	F810	[I]		FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
@@ -547,8 +548,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0047EB80	camera_spring_component_message	func	not ported	docs/FRONT_END_FLOW.md:221	F820	[D]		not a function entry in the master analysis; The component's handler (0x47EB80 → 0x47EAE0) clamps each to ±limit and scales it by −0.5;
 0x0047EBA0	camera_noise_read_tweaks	func	not ported	docs/FRONT_END_FLOW.md:180	F812	[D]		0x47EBA0 into a noise object (constructor 0x487D00, vtable 0xCBA8D8; defaults x/y 1.2, z 1.01,
 0x0047ECB0	camera_noise_update	func	crates/grid-app/src/camera_noise.rs:8 grid-app::camera_noise	docs/FRONT_END_FLOW.md:181	F812	[D]		0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
+0x0047F0A0	read_fe_camera_duration	func	not ported	docs/GARAGE_WORLD.md:47	F1032	[V]		Static trace; see linked documentation.
 0x0047F660	fe_view_tweak_send	func	crates/grid-app/src/input.rs:719 grid-app::input::fe_view_tweak ; crates/grid-app/src/camera_spring.rs:9 grid-app::camera_spring	docs/FRONT_END_FLOW.md:216	F820	[D]	fe_view_tweak	of the shipped presets, read by 0x47F660 [D].
 0x00480000		label	not ported	docs/SPEECH_CAREER_PARAMETERS.md:58		[O]		inside 0x0047FFC0; of record +0x40 was found (scan of 0x401000–0x480000 for `+0x14C]`/`+0x434]`, and of 0x438C10
+0x004807B0	find_fe_child_by_name	func	not ported	docs/GARAGE_WORLD.md:46	F1032	[V]		Static trace; see linked documentation.
 0x004822B0	glyph_node_span	func	not ported	docs/RACE_HUD.md:934	F825	[O]		(0x4822B0); scale = |B| / |S|, and the scalee's local is T(B.min − S.min·scale, saved y, z) · diag(scale, 1, 1).
 0x00482430	GlyphScaler_read_margins	func	not ported	docs/RACE_HUD.md:932	F825	[O]		Scaler update 0x48C090 (load 0x4A7CA0, margins 0x482430, none authored in `frontend/` [O]):
 0x004845D0	ColourMessage::ctor	func	not ported	docs/LIVERY_CAROUSEL.md:28	F816	[V]		[V] Colour: 0x52B760 → 0x514950 → 0x5F1D50 take a `livery_colour` row's red, green and blue bytes / 255 and send them as a colour message (vtable 0xCBA004, t...
@@ -557,11 +560,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00484780	noise_octave_eval	func	crates/grid-app/src/camera_noise.rs:84 grid-app::camera_noise::Octave	docs/FRONT_END_FLOW.md:184		[D]		not a function entry in the master analysis; 0x484780].
 0x004855F0	length	func	crates/grid-formats/src/osd.rs:232 grid-formats::osd::length	docs/RACE_HUD.md:891		[D]		The frames its PLAYTO steps cover from `from` (0x4855F0) [D].
 0x00485790	osd_at	func	crates/grid-formats/src/osd.rs:271 grid-formats::osd::at	docs/RACE_HUD.md:890		[D]	at	(advance 0x485790: the eased budget runs the steps in order) [D/I].
+0x00485AF0	advance_fe_play_to_triggers	func	not ported	docs/FRONT_END_FLOW.md:311	F1032	[V]		Static trace; see linked documentation.
 0x00486E20	StateSFXTrigger_enter	func	not ported	docs/AUDIO_RESEARCH.md:2386	F788	[O]		not a function entry in the master analysis; states.bin has one `StateSFXTrigger` (vtable 0xCBACF8, enter 0x486E20 plays its `sfx`
 0x00487680		func	not ported	docs/GARAGE_WORLD.md:32		[V]		Both reflection slots +0x1DC and +0x1E0 are set by 0x487680.
 0x004879B0	glyph_node_move_to	func	not ported	docs/RACE_HUD.md:928	F825	[D]		child is moved (0x4879B0) so its pos is the cursor, then cursor += size + gap.
 0x00487D00	camera_noise_ctor	func	crates/grid-app/src/camera_noise.rs:28 grid-app::camera_noise::DEFAULT	docs/FRONT_END_FLOW.md:180	F812	[D]	DEFAULT	0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
 0x0048C090	GlyphScaler_update	func	crates/grid-app/src/results_art.rs:1042 grid-app::results_art	docs/RACE_HUD.md:932	F825	[O]		child along x over its other children (0x48C090) [D].
+0x0048F400	update_fe_camera_blend	func	not ported	docs/GARAGE_WORLD.md:47	F1032	[V]		Static trace; see linked documentation.
 0x0048FBA0	camera_tweaks_read_components	func	not ported	docs/FRONT_END_FLOW.md:204	F812	[I]		0x48FBA0); that the loading world uses the `loading` block is [I] by the name.
 0x004901A0	send_message_along_node_path	func	not ported	docs/LIVERY_CAROUSEL.md:28	F816	[V]		[V] Colour: 0x52B760 → 0x514950 → 0x5F1D50 take a `livery_colour` row's red, green and blue bytes / 255 and send them as a colour message (vtable 0xCBA004, t...
 0x00490370	glyph_particle_system_message	func	not ported	docs/FRONT_END_FLOW.md:337	F821	[D]		not a function entry in the master analysis; 0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
@@ -572,8 +577,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00491151		func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2302				not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
 0x004936A0	overlay_hide_sound	func	crates/grid-app/src/career_screen.rs:3464 grid-app::career_screen::sounds ; crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio ; crates/grid-app/src/hud_sound.rs:71 grid-app::hud_sound::overlay_cue	docs/AUDIO_RESEARCH.md:2309	F788 F772	[V]		screen back 0x479930, `ScreenOverlay` 0x49CFA0 / 0x4936A0), played now.
 0x004942F0	overlay_hide_sound_2	func	crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2309	F772	[V]		An overlay panel shown (0x49CFA0) or hidden (0x4936A0, 0x4942F0).
+0x00494D80	queue_fe_camera_target	func	not ported	docs/GARAGE_WORLD.md:46	F1032	[V]		Static trace; see linked documentation.
+0x00494EB0	handle_fe_setcamera	func	not ported	docs/GARAGE_WORLD.md:46	F1032	[V]		Static trace; see linked documentation.
 0x004964C0		func	crates/grid-app/src/transition.rs:249 grid-app::transition::Borders	docs/SCREEN_FLOW.md:42	F779	[D]		FUN_004A49E0, through FUN_004964C0) and slide off once the screen is
 0x00496770	Borders	func	crates/grid-app/src/transition.rs:250 grid-app::transition::Borders	docs/SCREEN_FLOW.md:42	F779	[D]		black on the way out (`border_off`, FUN_00496770):
+0x00497500	init_fe_play_to_triggers	func	not ported	docs/FRONT_END_FLOW.md:310	F1032	[V]		Static trace; see linked documentation.
 0x00497E70	TextureNameSlot_FindOrCreate	func	not ported	docs/RACE_HUD.md:816		[I]		slots; 0x497E70 finds or creates a texture-name slot). The port uses `env_soft`/`env_sharp` of
 0x00498DC0	GlyphStacker_clear_gaps	func	not ported	docs/RACE_HUD.md:927	F825	[D]		not a function entry in the master analysis; Re-flow 0x498DF0 (vtable slot 14; slot 16 0x498DC0 clears the gaps): cursor = start; each visible
 0x00498DF0	GlyphStacker_reflow	func	crates/grid-app/src/results_art.rs:1039 grid-app::results_art	docs/RACE_HUD.md:927	F825	[D]		not a function entry in the master analysis; load (load 0x4AA580, re-flow 0x498DF0) [D].
@@ -622,6 +630,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004BA070		func	crates/grid-formats/src/osd.rs:206 grid-formats::osd::Step	docs/RACE_HUD.md:887		[D]		not a function entry in the master analysis; 0x4BA150, FEEVENTTRIGGER 0x4BA070) [D].
 0x004BA0E0	osd_Step	func	crates/grid-formats/src/osd.rs:205 grid-formats::osd::Step	docs/RACE_HUD.md:886			Step	not a function entry in the master analysis; One step of a front-end event (FEEVENTGOTO 0x4BA0E0, FEEVENTPLAYTO
 0x004BA150		func	crates/grid-formats/src/osd.rs:206 grid-formats::osd::Step	docs/RACE_HUD.md:886		[D]		not a function entry in the master analysis; 0x4BA150, FEEVENTTRIGGER 0x4BA070) [D].
+0x004BA1C0	create_fe_play_to_triggers	func	not ported	docs/FRONT_END_FLOW.md:309	F1032	[V]		Static trace; see linked documentation.
 0x004BFB10	glyph_particle_system_create	func	not ported	docs/FRONT_END_FLOW.md:335	F821	[D]		not a function entry in the master analysis; registers `pfx` with factory 0x4BFB10, which allocates 0xE0 bytes on the base glyph constructor
 0x004C17C0	GlyphScalerX_factory	func	not ported	docs/RACE_HUD.md:921	F825	[D]		not a function entry in the master analysis; a `scaler_x=pill_middle` and a right cap; the scaler (`GlyphScalerX`, factory 0x4C17C0, vtable
 0x004C1C60	glyph_particle_system_clone	func	not ported	docs/FRONT_END_FLOW.md:337	F821	[D]		0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
@@ -749,6 +758,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00514D50	LiveryDesignerRoot::enter	func	not ported		F807	[V]		Task (coordinator, after F799): step 2 of the livery series, the livery page's colour grid. Static analysis only (`tools/re/grid_re.py`, master project); gri...
 0x00515180	loading_stats_on_timer	func	not ported	docs/FRONT_END_FLOW.md:318	F821	[D]		texts, pick N = `range(1, definedanimations+1)`), bit 2 shown. Shown: 0x515180 adds the frame
 0x005152A0	loading_stats_off_timer	func	not ported	docs/FRONT_END_FLOW.md:319		[D]		time to the on timer (+0x220) and plays out at `on_time desired`; hidden: 0x5152A0 adds it to
+0x005153B0	handle_loading_stat_trigger	func	not ported	docs/FRONT_END_FLOW.md:338	F1032	[V]		Static trace; see linked documentation.
 0x0051C930		func	not ported	docs/RACE_RULES_RESEARCH.md:319		[V]		not a function entry in the master analysis; [V] The column layout is built in 0x52E2C0 and 0x51C930. How each cell is formatted (gap or absolute
 0x0051D820	post_race_stats_exit	func	not ported	docs/RACE_HUD.md:952	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x0051D940	post_race_stats_on_trigger	func	not ported	docs/RACE_HUD.md:953	F826	[D]		not a function entry in the master analysis; 0x51D940 (vtable slot 34), camera state 0x537170.
@@ -793,6 +803,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005552B0	post_race_stats_load	func	not ported	docs/RACE_HUD.md:952	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x005554F0		func	not ported	docs/CAREER_RESEARCH.md:230				Bank screen** `ScreenRewardsBankAccount` (factory near 0x571400, constructor 0x5554F0, vtable
 0x00555620		func	crates/grid-app/src/career_screen.rs:1158 grid-app::career_screen (in payout_text)	docs/CAREER_RESEARCH.md:231 ; docs/CAREER_SCREEN.md:142	F494	[V]		The bank screen's rows (0x555620) [V]: prize, sponsorship, team
+0x00559FA0	release_counted_reference	func	not ported	docs/RACE_HUD.md:996	F1032	[V]		Static trace; see linked documentation.
 0x0055FD80		func	not ported	docs/FRONT_END_FLOW.md:310		[V]		not a function entry in the master analysis; [V] `ScreenLoadingStats` (vtable 0xCCDBE0, GetType 0x55FD80): its parse method 0x504700 looks
 0x00560750		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:615				type name "ai"). Device slots +4/+8 (0x560750, shared with the other input devices)
 0x00560E30		func	not ported	docs/DISCIPLINES.md:248				0x560E30) and the entry vector at +0x1D8/+0x1DC; 0x67A8DD stores it in the race object at
@@ -4262,6 +4273,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CBA8D8		vtable	not ported	docs/FRONT_END_FLOW.md:180				0x47EBA0 into a noise object (constructor 0x487D00, vtable 0xCBA8D8; defaults x/y 1.2, z 1.01,
 0x00CBA8F0	BREAK_TOLERANCE	global	crates/grid-tools/src/dynamic_props.rs:32 grid-tools::dynamic_props::BREAK_TOLERANCE ; crates/grid-world/src/continuous.rs:30 grid-world::continuous::TIME_SCALE	docs/DYNAMIC_PROPS_RESEARCH.md:93		[D]	TIME_SCALE	0x00CBA8F0: a contact at 1/1.01 of the limit already breaks the shape.
 0x00CBACF8		vtable	not ported	docs/AUDIO_RESEARCH.md:2386				states.bin has one `StateSFXTrigger` (vtable 0xCBACF8, enter 0x486E20 plays its `sfx`
+0x00CBB458	fe_play_to_triggers_vtable	vtable	not ported	docs/FRONT_END_FLOW.md:310	F1032	[V]		Static trace; see linked documentation.
 0x00CBC4F8		global	crates/grid-app/src/camera.rs:83 grid-app::camera::SPRING_MIN_STEP	docs/CAMERA_VIEWS.md:226				input velocity; the acceleration filter halves per 1/60 s (0xCBC4F8,
 0x00CBC630		global	not ported	docs/FRONT_END_FLOW.md:337				0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
 0x00CBCB28		vtable	not ported	docs/FRONT_END_FLOW.md:336	F821	[D]		0x4A1DC0 and sets vtable 0xCBCB28, followed by its class name]. Against the base glyph vtable

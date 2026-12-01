@@ -639,7 +639,7 @@ pub fn animations(tree: &Tree<'_>) -> Result<Vec<Animation>> {
             b"NEANIMCHANNEL_BEZIERFLOAT" | b"NEANIMCHANNEL_BEZIERFLOAT4" | b"NEANIMCHANNEL_GROUPXYZ" => {
                 channels.insert(text(tree, i, b"id")?, i);
             }
-            b"FEANIMDATA" | b"FEEVENT" | b"FEEVENTGOTO" | b"FEEVENTPLAYTO" | b"FEEVENTTRIGGER" => {
+            b"FEANIMDATA" | b"FEEVENT" | b"FEEVENTGOTO" | b"FEEVENTPLAYTO" | b"FEPLAYTOTRIGGERS" | b"FEEVENTTRIGGER" => {
                 if let Some(id) = optional_text(tree, i, b"id") {
                     fe.insert(id, i);
                 }
@@ -766,24 +766,51 @@ fn fe_events(tree: &Tree<'_>, fe: &BTreeMap<String, usize>, data: usize) -> Vec<
     fe_chain(tree, fe, optional_text(tree, data, b"firstchild"))
         .into_iter()
         .filter(|&e| tree.name(e) == b"FEEVENT")
-        .map(|e| Event {
-            name: optional_text(tree, e, b"nickname").unwrap_or_default(),
-            duration: optional_float(tree, e, b"durationOverride"),
-            tangents: [optional_float(tree, e, b"durationIntan"), optional_float(tree, e, b"durationOuttan")],
-            steps: fe_chain(tree, fe, optional_text(tree, e, b"firstchild"))
+        .map(|e| {
+            let children = fe_chain(tree, fe, optional_text(tree, e, b"firstchild"));
+            // An instant wrapper with a single timed play step and otherwise
+            // instantaneous commands can use the child's clock for the whole
+            // event. Composed timelines need a separate clock per step.
+            let timed = single_timed_play(tree, e, &children);
+            let clock = timed.unwrap_or(e);
+            let steps = children
                 .into_iter()
                 .filter_map(|c| {
                     let frame = optional_float(tree, c, b"frame");
                     match tree.name(c) {
                         b"FEEVENTGOTO" => Some(Step::Goto(frame)),
                         b"FEEVENTPLAYTO" => Some(Step::PlayTo(frame)),
+                        b"FEPLAYTOTRIGGERS" if timed == Some(c) => Some(Step::PlayTo(frame)),
                         b"FEEVENTTRIGGER" => Some(Step::Trigger(optional_text(tree, c, b"nickname").unwrap_or_default())),
                         _ => None,
                     }
                 })
-                .collect(),
+                .collect();
+            Event {
+                name: optional_text(tree, e, b"nickname").unwrap_or_default(),
+                duration: optional_float(tree, clock, b"durationOverride"),
+                tangents: [optional_float(tree, clock, b"durationIntan"), optional_float(tree, clock, b"durationOuttan")],
+                steps,
+            }
         })
         .collect()
+}
+
+fn single_timed_play(tree: &Tree<'_>, event: usize, children: &[usize]) -> Option<usize> {
+    if optional_float(tree, event, b"durationOverride") != 0. {
+        return None;
+    }
+    let mut timed = None;
+    for &child in children {
+        match tree.name(child) {
+            b"FEEVENTGOTO" | b"FEEVENTTRIGGER" if optional_float(tree, child, b"durationOverride") == 0. => {}
+            b"FEPLAYTOTRIGGERS" if timed.is_none() && optional_float(tree, child, b"durationOverride") > 0. => {
+                timed = Some(child);
+            }
+            _ => return None,
+        }
+    }
+    timed
 }
 
 /// Every `CUBEMAPTEXTURE` of a package, in file order (an OSD scene's
