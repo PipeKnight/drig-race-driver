@@ -58,9 +58,10 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | System | File |
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
+| RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ([docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md)) |
 | Linux | `DRIG-vX-linux-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
-| Android | experimental arm64 build; see [Android](#android) |
+| Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](#android) |
 
 No game data is included. You need your own installed copy of Race Driver: GRID (2008) for PC. DRIG looks for it in your Steam libraries. If your copy is somewhere else, start DRIG with `--game-root "D:\Games\GRID"` (any path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
@@ -192,7 +193,7 @@ Files placed in a `mods` folder next to your settings (one subfolder per mod, ho
 
 ### Android
 
-The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own copy. See [docs/ANDROID.md](docs/ANDROID.md).
+The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own copy. See [docs/ANDROID.md](docs/ANDROID.md). From v0.1.1 the release carries a signed APK: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
 
 ### macOS
 
