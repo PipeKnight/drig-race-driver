@@ -223,6 +223,10 @@ impl Presentation {
         matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Pan)
     }
 
+    pub(crate) fn uses_pan_camera(&self, head_cam: bool) -> bool {
+        self.camera_locked() && (self.phase == Phase::Pan || !head_cam)
+    }
+
     pub(crate) fn hud_hidden(&self) -> bool {
         self.camera_locked() && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on)
     }
@@ -242,7 +246,7 @@ impl Presentation {
         }
     }
 
-    fn advance(&mut self, dt: f32, ready: bool) {
+    fn advance(&mut self, dt: f32, ready: bool, head_cam: bool) {
         if !ready || self.lights() {
             return;
         }
@@ -251,6 +255,9 @@ impl Presentation {
         } else {
             self.elapsed += dt;
             let (duration, next) = match self.phase {
+                // Both shipped offline flows show the OSD and clear the
+                // overlay directly for head-cam, bypassing pan_to_vehicle.
+                Phase::Prepare if head_cam => (self.source.prepare, Phase::PreLights),
                 Phase::Prepare => (self.source.prepare, Phase::Pan),
                 Phase::Pan => (self.source.pan.duration, Phase::PreLights),
                 Phase::PreLights => (self.source.pre_lights, Phase::Lights),
@@ -276,6 +283,7 @@ fn advance(
     time: Res<Time<Real>>,
     driving: Res<crate::Driving>,
     trial: Res<crate::time_trial::Trial>,
+    cameras: Option<Res<crate::camera::Cameras>>,
     fade: Option<Res<crate::transition::Fade>>,
     mut borders: ResMut<crate::transition::Borders>,
     mut presentation: ResMut<Presentation>,
@@ -287,15 +295,20 @@ fn advance(
         *borders = crate::transition::Borders::on();
     }
     let before = presentation.phase;
+    let head_cam = cameras.as_deref().is_some_and(crate::camera::Cameras::is_head_cam);
     let ready = !driving.paused
         && driving.failure.is_none()
         && matches!(
             trial.state.phase(),
             grid_tools::time_trial::Phase::Countdown(_)
         )
-        && fade.is_none_or(|fade| !fade.loading && !fade.leaving());
+        && fade.is_none_or(|fade| {
+            !fade.loading
+                && !fade.leaving()
+                && (before != Phase::Prepare || !head_cam || fade.done())
+        });
     // Keep a stalled frame from consuming the visible camera pass.
-    presentation.advance(time.delta_secs().min(0.1), ready);
+    presentation.advance(time.delta_secs().min(0.1), ready, head_cam);
     if before != presentation.phase {
         log_line!(
             "race_start_presentation segment={} phase={:?} tick={} time_s={:.4}",
@@ -341,23 +354,23 @@ mod tests {
         assert!(last.rotation.abs_diff_eq(base.rotation, 1e-5));
         assert!((last.fov - base.fov).abs() < 1e-5);
         let mut p = Presentation::new(source);
-        p.advance(3., false);
+        p.advance(3., false, false);
         assert_eq!(p.phase, Phase::Waiting);
-        p.advance(0., true);
+        p.advance(0., true, false);
         assert_eq!(p.phase, Phase::Prepare);
-        p.advance(0.1, true);
+        p.advance(0.1, true, false);
         assert_eq!(p.phase, Phase::Pan);
-        p.advance(1.7, true);
+        p.advance(1.7, true, false);
         assert!(p.hud_hidden());
-        p.advance(0.2, true);
+        p.advance(0.2, true, false);
         assert!(!p.hud_hidden() && p.camera_locked());
-        p.advance(0.6, true);
+        p.advance(0.6, true, false);
         assert_eq!(p.phase, Phase::PreLights);
-        p.advance(0.99, true);
+        p.advance(0.99, true, false);
         assert!(!p.lights());
-        p.advance(5., false);
+        p.advance(5., false, false);
         assert!(!p.lights());
-        p.advance(0.02, true);
+        p.advance(0.02, true, false);
         assert!(p.lights());
         assert_eq!(p.shot(base), base);
 
@@ -373,13 +386,31 @@ mod tests {
             p.phase = Phase::PreLights;
             p.elapsed = 0.;
             for step in 0..4 {
-                p.advance(0.25, true);
+                p.advance(0.25, true, false);
                 assert_eq!(p.lights(), step == 3);
                 assert_eq!(*race.phase(), RacePhase::Countdown(full));
             }
             race.countdown_tick();
             assert_eq!(*race.phase(), RacePhase::Countdown(full - 1));
         }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn race_start_keeps_the_head_cam_and_the_full_pre_light_hold() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut p = Presentation::new(Source::load(&root).unwrap());
+        p.advance(0., true, true);
+        assert_eq!(p.phase, Phase::Prepare);
+        assert!(p.camera_locked() && p.hud_hidden());
+        assert!(!p.uses_pan_camera(true));
+        p.advance(0.1, true, true);
+        assert_eq!(p.phase, Phase::PreLights);
+        assert!(!p.hud_hidden() && !p.uses_pan_camera(true));
+        p.advance(0.99, true, true);
+        assert!(!p.lights());
+        p.advance(0.01, true, true);
+        assert!(p.lights());
     }
 
     #[test]

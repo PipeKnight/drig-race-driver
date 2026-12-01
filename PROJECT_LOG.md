@@ -57,6 +57,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f;
   one-window Donington Career PASS in Fnew-verify-the-authored-race-start-i-ff47) and use
   Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
+  Saved head-cam bypasses the pan and keeps the full start-light lead-in
+  (Fnew-trace-the-authored-race-reveal-b-1a51).
   The finish replay and the no-recording branch share the overlay clock
   (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
   grid-relative world anchor (Fnew-connect-the-original-grid-anchor-8255). Integrated window

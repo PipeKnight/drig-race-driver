@@ -399,16 +399,34 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
 - [V] `StateInGamePanToVehicle` uses vtable `0xCDB184`. `read_pan_timers` (`0x57A980`) reads
   `osd_on_time` and `fade_off_time`; `enter_pan_to_vehicle` (`0x589CA0`) sends `pauseenter`
   and `pan_to_car` to the pause world. `update_pan_to_vehicle` (`0x582340`) maintains its own
-  elapsed time for the OSD and fade requests. `receive_pan_complete` (`0x5823F0`) can send
-  `pan_to_car` a second time before setting the completion flag. The camera setup
-  (`0x57A840`) temporarily chooses `chase_close` from a saved `head-cam`.
+  elapsed time for the OSD and fade requests. On entry, `0x589CA0` sets the retry byte at
+  `+0x45`; the first `pan_complete` seen by `0x5823F0` clears the byte and sends `pan_to_car`
+  again, and the next cue sets the completion byte at `+0x44`. The pause root's
+  `pauseenter` only emits `material` and `setcamera`; the timing of the native repeat still
+  needs a live trace. The camera setup (`0x57A840`) can temporarily choose `chase_close`
+  if a `head-cam` view reaches the pan state.
 - [O] The persistent `pause_root` animation binds `pan_to_car` to a 2.5 s playback from
   13.333 s to 15.0 s ending with `pan_complete`. The eye and target share the `camera1`
-  pair. Their translation keys, not a bespoke easing curve, move the image. The eye goes
+  pair. The translation keys move the image. The eye goes
   from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The separate
   `StateRaceIntro` (`0xCDB6E8`) loads speed, zoom and look parameters at `0x57D9B0`, and
   `0x59BE60` handles reveal/trigger-distance events and route overrides. The pan clip and
   the preceding slow-motion reveal are distinct.
+- [D] Both `c_pre` and `f_pre` route intro completion through the frame delay to
+  `StateIngameHeadcamDecision`. Its `head_cam` link runs `osd_play_on` then
+  `overlay_fade_off` before the start-sequence decision; `NEXT` runs `pan_to_vehicle`.
+  Regular Career and Le Mans can enter `race_intro`; the offline free-race discipline
+  decision takes no reveal for these two disciplines. See Fnew-trace-the-authored-race-reveal-b-1a51.
+- [D] The native reveal's camera path (`0x5854D0`) joins the route's `glyph_root`,
+  `camera_track` and `camera_name`, defaulting to `C.straight.straight_dolly.straight_cam`
+  (`0x585280`, `0x585320`, `0x5853B0`). The persistent in-game camera bank's `Anim!176`
+  supplies `intro_reveal` and `shibuya_intro_reveal` (2.4 s, including `reveal_end`)
+  and `race_intro` (1.5 s, emits `end`). Spa 1 selects `spa_1.spa_1_dolly.spa_1_cam`
+  from the same bank. On `reveal_end`, `0x59BE60` sends `race_intro` and reads route
+  zoom overrides. The distance cue dispatch (`0x597E30`) and look/speech update
+  (`0x597FB0`) continue separately. `0x58BF40` converts the input position to centimetres
+  and adds the route's `stop_distance_modifier` to all three authored distance thresholds
+  (start slowing, trigger the look, finish slowing) before dispatching the camera update.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
@@ -603,10 +621,12 @@ until the pan's authored OSD time, the bars slide off as the driving camera take
 the car remains on the grid with throttle-only input. Replay recording starts with the
 lights. The camera event supplies positions, easing and the starting FOV. Converting its
 offsets from centimetres and anchoring its last key to the live rig is inferred; the lens
-blends to the player's driving FOV by the hand-off. A saved interior or bumper view uses
-the chase view during the pan and then returns to the saved view. The extra pan request,
-intro-specific fade request, dynamic slow-motion reveal and special start variants remain
-open. There is no change to offscreen/headless driving.
+blends to the player's driving FOV by the hand-off. A saved bumper view uses chase during
+the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits for the
+loading fade to finish before the full pre-light hold
+(Fnew-trace-the-authored-race-reveal-b-1a51). The extra pan request, intro-specific fade
+request, dynamic slow-motion reveal and special start variants remain open. There is no
+change to offscreen/headless driving.
 
 **Kept outside the host:**
 

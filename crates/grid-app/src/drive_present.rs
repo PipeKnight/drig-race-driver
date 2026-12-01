@@ -368,8 +368,8 @@ pub(crate) fn drive_present(
     // Change View (C, pad LB) cycles the car's views; Look Back (End, pad Y)
     // holds the view's reverse camera; diagnostics look_back forces it.
     let results_camera = results_camera.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.shows_results()));
-    let grid_pan = grid_presentation.as_deref().filter(|p| p.camera_locked());
-    let camera_locked = grid_pan.is_some() || results_camera.is_some();
+    let grid_presentation = grid_presentation.as_deref();
+    let camera_locked = grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some();
     let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
         || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let mut fallback = None;
@@ -377,6 +377,7 @@ pub(crate) fn drive_present(
         Some(c) => c,
         None => fallback.insert(camera::Cameras::new(camera::Views::fallback(), "", None)),
     };
+    let grid_pan = grid_presentation.filter(|p| p.uses_pan_camera(cameras.is_head_cam()));
     // [I] The cameras restart their history at a reset placement, as at a
     // new segment: the car moved in the dark of the fade (row 43).
     let continuity = driving.segment << 32 | u64::from(driving.auto_reset.placements);

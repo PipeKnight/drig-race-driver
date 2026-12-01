@@ -1995,6 +1995,10 @@ impl Cameras {
         &self.views.0[self.current].ident
     }
 
+    pub(crate) fn is_head_cam(&self) -> bool {
+        self.ident() == "head-cam"
+    }
+
     /// Stable original bumper policy: 607BC0 -> 99C2F0 -> 9CB0B0 selects
     /// one-past-last model LOD; 8F4F30 disables every real LOD node.
     /// The app adapts this only to the main-view mesh list, keeping the source shot.
