@@ -583,15 +583,15 @@ fn hosted(result: Result<i32, Box<dyn std::error::Error>>) -> Result<(), Box<dyn
 
 /// The game folder: `[game] root` / `--game-root`, else on Android the data
 /// pushed or imported into the app's storage (docs/ANDROID.md), else the
-/// Steam libraries.
+/// desktop installation discovery.
 fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = match root {
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
-        None => grid_tools::install::discover(&grid_tools::install::steam_roots()).map_err(
+        None => grid_tools::install::discover_desktop().map_err(
             |tried| {
                 format!(
-                    "GRID was not found in the Steam libraries ({tried:?}); set [game] root in the settings file or pass --game-root"
+                    "GRID was not found automatically ({tried:?}); set [game] root in the settings file or pass --game-root"
                 )
             },
         )?,

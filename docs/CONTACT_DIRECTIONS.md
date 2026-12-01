@@ -2,6 +2,14 @@
 
 CD01 is the private 712-byte table of 44 body-contact sampling directions. Before F359, the only way to produce it was `tools/extract_contact_directions.py`, which needs the Steamless-unpacked image. A phone (P9/P10) and any user other than the owner have no such image. This note records how the original builds the table and how the port now reads it from the purchased Steam `grid.exe` alone.
 
+The supported desktop GOG build also produces the same 712 bytes directly from
+its installed `GRID.exe` (see [settings](SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe)).
+Its initializer is still at `C7DAE0`. All 344 instructions through the first
+`ret` match unpacked Steam after accounting for the changed absolute source
+operands, and all 55 distinct source words match at their corresponding
+addresses. DRIG decodes the packed stream at runtime without rebuilding the
+executable; it uses the same 44-direction recipe for both editions.
+
 ## 1. How the original builds the table [V]
 
 - **Generated at startup, not stored.** A static initializer at `C7DAE0` writes 44 16-byte vectors to `.data` `F5E1B0..F5E470`. The scratch constructor `B7E440` later copies the 0x2C0-byte template (docs/MESH_CONTACT_GENERATION.md, F219). In the file `F5E1B0` lies in the zero-filled part of `.data` (file-backed `.data` ends at `0xE58C00`). The vectors exist only after `C7DAE0` runs.

@@ -63,7 +63,7 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | macOS | the DMG, added to the release by the Mac build |
 | Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](#android) |
 
-No game data is included. You need your own installed copy of Race Driver: GRID (2008) for PC. DRIG looks for it in your Steam libraries. If your copy is somewhere else, start DRIG with `--game-root "D:\Games\GRID"` (any path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
+No game data is included. On desktop you need your own installed Steam or GOG copy of Race Driver: GRID (2008) for PC. DRIG checks your Steam libraries first and can also find a registered GOG installation on Windows. To choose GOG when both editions are installed, or to use a manually copied game folder, start DRIG with `--game-root "D:\Games\GRID"` (using your actual path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
 Put the program in a folder you can write to. DRIG keeps your settings, records, replays and the log in a `DRIG-data` folder next to it. To update, replace the program file; `DRIG-data` stays.
 
@@ -127,7 +127,7 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
 
 ## What you need
 
-- A legally purchased copy of **Race Driver: GRID** (2008) for PC, for example from Steam. The engine finds the Steam installation by itself.
+- A legally purchased Steam or GOG copy of **Race Driver: GRID** (2008) for PC.
 - One of:
   - Windows 10 or 11 with a reasonably modern GPU;
   - Linux on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, SteamOS 3 or newer) and a working Vulkan driver. So far it was tested only in WSLg on Windows 11, not on native Linux hardware;
@@ -171,7 +171,7 @@ You can also run the executable directly:
 target\release\grid-app.exe --settings settings\race.ini
 ```
 
-If your game is not in a Steam library, set `[game] root` in `local\settings.ini` or pass `--game-root PATH` ([settings](docs/SETTINGS.md)).
+To override automatic game discovery, set `[game] root` in `local\settings.ini` or pass `--game-root PATH` ([settings](docs/SETTINGS.md)).
 
 ### Controls
 

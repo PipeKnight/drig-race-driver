@@ -44,7 +44,7 @@ It needs your own installed copy of GRID; no game data is included.
 Usage: DRIG [FLAGS]
 With no flags the menu opens.
 
-  --game-root PATH      the GRID game folder (default: searched in the Steam libraries)
+  --game-root PATH      the GRID game folder (default: Steam, then registered GOG on Windows)
   --data-dir DIR        where settings, records, replays and the log go
                         (default: DRIG-data next to the program, or the per-user
                         folder when that is not writable)

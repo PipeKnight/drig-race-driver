@@ -21,7 +21,7 @@ Grammar:
 
 | Section | Key | Values | CLI equivalent |
 |---|---|---|---|
-| `[game]` | `root` | `auto` (default: search Steam) or a folder | `--game-root` |
+| `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows) or a folder | `--game-root` |
 | | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
 | | `route` | `tracks/<region>/<track>/<route>` | `--route` |
 | | `car` | `cars/<stem>` name, e.g. `lac` (default) or `bmw` | `--car` |
@@ -128,19 +128,21 @@ It holds `settings.ini`, the time-trial records (`playtest/time-trial-records.ts
 - `steam_roots()`: `%ProgramFiles(x86)%\Steam`, `%ProgramFiles%\Steam` on Windows; `~/.steam/steam`, `~/.local/share/Steam`, the Flatpak folder on Linux; `~/Library/Application Support/Steam` on macOS. The Windows registry (`SteamPath`) is not read.
 - `library_folders(vdf)`: the libraries from `steamapps/libraryfolders.vdf`, both the current `"N" { "path" "…" }` form and the old `"N" "path"` form (KeyValues tokenizer with `\\` escapes and `//` comments).
 - For each library, `steamapps/appmanifest_12750.acf` gives `installdir` (the owner's manifest: app 12750, name "GRID", installdir "Grid"; default "Grid"). A candidate is accepted when `cars/lac/lac.ned` exists in any casing.
+- If no Steam library contains GRID, Windows reads the GOG product `1207659233`'s `path` value under `HKLM\SOFTWARE\GOG.com\Games`, checking the 32-bit and 64-bit registry views. GOG paths must pass the same marker check as Steam paths. Use an explicit folder for a copied installation, to select GOG on non-Windows platforms, or to choose GOG over Steam.
 - `FileIndex::build(root)` lists the install once (no symlink following, depth 32) and maps lower-case `/`-separated relative paths to the real names; `resolve()` tries the exact path first. `grid-app` uses it for `grid.exe` when deriving BP01/DF01.
 
-`grid-app` without `--game-root` and without `[game] root` searches the libraries and logs `game_root path=…`. The asset test `install::tests::discovers_the_installed_game` checks that discovery finds `GRID_GAME_ROOT` on this PC.
+`grid-app` without `--game-root` and without `[game] root` uses desktop discovery and logs `game_root path=…`. The asset test `install::tests::discovers_the_installed_game` checks that automatic discovery still prefers `GRID_GAME_ROOT` (the Steam fixture). Set `GRID_GOG_GAME_ROOT` in the test environment to additionally check the registered GOG fallback with Steam excluded from the search.
 
 **Not done:** the readers still open exact paths (since 2026-11-27 all of them go through `grid_formats::game_fs`, the mods overlay of [MODS.md](MODS.md), which is the one place a case-insensitive lookup would go). On Windows that is correct; routing them through `FileIndex::resolve` belongs to P7 (the Linux case-sensitivity run), which can measure which names actually differ.
 
-## 4. BP01 and DF01 from the user's grid.exe
+## 4. BP01, DF01 and CD01 from the user's grid.exe
 
 `grid_tools::private_parameters` is a port of `tools/extract_body_impact_parameters.py` and `tools/extract_deformation_parameters.py`:
 
-- the same build check: SHA-256 of `grid.exe` must be `dd7b0933…e48f` (the Steam build); a small FIPS 180-4 SHA-256 is included instead of a dependency, checked against the standard vectors (empty, `abc`, the 448-bit message, one million `a`);
-- the same PE header reading as `inspect_pe`, and the same section rules: BP01 takes 4 file-backed bytes from the first section where `0 <= rel <= raw_size - 4`; DF01 takes the first section whose mapped extent `max(virtual_size, raw_size)` holds the bytes and zero-fills past the file-backed part, as the loader does;
-- the same addresses and layout (BP01 28 bytes, DF01 252 bytes). Data only; no code is executed or disassembled.
+- Build selection uses the full SHA-256 of `grid.exe`: `dd7b0933…e48f` for Steam and `40350b08…6dc4` for GOG offline build `50950840988584044` (PE product version 1.3.0.0). Both readers reject unknown executables before applying any addresses.
+- Steam uses the existing PE rules: BP01 reads file-backed words, and DF01 reads mapped ranges with zero-fill past file-backed bytes.
+- GOG is UPX-packed. DRIG decodes the known NRV2E stream in memory and reads the equivalent data ranges, translating the relocated `.rdata` sources. No separate program, write to the installation, or execution of the original is required.
+- BP01 (28 bytes), DF01 (252 bytes) and CD01 (712 bytes) are byte-identical across the two supported executables. `GRID_GOG_GAME_ROOT` also enables this comparison in `private_parameters::tests::derived_parameters_equal_the_python_output`.
 
 `settings::Private::Derive` (`body_events = derive`, `deformation = derive`, or `--body-events derive`) computes the bytes in memory at start-up; nothing is written. `grid-private-parameters GRID_EXE BP01_OUT DF01_OUT` writes the files (refuses to overwrite) for tools and tests.
 

@@ -155,6 +155,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Earlier foundations are indexed in G379–G383 for DLAA hints, crowd readers, lamp ownership and source lighting.
 
 ### Android and platforms
+- Desktop (#93): Steam remains the default when both installs are present; Windows can find the registered GOG build. The shared physics parameter reader derives identical BP01, DF01 and CD01 from either executable; see [settings](docs/SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe).
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
   `DRIG-data` beside the exe, player flags (`--help`, docs/SETTINGS.md section 6), exe, notices .txt and SHA256SUMS (no zip) from
@@ -218,6 +219,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
 | [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
 | [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
 | [F1082](log/F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
@@ -277,7 +279,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1028](log/F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](log/F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
 | [F1026](log/F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
-| [F1025](log/F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

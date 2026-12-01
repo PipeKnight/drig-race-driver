@@ -2996,6 +2996,7 @@ dependencies = [
  "bevy_tasks",
  "grid-formats",
  "grid-world",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

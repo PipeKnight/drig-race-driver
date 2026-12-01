@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub const HELP: &str = "--settings FILE (repeatable): settings file, applied after DATA_DIR/settings.ini; command-line flags override it (docs/SETTINGS.md). --data-dir DIR: records, renders and the default settings file (default: local/ when the current folder has one, else DRIG-data/ next to the executable, or the per-user folder such as %APPDATA%\\GRID Reassembly when that folder is not writable). --game-root is optional: without it the Steam libraries are searched.";
+pub const HELP: &str = "--settings FILE (repeatable): settings file, applied after DATA_DIR/settings.ini; command-line flags override it (docs/SETTINGS.md). --data-dir DIR: records, renders and the default settings file (default: local/ when the current folder has one, else DRIG-data/ next to the executable, or the per-user folder such as %APPDATA%\\GRID Reassembly when that folder is not writable). --game-root is optional: without it DRIG checks Steam libraries first, then the GOG registry on Windows.";
 
 /// Where a private parameter table comes from.
 #[derive(Clone, Debug, PartialEq)]

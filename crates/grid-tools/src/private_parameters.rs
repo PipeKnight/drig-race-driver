@@ -1,13 +1,21 @@
 //! BP01, DF01 and CD01 from the user's own purchased `grid.exe` (P5, P6). A
 //! port of `tools/extract_body_impact_parameters.py`,
 //! `tools/extract_deformation_parameters.py` and
-//! `tools/extract_contact_directions.py`: the same build check, the same
-//! file-backed initial data at the same addresses, the same bytes. Read-only;
-//! no code is executed or disassembled. The result is private and stays on
-//! the user's machine (local/ or the app data folder), never in the repository.
+//! `tools/extract_contact_directions.py`. Each supported build has a pinned
+//! hash and known addresses. Read-only; no original code is executed.
+//! The result stays on the user's machine.
+
+mod nrv2e;
 
 /// SHA-256 of the supported Steam `grid.exe`.
 pub const STEAM_SHA256: &str = "dd7b0933abf0d421bec3fa6f123319d3d3cc7221e5ef82b7a1201c3d1979e48f";
+/// SHA-256 of the supported GOG `GRID.exe` (offline build 50950840988584044).
+const GOG_SHA256: &str = "40350b08351e2968c6bee9bfd4d492fa14f34f643d9433301d8a6538e2996dc4";
+// UPX v13 PE32 pack header at 0x3e0: NRV2E LE32, stream immediately
+// after its 32-byte header, decoded data starting at image base + first RVA.
+const GOG_STREAM: std::ops::Range<usize> = 0x400..0x3a8eb8;
+const GOG_DECODED_SIZE: usize = 0xea5649;
+const GOG_MAPPED_START: u32 = 0x401000;
 
 const BP01_ADDRESSES: [u32; 6] = [0xe4fc30, 0xcb0f28, 0xcafa58, 0xcb870c, 0xd17b10, 0xcb0f1c];
 
@@ -168,19 +176,58 @@ impl<'a> Pe<'a> {
     }
 }
 
-fn checked(exe: &[u8]) -> Result<Pe<'_>, String> {
-    if hex(&sha256(exe)) != STEAM_SHA256 {
-        return Err(
-            "grid.exe is not the supported Steam build (SHA-256 mismatch); BP01/DF01/CD01 addresses are build-specific"
-                .into(),
-        );
+enum GameImage<'a> {
+    Steam(Pe<'a>),
+    Gog(Vec<u8>),
+}
+
+impl<'a> GameImage<'a> {
+    fn open(exe: &'a [u8]) -> Result<Self, String> {
+        match hex(&sha256(exe)).as_str() {
+            STEAM_SHA256 => Ok(Self::Steam(Pe::parse(exe)?)),
+            GOG_SHA256 => exe.get(GOG_STREAM)
+                .and_then(|stream| nrv2e::decode(stream, GOG_DECODED_SIZE))
+                .map(Self::Gog)
+                .ok_or_else(|| "could not decode the GOG GRID.exe data".into()),
+            _ => Err("unsupported grid.exe (SHA-256 mismatch); BP01/DF01/CD01 require a supported Steam or GOG build".into()),
+        }
     }
-    Pe::parse(exe)
+
+    fn file_word(&self, address: u32) -> Result<[u8; 4], String> {
+        match self {
+            Self::Steam(pe) => pe.file_word(address),
+            Self::Gog(data) => Ok(Self::gog_data(data, address, 4)?.try_into().unwrap()),
+        }
+    }
+
+    fn mapped(&self, address: u32, count: usize) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Steam(pe) => pe.mapped(address, count),
+            Self::Gog(data) => Ok(Self::gog_data(data, address, count)?.to_vec()),
+        }
+    }
+
+    /// Translate the parameter recipe's Steam addresses to the verified GOG
+    /// locations. The sampled .data ranges and all other sources stay put.
+    fn gog_data(data: &[u8], address: u32, count: usize) -> Result<&[u8], String> {
+        let gog_address = match address {
+            0xcafa58 | 0xcafbdc => address - 4,
+            0xcb093c | 0xcb0948 => address - 8,
+            0xcb0f1c | 0xcb0f28 | 0xcb3ba8 => address - 0x10,
+            0xd1676c => address + 0x38,
+            0xd17b10 => address + 0x30,
+            0xd426b4..=0xd42780 => address + 0x40,
+            _ => address,
+        };
+        let at = (gog_address - GOG_MAPPED_START) as usize;
+        data.get(at..at + count)
+            .ok_or_else(|| format!("{gog_address:#x} is outside the decoded GOG data"))
+    }
 }
 
 /// BP01 (28 bytes): six file-backed initial scalars.
 pub fn body_impact(exe: &[u8]) -> Result<Vec<u8>, String> {
-    let pe = checked(exe)?;
+    let pe = GameImage::open(exe)?;
     let mut out = b"BP01".to_vec();
     for address in BP01_ADDRESSES {
         out.extend(pe.file_word(address)?);
@@ -190,7 +237,7 @@ pub fn body_impact(exe: &[u8]) -> Result<Vec<u8>, String> {
 
 /// DF01 (252 bytes): the deformation contact limit and bulk parameters.
 pub fn deformation(exe: &[u8]) -> Result<Vec<u8>, String> {
-    let pe = checked(exe)?;
+    let pe = GameImage::open(exe)?;
     let word = |a| pe.mapped(a, 4);
     let flag = |a| -> Result<Vec<u8>, String> {
         Ok(u32::from(pe.mapped(a, 1)?[0]).to_le_bytes().to_vec())
@@ -225,7 +272,7 @@ pub fn deformation(exe: &[u8]) -> Result<Vec<u8>, String> {
 
 /// CD01 (712 bytes): the 44 unit body-contact sampling directions.
 pub fn contact_directions(exe: &[u8]) -> Result<Vec<u8>, String> {
-    let pe = checked(exe)?;
+    let pe = GameImage::open(exe)?;
     let mut out = b"CD01".to_vec();
     out.extend(44u32.to_le_bytes());
     for lanes in CD01_SOURCES {
@@ -366,7 +413,7 @@ mod tests {
         assert_eq!(pe.mapped(0x40100e, 4).unwrap(), [3, 4, 0, 0]);
         assert_eq!(pe.mapped(0x401080, 4).unwrap(), [0; 4]);
         assert!(pe.mapped(0x4010fe, 4).is_err());
-        assert!(checked(&raw).is_err());
+        assert!(GameImage::open(&raw).is_err());
     }
 
     /// The Rust readers give the bytes the Python tools wrote (local/*.bin).
@@ -382,6 +429,14 @@ mod tests {
         assert_eq!(df01, read("GRID_DEFORMATION_PARAMETERS"));
         crate::body_impact_parameters::read(&bp01).unwrap();
         crate::deformation_parameters::read(&df01).unwrap();
+
+        if let Some(gog) = std::env::var_os("GRID_GOG_GAME_ROOT") {
+            let gog = crate::install::resolve_case(std::path::Path::new(&gog), "grid.exe");
+            let gog_exe = grid_formats::game_fs::read(gog).unwrap();
+            assert_eq!(body_impact(&gog_exe).unwrap(), bp01);
+            assert_eq!(deformation(&gog_exe).unwrap(), df01);
+            assert_eq!(contact_directions(&gog_exe).unwrap(), contact_directions(&exe).unwrap());
+        }
     }
 
     /// CD01 from the Steam file alone equals the file made from the unpacked

@@ -1,8 +1,8 @@
 //! Finding the purchased installation and reading its Windows-cased paths on
 //! case-sensitive filesystems (docs/PLATFORMS_AND_INPUT_RESEARCH.md 1.4, P5).
 //!
-//! Discovery reads Steam's `steamapps/libraryfolders.vdf` and the GRID app
-//! manifest (`appmanifest_12750.acf`, `installdir` "Grid"). Nothing is written.
+//! Discovery reads the Steam library manifests and, on Windows, the GOG
+//! installation path from the registry. Nothing is written.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -271,6 +271,74 @@ pub fn discover(steam_roots: &[PathBuf]) -> Result<PathBuf, Vec<PathBuf>> {
     Err(tried)
 }
 
+/// Discover a desktop installation, preserving Steam's precedence if both
+/// editions are installed. Copies without installer metadata can be selected
+/// explicitly with `--game-root`.
+pub fn discover_desktop() -> Result<PathBuf, Vec<PathBuf>> {
+    discover_with_fallback(&steam_roots(), gog_install_paths())
+}
+
+fn discover_with_fallback(
+    steam_roots: &[PathBuf],
+    gog_paths: impl Iterator<Item = PathBuf>,
+) -> Result<PathBuf, Vec<PathBuf>> {
+    discover(steam_roots).or_else(|mut tried| {
+        for candidate in gog_paths {
+            if is_install(&candidate) {
+                return Ok(candidate);
+            }
+            tried.push(candidate);
+        }
+        Err(tried)
+    })
+}
+
+#[cfg(not(windows))]
+fn gog_install_paths() -> impl Iterator<Item = PathBuf> {
+    std::iter::empty()
+}
+
+#[cfg(windows)]
+fn gog_install_paths() -> impl Iterator<Item = PathBuf> {
+    use windows_sys::Win32::System::Registry::{RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY};
+
+    [RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY]
+        .into_iter()
+        .filter_map(gog_install_path)
+}
+
+#[cfg(windows)]
+fn gog_install_path(view: u32) -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::{
+        Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+        w,
+    };
+
+    // The offline installer writes this product ID to the 32-bit view.
+    let mut path = vec![0u16; 32_768];
+    let mut size = (path.len() * size_of::<u16>()) as u32;
+    // SAFETY: the key and value names are null-terminated, and `size` gives
+    // the writable byte capacity of `path`.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\GOG.com\Games\1207659233"),
+            w!("path"),
+            RRF_RT_REG_SZ | view,
+            std::ptr::null_mut(),
+            path.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let len = path.iter().position(|&unit| unit == 0)?;
+    let path = PathBuf::from(OsString::from_wide(&path[..len]));
+    path.is_absolute().then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,9 +401,24 @@ mod tests {
         assert!(found.ends_with("Cars/LAC/Lac.NED"));
         assert!(index.resolve("CARS/lac/LAC.ned").is_file());
         assert_eq!(index.find("cars/lac/missing.ned"), None);
-        assert_eq!(discover(std::slice::from_ref(&steam)), Ok(grid.clone()));
-        let empty = base.join("NoSteam");
-        assert!(discover(&[empty]).is_err());
+        let steam_roots = std::slice::from_ref(&steam);
+        assert_eq!(discover(steam_roots), Ok(grid.clone()));
+        let gog = base.join("GOG Games/Race Driver GRID");
+        std::fs::create_dir_all(gog.join("cars/lac")).unwrap();
+        std::fs::write(gog.join(MARKER), b"x").unwrap();
+        let stale_gog = base.join("Moved GOG Install");
+        assert_eq!(
+            discover_with_fallback(steam_roots, [gog.clone()].into_iter()),
+            Ok(grid)
+        );
+        assert_eq!(
+            discover_with_fallback(&[], [stale_gog.clone(), gog.clone()].into_iter()),
+            Ok(gog)
+        );
+        assert_eq!(
+            discover_with_fallback(&[], [stale_gog.clone()].into_iter()),
+            Err(vec![stale_gog])
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -379,17 +462,27 @@ mod tests {
         assert!(mixed >= 4, "only {mixed} mixed-case interior files");
     }
 
-    /// The owner's install is found from the default Steam folders.
+    /// The owner's Steam install is found by default. When a GOG fixture is
+    /// supplied, also check its registered path through the fallback.
     #[test]
     #[ignore = "needs the purchased installation"]
     fn discovers_the_installed_game() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let found = discover(&steam_roots()).expect("discovery");
+        let found = discover_desktop().expect("discovery");
         assert_eq!(
             found.canonicalize().unwrap(),
             PathBuf::from(root).canonicalize().unwrap()
         );
         let index = FileIndex::build(&found).unwrap();
         assert!(index.find("CARS/LAC/LAC.NED").is_some());
+
+        #[cfg(windows)]
+        if let Some(gog) = std::env::var_os("GRID_GOG_GAME_ROOT") {
+            let gog_found = discover_with_fallback(&[], gog_install_paths()).expect("GOG discovery");
+            assert_eq!(
+                gog_found.canonicalize().unwrap(),
+                PathBuf::from(gog).canonicalize().unwrap()
+            );
+        }
     }
 }
