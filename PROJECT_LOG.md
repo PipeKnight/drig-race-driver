@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
 | [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 | [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
 | [F1051](log/F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F997](log/F0997.md) | 2026-11-27 | Phone shadow filter back to the quality's filter: fast filter caused present stalls |
 | [F996](log/F0996.md) | 2026-11-27 | Owner APK from 31a276ca: Mac gamepad and dynres on main |
 | [F995](log/F0995.md) | 2026-11-27 | Dynamic resolution: a frame that only waited for the display is not late |
-| [F994](log/F0994.md) | 2026-11-27 | Push to main under the build lock; .github outside the pass key |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
