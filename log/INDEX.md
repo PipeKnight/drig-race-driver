@@ -8,6 +8,27 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1076](F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
+| [F1075](F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
+| [F1074](F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
+| [F1073](F1073.md) | 2026-12-01 | Trace the race reveal target blend |
+| [F1072](F1072.md) | 2026-12-01 | Trace the native Results camera anchor |
+| [F1071](F1071.md) | 2026-12-01 | Trace the native pre-race distance animation clock |
+| [F1070](F1070.md) | 2026-12-01 | Restore the head-cam start branch and trace the preceding race reveal |
+| [F1069](F1069.md) | 2026-12-01 | Show both original standings during career loading |
+| [F1068](F1068.md) | 2026-12-01 | Restore the post-race overlay transitions |
+| [F1067](F1067.md) | 2026-12-01 | Restore the finish replay between Stats and Results |
+| [F1066](F1066.md) | 2026-12-01 | Play the distance-driven Career start approach |
+| [F1065](F1065.md) | 2026-12-01 | Play the authored grid camera and start-light lead-in |
+| [F1064](F1064.md) | 2026-12-01 | Play authored garage camera transitions on database-selected layouts |
+| [F1063](F1063.md) | 2026-12-01 | Place the authored race reveal at the starting grid |
+| [F1062](F1062.md) | 2026-12-01 | Mount original Main and GRID World menu glyphs |
+| [F1061](F1061.md) | 2026-12-01 | Keep the Career reveal camera and target above the track |
+| [F1060](F1060.md) | 2026-12-01 | Integrate the GRID World garage, loading and race presentation |
+| [F1059](F1059.md) | 2026-12-01 | Connect the original grid anchor to the Results camera |
+| [F1058](F1058.md) | 2026-12-01 | Connect the authored garage to desktop career |
+| [F1057](F1057.md) | 2026-12-01 | Capture the original Donington Results screen |
+| [F1056](F1056.md) | 2026-12-01 | Bind front-end cameras to the active scene animation set |
 | [F1055](F1055.md) | 2026-12-01 | Read compound front-end events and garage camera cues |
 | [F1054](F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
 | [F1053](F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |

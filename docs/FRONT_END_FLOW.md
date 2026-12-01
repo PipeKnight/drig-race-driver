@@ -416,7 +416,7 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   `StateIngameHeadcamDecision`. Its `head_cam` link runs `osd_play_on` then
   `overlay_fade_off` before the start-sequence decision; `NEXT` runs `pan_to_vehicle`.
   Regular Career and Le Mans can enter `race_intro`; the offline free-race discipline
-  decision takes no reveal for these two disciplines. See Fnew-trace-the-authored-race-reveal-b-1a51.
+  decision takes no reveal for these two disciplines. See F1070.
 - [D] The native reveal's camera path (`0x5854D0`) joins the route's `glyph_root`,
   `camera_track` and `camera_name`, defaulting to `C.straight.straight_dolly.straight_cam`
   (`0x585280`, `0x585320`, `0x5853B0`). The persistent in-game camera bank's `Anim!176`
@@ -459,7 +459,7 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   reprojects the point onto the sphere defined by the camera's current
   eye-to-target distance. It eases the authored target toward that point
   and independently fades the preceding offset. The message carries a
-  position snapshot rather than a vehicle handle. See Fnew-trace-the-race-reveal-target-ble-a822.
+  position snapshot rather than a vehicle handle. See F1073.
 - [D] The distance message is type `0xDAACCC`; the `GlyphAnchorAnimated`
   dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
   divides frame delta by the authored accuracy and applies `0x48AEA0`'s
@@ -470,7 +470,7 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   it holds the slow speed. Leaving the outer threshold restores speed over
   `full_speed_revert_time`. The next glyph update emits the latched cue. This
   clock scales front-end animation progress; it should not advance the start
-  lights or be used as the physics clock. See Fnew-trace-the-native-pre-race-distan-56de.
+  lights or be used as the physics clock. See F1071.
 - [D] `0x6B9AD0` assembles speech records that nominate a car by grid slot.
   `0x6AD730` tests eligibility, including the player's class in endurance.
   `0x6B6120` searches the grid in slot order and skips already nominated cars;
@@ -480,7 +480,7 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   choose the side. `0x58D220` dispatches the `center_left`/`center_right`
   family in the `prerace_camera_root` animation (`Anim!179`); these events
   drive camera roll and the target's local translation independently of the
-  dolly. See Fnew-play-the-distance-driven-career-edf1.
+  dolly. See F1066.
 - [D] `lock_camera_height` sends type `0xDAAE44`. `0x48F380` forwards it
   to `0x487A80`, which captures the eye and target's separate heights
   above the surface. While locked, `0x47E140` sets each point's Y from
@@ -678,7 +678,7 @@ data. The optional Hall of Fame and sponsor/teammate loading screens remain open
 
 **Grid start.** Desktop Career and Race Day conventional grid races play the installed
 `prerace` wait, `pause_root` camera pan and `startsequence` lead-in before decrementing the
-route's own start-light timer (Fnew-play-the-authored-grid-camera-an-1b7f). The HUD is hidden
+route's own start-light timer (F1065). The HUD is hidden
 until the pan's authored OSD time, the bars slide off as the driving camera takes over, and
 the car remains on the grid with throttle-only input. Replay recording starts with the
 lights. The camera event supplies positions, easing and the starting FOV. Converting its
@@ -686,9 +686,9 @@ offsets from centimetres and anchoring its last key to the live rig is inferred;
 blends to the player's driving FOV by the hand-off. A saved bumper view uses chase during
 the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits for the
 loading fade to finish before the full pre-light hold
-(Fnew-trace-the-authored-race-reveal-b-1a51). Conventional desktop Career races
+(F1070). Conventional desktop Career races
 first play the 2.4 s shipped `intro_reveal`, or the installed route variant, on
-the grid/route basis described above (Fnew-place-the-authored-race-reveal-a-b270).
+the grid/route basis described above (F1063).
 `reveal_end` hands off to the `race_intro` dolly clock. The port uses the
 frontmost eligible opponent (same class for a classed series), its live body
 point for distance and the authored left/right receiver clip. On `start_look_at`
@@ -696,10 +696,10 @@ it captures the body point at the current eye-to-target radius and applies
 the look blend. At the shipped `lock_camera_height` cue, the port saves
 separate eye and target clearances from the resident track. The camera frame
 follows the surface at both points before the look blend, leaving the dolly
-clock on the authored glyph path (Fnew-keep-the-career-reveal-camera-an-7eb0).
+clock on the authored glyph path (F1061).
 The authored minimum hold and speed recovery lead into the
 pan or saved head-cam, retaining the full light lead-in
-(Fnew-play-the-distance-driven-career-edf1). The rest of the original speech
+(F1066). The rest of the original speech
 selection, audio/zoom cues, extra pan request, and special start
 variants remain open.
 There is no change to offscreen/headless driving or the ordinary Race Day

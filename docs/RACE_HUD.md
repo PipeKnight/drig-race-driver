@@ -1003,7 +1003,7 @@ Not ported: `fepause_final` behind the screen (the front-end session owns the bl
 
 #### Finish replay and Results
 
-Fnew-restore-the-finish-replay-betwee-514c. The installed `system/flow.bin` directs both `c_post`
+F1067. The installed `system/flow.bin` directs both `c_post`
 (Career) and `f_post` (Race Day) from regular Stats `continue` to `stats_flow_looper`, then
 `replay_enabled_check`. The looper's transition handler (0x507EA0) can return `loop` instead of
 the base link. The enabled branch stops the current replay, starts playback (`StateReplayBegin`
@@ -1021,7 +1021,7 @@ exit frame does not also go to the post-race menu.
 
 The Career and Race Day flow both use `overlay_fade_off` before replay play, `overlay_fade_on`
 on the replay's `NEXT` and `loop` links, and `overlay_fade_off_no_wait` around generic Results
-(Fnew-restore-the-post-race-overlay-tr-b8e6). These are the normal 1 s overlay events. The port
+(F1068). These are the normal 1 s overlay events. The port
 starts covered, prepares the first replay sample, and reveals it before advancing replay time.
 On loop or exit it holds the replay shot until the overlay is black; it then rewinds or returns
 to Results, respectively. Regular finishes without a recording use the shipped `no_replay`
@@ -1032,7 +1032,7 @@ the camera handoff are still open for this presentation.
 
 #### The native Results camera anchor
 
-Fnew-trace-the-native-results-camera-cc60. The world anchor and the PSSG art framing are separate.
+F1072. The world anchor and the PSSG art framing are separate.
 `StatePostRaceMoveCamera` reads `post_race_stats_cam`, `switch_to_pause_cam`, `state_delay`,
 `upwards_offset`, `sideways_offset` and `backwards_offset` at 0x58B380. Its enter method
 0x583E10 reads entries 0 and 1 of the race manager's selected group at `+0x23C` (0x911840),
@@ -1054,7 +1054,21 @@ and switch flag through `MovePauseWorldToCamera`. The generic Results state in `
 1000 back, 0 sideways, and 215 up. This is a fixed authored world placement; the
 car-mounted `replay_roof1/2` shots belong to Stats.
 
-**Grid record binding and position check** (Fnew-verify-the-results-camera-agains-b3e0).
+**Hosted PC comparison** (F1075). In the
+1280×1024 Donington GP / Pro Tuned / Supra Race Day retirement, DRIG uses the
+expected eye `[-189.3445, -10.246249, 14.599898]` m; it faces down the same
+straight with the grandstand left and the pits right. The original shows one title,
+a framed 12-row Positions table with margins, driver/team/flag data and three
+pills (Continue, View Replay and Restart Race). The port shows two title meshes,
+clips the artwork horizontally, shows generic driver names and no team or flags,
+and still draws Exit and the driving help. The reference also has letterboxing
+and a Continue hint under the pills. This verifies the hosted Results transition
+and world anchor, with the original screen layout and lens still open.
+The installed `ScreenPostRaceResultsGenericRace` binds `title_1` and
+`table_title` only. It declares four available pill slots; the three visible
+on the original retirement frame are therefore a runtime choice.
+
+**Grid record binding and position check** (F1076).
 The constructor 0x90AB50 writes the same A, B and C corners as
 `grid_formats::grid::Marker::corners` at `+0x20`, `+0x30`, `+0x40` respectively. The
 anchor starts halfway between `B0` and `A1`; its direction is made from the target
@@ -1080,7 +1094,7 @@ instead moved the reconstructed eye horizontally by 5.655–144.005 m.
 | Istanbul Park 0 | 12 / 19 | absent | 0.000° |
 | Shibuya 0 | 11 / 10 | absent | 0.000° |
 
-**Native load order and DRIG presentation** (Fnew-connect-the-original-grid-anchor-8255).
+**Native load order and DRIG presentation** (F1059).
 The table above is a file-order control. `PNode::load` (0xBA0FF0) reads children through
 its input cursor and calls 0xBA1480 on each node. The latter copies the old
 `parent+0x30` head to the new child's `+0x34` sibling and sets the parent head to the
@@ -1105,7 +1119,7 @@ own PSSG art camera, and the saved driving view is unchanged. The exact native l
 the world/art composition still need a matched window comparison. Unavailable anchors
 retain the driving camera; other disciplines keep their existing presentation.
 
-**Live reference** (Fnew-capture-the-original-donington-r-b771): the Donington GP
+**Live reference** (F1057): the Donington GP
 Race Day/Pro Tuned retirement result was captured at 1280×1024 with a Toyota Supra.
 The view faces back along the starting straight, with the grandstand left and the
 pit buildings right. The board shows 12 rows, country flags, a DNF for the player, and

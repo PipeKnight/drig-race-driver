@@ -49,25 +49,27 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   overlay transitions. F1055 verifies cue attributes and nested timing on the shipped base
   and DLC events. The desktop Career host now builds the source-selected garage layout and
   uses the authored Main ↔ GRID World camera and glyph transitions
-  (Fnew-connect-the-authored-garage-to-d-2c11). The child pages still use their existing layouts.
+  (F1058). The child pages still use their existing layouts.
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
 - Hosted Career presents the shipped driver and team loading tables for ordinary own-team
-  points events (Fnew-show-both-original-standings-dur-2a93). Desktop regular grid races play the
-  authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f;
-  one-window Donington Career PASS in Fnew-verify-the-authored-race-start-i-ff47) and use
-  Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
+  points events (F1069). Desktop regular grid races play the
+  authored camera pan before the lights (F1065;
+  one-window Donington Career PASS in F1074) and use
+  Stats → replay → Results on a recorded finish (F1067).
   Saved head-cam bypasses the pan and keeps the full start-light lead-in
-  (Fnew-trace-the-authored-race-reveal-b-1a51). Conventional Career races now
+  (F1070). Conventional Career races now
   play the authored opening shot on the original grid/route camera basis
-  (Fnew-place-the-authored-race-reveal-a-b270), followed by the distance-driven
-  dolly and a look at the front eligible opponent (Fnew-play-the-distance-driven-career-edf1).
+  (F1063), followed by the distance-driven
+  dolly and a look at the front eligible opponent (F1066).
   The eye and target follow the track at their separately cued heights
-  (Fnew-keep-the-career-reveal-camera-an-7eb0).
+  (F1061).
   The finish replay and the no-recording branch share the overlay clock
-  (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
-  grid-relative world anchor (Fnew-connect-the-original-grid-anchor-8255). Integrated window
-  verification, the full speech-driven focus selection and special-event presentation remain open.
+  (F1068). Generic desktop Results uses the original
+  grid-relative world anchor (F1059). The integrated
+  navigation, loading, start and finish window checks passed (F1075).
+  Matched Race Day Results still needs framing, labels/flags and pill fidelity; the full
+  speech-driven focus selection and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.
@@ -210,6 +212,27 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1076](log/F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
+| [F1075](log/F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
+| [F1074](log/F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
+| [F1073](log/F1073.md) | 2026-12-01 | Trace the race reveal target blend |
+| [F1072](log/F1072.md) | 2026-12-01 | Trace the native Results camera anchor |
+| [F1071](log/F1071.md) | 2026-12-01 | Trace the native pre-race distance animation clock |
+| [F1070](log/F1070.md) | 2026-12-01 | Restore the head-cam start branch and trace the preceding race reveal |
+| [F1069](log/F1069.md) | 2026-12-01 | Show both original standings during career loading |
+| [F1068](log/F1068.md) | 2026-12-01 | Restore the post-race overlay transitions |
+| [F1067](log/F1067.md) | 2026-12-01 | Restore the finish replay between Stats and Results |
+| [F1066](log/F1066.md) | 2026-12-01 | Play the distance-driven Career start approach |
+| [F1065](log/F1065.md) | 2026-12-01 | Play the authored grid camera and start-light lead-in |
+| [F1064](log/F1064.md) | 2026-12-01 | Play authored garage camera transitions on database-selected layouts |
+| [F1063](log/F1063.md) | 2026-12-01 | Place the authored race reveal at the starting grid |
+| [F1062](log/F1062.md) | 2026-12-01 | Mount original Main and GRID World menu glyphs |
+| [F1061](log/F1061.md) | 2026-12-01 | Keep the Career reveal camera and target above the track |
+| [F1060](log/F1060.md) | 2026-12-01 | Integrate the GRID World garage, loading and race presentation |
+| [F1059](log/F1059.md) | 2026-12-01 | Connect the original grid anchor to the Results camera |
+| [F1058](log/F1058.md) | 2026-12-01 | Connect the authored garage to desktop career |
+| [F1057](log/F1057.md) | 2026-12-01 | Capture the original Donington Results screen |
+| [F1056](log/F1056.md) | 2026-12-01 | Bind front-end cameras to the active scene animation set |
 | [F1055](log/F1055.md) | 2026-12-01 | Read compound front-end events and garage camera cues |
 | [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
 | [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
@@ -249,27 +272,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1019](log/F1019.md) | 2026-11-30 | Android relaunch hang fixed: wait through the activity manager, not /proc |
 | [F1018](log/F1018.md) | 2026-11-30 | sortmodes d3d9 proxy A/B, drift prototype, phone import and relaunch hang |
 | [F1017](log/F1017.md) | 2026-11-30 | Drift cars retired at the start: low-speed grip 0/0 (owner Yokohama report) |
-| [F1016](log/F1016.md) | 2026-11-30 | Public APK release key: first signed build, certificate pin, explicit signing schemes |
-| [F1015](log/F1015.md) | 2026-11-30 | App renamed to DRIG in user-visible names |
-| [F1014](log/F1014.md) | 2026-11-30 | Public code-only Android APK: player build, content check, release signing |
-| [F1013](log/F1013.md) | 2026-11-30 | README: Sponsor badge removed from the badge row |
-| [F1012](log/F1012.md) | 2026-11-30 | RecompLauncher support: manifest, packages, launcher data folder |
-| [F1011](log/F1011.md) | 2026-11-30 | Mods folder: player mods shadow install files, extra liveries beside the originals |
-| [F1010](log/F1010.md) | 2026-11-30 | Project site: the owner's disclaimer stays in the README only |
-| [F1009](log/F1009.md) | 2026-11-30 | Project site: Support DRIG section; progress chart draws late-starting series from their first measurement |
-| [F1008](log/F1008.md) | 2026-11-30 | DRIG project website on GitHub Pages |
-| [F1007](log/F1007.md) | 2026-11-30 | README: Support DRIG section and Sponsor badge |
-| [F1006](log/F1006.md) | 2026-11-30 | Sponsor button: .github/FUNDING.yml |
-| [F1005](log/F1005.md) | 2026-11-30 | Adreno uniform skin path: cockpit driver and tyre-wall slab on Android; static exterior drivers; gear-shift reach check |
-| [F1004](log/F1004.md) | 2026-11-30 | CI: one run per main push so the badge never shows a cancelled run |
-| [F1003](log/F1003.md) | 2026-11-30 | README redesign: banner, badges, link row, screenshot gallery |
-| [F1002](log/F1002.md) | 2026-11-30 | Move the Play GRID launchers into launchers/ |
-| [F1001](log/F1001.md) | 2026-11-30 | Progress history back to 2026-10-06 and generated PROGRESS.md figures |
-| [F1000](log/F1000.md) | 2026-11-30 | Stale event menu, career screen and state notes corrected |
-| [F999](log/F0999.md) | 2026-11-30 | Progress: local scenario run 10 of 12 with game data; README kept on progress-preview |
-| [F998](log/F0998.md) | 2026-11-30 | Progress measurement: game code ported/documented by bytes, content, scenarios, badges |
-| [F997](log/F0997.md) | 2026-11-27 | Phone shadow filter back to the quality's filter: fast filter caused present stalls |
-| [F996](log/F0996.md) | 2026-11-27 | Owner APK from 31a276ca: Mac gamepad and dynres on main |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
