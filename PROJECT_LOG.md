@@ -192,6 +192,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1036](log/F1036.md) | 2026-12-01 | Fix backlog row 160 table columns (Fidelity backlog CI red since F1029) |
 | [F1035](log/F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
 | [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
 | [F1033](log/F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
@@ -251,7 +252,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F979](log/F0979.md) | 2026-11-27 | Owner: SimBin models from the WTCC mod may be used, never in the repo |
 | [F978](log/F0978.md) | 2026-11-27 | Owner's downloaded GRID mod archives: inventory and cleanup |
 | [F977](log/F0977.md) | 2026-11-27 | Content policy: separate content packs on separate hosting |
-| [F976](log/F0976.md) | 2026-11-27 | Backlog row 140: owner to test the Broski look mods |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

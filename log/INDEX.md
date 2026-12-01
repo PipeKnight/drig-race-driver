@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1036](F1036.md) | 2026-12-01 | Fix backlog row 160 table columns (Fidelity backlog CI red since F1029) |
 | [F1035](F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
 | [F1034](F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
 | [F1033](F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
