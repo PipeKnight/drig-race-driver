@@ -1,0 +1,444 @@
+//! Driving state moved out of main.rs (FIDELITY_BACKLOG row 143): shown poses and tick interpolation, the `Driving` and opponent resources, moving and deforming parts, dent projection and wheel joints.
+
+use super::*;
+
+/// What the cars are drawn at between two fixed ticks (row 116, F729). The
+/// simulation steps in fixed 16 ms ticks (62.5 Hz, F544); a frame drew the
+/// last tick's pose as it was, so at 80-100 FPS the cars and the camera moved
+/// one tick on some frames and none on others (the original steps its world
+/// once per rendered frame by the frame time, docs/FRAME_STEPPING.md). A frame
+/// now draws each car between its pose before the latest tick and its pose
+/// after it, by the fixed clock's overstep (`alpha`), one tick behind the
+/// simulation. `[diagnostics] tick_interpolation = off` (`GRID_TICK_INTERPOLATION=0`)
+/// draws the last tick, for comparisons.
+pub(crate) struct ShownPoses {
+    /// Per car (0 the player), the pose before its latest tick.
+    pub(crate) previous: Vec<[f32; 16]>,
+    /// The frame's position between the last two ticks, 0..=1.
+    pub(crate) alpha: f32,
+    /// Fixed steps run, a tick or not (a step that does not advance stops the
+    /// drawn motion: pause, a stopped simulation).
+    pub(crate) steps: u64,
+}
+
+impl Default for ShownPoses {
+    /// Without `shown_alpha` (captures, headless runs, tests) the last tick
+    /// is drawn.
+    fn default() -> Self {
+        Self { previous: Vec::new(), alpha: 1., steps: 0 }
+    }
+}
+
+/// Translation lerped, rotation slerped; a move of more than
+/// `ornament_lod::CUT_METRES` (a reset, a teleport) is drawn at once.
+pub(crate) fn between_poses(previous: Mat4, now: Mat4, alpha: f32) -> Mat4 {
+    let (scale, r0, t0) = previous.to_scale_rotation_translation();
+    let (_, r1, t1) = now.to_scale_rotation_translation();
+    if alpha >= 1. || t0.distance(t1) > ornament_lod::CUT_METRES || !t0.is_finite() || !r0.is_finite() {
+        return now;
+    }
+    Mat4::from_scale_rotation_translation(scale, r0.slerp(r1, alpha), t0.lerp(t1, alpha))
+}
+
+pub(crate) fn tick_interpolation() -> bool {
+    settings::diagnostics().tick_interpolation
+}
+
+/// The frame's position between the last two fixed ticks (after the fixed loop).
+pub(crate) fn shown_alpha(driving: Option<ResMut<Driving>>, fixed: Option<Res<Time<Fixed>>>) {
+    if let (Some(mut driving), Some(fixed)) = (driving, fixed) {
+        driving.shown.alpha = if tick_interpolation() { fixed.overstep_fraction().clamp(0., 1.) } else { 1. };
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct Driving {
+    pub(crate) shown: ShownPoses,
+    pub(crate) runtime: grid_tools::source_vehicle::Runtime,
+    pub(crate) geometry: Option<grid_tools::body_geometry::BodyGeometry>,
+    pub(crate) paused: bool,
+    pub(crate) failure: Option<String>,
+    /// Cars retired after their own tick stage failed (HUD; cleared by R).
+    pub(crate) notices: Vec<String>,
+    pub(crate) scripted_ticks: Option<u64>,
+    pub(crate) scripted: grid_tools::source_vehicle::Controls,
+    /// Scripted handbrake from this tick on (validation renders).
+    pub(crate) handbrake_from: Option<u64>,
+    pub(crate) last_controls: Option<grid_tools::source_vehicle::Controls>,
+    pub(crate) segment: u64,
+    pub(crate) started: Instant,
+    pub(crate) opponents: Option<Opponents>,
+    /// The player's reset job (ResetLinesManager): the auto trigger and the
+    /// pause menu's Reset Vehicle, the fade, the placement and the collision
+    /// ghost (docs/RESET_AND_RESPAWN_RESEARCH.md 6).
+    pub(crate) auto_reset: grid_tools::source_vehicle::player_reset::PlayerReset,
+    /// The route's AI racing line (minimap, OSD, off-track speech, drift
+    /// scoring); None in unit tests.
+    pub(crate) reset_line: Option<grid_tools::ai_driver::Line>,
+    /// The track tracker's line the reset job places the car on (the
+    /// route's progress line); None disables resets (unit tests).
+    pub(crate) reset_tracker: Option<grid_tools::source_vehicle::player_reset::ResetLine>,
+}
+
+/// Shared-world opponents. Car 0 of `multi` is a placeholder that is swapped
+/// with the player runtime for each common tick.
+pub(crate) struct Opponents {
+    pub(crate) multi: grid_tools::source_vehicle::multi::MultiRuntime,
+    pub(crate) drivers: Vec<grid_tools::ai_driver::AiDriver>,
+    pub(crate) ai: grid_tools::ai_driver::AiData,
+    /// Race positions during a timed event (authored classification).
+    pub(crate) standings: grid_tools::race::Standings,
+    pub(crate) names: Vec<String>,
+    /// Each car's race time at the split points it passed (the split pills).
+    pub(crate) split_times: race_hud::SplitTimes,
+    /// Scripted validation only (diagnostics autopilot with --drive-ticks): the
+    /// ported AI drives the player's car.
+    pub(crate) autopilot: Option<grid_tools::ai_driver::AiDriver>,
+    /// Drives the player's car after the finish while the opponents race on
+    /// (the original enables AI control of the finished car [I]).
+    pub(crate) after_finish: Option<grid_tools::ai_driver::AiDriver>,
+    /// Last throttle of each opponent (car k at k-1), for engine sound.
+    pub(crate) throttles: Vec<f32>,
+    /// Original race manager: catch-up and choreographer (`--ai`).
+    pub(crate) pacing: grid_tools::ai_pacing::Field,
+    /// The choreographer's messages of the last ticks with their segment and tick, for the
+    /// race engineer (speech_sound), which runs once per frame.
+    pub(crate) ai_messages: Vec<(u64, u64, grid_tools::ai_pacing::Message)>,
+    /// Each opponent's AI data with its own car's statistics (car k at k-1).
+    pub(crate) car_ai: Vec<grid_tools::ai_driver::AiData>,
+    /// Marshal flags of a lap race (rules.xml; docs/RACE_RULES_RESEARCH.md
+    /// section 3).
+    pub(crate) flags: Option<grid_tools::race_flags::RaceFlags>,
+    /// The player is inside an active yellow flag's zone (the HUD minimap
+    /// flag, 0x6BA460).
+    pub(crate) yellow_flag: bool,
+}
+
+impl Opponents {
+    /// Positions of every car; car 0 is the player runtime held outside `multi`.
+    pub(crate) fn positions(&self, player: &grid_tools::source_vehicle::Runtime) -> Vec<[f32; 3]> {
+        std::iter::once(player)
+            .chain(self.multi.cars.iter().skip(1))
+            .map(|c| {
+                let p = c.pose();
+                [p[12], p[13], p[14]]
+            })
+            .collect()
+    }
+    /// Speed (m/s) of every car; car 0 is the player runtime.
+    pub(crate) fn speeds(&self, player: &grid_tools::source_vehicle::Runtime) -> Vec<f64> {
+        std::iter::once(player)
+            .chain(self.multi.cars.iter().skip(1))
+            .map(|c| {
+                let v = c.velocity();
+                f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+            })
+            .collect()
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct OpponentPart {
+    pub(crate) car: usize,
+    pub(crate) rest: Mat4,
+    pub(crate) wheel: Option<usize>,
+    /// Wheel rim or tyre: drawn in flight once the wheel is lost.
+    pub(crate) lost_with_wheel: bool,
+}
+
+impl Driving {
+    /// The pose of car `car` (0 the player) now.
+    pub(crate) fn pose_of(&self, car: usize) -> Option<[f32; 16]> {
+        match car {
+            0 => Some(self.runtime.pose()),
+            k => self.opponents.as_ref().and_then(|o| o.multi.cars.get(k)).map(|c| c.pose()),
+        }
+    }
+
+    /// The pose car `car` (0 the player) is drawn at this frame ([`ShownPoses`]).
+    pub(crate) fn shown_pose(&self, car: usize) -> Option<Mat4> {
+        let now = Mat4::from_cols_array(&self.pose_of(car)?);
+        Some(match self.shown.previous.get(car) {
+            Some(previous) => between_poses(Mat4::from_cols_array(previous), now, self.shown.alpha),
+            None => now,
+        })
+    }
+
+    /// Every car's pose before the tick about to run (or not run: then the
+    /// drawn pose stays still).
+    pub(crate) fn keep_previous_poses(&mut self) {
+        let cars = self.opponents.as_ref().map_or(1, |o| o.multi.cars.len().max(1));
+        self.shown.previous = (0..cars).filter_map(|car| self.pose_of(car)).collect();
+        self.shown.steps += 1;
+    }
+
+    pub(crate) fn report(&self, event: &str, controls: grid_tools::source_vehicle::Controls) {
+        // Performance test: Sample logging off drops the periodic samples only.
+        if event == "tick" && perf_test::quiet_samples() {
+            return;
+        }
+        let b = &self.runtime.state.car.owner.vehicle;
+        let brakes: [f32; 4] = std::array::from_fn(|i| {
+            f32::from_bits(self.runtime.state.car.frame.view[0x28 / 4 + i])
+        });
+        let hits = (0..4)
+            .filter(|i| b[(0x1990 + i * 0x150 + 0xc0) / 4] != 0)
+            .count();
+        let damage_levels = [0, 4, 8, 0x10, 0x14, 0x28, 0x2c, 0x30, 0x34]
+            .map(|o| f32::from_bits(b[(0xcdf0 + o) / 4]));
+        log_line!(
+            "drive_sample version=1 event={event} segment={} tick={} seconds={:.6} wall_seconds={:.6} throttle={} brake={} steering={} handbrake={} gear={} wheel_hits={hits} pose={:?} velocity={:?} wheel_brakes={brakes:?} body_geometry={} body_contacts={} body_events={} damage_rng_owned={} damage_rng={:08x} impact_flag={} suspension_gain={} damage_levels={damage_levels:?}",
+            self.segment,
+            self.runtime.ticks,
+            self.runtime.ticks as f64 * f64::from(grid_tools::source_vehicle::DELTA),
+            self.started.elapsed().as_secs_f64(),
+            controls.throttle,
+            controls.brake,
+            controls.steering,
+            controls.handbrake,
+            b[0x196c / 4],
+            self.runtime.pose(),
+            self.runtime.velocity(),
+            self.geometry.is_some(),
+            self.runtime.last_body_contacts,
+            self.runtime.body_events.is_some(),
+            self.runtime.state.car.owner.damage_random_state.is_some(),
+            self.runtime
+                .state
+                .car
+                .owner
+                .damage_random_state
+                .unwrap_or(0),
+            (b[0xba5 / 4] >> 8) & 255,
+            f32::from_bits(b[0x3d0 / 4])
+        );
+        let m = 0xcdf0;
+        let effects = (0..8)
+            .map(|i| f32::from_bits(b[(m + 0x3a0) / 4 + i]))
+            .collect::<Vec<_>>();
+        let wheel_levels =
+            std::array::from_fn::<_, 4, _>(|i| f32::from_bits(b[(m + 0x18) / 4 + i]));
+        log_line!(
+            "drive_handling_sample version=1 event={event} segment={} tick={} status={} terminal_wheel={} effects_3a0_3bc={effects:?} wheel_levels={wheel_levels:?} controls_disabled={}",
+            self.segment,
+            self.runtime.ticks,
+            b[0xd234 / 4],
+            self.runtime
+                .terminal_wheel()
+                .map_or_else(|| "none".into(), |i| i.to_string()),
+            f32::from_bits(b[0x226c / 4])
+        );
+        if let Some(registration) = &self.runtime.deformation_registration {
+            let count = (0..3)
+                .map(|i| b[0xc714 / 4 + i] as usize)
+                .product::<usize>();
+            let moved = (0..count)
+                .filter(|&i| {
+                    (0..3).any(|a| b[0x4880 / 4 + i * 20 + a] != b[0x4890 / 4 + i * 20 + a])
+                })
+                .count();
+            let maximum = (0..count)
+                .map(|i| {
+                    (0..3)
+                        .map(|a| {
+                            let d = f32::from_bits(b[0x4880 / 4 + i * 20 + a])
+                                - f32::from_bits(b[0x4890 / 4 + i * 20 + a]);
+                            d * d
+                        })
+                        .sum::<f32>()
+                        .sqrt()
+                })
+                .fold(0f32, f32::max);
+            log_line!(
+                "drive_deformation_sample version=1 event={event} segment={} tick={} bulk_calls={} records={} crt_seed={:08x} mode={} pending_geometry={} moved_positions={moved} maximum_displacement={maximum}",
+                self.segment,
+                self.runtime.ticks,
+                registration.bulk_calls,
+                registration.records,
+                registration.random_seed,
+                b[0xc7a0 / 4],
+                b[0xc7f0 / 4] >> 16 & 255
+            );
+        }
+        if let Some(lap) = &self.runtime.lap {
+            let elapsed = lap
+                .elapsed()
+                .map_or_else(|| "none".into(), |s| format!("{s:.9}"));
+            let best = lap
+                .best_lap
+                .map_or_else(|| "none".into(), |s| format!("{s:.9}"));
+            let status = if lap.elapsed().is_none() {
+                "waiting"
+            } else if lap.current_valid {
+                "running"
+            } else {
+                "invalid"
+            };
+            log_line!(
+                "drive_lap_sample version=1 event={event} segment={} tick={} lap={} status={status} elapsed={elapsed} next_gate={} passed_gates={} total_gates={} required_gates={} valid_laps={} attempts={} best={best}",
+                self.segment,
+                self.runtime.ticks,
+                lap.lap_number(),
+                lap.next_gate,
+                lap.passed_gates(),
+                self.runtime.lap_gate_count(),
+                self.runtime.lap_required_gate_count(),
+                lap.valid_laps,
+                lap.attempts
+            );
+        }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct MovingPart {
+    pub(crate) rest: Mat4,
+    pub(crate) wheel: Option<usize>,
+    /// Wheel rim or tyre: drawn in flight once the wheel is lost.
+    pub(crate) lost_with_wheel: bool,
+}
+
+#[derive(Component)]
+pub(crate) struct DeformingPart {
+    pub(crate) source: Mesh,
+    pub(crate) raw_bind: Mat4,
+    /// The fixed data of its projections (F864).
+    pub(crate) dents: body_damage::Dents,
+}
+
+/// The deformation keys drive_present last projected: the player's, then
+/// each opponent's (cleared when a replay hands the meshes back).
+#[derive(Resource, Default)]
+pub(crate) struct DeformationPresentation(pub(crate) Option<Vec<u32>>, pub(crate) Vec<Option<Vec<u32>>>);
+
+/// Opponent dents leave the frames that run a physics tick (F887): such a
+/// frame already carries the tick, so a changed opponent field is projected
+/// in the next frame, which usually runs none. Never more than one frame
+/// late: a frame after a deferring one projects whether it ticked or not.
+/// Only the drawn meshes of the opponents wait; the simulation's damage and
+/// the player's dents are as before. `GRID_DENT_SPREAD=0` projects at once.
+#[derive(Default)]
+pub(crate) struct DentSpread {
+    pub(crate) enabled: Option<bool>,
+    pub(crate) ticks: u64,
+    /// The last frame left a changed field for this one.
+    pub(crate) deferred: bool,
+}
+
+impl DentSpread {
+    /// Whether this frame defers opponent dents; `ticks` is the run's fixed
+    /// tick count, so a change since the last frame means a tick ran.
+    pub(crate) fn defer(&mut self, ticks: u64) -> bool {
+        let enabled = *self
+            .enabled
+            .get_or_insert_with(|| crate::dev::var("GRID_DENT_SPREAD").map_or(true, |v| v != "0"));
+        let ticked = std::mem::replace(&mut self.ticks, ticks) != ticks;
+        let defer = enabled && ticked && !self.deferred;
+        // Reset here: a frame without opponents (or one that projects) leaves nothing waiting.
+        self.deferred = false;
+        defer
+    }
+}
+
+/// Body dents of one opponent part, projected from that car's own field.
+#[derive(Component)]
+pub(crate) struct OpponentDeforming(pub(crate) DeformingPart);
+
+/// `project` over `inputs` on the compute pool, one task per input (better
+/// balanced than one chunk per thread: part sizes differ widely); the results
+/// keep the input order. Body dents of the player's car and of the opponents.
+pub(crate) fn on_compute_pool<T: Sync, R: Send + 'static>(inputs: &[T], project: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let project = &project;
+    bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+        for input in inputs {
+            scope.spawn(async move { project(input) });
+        }
+    })
+}
+
+/// Writes a dented part's projection, for the player's car and the
+/// opponents alike. A batched part (`hidden`) is drawn by its batch: its own
+/// mesh stays in the main world until it leaves (car_batch::Demoted), and its
+/// change event makes the batch stream the moved vertices. Any other part
+/// streams its moved vertices over its own GPU buffer (mesh_stream::replace)
+/// instead of being prepared and uploaded whole. `fast` false (comparisons)
+/// replaces every mesh as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_dent(
+    meshes: &mut Assets<Mesh>,
+    handle: &Handle<Mesh>,
+    mut mesh: Mesh,
+    entity: Entity,
+    hidden: bool,
+    demoted: Option<&mut car_batch::Demoted>,
+    stream: Option<&mesh_stream::MeshStream>,
+    bounds: Aabb,
+    fast: bool,
+) {
+    if fast && hidden && let Some(demoted) = demoted {
+        mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        demoted.0.insert(entity, handle.id());
+    } else if fast {
+        mesh_stream::replace(meshes, handle, mesh, stream, bounds.center.into());
+        return;
+    }
+    // A later stream of the mesh sorts by this write's centre (replace).
+    if let Some(stream) = stream {
+        stream.mesh_sort_centre(handle.id(), bounds.center.into());
+    }
+    if let Some(mut target) = meshes.get_mut(handle) {
+        *target = mesh;
+    }
+}
+
+/// One opponent part's dents: its mesh and bounds, none when the field is
+/// refused (the part keeps its mesh).
+pub(crate) fn project_dent(
+    &(entity, source, field): &(Entity, &DeformingPart, &grid_tools::body_deformation::Field),
+) -> (Entity, Option<(Mesh, Aabb)>) {
+    let projected = body_damage::project(&source.source, source.raw_bind, field)
+        .ok()
+        .and_then(|mesh| mesh.compute_aabb().map(|bounds| (mesh, bounds)));
+    (entity, projected)
+}
+
+/// Wheel rim and tyre joints leave with a detached wheel (9FA6E0 detaches the
+/// wheel part; 9D9F80 sizes its body by the tyre); discs stay on the hub.
+pub(crate) fn lost_with_wheel(joint: &str) -> bool {
+    joint
+        .split_once('_')
+        .is_some_and(|(_, name)| name.starts_with("wheel_") || name.starts_with("tyre_"))
+}
+
+pub(crate) fn wheel_joint(joint: &[u8]) -> Option<usize> {
+    let name = std::str::from_utf8(joint).ok()?;
+    let (_, name) = name.split_once('_')?;
+    let (kind, side) = name.split_once('_')?;
+    if !matches!(kind, "wheel" | "tyre" | "disc") {
+        return None;
+    }
+    match side {
+        "bl" => Some(0),
+        "br" => Some(1),
+        "fl" => Some(2),
+        "fr" => Some(3),
+        _ => None,
+    }
+}
+
+/// Authored presentation composition using source wheel state. Retain each
+/// mesh's bind offset around the shared physics pivot; never animate by input
+/// command or integrate a second wheel clock. Deformation uses the owned whole
+/// wheel kernel; this render composition remains an independent presentation.
+pub(crate) fn wheel_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4 {
+    let anchor = Vec3::from_array(wheel.anchor);
+    let center = anchor
+        + Vec3::from_array(wheel.deformation_translation)
+        + Vec3::from_array(wheel.axis) * wheel.displacement;
+    let yaw = wheel.steering[1].atan2(wheel.steering[0]);
+    Mat4::from_translation(center)
+        * Mat4::from_cols_array_2d(&wheel.deformation_orientation)
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_rotation_x(wheel.phase)
+        * Mat4::from_translation(-anchor)
+}
