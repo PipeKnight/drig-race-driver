@@ -418,13 +418,81 @@ pub(crate) struct ListenerMotion {
 fn listener_motion(
     time: Res<Time>,
     mut motion: ResMut<ListenerMotion>,
-    listener: Query<&GlobalTransform, With<super::ViewerCamera>>,
+    listener: Query<&Transform, With<super::ViewerCamera>>,
 ) {
-    let Ok(at) = listener.single().map(|t| t.translation()) else { return };
+    let Ok(at) = listener.single().map(|t| camera_pose(t).1) else { return };
     let dt = time.delta_secs();
     let moved = motion.last.map_or(Vec3::ZERO, |last| at - last);
     motion.velocity = if dt > 0. && moved.length() < audio_mix::LISTENER_JUMP { moved / dt } else { Vec3::ZERO };
     motion.last = Some(at);
+}
+
+/// The camera as drawn this frame: drive_present writes the root ViewerCamera's `Transform`
+/// before the audio systems run, while its `GlobalTransform` is propagated only in PostUpdate
+/// and still holds the previous frame (row 154).
+fn camera_pose(transform: &Transform) -> (Quat, Vec3) {
+    (transform.rotation, transform.translation)
+}
+
+/// The frame time, the listener trace and the one-time output log for `update`.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct TraceFrame<'w, 's> {
+    time: Res<'w, Time>,
+    trace: Local<'s, ListenerTrace>,
+    started: Local<'s, bool>,
+}
+
+/// GRID_AUDIO_TRACE=1 (developer switch): every 300 frames one `audio_listener` line with
+/// the frame time, the camera listener's speed and how much it and the nearest opponent's
+/// Doppler factor change from one frame to the next (row 154).
+#[derive(Default)]
+pub(crate) struct ListenerTrace {
+    dt: Vec<f32>,
+    speed: Vec<f32>,
+    speed_step: Vec<f32>,
+    doppler_step: Vec<f32>,
+    last: Option<(f32, Option<(usize, f32)>)>,
+}
+impl ListenerTrace {
+    pub(crate) fn enabled() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| crate::dev::var("GRID_AUDIO_TRACE").is_ok_and(|v| v == "1"))
+    }
+    /// One frame: its time, the listener's speed and the nearest opponent (car, factor).
+    pub(crate) fn frame(&mut self, dt: f32, speed: f32, nearest: Option<(usize, f32)>) {
+        if let Some((last_speed, last_near)) = self.last {
+            self.speed_step.push((speed - last_speed).abs());
+            if let (Some((a, f)), Some((b, g))) = (last_near, nearest)
+                && a == b
+            {
+                self.doppler_step.push((g - f).abs());
+            }
+        }
+        self.last = Some((speed, nearest));
+        self.dt.push(dt * 1e3);
+        self.speed.push(speed);
+        if self.dt.len() >= 300 {
+            let q = |v: &mut Vec<f32>, p: f32| {
+                v.sort_by(f32::total_cmp);
+                v.get(((v.len() as f32 - 1.) * p).round() as usize).copied().unwrap_or(0.)
+            };
+            let mean = self.speed.iter().sum::<f32>() / self.speed.len() as f32;
+            log_line!(
+                "audio_listener version=1 frames={} dt_ms_p50={:.2} dt_ms_max={:.2} speed_mean={:.2} speed_step_p95={:.3} speed_step_max={:.3} doppler_steps={} doppler_step_p95={:.4} doppler_step_max={:.4}",
+                self.dt.len(),
+                q(&mut self.dt, 0.5),
+                q(&mut self.dt, 1.),
+                mean,
+                q(&mut self.speed_step, 0.95),
+                q(&mut self.speed_step, 1.),
+                self.doppler_step.len(),
+                q(&mut self.doppler_step, 0.95),
+                q(&mut self.doppler_step, 1.),
+            );
+            let last = self.last;
+            *self = Self { last, ..Self::default() };
+        }
+    }
 }
 /// The mix mode (411C10/427ED0, `audio_mix::ModeMix`) shared by the car,
 /// collision and HUD sounds; behind a lock so the collision tick can switch
@@ -598,7 +666,7 @@ pub(crate) struct Listening<'w, 's> {
     cameras: Option<Res<'w, super::camera::Cameras>>,
     mode: Option<Res<'w, AudioMode>>,
     motion: Option<Res<'w, ListenerMotion>>,
-    listener: Query<'w, 's, &'static GlobalTransform, With<super::ViewerCamera>>,
+    listener: Query<'w, 's, &'static Transform, With<super::ViewerCamera>>,
     replay: Option<Res<'w, super::replay::Replay>>,
 }
 impl Listening<'_, '_> {
@@ -655,9 +723,7 @@ impl Listening<'_, '_> {
     pub(crate) fn ear(&self, player: &[f32; 16]) -> Vec3 {
         self.listener
             .single()
-            .map_or(Vec3::new(player[12], player[13], player[14]), |t| {
-                t.translation()
-            })
+            .map_or(Vec3::new(player[12], player[13], player[14]), |t| camera_pose(t).1)
     }
     /// The camera listener's velocity (0x43F570), for the Doppler term.
     pub(crate) fn camera_velocity(&self) -> Vec3 {
@@ -669,7 +735,7 @@ impl Listening<'_, '_> {
     /// blend 43F7A0 is not reconstructed]; the camera listener sits at the
     /// camera, the Car listener at the player's car.
     pub(crate) fn heard(&self, listener: Vec3, emitter: Vec3) -> [f32; 2] {
-        let rotation = self.listener.single().map_or(Quat::IDENTITY, |t| t.rotation());
+        let rotation = self.listener.single().map_or(Quat::IDENTITY, |t| camera_pose(t).0);
         super::stereo::pan_from(rotation, listener, emitter)
     }
 }
@@ -678,10 +744,11 @@ fn update(
     driving: Res<super::Driving>,
     input: Res<ButtonInput<KeyCode>>,
     sinks: Query<(), (With<AudioSink>, With<AudioPlayer<EngineSource>>)>,
-    mut started: Local<bool>,
     listening: Listening,
     opponent_engines: Query<&OpponentEngine>,
+    mut trace: TraceFrame,
 ) {
+    let mut nearest: Option<(usize, f32, f32)> = None;
     let (trim, camera, modes) = (listening.trim(), listening.camera(), listening.modes());
     let table = sound.table.clone();
     let table = table.as_deref();
@@ -694,9 +761,11 @@ fn update(
     };
     let trim = trim + sound.replay_db;
     let replayed = replayed.map(|(cars, _)| cars);
+    // Live cars are heard where they are drawn this frame (the interpolated pose the camera
+    // follows), not at their last tick (row 154).
     let shown_pose = |car: usize, live: [f32; 16]| match replayed {
         Some(cars) => cars.get(car).map_or(live, |c| c.pose.to_mat4().to_cols_array()),
-        None => live,
+        None => driving.shown_pose(car).map_or(live, |m| m.to_cols_array()),
     };
     let ear = listening.ear(&shown_pose(0, driving.runtime.pose()));
     let player = Mat4::from_cols_array(&shown_pose(0, driving.runtime.pose()));
@@ -746,8 +815,8 @@ fn update(
         sound.muted = !sound.muted;
         log_line!("engine_audio version=2 event=mute muted={}", sound.muted);
     }
-    if !*started && !sinks.is_empty() {
-        *started = true;
+    if !*trace.started && !sinks.is_empty() {
+        *trace.started = true;
         log_line!("engine_audio version=2 event=output_started");
     }
     // Ticks publish their controls (`publish`); a change without a tick
@@ -782,7 +851,11 @@ fn update(
                 }
             };
             let relative = v - listening.camera_velocity();
-            engine.doppler.set(audio_mix::doppler((at - ear).to_array(), relative.to_array()));
+            let factor = audio_mix::doppler((at - ear).to_array(), relative.to_array());
+            engine.doppler.set(factor);
+            if nearest.is_none_or(|(_, d, _)| at.distance(ear) < d) {
+                nearest = Some((engine.car, at.distance(ear), factor));
+            }
             // 41DE10: the high frequencies fade with the car's distance from the listener.
             let treble = audio_mix::ai_engine_treble_db(camera, at.distance(ear));
             engine.treble.store(audio_mix::treble_gain_hf(treble).to_bits(), Ordering::Relaxed);
@@ -817,6 +890,11 @@ fn update(
                 Ordering::Relaxed,
             );
         }
+    }
+    if ListenerTrace::enabled() {
+        let speed = listening.camera_velocity().length();
+        let dt = trace.time.delta_secs();
+        trace.trace.frame(dt, speed, nearest.map(|(car, _, f)| (car, f)));
     }
 }
 
@@ -1020,6 +1098,32 @@ pub(crate) fn check(root: &std::path::Path) -> Result<(), Box<dyn std::error::Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Row 154: the listener's velocity is this frame's camera move over this frame's time.
+    /// With the propagated `GlobalTransform` it was the previous frame's move over this frame's
+    /// time, so a camera moving at a steady 50 m/s at uneven frame times (8/17/12/25 ms, as on
+    /// the 120 Hz Mac, F958) read 16..156 m/s and every opponent's Doppler pitch jumped.
+    #[test]
+    fn the_listener_velocity_is_steady_at_uneven_frame_times() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        fn drive_camera(time: Res<Time>, mut camera: Query<&mut Transform, With<crate::ViewerCamera>>) {
+            for mut t in &mut camera {
+                t.translation.z -= 50. * time.delta_secs();
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::transform::TransformPlugin))
+            .init_resource::<ListenerMotion>()
+            .add_systems(Update, (drive_camera, listener_motion).chain());
+        app.world_mut().spawn((Transform::default(), crate::ViewerCamera));
+        let mut speeds = Vec::new();
+        for ms in [16, 16, 8, 17, 12, 25, 8, 17, 12, 25, 8, 33, 17] {
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(ms)));
+            app.update();
+            speeds.push(app.world().resource::<ListenerMotion>().velocity.length());
+        }
+        assert!(speeds[2..].iter().all(|s| (s - 50.).abs() < 0.01), "{speeds:?}");
+    }
     /// 0x4430C0: full level only while playing at normal speed or faster;
     /// 4 dB per call toward the target, never below -48 dB.
     #[test]
@@ -1246,7 +1350,7 @@ mod tests {
             app.insert_resource(sound).init_resource::<ButtonInput<KeyCode>>()
                 .add_message::<AppExit>()
                 .insert_resource(crate::Driving { shown: Default::default(), runtime: grid_tools::source_vehicle::Runtime::lacetti(root,"slot_00",200679).unwrap(), geometry: None, paused:false, failure:None, notices:Vec::new(), scripted_ticks:None, scripted:Default::default(),handbrake_from:None, last_controls:None, segment:0, started:std::time::Instant::now(), opponents: None, auto_reset: Default::default(), reset_line: None, reset_tracker: None })
-                .insert_resource(crate::input::Actions::new(crate::input::ActionMap::keyboard(),crate::input::Pads::Off)).init_resource::<crate::input::ShiftQueue>().insert_resource(crate::pause_menu::PauseMenu::new(crate::pause_menu::Variant::TestDrive,false,false,Default::default())).add_systems(Update,(crate::input::sample,crate::pause_menu::update,crate::drive_actions,crate::drive_tick,update).chain());
+                .insert_resource(crate::input::Actions::new(crate::input::ActionMap::keyboard(),crate::input::Pads::Off)).init_resource::<crate::input::ShiftQueue>().init_resource::<Time>().insert_resource(crate::pause_menu::PauseMenu::new(crate::pause_menu::Variant::TestDrive,false,false,Default::default())).add_systems(Update,(crate::input::sample,crate::pause_menu::update,crate::drive_actions,crate::drive_tick,update).chain());
             let control = |app: &App| Control::unpack(app.world().resource::<EngineSound>().mailbox.lock().unwrap().latest()[0]);
             let press = |app: &mut App,key| {let mut input=app.world_mut().resource_mut::<ButtonInput<KeyCode>>();input.reset_all();input.press(key);};
             press(&mut app,KeyCode::ArrowUp);app.update();

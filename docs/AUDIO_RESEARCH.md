@@ -2406,6 +2406,54 @@ open and close (§36, [I]).
 **Tests.** `confirmations_queue_the_popup_sounds` (pause_menu),
 `steps_queue_the_widget_and_popup_sounds` (post_race), `hud_sound::tests`.
 
+## 37. The listener as drawn this frame (backlog row 154, F1089)
+
+**Owner report (Mac build 1546e211).** In the chase camera among several cars the engines sound
+choppy, uneven and perhaps too high; the cockpit seems milder.
+
+**Cause [O, measured in the port].**
+- The car, tyre and collision sounds run in `Update` and read the root `ViewerCamera`. They read
+  its `GlobalTransform`, which Bevy propagates only in `PostUpdate`, so it still held the previous
+  frame's camera, while `drive_present` had already written this frame's `Transform`.
+- The listener velocity (`ListenerMotion`, the camera's move over the frame time) was therefore
+  the previous frame's move over this frame's time. At steady frame times the two agree; at
+  uneven ones they do not. A camera moving at a steady 50 m/s with 8/17/12/25 ms frames (the
+  120 Hz Mac, F958) read 16 to 156 m/s.
+- The Doppler factor (§32) of every opponent follows the listener velocity, so their pitch jumped
+  from frame to frame. Their distance gains and pans used the previous frame's position.
+- Opponent engines and tyres were also heard at their last physics tick, not at the interpolated
+  pose the camera follows, so their distance stepped once per tick.
+- [I] The cockpit seemed milder because the player's own engine, which has no Doppler, masks the
+  opponents there; the measured listener jitter was the same in both views.
+
+**Fix.**
+- The listener is the `ViewerCamera`'s `Transform` (`camera_pose`): the camera as drawn this
+  frame. It is a root entity, so the `Transform` is its world pose.
+- Live opponents' engines and tyres are heard at `Driving::shown_pose`, where they are drawn this
+  frame. Replays keep the replay pose.
+- This is the shared path for every car, track and camera.
+
+**Evidence.** Autopilot races on the memory-race route, `effects = 0`, `GRID_AUDIO_TRACE=1`: one
+`audio_listener` line per 300 frames with the listener speed's frame-to-frame step and the nearest
+opponent's Doppler step. Medians are over the windows where the camera moves faster than 5 m/s.
+The before runs used a build-only switch back to the old listener, removed before the commit.
+
+| Run | Windows | Speed step p95 (m/s) | Windows with a step > 1 m/s | Doppler step p95 | Doppler step max |
+|---|---|---|---|---|---|
+| before, chase_close | 19 | 9.78 | 19 | 0.0268 | 0.120 |
+| after, chase_close | 18 | 0.15 | 3 | 0.0008 | 0.015 |
+| before, head-cam | 15 | 11.07 | 15 | 0.0261 | 0.106 |
+| after, head-cam | 16 | 0.17 | 2 | 0.0007 | 0.016 |
+
+- A Doppler step of 0.027 is a 2.7 % pitch jump between frames, and the largest was 12 %. After the
+  fix the p95 is under 0.1 %.
+- [I] The few remaining steps above 1 m/s are single frames, probably camera cuts and resets, where
+  the camera does jump. They were not traced.
+- Not covered: the "too loud" part of the report and the mixer cadence (row 72). The peak and
+  level steps of the full mix are checked in the recorded runs of row 142 (§41). There is no
+  Mac run yet; the unit test `the_listener_velocity_is_steady_at_uneven_frame_times` replays the
+  Mac's frame pattern.
+
 ## Ordinary replay crowd updates (G386)
 
 The active audio-manager frame function 0x4549F0 reaches Ambience at

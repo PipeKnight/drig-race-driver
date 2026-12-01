@@ -219,6 +219,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
 | [F1088](log/F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
 | [F1087](log/F1087.md) | 2026-12-01 | Share ordinary offline starts and layer the Results board backdrop |
 | [F1086](log/F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
@@ -278,7 +279,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 | [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](log/F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
-| [F1029](log/F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

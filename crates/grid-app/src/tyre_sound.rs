@@ -315,7 +315,12 @@ fn audibility(
         if car > 0
             && let Some(pan) = sound.pans.get(car)
         {
-            pan.set(listening.heard(ear, Vec3::new(pose[12], pose[13], pose[14])));
+            // Where the car is drawn this frame, as its engine (row 154).
+            let at = match (replay, driving.shown_pose(car)) {
+                (None, Some(shown)) => shown.w_axis.truncate(),
+                _ => Vec3::new(pose[12], pose[13], pose[14]),
+            };
+            pan.set(listening.heard(ear, at));
         }
         if let Ok(mut frame) = shared.lock() {
             frame.levels = levels;

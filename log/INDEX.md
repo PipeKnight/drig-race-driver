@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1089](F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
 | [F1088](F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
 | [F1087](F1087.md) | 2026-12-01 | Share ordinary offline starts and layer the Results board backdrop |
 | [F1086](F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
