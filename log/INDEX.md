@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1053](F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 | [F1052](F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
 | [F1051](F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
 | [F1050](F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
