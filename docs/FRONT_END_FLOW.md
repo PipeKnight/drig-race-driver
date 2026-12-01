@@ -485,7 +485,9 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   to `0x487A80`, which captures the eye and target's separate heights
   above the surface. While locked, `0x47E140` sets each point's Y from
   the ground at its current X/Z plus the saved height. Both use `0x47E080`,
-  whose terrain query calls `0x96B7F0`. The zoom message (`0xDAADDC`) enters
+  whose terrain query calls `0x96B7F0`. `0x4AF060` appends height lock before
+  the target magnet in the camera effects list. The distance cue still
+  reads the underlying camera glyph transform. The zoom message (`0xDAADDC`) enters
   the separate receiver at `0x471BE0`; its per-frame calculation remains open.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
@@ -691,10 +693,14 @@ the grid/route basis described above (Fnew-place-the-authored-race-reveal-a-b270
 frontmost eligible opponent (same class for a classed series), its live body
 point for distance and the authored left/right receiver clip. On `start_look_at`
 it captures the body point at the current eye-to-target radius and applies
-the look blend. The authored minimum hold and speed recovery lead into the
+the look blend. At the shipped `lock_camera_height` cue, the port saves
+separate eye and target clearances from the resident track. The camera frame
+follows the surface at both points before the look blend, leaving the dolly
+clock on the authored glyph path (Fnew-keep-the-career-reveal-camera-an-7eb0).
+The authored minimum hold and speed recovery lead into the
 pan or saved head-cam, retaining the full light lead-in
 (Fnew-play-the-distance-driven-career-edf1). The rest of the original speech
-selection, audio/zoom/height-lock cues, extra pan request, and special start
+selection, audio/zoom cues, extra pan request, and special start
 variants remain open.
 There is no change to offscreen/headless driving or the ordinary Race Day
 branch, which skips the reveal.

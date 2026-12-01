@@ -62,6 +62,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   play the authored opening shot on the original grid/route camera basis
   (Fnew-place-the-authored-race-reveal-a-b270), followed by the distance-driven
   dolly and a look at the front eligible opponent (Fnew-play-the-distance-driven-career-edf1).
+  The eye and target follow the track at their separately cued heights
+  (Fnew-keep-the-career-reveal-camera-an-7eb0).
   The finish replay and the no-recording branch share the overlay clock
   (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
   grid-relative world anchor (Fnew-connect-the-original-grid-anchor-8255). Integrated window

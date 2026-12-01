@@ -278,7 +278,13 @@ impl Presentation {
         }
     }
 
-    fn advance(&mut self, dt: f32, ready: bool, head_cam: bool, focus: Option<Vec3>) {
+    fn advance(
+        &mut self,
+        dt: f32,
+        ready: bool,
+        head_cam: bool,
+        scene: Option<(&grid_tools::track::Track, Option<Vec3>)>,
+    ) {
         if !ready || self.lights() {
             return;
         }
@@ -291,7 +297,8 @@ impl Presentation {
                 Phase::Prepare => (self.source.prepare, if self.source.reveal.is_some() { Phase::Reveal } else { next_view }),
                 Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
                 Phase::Approach => {
-                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus) {
+                    let (track, focus) = scene.map_or((None, None), |(track, focus)| (Some(track), focus));
+                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track) {
                         self.elapsed = 0.;
                         self.phase = next_view;
                     }
@@ -304,6 +311,9 @@ impl Presentation {
             if self.elapsed + f32::EPSILON >= duration {
                 self.elapsed = (self.elapsed - duration).max(0.);
                 self.phase = next;
+                if next == Phase::Approach && let Some((track, _)) = scene {
+                    self.source.reveal.as_ref().unwrap().begin_approach(&mut self.approach, track);
+                }
             }
         }
     }
@@ -364,7 +374,9 @@ fn advance(
         None
     };
     let was_focusing = presentation.approach.focusing();
-    presentation.advance(time.delta_secs().min(0.1), ready, head_cam, focus);
+    let scene = (ready && matches!(before, Phase::Reveal | Phase::Approach))
+        .then(|| (driving.runtime.track(), focus));
+    presentation.advance(time.delta_secs().min(0.1), ready, head_cam, scene);
     if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
         log_line!("race_start_presentation segment={} focus={} tick={}", driving.segment, car, driving.runtime.ticks);
     }
@@ -500,23 +512,23 @@ mod tests {
             let tree = pssg::read_tree(&grids).unwrap();
             let slot = format!("slot_{focus_slot:02}");
             let point = grid_formats::grid::read_slot(&tree, slot.as_bytes(), route.subroute()).unwrap().center;
-            let point = Some(Vec3::from_array(point));
+            let scene = Some((&track, Some(Vec3::from_array(point))));
             let first = p.reveal_shot().unwrap();
-            p.advance(0., true, head_cam, point);
-            p.advance(0.1, true, head_cam, point);
+            p.advance(0., true, head_cam, scene);
+            p.advance(0.1, true, head_cam, scene);
             assert_eq!(p.phase, Phase::Reveal);
-            p.advance(1.2, true, head_cam, point);
+            p.advance(1.2, true, head_cam, scene);
             let middle = p.reveal_shot().unwrap();
             assert!(middle.eye.distance(first.eye) > 1., "{path}");
             assert!(middle.rotation.is_normalized() && p.hud_hidden());
             assert!(!p.uses_pan_camera(head_cam) && !p.lights());
-            p.advance(1.2, false, head_cam, point);
+            p.advance(1.2, false, head_cam, scene);
             assert_eq!(p.reveal_shot(), Some(middle));
-            p.advance(1.2, true, head_cam, point);
+            p.advance(1.2, true, head_cam, scene);
             assert_eq!(p.phase, Phase::Approach);
             let mut frames = 0;
             while p.phase == Phase::Approach && frames < 600 {
-                p.advance(0.05, true, head_cam, point);
+                p.advance(0.05, true, head_cam, scene);
                 frames += 1;
             }
             println!("{path} cars={cars} slot={focus_slot}: approach={:.2}s focus={} next={:?}",
@@ -527,11 +539,11 @@ mod tests {
             assert!(p.reveal_shot().is_none() && !p.lights());
             assert_eq!(p.hud_hidden(), !head_cam);
             if next == Phase::Pan {
-                p.advance(2.5, true, head_cam, point);
+                p.advance(2.5, true, head_cam, scene);
             }
-            p.advance(0.99, true, head_cam, point);
+            p.advance(0.99, true, head_cam, scene);
             assert!(!p.lights());
-            p.advance(0.02, true, head_cam, point);
+            p.advance(0.02, true, head_cam, scene);
             assert!(p.lights());
             println!("{path} cars={cars}: eye {:?} → {:?}, next={next:?}", first.eye, middle.eye);
         }

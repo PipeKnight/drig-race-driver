@@ -45,7 +45,9 @@ struct Look {
 
 impl Playback {
     pub(in crate::race_start) fn focusing(&self) -> bool {
-        self.look.as_ref().is_some_and(|look| look.projected.is_some())
+        self.look
+            .as_ref()
+            .is_some_and(|look| look.projected.is_some())
     }
 }
 
@@ -183,19 +185,26 @@ impl Source {
         (point - target) * weight
     }
 
-    pub(super) fn aim(&self, playback: &Playback, target: Vec3) -> Vec3 {
-        let Some(look) = &playback.look else {
-            return target;
+    pub(super) fn aim(&self, playback: &mut Playback, pose: Pose, body: Option<Vec3>) -> Vec3 {
+        let Some(look) = &mut playback.look else {
+            return pose.target;
         };
         let offset = if look.elapsed < self.hold {
-            self.offset(look, target)
+            if look.elapsed >= self.enter.seconds(self.default_key)
+                && look.projected.is_none()
+                && let Some(direction) = body.and_then(|point| (point - pose.eye).try_normalize())
+            {
+                look.projected = Some(pose.eye + direction * pose.eye.distance(pose.target));
+            }
+            look.last_offset = self.offset(look, pose.target);
+            look.last_offset
         } else if self.revert > 0. {
             let weight = (1. - (look.elapsed - self.hold) / self.revert).clamp(0., 1.);
             look.last_offset * weight
         } else {
             Vec3::ZERO
         };
-        target + offset
+        pose.target + offset
     }
 
     pub(super) fn advance(
@@ -222,17 +231,6 @@ impl Source {
                 });
             }
             if let Some(look) = &mut playback.look {
-                if look.elapsed < self.hold {
-                    if look.elapsed >= self.enter.seconds(self.default_key)
-                        && look.projected.is_none()
-                        && let Some(direction) =
-                            target.and_then(|point| (point - pose.eye).try_normalize())
-                    {
-                        look.projected =
-                            Some(pose.eye + direction * pose.eye.distance(pose.target));
-                    }
-                    look.last_offset = self.offset(look, pose.target);
-                }
                 look.elapsed += step;
             }
             let departing = playback
