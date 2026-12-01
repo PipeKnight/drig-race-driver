@@ -1,0 +1,42 @@
+# Owner queue: approved, deferred and waiting decisions
+
+This is the one checked-in list of what the owner approved, deferred ("later", "after X") or is
+asked to decide (F1042, 2026-12-01). It replaced plans that lived only in the coordinator's memory. Two
+items were nearly lost that way: the main.rs split (row 143) and the HRTF decision for row 142.
+
+Rules:
+- When the owner approves, defers or queues something, add or update its row **in the same turn**.
+  The **when** column says what starts it: `now`, `next free slot`, `after <event>`, `later`
+  (no date: ask before starting) or `owner` (waiting on the owner's answer, test or look).
+- A fidelity discrepancy goes into [FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) as usual. Add it here only
+  when the owner set its timing or approved a series of rows; then link the row ("row 142").
+- Close an item by setting **status** to `done (F123)` or `dropped (owner, date)`. Do not delete the row.
+- `py -I tools/owner_queue.py` prints the open items, together with the open backlog rows from owner
+  requests and reports, grouped as: startable now, waiting on the owner, deferred, other.
+  The coordinator runs it:
+  - at the start of a session;
+  - whenever a child slot frees up;
+  - before telling the owner that a plan is finished.
+  `--check` validates this table and fails when an open item links only to closed backlog rows.
+  prepush runs `--check` when this file or the backlog changes.
+- Status values: `open`, `in progress (<session>)`, `waiting (owner)`, `waiting (<event>)`, `done (F…)`,
+  `dropped (…)`.
+
+| id | since | item | when | status | where |
+|---|---|---|---|---|---|
+| Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules | after the FPS work | in progress (child session) | row 143 |
+| Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | in progress (child session) | row 156 |
+| Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | in progress (child session) | F993; F994 |
+| Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | open | row 154; row 142; row 72 |
+| Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | after the weekly reset (now past): next free slot | open | row 130; row 131; row 132; row 135 |
+| Q6 | 2026-11-19 | Original UI restoration, then rain, official DLC and cut content; the bloom/white-balance and HDR settings come with the UI work | after the FPS series | in progress (UI restoration, F1031+) | row 136; row 137; row 138; row 140; row 141 |
+| Q7 | 2026-12-01 | Matched v0.1.0-vs-main crops (Le Mans, Istanbul) | after the original look is fully restored | waiting (original look) | F1040 |
+| Q8 | 2026-12-01 | RecompLauncher entry in README "Featured in" (no badge), via the owner's README preview | after the listing goes live | waiting (listing) | F1040; docs/RECOMPLAUNCHER.md |
+| Q9 | 2026-11-30 | GitHub Pages: the owner's personal site with sections, plus a DRIG page at /drig-race-driver/; 20 proposed GitHub topics not set | owner | waiting (owner: sections, language, go-ahead) | F1040 |
+| Q10 | 2026-10-20 | Career event 13 rerun (Le Mans 24 Hours payout), approved with the robustness series; never rerun after F530 | next free slot | open | F1000 |
+| Q11 | 2026-11-09 | Owner look: Haruna waterfall and fog light-shaft cards (`god_rays.fx`) | owner (next prototype) | waiting (owner) | F758; row 107 |
+| Q12 | 2026-11-05 | Owner confirmation for rows 114 (tree 3D/2D switch) and 119 (Washington void): probably covered by "Все прошлые проблемы вроде бы починены" on b6eaecae, never asked one by one | owner | waiting (owner) | row 114; row 119 |
+| Q13 | 2026-10-26 | Ray-traced reflections and DLSS upscaling (owner's graphics ideas) | later | open | docs/ROADMAP.md |
+| Q14 | 2026-11-24 | 40+ FPS without dips on the Mac, after the Android goal | after the Android 40 FPS goal | open | row 97; row 98 |
+| Q15 | 2026-10-31 | Race music ("музыку делаем в последнюю очередь") | later (last) | open | docs/MUSIC_RESEARCH.md |
+| Q16 | 2026-11-09 | HUD stats pages: glyph slide-in per page and the grouped total score, left open by the hud series | next free slot | open | row 162 |

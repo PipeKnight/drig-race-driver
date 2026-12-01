@@ -58,7 +58,7 @@ FAMILY_TOPICS = [
 # Groups for single files, in order; the first rule whose pattern matches the path wins.
 GROUPS = [
     ("Process: log, indexes, pre-push, release, builds and disk", [
-        r"tools/(log_entry|split_project_log|index_files|fidelity_progress|scenario_progress)\.py",
+        r"tools/(log_entry|split_project_log|index_files|fidelity_progress|scenario_progress|owner_queue)\.py",
         r"tools/tests/test_fidelity_progress", r"tools/prepush\.ps1", r"tools/push_main\.ps1", r"tools/release_playable",
         r"tools/update_prototype", r"tools/build_gate", r"tools/build_seed", r"tools/build_macos",
         r"tools/rebuild_macos", r"tools/tests/test_rebuild_macos", r"tools/seed_build_dir",
@@ -106,7 +106,7 @@ OTHER_GROUP = "Other validators and comparators"
 DOC_GROUPS = [
     ("Project process, tooling and builds", [
         r"TOOLCHAIN", r"DISK_USAGE", r"TOKEN_AUDIT", r"PROTOTYPE_BUILD", r"TRY_THE_PROTOTYPE", r"GITHUB", r"PROJECT_RELOCATION",
-        r"IMPLEMENTATION_PLAN", r"NEXT_MILESTONES", r"PROGRESS_ASSESSMENT", r"FIDELITY_BACKLOG", r"CAPTURE_BACKLOG",
+        r"IMPLEMENTATION_PLAN", r"NEXT_MILESTONES", r"PROGRESS_ASSESSMENT", r"FIDELITY_BACKLOG", r"OWNER_QUEUE", r"CAPTURE_BACKLOG",
         r"SOAK_TESTING", r"RUNTIME_LIMITS", r"ROBUSTNESS", r"PERFORMANCE", r"TICK_PERFORMANCE", r"FRAME_STEPPING", r"^re/",
         r"^reference/", r"^templates/", r"INDEX"]),
     ("Original reference, captures and owner sessions", [

@@ -541,6 +541,18 @@ function Invoke-Sanity([string]$Log) {
             if ($code -ne 0) { $problems.Add("docs/FIDELITY_BACKLOG.md table check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
         }
     }
+    # The owner queue links backlog rows; an open item whose rows were all closed must be
+    # updated in the same commit (docs/OWNER_QUEUE.md, F1042).
+    $queueTool = Join-Path $repo 'tools\owner_queue.py'
+    $queueChanged = @($classes | Where-Object { $_.Path -in @('docs/OWNER_QUEUE.md', 'docs/FIDELITY_BACKLOG.md', 'tools/owner_queue.py') }).Count -gt 0
+    if ($queueChanged -and (Test-Path -LiteralPath $queueTool) -and $python) {
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $msg = & $python -I $queueTool --check 2>&1
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $saved
+        $notes.Add("owner_queue.py --check: exit $code")
+        if ($code -ne 0) { $problems.Add("docs/OWNER_QUEUE.md check failed: $(($msg | Select-Object -Last 3) -join ' | ')") }
+    }
     $lines = @($notes) + @($problems)
     if (-not $lines.Count) { $lines = @('sanity: no problems') }
     $lines | Set-Content -LiteralPath $Log -Encoding utf8

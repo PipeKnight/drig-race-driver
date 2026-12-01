@@ -29,6 +29,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [install_native_build_tools.ps1](install_native_build_tools.ps1) | Install authorized native development prerequisites from official sources. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [install_research_tool.ps1](install_research_tool.ps1) | Download official pinned research packages into ignored project-local storage. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [log_entry.py](log_entry.py) | Project log entries in log/: create, check and renumber them, regenerate the indexes. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [owner_queue.py](owner_queue.py) | Print the owner's open queue: docs/OWNER_QUEUE.md items plus open owner rows of the fidelity backlog. | [OWNER_QUEUE](../docs/OWNER_QUEUE.md) |
 | [prepush.ps1](prepush.ps1) | Pre-push checks, scaled to what the branch changed (docs/TOOLCHAIN.md "Pre-push tiers"). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [prune_build_dirs.ps1](prune_build_dirs.ps1) | Delete cargo build dirs under C:\cargo-build that no live checkout uses. | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | [push_main.ps1](push_main.ps1) | Rebase onto origin/main, run prepush and push HEAD to main, holding the build lock from the rebase to the push. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |

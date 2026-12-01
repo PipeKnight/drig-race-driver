@@ -165,11 +165,10 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 ## Next actions
 
-- Distribution rows 129-135 (F858): v0.1.0 published (F909); open: macOS DMG on the release, career window preferences (147), in-app update (131), career entry in the menu, Android single APK, the release/debug split in release_playable and the APK scripts (132).
-- On the owner's word, resume the paused children (F531): robustness row 90, then body sleeping
-  and tyre walls; car-series gear clunk/backfire/whine/turbo; career rerun of event 13.
-- Manual lap and sound on speakers on playable e57f2fd391e2; the a11cddf7de27 APKs on the phone.
-- AI alongside parts (rows 30/31) to end the first-corner pile-ups.
+Owner-approved, deferred and waiting work is listed in [docs/OWNER_QUEUE.md](docs/OWNER_QUEUE.md);
+`py -I tools/owner_queue.py` prints it with the open owner rows of the backlog (F1042). Startable now
+(2026-12-01): spatial audio, rows 154 and 142 (Q4); distribution, rows 130-132 and 135 (Q5); the career
+event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 ## Where to look
 
@@ -192,6 +191,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1042](log/F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
 | [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 | [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](log/F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
@@ -251,7 +251,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F985](log/F0985.md) | 2026-11-27 | Refresh pacing: the drawable wait is not frame work; re-anchor after a missed refresh |
 | [F984](log/F0984.md) | 2026-11-27 | Phone: queue 2 confirms single-threaded schedules while throttled |
 | [F983](log/F0983.md) | 2026-11-27 | Phone: single-threaded schedules become the mobile default |
-| [F982](log/F0982.md) | 2026-11-27 | Cockpit wheel on keyboard steering turns 1.5x faster (WHEEL_RATE 3, owner's choice from comparison GIFs) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
