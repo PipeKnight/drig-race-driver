@@ -471,6 +471,22 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   `full_speed_revert_time`. The next glyph update emits the latched cue. This
   clock scales front-end animation progress; it should not advance the start
   lights or be used as the physics clock. See Fnew-trace-the-native-pre-race-distan-56de.
+- [D] `0x6B9AD0` assembles speech records that nominate a car by grid slot.
+  `0x6AD730` tests eligibility, including the player's class in endurance.
+  `0x6B6120` searches the grid in slot order and skips already nominated cars;
+  `0x6AEB50` limits the standard queue to one distinct car, samples the
+  candidates and applies special offer/final-race selections. `0x597E30`
+  uses the selected slot parity and the route's `inverted_grid` flag to
+  choose the side. `0x58D220` dispatches the `center_left`/`center_right`
+  family in the `prerace_camera_root` animation (`Anim!179`); these events
+  drive camera roll and the target's local translation independently of the
+  dolly. See Fnew-play-the-distance-driven-career-edf1.
+- [D] `lock_camera_height` sends type `0xDAAE44`. `0x48F380` forwards it
+  to `0x487A80`, which captures the eye and target's separate heights
+  above the surface. While locked, `0x47E140` sets each point's Y from
+  the ground at its current X/Z plus the saved height. Both use `0x47E080`,
+  whose terrain query calls `0x96B7F0`. The zoom message (`0xDAADDC`) enters
+  the separate receiver at `0x471BE0`; its per-frame calculation remains open.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
@@ -670,11 +686,16 @@ the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits
 loading fade to finish before the full pre-light hold
 (Fnew-trace-the-authored-race-reveal-b-1a51). Conventional desktop Career races
 first play the 2.4 s shipped `intro_reveal`, or the installed route variant, on
-the grid/route basis described above. At its end DRIG switches to the pan or
-the saved head-cam, retaining the full light lead-in
-(Fnew-place-the-authored-race-reveal-a-b270). This implements the opening
-shot; the following distance-driven sequence, vehicle focus, extra pan
-request, intro audio/fade details and special start variants remain open.
+the grid/route basis described above (Fnew-place-the-authored-race-reveal-a-b270).
+`reveal_end` hands off to the `race_intro` dolly clock. The port uses the
+frontmost eligible opponent (same class for a classed series), its live body
+point for distance and the authored left/right receiver clip. On `start_look_at`
+it captures the body point at the current eye-to-target radius and applies
+the look blend. The authored minimum hold and speed recovery lead into the
+pan or saved head-cam, retaining the full light lead-in
+(Fnew-play-the-distance-driven-career-edf1). The rest of the original speech
+selection, audio/zoom/height-lock cues, extra pan request, and special start
+variants remain open.
 There is no change to offscreen/headless driving or the ordinary Race Day
 branch, which skips the reveal.
 

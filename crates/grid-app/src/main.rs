@@ -3438,7 +3438,14 @@ fn scene_app(
         if standard_grid {
             let reveal = driving.opponents.as_ref()
                 .filter(|_| career_result.is_some() && profile.career_grid_reveal)
-                .map(|field| (&route, driving.runtime.track(), field.multi.cars.len()));
+                .map(|field| {
+                    let cars = field.multi.cars.len();
+                    // The native speech list can nominate the front eligible car.
+                    // Use that candidate until the other speech selectors are ported.
+                    let focus_car = (1..cars)
+                        .find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first());
+                    race_start::Grid { route: &route, track: driving.runtime.track(), cars, player_slot, focus_car }
+                });
             if let Err(error) = race_start::install(&mut app, &root, reveal) {
                 warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
             }

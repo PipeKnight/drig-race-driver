@@ -1,6 +1,7 @@
 //! The grid presentation before the route's start-light countdown.
 
 mod reveal;
+pub(crate) use reveal::Grid;
 
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
@@ -208,6 +209,7 @@ enum Phase {
     Waiting,
     Prepare,
     Reveal,
+    Approach,
     Pan,
     PreLights,
     Lights,
@@ -218,6 +220,7 @@ pub(crate) struct Presentation {
     source: Source,
     phase: Phase,
     elapsed: f32,
+    approach: reveal::Playback,
     segment: u64,
 }
 
@@ -227,6 +230,7 @@ impl Presentation {
             source,
             phase: Phase::Waiting,
             elapsed: 0.,
+            approach: reveal::Playback::default(),
             segment: 0,
         }
     }
@@ -236,7 +240,7 @@ impl Presentation {
     }
 
     pub(crate) fn camera_locked(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Pan)
+        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Pan)
     }
 
     pub(crate) fn uses_pan_camera(&self, head_cam: bool) -> bool {
@@ -249,12 +253,14 @@ impl Presentation {
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
+        let reveal = self.source.reveal.as_ref()?;
         let elapsed = match self.phase {
             Phase::Waiting | Phase::Prepare => 0.,
             Phase::Reveal => self.elapsed,
+            Phase::Approach => return Some(reveal.approach_shot(&self.approach)),
             _ => return None,
         };
-        Some(self.source.reveal.as_ref()?.shot(elapsed))
+        Some(reveal.shot(elapsed))
     }
 
     pub(crate) fn shot(&self, base: crate::camera::Shot) -> crate::camera::Shot {
@@ -272,7 +278,7 @@ impl Presentation {
         }
     }
 
-    fn advance(&mut self, dt: f32, ready: bool, head_cam: bool) {
+    fn advance(&mut self, dt: f32, ready: bool, head_cam: bool, focus: Option<Vec3>) {
         if !ready || self.lights() {
             return;
         }
@@ -283,7 +289,14 @@ impl Presentation {
             let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
             let (duration, next) = match self.phase {
                 Phase::Prepare => (self.source.prepare, if self.source.reveal.is_some() { Phase::Reveal } else { next_view }),
-                Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, next_view),
+                Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
+                Phase::Approach => {
+                    if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus) {
+                        self.elapsed = 0.;
+                        self.phase = next_view;
+                    }
+                    return;
+                }
                 Phase::Pan => (self.source.pan.duration, Phase::PreLights),
                 Phase::PreLights => (self.source.pre_lights, Phase::Lights),
                 _ => return,
@@ -299,9 +312,9 @@ impl Presentation {
 pub(crate) fn install(
     app: &mut App,
     root: &Path,
-    reveal_grid: Option<(&grid_tools::route::Route, &grid_tools::track::Track, usize)>,
+    reveal_grid: Option<Grid<'_>>,
 ) -> Result<(), Box<dyn Error>> {
-    let source = Source::load(root, reveal_grid.map(|(route, track, cars)| reveal::Grid { route, track, cars }))?;
+    let source = Source::load(root, reveal_grid)?;
     app.insert_resource(Presentation::new(source))
         .add_systems(PreUpdate, advance);
     crate::transition::borders(app);
@@ -320,6 +333,7 @@ fn advance(
     if presentation.segment != driving.segment {
         presentation.phase = Phase::Waiting;
         presentation.elapsed = 0.;
+        presentation.approach = reveal::Playback::default();
         presentation.segment = driving.segment;
         *borders = crate::transition::Borders::on();
     }
@@ -336,7 +350,24 @@ fn advance(
             !fade.loading && !fade.leaving() && (!wait_for_fade || fade.done())
         });
     // Keep a stalled frame from consuming the visible camera pass.
-    presentation.advance(time.delta_secs().min(0.1), ready, head_cam);
+    let focus_car = presentation.source.reveal.as_ref().and_then(|reveal| reveal.focus_car);
+    let focus = if ready && before == Phase::Approach {
+        focus_car.and_then(|car| {
+            let runtime = if car == 0 {
+                &driving.runtime
+            } else {
+                driving.opponents.as_ref()?.multi.cars.get(car)?
+            };
+            Some(Vec3::from_slice(&runtime.pose()[12..15]))
+        })
+    } else {
+        None
+    };
+    let was_focusing = presentation.approach.focusing();
+    presentation.advance(time.delta_secs().min(0.1), ready, head_cam, focus);
+    if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
+        log_line!("race_start_presentation segment={} focus={} tick={}", driving.segment, car, driving.runtime.ticks);
+    }
     if before != presentation.phase {
         log_line!(
             "race_start_presentation segment={} phase={:?} tick={} time_s={:.4}",
@@ -382,23 +413,23 @@ mod tests {
         assert!(last.rotation.abs_diff_eq(base.rotation, 1e-5));
         assert!((last.fov - base.fov).abs() < 1e-5);
         let mut p = Presentation::new(source);
-        p.advance(3., false, false);
+        p.advance(3., false, false, None);
         assert_eq!(p.phase, Phase::Waiting);
-        p.advance(0., true, false);
+        p.advance(0., true, false, None);
         assert_eq!(p.phase, Phase::Prepare);
-        p.advance(0.1, true, false);
+        p.advance(0.1, true, false, None);
         assert_eq!(p.phase, Phase::Pan);
-        p.advance(1.7, true, false);
+        p.advance(1.7, true, false, None);
         assert!(p.hud_hidden());
-        p.advance(0.2, true, false);
+        p.advance(0.2, true, false, None);
         assert!(!p.hud_hidden() && p.camera_locked());
-        p.advance(0.6, true, false);
+        p.advance(0.6, true, false, None);
         assert_eq!(p.phase, Phase::PreLights);
-        p.advance(0.99, true, false);
+        p.advance(0.99, true, false, None);
         assert!(!p.lights());
-        p.advance(5., false, false);
+        p.advance(5., false, false, None);
         assert!(!p.lights());
-        p.advance(0.02, true, false);
+        p.advance(0.02, true, false, None);
         assert!(p.lights());
         assert_eq!(p.shot(base), base);
 
@@ -414,7 +445,7 @@ mod tests {
             p.phase = Phase::PreLights;
             p.elapsed = 0.;
             for step in 0..4 {
-                p.advance(0.25, true, false);
+                p.advance(0.25, true, false, None);
                 assert_eq!(p.lights(), step == 3);
                 assert_eq!(*race.phase(), RacePhase::Countdown(full));
             }
@@ -428,16 +459,16 @@ mod tests {
     fn race_start_keeps_the_head_cam_and_the_full_pre_light_hold() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let mut p = Presentation::new(Source::load(&root, None).unwrap());
-        p.advance(0., true, true);
+        p.advance(0., true, true, None);
         assert_eq!(p.phase, Phase::Prepare);
         assert!(p.camera_locked() && p.hud_hidden());
         assert!(!p.uses_pan_camera(true));
-        p.advance(0.1, true, true);
+        p.advance(0.1, true, true, None);
         assert_eq!(p.phase, Phase::PreLights);
         assert!(!p.hud_hidden() && !p.uses_pan_camera(true));
-        p.advance(0.99, true, true);
+        p.advance(0.99, true, true, None);
         assert!(!p.lights());
-        p.advance(0.01, true, true);
+        p.advance(0.01, true, true, None);
         assert!(p.lights());
     }
 
@@ -447,39 +478,61 @@ mod tests {
         use grid_tools::{route::Route, track::Track};
 
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        for (path, cars, head_cam) in [
-            ("europe/donington/route_0", 12, false),
-            ("europe/donington/route_0", 2, true),
-            ("usa/washington/route_0", 12, true),
-            ("japan/shibuya/route_0", 12, false),
-            ("europe/spa_francorchamps/route_1", 12, true),
-            ("europe/spa_francorchamps/route_3", 12, false),
-            ("europe/milan/route_0", 12, false),
-            ("europe/milan/route_3", 12, false),
-            ("usa/san_fran/route_0", 12, false),
-            ("usa/san_fran/route_4", 12, false),
+        for (path, cars, focus_slot, head_cam) in [
+            ("europe/donington/route_0", 12, 11, false),
+            ("europe/donington/route_0", 2, 0, true),
+            ("usa/washington/route_0", 12, 7, true),
+            ("japan/shibuya/route_0", 12, 6, false),
+            ("europe/spa_francorchamps/route_1", 12, 8, true),
+            ("europe/spa_francorchamps/route_3", 12, 9, false),
+            ("europe/milan/route_0", 12, 3, false),
+            ("europe/milan/route_3", 12, 2, false),
+            ("usa/san_fran/route_0", 12, 5, false),
+            ("usa/san_fran/route_4", 12, 4, false),
         ] {
             let next = if head_cam { Phase::PreLights } else { Phase::Pan };
             let route = Route::new(&format!("tracks/{path}")).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let mut p = Presentation::new(Source::load(&root, Some(reveal::Grid {
-                route: &route, track: &track, cars,
+                route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot),
             })).unwrap());
+            let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let tree = pssg::read_tree(&grids).unwrap();
+            let slot = format!("slot_{focus_slot:02}");
+            let point = grid_formats::grid::read_slot(&tree, slot.as_bytes(), route.subroute()).unwrap().center;
+            let point = Some(Vec3::from_array(point));
             let first = p.reveal_shot().unwrap();
-            p.advance(0., true, head_cam);
-            p.advance(0.1, true, head_cam);
+            p.advance(0., true, head_cam, point);
+            p.advance(0.1, true, head_cam, point);
             assert_eq!(p.phase, Phase::Reveal);
-            p.advance(1.2, true, head_cam);
+            p.advance(1.2, true, head_cam, point);
             let middle = p.reveal_shot().unwrap();
             assert!(middle.eye.distance(first.eye) > 1., "{path}");
             assert!(middle.rotation.is_normalized() && p.hud_hidden());
             assert!(!p.uses_pan_camera(head_cam) && !p.lights());
-            p.advance(1.2, false, head_cam);
+            p.advance(1.2, false, head_cam, point);
             assert_eq!(p.reveal_shot(), Some(middle));
-            p.advance(1.2, true, head_cam);
+            p.advance(1.2, true, head_cam, point);
+            assert_eq!(p.phase, Phase::Approach);
+            let mut frames = 0;
+            while p.phase == Phase::Approach && frames < 600 {
+                p.advance(0.05, true, head_cam, point);
+                frames += 1;
+            }
+            println!("{path} cars={cars} slot={focus_slot}: approach={:.2}s focus={} next={:?}",
+                f64::from(frames) * 0.05, p.approach.focusing(), p.phase);
             assert_eq!(p.phase, next);
+            assert!(p.approach.focusing(), "{path} slot={focus_slot}");
+            assert!(frames > 60, "{path}: approach must allow the full focus hold");
             assert!(p.reveal_shot().is_none() && !p.lights());
             assert_eq!(p.hud_hidden(), !head_cam);
+            if next == Phase::Pan {
+                p.advance(2.5, true, head_cam, point);
+            }
+            p.advance(0.99, true, head_cam, point);
+            assert!(!p.lights());
+            p.advance(0.02, true, head_cam, point);
+            assert!(p.lights());
             println!("{path} cars={cars}: eye {:?} → {:?}, next={next:?}", first.eye, middle.eye);
         }
     }
