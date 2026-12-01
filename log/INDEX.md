@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1041](F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 | [F1040](F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
 | [F1038](F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |

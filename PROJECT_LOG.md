@@ -192,6 +192,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 | [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](log/F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
 | [F1038](log/F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
@@ -251,7 +252,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F984](log/F0984.md) | 2026-11-27 | Phone: queue 2 confirms single-threaded schedules while throttled |
 | [F983](log/F0983.md) | 2026-11-27 | Phone: single-threaded schedules become the mobile default |
 | [F982](log/F0982.md) | 2026-11-27 | Cockpit wheel on keyboard steering turns 1.5x faster (WHEEL_RATE 3, owner's choice from comparison GIFs) |
-| [F981](log/F0981.md) | 2026-11-27 | Mac 82c88068 traces: spike causes and why 60 Hz pacing drops |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
