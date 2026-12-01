@@ -296,6 +296,8 @@ mod drive_present;
 use drive_present::*;
 mod enhanced_material;
 use enhanced_material::*;
+mod headless;
+use headless::*;
 
 const BUILD_REVISION: &str = match option_env!("GRID_BUILD_REVISION") {
     Some(value) => value,
@@ -4099,58 +4101,6 @@ fn update_start_lights(
 
 /// Bevy's plugins; with the `profile` feature its log plugin also carries the
 /// per-system span profile (docs/PERFORMANCE.md "Phone bisection").
-/// `--headless` error handler: log each distinct system error once, then skip.
-fn headless_error(error: bevy::ecs::error::BevyError, ctx: bevy::ecs::error::ErrorContext) {
-    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let text = format!("{} {error}", ctx.name());
-    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !seen.contains(&text) {
-        println!("drive_headless version=1 event=skipped_system error={:?}", text);
-        seen.push(text);
-    }
-}
-
-/// `--headless`: leave when the race is over (every car finished or out),
-/// at a driving pause or at the scripted tick limit. A race started from the
-/// menu leaves as `event_menu::leave` does, so `--career-result` is written.
-fn headless_exit(
-    driving: Res<Driving>,
-    trial: Option<Res<time_trial::Trial>>,
-    from_menu: Option<Res<event_menu::FromMenu>>,
-    mut exit: MessageWriter<AppExit>,
-    mut done: Local<bool>,
-) {
-    if *done {
-        return;
-    }
-    let over = match &driving.opponents {
-        Some(o) => o.standings.over(),
-        None => trial.as_ref().is_some_and(|t| t.finished()),
-    };
-    let limit = driving
-        .scripted_ticks
-        .is_some_and(|n| driving.runtime.ticks >= n);
-    let reason = if driving.failure.is_some() {
-        "pause"
-    } else if over {
-        "race_over"
-    } else if limit {
-        "tick_limit"
-    } else {
-        return;
-    };
-    *done = true;
-    println!(
-        "drive_headless version=1 event=exit reason={reason} tick={}",
-        driving.runtime.ticks
-    );
-    if reason == "pause" {
-        exit.write(AppExit::from_code(2));
-    } else {
-        event_menu::leave(&mut exit, from_menu.is_some());
-    }
-}
-
 fn with_profile(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
     #[cfg(feature = "dlaa")]
     let plugins = native_dlaa::plugins(plugins);
