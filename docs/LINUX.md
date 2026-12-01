@@ -79,7 +79,7 @@ packages go to the main checkout's `local/release/v<ver>/`. On any Linux machine
 checkout:
 
 ```sh
-tools/package_linux.sh --version 0.1.0 --out OUT --tools TOOLCACHE
+tools/package_linux.sh --version 0.1.1 --out OUT --tools TOOLCACHE
 ```
 
 The script builds the player build, `cargo build --release --locked -p grid-app

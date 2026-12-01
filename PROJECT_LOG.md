@@ -185,6 +185,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1028](log/F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](log/F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
 | [F1026](log/F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
 | [F1025](log/F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |
@@ -244,7 +245,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F971](log/F0971.md) | 2026-11-27 | Backlog row 138: any track and any car in Race Day extras |
 | [F970](log/F0970.md) | 2026-11-27 | EGO modding community tool index saved (docs/EGO_MODDING_TOOLS.md) |
 | [F969](log/F0969.md) | 2026-11-27 | Backlog row 156: owner request to study Dirt 3 (light halos, glass glints, format compatibility) |
-| [F968](log/F0968.md) | 2026-11-27 | Backlog row 155: owner question on windscreen and body dirt build-up during a race |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

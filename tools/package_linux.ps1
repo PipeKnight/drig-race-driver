@@ -13,7 +13,8 @@
 # Setup of the WSL distribution and its packages: docs/LINUX.md "Build host".
 param(
     [string]$Commit = 'HEAD',
-    [string]$Version = '0.1.0',
+    # Default: the workspace version in -Commit's Cargo.toml.
+    [string]$Version = '',
     [string]$Distro = 'Ubuntu-24.04',
     [string]$Out = '',
     [int]$HoldMinutes = 120,
@@ -32,6 +33,11 @@ $repo = Split-Path -Parent $PSScriptRoot
 $sha = (git -C $repo rev-parse --verify "$Commit^{commit}").Trim()
 if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "unknown commit $Commit" }
 $common = (git -C $repo rev-parse --path-format=absolute --git-common-dir).Trim()
+if (-not $Version) {
+    $line = git -C $repo show "${sha}:Cargo.toml" | Select-String -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+    if (-not $line) { throw "no workspace version in Cargo.toml of $sha" }
+    $Version = $line.Matches[0].Groups[1].Value
+}
 $main = Split-Path -Parent $common
 if (-not $Out) { $Out = Join-Path $main "local\release\v$Version" }
 $tools = Join-Path $main 'local\tools\appimage'

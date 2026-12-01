@@ -3,7 +3,9 @@
 Source of the Windows and Android sections of the release notes. Nothing packages this
 file: the release publishes the program itself, `DRIG-vVERSION-windows-x86_64.exe`,
 with `DRIG-vVERSION-LICENSES.txt` and `SHA256SUMS.txt` (tools/package_desktop.ps1,
-docs/SETTINGS.md section 6).
+docs/SETTINGS.md section 6), plus `DRIG-vVERSION-windows-x86_64.zip` for RecompLauncher
+(the same exe with `recomplauncher.json` and the licence notices, docs/RECOMPLAUNCHER.md)
+and `DRIG-vVERSION-android-arm64.apk` (section "Android").
 
 DRIG is an independent, open-source engine for Race Driver: GRID (2008),
 written in Rust. It is not made, endorsed or supported by Codemasters.
@@ -52,12 +54,36 @@ ones. Attach the log of the run that went wrong to a bug report.
 Earlier test builds kept their data in %APPDATA%\GRID Reassembly. To keep
 it, copy settings.ini and the playtest folder from there into DRIG-data.
 
-## Changes since v0.1.0
+## Changes in v0.1.1
 
+- Android: the release now has a signed phone APK (section "Android"). The
+  menu and the races run in one app, Back goes one screen back, and Back in
+  the main menu asks before it closes the game.
+- RecompLauncher: `DRIG-v0.1.1-windows-x86_64.zip` carries the exe with the
+  launcher's `recomplauncher.json`, and both Linux packages carry it too. Under
+  the launcher DRIG keeps its data in the launcher's data folder.
+- Mods folder: files in `DRIG-data\mods\<mod name>\` are read instead of the
+  game's files with the same relative path; a mod livery is offered as an extra
+  livery beside the original ones (docs/MODS.md). `[game] mods = off` in
+  settings.ini turns mods off.
 - The log moved: each start now writes its own file in DRIG-data\playtest
   (drig-<UTC time>-<revision>.log, the 10 newest kept) instead of
   DRIG-data\drig.log and drig.previous.log. Old drig.log files are left as
   they are; delete them when you no longer need them.
+- Fixed: the drift cars (Silvia, RX-7 and the others) no longer retire on the
+  grid at Yokohama and Long Beach.
+- With keyboard or pad steering the cockpit steering wheel follows the front
+  wheels faster (centre to full lock in 0.33 s instead of 0.5 s); a wheel
+  device is unchanged.
+- Graphics: route cloth (banners and flags) appears on every layout whose
+  installed data has it; race numbers no longer flatten the rest of the
+  livery's detail; distant spectators take the track's lighting; spectator
+  camera flashes follow the original's timing and view.
+- The window titles say DRIG. Race logs no longer show the two
+  `slab_allocator` "Use-after-free" error lines.
+- New setting `[video] refresh_pacing = auto|on|off` (docs/SETTINGS.md):
+  paces frames to an even divisor of the display's refresh rate. `auto` is
+  off on Windows and Linux, so nothing changes there unless you turn it on.
 
 ## Updating
 

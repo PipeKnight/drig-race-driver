@@ -28,7 +28,7 @@ image. First compilation may take several minutes.
 python3 -I tools/rebuild_macos.py --dry-run
 python3 -I tools/rebuild_macos.py
 python3 -I tools/rebuild_macos.py --code-only
-python3 -I tools/rebuild_macos.py --code-only --release-tag v0.1.0
+python3 -I tools/rebuild_macos.py --code-only --release-tag v0.1.1
 python3 -I tools/rebuild_macos.py --game-root "/absolute/path/to/Grid"
 python3 -I tools/rebuild_macos.py --keep-cache
 ```

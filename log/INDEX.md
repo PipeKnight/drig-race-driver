@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1028](F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
 | [F1026](F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
 | [F1025](F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |

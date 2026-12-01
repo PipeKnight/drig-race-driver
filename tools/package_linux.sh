@@ -4,7 +4,7 @@
 # Runs inside Linux from a clean source checkout on a Linux filesystem; on the build PC
 # tools/package_linux.ps1 syncs a commit into WSL2 and runs this under the build lock.
 #
-#   tools/package_linux.sh --version 0.1.0 --out DIR --tools DIR [--no-build] [--allow-dirty]
+#   tools/package_linux.sh --version 0.1.1 --out DIR --tools DIR [--no-build] [--allow-dirty]
 #                          [--cargo-args "ARGS"]
 #
 # --tools DIR caches the pinned appimagetool and AppImage runtime (downloaded from their official

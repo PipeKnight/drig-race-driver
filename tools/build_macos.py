@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,8 @@ def main():
     shutil.copy2(binary, macos / "grid-app")
     launcher = macos / "DRIG"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source_root, text=True).strip()
+    # The bundle version is the workspace version ([workspace.package] in Cargo.toml).
+    version = re.search(r'^version = "([^"]+)"', (source_root / "Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
     launcher.write_text(LAUNCHER, encoding="utf-8")
     launcher.chmod(0o755)
     icon = ROOT / "crates/grid-app/assets/macos/DRIG.icns"
@@ -177,8 +180,8 @@ def main():
             "CFBundleName": "DRIG",
             "CFBundleDisplayName": "DRIG",
             "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "0.1.0",
-            "CFBundleVersion": "0.1.0",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": version,
             **({"CFBundleIconFile": "DRIG.icns"} if icon.is_file() else {}),
             "NSHighResolutionCapable": True,
         }, out)
