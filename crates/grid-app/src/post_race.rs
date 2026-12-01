@@ -27,7 +27,10 @@
 //! Test Drive) returns to the event menu when the race was started from it
 //! (event_menu.rs), as the original returns to its front end; a race started
 //! by a launcher closes the app, back to the launcher.
-//! The cutscene, replays and the original's look are not ported.
+//! The finish cutscene and some of the original presentation remain open.
+mod results_camera;
+pub(crate) use results_camera::ResultsCamera;
+
 use crate::input::{Actions, ShiftQueue};
 use crate::pause_menu::{Confirm, Labels, Nav, Repeat, Variant};
 use bevy::prelude::*;
@@ -304,6 +307,10 @@ impl PostRace {
     /// The post-race screens own the input (no pause menu).
     pub fn active(&self) -> bool {
         self.stage != Stage::Hidden
+    }
+
+    pub(crate) fn shows_results(&self) -> bool {
+        matches!(self.stage, Stage::Results | Stage::Confirm(_, Return::Results))
     }
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
@@ -1316,7 +1323,7 @@ fn present(
             *visibility = want;
         }
     }
-    let results = matches!(post.stage, Stage::Results | Stage::Confirm(_, Return::Results));
+    let results = post.shows_results();
     let scoreboard = matches!(post.stage, Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard));
     let stats = post.stage == Stage::Stats;
     let art_stage = results || scoreboard || stats;

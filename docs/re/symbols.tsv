@@ -4077,11 +4077,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00BA09B0	node_clone_deferred_finalize	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:617	G346	[A]		| `0x00BA09B0` | Deferred-reference/finalization work |
 0x00BA0B80	set_node_enabled	func	not ported	docs/CAMERA_VIEWS.md:467 ; docs/CAR_LOD.md:76		[O]		Suppression passes `max_lod + 1` to `0x8F7480`. This setter deliberately preserves the out-of-range selection instead of clamping it. `0x8F4F30` then disable...
 0x00BA0CC0	node_read_transform	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G355	[D]		Named TRANSFORM reader into source-local+50; isolated call does not prove byte-order implementation.
-0x00BA0FF0	node_read_transform_bounds	func	not ported	docs/TRACK_ENVIRONMENT.md	G356	[D]		Named TRANSFORM and BOUNDINGBOX reader establishes +50 matrix/+D0,+E0 bound vectors.
+0x00BA0FF0	node_read_transform_bounds	func	not ported	docs/TRACK_ENVIRONMENT.md ; docs/RACE_HUD.md#the-native-results-camera-anchor	G356 Fnew-connect-the-original-grid-anchor-8255	[D]		Reads transform/bounds and loads each child in cursor order, inserting via 0xBA1480.
 0x00BA11C0	node_clone_wrapper	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:559	G346	[A]		`0x00BA11C0`. Their installed table bytes match the pinned analysis executable.
 0x00BA1280	node_attach_child	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:615	G376 G346	[A]		| `0x00BA1280` | Child attachment and virtual hooks |
 0x00BA12D0	node_copy_local_and_children	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:614		[A]		| `0x00BA12D0` | Local-matrix copy and recursive child construction |
 0x00BA1410	node_clone_adapter_support	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:616		[A]		| `0x00BA1410` | Bounded adapter/map support in the clone path |
+0x00BA1480	pssg_prepend_child	func	crates/grid-formats/src/grid.rs	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-connect-the-original-grid-anchor-8255	[D]		Makes new child the head at parent+0x30 and copies previous head to child+0x34.
 0x00BA14B0	node_registered_factory	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G355	[D]		Registered NODE factory; constructor installs D46070.
 0x00BA16A0	pssg_shader_group_ctor	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:528		[D]		| Group type and field | Registration at `0xC7F360` names SHADERGROUP/type `0xF5F5D8`, with factory `0xBA2E00`/constructor `0xBA16A0`. Its vtable installs re...
 0x00BA1770	pssg_shader_group_write_attributes	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:528		[D]		| Group type and field | Registration at `0xC7F360` names SHADERGROUP/type `0xF5F5D8`, with factory `0xBA2E00`/constructor `0xBA16A0`. Its vtable installs re...

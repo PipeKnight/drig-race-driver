@@ -3630,6 +3630,14 @@ fn scene_app(
                 profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
             );
             post_race::install(&mut app, variant, standard_grid);
+            if standard_grid {
+                match post_race::ResultsCamera::load(
+                    &root, &route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
+                ) {
+                    Ok(camera) => { app.insert_resource(camera); }
+                    Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
+                }
+            }
             results_art::install(&mut app, &root);
         }
         // Drift Battle on top of the race, Drift GP on top of the solo run

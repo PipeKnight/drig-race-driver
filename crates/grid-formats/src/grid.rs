@@ -117,13 +117,16 @@ fn scene_node(tree: &Tree<'_>, i: usize) -> bool {
 /// group. [V] 0x916BF0 reads a grid group's start type and the number after
 /// `subroute_` from its name; routes with one grid keep `slot_NN`.
 pub fn read_slot(tree: &Tree<'_>, name: &[u8], subroute: u8) -> Result<Marker> {
-    let named = |id: &[u8]| {
-        (0..tree.nodes.len())
-            .filter(|&i| scene_node(tree, i) && tree.string(i, b"id").is_ok_and(|v| v == id))
-            .count()
-    };
-    if named(name) != 0 {
-        return read(tree, name);
+    read_marker(tree, slot_node(tree, name, subroute)?)
+}
+
+fn slot_node(tree: &Tree<'_>, name: &[u8], subroute: u8) -> Result<usize> {
+    let mut named = named_nodes(tree, name);
+    if let Some(selected) = named.next() {
+        return match named.next() {
+            None => Ok(selected),
+            Some(_) => fail(0, "expected unique grid marker"),
+        };
     }
     let prefix = format!("grid_start_standing_subroute_{subroute}_");
     let groups: Vec<&[u8]> = (0..tree.nodes.len())
@@ -137,17 +140,47 @@ pub fn read_slot(tree: &Tree<'_>, name: &[u8], subroute: u8) -> Result<Marker> {
     let mut slot = name.to_vec();
     slot.push(b'_');
     slot.extend_from_slice(&group[prefix.len()..]);
-    read(tree, &slot)
+    unique_node(tree, &slot)
+}
+
+/// The first two records of the grid group containing the race's spawn slot.
+/// `PNode::load` prepends children (0xBA1480); the grid reader appends the
+/// resulting sibling sequence to its record vector (0x916BF0).
+pub fn start_records(tree: &Tree<'_>, spawn: &[u8], subroute: u8) -> Result<[Marker; 2]> {
+    let slot = slot_node(tree, spawn, subroute)?;
+    let Some(parent) = tree.nodes[slot].parent else {
+        return fail(slot, "grid marker has no group");
+    };
+    let mut records = tree.nodes[parent].children.iter().copied().rev().filter(|&i| {
+        scene_node(tree, i) && tree.string(i, b"id").is_ok_and(|id| {
+            id.strip_prefix(b"slot_").and_then(|s| s.first()).is_some_and(u8::is_ascii_digit)
+        })
+    });
+    let Some(first) = records.next() else {
+        return fail(parent, "grid group has no slot records");
+    };
+    let second = records.next().unwrap_or(first);
+    Ok([read_marker(tree, first)?, read_marker(tree, second)?])
 }
 
 pub fn read(tree: &Tree<'_>, name: &[u8]) -> Result<Marker> {
-    let nodes: Vec<_> = (0..tree.nodes.len())
-        .filter(|&i| scene_node(tree, i) && tree.string(i, b"id").is_ok_and(|id| id == name))
-        .collect();
-    if nodes.len() != 1 {
-        return fail(0, "expected unique grid marker");
+    read_marker(tree, unique_node(tree, name)?)
+}
+
+fn named_nodes<'a>(tree: &'a Tree<'_>, name: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    (0..tree.nodes.len())
+        .filter(move |&i| scene_node(tree, i) && tree.string(i, b"id").is_ok_and(|id| id == name))
+}
+
+fn unique_node(tree: &Tree<'_>, name: &[u8]) -> Result<usize> {
+    let mut nodes = named_nodes(tree, name);
+    match (nodes.next(), nodes.next()) {
+        (Some(i), None) => Ok(i),
+        _ => fail(0, "expected unique grid marker"),
     }
-    let selected = nodes[0];
+}
+
+fn read_marker(tree: &Tree<'_>, selected: usize) -> Result<Marker> {
     let boxes: Vec<_> = tree.nodes[selected]
         .children
         .iter()

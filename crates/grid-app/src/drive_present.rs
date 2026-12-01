@@ -106,10 +106,16 @@ pub(crate) fn drive_present(
         Option<Res<Time<Real>>>,
         Option<ResMut<frame_pacing::Drawn>>,
         Option<Res<race_start::Presentation>>,
+        (
+            Option<Res<post_race::PostRace>>,
+            Option<Res<post_race::ResultsCamera>>,
+            Local<bool>,
+        ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
-    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation) = render_clock;
+    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
+        (post_race, results_camera, mut results_shown)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -361,7 +367,9 @@ pub(crate) fn drive_present(
     }
     // Change View (C, pad LB) cycles the car's views; Look Back (End, pad Y)
     // holds the view's reverse camera; diagnostics look_back forces it.
-    let camera_locked = grid_presentation.as_ref().is_some_and(|p| p.camera_locked());
+    let results_camera = results_camera.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.shows_results()));
+    let grid_pan = grid_presentation.as_deref().filter(|p| p.camera_locked());
+    let camera_locked = grid_pan.is_some() || results_camera.is_some();
     let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
         || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let mut fallback = None;
@@ -404,18 +412,24 @@ pub(crate) fn drive_present(
     });
     let clock = (driving.segment, driving.runtime.ticks, driving.shown.steps);
     let shot = shots.show(shot, clock, view_change, driving.shown.alpha);
-    let shot = if let Some(p) = grid_presentation.as_ref().filter(|_| camera_locked) {
-        p.shot(cameras.grid_view().unwrap_or(shot))
+    let (shot, view) = if let Some(results) = results_camera {
+        if !*results_shown {
+            log_line!("drive_camera event=results tick={} eye={:?}", driving.runtime.ticks, results.eye.to_array());
+        }
+        (results.shot(cameras.exterior_view().unwrap_or(shot)), "results_screen_camera_instant")
+    } else if let Some(pan) = grid_pan {
+        (pan.shot(cameras.grid_view().unwrap_or(shot)), "pan_to_car")
     } else {
-        shot
+        (shot, cameras.ident())
     };
+    *results_shown = results_camera.is_some();
     frame_pacing::drawn(
         drawn.as_deref_mut(),
         frame_pacing::Frame {
             frame_ms: real.as_ref().map_or(0., |r| r.delta_secs_f64() * 1e3),
             ticks: driving.runtime.ticks,
             alpha: driving.shown.alpha,
-            view: if camera_locked { "pan_to_car" } else { cameras.ident() },
+            view,
             car: driving.shown_pose(0),
             eye: shot.eye,
             rotation: shot.rotation,

@@ -1080,9 +1080,30 @@ instead moved the reconstructed eye horizontally by 5.655–144.005 m.
 | Istanbul Park 0 | 12 / 19 | absent | 0.000° |
 | Shibuya 0 | 11 / 10 | absent | 0.000° |
 
-These are reconstructed positions; the comparison has not sampled the camera in a
-running original. The remaining order check is whether the native PSSG loader keeps the
-same sibling order, followed by wiring the verified world anchor into the Results view.
+**Native load order and DRIG presentation** (Fnew-connect-the-original-grid-anchor-8255).
+The table above is a file-order control. `PNode::load` (0xBA0FF0) reads children through
+its input cursor and calls 0xBA1480 on each node. The latter copies the old
+`parent+0x30` head to the new child's `+0x34` sibling and sets the parent head to the
+new child. `0x916BF0` then walks that list from the head and appends the grid records.
+Consequently the native pair comes from **reverse file order** within the selected group.
+This moved the reconstructed frame by 20.406–144.005 m compared with the file-order control.
+
+| Route | Slot records after native insertion | DRIG eye (m) |
+|---|---|---|
+| Donington 0 | 00 / 01 | −189.344, −10.246, 14.600 |
+| Spa 0 | 01 / 00 | −288.779, −7.537, −283.791 |
+| Spa 1 | 01 / 00 | −203.122, −14.557, −458.008 |
+| Washington 0 | 03 / 04 | 6.367, 26.726, −493.862 |
+| Istanbul Park 0 | 00 / 01 | −132.877, 4.663, 433.851 |
+| Shibuya 0 | 00 / 01 | 147.184, 33.852, 68.540 |
+
+`grid_formats::grid::start_records` finds the group via the race's spawn slot and reads
+its first two native-order records using the same marker decoder as the driving spawn.
+The desktop regular grid race uses the anchor when generic Results or its confirmation
+is visible. The world view uses the car's exterior lens, the presentation retains its
+own PSSG art camera, and the saved driving view is unchanged. The exact native lens and
+the world/art composition still need a matched window comparison. Unavailable anchors
+retain the driving camera; other disciplines keep their existing presentation.
 
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey

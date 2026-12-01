@@ -57,8 +57,9 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f) and use
   Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
   The finish replay and the no-recording branch share the overlay clock
-  (Fnew-restore-the-post-race-overlay-tr-b8e6). Integrated window verification, the native
-  slow-motion reveal and special-event presentation remain open.
+  (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
+  grid-relative world anchor (Fnew-connect-the-original-grid-anchor-8255). Integrated window
+  verification, the native slow-motion reveal and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.

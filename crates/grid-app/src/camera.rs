@@ -2128,6 +2128,12 @@ impl Cameras {
         if self.own_car() == OwnCar::Whole {
             return None;
         }
+        self.exterior_view()
+    }
+
+    /// Frame a presentation shot with the standard exterior lens without
+    /// changing the view saved for driving.
+    pub(crate) fn exterior_view(&mut self) -> Option<Shot> {
         let chase = self.views.0.iter().position(|v| v.ident == DEFAULT_VIEW)?;
         let shot = self.shots[chase]?;
         self.shown = Some(chase);
