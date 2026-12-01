@@ -433,10 +433,26 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   names found seven distinct camera paths for all 93 numbered route records in the
   installed metadata. The `millan_0` group is a `null=` node, so a `glyph=`-only
   lookup loses two routes. The lens nodes are `object/prerace_camera=` instances.
-- [D] `StateRaceIntro` setup (`0x59DC10`) sends a `SetCamera` message with the
-  route camera path, its `.camerapre_race` receiver and the `instant` style.
+- [D] `StateRaceIntro` setup (`0x59DC10`) sends `SetCamera` with two receivers
+  under the same route camera instance: `.camerapre_race` (`0x585530`) and
+  `.targetpre_race` (`0x585590`), with the `instant` style. The shared glyph
+  expander resolves those names to `camera=pre_race` and `target=pre_race`
+  inside `prerace_camera_root`; the dolly moves both.
   The state returns `complete` (`0x57DB70`) only after the exit flag at `+0xA4`
   and both transition counters clear.
+- [D] `0x59C550` places the generic scene via `RenderGarageWorld`. Setup
+  calls it only when the route has no `glyph_root` override (`0x57DC20`).
+  It finds occupied grid records through slot IDs (`0x9117F0`), including
+  front cars 0/1 and the rear pair. With marker corners A/B/C, the origin is
+  `(B1 + A0)/2` and the rear aim is `(B1 − A1 + C1 + C_last)/2`. From the
+  normalized direction `forward` and `right = forward × world_up`, it moves
+  `scene_backwards_offset` along `−forward` and `scene_sideways_offset` along
+  `right` (authored −40 cm). An upward ground ray at that X/Z sets the
+  height, then `scene_upwards_offset * up.y` is added. The placement axes
+  are `(right, up, −forward)`; PSSG translation is in centimetres.
+  Custom glyphs already carry their world transform. Later `trigger_distance`
+  and `start_look_at` refer to a selected vehicle's body position via
+  `0x4E1030` and `0xA69630`, separately from the opening target node.
 - [D] The distance message is type `0xDAACCC`; the `GlyphAnchorAnimated`
   dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
   divides frame delta by the authored accuracy and applies `0x48AEA0`'s
@@ -645,9 +661,15 @@ offsets from centimetres and anchoring its last key to the live rig is inferred;
 blends to the player's driving FOV by the hand-off. A saved bumper view uses chase during
 the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits for the
 loading fade to finish before the full pre-light hold
-(Fnew-trace-the-authored-race-reveal-b-1a51). The extra pan request, intro-specific fade
-request, dynamic slow-motion reveal and special start variants remain open. There is no
-change to offscreen/headless driving.
+(Fnew-trace-the-authored-race-reveal-b-1a51). Conventional desktop Career races
+first play the 2.4 s shipped `intro_reveal`, or the installed route variant, on
+the grid/route basis described above. At its end DRIG switches to the pan or
+the saved head-cam, retaining the full light lead-in
+(Fnew-place-the-authored-race-reveal-a-b270). This implements the opening
+shot; the following distance-driven sequence, vehicle focus, extra pan
+request, intro audio/fade details and special start variants remain open.
+There is no change to offscreen/headless driving or the ordinary Race Day
+branch, which skips the reveal.
 
 **Kept outside the host:**
 

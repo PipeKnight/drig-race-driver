@@ -1,5 +1,7 @@
 //! The grid presentation before the route's start-light countdown.
 
+mod reveal;
+
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
 use std::{collections::HashMap, error::Error, path::Path};
@@ -66,9 +68,7 @@ struct Pan {
 }
 
 impl Pan {
-    fn read(bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let tree = pssg::read_tree(bytes)?;
-        let scene = osd::read_scene(&tree)?;
+    fn read(tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>) -> Result<Self, Box<dyn Error>> {
         let root = scene.node("pause_root").ok_or("pause_root missing")?;
         let camera = scene
             .node_in(root, "camera=camera1")
@@ -76,7 +76,7 @@ impl Pan {
         let target = scene
             .node_in(root, "target=camera1")
             .ok_or("pan target missing")?;
-        let animations = scene.root_animations(&tree, root)?;
+        let animations = scene.root_animations(tree, root)?;
         let (animation, event) = animations
             .into_iter()
             .find_map(|a| a.event("pan_to_car").map(|e| (a, e)))
@@ -152,10 +152,11 @@ struct Source {
     pre_lights: f32,
     hud_on: f32,
     pan: Pan,
+    reveal: Option<reveal::Reveal>,
 }
 
 impl Source {
-    fn load(root: &Path) -> Result<Self, Box<dyn Error>> {
+    fn load(root: &Path, grid: Option<reveal::Grid<'_>>) -> Result<Self, Box<dyn Error>> {
         let pre = cutscene_keys(
             &game_fs::read(root.join("cutscene/prerace.xml"))?,
             "tl_pre_race",
@@ -173,6 +174,19 @@ impl Source {
                 n.name == "StateInGamePanToVehicle" && attribute(n, "id") == Some("pan_to_vehicle")
             })
             .ok_or("pan_to_vehicle state missing")?;
+        let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
+        let tree = pssg::read_tree(&bytes)?;
+        let scene = osd::read_scene(&tree)?;
+        let reveal = grid.and_then(|grid| {
+            let route = grid.route;
+            match reveal::Reveal::load(root, grid, &states, &tree, &scene) {
+                Ok(reveal) => Some(reveal),
+                Err(error) => {
+                    warn!("Grid reveal unavailable for {}: {error}", route.path());
+                    None
+                }
+            }
+        });
         Ok(Self {
             prepare: pre
                 .get("kf_wait")
@@ -183,7 +197,8 @@ impl Source {
                 .copied()
                 .ok_or("start lights key missing")?,
             hud_on: seconds(attribute(pan, "osd_on_time"))?,
-            pan: Pan::read(&game_fs::read(root.join(crate::results_art::PACKAGES[0]))?)?,
+            pan: Pan::read(&tree, &scene)?,
+            reveal,
         })
     }
 }
@@ -192,6 +207,7 @@ impl Source {
 enum Phase {
     Waiting,
     Prepare,
+    Reveal,
     Pan,
     PreLights,
     Lights,
@@ -220,15 +236,25 @@ impl Presentation {
     }
 
     pub(crate) fn camera_locked(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Pan)
+        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Pan)
     }
 
     pub(crate) fn uses_pan_camera(&self, head_cam: bool) -> bool {
-        self.camera_locked() && (self.phase == Phase::Pan || !head_cam)
+        self.phase == Phase::Pan
+            || matches!(self.phase, Phase::Waiting | Phase::Prepare) && !head_cam
     }
 
     pub(crate) fn hud_hidden(&self) -> bool {
         self.camera_locked() && (self.phase != Phase::Pan || self.elapsed < self.source.hud_on)
+    }
+
+    pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
+        let elapsed = match self.phase {
+            Phase::Waiting | Phase::Prepare => 0.,
+            Phase::Reveal => self.elapsed,
+            _ => return None,
+        };
+        Some(self.source.reveal.as_ref()?.shot(elapsed))
     }
 
     pub(crate) fn shot(&self, base: crate::camera::Shot) -> crate::camera::Shot {
@@ -254,11 +280,10 @@ impl Presentation {
             self.phase = Phase::Prepare;
         } else {
             self.elapsed += dt;
+            let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
             let (duration, next) = match self.phase {
-                // Both shipped offline flows show the OSD and clear the
-                // overlay directly for head-cam, bypassing pan_to_vehicle.
-                Phase::Prepare if head_cam => (self.source.prepare, Phase::PreLights),
-                Phase::Prepare => (self.source.prepare, Phase::Pan),
+                Phase::Prepare => (self.source.prepare, if self.source.reveal.is_some() { Phase::Reveal } else { next_view }),
+                Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, next_view),
                 Phase::Pan => (self.source.pan.duration, Phase::PreLights),
                 Phase::PreLights => (self.source.pre_lights, Phase::Lights),
                 _ => return,
@@ -271,8 +296,12 @@ impl Presentation {
     }
 }
 
-pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn Error>> {
-    let source = Source::load(root)?;
+pub(crate) fn install(
+    app: &mut App,
+    root: &Path,
+    reveal_grid: Option<(&grid_tools::route::Route, &grid_tools::track::Track, usize)>,
+) -> Result<(), Box<dyn Error>> {
+    let source = Source::load(root, reveal_grid.map(|(route, track, cars)| reveal::Grid { route, track, cars }))?;
     app.insert_resource(Presentation::new(source))
         .add_systems(PreUpdate, advance);
     crate::transition::borders(app);
@@ -296,6 +325,7 @@ fn advance(
     }
     let before = presentation.phase;
     let head_cam = cameras.as_deref().is_some_and(crate::camera::Cameras::is_head_cam);
+    let wait_for_fade = before == Phase::Prepare && head_cam && presentation.source.reveal.is_none();
     let ready = !driving.paused
         && driving.failure.is_none()
         && matches!(
@@ -303,9 +333,7 @@ fn advance(
             grid_tools::time_trial::Phase::Countdown(_)
         )
         && fade.is_none_or(|fade| {
-            !fade.loading
-                && !fade.leaving()
-                && (before != Phase::Prepare || !head_cam || fade.done())
+            !fade.loading && !fade.leaving() && (!wait_for_fade || fade.done())
         });
     // Keep a stalled frame from consuming the visible camera pass.
     presentation.advance(time.delta_secs().min(0.1), ready, head_cam);
@@ -331,7 +359,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn race_start_samples_shipped_pan_and_waits_before_lights() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let source = Source::load(&root).unwrap();
+        let source = Source::load(&root, None).unwrap();
         assert_eq!(
             (
                 source.prepare,
@@ -399,7 +427,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn race_start_keeps_the_head_cam_and_the_full_pre_light_hold() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let mut p = Presentation::new(Source::load(&root).unwrap());
+        let mut p = Presentation::new(Source::load(&root, None).unwrap());
         p.advance(0., true, true);
         assert_eq!(p.phase, Phase::Prepare);
         assert!(p.camera_locked() && p.hud_hidden());
@@ -411,6 +439,49 @@ mod tests {
         assert!(!p.lights());
         p.advance(0.01, true, true);
         assert!(p.lights());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn race_start_places_the_shipped_reveal_then_hands_off_to_the_saved_view() {
+        use grid_tools::{route::Route, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (path, cars, head_cam) in [
+            ("europe/donington/route_0", 12, false),
+            ("europe/donington/route_0", 2, true),
+            ("usa/washington/route_0", 12, true),
+            ("japan/shibuya/route_0", 12, false),
+            ("europe/spa_francorchamps/route_1", 12, true),
+            ("europe/spa_francorchamps/route_3", 12, false),
+            ("europe/milan/route_0", 12, false),
+            ("europe/milan/route_3", 12, false),
+            ("usa/san_fran/route_0", 12, false),
+            ("usa/san_fran/route_4", 12, false),
+        ] {
+            let next = if head_cam { Phase::PreLights } else { Phase::Pan };
+            let route = Route::new(&format!("tracks/{path}")).unwrap();
+            let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let mut p = Presentation::new(Source::load(&root, Some(reveal::Grid {
+                route: &route, track: &track, cars,
+            })).unwrap());
+            let first = p.reveal_shot().unwrap();
+            p.advance(0., true, head_cam);
+            p.advance(0.1, true, head_cam);
+            assert_eq!(p.phase, Phase::Reveal);
+            p.advance(1.2, true, head_cam);
+            let middle = p.reveal_shot().unwrap();
+            assert!(middle.eye.distance(first.eye) > 1., "{path}");
+            assert!(middle.rotation.is_normalized() && p.hud_hidden());
+            assert!(!p.uses_pan_camera(head_cam) && !p.lights());
+            p.advance(1.2, false, head_cam);
+            assert_eq!(p.reveal_shot(), Some(middle));
+            p.advance(1.2, true, head_cam);
+            assert_eq!(p.phase, next);
+            assert!(p.reveal_shot().is_none() && !p.lights());
+            assert_eq!(p.hud_hidden(), !head_cam);
+            println!("{path} cars={cars}: eye {:?} → {:?}, next={next:?}", first.eye, middle.eye);
+        }
     }
 
     #[test]

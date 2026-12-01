@@ -3124,9 +3124,12 @@ impl Screen {
         if let Some(points) = &points {
             profile = with_points(&profile, points);
         }
+        let reveal = e.lemans.is_some()
+            || self.cat.event(e.event_id).is_some_and(|event| !event.head_to_head);
         profile = profile.replacen("[game]
 ", &format!("[game]
-{}{}{}", speech_lines(&self.cat, &self.career, e, next, points.as_deref()), rival_line(e, next, points.as_deref()), self.team_livery_line(e)), 1);
+{}{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" },
+            speech_lines(&self.cat, &self.career, e, next, points.as_deref()), rival_line(e, next, points.as_deref()), self.team_livery_line(e)), 1);
         crate::settings::write_replacing(&self.dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
         log_line!(
             "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",

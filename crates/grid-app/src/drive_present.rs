@@ -418,6 +418,10 @@ pub(crate) fn drive_present(
             log_line!("drive_camera event=results tick={} eye={:?}", driving.runtime.ticks, results.eye.to_array());
         }
         (results.shot(cameras.exterior_view().unwrap_or(shot)), "results_screen_camera_instant")
+    } else if let Some(reveal) = grid_presentation.and_then(race_start::Presentation::reveal_shot) {
+        // The reveal is outside the car even if the player saved head-cam.
+        let _ = cameras.exterior_view();
+        (reveal, "intro_reveal")
     } else if let Some(pan) = grid_pan {
         (pan.shot(cameras.grid_view().unwrap_or(shot)), "pan_to_car")
     } else {

@@ -3435,8 +3435,13 @@ fn scene_app(
         let standard_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
             && trial_laps.is_some() && driving.opponents.is_some()
             && drift_format.is_none() && !pro_touge && !demolition;
-        if standard_grid && let Err(error) = race_start::install(&mut app, &root) {
-            warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
+        if standard_grid {
+            let reveal = driving.opponents.as_ref()
+                .filter(|_| career_result.is_some() && profile.career_grid_reveal)
+                .map(|field| (&route, driving.runtime.track(), field.multi.cars.len()));
+            if let Err(error) = race_start::install(&mut app, &root, reveal) {
+                warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
+            }
         }
         // Diagnostics prop_script=TEMPLATE:INDEX with --drive-ticks: authored
         // validation drive into a breakable route prop.

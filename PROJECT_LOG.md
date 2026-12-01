@@ -58,11 +58,13 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   one-window Donington Career PASS in Fnew-verify-the-authored-race-start-i-ff47) and use
   Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
   Saved head-cam bypasses the pan and keeps the full start-light lead-in
-  (Fnew-trace-the-authored-race-reveal-b-1a51).
+  (Fnew-trace-the-authored-race-reveal-b-1a51). Conventional Career races now
+  play the authored opening shot on the original grid/route camera basis
+  (Fnew-place-the-authored-race-reveal-a-b270).
   The finish replay and the no-recording branch share the overlay clock
   (Fnew-restore-the-post-race-overlay-tr-b8e6). Generic desktop Results uses the original
   grid-relative world anchor (Fnew-connect-the-original-grid-anchor-8255). Integrated window
-  verification, the native slow-motion reveal and special-event presentation remain open.
+  verification, the distance-driven follow-on to the reveal and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.

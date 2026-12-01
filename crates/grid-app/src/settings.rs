@@ -493,6 +493,8 @@ pub struct Settings {
     /// `[game] rival`: the career rival whose name tag shows (`leader`, an opponent number
     /// from 1, or 0 for none; name_tag.rs `RivalRule`, docs/RACE_HUD.md "Driver name tags").
     pub rival: Option<crate::name_tag::RivalRule>,
+    /// Generated Career profile: this event uses the generic grid reveal.
+    pub career_grid_reveal: bool,
     /// `[game] audio_name`: the profile's audio name the race engineer says,
     /// `M_01`…`M_100`, `F_01`…`F_55` or `N_01`…`N_42` (language ids
     /// `commentary_name_*`), or `off` ("Disable Audio Name"). Default `M_46`
@@ -777,6 +779,9 @@ impl Settings {
                 }
                 ("game", "team_livery") => {
                     self.team_livery = Some(crate::team_livery::Design::parse(value).map_err(|e| at(format!("[game] {e}")))?)
+                }
+                ("game", "career_grid_reveal") => {
+                    self.career_grid_reveal = on(&key, value).map_err(at)?;
                 }
                 ("game", "teammate") => {
                     self.teammate =
