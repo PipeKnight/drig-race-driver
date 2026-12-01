@@ -25,18 +25,19 @@ Rules:
 | id | since | item | when | status | where |
 |---|---|---|---|---|---|
 | Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules | after the FPS work | in progress (child session) | row 143 |
-| Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | in progress (child session) | row 156 |
+| Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | done (F1043) | row 156 |
 | Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | in progress (child session) | F993; F994 |
-| Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | open | row 154; row 142; row 72 |
-| Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | after the weekly reset (now past): next free slot | open | row 130; row 131; row 132; row 135 |
+| Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | in progress (child session, 2026-12-01) | row 154; row 142; row 72 |
+| Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | after the weekly reset (now past): next free slot | in progress (child session, 2026-12-01) | row 130; row 131; row 132; row 135 |
 | Q6 | 2026-11-19 | Original UI restoration, then rain, official DLC and cut content; the bloom/white-balance and HDR settings come with the UI work | after the FPS series | in progress (UI restoration, F1031+) | row 136; row 137; row 138; row 140; row 141 |
 | Q7 | 2026-12-01 | Matched v0.1.0-vs-main crops (Le Mans, Istanbul) | after the original look is fully restored | waiting (original look) | F1040 |
 | Q8 | 2026-12-01 | RecompLauncher entry in README "Featured in" (no badge), via the owner's README preview | after the listing goes live | waiting (listing) | F1040; docs/RECOMPLAUNCHER.md |
 | Q9 | 2026-11-30 | GitHub Pages: the owner's personal site with sections, plus a DRIG page at /drig-race-driver/; 20 proposed GitHub topics not set | owner | waiting (owner: sections, language, go-ahead) | F1040 |
-| Q10 | 2026-10-20 | Career event 13 rerun (Le Mans 24 Hours payout), approved with the robustness series; never rerun after F530 | next free slot | open | F1000 |
+| Q10 | 2026-10-20 | Career event 13 rerun (Le Mans 24 Hours payout), approved with the robustness series; never rerun after F530 | next free slot | in progress (child session, 2026-12-01) | F1000 |
 | Q11 | 2026-11-09 | Owner look: Haruna waterfall and fog light-shaft cards (`god_rays.fx`) | owner (next prototype) | waiting (owner) | F758; row 107 |
-| Q12 | 2026-11-05 | Owner confirmation for rows 114 (tree 3D/2D switch) and 119 (Washington void): probably covered by "Все прошлые проблемы вроде бы починены" on b6eaecae, never asked one by one | owner | waiting (owner) | row 114; row 119 |
+| Q12 | 2026-11-05 | Owner confirmation for rows 114 (tree 3D/2D switch) and 119 (Washington void): probably covered by "Все прошлые проблемы вроде бы починены" on b6eaecae, never asked one by one | owner | done (owner, 2026-12-01: "Думаю, можно закрыть") | row 114; row 119 |
 | Q13 | 2026-10-26 | Ray-traced reflections and DLSS upscaling (owner's graphics ideas) | later | open | docs/ROADMAP.md |
 | Q14 | 2026-11-24 | 40+ FPS without dips on the Mac, after the Android goal | after the Android 40 FPS goal | open | row 97; row 98 |
 | Q15 | 2026-10-31 | Race music ("музыку делаем в последнюю очередь") | later (last) | open | docs/MUSIC_RESEARCH.md |
-| Q16 | 2026-11-09 | HUD stats pages: glyph slide-in per page and the grouped total score, left open by the hud series | next free slot | open | row 162 |
+| Q16 | 2026-11-09 | HUD stats pages: glyph slide-in per page and the grouped total score, left open by the hud series | next free slot | in progress (child session, 2026-12-01) | row 162 |
+| Q17 | 2026-12-01 | Optional DRIG-only lamp light-volume halos, windscreen glints in the car env cube and streak bloom, proposed by the Dirt 3 study (nothing from Dirt 3 data) | owner | waiting (owner decision) | row 156; docs/DIRT3_STUDY.md |
