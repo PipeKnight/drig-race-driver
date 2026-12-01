@@ -677,6 +677,21 @@ pub(crate) fn drive_present(
     }
 }
 
+/// The Results panel owns the window's button help while it is active.
+pub(crate) fn driving_help_visibility(
+    results: Option<Res<post_race::PostRace>>,
+    mut help: Query<&mut Visibility, With<DrivingHud>>,
+) {
+    let visibility = if results.is_some_and(|post| post.shows_results()) {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut current in &mut help {
+        current.set_if_neq(visibility);
+    }
+}
+
 pub(crate) fn terminal_damage_message(runtime: &grid_tools::source_vehicle::Runtime) -> Option<String> {
     runtime.terminal_wheel().map(|i| {
         let wheel = ["rear-left", "rear-right", "front-left", "front-right"]
@@ -699,4 +714,30 @@ pub(crate) fn lap_time(seconds: f64) -> String {
         milliseconds / 1000 % 60,
         milliseconds % 1000
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn driving_help_visibility_is_separate_from_driving_presentation() {
+        let mut app = App::new();
+        let help = app.world_mut().spawn((DrivingHud, Visibility::Inherited)).id();
+        app.add_systems(PostUpdate, driving_help_visibility);
+        // Bevy validates the complete set of driving presentation queries
+        // during initialization, even on a track without active headlights.
+        IntoSystem::into_system(drive_present).initialize(app.world_mut());
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
+
+        let mut results = post_race::PostRace::new(pause_menu::Variant::FreeRace);
+        results.on_retire();
+        app.insert_resource(results);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
+        app.world_mut().remove_resource::<post_race::PostRace>();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
+    }
 }

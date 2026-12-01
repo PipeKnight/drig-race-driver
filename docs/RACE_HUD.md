@@ -842,7 +842,7 @@ Rows [D]: the row filler 0x54D270 instances one row glyph per entry (`list.%d`, 
   column `team`, `class` or `points` by race kind, and `difference` only for the touge's second run.
 - The player's row shows the row cursor pill; never drawn: the race timer, the row arrows and
   flags, the frame of a list that does not scroll.
-- Titles: `title_0`/`title_1` the view's title, `table_title` its body line.
+- Titles: `title_1` is the view's title; `table_title` is the table heading.
 
 Drawing [I]: the art is rendered on its own layer (24) by a camera into an image, shown under a 50 %
 dim over the race; the post-race panel keeps only its pills (Continue, View Replay, Exit, Restart)
@@ -1067,6 +1067,12 @@ and world anchor, with the original screen layout and lens still open.
 The installed `ScreenPostRaceResultsGenericRace` binds `title_1` and
 `table_title` only. It declares four available pill slots; the three visible
 on the original retirement frame are therefore a runtime choice.
+
+The shared board binds only `title_1` and composites the Results art at
+its fitted 16:9 size, with black in the unused margins. The sizing keeps
+the camera's art projection within narrow windows; Stats and the separate
+drift scoreboard use their own framing. The driving diagnostic help is
+hidden while Results is shown. See Fnew-fit-the-shared-results-board-to-88d5.
 
 **Grid record binding and position check** (F1076).
 The constructor 0x90AB50 writes the same A, B and C corners as

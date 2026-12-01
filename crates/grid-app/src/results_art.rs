@@ -110,7 +110,8 @@ const DEFS: [Def; 3] = [
         // [I] The list's frame holds twelve.
         visible: 12,
         content: &[("null=race_results", Variant::Race), ("null=drift_results", Variant::Drift)],
-        title: &["title_0", "title_1"],
+        // The shared Results states bind title_1 and table_title.
+        title: &["title_1"],
         body: &["table_title"],
         // The race timer, the row arrows and flags, the frame without
         // scroller [I: the frame of a list that scrolls].
@@ -1667,7 +1668,7 @@ pub fn install(app: &mut App, root: &Path) {
     app.insert_resource(Loading(slot))
         .init_resource::<Ready>()
         .add_systems(Update, spawn)
-        .add_systems(PostUpdate, (resize, update).chain().before(TransformSystems::Propagate))
+        .add_systems(PostUpdate, (update, resize).chain().before(TransformSystems::Propagate))
         .add_systems(
             PostUpdate,
             drop_sun_cascades
@@ -1764,8 +1765,10 @@ struct Live {
     camera_world: Mat4,
     camera: Entity,
     nodes: [Entity; 2],
+    matte: [Entity; 4],
     image: Handle<Image>,
     display: Handle<OsdDisplay>,
+    window_size: UVec2,
     size: UVec2,
     /// The board the entities were last set up for.
     board: Option<Board>,
@@ -1905,6 +1908,14 @@ fn spawn(
     let shown = commands
         .spawn((full, MaterialNode(display.clone()), GlobalZIndex(8), Visibility::Hidden, Pickable::IGNORE, UiTargetCamera(viewer)))
         .id();
+    let matte = std::array::from_fn(|_| commands.spawn((
+        Node { position_type: PositionType::Absolute, ..default() },
+        BackgroundColor(Color::BLACK),
+        GlobalZIndex(7),
+        Visibility::Hidden,
+        Pickable::IGNORE,
+        UiTargetCamera(viewer),
+    )).id());
     let mut screens = Vec::new();
     for ((&screen, l), mesh_of) in SCREENS.iter().zip(&p.layouts).zip(&p.meshes) {
         let handles = handles_of(l);
@@ -1953,8 +1964,10 @@ fn spawn(
         camera_world: transform.to_matrix(),
         camera,
         nodes: [dim, shown],
+        matte,
         image,
         display,
+        window_size: UVec2::ZERO,
         size: UVec2::ZERO,
         board: None,
         play: None,
@@ -2119,7 +2132,15 @@ fn update(
     }
 }
 
-/// Keeps the art image at the UI camera's size (as the OSD's).
+/// Fit the shipped Results camera's widescreen frame inside the window.
+fn results_frame(window: UVec2) -> UVec2 {
+    let width = (u64::from(window.y) * 16 / 9).clamp(1, u64::from(window.x));
+    let height = (u64::from(window.x) * 9 / 16).clamp(1, u64::from(window.y));
+    UVec2::new(width as u32, height as u32)
+}
+
+/// Composite Results at its fitted size. Other post-race screens use their
+/// existing full-window view.
 fn resize(
     live: Option<ResMut<Live>>,
     viewer: Query<&Camera, (With<crate::ViewerCamera>, Without<ResultsCamera>)>,
@@ -2127,23 +2148,54 @@ fn resize(
     mut images: ResMut<Assets<Image>>,
     mut displays: ResMut<Assets<OsdDisplay>>,
     mut projection: Query<&mut Projection, With<ResultsCamera>>,
+    mut nodes: Query<(&mut Node, &mut Visibility)>,
 ) {
     let (Some(mut live), Some(camera)) = (live, ui.iter().next().or(viewer.iter().next())) else {
         return;
     };
-    let Some(size) = camera.physical_target_size().filter(|s| s.x > 0 && s.y > 0) else {
+    let Some(window_size) = camera.physical_target_size().filter(|s| s.x > 0 && s.y > 0) else {
         return;
     };
-    if size == live.size {
+    let size = if live.board.as_ref().is_some_and(|board| board.screen == Screen::Results) {
+        results_frame(window_size)
+    } else {
+        window_size
+    };
+    if window_size == live.window_size && size == live.size {
         return;
     }
-    live.size = size;
-    if let Some(mut image) = images.get_mut(&live.image) {
-        image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+    live.window_size = window_size;
+    let scale = 100. * size.as_vec2() / window_size.as_vec2();
+    let margin = (Vec2::splat(100.) - scale) * 0.5;
+    if let Ok((mut node, _)) = nodes.get_mut(live.nodes[1]) {
+        node.left = percent(margin.x);
+        node.top = percent(margin.y);
+        node.width = percent(scale.x);
+        node.height = percent(scale.y);
     }
-    // A UI material rebuilds its bind group only when it changes (F737).
-    if let Some(mut display) = displays.get_mut(&live.display) {
-        display.touch();
+    for (entity, (left, top, width, height)) in live.matte.into_iter().zip([
+        (0., 0., 100., margin.y),
+        (0., 100. - margin.y, 100., margin.y),
+        (0., margin.y, margin.x, scale.y),
+        (100. - margin.x, margin.y, margin.x, scale.y),
+    ]) {
+        if let Ok((mut node, mut visibility)) = nodes.get_mut(entity) {
+            node.left = percent(left);
+            node.top = percent(top);
+            node.width = percent(width);
+            node.height = percent(height);
+            visibility.set_if_neq(if width > 0. && height > 0. { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    if size != live.size {
+        live.size = size;
+        if let Some(mut image) = images.get_mut(&live.image) {
+            image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+        }
+        // A UI material rebuilds its bind group only when it changes (F737).
+        if let Some(mut display) = displays.get_mut(&live.display) {
+            display.touch();
+        }
     }
     if let Ok(mut p) = projection.get_mut(live.camera)
         && let Projection::Perspective(p) = p.as_mut()
@@ -2235,6 +2287,7 @@ mod tests {
         let head = gate(&["text=points", "null=race_results", "library_simple=content", HEADER], R);
         assert_eq!(field(&["text=points"], &head, R), Some(Field::Header(Column::Points)));
         assert_eq!(field(&["text=title_1"], &gate(&["text=title_1"], R), R), Some(Field::Title));
+        assert_eq!(field(&["text=title_0"], &gate(&["text=title_0"], R), R), None);
         assert_eq!(field(&["text=table_title"], &gate(&["text=table_title"], R), R), Some(Field::Body));
         assert_eq!(field(&["text=07"], &row, R), None);
         assert_eq!(view_column(Column::Team, Fourth::Team), Some(4));
@@ -2465,9 +2518,14 @@ mod tests {
         let near = |c: Option<Vec3>, v: f32| c.is_some_and(|c| (c.x - v).abs() < 0.01);
         assert!(!text.is_empty() && text.iter().all(|s| near(s[0], 0.1) && near(s[1], 0.83)), "row text dark on the player's row, light elsewhere: {text:?}");
         assert!(states.iter().any(|s| near(s[0], 0.6) && near(s[1], 0.1)), "the cursor pill lights on the player's row");
-        // Where the art lands on a 16:10 screen at the pose.
+        // Where the art lands on the Results frame, including a 5:4 window.
+        assert_eq!(results_frame(UVec2::new(1920, 1080)), UVec2::new(1920, 1080));
+        assert_eq!(results_frame(UVec2::new(1920, 1200)), UVec2::new(1920, 1080));
+        assert_eq!(results_frame(UVec2::new(1280, 1024)), UVec2::new(1280, 720));
+        assert_eq!(results_frame(UVec2::new(2560, 1080)), UVec2::new(1920, 1080));
+        let frame = results_frame(UVec2::new(1280, 1024));
         let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
-        let proj = Mat4::perspective_rh(l.pose.fov_degrees.to_radians(), 1.6, l.near, l.far);
+        let proj = Mat4::perspective_rh(l.pose.fov_degrees.to_radians(), frame.x as f32 / frame.y as f32, l.near, l.far);
         let ndc = |w: Vec3| {
             let q = proj * view * w.extend(1.);
             assert!(q.w > 0., "art behind the camera");
@@ -2490,6 +2548,7 @@ mod tests {
         for f in [Field::Title, Field::Body, Field::Header(Column::Driver), Field::Cell(Column::Driver), Field::Cell(Column::Time)] {
             assert!(l.items.iter().any(|i| matches!(&i.shape, Shape::Text { field, .. } if *field == f)), "{f:?}");
         }
+        assert_eq!(l.items.iter().filter(|i| matches!(i.shape, Shape::Text { field: Field::Title, .. })).count(), 1);
         assert!(rows > 0 && texts > 0);
         // The slide in and out: off to the left at the start of `enter`,
         // at rest when it ends, off to the right at the end of `exit`.

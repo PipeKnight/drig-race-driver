@@ -3797,6 +3797,7 @@ fn scene_app(
             .add_systems(Last, drive_exit_log)
             .init_resource::<DeformationPresentation>()
             .init_resource::<free_look::FreeLook>()
+            .add_systems(PostUpdate, driving_help_visibility.before(TransformSystems::Propagate))
             .add_systems(
                 Update,
                 (

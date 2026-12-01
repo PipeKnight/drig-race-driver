@@ -68,8 +68,9 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F1068). Generic desktop Results uses the original
   grid-relative world anchor (F1059). The integrated
   navigation, loading, start and finish window checks passed (F1075).
-  Matched Race Day Results still needs framing, labels/flags and pill fidelity; the full
-  speech-driven focus selection and special-event presentation remain open.
+  The shared Results art now uses a fitted widescreen frame and only its bound title
+  (Fnew-fit-the-shared-results-board-to-88d5). The updated matched capture, labels/flags,
+  pill fidelity, full speech-driven focus selection and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.
