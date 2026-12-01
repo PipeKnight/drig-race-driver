@@ -4,7 +4,7 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs five cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs nine cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
@@ -29,6 +29,11 @@ the final cleanup look only at those):
   priority         while a holder keeps the build lock, an ordinary waiter queues, then a
                    -Priority waiter: the priority waiter runs first.
   lock-order       a holder of the gpu lock that asks for the build lock is refused.
+  history          history.jsonl: the normal case wrote queued, acquired and released (exit 3,
+                   outcome failed) under one hold id; the wrapper timeout released with outcome
+                   killed-at-limit (exit 124); the watchdog wrote a killed-at-limit event; and
+                   tools\lock_board.py --json on this root shows those outcomes and three free
+                   locks.
 
 About 2 min. Exit code 0 when every case passed.
 
@@ -130,6 +135,11 @@ function Get-Survivors {
     return @($s | ForEach-Object { "pid $($_.ProcessId)" })
 }
 function Test-Free { return ((& $ps -NoProfile -ExecutionPolicy Bypass -File $lockScript -Status | Out-String) -match 'build_lock: free') }
+function Get-History {
+    $f = Join-Path $Root 'history.jsonl'
+    if (-not (Test-Path -LiteralPath $f)) { return @() }
+    return @(Get-Content -LiteralPath $f | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} })
+}
 function Get-LogLines([string]$Name) {
     $f = Join-Path $Root $Name
     if (Test-Path -LiteralPath $f) { return @(Get-Content -LiteralPath $f) } else { return @() }
@@ -188,16 +198,23 @@ try {
     if (-not @(Get-LogLines 'timeouts.log' | Where-Object { $_ -match 'wrapper: .*reached its limit' }).Count) { $p += 'no wrapper line in timeouts.log' }
     $sv = @(Get-Survivors); if ($sv.Count) { $p += "survivors: $($sv -join ', ')" }
     if (-not (Test-Free)) { $p += 'lock not free' }
+    $rel = @(Get-History | Where-Object { $_.event -eq 'released' -and $_.outcome -eq 'killed-at-limit' -and $_.exit_code -eq 124 })
+    if (-not $rel.Count) { $p += 'history has no released event with outcome killed-at-limit and exit 124' }
     Add-Result 'wrapper-timeout' $p "$($r.Seconds) s"
 
     # 2. normal
     $p = @()
-    $timeouts0 = @(Get-LogLines 'timeouts.log').Count; $holds0 = @(Get-LogLines 'holds.log').Count
+    $timeouts0 = @(Get-LogLines 'timeouts.log').Count; $holds0 = @(Get-LogLines 'holds.log').Count; $hist0 = @(Get-History).Count
     $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'ok $tag'; exit 3")
     if ($r.Code -ne 3) { $p += "exit $($r.Code), expected 3" }
     if ($r.Out -notmatch "ok $tag") { $p += 'output did not pass through' }
     if (@(Get-LogLines 'timeouts.log').Count -ne $timeouts0) { $p += 'a timeout was logged' }
     if (@(Get-LogLines 'holds.log').Count -ne $holds0 + 1) { $p += 'holds.log did not gain one line' }
+    $new = @(Get-History | Select-Object -Skip $hist0)
+    $evs = ($new | ForEach-Object { $_.event }) -join ','
+    if ($evs -ne 'queued,acquired,released') { $p += "history events $evs" }
+    elseif (@($new | Select-Object -ExpandProperty id -Unique).Count -ne 1) { $p += 'history events have different hold ids' }
+    elseif ($new[2].exit_code -ne 3 -or $new[2].outcome -ne 'failed' -or $null -eq $new[2].hold_s -or $null -eq $new[1].wait_s) { $p += "released event: $($new[2] | ConvertTo-Json -Compress)" }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'normal' $p "$($r.Seconds) s"
 
@@ -238,6 +255,7 @@ try {
     Start-Sleep -Seconds 3
     $line = @(Get-LogLines 'timeouts.log' | Where-Object { $_ -match "watchdog: pid $($h.Id) " })
     if (-not $line.Count) { $p += 'no watchdog line in timeouts.log' } elseif ($line[-1] -notmatch 'lock free') { $p += "watchdog line: $($line[-1])" }
+    if (-not @(Get-History | Where-Object { $_.event -eq 'killed-at-limit' -and $_.pid -eq $h.Id }).Count) { $p += 'history has no killed-at-limit event' }
     $sv = @(Get-Survivors); if ($sv.Count) { $p += "survivors: $($sv -join ', ')" }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'watchdog' $p "$wdSeconds s for a 3 s limit + 15 s grace"
@@ -308,6 +326,28 @@ try {
     if ($msg -notmatch 'lock order is push -> build -> gpu') { $p += "not refused: $msg" }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'lock-order' $p ''
+
+    # 9. history: the board reads this root
+    $p = @()
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if (-not $py) { $p += 'py launcher not found' }
+    else {
+        $boardOut = Join-Path $Root 'board.json'
+        & $py.Source -I (Join-Path $PSScriptRoot 'lock_board.py') --json --hours 0 > $boardOut 2> "$boardOut.err"
+        try { $b = Get-Content -Raw -LiteralPath $boardOut | ConvertFrom-Json } catch { $b = $null }
+        if (-not $b) { $p += "lock_board.py --json failed: $((Get-Content -Raw -LiteralPath "$boardOut.err" -ErrorAction SilentlyContinue))" }
+        else {
+            $free = @($b.locks | Where-Object { $_.status -eq 'free' }).Count
+            if ($free -ne 3) { $p += "$free of 3 locks free on the board" }
+            if (-not @($b.history | Where-Object { $_.outcome -eq 'failed' -and $_.exit_code -eq 3 }).Count) { $p += 'board has no failed row with exit 3' }
+            $killed = @($b.history | Where-Object { $_.outcome -eq 'killed-at-limit' }).Count
+            if ($killed -lt 2) { $p += "board has $killed killed-at-limit rows, expected 2 (wrapper, watchdog)" }
+            $open = @($b.history | Where-Object { $_.outcome -in 'holding', 'queued' }).Count
+            if ($open) { $p += "board shows $open holds as still open" }
+            $boardNote = "$(@($b.history).Count) rows"
+        }
+    }
+    Add-Result 'history' $p $boardNote
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.
     foreach ($x in @(Get-Tagged) + @(Get-TestWatchdogs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }

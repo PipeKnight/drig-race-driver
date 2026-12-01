@@ -490,6 +490,47 @@ and prints one verdict line: wrapper timeout with an orphaned grandchild (no sur
 a `timeouts.log` line, lock free), a normal command, a nested holder, the watchdog of a holder
 that ignores its limit (`-Status` shows OVER LIMIT first), and a prepush-like step timeout.
 
+
+**Lock board and hold history (F1051, 2026-12-01).** The owner wanted to see who holds each lock,
+who waits, and how earlier holds ended. Each lock root now has `history.jsonl`, one JSON event per
+line, written by `build_lock.ps1` (append with read sharing; `holds.log` and `timeouts.log` are
+unchanged):
+
+| Event | Written by | Fields besides id, kind, pid, purpose, worktree, limit |
+|---|---|---|
+| `queued` | `Enter-BuildLock` after its queue entry | `queued_utc`, `priority` |
+| `acquired` | `Enter-BuildLock` | `wait_s`, `started_utc`, `deadline_utc` |
+| `released` | `Exit-BuildLock` | `hold_s`, `wait_s`, `exit_code`, `outcome`, gpu `build_overlap_s` |
+| `left-queue` | `Enter-BuildLock` giving up (`timed-out-in-queue`, `left-queue`), or a waiter that drops a dead entry (`dead-in-queue`) | `wait_s`, `note`/`cleared_by` |
+| `killed-at-limit` | the watchdog | `hold_s`, `killed`, `lock_free` |
+| `dead-holder-cleared` | the next holder that finds a dead holder's lock | `hold_s`, `cleared_by` |
+
+`id` (`kind-pid-ticks`) ties the events of one hold together. `Exit-BuildLock $lock [exit code]
+[-Outcome x]` decides the outcome: an explicit outcome, else `ok` (exit 0), `failed` (other exit
+code) or `released` (no code given; the scripts that do not pass one). The wrapper passes the
+command's exit code and `killed-at-limit` after its own timeout; prepush passes `ok`/`failed`/
+`error`; push_main passes `next-round` when origin moved or the push was refused, then
+`ok`/`failed`.
+
+`tools/lock_board.py` reads all three roots and never writes, deletes or opens a lock for writing:
+
+```
+py -I tools/lock_board.py              # page on http://127.0.0.1:8765/, refreshes every 3 s; Ctrl+C stops it
+py -I tools/lock_board.py --text       # prints once: holders, queues, the last 24 h (--hours, --limit)
+py -I tools/lock_board.py --json       # the same state as JSON
+```
+
+The page shows a card per lock (holder, purpose, checkout, time held against its limit with a
+bar, `stale` when the holder died without releasing, `over limit`, the queue with positions and
+waits) and the history table with filters for lock, outcome, checkout, text and the last 3 h to
+7 days. A hold without a terminal event is `holding`/`queued` while its process (pid and start
+time, checked with OpenProcess/GetProcessTimes) lives, otherwise `abandoned`. Holds from before
+this change, and those of clients in other checkouts that still run an older `build_lock.ps1`,
+come from `holds.log` as `released (outcome unknown)`, or `killed-at-limit` when a `wrapper:` line
+in `timeouts.log` for that pid precedes the release by under 5 min; a `watchdog:` line without a
+matching event is a `killed-at-limit` row too. Self-tests: `py -I tools/lock_board_test.py`
+(synthetic roots, fake process table) and the `history` case of `tools/build_lock_test.ps1`.
+
 ### Release (coordinator)
 
 `tools/release_playable.ps1`, in the main checkout only (it never pushes; the main checkout holds

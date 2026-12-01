@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1051](F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
 | [F1050](F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
 | [F1049](F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
 | [F1048](F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |

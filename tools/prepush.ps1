@@ -739,6 +739,7 @@ $cargo = (Get-Command cargo).Source
 $failedAny = $false
 $n = 0
 $gateLock = $null
+$stepsDone = $false
 $timeoutReport = $null
 $coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
 $allCovered = ($cargoSteps.Count -gt 0 -and $coveredRun.Count -eq $cargoSteps.Count)
@@ -751,7 +752,7 @@ foreach ($s in $steps) {
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     $t0 = Get-Date; $waited = 0; $code = 1
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
-    if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock; $gateLock = $null }
+    if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($s.Lock -and -not $gateLock) {
         $names = @($steps | Where-Object { $_.Lock -eq $s.Lock -and -not $covered.ContainsKey($_.Name) } | ForEach-Object { $_.Name }) -join ', '
         $gateLock = Enter-BuildLock -Kind $s.Lock -Priority:$Priority -Purpose "prepush $runLabel ($names)" -HoldMinutes $HoldMinutes
@@ -807,9 +808,10 @@ foreach ($s in $steps) {
     $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $status; Seconds = $secs; Waited = $waited; Lock = $s.Lock })
     Write-Host ("prepush: {0} {1} in {2} s{3}" -f $s.Name, $status, $secs, $(if ($waited) { " ($waited s waiting for the $($s.Lock) lock)" } else { '' }))
     # A failed gate gives the lock back at once (the remaining steps are skipped).
-    if ($failedAny -and -not $KeepGoing -and $gateLock) { Exit-BuildLock $gateLock; $gateLock = $null }
+    if ($failedAny -and -not $KeepGoing -and $gateLock) { Exit-BuildLock $gateLock -Outcome failed; $gateLock = $null }
 }
-} finally { if ($gateLock) { Exit-BuildLock $gateLock; $gateLock = $null } }
+$stepsDone = $true
+} finally { if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
 $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).

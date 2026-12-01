@@ -59,6 +59,9 @@ variable GRID_BUILD_LOCK_ROOT moves it, for tests such as tools\build_lock_test.
   through Invoke-BuildLockProcess) stop their own commands at the deadline and fail with a
   verdict before the watchdog acts. Exit-BuildLock stops the watchdog, kills leftover cargo test
   binaries of the job and appends the hold to `holds.log` (data for the limits).
+- Every event of a hold (queued, acquired, released with exit code and outcome, left-queue,
+  killed-at-limit, dead-holder-cleared) goes to `history.jsonl` in its lock root, one JSON
+  object per line; tools\lock_board.py shows holders, queues and that history.
 - Re-entrant: the holder sets GRID_BUILD_LOCK=<pid>; a child script that sees its ancestor
   still holding the lock (tools\release_playable.ps1 -> update_prototype.ps1) runs without
   queueing behind itself and under the ancestor's limit.
@@ -149,6 +152,11 @@ function Get-BuildLockQueue([string]$Kind = 'build') {
             # Unreadable entries younger than 10 s may still be being written.
             if ($r -or $f.LastWriteTime -lt (Get-Date).AddSeconds(-10)) {
                 Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+                if ($r -and $r.pid) {
+                    $ev = Get-BuildLockHistoryBase $r 'left-queue'
+                    $ev.outcome = 'dead-in-queue'; $ev.wait_s = Get-BuildLockSecondsSince $r.queued_utc; $ev.cleared_by = $PID
+                    Write-BuildLockHistory (Get-BuildLockRoot $Kind) $ev
+                }
             }
             continue
         }
@@ -302,6 +310,35 @@ function Write-BuildLockTimeoutLine([string]$Line) {
         New-Item -ItemType Directory -Force -Path $script:BuildLockRoot | Out-Null
         [IO.File]::AppendAllText((Join-Path $script:BuildLockRoot 'timeouts.log'), "$([DateTime]::UtcNow.ToString('o')) $Line`r`n")
     } catch {}
+}
+
+# One event of a hold, appended to <root>\history.jsonl for tools/lock_board.py: queued,
+# acquired, released, left-queue, killed-at-limit or dead-holder-cleared. All events of one hold
+# share its id (kind-pid-queue ticks). Each writer opens the file alone (write share none), so
+# lines never interleave; a writer that cannot get it within 2 s drops the record, never the hold.
+function Write-BuildLockHistory([string]$Root, [System.Collections.IDictionary]$Fields) {
+    $rec = [ordered]@{ ts_utc = [DateTime]::UtcNow.ToString('o') }
+    foreach ($k in @($Fields.Keys)) { $rec[$k] = $Fields[$k] }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($rec | ConvertTo-Json -Compress) + "`n")
+    for ($try = 0; $try -lt 40; $try++) {
+        try {
+            if (-not (Test-Path -LiteralPath $Root)) { New-Item -ItemType Directory -Force -Path $Root | Out-Null }
+            $fs = [IO.File]::Open((Join-Path $Root 'history.jsonl'), 'Append', 'Write', 'Read')
+            try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
+            return
+        } catch [IO.IOException] { Start-Sleep -Milliseconds 50 } catch { return }
+    }
+}
+
+# The fields all events of a hold share, from its lock or queue record (or a watchdog spec).
+function Get-BuildLockHistoryBase($Record, [string]$Event) {
+    return [ordered]@{ event = $Event; id = $Record.id; kind = $(if ($Record.kind) { "$($Record.kind)" } else { 'build' }); pid = $Record.pid
+        pid_start = $Record.pid_start; purpose = $Record.purpose; worktree = $Record.worktree; priority = [bool]$Record.priority
+        limit_min = $Record.hold_minutes; queued_utc = $Record.queued_utc }
+}
+
+function Get-BuildLockSecondsSince([string]$Utc) {
+    try { return [int]([DateTime]::UtcNow - [DateTime]::Parse($Utc).ToUniversalTime()).TotalSeconds } catch { return $null }
 }
 
 <#
@@ -485,7 +522,9 @@ function Enter-BuildLock {
     $queueDir = Join-Path $root 'queue'
     New-Item -ItemType Directory -Force -Path $queueDir | Out-Null
     $lockPath = Join-Path $root 'lock'
+    $rawTicks = [DateTime]::UtcNow.Ticks
     $me = [ordered]@{
+        id = "$Kind-$PID-$rawTicks"
         pid = $PID
         pid_start = Get-BuildLockProcessStart $PID
         worktree = (Get-Location).Path
@@ -499,10 +538,11 @@ function Enter-BuildLock {
         kind = $Kind
         priority = [bool]$Priority
     }
-    $ticks = [DateTime]::UtcNow.Ticks
+    $ticks = $rawTicks
     if ($Priority) { $ticks -= $script:BuildLockPriorityOffset }
     $entry = Join-Path $queueDir ('{0:D19}-{1}.json' -f $ticks, $PID)
     [IO.File]::WriteAllText($entry, ($me | ConvertTo-Json -Compress))
+    Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'queued')
     $began = Get-Date
     $lastLine = ''; $lastReport = [DateTime]::MinValue
     try {
@@ -521,6 +561,10 @@ function Enter-BuildLock {
                 if ($fs) {
                     if ($stale -and $stale.pid -and $stale.pid -ne $PID) {
                         Write-Host "${label}: previous holder pid $($stale.pid) [$($stale.purpose)] is gone; taking over its stale lock"
+                        $ev = Get-BuildLockHistoryBase $stale 'dead-holder-cleared'
+                        $ev.kind = $Kind; $ev.outcome = 'dead-holder-cleared'; $ev.hold_s = Get-BuildLockSecondsSince $stale.started_utc
+                        $ev.started_utc = $stale.started_utc; $ev.cleared_by = $PID
+                        Write-BuildLockHistory $root $ev
                     }
                     $acquired = Get-Date
                     $me.started_utc = $acquired.ToUniversalTime().ToString('o')
@@ -537,7 +581,8 @@ function Enter-BuildLock {
                     try {
                         $spec = [ordered]@{ root = $root; pid = $PID; pid_start = $me.pid_start; started_utc = $me.started_utc
                             deadline_utc = $me.deadline_utc; grace_s = $GraceSeconds; job = $(if ($job -ne [IntPtr]::Zero) { $jobName } else { $null })
-                            worktree = $me.worktree; purpose = $Purpose; hold_minutes = $HoldMinutes; kind = $Kind; log_root = $script:BuildLockRoot }
+                            worktree = $me.worktree; purpose = $Purpose; hold_minutes = $HoldMinutes; kind = $Kind; log_root = $script:BuildLockRoot
+                            id = $me.id; priority = [bool]$Priority; queued_utc = $me.queued_utc }
                         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($spec | ConvertTo-Json -Compress)))
                         $watch = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
                             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:BuildLockScript`"", '-Watchdog', $b64)
@@ -560,7 +605,10 @@ function Enter-BuildLock {
                     $prio = if ($Priority) { ' (priority)' } else { '' }
                     Write-Host "${label}: acquired for $Purpose$prio after $waited s, limit $HoldMinutes min$note"
                     [Environment]::SetEnvironmentVariable($envName, "$PID", 'Process')
-                    return [pscustomobject]@{ Stream = $fs; Nested = $false; Purpose = $Purpose; Acquired = $acquired; Deadline = $deadline
+                    $ev = Get-BuildLockHistoryBase $me 'acquired'
+                    $ev.wait_s = $waited; $ev.started_utc = $me.started_utc; $ev.deadline_utc = $me.deadline_utc
+                    Write-BuildLockHistory $root $ev
+                    return [pscustomobject]@{ Record = $me; Stream = $fs; Nested = $false; Purpose = $Purpose; Acquired = $acquired; Deadline = $deadline
                         HoldMinutes = $HoldMinutes; WatchdogPid = $watchPid; WatchdogStart = $(if ($watch) { Get-BuildLockProcessStart $watch.Id } else { $null })
                         Job = $(if ($joined) { $job } else { [IntPtr]::Zero }); Kind = $Kind; Root = $root; EnvName = $envName; Waited = $waited; BuildOverlapSeconds = $null }
                 }
@@ -576,14 +624,22 @@ function Enter-BuildLock {
             Start-Sleep -Seconds 3
         }
     } catch {
+        $err = $_
         Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
-        throw
+        $ev = Get-BuildLockHistoryBase $me 'left-queue'
+        $ev.wait_s = [int]((Get-Date) - $began).TotalSeconds
+        $ev.outcome = if ("$err" -match 'gave up after') { 'timed-out-in-queue' } else { 'left-queue' }
+        $ev.note = "$err"
+        Write-BuildLockHistory $root $ev
+        throw $err
     }
 }
 
 # Gives the lock back. A gpu hold also records in its handle (BuildOverlapSeconds), its release
 # line and the gpu holds.log how long other processes held the build lock during it.
-function Exit-BuildLock($Lock) {
+# -ExitCode and -Outcome go to history.jsonl: the outcome is -Outcome if given, else ok for exit
+# code 0, failed for another code, and released when the caller passes neither.
+function Exit-BuildLock($Lock, $ExitCode = $null, [string]$Outcome = '') {
     if (-not $Lock -or $Lock.Nested -or -not $Lock.Stream) { return }
     $kind = if ($Lock.Kind) { $Lock.Kind } else { 'build' }
     $label = "${kind}_lock"
@@ -625,6 +681,15 @@ function Exit-BuildLock($Lock) {
         [IO.File]::AppendAllText((Join-Path $root 'holds.log'),
             ("{0}`t{1}`t{2}`t{3}`t{4}`t{5}{6}`r`n" -f [DateTime]::UtcNow.ToString('o'), $PID, $held, $Lock.HoldMinutes, $Lock.Purpose, (Get-Location).Path, $overlapCol))
     } catch {}
+    if ($Lock.Record) {
+        $ev = Get-BuildLockHistoryBase $Lock.Record 'released'
+        $ev.started_utc = $Lock.Record.started_utc; $ev.wait_s = $Lock.Waited; $ev.hold_s = $held
+        $ev.exit_code = if ($null -ne $ExitCode) { [int]$ExitCode } else { $null }
+        $ev.outcome = if ($Outcome) { $Outcome } elseif ($null -eq $ExitCode) { 'released' } elseif ([int]$ExitCode -eq 0) { 'ok' } else { 'failed' }
+        if ($kind -eq 'gpu') { $ev.build_overlap_s = $overlap }
+        if ($leftover.Count) { $ev.note = "processes started under it: $($leftover -join ', ')" }
+        Write-BuildLockHistory $root $ev
+    }
     $note = if ($leftover.Count) { "; processes started under it: $($leftover -join ', ')" } else { '' }
     Write-Host "${label}: released by $($Lock.Purpose) after $held s (limit $($Lock.HoldMinutes) min)$overlapNote$note"
 }
@@ -706,6 +771,10 @@ function Invoke-BuildLockWatchdog([string]$Spec) {
     $held = '{0:N1}' -f ([DateTime]::UtcNow - [DateTime]::Parse($s.started_utc).ToUniversalTime()).TotalMinutes
     Write-BuildLockTimeoutLine ("watchdog: pid {0} [{1}] in {2} held the{9} lock {3} min, limit {4} min + {5} s grace; killed {6} process(es): {7}; lock {8}" -f
         $s.pid, $s.purpose, $s.worktree, $held, $s.hold_minutes, $s.grace_s, $killed.Count, ($killed -join ' '), $(if ($free) { 'free' } else { 'STILL HELD (holder did not exit)' }), $kindLabel)
+    $ev = Get-BuildLockHistoryBase $s 'killed-at-limit'
+    $ev.started_utc = $s.started_utc; $ev.hold_s = Get-BuildLockSecondsSince $s.started_utc; $ev.outcome = 'killed-at-limit'
+    $ev.killed = $killed.Count; $ev.lock_free = [bool]$free
+    Write-BuildLockHistory $s.root $ev
 }
 
 function Expand-CargoAlias {
@@ -795,7 +864,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($r.TimedOut) {
             Write-BuildLockTimeoutLine ("wrapper: pid {0} [{1}] in {2} reached its limit of {3} min; killed {4} process(es): {5}" -f $PID, $purpose, (Get-Location).Path, $hold, $r.Killed.Count, ($r.Killed -join ' '))
         }
-    } finally { for ($i = $locks.Count - 1; $i -ge 0; $i--) { Exit-BuildLock $locks[$i] } }
+    } finally {
+        $exitCode = if ($r) { $r.ExitCode } else { $null }
+        $outcome = if ($r -and $r.TimedOut) { 'killed-at-limit' } elseif (-not $r) { 'error' } else { '' }
+        for ($i = $locks.Count - 1; $i -ge 0; $i--) { Exit-BuildLock $locks[$i] $exitCode $outcome }
+    }
     if ($r -and $r.TimedOut) {
         Write-Host ("build_lock: TIMEOUT {0} ran {1} s, over its limit of {2} min; killed {3} process(es) ({4}); lock released; exit 124; logged in {5}" -f
             $purpose, $r.Seconds, $hold, $r.Killed.Count, ($r.Killed -join ' '), (Join-Path $script:BuildLockRoot 'timeouts.log'))

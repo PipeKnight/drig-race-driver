@@ -347,7 +347,7 @@ try {
         if ($now -ne $base) {
             Write-Host "push_main: origin/main moved to $($now.Substring(0, 12)) during the check; next round"
             if ($batch.Count) { $null = Invoke-Git reset -q --hard $own }
-            if ($lock) { Exit-BuildLock $lock; $lock = $null }
+            if ($lock) { Exit-BuildLock $lock -Outcome 'next-round'; $lock = $null }
             continue
         }
         if ($DryRun) { $result = "DRY RUN: would push $((Get-Rev HEAD).Substring(0, 12)) onto $($base.Substring(0, 12))"; break }
@@ -360,11 +360,11 @@ try {
         }
         Write-Host "push_main: push rejected ($(($push.Out | Select-Object -Last 2) -join ' | ')); next round"
         if ($batch.Count) { $null = Invoke-Git reset -q --hard $own }
-        if ($lock) { Exit-BuildLock $lock; $lock = $null }
+        if ($lock) { Exit-BuildLock $lock -Outcome 'next-round'; $lock = $null }
     }
     if ($result -eq 'FAILED') { throw "push_main: gave up after $MaxRounds rounds; main kept moving" }
 } finally {
-    if ($lock) { Exit-BuildLock $lock; $lock = $null }
+    if ($lock) { Exit-BuildLock $lock -Outcome $(if ($result -match '^(PUSHED|DRY RUN|ALREADY ON MAIN)') { 'ok' } else { 'failed' }); $lock = $null }
     Remove-Pending $pending
 }
 Write-Host ("push_main: {0} in {1} s" -f $result, [int]((Get-Date) - $started).TotalSeconds)
