@@ -286,22 +286,14 @@ mod driving_state;
 use driving_state::*;
 mod frame_capture;
 use frame_capture::*;
+mod orbit_camera;
+use orbit_camera::*;
 
 const BUILD_REVISION: &str = match option_env!("GRID_BUILD_REVISION") {
     Some(value) => value,
     None => "unversioned",
 };
 
-#[derive(Resource, Clone)]
-struct Orbit {
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    target: Vec3,
-    scale: f32,
-}
-#[derive(Resource)]
-struct InitialOrbit(Orbit);
 #[derive(Component)]
 struct ViewerCamera;
 #[derive(Component)]
@@ -4073,15 +4065,6 @@ pub(crate) fn race_app(
     }
     Ok(Some(app))
 }
-fn camera_transform(orbit: &Orbit) -> Transform {
-    let target = orbit.target;
-    let offset = Vec3::new(
-        orbit.yaw.sin() * orbit.pitch.cos(),
-        orbit.pitch.sin(),
-        orbit.yaw.cos() * orbit.pitch.cos(),
-    ) * orbit.distance;
-    Transform::from_translation(target + offset).looking_at(target, Vec3::Y)
-}
 fn graphics_texture_state(images: Res<Assets<Image>>, mut emitted: Local<bool>) {
     if *emitted {
         return;
@@ -6362,70 +6345,6 @@ fn lap_time(seconds: f64) -> String {
         milliseconds / 1000 % 60,
         milliseconds % 1000
     )
-}
-fn update_orbit(
-    input: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
-    mut orbit: ResMut<Orbit>,
-    mut camera: Single<&mut Transform, With<ViewerCamera>>,
-    mut exit: MessageWriter<AppExit>,
-    initial: Res<InitialOrbit>,
-) {
-    let dt = time.delta_secs().min(0.1);
-    let speed = dt
-        * orbit.scale.clamp(1.0, 80.0)
-        * if input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight) {
-            5.0
-        } else {
-            1.0
-        };
-    let forward = *camera.forward();
-    let right = *camera.right();
-    if input.pressed(KeyCode::KeyW) {
-        orbit.target += forward * speed;
-    }
-    if input.pressed(KeyCode::KeyS) {
-        orbit.target -= forward * speed;
-    }
-    if input.pressed(KeyCode::KeyD) {
-        orbit.target += right * speed;
-    }
-    if input.pressed(KeyCode::KeyA) {
-        orbit.target -= right * speed;
-    }
-    if input.pressed(KeyCode::KeyE) {
-        orbit.target.y += speed;
-    }
-    if input.pressed(KeyCode::KeyQ) {
-        orbit.target.y -= speed;
-    }
-    if input.pressed(KeyCode::ArrowLeft) {
-        orbit.yaw -= dt;
-    }
-    if input.pressed(KeyCode::ArrowRight) {
-        orbit.yaw += dt;
-    }
-    if input.pressed(KeyCode::ArrowUp) {
-        orbit.pitch += dt;
-    }
-    if input.pressed(KeyCode::ArrowDown) {
-        orbit.pitch -= dt;
-    }
-    if input.pressed(KeyCode::PageUp) {
-        orbit.distance -= dt * orbit.scale;
-    }
-    if input.pressed(KeyCode::PageDown) {
-        orbit.distance += dt * orbit.scale;
-    }
-    orbit.pitch = orbit.pitch.clamp(-0.1, 1.4);
-    orbit.distance = orbit.distance.clamp(orbit.scale * 0.5, orbit.scale * 8.0);
-    if input.just_pressed(KeyCode::Home) {
-        *orbit = initial.0.clone();
-    }
-    if input.just_pressed(KeyCode::Escape) {
-        exit.write(AppExit::Success);
-    }
-    **camera = camera_transform(&orbit);
 }
 
 /// Bevy's plugins; with the `profile` feature its log plugin also carries the
