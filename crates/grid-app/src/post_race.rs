@@ -272,6 +272,8 @@ pub struct PostRace {
     /// it has shown ([`STAT_PAUSE`]).
     stat_page: usize,
     stat_time: f32,
+    /// Keep the last Stats page up until the quick no-replay fade is black.
+    stats_to_results: bool,
     /// Menu widget and popup sounds of the last steps (drained to the
     /// race's HUD sink by `update`).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
@@ -294,6 +296,7 @@ impl PostRace {
             repeat: Repeat::default(),
             stat_page: 0,
             stat_time: 0.,
+            stats_to_results: false,
             sounds: Vec::new(),
         }
     }
@@ -576,6 +579,9 @@ pub fn update(
     let dt = time.map_or(0., |t| t.delta_secs());
     if post.segment != driving.segment {
         let segment = driving.segment;
+        if post.stats_to_results && let Some(fade) = leave.overlay() {
+            fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_restart");
+        }
         post.reset(segment);
     }
     // A Pro Touge's first run ends without the results (touge_event).
@@ -626,7 +632,9 @@ pub fn update(
             replay.request_terminal(post.wreck_tick.map(crate::replay::seconds));
         }
     }
-    post.on_stats_time(dt);
+    if !post.stats_to_results {
+        post.on_stats_time(dt);
+    }
     let mut repeat = post.repeat;
     let mut nav = crate::pause_menu::nav(&actions, &mut repeat, dt);
     post.repeat = repeat;
@@ -637,8 +645,9 @@ pub fn update(
     // stats, drift scoreboard and results screens by itself (unattended checks); on the wreck
     // screen it retires and confirms, so an unattended career race still
     // reports a result.
-    if let Some(after) = crate::settings::diagnostics().results_continue
-        && driving.scripted_ticks.is_some()
+    let scripted_continue = crate::settings::diagnostics().results_continue
+        .filter(|_| driving.scripted_ticks.is_some());
+    if let Some(after) = scripted_continue
         && matches!(
             post.stage,
             Stage::Stats
@@ -662,10 +671,23 @@ pub fn update(
     }
     // The car is held while the screens are up (no gear edges leak).
     *shifts = ShiftQueue::default();
-    let leaving_stats = post.stage == Stage::Stats;
-    let command = if post.stage == Stage::FinishReplay {
+    let leaving_stats = post.stage == Stage::Stats && !post.stats_to_results;
+    let command = if post.stats_to_results {
+        if leave.overlay().is_some_and(|fade| !fade.is_black()) {
+            return;
+        }
+        post.stats_to_results = false;
+        if let Some(fade) = leave.overlay() {
+            fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_no_replay");
+        }
+        post.stage = post.first_results();
+        Some(Command::Finalize)
+    } else if post.stage == Stage::FinishReplay {
         // The replay owns even its exit frame. Advance here on the next
         // frame, also covering a request that could not start.
+        if let Some(fade) = leave.overlay() {
+            fade.fade_to_clear(crate::transition::Speed::Normal, "post_race_results");
+        }
         post.stage = post.first_results();
         Some(Command::Finalize)
     } else {
@@ -675,23 +697,26 @@ pub fn update(
     let Some(command) = command else {
         return;
     };
-    if command == Command::Finalize
-        && leaving_stats
-        && post.finish_replay
-        && !(driving.scripted_ticks.is_some() && crate::settings::diagnostics().results_continue.is_some())
-        && let Some(replay) = replay.as_mut()
-        && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
-    {
-        // Both c_post and f_post go through replay_enabled_check after
-        // the Stats looper and before the regular Results screen.
-        post.stage = Stage::FinishReplay;
-        replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
-        log_line!(
-            "drive_post_race version=1 segment={} tick={} stage=finish_replay",
-            driving.segment,
-            driving.runtime.ticks
-        );
-        return;
+    if command == Command::Finalize && leaving_stats && post.finish_replay && scripted_continue.is_none() {
+        if let Some(replay) = replay.as_mut()
+            && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
+        {
+            post.stage = Stage::FinishReplay;
+            replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
+            log_line!(
+                "drive_post_race version=1 segment={} tick={} stage=finish_replay",
+                driving.segment,
+                driving.runtime.ticks
+            );
+            return;
+        }
+        if let Some(fade) = leave.overlay() {
+            post.stage = Stage::Stats;
+            post.stat_page = post.stat_page.min(post.stat_kinds().len() - 1);
+            post.stats_to_results = true;
+            fade.fade_to_black(crate::transition::Speed::Quick, "post_race_no_replay");
+            return;
+        }
     }
     log_line!(
         "drive_post_race version=1 segment={} tick={} command={command:?} stage={:?}",

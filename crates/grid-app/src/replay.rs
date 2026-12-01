@@ -84,6 +84,16 @@ pub enum Choice {
     View(usize),
 }
 
+/// Post-finish replay boundaries share the race's overlay clock.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FinishFade {
+    Prepare,
+    Reveal,
+    Play,
+    Loop,
+    Exit,
+}
+
 pub struct Session {
     pub kind: Kind,
     pub origin: Origin,
@@ -95,6 +105,7 @@ pub struct Session {
     pub terminal: bool,
     pub player: player::Player,
     resume_paused: bool,
+    finish_fade: Option<FinishFade>,
     pub cameras: Vec<Choice>,
     pub camera: usize,
     /// The state shown this frame.
@@ -849,6 +860,7 @@ impl Replay {
             terminal,
             player: player::Player::new(start, end, from),
             resume_paused: paused,
+            finish_fade: None,
             cameras,
             camera: 0,
             shown: None,
@@ -1015,7 +1027,7 @@ pub fn install(app: &mut App, root: &std::path::Path, route: &grid_tools::route:
                 .before(crate::pause_menu::update)
                 .before(crate::post_race::update),
         )
-        .add_systems(Update, frame_camera.after(crate::drive_present))
+        .add_systems(Update, frame_camera.after(crate::drive_present).after(control))
         .add_systems(
             PostUpdate,
             present.before(bevy::transform::TransformSystems::Propagate),
@@ -1109,7 +1121,9 @@ pub fn control(
     post: Option<Res<crate::post_race::PostRace>>,
     cameras: Option<Res<crate::camera::Cameras>>,
     time: Option<Res<Time<Real>>>,
+    mut fade: Option<ResMut<crate::transition::Fade>>,
 ) {
+    use crate::transition::Speed;
     let replay = &mut *replay;
     replay.exited = false;
     let dt = time.map_or(0., |t| t.delta_secs()).min(0.1);
@@ -1145,6 +1159,13 @@ pub fn control(
             driving.paused = true;
             let s = replay.session.as_mut().unwrap();
             s.player.slow = crate::settings::diagnostics().replay_slow;
+            if kind == Kind::Full && origin == Origin::Results
+                && post.as_ref().is_some_and(|p| p.stage == crate::post_race::Stage::FinishReplay)
+                && let Some(fade) = fade.as_mut()
+            {
+                fade.cover();
+                s.finish_fade = Some(FinishFade::Prepare);
+            }
             let s = &*s;
             log_line!(
                 "drive_race_replay version=1 event=start kind={kind:?} origin={origin:?} segment={} tick={} from={:.3} start={:.3} end={:.3} slow={} terminal={} frames={} memory_bytes={} spooled_bytes={}",
@@ -1175,7 +1196,33 @@ pub fn control(
     if replay.frozen {
         return;
     }
-    if actions.pressed(Action::ReplayExit) {
+    if let Some(fade) = fade.as_mut() {
+        match session.finish_fade {
+            Some(FinishFade::Reveal) if !fade.done() => return,
+            Some(FinishFade::Reveal) => {
+                session.finish_fade = Some(FinishFade::Play);
+                log_line!("drive_race_replay version=1 event=finish_replay_ready");
+            }
+            Some(FinishFade::Loop | FinishFade::Exit) if !fade.is_black() => return,
+            Some(FinishFade::Loop) => {
+                session.player.time = session.player.loop_from;
+                session.last_time = None;
+                session.history = Default::default();
+                session.shots = None;
+                session.finish_fade = Some(FinishFade::Prepare);
+            }
+            _ => {}
+        }
+    } else {
+        session.finish_fade = None;
+    }
+    let preparing = session.finish_fade == Some(FinishFade::Prepare);
+    if session.finish_fade == Some(FinishFade::Exit) || (!preparing && actions.pressed(Action::ReplayExit)) {
+        if session.finish_fade == Some(FinishFade::Play) && let Some(fade) = fade.as_mut() {
+            fade.fade_to_black(Speed::Normal, "post_race_replay_exit");
+            session.finish_fade = Some(FinishFade::Exit);
+            return;
+        }
         let origin = session.origin;
         driving.paused = session.resume_paused;
         log_line!(
@@ -1183,16 +1230,15 @@ pub fn control(
             session.player.time
         );
         // `present` restores the live view and HUD this frame.
-        replay.ending = replay.session.take().map(|s| s.hidden);
-        replay.exited = true;
+        replay.finish();
         return;
     }
-    let step = input(&actions);
+    let step = if preparing { player::Input::default() } else { input(&actions) };
     let n = session.cameras.len().max(1);
-    if actions.pressed(Action::ReplayNextCamera) {
+    if !preparing && actions.pressed(Action::ReplayNextCamera) {
         session.camera = (session.camera + 1) % n;
     }
-    if actions.pressed(Action::ReplayPrevCamera) {
+    if !preparing && actions.pressed(Action::ReplayPrevCamera) {
         session.camera = (session.camera + n - 1) % n;
     }
     let busy = step != player::Input::default()
@@ -1201,10 +1247,16 @@ pub fn control(
     session.idle = if busy { 0. } else { session.idle + dt };
     let laps = std::mem::take(&mut session.laps);
     let before = session.player.time;
-    let event = session.player.step(step, f64::from(dt), &laps);
+    let event = if preparing { None } else { session.player.step(step, f64::from(dt), &laps) };
     session.laps = laps;
     if event == Some(player::Event::Loop) {
         log_line!("drive_race_replay version=1 event=loop time={:.3}", session.player.time);
+        if session.finish_fade == Some(FinishFade::Play) && let Some(fade) = fade.as_mut() {
+            // Hold the final shot; only reset to the first replay sample under black.
+            session.player.time = session.player.end;
+            session.finish_fade = Some(FinishFade::Loop);
+            fade.fade_to_black(Speed::Normal, "post_race_replay_loop");
+        }
     }
     let time = session.player.time;
     // Played forward: the crossed ticks run the tyre and whine models and
@@ -1226,6 +1278,10 @@ pub fn control(
     let activation = shown.as_ref().and_then(|s| replay.activation_at(s.tick));
     let session = replay.session.as_mut().unwrap();
     session.shown = shown;
+    if preparing && let Some(fade) = fade.as_mut() {
+        session.finish_fade = Some(FinishFade::Reveal);
+        fade.fade_to_clear(Speed::Normal, "post_race_replay");
+    }
     session.activation = activation;
     if !deformation.is_empty() {
         session.deformation = deformation;
@@ -1409,7 +1465,7 @@ pub fn present(
     >,
     mut ui: Query<
         (Entity, &mut Visibility),
-        (With<Node>, Without<ChildOf>, Without<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
+        (With<Node>, Without<ChildOf>, Without<Panel>, Without<crate::transition::Overlay>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
     >,
     mut panel: Query<(&mut Text, &mut Visibility), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
     viewer: Query<Entity, With<crate::ViewerCamera>>,

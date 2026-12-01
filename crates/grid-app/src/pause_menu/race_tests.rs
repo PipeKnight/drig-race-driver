@@ -701,9 +701,19 @@ fn finish_one_lap(route: &str) {
     );
     assert!(player.best.is_some());
     assert!(view.title.starts_with("post_race_stats_position"));
-    // Continue: the race is ended and classified.
+    // With no replay recording, Stats stays under the quick fade until black.
+    use crate::transition::Fade;
+    app.insert_resource(Fade::clear());
     tap(&mut app, KeyCode::Enter);
+    assert_eq!(post(&app).stage, Stage::Stats);
+    app.world_mut().resource_mut::<Fade>().advance_exact(0.25);
+    app.update();
+    assert_eq!(post(&app).stage, Stage::Stats);
+    app.world_mut().resource_mut::<Fade>().advance_exact(0.25);
+    app.update();
     assert_eq!(post(&app).stage, Stage::Results);
+    assert_eq!(app.world().resource::<Fade>().alpha(), 1.);
+    assert!(!app.world().resource::<Fade>().done());
     let d = app.world().resource::<Driving>();
     assert!(d.opponents.as_ref().unwrap().standings.over());
     // The marshal flags ran in the app: green at the start, chequered on the

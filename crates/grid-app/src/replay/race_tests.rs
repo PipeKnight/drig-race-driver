@@ -401,9 +401,12 @@ fn view_replay_plays_the_whole_race_from_the_results() {
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn the_finish_replay_keeps_results_hidden_until_exit() {
     use crate::post_race::Stage;
+    use crate::transition::Fade;
     big_stack(|| {
         let mut app = with_replay(race_app_with(DONINGTON, &["lac"], 1, true), DONINGTON);
         app.world_mut().resource_mut::<PostRace>().finish_replay = true;
+        app.insert_resource(Fade::clear());
+        let advance_fade = |app: &mut App, dt| app.world_mut().resource_mut::<Fade>().advance_exact(dt);
         let stage = |app: &App| app.world().resource::<PostRace>().stage;
         while stage(&app) == Stage::Hidden {
             frame(&mut app);
@@ -416,12 +419,53 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
         let session = replay(&app).session.as_ref().expect("finish replay");
         assert_eq!((session.kind, session.origin), (Kind::Full, Origin::Results));
         assert!(session.player.start < session.player.end);
+        let start = session.player.start;
+        assert!(app.world().resource::<Fade>().is_black());
         frame(&mut app);
+        let session = replay(&app).session.as_ref().unwrap();
+        assert!(session.shown.is_some());
+        assert_eq!(session.player.time, session.player.start);
+        assert_eq!(app.world().resource::<Fade>().alpha(), 1.);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(replay(&app).session.as_ref().unwrap().player.time, start);
         assert_eq!(ticks(&app), replay_tick);
         assert_eq!(stage(&app), Stage::FinishReplay);
+
+        advance_fade(&mut app, 0.5);
+        let end = {
+            let mut r = app.world_mut().resource_mut::<Replay>();
+            let player = &mut r.session.as_mut().unwrap().player;
+            player.time = player.end;
+            player.end
+        };
+        frame(&mut app);
+        assert_eq!(replay(&app).session.as_ref().unwrap().player.time, end);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(replay(&app).session.as_ref().unwrap().player.time, end);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(replay(&app).session.as_ref().unwrap().player.time, start);
+        assert_eq!(app.world().resource::<Fade>().alpha(), 1.);
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+
         tap(&mut app, KeyCode::Escape);
+        assert!(replay(&app).session.is_some());
+        assert_eq!(stage(&app), Stage::FinishReplay);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(stage(&app), Stage::FinishReplay);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
         assert!(replay(&app).session.is_none());
+        assert!(app.world().resource::<Fade>().is_black());
+        assert_eq!(stage(&app), Stage::FinishReplay, "the exit frame belongs to the replay");
+        frame(&mut app);
         assert_eq!(stage(&app), Stage::Results);
+        assert_eq!(app.world().resource::<Fade>().alpha(), 1.);
+        assert!(!app.world().resource::<Fade>().done(), "Results reveals under the same overlay");
         assert!(!app.world().resource::<PauseMenu>().open);
         assert!(app.world().resource::<Driving>().opponents.as_ref().unwrap().standings.over());
     });

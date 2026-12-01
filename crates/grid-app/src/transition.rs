@@ -154,6 +154,15 @@ impl Fade {
         self.play(TO_BLACK, speed, "fade_to_black", reason);
     }
 
+    /// Cover an immediate scene change before revealing the new view.
+    pub(crate) fn cover(&mut self) {
+        self.loading = false;
+        self.from = TO_BLACK;
+        self.to = TO_BLACK;
+        self.elapsed = 0.;
+        self.seconds = 0.;
+    }
+
     pub fn fade_to_clear(&mut self, speed: Speed, reason: &str) {
         self.loading = false;
         self.play(TO_CLEAR, speed, "fade_to_clear", reason);
@@ -193,7 +202,7 @@ impl Fade {
 struct LoadingText(String);
 
 #[derive(Component)]
-struct Overlay;
+pub(crate) struct Overlay;
 #[derive(Component)]
 struct Loading;
 #[derive(Component)]
@@ -306,7 +315,13 @@ pub fn install(app: &mut App, loading: &str, start: Start) {
     app.insert_resource(Fade::black(Some(start)))
         .insert_resource(LoadingText(loading.to_owned()))
         .add_systems(First, finish)
-        .add_systems(Update, (advance, (spawn, present).chain()).chain());
+        .add_systems(
+            Update,
+            (
+                advance.before(crate::replay::control).before(crate::post_race::update),
+                (spawn, present.after(crate::post_race::update).after(crate::replay::control)).chain(),
+            ).chain(),
+        );
     add_window_show(app);
 }
 
@@ -329,6 +344,10 @@ pub struct Leave<'w> {
 }
 
 impl Leave<'_> {
+    pub(crate) fn overlay(&mut self) -> Option<&mut Fade> {
+        self.fade.as_deref_mut()
+    }
+
     /// Back to the menu when the race came from it, else closes the app.
     pub fn event(&mut self) {
         let Some(fade) = self.fade.as_mut() else {

@@ -1017,9 +1017,18 @@ and jumps to the results discipline selector.
 The desktop regular grid race now uses a non-menu `FinishReplay` stage on leaving Stats
 when there is a readable recording. The same full replay player is used as for View
 Replay; Results is shown and the field classified after the replay exits. The replay
-exit frame does not also go to the post-race menu. The missing-recording and unattended
-results-check paths go directly to Results. The native Stats loop condition, exit fades,
-special-event branches and camera handoff still need their own mapping and playback.
+exit frame does not also go to the post-race menu.
+
+The Career and Race Day flow both use `overlay_fade_off` before replay play, `overlay_fade_on`
+on the replay's `NEXT` and `loop` links, and `overlay_fade_off_no_wait` around generic Results
+(Fnew-restore-the-post-race-overlay-tr-b8e6). These are the normal 1 s overlay events. The port
+starts covered, prepares the first replay sample, and reveals it before advancing replay time.
+On loop or exit it holds the replay shot until the overlay is black; it then rewinds or returns
+to Results, respectively. Regular finishes without a recording use the shipped `no_replay`
+overlay pair (`quickest`, 0.5 s each), with the Results menu becoming active as reveal starts.
+Unattended results checks and builds without the overlay retain the direct handoff.
+Results' separate View Replay pill, the native Stats loop condition, special-event branches and
+the camera handoff are still open for this presentation.
 
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey
