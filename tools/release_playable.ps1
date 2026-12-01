@@ -18,6 +18,10 @@ Steps, each skippable:
   merge      git merge --no-edit origin/main as the owner (no push).              -NoMerge
   prototype  tools\update_prototype.ps1 (source driving + app tests, release build;
              target\release\grid-app.exe, local\playtest\current-build.json).      -NoPrototype
+  player     tools\package_desktop.ps1 -OutDir local\release\<time>\player: the player build
+             (--no-default-features, target\player\release\grid-app.exe) beside the developer
+             prototype, with its notices, zip and SHA256SUMS for checking; never the published
+             local\release\vVERSION folder (backlog row 132).                   -NoPlayer
   gate       tools\build_gate.ps1 after building grid-soak (18-24 min); off unless -Gate.
              A failed gate stops the release before the copies.
   portable   target\release\grid-app.exe -> local\portable\GRID-Reassembly\target\release, and
@@ -57,6 +61,7 @@ param(
     [string]$DesktopDlaaConfig,
     [switch]$NoMerge,
     [switch]$NoPrototype,
+    [switch]$NoPlayer,
     [switch]$Gate,
     [switch]$NoPortable,
     [switch]$NoApk,
@@ -192,6 +197,7 @@ if($DesktopDlaaConfig){
 $plan = @()
 if (-not $NoMerge) { $plan += "merge $upstream $($upRev.Substring(0, 12)) into $($preHead.Substring(0, 12)) ($($newCommits.Count) new commits, $fRange)" }
 if (-not $NoPrototype) { $plan += 'update_prototype' }
+if (-not $NoPlayer) { $plan += "player build (package_desktop) into $releaseDir\player" }
 if ($Gate) { $plan += 'build gate' }
 if (-not $NoPortable) { $plan += "portable copy in $portable" }
 if (-not $NoApk) { $plan += "APKs of $($upRev.Substring(0, 12)): $Event$(if (-not $NoProfileApk) { ' + profile' })$(if (-not $NoPublicApk) { ' + public (signed, if the release key exists)' })" }
@@ -224,6 +230,20 @@ if (-not $NoPrototype) {
 }
 $exe = Join-Path $root 'target\release\grid-app.exe'
 $exeSha = if (Test-Path -LiteralPath $exe) { Get-Sha $exe } else { $null }
+
+# ---- player ------------------------------------------------------------------------------------
+# The release-for-players variant (no dev-tools) next to the developer prototype (row 132).
+$playerLine = 'not built (-NoPlayer)'
+if (-not $NoPlayer) {
+    Step 'player' {
+        $log = Join-Path $releaseDir 'package_desktop.log'
+        $code = Invoke-Script $log (Join-Path $root 'tools\package_desktop.ps1') "-OutDir `"$releaseDir\player`""
+        $verdict = Get-Content -LiteralPath $log | Where-Object { $_ -match '^package=' } | Select-Object -Last 1
+        if ($code -ne 0) { throw "release: player build failed ($verdict); see $log" }
+        $sha = if ($verdict -match 'sha256=([0-9a-f]{64})') { $Matches[1] } else { '?' }
+        $script:playerLine = "target\player\release\grid-app.exe sha256 $sha, packaged in local/release/$stamp/player"
+    }
+}
 
 # ---- gate --------------------------------------------------------------------------------------
 $gateLine = 'not run'
@@ -432,6 +452,7 @@ $md.Add("FNNN Playable $($head.Substring(0, 12)) with $fRange, portable copy and
 $md.Add("- Main checkout: $($preHead.Substring(0, 12)) + merge of $upstream $($upRev.Substring(0, 12)) -> $($head.Substring(0, 12)) (not pushed). New commits: $($newCommits.Count), $fRange.")
 if ($build) { $md.Add("- PC prototype: $($build.display_revision), grid-app.exe sha256 $($build.executable_sha256), $((Get-Item -LiteralPath $exe).Length) bytes; update_prototype source driving and app tests passed; $($build.rustc).") }
 elseif ($exeSha) { $md.Add("- PC prototype not rebuilt; current grid-app.exe sha256 $exeSha.") }
+$md.Add("- Player build (no dev-tools): $playerLine.")
 if ($Gate) { $md.Add("- Build gate: $gateLine.") }
 $md.Add("- Desktop features: $(if($build){@($build.desktop_features) -join ','}else{'not rebuilt'}); native runtime acceptance is separate.")
 $md.Add("- Portable copy: $portableLine.")

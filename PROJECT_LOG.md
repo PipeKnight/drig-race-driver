@@ -159,7 +159,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
   `DRIG-data` beside the exe, player flags (`--help`, docs/SETTINGS.md section 6), exe, notices .txt and SHA256SUMS (no zip) from
-  `tools/package_desktop.ps1`. Open: career not in the menu, career window preferences (row 147), developer flags still parse, in-app update.
+  `tools/package_desktop.ps1`. In-app update (row 131, docs/UPDATES.md): ask-first daily check of the GitHub releases, verified download, swap with health check and rollback (Windows exe, Linux AppImage); untested across two real releases, no minisign key yet. Open: career not in the menu, career window preferences (row 147), developer flags still parse, single Android APK.
 - macOS F577: native arm64 release build and code-only `DRIG.app` packaging pass
   on macOS 15.7.7, with no engine changes. CLI help and the menu's expected
   missing-installation exit pass; Finder launch, graphics, input, audio and
@@ -195,7 +195,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 Owner-approved, deferred and waiting work is listed in [docs/OWNER_QUEUE.md](docs/OWNER_QUEUE.md);
 `py -I tools/owner_queue.py` prints it with the open owner rows of the backlog (F1042). Startable now
-(2026-12-01): spatial audio, rows 154 and 142 (Q4); distribution, rows 130-132 and 135 (Q5); the career
+(2026-12-01): spatial audio, rows 154 and 142 (Q4); distribution follow-ups of Q5 (owner checks listed there); the career
 event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 ## Where to look
@@ -219,6 +219,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
 | [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
 | [F1088](log/F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
@@ -278,7 +279,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
 | [F1033](log/F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
 | [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
-| [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

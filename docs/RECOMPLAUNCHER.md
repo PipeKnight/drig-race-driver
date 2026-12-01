@@ -38,9 +38,9 @@ without arguments would otherwise put `DRIG-data` next to `usr/bin/drig`.
 
 ## 3. Updates
 
-DRIG has no update check: no network code, manual updates only ([PLAYER_README.md](PLAYER_README.md)
-"Updating"). The planned in-app check (backlog row 131) must stay off when `RECOMPLAUNCHER=1`;
-the launcher updates the game itself.
+DRIG's in-app update check ([UPDATES.md](UPDATES.md), backlog row 131) stays off when
+`RECOMPLAUNCHER=1`: it never asks, never sends a request and never replaces files. The launcher
+updates the game itself.
 
 ## 4. Where the manifest goes
 

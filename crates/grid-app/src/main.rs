@@ -30,6 +30,9 @@ mod dev;
 // the Android library keeps just the quick-start parts.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod player;
+// In-app update (docs/UPDATES.md); off on Android.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod update;
 mod object_materials;
 mod water;
 mod water_probe;
@@ -452,7 +455,7 @@ fn main() {
                 done(if dev::var("GRID_FRONT_END").is_ok_and(|v| v == "processes") {
                     event_menu::supervise(&args)
                 } else {
-                    front_end_host::run(&args)
+                    front_end_host::run(&args).map(|code| update::after_exit(code, &args))
                 })
             }
         }

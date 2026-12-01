@@ -65,7 +65,8 @@ With no flags the menu opens.
   --help                print this text
 
 Settings can also be written in DATA_DIR/settings.ini (docs/SETTINGS.md);
-flags override them for this run. In-game updates are not available yet.
+flags override them for this run. The menu can look for new DRIG versions
+on GitHub and install them after asking (docs/UPDATES.md, [update] check).
 "
     )
 }

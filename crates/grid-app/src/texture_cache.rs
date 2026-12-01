@@ -1,12 +1,18 @@
 //! Private ETC2 texture cache for GPUs without BC (P8, docs/PLATFORMS_AND_INPUT_RESEARCH.md 7.2).
 //! The first load of each BC texture decodes its levels, encodes them as
 //! ETC2 RGB8 (or ETC2 RGBA8 with EAC alpha when any texel is not opaque)
-//! and writes one KTX2 file. Later loads read that file. Files are a
+//! and appends the KTX2 file to one pack file. Later loads read it from there. Files are a
 //! derivative of the user's own installation and stay in
 //! `<data dir>/texture-cache` (`local/texture-cache` in the owner's checkout).
 use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    collections::HashMap,
+    fs::{File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Instant,
 };
 
@@ -16,7 +22,6 @@ const ENCODER_VERSION: u32 = 1;
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 static ENCODE_NANOS: AtomicU64 = AtomicU64::new(0);
-static TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn dir() -> PathBuf {
     crate::settings::data_dir().join("texture-cache")
@@ -46,9 +51,8 @@ pub(crate) fn ktx2(
     levels: u32,
     bc_alpha: bool,
 ) -> Result<Vec<u8>, String> {
-    let name = format!("{:016x}-{}-v{ENCODER_VERSION}.ktx2", fnv1a(dds), dds.len());
-    let path = dir().join(name);
-    if let Ok(bytes) = grid_formats::game_fs::read(&path) {
+    let key = (fnv1a(dds), dds.len() as u64);
+    if let Some(bytes) = with_pack(|pack| pack.get(key)) {
         HITS.fetch_add(1, Ordering::Relaxed);
         return Ok(bytes);
     }
@@ -67,20 +71,134 @@ pub(crate) fn ktx2(
     let bytes = write_ktx2(width, height, &encoded, alpha);
     ENCODE_NANOS.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
     MISSES.fetch_add(1, Ordering::Relaxed);
-    // Write then rename, so a partly written file is never read.
-    let temp = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        TEMP.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = std::fs::create_dir_all(dir())
-        .and_then(|()| std::fs::write(&temp, &bytes))
-        .and_then(|()| std::fs::rename(&temp, &path));
-    if let Err(error) = written {
-        bevy::log::warn!("texture cache {}: {error}", path.display());
-        let _ = std::fs::remove_file(&temp);
+    if let Some(Err(error)) = with_pack(|pack| Some(pack.put(key, &bytes))) {
+        bevy::log::warn!("texture cache {}: {error}", dir().display());
     }
     Ok(bytes)
+}
+
+/// The cache's one pack file, opened on first use; None when the folder
+/// cannot be created (the texture is then encoded on every load).
+fn with_pack<T>(f: impl FnOnce(&mut Pack) -> Option<T>) -> Option<T> {
+    static PACK: Mutex<Option<Option<Pack>>> = Mutex::new(None);
+    let mut pack = PACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pack = pack.get_or_insert_with(|| match Pack::open(&dir()) {
+        Ok(pack) => Some(pack),
+        Err(error) => {
+            bevy::log::warn!("texture cache {}: {error}", dir().display());
+            None
+        }
+    });
+    f(pack.as_mut()?)
+}
+
+/// All cached textures in one append-only file, `etc2-v<version>.pack`
+/// (backlog row 130: few files per install, so deleting the data folder is
+/// quick). Each record is a 24-byte header (`DRT1`, the FNV-1a hash and the
+/// length of the source DDS, the KTX2 length, all little-endian) and the KTX2 bytes. A
+/// record cut short by a crash is dropped when the pack opens. Earlier builds
+/// wrote one `<hash>-<len>-v1.ktx2` file per texture; the first open
+/// moves those into the pack and deletes them, with any other version's files.
+struct Pack {
+    path: PathBuf,
+    index: HashMap<(u64, u64), (u64, u32)>,
+}
+
+const RECORD: [u8; 4] = *b"DRT1";
+const HEADER: u64 = 24;
+
+impl Pack {
+    fn open(dir: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(format!("etc2-v{ENCODER_VERSION}.pack"));
+        let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+        let len = file.metadata()?.len();
+        let mut index = HashMap::new();
+        let mut at = 0;
+        let mut header = [0u8; HEADER as usize];
+        while at + HEADER <= len {
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut header)?;
+            let size = u32::from_le_bytes(header[20..24].try_into().unwrap());
+            if header[..4] != RECORD || at + HEADER + u64::from(size) > len {
+                break;
+            }
+            let hash = u64::from_le_bytes(header[4..12].try_into().unwrap());
+            let source = u64::from_le_bytes(header[12..20].try_into().unwrap());
+            index.entry((hash, source)).or_insert((at + HEADER, size));
+            at += HEADER + u64::from(size);
+        }
+        if at < len {
+            println!("texture_cache pack={} dropped_tail_bytes={}", path.display(), len - at);
+            file.set_len(at)?;
+        }
+        let mut pack = Self { path, index };
+        pack.tidy(dir);
+        Ok(pack)
+    }
+
+    /// Moves the old one-file-per-texture cache into the pack and deletes
+    /// what this version cannot use.
+    fn tidy(&mut self, dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let (mut moved, mut removed) = (0, 0);
+        let current = format!("-v{ENCODER_VERSION}.ktx2");
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == self.path {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let old_file = name
+                .strip_suffix(&current)
+                .and_then(|stem| stem.split_once('-'))
+                .and_then(|(hash, len)| Some((u64::from_str_radix(hash, 16).ok()?, len.parse().ok()?)));
+            if let Some(key) = old_file
+                && let Ok(bytes) = std::fs::read(&path)
+                && self.put(key, &bytes).is_ok()
+            {
+                moved += 1;
+            }
+            let stale = old_file.is_some()
+                || name.ends_with(".ktx2")
+                || name.ends_with(".tmp")
+                || (name.starts_with("etc2-v") && name.ends_with(".pack"));
+            if stale && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        if moved + removed > 0 {
+            println!("texture_cache pack={} moved={moved} removed={removed}", self.path.display());
+        }
+    }
+
+    fn get(&self, key: (u64, u64)) -> Option<Vec<u8>> {
+        let &(at, size) = self.index.get(&key)?;
+        let mut file = File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let mut bytes = vec![0; size as usize];
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    /// Appends one record in a single write, at the file's current end.
+    fn put(&mut self, key: (u64, u64), bytes: &[u8]) -> std::io::Result<()> {
+        if self.index.contains_key(&key) {
+            return Ok(());
+        }
+        let size = u32::try_from(bytes.len()).map_err(std::io::Error::other)?;
+        let mut record = Vec::with_capacity(HEADER as usize + bytes.len());
+        record.extend_from_slice(&RECORD);
+        record.extend_from_slice(&key.0.to_le_bytes());
+        record.extend_from_slice(&key.1.to_le_bytes());
+        record.extend_from_slice(&size.to_le_bytes());
+        record.extend_from_slice(bytes);
+        let mut file = OpenOptions::new().write(true).open(&self.path)?;
+        let at = file.seek(SeekFrom::End(0))?;
+        file.write_all(&record)?;
+        self.index.insert(key, (at + HEADER, size));
+        Ok(())
+    }
 }
 
 /// One level, block rows split over the available threads.
@@ -219,6 +337,38 @@ mod tests {
             let expected: Vec<u8> = levels.concat();
             assert_eq!(data, expected);
         }
+    }
+
+    /// One pack holds every texture, survives a reopen, drops a cut record
+    /// and takes over the old per-texture files.
+    #[test]
+    fn pack_stores_reopens_and_migrates() {
+        let dir = std::env::temp_dir().join(format!("drig-texture-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("00000000000000ab-77-v{ENCODER_VERSION}.ktx2")), b"old file").unwrap();
+        std::fs::write(dir.join("00000000000000cd-5-v0.ktx2"), b"other version").unwrap();
+        std::fs::write(dir.join("x.12-3.tmp"), b"temp").unwrap();
+        let mut pack = Pack::open(&dir).unwrap();
+        assert_eq!(pack.get((0xab, 77)).as_deref(), Some(&b"old file"[..]));
+        pack.put((1, 2), b"first").unwrap();
+        pack.put((3, 4), b"second").unwrap();
+        pack.put((1, 2), b"ignored").unwrap();
+        assert_eq!(pack.get((1, 2)).as_deref(), Some(&b"first"[..]));
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [std::ffi::OsString::from(format!("etc2-v{ENCODER_VERSION}.pack"))]);
+        // A crash in the middle of a record: the reopen keeps the whole ones.
+        let path = pack.path.clone();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"DRT1 cut").unwrap();
+        drop(file);
+        let good = std::fs::metadata(&path).unwrap().len() - 8;
+        let pack = Pack::open(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), good);
+        assert_eq!(pack.get((3, 4)).as_deref(), Some(&b"second"[..]));
+        assert_eq!(pack.get((0xab, 77)).as_deref(), Some(&b"old file"[..]));
+        assert_eq!(pack.index.len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

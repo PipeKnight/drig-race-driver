@@ -774,6 +774,8 @@ pub enum Row {
     Difficulty,
     Grid,
     Continue,
+    /// The first row while a new DRIG version is known (update.rs).
+    Update,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -782,6 +784,10 @@ pub enum Command {
     Go(Choice),
     /// Yes on the exit prompt (Back, then Yes): close the game.
     Quit,
+    /// Select on the update row (update::select).
+    Update,
+    /// The answer to the update question (update::answer).
+    UpdateAnswer(bool),
 }
 
 /// The menu's state: the catalog, the current choice and the cursor.
@@ -796,6 +802,11 @@ pub struct Menu {
     /// The exit prompt (`pc_exit_prompt_*`) Back opens on this top screen:
     /// the selected answer, 0 = No, 1 = Yes (row 159).
     exit_prompt: Option<usize>,
+    /// The open prompt is the update question, not the exit prompt
+    /// (docs/UPDATES.md).
+    update_prompt: bool,
+    /// The update row's value (update::row); None: no row.
+    update_row: Option<String>,
 }
 
 fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
@@ -822,6 +833,8 @@ impl Menu {
             repeat: Repeat::default(),
             sounds: Vec::new(),
             exit_prompt: None,
+            update_prompt: false,
+            update_row: None,
         }
         .at_continue()
     }
@@ -842,7 +855,11 @@ impl Menu {
     /// (difficulty, grid position) and Continue.
     pub fn rows(&self) -> Vec<Row> {
         let t = self.kind();
-        let mut rows = vec![Row::Discipline, Row::Car];
+        let mut rows = Vec::new();
+        if self.update_row.is_some() {
+            rows.push(Row::Update);
+        }
+        rows.extend([Row::Discipline, Row::Car]);
         if self.catalog.liveries(&self.choice.car).len() > 1 {
             rows.push(Row::Livery);
         }
@@ -942,15 +959,30 @@ impl Menu {
                 c.difficulty = step_in(&levels, &c.difficulty, right);
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::Continue => {}
+            Row::Continue | Row::Update => {}
         }
+    }
+
+    /// Shows, changes or removes the update row; the cursor stays on its row.
+    pub(crate) fn set_update(&mut self, text: Option<String>) {
+        if text.is_some() != self.update_row.is_some() {
+            self.cursor = if text.is_some() { self.cursor + 1 } else { self.cursor.saturating_sub(1) };
+        }
+        self.update_row = text;
+    }
+
+    /// The update question (`ask` mode), No selected.
+    pub(crate) fn ask_update(&mut self) {
+        self.exit_prompt = Some(0);
+        self.update_prompt = true;
     }
 
     /// One frame of input; queues its widget sound in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
         let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
         let command = self.navigate(nav);
-        let side = self.exit_prompt.is_none() && self.rows().get(self.cursor) != Some(&Row::Continue);
+        let side = self.exit_prompt.is_none()
+            && !matches!(self.rows().get(self.cursor), Some(Row::Continue | Row::Update));
         let place = command.is_some() || prompt.is_some() != self.exit_prompt.is_some();
         let cue = crate::hud_sound::menu_cue(&nav, place, self.cursor != cursor || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b), self.choice != choice, side);
         self.sounds.extend(cue);
@@ -967,7 +999,15 @@ impl Menu {
             }
             if nav.back || (nav.select && answer == 0) {
                 self.exit_prompt = None;
+                // The update question: No saves `off`, Back asks next start.
+                if std::mem::take(&mut self.update_prompt) && !nav.back {
+                    return Some(Command::UpdateAnswer(false));
+                }
             } else if nav.select {
+                if std::mem::take(&mut self.update_prompt) {
+                    self.exit_prompt = None;
+                    return Some(Command::UpdateAnswer(true));
+                }
                 return Some(Command::Quit);
             }
             return None;
@@ -990,6 +1030,9 @@ impl Menu {
         if nav.select {
             if row == Row::Continue {
                 return Some(Command::Go(self.choice.clone()));
+            }
+            if row == Row::Update {
+                return Some(Command::Update);
             }
             // Select on a value row moves on, towards Continue.
             self.cursor = (self.cursor + 1).min(n - 1);
@@ -1028,6 +1071,9 @@ impl Menu {
                 return None;
             }
             self.exit_prompt = None;
+            if std::mem::take(&mut self.update_prompt) {
+                return Some(Command::UpdateAnswer(index == 1));
+            }
             return (index == 1).then_some(Command::Quit);
         }
         let rows = self.rows();
@@ -1038,6 +1084,9 @@ impl Menu {
         }
         if row == Row::Continue {
             return Some(Command::Go(self.choice.clone()));
+        }
+        if row == Row::Update {
+            return Some(Command::Update);
         }
         self.change(row, true);
         None
@@ -1053,6 +1102,16 @@ impl Menu {
                 .enumerate()
                 .map(|(i, (id, fallback))| (l(id, fallback), String::new(), true, i == answer))
                 .collect();
+            if self.update_prompt {
+                return View {
+                    title: "Updates".into(),
+                    subtitle: "Look for new DRIG versions on GitHub once a day? Only the request is sent; \
+                        nothing installs without your choice."
+                        .into(),
+                    rows,
+                    help: "Select: choose    Back: ask next time".into(),
+                };
+            }
             return View {
                 title: l("pc_exit_prompt_title", "Exit Game"),
                 subtitle: l("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?"),
@@ -1120,6 +1179,7 @@ impl Menu {
                         l(c.grid.label_id(), c.grid.key()),
                     ),
                     Row::Continue => (l("raceday_buttontext_to_race", "Continue"), String::new()),
+                    Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
                 };
                 (name, value, true, i == self.cursor)
             })
@@ -1579,6 +1639,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if quick {
         app.insert_resource(QuickGo(false));
     }
+    // The update check and question (docs/UPDATES.md): not in a quick start
+    // or a GRID_MENU_AUTO run.
+    if !quick && auto_ticks().is_none() {
+        app.insert_resource(crate::update::config(&profile, data.join("settings.ini")));
+    }
     app.insert_resource(menu)
         .insert_resource(labels)
         .insert_resource(Saving {
@@ -1631,9 +1696,9 @@ struct RowText(usize);
 #[derive(Component)]
 struct Help;
 
-/// The most rows a type shows (Discipline..Route, Laps, Time, Opponents,
-/// Direction, Difficulty, Grid Position, Continue).
-const ROWS: usize = 11;
+/// The most rows a type shows (Update, Discipline..Route, Laps, Time,
+/// Opponents, Direction, Difficulty, Grid Position, Continue).
+const ROWS: usize = 12;
 
 /// The pause menu's panel look (AUTHORED, docs/PAUSE_MENU.md), full screen.
 fn spawn(mut commands: Commands) {
@@ -1707,10 +1772,22 @@ fn update(
     mut done: Local<bool>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
     quick: Option<ResMut<QuickGo>>,
+    updates: Option<Res<crate::update::Config>>,
 ) {
     if *done || fade.leaving() {
         return;
     }
+    // In-app update (docs/UPDATES.md): the health report of a new version,
+    // the daily check, the question once per run, the row.
+    crate::update::tick(updates.as_deref(), time.elapsed_secs());
+    if let Some(config) = updates.as_deref()
+        && menu.exit_prompt.is_none()
+        && crate::update::ask_due(config)
+    {
+        menu.ask_update();
+        log_line!("drive_event_menu version=1 event=update_prompt");
+    }
+    menu.set_update(crate::update::row());
     let mut repeat = menu.repeat;
     let mut nav = crate::pause_menu::nav(&actions, &mut repeat, time.delta_secs());
     menu.repeat = repeat;
@@ -1778,6 +1855,22 @@ fn update(
                     warn!("event not started: {error}");
                     log_line!("drive_event_menu version=1 event=go_failed error={error:?}");
                 }
+            }
+        }
+        Some(Command::Update) => {
+            if crate::update::select() == crate::update::Selected::Restart {
+                *done = true;
+                log_line!("drive_event_menu version=1 event=update_restart");
+                fade.leave(
+                    crate::transition::Next::Code(crate::update::RESTART as u8),
+                    crate::transition::Speed::Quick,
+                    "update_restart",
+                );
+            }
+        }
+        Some(Command::UpdateAnswer(yes)) => {
+            if let Some(config) = updates.as_deref() {
+                crate::update::answer(yes, config);
             }
         }
         Some(Command::Quit) => {

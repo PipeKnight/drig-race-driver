@@ -13,6 +13,13 @@ bevy = { version = "=0.19.1", default-features = false, features = ["3d", "ui_be
 # Timestamp queries for the frame split (src/frame_split.rs); the version
 # Bevy 0.19.1 uses.
 wgpu = { version = "=29.0.4", default-features = false }
+# In-app update (src/update.rs, docs/UPDATES.md): the SHA-256 of a release
+# file and its optional minisign signature, both pure Rust. Built on every
+# target to keep update.rs free of cfg, though Android never updates in-app.
+sha2 = "0.10"
+minisign-verify = "0.3"
+# The release list of GitHub's API (already in the lock through Bevy).
+serde_json = "1"
 
 # Android (P9, docs/ANDROID.md): GameActivity loads libgrid_android.so, built
 # by tools/build_android.ps1 with `cargo ndk ... build --lib`. src/lib.rs is

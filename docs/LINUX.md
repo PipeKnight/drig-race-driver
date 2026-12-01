@@ -122,3 +122,28 @@ Not tested:
 The game folder can also be set as `[game] root = PATH` in the data folder's `settings.ini`
 (docs/SETTINGS.md); `--game-root` overrides it. The player build ignores the `GRID_GAME_ROOT`
 variable, like every `GRID_*` variable (F906).
+
+## Checklist for a real Linux machine (row 135, owner)
+
+Nothing below has been run yet; row 135 stays open until it has. Use the release tarball or
+AppImage of the version under test, a GRID installation the player owns, and a terminal, so the
+run log stays on screen (start from a file manager instead to check the `DRIG-data/playtest` log).
+Note the distribution, kernel, desktop session (`echo $XDG_SESSION_TYPE`), GPU and driver
+(`vulkaninfo --summary`), and the audio server (`pactl info | grep 'Server Name'`).
+
+| # | Step | Pass when |
+|---|---|---|
+| 1 | `./drig --version`, `./drig --help` | version and revision print, rc 0 |
+| 2 | `./drig` (no arguments; Steam library with GRID in a standard place) | the menu opens; log has `renderer adapter=…` naming the real GPU and `backend=Vulkan`, not llvmpipe |
+| 3 | The same with `--game-root PATH` for a copy outside Steam | the menu opens; `--list-tracks` lists 77 routes |
+| 4 | One race each on Donington, a street track (Washington or Yokohama) and a night track, 3 laps | no missing-texture or case-miss lines in the log (`grep -i "missing\|not found"`); frame rate in the `frame_stats` lines (F9 shows it) |
+| 5 | Sound: menu clicks, engine, tyres, collisions, the volume in the pause menu | audible on PipeWire or PulseAudio; no `cannot find card` line |
+| 6 | Pad: an Xbox or PlayStation pad, then a second pad plugged in during the menu | the menu and the car respond; steering, throttle and brake are analogue; rumble if the pad has it |
+| 7 | Wheel (if any) | steering and pedals respond. Force feedback is Windows-only today (DirectInput, docs/FORCE_FEEDBACK.md); note what the wheel does |
+| 8 | Wayland and X11 sessions (log out and pick the other) | both open, go fullscreen with `--fullscreen` and return to the desktop on exit |
+| 9 | AppImage double-clicked in the file manager, and `--appimage-extract-and-run` | starts; `DRIG-data` appears next to the `.AppImage` |
+| 10 | Steam Deck (if available), desktop mode | as 2, 4, 5 and 6 with the built-in controls |
+| 11 | Update check (from the first release after v0.1.1 that has it, docs/UPDATES.md): answer Yes, install the next release from the menu with the AppImage | the AppImage is replaced, the new version starts; the tarball only links to the release page |
+
+Send back the log files of the failing steps (`DRIG-data/playtest/*.log`, or the terminal output)
+and the notes above; they contain no personal data beyond file paths.

@@ -7,8 +7,10 @@ DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the RecompLaunche
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_desktop.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_desktop.ps1 -NoBuild
 
-Builds `cargo build --release --locked -p grid-app --bin grid-app --no-default-features` under the
-machine-wide build lock with GRID_BUILD_REVISION set to the checkout's revision (12 hex digits,
+Builds `cargo build --release --locked -p grid-app --bin grid-app --no-default-features
+--target-dir target\player` under the machine-wide build lock (its own target dir, so the player exe
+target\player\release\grid-app.exe never replaces the developer build target\release\grid-app.exe;
+backlog row 132) with GRID_BUILD_REVISION set to the checkout's revision (12 hex digits,
 "-dirty" when the work tree has changes), then writes the release files into the MAIN checkout's
 local\release\vVERSION\ (the default -OutDir), whichever worktree runs it. Owner rule of 2026-11-24:
 the exe is published directly and the licence notices travel as one plain-text file. Owner rule of
@@ -50,7 +52,8 @@ $revision = (& git -C $root rev-parse HEAD).Trim().Substring(0, 12)
 $dirty = [bool](& git -C $root status --porcelain --untracked-files=no)
 if ($dirty) { $revision += '-dirty' }
 
-$exe = Join-Path $root 'target\release\grid-app.exe'
+# The player build has its own final folder; intermediates stay in the shared build-dir.
+$exe = Join-Path $root 'target\player\release\grid-app.exe'
 if (-not $NoBuild) {
     $env:GRID_BUILD_REVISION = $revision
     $buildLog = Join-Path $env:TEMP "drig-package-build-$PID.log"
@@ -58,7 +61,7 @@ if (-not $NoBuild) {
     # "Compiling ..." line would end the script.
     $ErrorActionPreference = 'Continue'
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_lock.ps1') -HoldMinutes $HoldMinutes `
-        cargo build --release --locked -p grid-app --bin grid-app --no-default-features *> $buildLog
+        cargo build --release --locked -p grid-app --bin grid-app --no-default-features --target-dir (Join-Path $root 'target\player') *> $buildLog
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($code -ne 0) { Fail "build exit=$code log=$buildLog" }

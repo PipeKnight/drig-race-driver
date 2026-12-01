@@ -87,8 +87,15 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
 
 ## Updating
 
-In-game updates are not available yet. Download the new exe into the same
-folder and delete the old one: both versions use the same DRIG-data.
+The first time the menu opens, DRIG asks whether it may look for new versions
+on GitHub once a day. With Yes, a newer release shows as the first menu row:
+select it to download and check the new exe, select again to restart into it.
+If the new version does not start, the old one comes back by itself. Only DRIG's
+own release files are downloaded, never game files. To change your answer, set
+`[update] check = on` or `off` in `DRIG-data/settings.ini` (docs/UPDATES.md).
+
+You can always update by hand: download the new exe into the same folder and
+delete the old one. Both versions use the same DRIG-data.
 
 ## Android
 

@@ -686,10 +686,10 @@ Code:
 - Diagnostics `texture_fallback = etc2` forces ETC2; `on` or `rgba8` forces RGBA8 (docs/SETTINGS.md; legacy `GRID_TEXTURE_FALLBACK=etc2|rgba8|1`). A forced ETC2 on a GPU without it falls back to RGBA8 and says so.
 
 **Cache.**
-- The first load of a BC1/BC3 texture decodes all its levels (7.2), encodes each level with ETC2 and writes one KTX2 file. Later loads read the file, and Bevy's own KTX2 loader (already enabled by the `3d` feature) builds the image.
-- Name: `<FNV-1a 64 of the DDS bytes>-<length>-v<encoder version>.ktx2`. The version is bumped when the encoder output changes.
+- The first load of a BC1/BC3 texture decodes all its levels (7.2), encodes each level with ETC2 and appends one KTX2 file to the cache's pack. Later loads read it from the pack, and Bevy's own KTX2 loader (already enabled by the `3d` feature) builds the image.
+- One pack per encoder version, `etc2-v<encoder version>.pack` (backlog row 130: few files per install). Each record is a 24-byte header (`DRT1`, the FNV-1a 64 hash and length of the DDS bytes, the KTX2 length) and the KTX2 bytes. The version is bumped when the encoder output changes; the first open deletes other versions' packs.
 - Directory: `<data dir>/texture-cache` from P5's `settings::data_dir()`, which is the ignored `local/texture-cache` in the owner's checkout. On Android it should be the app cache directory (P9/P10).
-- The file is written to a temporary name, then renamed. A failed write only warns.
+- A record is appended in one write; a record cut short by a crash is dropped when the pack opens. A failed write only warns. Builds before the pack wrote one `<hash>-<length>-v<version>.ktx2` file per texture; the first open moves the current version's files into the pack and deletes the rest (`texture_cache pack=… moved=… removed=…`).
 - The KTX2 file is standard: vkFormat 148 (`ETC2_R8G8B8_SRGB`) or 152 (`ETC2_R8G8B8A8_SRGB`), a basic DFD (`KHR_DF_MODEL_ETC2`, sRGB, one COLOR sample or ALPHA + COLOR), no supercompression, levels stored smallest first, 8/16-byte aligned.
 - Format per texture: RGBA8 + EAC when any texel of any level is not opaque. This includes BC1 punch-through textures. Otherwise RGB8, so an opaque BC3 texture drops to 4 bpp.
 - Encoding uses all CPU threads, split by block rows. It runs during `Startup` on first use; this is "import on first launch". A separate import tool with progress belongs to P10.

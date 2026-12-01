@@ -566,6 +566,11 @@ pub struct Settings {
     pub osd_dials: Option<bool>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
+    /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
+    /// build's default, update.rs `mode`).
+    pub update_check: Option<String>,
+    /// `[update] last_check`: Unix seconds of the last update request.
+    pub update_last_check: Option<u64>,
     /// `[video] render_height`: `auto`, `native` or rows (render_scale.rs).
     pub render_height: Option<crate::render_scale::RenderHeight>,
     /// `[video] render_height_version`: [`RENDER_HEIGHT_VERSION`] once the
@@ -685,6 +690,7 @@ impl Settings {
                     "video",
                     "camera",
                     "diagnostics",
+                    "update",
                 ]
                 .contains(&section.as_str())
                 {
@@ -980,6 +986,16 @@ impl Settings {
                     })
                 }
                 ("front_end", "show") => self.front_end = Some(on(&key, value).map_err(at)?),
+                ("update", "check") => {
+                    let v = value.to_ascii_lowercase();
+                    if !["ask", "on", "off"].contains(&v.as_str()) {
+                        return Err(at("`check` needs ask, on or off".into()));
+                    }
+                    self.update_check = Some(v);
+                }
+                ("update", "last_check") => {
+                    self.update_last_check = Some(value.parse().map_err(|_| at(number(&key)))?)
+                }
                 ("camera", "cockpit_fov" | "bonnet_fov" | "chase_fov") => {
                     *match key.as_str() {
                         "cockpit_fov" => &mut self.cockpit_fov,
