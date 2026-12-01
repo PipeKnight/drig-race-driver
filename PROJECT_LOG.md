@@ -69,7 +69,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   grid-relative world anchor (F1059). The integrated
   navigation, loading, start and finish window checks passed (F1075).
   The shared Results art now uses a fitted widescreen frame and only its bound title
-  (Fnew-fit-the-shared-results-board-to-88d5). The updated matched capture, labels/flags,
+  (F1077). The updated matched capture, labels/flags,
   pill fidelity, full speech-driven focus selection and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
@@ -213,6 +213,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1081](log/F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
+| [F1080](log/F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
+| [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
+| [F1078](log/F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
+| [F1077](log/F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
 | [F1076](log/F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
 | [F1075](log/F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
 | [F1074](log/F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
@@ -268,11 +273,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1024](log/F1024.md) | 2026-11-30 | Row 139: empty OSD minimap mesh caused the slab_allocator use-after-free errors |
 | [F1023](log/F1023.md) | 2026-11-30 | Race start in the one-window host |
 | [F1022](log/F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |
-| [F1021](log/F1021.md) | 2026-11-30 | Root cause of the UTF-8 code page startup crash and a sortmodes DLL fix |
-| [F1020](log/F1020.md) | 2026-11-30 | Android start stall: the race loads before winit polls, so GameActivity's surfaceCreated waits |
-| [F1019](log/F1019.md) | 2026-11-30 | Android relaunch hang fixed: wait through the activity manager, not /proc |
-| [F1018](log/F1018.md) | 2026-11-30 | sortmodes d3d9 proxy A/B, drift prototype, phone import and relaunch hang |
-| [F1017](log/F1017.md) | 2026-11-30 | Drift cars retired at the start: low-speed grip 0/0 (owner Yokohama report) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

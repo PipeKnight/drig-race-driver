@@ -581,7 +581,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00489FD0	apply_placement_matrix	func	not ported	docs/GARAGE_WORLD.md:82	F1062	[V]		Composes the RenderGarageWorld placement with the receiver transform and sets its local matrix.
 0x0048AEA0	distance_animation_multiplier	func	crates/grid-app/src/race_start/reveal/focus.rs	docs/FRONT_END_FLOW.md#3-executable-findings	F1071	[D]		Uses camera-to-target distance for phase speed and the one-shot distance cue.
 0x0048B140	set_animated_anchor_distance_clock	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1071	[D]		Installs the distance message payload at glyph +0x104 and clears cue/recovery state.
-0x0048B870	set_front_end_image_selection	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-resolve-the-authored-results-fla-175d	[D]		Forms glyph_selection and sends a TDiffuseMap replacement to the image material.
+0x0048B870	set_front_end_image_selection	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Forms glyph_selection and sends a TDiffuseMap replacement to the image material.
 0x0048C090	GlyphScaler_update	func	crates/grid-app/src/results_art.rs:1042 grid-app::results_art	docs/RACE_HUD.md:932	F825	[O]		child along x over its other children (0x48C090) [D].
 0x0048F380	intro_height_lock_message_receiver	func	crates/grid-app/src/race_start/reveal.rs	docs/FRONT_END_FLOW.md#3-executable-findings	F1066	[D]		Dispatches type 0xDAAE44 to 0x487A80, which captures the two offsets above ground.
 0x0048F400	update_fe_camera_blend	func	not ported	docs/GARAGE_WORLD.md:47	F1032	[V]		Static trace; see linked documentation.
@@ -705,7 +705,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D1890		func	crates/grid-app/src/drift_event.rs:405 grid-app::drift_event (in board)	docs/DISCIPLINES.md:238	F362			The stats screen's count comes from 0x4D1890 (not traced); the
 0x004D27F0	tier_tile_unlocked	func	not ported	docs/CAREER_RESEARCH.md:763	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
 0x004D5420		func	not ported	docs/FLASHBACK.md:50		[D]		options 0x4D5420 and a career state 0x58ABC0) [D]:
-0x004D5730	results_driver_flag_file_string	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-resolve-the-authored-results-fla-175d	[D]		Reads nationality.file_string for the per-row front-end flag image.
+0x004D5730	results_driver_flag_file_string	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Reads nationality.file_string for the per-row front-end flag image.
 0x004D6D40	fact_mode_mask	func	crates/grid-app/src/loading_stats.rs:107 grid-app::loading_stats::mask	docs/FRONT_END_FLOW.md:274	F821	[D]	loading_stats_mask mask	Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
 0x004D6EE0	FeMaterialLibrary_ReadValues	func	crates/grid-app/src/fe3d.rs:8 grid-app::fe3d	docs/RACE_HUD.md:808				not a function entry in the master analysis; read as `FE::MaterialLibrary` does (0x4D04B0 zones, 0x4D6EE0 values,
 0x004D7140	lighting_group_read	func	not ported	docs/FRONT_END_FLOW.md:130	F813	[D]		not a function entry in the master analysis; group reader 0x4D7140 that reads r_gamma +0x1A0, r_scale +0x1A4, r_min +0x10, r_max +0x20);
@@ -723,7 +723,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004DCDF0	PauseWorld_ApplyRaceCamera	func	not ported	docs/RACE_HUD.md:826				of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
 0x004DCFA0	fe_set_reflection_mode	func	crates/grid-app/src/fe_world.rs:75 grid-app::fe_world::LOADING	docs/FRONT_END_FLOW.md:138 ; docs/GARAGE_WORLD.md:27	F813 F810 F809	[V]		`reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
 0x004DD090	grant_all_global	func	not ported	docs/CAREER_RESEARCH.md:771		[V]		the rookie licence in Europe, USA and Japan) and 0x4DD090 (`grant_all_global`, grants all; [I] a
-0x004DF740	results_localize_driver_name	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-resolve-the-authored-results-fla-175d	[D]		Reads driver first/surname string IDs and resolves localized text before row binding.
+0x004DF740	results_localize_driver_name	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Reads driver first/surname string IDs and resolves localized text before row binding.
 0x004DFAD0	fact_list_next	func	crates/grid-app/src/loading_stats.rs:9 grid-app::loading_stats	docs/FRONT_END_FLOW.md:282	F821	[D]		in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
 0x004DFC00	FeMaterialLibrary_BuildConstants	func	crates/grid-app/src/fe3d.rs:218 grid-app::fe3d::constants	docs/FRONT_END_FLOW.md:150 ; docs/RACE_HUD.md:809	F819 F810	[D]	Pulse constants	0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
 0x004E031F		label	not ported	docs/FRONT_END_FLOW.md:150	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
@@ -747,7 +747,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EC820	lemans_results_order	func	crates/grid-tools/src/race.rs:562 grid-tools::race::lemans_results_order ; crates/grid-app/src/le_mans_event.rs:11 grid-app::le_mans_event	docs/LE_MANS.md:106	F429 G130	[V]		Le Mans results order [V 0x4EC820]: every car by progress, times its
 0x004ED0B0	career_build_available_sponsors	func	crates/grid-tools/src/career/state.rs:728 grid-tools::career::state::available_sponsors	docs/CAREER_SCREEN.md:234	F808	[V]	available_sponsors	The offers not on the car, best first (0x4ED0B0) [V static]: the
 0x004ED780		func	not ported	docs/GARAGE_WORLD.md:27 ; docs/RACE_HUD.md:826		[V]		of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
-0x004EDA90	update_front_end_camera_outputs	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-separate-the-native-results-over-7253	[D]		Updates FE and race-world cameras separately; the world uses the carried race FOV unless an FE/explicit override is active.
+0x004EDA90	update_front_end_camera_outputs	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1081	[D]		Updates FE and race-world cameras separately; the world uses the carried race FOV unless an FE/explicit override is active.
 0x004EECE0	Outcome	func	crates/grid-tools/src/career/ebay.rs:325 grid-tools::career::ebay::Outcome					What a career event did to one listing (the popups of 0x4EECE0).
 0x004EF1A0	fact_list_collect	func	crates/grid-app/src/loading_stats.rs:5 grid-app::loading_stats	docs/FRONT_END_FLOW.md:274	F821	[D]		Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
 0x004EF3B0	populate_loading_event	func	not ported	docs/FRONT_END_FLOW.md:405	F1062	[V]		Populates mode, event exclusions and bracket flags for loading standings.
@@ -797,7 +797,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00515180	loading_stats_on_timer	func	not ported	docs/FRONT_END_FLOW.md:318	F821	[D]		texts, pick N = `range(1, definedanimations+1)`), bit 2 shown. Shown: 0x515180 adds the frame
 0x005152A0	loading_stats_off_timer	func	not ported	docs/FRONT_END_FLOW.md:319		[D]		time to the on timer (+0x220) and plays out at `on_time desired`; hidden: 0x5152A0 adds it to
 0x005153B0	handle_loading_stat_trigger	func	not ported	docs/FRONT_END_FLOW.md:338	F1032	[V]		Static trace; see linked documentation.
-0x0051BBB0	bind_results_row_labels_and_flag	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	Fnew-resolve-the-authored-results-fla-175d	[D]		Sends row text and selects the file-string flag at list.%d.anim.content.flag.
+0x0051BBB0	bind_results_row_labels_and_flag	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Sends row text and selects the file-string flag at list.%d.anim.content.flag.
 0x0051C930		func	not ported	docs/RACE_RULES_RESEARCH.md:319		[V]		not a function entry in the master analysis; [V] The column layout is built in 0x52E2C0 and 0x51C930. How each cell is formatted (gap or absolute
 0x0051D820	post_race_stats_exit	func	not ported	docs/RACE_HUD.md:952	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x0051D940	post_race_stats_on_trigger	func	not ported	docs/RACE_HUD.md:953	F826	[D]		not a function entry in the master analysis; 0x51D940 (vtable slot 34), camera state 0x537170.

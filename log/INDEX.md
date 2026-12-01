@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1081](F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
+| [F1080](F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
+| [F1079](F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
+| [F1078](F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
+| [F1077](F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
 | [F1076](F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
 | [F1075](F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
 | [F1074](F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |

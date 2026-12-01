@@ -1072,9 +1072,9 @@ The shared board binds only `title_1` and composites the Results art at
 its fitted 16:9 size, with black in the unused margins. The sizing keeps
 the camera's art projection within narrow windows; Stats and the separate
 drift scoreboard use their own framing. The driving diagnostic help is
-hidden while Results is shown. See Fnew-fit-the-shared-results-board-to-88d5.
+hidden while Results is shown. See F1077.
 
-**Overlay and camera split** (Fnew-separate-the-native-results-over-7253).
+**Overlay and camera split** (F1081).
 In the matched 1280×1024 reference, the black bands are the authored
 orthographic overlay. The `Anim!160` quads project to opaque inner edges
 at y=141.75 and 871.30, and the 85%-black `player_bg`/`scroller_bg` strips
@@ -1094,7 +1094,7 @@ zero duration). The port currently draws a uniform dim instead. Compare
 static background landmarks before changing the world lens, and validate
 the overlay, art and postprocess changes separately.
 
-**Driver labels and flags** (Fnew-resolve-the-authored-results-fla-175d).
+**Driver labels and flags** (F1080).
 The native row fill `0x54D270` gets the driver label via `0x4DF740`, which
 localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
 the driver's `nationality.file_string`; `0x51BBB0` selects it on

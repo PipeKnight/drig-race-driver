@@ -705,6 +705,26 @@ variants remain open.
 There is no change to offscreen/headless driving or the ordinary Race Day
 branch, which skips the reveal.
 
+**Special offline starts** (F1078).
+The installed `c_pre` and `f_pre` graphs share the frame delay, head-cam
+decision, optional pan and the non-immediate start-light timeline. They
+choose different lead-ins:
+
+| Discipline | Installed lead-in before the common hand-off |
+|---|---|
+| Drift Battle | Ordinary offline branch skips the intro; Career head-to-head can branch earlier to the drift scene. |
+| Drift GP | `StateDriftGPPreResults` places cars, then `race_intro_drift`; keep the rival placement and drift-specific cues. |
+| Touge | Pro round 1 and Midnight use `race_intro_drift`; Pro round 2 skips it. |
+| Demolition Derby | Career uses `race_intro_dd`; Race Day skips the intro. |
+| Le Mans 24 Hours | Career uses the ordinary grid reveal and Race Day skips it. Identify endurance by the event data, since Le Mans Series is a lap race. |
+
+Pause Restart bypasses the intro selector. The port's existing Results
+eligibility also uses the standard-grid test; it need not change when
+admitting Race Day Drift Battle and Derby to the common no-reveal start.
+The early start beep and the fallback drift HUD read the trial
+independently and must honor the same hold as the start board. These are
+static flow findings, pending special-discipline window checks.
+
 **Kept outside the host:**
 
 - A launcher race started by the older supervisor, or a dev start without `--settings`, runs
