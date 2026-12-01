@@ -433,6 +433,21 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   names found seven distinct camera paths for all 93 numbered route records in the
   installed metadata. The `millan_0` group is a `null=` node, so a `glyph=`-only
   lookup loses two routes. The lens nodes are `object/prerace_camera=` instances.
+- [D] `StateRaceIntro` setup (`0x59DC10`) sends a `SetCamera` message with the
+  route camera path, its `.camerapre_race` receiver and the `instant` style.
+  The state returns `complete` (`0x57DB70`) only after the exit flag at `+0xA4`
+  and both transition counters clear.
+- [D] The distance message is type `0xDAACCC`; the `GlyphAnchorAnimated`
+  dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
+  divides frame delta by the authored accuracy and applies `0x48AEA0`'s
+  multiplier to each animation step. The function measures camera-to-target
+  distance in centimetres. Between `slow_start_distance` and
+  `slow_finish_distance` it linearly blends speed from 1 to `slow_motion_fraction`,
+  latching `trigger_distance` at the inner threshold; below the finish threshold
+  it holds the slow speed. Leaving the outer threshold restores speed over
+  `full_speed_revert_time`. The next glyph update emits the latched cue. This
+  clock scales front-end animation progress; it should not advance the start
+  lights or be used as the physics clock. See Fnew-trace-the-native-pre-race-distan-56de.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
