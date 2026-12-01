@@ -287,6 +287,8 @@ mod host {
         #[default]
         Starting,
         Menu,
+        #[cfg(not(target_os = "android"))]
+        Career,
         Loading,
         Race,
     }
@@ -294,6 +296,8 @@ mod host {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Screen {
         Menu,
+        #[cfg(not(target_os = "android"))]
+        Career,
         /// The loading screen (`loading_screen.rs`), shown while the next
         /// screen is built.
         Loading,
@@ -304,6 +308,8 @@ mod host {
         fn gpu(self) -> super::Gpu {
             match self {
                 Screen::Menu | Screen::Loading => super::Gpu::Ui,
+                #[cfg(not(target_os = "android"))]
+                Screen::Career => super::Gpu::Ui,
                 Screen::Race => super::Gpu::Race,
             }
         }
@@ -311,6 +317,8 @@ mod host {
         fn state(self) -> FrontEnd {
             match self {
                 Screen::Menu => FrontEnd::Menu,
+                #[cfg(not(target_os = "android"))]
+                Screen::Career => FrontEnd::Career,
                 Screen::Loading => FrontEnd::Loading,
                 Screen::Race => FrontEnd::Race,
             }
@@ -337,6 +345,8 @@ mod host {
                 let result = (|| -> Result<App, Box<dyn std::error::Error>> {
                     let mut app = match screen {
                         Screen::Menu => event_menu::screen_app(&args, true)?,
+                        #[cfg(not(target_os = "android"))]
+                        Screen::Career => crate::career_screen::screen_app(&args, true)?,
                         Screen::Loading => crate::loading_screen::app(&args)?,
                         Screen::Race => crate::race_app(args, true)?
                             .ok_or("the race arguments start no race")?,
@@ -384,6 +394,7 @@ mod host {
         /// Flags every screen gets (`event_menu::passed_on`).
         flags: Vec<String>,
         dir: PathBuf,
+        home: Screen,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
@@ -449,7 +460,13 @@ mod host {
     /// The menu first: `grid-app --menu ...` on the desktop, every menu
     /// start on Android ([`super::hosts_menu`]). Returns the exit code.
     pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        open(args, event_menu::passed_on(args), None)
+        open(args, event_menu::passed_on(args), Screen::Menu, None)
+    }
+
+    /// Opens GRID World and returns each career race to its saved event.
+    #[cfg(not(target_os = "android"))]
+    pub fn run_career(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+        open(args, event_menu::passed_on(args), Screen::Career, None)
     }
 
     /// A race started without the menu ([`super::hosts_race`]): the host
@@ -458,13 +475,14 @@ mod host {
     /// menu (desktop) opens the menu here with the launcher's flags. Returns
     /// the exit code.
     pub fn run_race(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        open(args, event_menu::launcher_menu_flags(args), Some(args.to_vec()))
+        open(args, event_menu::launcher_menu_flags(args), Screen::Menu, Some(args.to_vec()))
     }
 
     /// The host with the menu first, or the race of `race`.
     fn open(
         args: &[String],
         flags: Vec<String>,
+        home: Screen,
         race: Option<Vec<String>>,
     ) -> Result<i32, Box<dyn std::error::Error>> {
         let dir = flags
@@ -473,10 +491,14 @@ mod host {
             .find(|w| w[0] == "--data-dir")
             .map(|w| PathBuf::from(&w[1]))
             .unwrap_or_else(crate::settings::default_data_dir);
-        let loops = crate::dev::var("GRID_MENU_LOOPS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|&n| n > 0);
+        let loops = if home == Screen::Menu {
+            crate::dev::var("GRID_MENU_LOOPS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|&n| n > 0)
+        } else {
+            None
+        };
         if loops.is_some() && event_menu::auto_ticks().is_none() {
             return Err("GRID_MENU_LOOPS needs GRID_MENU_AUTO=TICKS".into());
         }
@@ -559,6 +581,7 @@ mod host {
         let mut host = Host {
             flags,
             dir,
+            home,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
@@ -576,7 +599,7 @@ mod host {
         };
         match race {
             Some(args) => host.build_screen(Screen::Race, args),
-            None => host.start(Screen::Menu),
+            None => host.start(home),
         }
         app.world_mut().insert_non_send(host);
         println!("front_end version=1 event=open window=one");
@@ -776,6 +799,11 @@ mod host {
                     }
                     self.start(Screen::Race)
                 }
+                #[cfg(not(target_os = "android"))]
+                (Screen::Career, crate::career_screen::CAREER_GO) => {
+                    let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
+                    self.build_screen(Screen::Race, args);
+                }
                 (Screen::Race, event_menu::BACK_TO_MENU) => {
                     // Free the race before the menu is built.
                     self.shown = None;
@@ -783,7 +811,7 @@ mod host {
                     if let Some(loops) = &mut self.loops {
                         loops.done += 1;
                     }
-                    self.start(Screen::Menu);
+                    self.start(self.home);
                 }
                 _ => return Some(code),
             }

@@ -530,6 +530,12 @@ makes a new one on resume, bevy_winit removes and re-inserts the outer `RawHandl
 `follow_handle` removes and re-inserts the attached app's, so its renderer drops the old surface
 before it makes the new one (`front_end version=1 event=window_handle present=..`).
 
+**Career.** The desktop `--career` entry uses the same host as Race Day, with
+Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
+profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then
+rebuilds Career. The result is collected by the existing Career app on
+construction. The outer window owns the size and fullscreen mode throughout.
+
 **Kept outside the host:**
 
 - A launcher race started by the older supervisor, or a dev start without `--settings`, runs
@@ -541,7 +547,8 @@ before it makes the new one (`front_end version=1 event=window_handle present=..
   between them.
 - `GRID_FRONT_END=processes` keeps the older supervisor: one process per screen
   (`event_menu::supervise`, EVENT_MENU.md "Processes").
-- The career screen keeps its supervisor (`career_screen.rs`).
+- `--career-screen` and `GRID_FRONT_END=processes` keep the standalone career
+  screen / process supervisor (`career_screen.rs`).
 - Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
   exist in the port yet; it would go Race → Loading → Race.
 

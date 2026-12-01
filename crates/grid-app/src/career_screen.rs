@@ -13,16 +13,15 @@
 //!   (`race::grid_slot`, docs/RACE_RULES_RESEARCH.md §5) on a 12-car grid of
 //!   the event's cars (AUTHORED field; the career grid fill 0x5C7D40 is not
 //!   traced).
-//! - Process model as the event menu's (event_menu.rs): `grid-app --career`
-//!   supervises `--career-screen` (exit [`CAREER_GO`] after writing the race
-//!   profile) and the race (`--from-menu --career-result PATH`). The race
-//!   writes its classification and driver aids when it leaves to the menu;
-//!   the screen adds it to the event and, after the last race, calls
-//!   `career::apply_event` and shows the payout.
+//! - `grid-app --career` uses the shared one-window host: exit [`CAREER_GO`]
+//!   after writing the race profile, then run `--from-menu --career-result PATH`.
+//!   The race writes its classification and driver aids when it leaves;
+//!   GRID World adds it to the event and shows the payout after the last race.
+//!   `GRID_FRONT_END=processes` keeps the standalone screen and race supervisor.
 //! - Files in the data dir: the save `career.save` (`career::save`), the
 //!   event in progress `career-event.txt`, the race profile
 //!   `career-race.ini` and the race's result `career-race.result`.
-//! - Desktop only (AUTHORED): Android has no supervisor for it yet.
+//! - The `--career` entry is desktop only.
 use crate::pause_menu::{Labels, Nav, Repeat};
 use bevy::prelude::*;
 use grid_tools::career::data::EventRace;
@@ -1410,10 +1409,39 @@ series = {LE_MANS_24}
 ")) { "50000" } else { "36000" }
 }
 
-/// `grid-app --career ...` on the desktop: the career screen, then the race
-/// it chose, again while the race leaves to the menu.
+/// `grid-app --career ...` uses the same window and loading screen as Race Day.
 #[cfg(not(target_os = "android"))]
-pub fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    if crate::dev::var("GRID_FRONT_END").is_ok_and(|value| value == "processes") {
+        supervise(args)
+    } else {
+        crate::front_end_host::run_career(args)
+    }
+}
+
+/// The race requested by the career screen, for either front-end runner.
+#[cfg(not(target_os = "android"))]
+pub fn race_args(dir: &Path, mut flags: Vec<String>) -> Vec<String> {
+    let profile = dir.join(PROFILE);
+    let result = dir.join(RESULT);
+    let _ = std::fs::remove_file(&result);
+    if auto().is_some() {
+        let contents = grid_formats::game_fs::read_to_string(&profile).unwrap_or_default();
+        flags.extend(["--drive-ticks".into(), auto_ticks(&contents).into()]);
+    }
+    flags.extend([
+        "--settings".into(),
+        profile.to_string_lossy().into_owned(),
+        "--from-menu".into(),
+        "--career-result".into(),
+        result.to_string_lossy().into_owned(),
+    ]);
+    flags
+}
+
+/// The original multi-process runner, kept for diagnostics.
+#[cfg(not(target_os = "android"))]
+fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     let flags = crate::event_menu::passed_on(args);
     let dir = flags
@@ -1432,19 +1460,8 @@ pub fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     // one stays black with "Loading" until the next one shows.
     let code = crate::transition::run_supervised(screen(), None, |code| match code {
         CAREER_GO => {
-            let result = dir.join(RESULT);
-            let _ = std::fs::remove_file(&result);
             let mut race = std::process::Command::new(&exe);
-            race.args(&flags)
-                .arg("--settings")
-                .arg(dir.join(PROFILE))
-                .arg("--from-menu")
-                .arg("--career-result")
-                .arg(&result);
-            if auto().is_some() {
-                let profile = grid_formats::game_fs::read_to_string(dir.join(PROFILE)).unwrap_or_default();
-                race.args(["--drive-ticks", auto_ticks(&profile)]);
-            }
+            race.args(race_args(&dir, flags.clone()));
             Some(race)
         }
         crate::event_menu::BACK_TO_MENU => Some(screen()),
@@ -3122,6 +3139,14 @@ struct Lookup {
 
 /// Runs the career screen as its own app (`--career-screen`).
 pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    match screen_app(args, false)?.run() {
+        AppExit::Error(code) => crate::log_out::exit(i32::from(code.get())),
+        AppExit::Success => Ok(()),
+    }
+}
+
+/// Builds the GRID World app without running its event loop.
+pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
     println!("game_root path={}", root.display());
@@ -3187,7 +3212,7 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let (actions, pad) = crate::input::load(&root, &input_settings, false)?;
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
     let mut app = App::new();
-    app.add_plugins(crate::with_profile(DefaultPlugins.set(WindowPlugin {
+    let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         // Centred like a supervised race window, or where the last race's
         // window was (transition::window).
         primary_window: Some(crate::transition::window(
@@ -3200,8 +3225,20 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             },
             true,
         )),
+        exit_condition: if hosted {
+            bevy::window::ExitCondition::DontExit
+        } else {
+            bevy::window::ExitCondition::OnAllClosed
+        },
         ..default()
-    })));
+    }));
+    #[cfg(target_os = "macos")]
+    let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
+    app.add_plugins(if hosted { crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui) } else { plugins });
+    #[cfg(target_os = "macos")]
+    if !hosted {
+        crate::macos_pad::install(&mut app);
+    }
     crate::ui_font::install(&mut app);
     // The original's overlay fade (docs/SCREEN_FLOW.md): GRID World fades
     // in from black, and out to "Loading" when a race starts.
@@ -3217,18 +3254,13 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // The livery designer's pill carousel under the Team Branding panel.
     let patterns = screen.cat.livery_choices.patterns.iter().map(|p| p.1.clone()).collect();
     crate::livery_carousel::install(&mut app, &root, patterns);
-    let exit = app
-        .insert_resource(screen)
+    app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
         .insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
         .add_systems(Startup, spawn)
-        .add_systems(Update, (update, present, livery_carousel).chain())
-        .run();
-    match exit {
-        AppExit::Error(code) => crate::log_out::exit(i32::from(code.get())),
-        AppExit::Success => Ok(()),
-    }
+        .add_systems(Update, (update, present, livery_carousel).chain());
+    Ok(app)
 }
 
 #[derive(Component)]

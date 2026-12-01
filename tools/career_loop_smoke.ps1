@@ -5,12 +5,13 @@
 # walks GRID World -> Driver Offers -> the first offer -> take it,
 # GRID_AUTOPILOT drives the race, GRID_RESULTS_CONTINUE leaves the results,
 # and the screen that comes back pages through the rewards and quits.
-# -Shots S1,S2,... passes GRID_WINDOW_SHOTS: every process saves window shots
-# at those seconds to the data dir, the last one (the rewards screen) wins.
+# -FrontEnd host (default) checks screens attached to one window; processes
+# checks the older process hand-off. -Shots S1,S2,... passes GRID_WINDOW_SHOTS;
+# each screen saves shots at those seconds to the data dir.
 # -PagesOnly runs only the career screen (no supervisor, no race), so its
 # shots show the pages before the race; it ends with the hand-off code 22.
-# -Season runs only the career screen on a seeded season (GRID_CAREER_SEED=
-# season, GRID_CAREER_AUTO=season): team name, Team Branding, the Le Mans
+# -Season walks a seeded season (GRID_CAREER_SEED=season, GRID_CAREER_AUTO=season):
+# team name, Team Branding, the Le Mans
 # choice, Skip Le Mans, End Of Season, Start Of Season, quit (exit 0); the
 # Team Branding page must show its 3D pattern carousel (docs/LIVERY_CAROUSEL.md).
 # The career screen's front-end sound source must start (the F772 sink);
@@ -21,6 +22,9 @@ param(
     [string]$OutDir = '',
     [string]$Auto = 'offer',
     [string]$Shots = '',
+    [ValidateSet('host', 'processes')]
+    [string]$FrontEnd = 'host',
+    [string[]]$WindowArgs = @(),
     [switch]$PagesOnly,
     [switch]$Season,
     [int]$TimeoutSec = 900
@@ -42,7 +46,9 @@ $env:GRID_CAREER_AUTO = $Auto
 $env:GRID_AUTOPILOT = '1'
 $env:GRID_RESULTS_CONTINUE = '3'
 if ($Shots) { $env:GRID_WINDOW_SHOTS = $Shots } else { Remove-Item Env:GRID_WINDOW_SHOTS -ErrorAction SilentlyContinue }
-$appArgs = if ($PagesOnly -or $Season) { @('--career-screen', '--data-dir', $data) } else { @('--career', '--data-dir', $data) }
+if ($FrontEnd -eq 'processes') { $env:GRID_FRONT_END = 'processes' } else { Remove-Item Env:GRID_FRONT_END -ErrorAction SilentlyContinue }
+$appArgs = if ($PagesOnly) { @('--career-screen', '--data-dir', $data) } else { @('--career', '--data-dir', $data) }
+$appArgs += $WindowArgs
 $started = Get-Date
 $p = Start-Process -FilePath $Exe -ArgumentList $appArgs -RedirectStandardOutput $log -RedirectStandardError $err -PassThru -NoNewWindow
 $null = $p.Handle  # keeps ExitCode readable after the exit
@@ -68,7 +74,7 @@ $pages = @(
 # A leaving screen logs its hand-off before its own exit; the next process
 # logs its start-up lines before its window shows (handoff_ready).
 $alone = @(@('screen exits', 'event=exit next=Code\(22\)'))
-$loop = @(
+$processLoop = @(
     @('screen hands off', 'event=handoff code=22'),
     @('race shows', 'event=handoff_ready'),
     @('race fades in', 'reason=race_start'),
@@ -81,6 +87,21 @@ $loop = @(
     @('career quits', 'drive_career version=1 event=quit'),
     @('career closes', 'event=exit next=Close')
 )
+$hostLoop = @(
+    @('career yields to host', 'front_end version=1 event=exit screen=Career code=22'),
+    @('loading attaches', 'front_end version=1 event=attach screen=Loading'),
+    @('race attaches', 'front_end version=1 event=attach screen=Race'),
+    @('race fades in', 'reason=race_start'),
+    @('race yields to host', 'front_end version=1 event=exit screen=Race code=21'),
+    @('race added', 'drive_career version=1 event=race_added '),
+    @('offer paid', 'drive_career version=1 event=offer_paid '),
+    @('career attaches again', 'front_end version=1 event=attach screen=Career'),
+    @('rewards fade in', 'reason=screen_open'),
+    @('rewards page', 'drive_career version=1 event=page page=rewards'),
+    @('career quits', 'drive_career version=1 event=quit'),
+    @('career closes', 'front_end version=1 event=exit screen=Career code=0')
+)
+$loop = if ($FrontEnd -eq 'host') { $hostLoop } else { $processLoop }
 $seasonSteps = @(
     @('career opens', 'drive_career version=1 event=open '),
     @('sounds start', 'hud_audio version=1 event=queued .*cues=menu,screen'),
@@ -115,10 +136,17 @@ foreach ($s in $steps) {
 }
 $paid = @($lines | Select-String 'event=offer_paid .* money=(-?\d+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }) | Select-Object -Last 1
 $rewards = @($lines | Select-String 'event=page page=rewards' ).Count
+$raceResults = @($lines | Select-String 'drive_career version=1 event=race_added ').Count
+$payouts = @($lines | Select-String 'drive_career version=1 event=offer_paid ').Count
+$hostWindows = @($lines | Select-String 'front_end version=1 event=open window=one').Count
 $shotFiles = @(Get-ChildItem $data -Filter 'window-shot-*.png' -ErrorAction SilentlyContinue).Count
+if (-not ($PagesOnly -or $Season)) {
+    if ($raceResults -ne 1 -or $payouts -ne 1) { $missing = 'exactly one collected result and payout' }
+}
+if (-not $PagesOnly -and $FrontEnd -eq 'host' -and $hostWindows -ne 1) { $missing = 'exactly one host window' }
 $ok = ($code -eq $expected) -and (-not $missing)
 $verdict = if ($ok) { 'PASS' } else { 'FAIL' }
 $mode = if ($Season) { 'season' } elseif ($PagesOnly) { 'pages' } else { 'loop' }
-Write-Output "$verdict career-$mode`: exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) money_after=$paid reward_pages=$rewards shots=$shotFiles"
+Write-Output "$verdict career-$mode`: front_end=$FrontEnd exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) windows=$hostWindows race_results=$raceResults payouts=$payouts money_after=$paid reward_pages=$rewards shots=$shotFiles"
 Write-Output "log: $log"
 if (-not $ok) { exit 1 }

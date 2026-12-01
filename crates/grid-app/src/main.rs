@@ -1923,7 +1923,7 @@ fn main() {
                 crate::log_out::exit(0);
             }
             player::Start::ListTracks => done(event_menu::list_routes(&without("--list-tracks")).map(|()| 0)),
-            player::Start::Career => done(career_screen::supervise(&args)),
+            player::Start::Career => done(career_screen::run(&args)),
             _ => {
                 player::set_quick_start(&args);
                 done(if dev::var("GRID_FRONT_END").is_ok_and(|v| v == "processes") {
@@ -1973,7 +1973,7 @@ fn main() {
     // `--career`: the career screen and its races (career_screen.rs).
     #[cfg(not(target_os = "android"))]
     if args.first().is_some_and(|a| a == "--career") {
-        match career_screen::supervise(&args[1..]) {
+        match career_screen::run(&args[1..]) {
             Ok(code) => crate::log_out::exit(code),
             Err(error) => {
                 eprintln!("grid-app: {error}");
@@ -5210,7 +5210,7 @@ pub(crate) fn race_app(
         let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
         // Diagnostics GRID_MENU_LOOPS (front_end_host.rs): the scripted race
         // ends at its tick limit and goes back to the menu, as headless.
-        if hosted && drive && crate::dev::var_os("GRID_MENU_LOOPS").is_some() {
+        if hosted && drive && career_result.is_none() && crate::dev::var_os("GRID_MENU_LOOPS").is_some() {
             app.add_systems(FixedLast, headless_exit);
         }
         // GRID_AUDIO=off: silent research runs (frame_pacing.rs).

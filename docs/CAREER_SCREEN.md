@@ -2,7 +2,7 @@
 
 18 October 2026, Claude Code (F424). Code: `crates/grid-app/src/career_screen.rs`. Launcher: `launchers/Play GRID Career.cmd` (`grid-app --career`).
 
-A minimal career front end. It runs one own-team career event at a time with the existing race code and pays it with `grid_tools::career` (F416, [CAREER_RESEARCH.md](CAREER_RESEARCH.md)). It sits beside the event menu (F414, [EVENT_MENU.md](EVENT_MENU.md)), with the same process model, and does not change that menu's rows.
+A minimal career front end. It runs one own-team career event at a time with the existing race code and pays it with `grid_tools::career` (F416, [CAREER_RESEARCH.md](CAREER_RESEARCH.md)). It uses the same desktop window host as the [event menu](EVENT_MENU.md).
 
 Labels: **[D]** read from shipped data; **[V]** verified in the original's code (via CAREER_RESEARCH.md); **AUTHORED** a choice of this port.
 
@@ -241,18 +241,14 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 
 **Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives use the port's damage rule: a car still classified counts as undamaged (AUTHORED; the original's no-damage flag is not traced).
 
-## Processes
+## Window and race hand-off
 
-The same process model as the event menu (winit allows one event loop per process):
-- `grid-app --career` supervises `grid-app --career-screen`. The screen's exit code 22 (`CAREER_GO`) means the race profile is written.
-- It then runs `grid-app --settings <data dir>/career-race.ini --from-menu --career-result <data dir>/career-race.result`.
-- When the race ends with exit code 21 (`event_menu::BACK_TO_MENU`), the career screen opens again. Any other exit ends the supervisor.
-- Since F771 the supervisor is `transition::run_supervised` (docs/SCREEN_FLOW.md §2.4): the career screen fades in from black (`Start::Screen`), and leaves with `Fade::leave` (`career_go` with code 22, `career_quit` with Close). The leaving window stays black with "Loading" until the next process shows its first frame (go/ready markers), so there is no desktop gap between the screen and the race in either direction. The screen window opens centred, or where the last window was (`transition::window`).
-- The screen writes the race profile before it starts the fade. A career race writes its result file (`write_result`) when its fade to the screen starts (`Fade::next() == Code(21)`), not when the process exits: with the hand-off the next screen is already starting while the race window still shows. The supervisor removes the result file before each race.
-- `--game-root`, `--data-dir` and `--settings` are passed on.
+- `grid-app --career` opens the [one-window host](FRONT_END_FLOW.md#5-port-state-machine-authored). GRID World fades out to Loading, then the race uses the same window. Back from the race opens Loading and returns to GRID World rather than Race Day. The host applies the same window preferences as Race Day.
+- Code 22 (`CAREER_GO`) signals that `<data dir>/career-race.ini` is ready. Both host and process runner pass that file, `--from-menu` and `--career-result <data dir>/career-race.result` to the race, after clearing the previous result. The race writes the result at the start of its fade (`Fade::next() == Code(21)`); the rebuilt career screen collects it and selects the next event page or rewards.
+- `GRID_FRONT_END=processes` retains the F771 supervisor for diagnostics. Its shared `transition::run_supervised` hand-off keeps the leaving window black with “Loading” until the next process opens in the same position; `--career-screen` still runs that standalone screen.
 - Sounds (F772/F788's shared rules, `hud_sound`): `install_front_end` plays the screen whooshes and the loading sounds at the Effects Volume. `update` plays the widget cues through the same sink (`hud_sound::menu_cue`): a cursor move is `UDLR_move`, a row that cycles a value (region, fee, livery part) is `item_discrete`, every other row is `select`, and Back is `back`. Skip Le Mans 24hr (`confirm_reject_lemans`) and the sponsor Remove confirm (`s_d_clear_confirm`), both `ScreenYesNo`, play `overlay_on` when it opens and `overlay_off` when Yes or No closes it, after the press's own cue (`overlay_cue`). Mouse clicks and `GRID_CAREER_AUTO` play the key cues (F772 [I]). The team-name keyboard (ScreenSDU, own enter 0x4A5930) plays no popup sound: its sounds are not traced. Test `steps_queue_the_widget_and_popup_sounds`.
 - The overlay's letterbox bars (`transition::borders`, SCREEN_FLOW §1.4) cover the screen as on the event menu and slide off before "Loading".
-- Desktop only. Android has no career supervisor (AUTHORED).
+- The `--career` entry is desktop only.
 - Log lines: `drive_career version=1 event=new_career|open|page|entered|offer_taken|go|race_result|race_added|paid|offer_paid|bought|sold|refused|abandoned|quit`; `event=page page=NAME` names each page change (`regions`, `events:Europe`, `details:3`, `cars:3`, `driveroffers`, `offerdetails:0`, `rewards:1/4`, …).
 
 ## Expected first-play figures (bmw_si_tour, CAREER_RESEARCH.md §3)

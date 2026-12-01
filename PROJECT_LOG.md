@@ -49,9 +49,9 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   overlay transitions. Next: support cue attributes and nested timing in the shared player.
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
-- Front end: Race Day and launcher races use the one-window host (F1023/F1025,
-  [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career uses shared fades
-  and hand-offs, but still builds its screen and races as separate processes.
+- Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
+  [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
+  result and resumes GRID World in the same window, using the shared loading screen.
 - Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift offer the seven drift
   cars (F783). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
 
@@ -192,6 +192,7 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
 | [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 | [F1031](log/F1031.md) | 2026-12-01 | Resume original UI restoration: GRID World garage navigation |
 | [F1030](log/F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
@@ -251,7 +252,6 @@ Work that needs a live recording of the original grid.exe: [docs/CAPTURE_BACKLOG
 | [F976](log/F0976.md) | 2026-11-27 | Backlog row 140: owner to test the Broski look mods |
 | [F975](log/F0975.md) | 2026-11-27 | Backlog: Broski GRID Overhaul findings (rows 138, 140, 157) |
 | [F974](log/F0974.md) | 2026-11-27 | Backlog row 138: owner to test Life Career Prestige handling and drift |
-| [F973](log/F0973.md) | 2026-11-27 | Backlog row 138: Life Career mod ideas as data-driven extras |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

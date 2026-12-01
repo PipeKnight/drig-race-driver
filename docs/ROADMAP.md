@@ -17,7 +17,8 @@ DRIG builds never contain game files or DLC files. Everything, including the DLC
 4. **Audio.** Spatial audio as in the original, with reverb and surround, and an optional HRTF mode for headphones (row 142).
 5. **Haptics.** Realistic haptics and adaptive triggers for pads that have them, such as the DualSense (row 146, low priority).
 6. **Distribution.** A notice inside the game when a newer release is out, then in-app updates (row 131), and the rest of rows 129-135: the portable data folder, the player build without developer files, one-file releases, player options and the native Linux build. Several of these shipped in v0.1.0; the rows say which parts are open.
-7. **Career window settings.** `--career` should follow the window, fullscreen and resolution options like the rest of the game (row 147).
+7. **Career window settings.** The normal desktop `--career` path follows the shared window,
+   fullscreen and resolution options (F1034, row 147).
 
 Fidelity work (handling, AI, damage, graphics and the rest of the backlog) continues alongside these steps.
 
