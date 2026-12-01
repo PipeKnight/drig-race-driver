@@ -13,17 +13,17 @@ the start of the project on 2026-10-06 for the code (section 8).
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-11-30 on `1d2559e9684b`.
+Measured 2026-12-01 on `61de41cb02ad`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
-| **Ported** | 1,074,330 of 5,677,316 (18.92%) | 1,350 of 22,246 (6.07%) |
-| of which **verified** | 320,961 of 5,677,316 (5.65%) | 401 of 22,246 (1.80%) |
-| **Documented** | 1,831,819 of 5,677,316 (32.27%) | 2,767 of 22,246 (12.44%) |
+| **Ported** | 1,079,687 of 5,677,316 (19.02%) | 1,355 of 22,246 (6.09%) |
+| of which **verified** | 321,575 of 5,677,316 (5.66%) | 402 of 22,246 (1.81%) |
+| **Documented** | 1,848,566 of 5,677,316 (32.56%) | 2,816 of 22,246 (12.66%) |
 
 - Original **content** working: **78.9%**, the mean of five categories (routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0%; section 4).
 - Gameplay **scenarios**: **10 of 12** passed in the last local run with game data (2026-11-30, `80e627b2cb5a`); 2 have no automated check yet, and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 273,078 non-blank lines in 526 files under `crates/` without the probes, plus 22,992 lines of one-off research probes in `crates/grid-probes`.
+- DRIG's **Rust code**: 274,531 non-blank lines in 527 files under `crates/` without the probes, plus 22,992 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -33,17 +33,17 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
-| Physics & vehicle | 1,178,400 | 44.8% | 24.1% | 6.3% |
-| AI drivers | 364,749 | 34.9% | 22.3% | 16.2% |
-| Race rules & career | 847,228 | 23.9% | 16.2% | 11.8% |
-| Camera & replay | 705,304 | 34.5% | 20.8% | 2.6% |
-| UI & front end | 870,183 | 18.0% | 10.1% | 2.5% |
-| Audio | 675,827 | 31.7% | 24.1% | 2.2% |
-| Rendering & effects (game side) | 942,501 | 34.6% | 16.4% | 3.0% |
-| Input & force feedback | 59,429 | 24.1% | 14.2% | 0.0% |
+| Physics & vehicle | 1,225,722 | 43.8% | 23.2% | 6.1% |
+| AI drivers | 347,608 | 36.6% | 23.4% | 17.0% |
+| Race rules & career | 811,443 | 25.2% | 17.0% | 12.4% |
+| Camera & replay | 676,270 | 36.0% | 21.9% | 2.7% |
+| UI & front end | 916,222 | 17.4% | 9.6% | 2.4% |
+| Audio | 667,078 | 32.5% | 24.6% | 2.2% |
+| Rendering & effects (game side) | 940,216 | 34.9% | 16.8% | 3.0% |
+| Input & force feedback | 59,062 | 24.3% | 14.3% | 0.0% |
 | Loading & data | 33,695 | 55.1% | 30.0% | 10.4% |
 
-Only 31.7% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+Only 32.0% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
 
 The game share is uncertain within 74.6-81.3% (section 3.5).
@@ -168,7 +168,7 @@ time of measurement (2026-11-30, inventory by route, car and discipline); they a
 cited entries, not a fresh run of every item.
 
 <!-- progress:content -->
-Measured 2026-11-30:
+Measured 2026-12-01:
 
 | Category | Original items | Working | Partial | Missing | Score |
 |---|---:|---:|---:|---:|---:|
