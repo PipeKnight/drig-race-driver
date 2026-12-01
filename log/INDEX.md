@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1049](F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
 | [F1048](F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
 | [F1047](F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
 | [F1046](F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |

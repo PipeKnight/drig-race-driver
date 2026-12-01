@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1049](log/F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
 | [F1048](log/F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
 | [F1047](log/F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
 | [F1046](log/F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F992](log/F0992.md) | 2026-11-27 | Versioned gameplay scenario progress in CI |
 | [F991](log/F0991.md) | 2026-11-27 | Phone display-mode tests: MIUI ignores preferredDisplayModeId; cap 120 neutral |
 | [F990](log/F0990.md) | 2026-11-27 | Row 149: lazy pieces wait for the warm-up and a hidden ViewVisibility |
-| [F989](log/F0989.md) | 2026-11-27 | Phone: CPU candidate table complete after queue 3 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

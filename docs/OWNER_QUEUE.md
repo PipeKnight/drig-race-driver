@@ -40,4 +40,5 @@ Rules:
 | Q14 | 2026-11-24 | 40+ FPS without dips on the Mac, after the Android goal | after the Android 40 FPS goal | open | row 97; row 98 |
 | Q15 | 2026-10-31 | Race music ("музыку делаем в последнюю очередь") | later (last) | open | docs/MUSIC_RESEARCH.md |
 | Q16 | 2026-11-09 | HUD stats pages: glyph slide-in per page and the grouped total score, left open by the hud series | next free slot | in progress (child session, 2026-12-01) | row 162 |
-| Q17 | 2026-12-01 | Optional DRIG-only lamp light-volume halos, windscreen glints in the car env cube and streak bloom, proposed by the Dirt 3 study (nothing from Dirt 3 data) | owner | dropped (owner, 2026-12-01: "Не нужно добавлять") | row 156; docs/DIRT3_STUDY.md |
+| Q17 | 2026-12-01 | Optional DRIG-only lamp light-volume halos, windscreen glints in the car env cube and streak bloom, proposed by the Dirt 3 study (nothing from Dirt 3 data) | after the Shibuya probe (Q18) | waiting (owner reopened the idea 2026-12-01 together with the Dirt 3 track import: "какие-то визуальные эффекты а-ля ореолы и блики") | row 156; row 163; docs/DIRT3_STUDY.md |
+| Q18 | 2026-12-01 | View-only probe of a Dirt 3 track import, Shibuya first ("Проба на Shibuya"); a drivable import of tarmac routes is decided after it | now | in progress (child session, 2026-12-01) | row 163; docs/DIRT3_STUDY.md |
