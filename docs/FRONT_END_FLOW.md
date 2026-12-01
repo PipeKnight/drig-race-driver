@@ -423,10 +423,16 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   supplies `intro_reveal` and `shibuya_intro_reveal` (2.4 s, including `reveal_end`)
   and `race_intro` (1.5 s, emits `end`). Spa 1 selects `spa_1.spa_1_dolly.spa_1_cam`
   from the same bank. On `reveal_end`, `0x59BE60` sends `race_intro` and reads route
-  zoom overrides. The distance cue dispatch (`0x597E30`) and look/speech update
+  zoom overrides. The named event constructor is `0x4F2300`. The distance cue dispatch
+  (`0x597E30`) and look/speech update
   (`0x597FB0`) continue separately. `0x58BF40` converts the input position to centimetres
   and adds the route's `stop_distance_modifier` to all three authored distance thresholds
   (start slowing, trigger the look, finish slowing) before dispatching the camera update.
+  The cue payload constructor (`0x55A040`) receives the same camera path with the
+  `.camerapre_race` receiver suffix (`0x585530`). Resolving the hierarchy by authored
+  names found seven distinct camera paths for all 93 numbered route records in the
+  installed metadata. The `millan_0` group is a `null=` node, so a `glyph=`-only
+  lookup loses two routes. The lens nodes are `object/prerace_camera=` instances.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at

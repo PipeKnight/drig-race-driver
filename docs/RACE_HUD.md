@@ -1105,6 +1105,14 @@ own PSSG art camera, and the saved driving view is unchanged. The exact native l
 the world/art composition still need a matched window comparison. Unavailable anchors
 retain the driving camera; other disciplines keep their existing presentation.
 
+**Live reference** (Fnew-capture-the-original-donington-r-b771): the Donington GP
+Race Day/Pro Tuned retirement result was captured at 1280×1024 with a Toyota Supra.
+The view faces back along the starting straight, with the grandstand left and the
+pit buildings right. The board shows 12 rows, country flags, a DNF for the player, and
+Continue, View Replay and Restart Race. This is the retirement branch; it does not
+establish which buttons ship for a completed Career result. The matched DRIG window
+frame is still pending.
+
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey
 panel. Every animation of `text_pill_optiontitles#DiffuseColour` and

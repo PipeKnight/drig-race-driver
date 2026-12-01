@@ -736,6 +736,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EFE40		func	not ported	docs/FRONT_END_FLOW.md:378		[V]		[V] The string `FileStreamThreadHighPriorityHack` is registered by FUN_004EFE40, beside
 0x004F0FF0	wrapper_eq	func	not ported	docs/CAREER_RESEARCH.md:682		[V]		comparison wrapper (==) used by the licence checks (§14.1).
 0x004F10B0	is_test_offer	func	crates/grid-tools/src/career/rules.rs:339 grid-tools::career::rules::is_test_offer			[V]		appearance fee (0x4F10B0, 0x674940) [V].
+0x004F2300	build_front_end_event_message	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-capture-the-original-donington-r-b771	[D]		Builds the named event message used for race_intro and cancel.
 0x004F23E0		func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
 0x004F2440		func	not ported	docs/TEAM_LIVERY.md:25	F798	[V]		the pattern is `livery_pattern.livery_image_name` (0x5E9060 → 0x4F2440,
 0x004F4510	random_shuffle_facts	func	crates/grid-app/src/loading_stats.rs:160 grid-app::loading_stats::shuffle	docs/FRONT_END_FLOW.md:281	F821	[D]	random_shuffle shuffle	shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
@@ -822,6 +823,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005554F0		func	not ported	docs/CAREER_RESEARCH.md:230				Bank screen** `ScreenRewardsBankAccount` (factory near 0x571400, constructor 0x5554F0, vtable
 0x00555620		func	crates/grid-app/src/career_screen.rs:1158 grid-app::career_screen (in payout_text)	docs/CAREER_RESEARCH.md:231 ; docs/CAREER_SCREEN.md:142	F494	[V]		The bank screen's rows (0x555620) [V]: prize, sponsorship, team
 0x00559FA0	release_counted_reference	func	not ported	docs/RACE_HUD.md:996	F1032	[V]		Static trace; see linked documentation.
+0x0055A040	build_race_intro_distance_message	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-capture-the-original-donington-r-b771	[D]		Saves target, receiver path, slow fraction, three thresholds, precision, and full-speed revert time.
 0x0055FD80		func	not ported	docs/FRONT_END_FLOW.md:310		[V]		not a function entry in the master analysis; [V] `ScreenLoadingStats` (vtable 0xCCDBE0, GetType 0x55FD80): its parse method 0x504700 looks
 0x00560750		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:615				type name "ai"). Device slots +4/+8 (0x560750, shared with the other input devices)
 0x00560E30		func	not ported	docs/DISCIPLINES.md:248				0x560E30) and the entry vector at +0x1D8/+0x1DC; 0x67A8DD stores it in the race object at
@@ -884,6 +886,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00585320	race_intro_dolly_name	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-authored-race-reveal-b-1a51	[D]		Reads route camera_track, falling back to straight_dolly.
 0x005853B0	race_intro_camera_name	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-authored-race-reveal-b-1a51	[D]		Reads route camera_name, falling back to straight_cam.
 0x005854D0	race_intro_camera_path	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-authored-race-reveal-b-1a51	[D]		Joins the glyph path, dolly and camera name.
+0x00585530	race_intro_camera_receiver_path	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-capture-the-original-donington-r-b771	[D]		Builds the same camera path with the .camerapre_race suffix.
 0x00585E00		func	not ported	docs/RACE_RULES_RESEARCH.md:79 ; docs/RACE_HUD.md:134	F308	[V]		front end (0x583B00) or from retiring (0x585E00). An unfinished human makes every AI car still
 0x005866C0	state_sponsor_flip_enter	func	not ported	docs/CAREER_SCREEN.md:235	F808	[V]		not a function entry in the master analysis; Replace** (`StateSponsorDesignerFlipCurrentSponsor`, enter 0x5866C0, `update_text` handler 0x5867D0): the chosen offer goes in the slot (0x4E6EE0); the slot'...
 0x005867D0	state_sponsor_flip_on_update_text	func	not ported	docs/CAREER_SCREEN.md:235	F808	[V]		Replace** (`StateSponsorDesignerFlipCurrentSponsor`, enter 0x5866C0, `update_text` handler 0x5867D0): the chosen offer goes in the slot (0x4E6EE0); the slot'...
