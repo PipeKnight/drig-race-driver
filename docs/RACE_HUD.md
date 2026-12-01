@@ -1074,6 +1074,21 @@ the camera's art projection within narrow windows; Stats and the separate
 drift scoreboard use their own framing. The driving diagnostic help is
 hidden while Results is shown. See Fnew-fit-the-shared-results-board-to-88d5.
 
+**Driver labels and flags** (Fnew-resolve-the-authored-results-fla-175d).
+The native row fill `0x54D270` gets the driver label via `0x4DF740`, which
+localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
+the driver's `nationality.file_string`; `0x51BBB0` selects it on
+`list.%d.anim.content.flag`. Message `0xDAAD34` reaches `0x4A7AA0`, then
+`0x48B870` forms `<glyph>_<selection>` and replaces `TDiffuseMap`. The
+shipped FE flag glyph uses a full-image quad with the placeholder
+`basic_image.tga`. `frontend/b_persistent.pssg` provides the real textures
+by `image_flag_<file_string>`; 60 nationality strings resolve, covering
+all 703 installed driver rows. This is separate from the driving name-tag
+atlas index.
+The installed Race Day driver pool resolves a localized name, team and
+bundled flag for all 16 candidates, including the first row in the
+Donington reference. This data is not yet attached to the port's Results rows.
+
 **Grid record binding and position check** (F1076).
 The constructor 0x90AB50 writes the same A, B and C corners as
 `grid_formats::grid::Marker::corners` at `+0x20`, `+0x30`, `+0x40` respectively. The
