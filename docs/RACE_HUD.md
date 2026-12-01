@@ -1030,6 +1030,31 @@ Unattended results checks and builds without the overlay retain the direct hando
 Results' separate View Replay pill, the native Stats loop condition, special-event branches and
 the camera handoff are still open for this presentation.
 
+#### The native Results camera anchor
+
+Fnew-trace-the-native-results-camera-cc60. The world anchor and the PSSG art framing are separate.
+`StatePostRaceMoveCamera` reads `post_race_stats_cam`, `switch_to_pause_cam`, `state_delay`,
+`upwards_offset`, `sideways_offset` and `backwards_offset` at 0x58B380. Its enter method
+0x583E10 reads entries 0 and 1 of the race manager's selected group at `+0x23C` (0x911840),
+reuses the first if the second is absent, and builds the base position and direction
+from their vectors. With no valid entry it sends an identity matrix. The race placement
+path sets the group at 0x633482; `0x914560` falls back to type 1 with any subroute when its
+requested group is missing. `use_drift_slots` requests type 5 and subroute 0 before the
+camera lookup and restores type 1 on exit. An ordinary Results state leaves the
+already selected grid group alone.
+
+The offset branch looks up `post_race_cam_offset` by the active `track_model.file_string`
+and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in the
+centimetre-space calculation, and uses zero if the XML value is absent. The installed
+`frontend/persistentdatacommon.xml` specifies it on 32 routes (e.g. Donington 0: 8.0,
+Washington 0: −4.0, Spa 0: −5.0, Spa 1: 12.0). The enter method offsets sideways/backwards
+in the constructed frame, casts vertically at the resulting x/z (0x96B7F0), applies the
+upwards offset above the hit, and sends the matrix, style and switch flag through
+`MovePauseWorldToCamera`. The generic Results state in `states.bin` requests `instant`,
+1000 back, 0 sideways, and 215 up. This is a fixed authored world placement; the
+car-mounted `replay_roof1/2` shots belong to Stats. The selected group's asset binding
+and the final camera pose still need validation before using this anchor in DRIG.
+
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey
 panel. Every animation of `text_pill_optiontitles#DiffuseColour` and
