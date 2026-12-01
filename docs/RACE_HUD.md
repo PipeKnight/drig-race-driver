@@ -1074,6 +1074,26 @@ the camera's art projection within narrow windows; Stats and the separate
 drift scoreboard use their own framing. The driving diagnostic help is
 hidden while Results is shown. See Fnew-fit-the-shared-results-board-to-88d5.
 
+**Overlay and camera split** (Fnew-separate-the-native-results-over-7253).
+In the matched 1280×1024 reference, the black bands are the authored
+orthographic overlay. The `Anim!160` quads project to opaque inner edges
+at y=141.75 and 871.30, and the 85%-black `player_bg`/`scroller_bg` strips
+extend inward to y=174.92 and 838.21. The reference pixels agree at both
+horizontal margins, and the world is visible through the inner strips.
+That is independent of the port's fitted Results art canvas. The authored
+art lens is 42.653858° in all fourteen `Anim!96` FOV keys; the exact
+native aspect-dependent pose selection has not been traced.
+
+The world-anchor message carries a matrix, style and switch flag. In the
+standard Results branch the switch flag is false: the `0x4EDA90` frame
+update produces the world-camera output from the carried race FOV unless
+an FE-node or explicit FOV override is active. The art camera's FOV does
+not identify that lens. Both standard Career and Race Day also copy race
+postprocess groups and request `post_race_blur_instant` (`fepause_final`,
+zero duration). The port currently draws a uniform dim instead. Compare
+static background landmarks before changing the world lens, and validate
+the overlay, art and postprocess changes separately.
+
 **Driver labels and flags** (Fnew-resolve-the-authored-results-fla-175d).
 The native row fill `0x54D270` gets the driver label via `0x4DF740`, which
 localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
