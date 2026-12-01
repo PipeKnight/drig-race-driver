@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1050](log/F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
 | [F1049](log/F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
 | [F1048](log/F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
 | [F1047](log/F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F993](log/F0993.md) | 2026-11-27 | Correct macOS controller input and enable pad rumble |
 | [F992](log/F0992.md) | 2026-11-27 | Versioned gameplay scenario progress in CI |
 | [F991](log/F0991.md) | 2026-11-27 | Phone display-mode tests: MIUI ignores preferredDisplayModeId; cap 120 neutral |
-| [F990](log/F0990.md) | 2026-11-27 | Row 149: lazy pieces wait for the warm-up and a hidden ViewVisibility |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
