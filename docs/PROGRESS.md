@@ -216,7 +216,15 @@ and closed counts only.
 ## 7. Refreshing
 
 On the owner's PC (needs the private function list and unpacked executable in the main checkout's
-`local/`):
+`local/`), one command measures a fresh `origin/main` in a temporary worktree, commits the result as the
+owner and pushes it; the coordinator runs it after each published release (F1038):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\progress_update.ps1              # about 20 s
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\progress_update.ps1 -Scenarios   # also rerun the scenario suite
+```
+
+The steps it runs, also usable by hand:
 
 ```powershell
 py -I tools/re/derive_code_regions.py            # only when functions.tsv or the signatures changed

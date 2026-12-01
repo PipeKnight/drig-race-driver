@@ -23,7 +23,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [build_seed.ps1](build_seed.ps1) | Build a new cargo build-dir seed beside C:\cargo-build\seed and swap it in. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [dedup_hardlinks.py](dedup_hardlinks.py) | Replace byte-identical files under a directory with NTFS hard links. | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | [disk_report.ps1](disk_report.ps1) | Report disk usage of the project folder: cargo target dirs, worktrees and local/ captures. | [DISK_USAGE](../docs/DISK_USAGE.md) |
-| [fidelity_progress.py](fidelity_progress.py) | Report closed and open Fidelity Backlog items for the GitHub Actions summary. |  |
+| [fidelity_progress.py](fidelity_progress.py) | Report closed and open Fidelity Backlog items for the GitHub Actions summary. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [identity.tsv](identity.tsv) | Solo-lap identity check (docs/TOOLCHAIN.md "Identity check"): sha256 of the standard output of target/release/grid-opponent-race ROOT CD01 BP01 <args> env "-": … | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | [index_files.py](index_files.py) | Generate tools/README.md and docs/INDEX.md: one line per tool and per document. |  |
 | [install_native_build_tools.ps1](install_native_build_tools.ps1) | Install authorized native development prerequisites from official sources. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
@@ -605,6 +605,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
+| progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |
 | public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |

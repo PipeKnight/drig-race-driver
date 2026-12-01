@@ -416,6 +416,9 @@ is unchanged; the feature summary stays manual; `-NoTestOrder`); and a draft log
 `local/release/<time>.md` (revisions, merged F range and commits, exe sha256, APK sizes and
 sha256, bundle version, step times) with the step logs in `local/release/<time>/`.
 Since F539 the profile APK carries the drift-nurburgring bundle, like the normal APK (`-ProfileEvent`; earlier releases used the Donington bundle, docs/ANDROID.md "Profile APK").
+After a release is published on GitHub, the coordinator also refreshes the progress figures and
+the history chart (`docs/progress/history.svg`), which only this PC can measure:
+`tools/progress_update.ps1 -Scenarios` (docs/PROGRESS.md section 7, F1038).
 Merges that conflict stop the script before anything changes. Since F532 this includes
 PROJECT_LOG.md in the main checkout, where Codex's commits still prepend `## Gnnn` entries.
 Resolve by hand: keep origin/main's file and turn each local entry into

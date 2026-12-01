@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1038](F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
 | [F1037](F1037.md) | 2026-12-01 | Prepush docs tier checks the fidelity backlog table |
 | [F1036](F1036.md) | 2026-12-01 | Fix backlog row 160 table columns (Fidelity backlog CI red since F1029) |
 | [F1035](F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
