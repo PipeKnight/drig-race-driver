@@ -79,6 +79,87 @@ pub struct Row {
 #[derive(Resource, Clone, Debug, Default)]
 pub struct CarClasses(pub Vec<String>);
 
+#[derive(Clone, Debug, Default, PartialEq)]
+struct DriverIdentity {
+    name: Option<String>,
+    team: Option<String>,
+    flag: Option<String>,
+}
+
+/// Presentation metadata keyed by runtime car index, not grid or finish position.
+#[derive(Resource)]
+pub(crate) struct DriverRoster(Vec<DriverIdentity>);
+
+impl DriverRoster {
+    pub(crate) fn load(
+        root: &std::path::Path,
+        profile: &crate::settings::Settings,
+        drivers: &[Option<i32>],
+        labels: &Labels,
+    ) -> Self {
+        let own_team = profile.results_team.as_ref().filter(|name| !name.is_empty());
+        let player = DriverIdentity { team: own_team.cloned(), ..default() };
+        let mut identities = vec![player];
+        let Ok(db) = grid_tools::read_database(root) else { return Self(identities) };
+        let (Some(entries), Some(teams), Some(nations)) =
+            (db.table("driver"), db.table("team"), db.table("nationality"))
+        else { return Self(identities) };
+        let localized = |key: &str| {
+            labels.0.as_ref().and_then(|language| {
+                language.get(&format!("db_{key}")).or_else(|| language.get(key))
+            }).unwrap_or(key).to_owned()
+        };
+        for (i, driver) in drivers.iter().enumerate() {
+            let mut identity = DriverIdentity::default();
+            if let Some(id) = driver
+                && let Some(entry) = entries.rows().find(|row| row.int("id") == Some(*id))
+            {
+                let alias = profile.opponent_names.as_ref().and_then(|names| names.get(i))
+                    .is_some_and(|alias| !alias.is_empty());
+                if !alias {
+                    let name = ["first_name_string_id", "surname_string_id"].into_iter()
+                        .filter_map(|field| entry.text(field)).map(localized)
+                        .collect::<Vec<_>>().join(" ");
+                    identity.name = (!name.is_empty()).then_some(name);
+                }
+                let team_id = profile.opponent_teams.as_ref().and_then(|teams| teams.get(i)).copied()
+                    .filter(|&id| id > 0).or_else(|| entry.int("team_id"));
+                identity.team = team_id.and_then(|id| teams.rows().find(|row| row.int("id") == Some(id)))
+                    .and_then(|team| team.text("name_string_id")).map(localized);
+                identity.flag = entry.int("nationality_id")
+                    .and_then(|id| nations.rows().find(|row| row.int("id") == Some(id)))
+                    .and_then(|nation| nation.text("file_string"))
+                    .filter(|name| !name.is_empty()).map(|name| format!("image_flag_{name}"));
+            }
+            if profile.teammate == Some(i + 1) && own_team.is_some() {
+                identity.team = own_team.cloned();
+            }
+            identities.push(identity);
+        }
+        Self(identities)
+    }
+
+    pub(crate) fn flag_textures(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(|driver| driver.flag.as_deref())
+    }
+
+    fn fill_view(&self, rows: &mut [Row]) -> Vec<ResultIdentity> {
+        rows.iter_mut().map(|row| {
+            let Some(driver) = self.0.get(row.car) else { return ResultIdentity::default() };
+            if let Some(name) = &driver.name {
+                row.name.clone_from(name);
+            }
+            ResultIdentity { team: driver.team.clone(), flag: driver.flag.clone() }
+        }).collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ResultIdentity {
+    pub team: Option<String>,
+    pub flag: Option<String>,
+}
+
 /// A career race's points table by finishing position (`[game] points`,
 /// docs/CAREER_SCREEN.md).
 #[derive(Resource, Clone, Debug, Default)]
@@ -1031,6 +1112,9 @@ pub struct View {
     pub body: String,
     /// Header row then one row per car: six cells.
     pub table: Vec<[String; 6]>,
+    /// Team text and flag texture for each displayed data row, without the header.
+    pub(crate) identities: Vec<ResultIdentity>,
+    pub(crate) team_header: String,
     pub player_row: Option<usize>,
     pub pills: String,
     /// The pill labels in itemflow order and the lit one, which the
@@ -1360,6 +1444,7 @@ type Events<'w> = (
     Option<Res<'w, CarClasses>>,
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, RacePoints>>,
+    Option<Res<'w, DriverRoster>>,
 );
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1367,7 +1452,7 @@ fn present(
     post: Res<PostRace>,
     labels: Res<Labels>,
     driving: Res<crate::Driving>,
-    (trial, drift, touge, classes, le_mans, points): Events,
+    (trial, drift, touge, classes, le_mans, points, roster): Events,
     mut panel: Query<&mut Visibility, With<Panel>>,
     mut boxes: Query<(&mut BackgroundColor, &mut Node, Has<Panel>), (Or<(With<Panel>, With<Inner>)>, Without<Part>)>,
     mut parts: Query<(&Part, &mut Text, &mut TextColor, &mut Node)>,
@@ -1419,7 +1504,16 @@ fn present(
             row.points = Some(p.0.get(row.position.saturating_sub(1)).copied().unwrap_or(0));
         }
     }
-    let view = post.view_with(&rows, &labels, board.as_ref());
+    let identities = if results && !post.drift {
+        roster.as_ref().map_or_else(Vec::new, |roster| roster.fill_view(&mut rows))
+    } else {
+        Vec::new()
+    };
+    let mut view = post.view_with(&rows, &labels, board.as_ref());
+    if !identities.is_empty() {
+        view.team_header = labels.get("post_race_positions_table_team_column").to_owned();
+    }
+    view.identities = identities;
     // The results table in the front-end art once it is loaded
     // (results_art.rs); this panel keeps the other stages and the pills.
     // The drift scoreboard in the art once its statistics are known.
@@ -1609,6 +1703,31 @@ mod tests {
         assert_eq!(post.pills()[post.cursor].0, Pill::Replay);
         post.set_results_replay(false);
         assert_eq!(post.pills()[post.cursor].0, Pill::Continue);
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn results_roster_resolves_the_assigned_driver_and_preserves_a_caller_alias() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut profile = crate::settings::Settings::new();
+        profile.opponent_names = Some(vec![String::new(), "Rival".into()]);
+        profile.results_team = Some("My Team".into());
+        profile.teammate = Some(2);
+        let labels = Labels::load(&root);
+        let roster = DriverRoster::load(&root, &profile, &[Some(289), Some(289), None], &labels);
+        assert_eq!(roster.0[0].team.as_deref(), Some("My Team"));
+        assert_eq!(roster.0[1].name.as_deref(), Some("Daniel Lee"));
+        assert_eq!(roster.0[1].team.as_deref(), Some("KenDrift"));
+        assert_eq!(roster.0[2].name, None);
+        assert_eq!(roster.0[2].team.as_deref(), Some("My Team"));
+        assert_eq!(roster.0[3], DriverIdentity::default());
+        let row = |car| Row { car, ..solo_row("Rival", "BMW", None) };
+        let mut rows = [row(3), row(2), row(0), row(1)];
+        let metadata = roster.fill_view(&mut rows);
+        assert_eq!(rows.each_ref().map(|row| row.name.as_str()), ["Rival", "Rival", "Rival", "Daniel Lee"]);
+        assert_eq!(metadata[1].flag.as_deref(), Some("image_flag_f_usa"));
+        assert_eq!(metadata[3].team.as_deref(), Some("KenDrift"));
+        assert_eq!(metadata[0].flag, None);
     }
 
     /// The stats screen pages by itself: a big position page, then the

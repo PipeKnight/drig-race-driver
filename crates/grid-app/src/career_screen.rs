@@ -214,7 +214,7 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
     format!(
         "# Written by the career screen (docs/CAREER_SCREEN.md) for the next career race.\n\
          [game]\nroute = {}\ncar = {}\nopponent_cars = {}\nopponent_liveries = {}\nopponent_names = {}\n\
-         opponent_drivers = {}\nteammate = {teammate}\n\
+         opponent_drivers = {}\nopponent_teams = {}\nteammate = {teammate}\n\
          [drive]\nenabled = on\nlaps = {}\nopponents = {}\ngrid_position = {}\n\
          ai_characteristics = ai-driver-characteristics.tsv\n\
          [ai]\ndifficulty = {DIFFICULTY}\ncatchup = on\nchoreographer = on\nmistakes = on\n\
@@ -225,6 +225,10 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
         list(&|c| c.livery.to_string()),
         list(&|c| c.name.clone()),
         list(&driver),
+        list(&|c| match c.entrant {
+            Entrant::Ai { team, .. } => team.to_string(),
+            _ => "0".into(),
+        }),
         race.laps,
         cars.len(),
         race.slot + 1,
@@ -1529,6 +1533,9 @@ enum Page {
     Ebay(Option<usize>),
     /// The event in progress: its races and the next one.
     Event,
+    /// Main-menu overlays for a saved unfinished event.
+    ResumeEvent,
+    DiscardEvent,
     /// The screens after an event, in the original's order, and the one
     /// on show.
     Rewards(Vec<RewardPage>, usize),
@@ -1640,6 +1647,8 @@ struct Screen {
     offers: Vec<Offer>,
     driver_offers: Vec<OfferRun>,
     current: Option<InProgress>,
+    /// This screen loaded an unfinished save without an incoming race result.
+    saved_unfinished: bool,
     page: Page,
     cursor: usize,
     repeat: Repeat,
@@ -1659,7 +1668,11 @@ struct Screen {
 impl Page {
     /// A `ScreenYesNo` popup over its page (overlay_on / overlay_off).
     fn popup(&self) -> bool {
-        matches!(self, Page::ConfirmSkipLeMans | Page::SponsorClear(_))
+        matches!(self, Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent)
+    }
+
+    fn saved_event_prompt(&self) -> bool {
+        matches!(self, Page::ResumeEvent | Page::DiscardEvent)
     }
 }
 
@@ -1731,6 +1744,7 @@ impl Screen {
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
             Page::Events(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
+            Page::ResumeEvent | Page::DiscardEvent => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
                 Some(region) => Page::Events(region),
@@ -1779,6 +1793,8 @@ impl Screen {
             Page::SeasonStart => self.text("season_start_info_title", "Start Of Season"),
             Page::LeMans => self.text("lemans_driver_offers_trackinfo_title", "Le Mans"),
             Page::ConfirmSkipLeMans => self.text("lemans_confirm_exit_title", "Skip Le Mans 24hr"),
+            Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
+            Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
             Page::TeamName(_) => self.text(self.name_key(true), "Team Name"),
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
             Page::Rankings { board: Board::Drivers, .. } => self.text("driver_leaderboard_title", "Driver Rankings"),
@@ -2282,6 +2298,17 @@ impl Screen {
                 rows.push((self.text("no", "No"), Action::Go(Page::LeMans)));
                 return rows;
             }
+            Page::ResumeEvent | Page::DiscardEvent => {
+                let (no, yes) = if self.page == Page::ResumeEvent {
+                    (Action::Go(Page::DiscardEvent), Action::NextRace)
+                } else {
+                    (Action::Go(Page::Home), Action::Abandon)
+                };
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), no),
+                    (self.text("overlay_popup_generic_accept", "Yes"), yes),
+                ];
+            }
             Page::TeamName(typed) => {
                 let name = if typed.trim().is_empty() { self.default_team_name() } else { typed.trim().to_owned() };
                 rows.push((format!("{}: {name}", self.text("ok", "OK")), Action::NameTeam(name)));
@@ -2699,6 +2726,13 @@ impl Screen {
                 }
             }
             Page::ConfirmSkipLeMans => {}
+            Page::ResumeEvent => lines.push(self.text(
+                "confirm_load_saved_event_subtitle",
+                "You didn't finish the last event. Do you want to resume?",
+            )),
+            Page::DiscardEvent => lines.push(self.text(
+                "confirm_discard_saved_event_subtitle", "Your progress in this event will be lost.",
+            )),
             Page::TeamName(typed) => {
                 lines.push(format!("{typed}_"));
                 lines.push(format!(
@@ -3134,9 +3168,14 @@ impl Screen {
         } else {
             String::new()
         };
+        let team = match e.offer.and_then(|id| self.cat.driver_offers.get(&id)) {
+            Some(offer) => team_name(&self.cat, offer.team_id, &self.labels),
+            None => self.career.team_name.clone(),
+        };
+        let team = team.replace(['\r', '\n'], " ");
         profile = profile.replacen("[game]
 ", &format!("[game]
-{}{}{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" }, results,
+{}{}results_team = {team}\n{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" }, results,
             speech_lines(&self.cat, &self.career, e, next, points.as_deref()), rival_line(e, next, points.as_deref()), self.team_livery_line(e)), 1);
         crate::settings::write_replacing(&self.dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
         log_line!(
@@ -3411,12 +3450,14 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         Ok(text) => Some(InProgress::read(&text)?),
         Err(_) => None,
     };
+    let saved_unfinished = !returning && current.as_ref().and_then(InProgress::next).is_some();
     let mut screen = Screen {
         cat,
         career,
         offers: Vec::new(),
         driver_offers: Vec::new(),
         current,
+        saved_unfinished,
         page: Page::Home,
         cursor: 0,
         repeat: Repeat::default(),
@@ -3471,6 +3512,10 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let mut app = if let Some(app) = garage {
         app
     } else {
+        if screen.saved_unfinished && auto().is_none() {
+            screen.page = Page::ResumeEvent;
+            screen.cursor = 1;
+        }
         let mut app = App::new();
         let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
             // Centred like a supervised race window, or where the last race's
@@ -3695,17 +3740,19 @@ fn update(
     let mut nav: Nav = crate::pause_menu::nav(&actions, &mut repeat, time.delta_secs());
     screen.repeat = repeat;
     if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
-        && camera.zone() == 1
+        && camera.zone() == 1 && !screen.page.saved_event_prompt()
     {
         keys.clear();
-        let previous = garage.selection;
-        garage.step(1, nav.up, nav.down);
+        let moved = garage.step(1, nav.up, nav.down);
         if nav.back || nav.pause {
             act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels);
         } else if nav.select {
-            match garage.links(1).nth(garage.selection) {
+            match garage.selected_link(1) {
                 Some("career") => {
-                    if camera.enter_zone(2, false) {
+                    if screen.saved_unfinished {
+                        act(&mut screen, Action::Go(Page::ResumeEvent), &mut fade, &mut done, &lookup, &labels);
+                        screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
+                    } else if camera.enter_zone(2, false) {
                         let page = if screen.current.is_some() { Page::Event } else { screen.page.clone() };
                         act(&mut screen, Action::Go(page), &mut fade, &mut done, &lookup, &labels);
                     }
@@ -3719,10 +3766,10 @@ fn update(
                 Some(link) => screen.message = format!("{}: unavailable", labels.get(&format!("main_menu_{link}_button_title"))),
                 None => {}
             }
-        } else if previous != garage.selection {
+        } else if moved {
             screen.message.clear();
         }
-        let cues = crate::hud_sound::menu_cue(&nav, nav.select, previous != garage.selection, false, false);
+        let cues = crate::hud_sound::menu_cue(&nav, nav.select, moved, false, false);
         screen.sounds.extend(cues);
         crate::hud_sound::drain(&mut screen.sounds, sink.as_deref());
         return;
@@ -3738,24 +3785,18 @@ fn update(
     }
     let garage_home = garage.is_some() && screen.page == Page::Home;
     if garage_home && (nav.back || nav.pause) {
-        if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
+        if let Some(camera) = camera.as_deref_mut()
             && camera.enter_zone(1, false)
         {
-            garage.selection = 0;
             screen.message.clear();
             screen.cursor = 0;
         }
         sounds(&mut screen.sounds, &nav, Some(&Action::Quit), false, false, false, sink.as_deref());
         return;
     }
-    let rows = if garage_home {
-        garage.as_deref().into_iter().flat_map(|menu| menu.links(2))
-            .filter_map(|link| screen.home_action(link))
-            .map(|action| (String::new(), action))
-            .collect()
-    } else {
-        screen.actions()
-    };
+    let garage_moved = garage.as_deref_mut().filter(|_| garage_home)
+        .is_some_and(|menu| menu.step(2, nav.up, nav.down));
+    let rows = if garage_home { Vec::new() } else { screen.actions() };
     let n = rows.len().max(1);
     let mut chosen = None;
     let cursor_before = screen.cursor;
@@ -3765,6 +3806,9 @@ fn update(
     }
     if nav.down {
         screen.cursor = (screen.cursor + 1) % n;
+    }
+    if screen.page.saved_event_prompt() && nav.left != nav.right {
+        screen.cursor = 1 - screen.cursor;
     }
     screen.cursor = screen.cursor.min(n - 1);
     // Left/Right on a Team Branding part step it along its carousel.
@@ -3779,7 +3823,11 @@ fn update(
         _ => None,
     };
     if nav.select {
-        chosen = rows.get(screen.cursor).map(|r| r.1.clone());
+        chosen = if garage_home {
+            garage.as_deref().and_then(|menu| menu.selected_link(2)).and_then(|link| screen.home_action(link))
+        } else {
+            rows.get(screen.cursor).map(|r| r.1.clone())
+        };
     }
     if nav.back || nav.pause {
         chosen = Some(match (&screen.page, screen.parent()) {
@@ -3809,7 +3857,7 @@ fn update(
         }
     }
     let Some(action) = chosen else {
-        let moved = screen.cursor != cursor_before;
+        let moved = garage_moved || screen.cursor != cursor_before;
         if let Some(changed) = side {
             screen.sounds.extend(crate::hud_sound::menu_cue(&nav, false, false, changed, true));
         }
@@ -3820,6 +3868,12 @@ fn update(
     // page it lands on is known (below).
     let pressed = action.clone();
     act(&mut screen, action, &mut fade, &mut done, &lookup, &labels);
+    if popup_before && pressed == Action::Abandon && screen.current.is_none()
+        && let Some(camera) = camera.as_deref_mut()
+        && camera.zone() == 1
+    {
+        camera.enter_zone(2, false);
+    }
     let popup_after = screen.page.popup();
     sounds(&mut screen.sounds, &nav, Some(&pressed), false, popup_before, popup_after, sink.as_deref());
 }
@@ -3887,21 +3941,26 @@ fn act(
                 (Page::Rankings { board: a, .. }, Page::Rankings { board: b, .. }) if a == b);
             screen.page = page;
             if !same {
-                screen.cursor = 0;
+                screen.cursor = usize::from(screen.page.saved_event_prompt());
             }
             Ok(false)
         }
         Action::Start(i, car) => screen.start(i, &car).and_then(|()| screen.go()).map(|()| true),
         Action::TakeOffer(i) => screen.take_offer(i).and_then(|()| screen.go()).map(|()| true),
         Action::NextRace => screen.go().map(|()| true),
-        Action::Abandon => {
-            let _ = std::fs::remove_file(screen.dir.join(EVENT));
+        Action::Abandon => (|| {
+            match std::fs::remove_file(screen.dir.join(EVENT)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
             log_line!("drive_career version=1 event=abandoned");
             screen.current = None;
+            screen.saved_unfinished = false;
             screen.page = screen.landing(Page::Home);
             screen.cursor = 0;
             Ok(false)
-        }
+        })(),
         Action::Continue => {
             screen.page = match std::mem::replace(&mut screen.page, Page::Home) {
                 Page::Rewards(pages, at) if at + 1 < pages.len() => Page::Rewards(pages, at + 1),
@@ -4166,6 +4225,8 @@ fn page_name(page: &Page) -> String {
         Page::SeasonStart => "season_start".into(),
         Page::LeMans => "lemans".into(),
         Page::ConfirmSkipLeMans => "confirm_skip_lemans".into(),
+        Page::ResumeEvent => "resume_event".into(),
+        Page::DiscardEvent => "discard_event".into(),
         _ => format!("{page:?}").to_lowercase(),
     }
 }
@@ -4373,14 +4434,11 @@ fn present_garage(
     let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
     let in_main = camera.zone() == 1;
     menu.visible = in_main || screen.page == Page::Home;
-    if !in_main {
-        menu.selection = screen.cursor;
-    }
     if let Ok(mut panel) = panel.single_mut() {
-        *panel = if menu.visible { Visibility::Hidden } else { Visibility::Inherited };
+        *panel = if menu.visible && !screen.page.saved_event_prompt() { Visibility::Hidden } else { Visibility::Inherited };
     }
     if let Ok((mut text, mut visibility)) = notice.single_mut() {
-        if in_main && !screen.message.is_empty() {
+        if in_main && !screen.page.saved_event_prompt() && !screen.message.is_empty() {
             text.0.clone_from(&screen.message);
             *visibility = Visibility::Inherited;
         } else {
@@ -4764,6 +4822,11 @@ speech_event_wins = 0
         assert_eq!(s.opponent_names.as_ref().map(Vec::len), Some(19));
         let drivers = s.opponent_drivers.as_ref().unwrap();
         assert!(drivers.len() == 19 && drivers.iter().all(|&d| d > 0));
+        let teams = s.opponent_teams.as_ref().unwrap();
+        assert_eq!(teams.len(), planned[0].cars.len());
+        for (&team, &entrant) in teams.iter().zip(&planned[0].cars) {
+            assert!(matches!(field[entrant].entrant, Entrant::Ai { team: expected, .. } if team == expected));
+        }
         assert_eq!(s.teammate, Some(0));
         // A race result maps back to the field's drivers and teams.
         let mut result = out(&(0..20).collect::<Vec<_>>(), false).result;
@@ -5217,6 +5280,7 @@ speech_event_wins = 0
             offers: Vec::new(),
             driver_offers: Vec::new(),
             current: None,
+            saved_unfinished: false,
             page: Page::Sponsors,
             cursor: 0,
             repeat: Repeat::default(),
@@ -5271,6 +5335,7 @@ speech_event_wins = 0
             offers: Vec::new(),
             driver_offers: Vec::new(),
             current: None,
+            saved_unfinished: false,
             page: Page::Home,
             cursor: 0,
             repeat: Repeat::default(),

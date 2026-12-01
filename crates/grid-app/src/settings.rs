@@ -485,6 +485,10 @@ pub struct Settings {
     /// mate's opponent number from 1, 0 for none. The race engineer reads
     /// them (docs/SPEECH_AUDIO_RESEARCH.md); older profiles have neither.
     pub opponent_drivers: Option<Vec<i32>>,
+    /// Career entrant team IDs in opponent order; 0 uses the driver's team.
+    pub opponent_teams: Option<Vec<i32>>,
+    /// The player's current team label (also used for a hired teammate).
+    pub results_team: Option<String>,
     pub teammate: Option<usize>,
     /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB`
     /// (docs/TEAM_LIVERY.md). The player and the `teammate` car wear it when their model has a
@@ -777,6 +781,14 @@ impl Settings {
                             .map_err(|_| at("[game] opponent_drivers needs numbers".into()))?,
                     )
                 }
+                ("game", "opponent_teams") => {
+                    self.opponent_teams = Some(
+                        value.split(',').map(|s| s.trim().parse::<i32>())
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|_| at("[game] opponent_teams needs numbers".into()))?,
+                    );
+                }
+                ("game", "results_team") => self.results_team = Some(value.to_owned()),
                 ("game", "rival") => {
                     self.rival = crate::name_tag::RivalRule::parse(value)
                         .ok_or_else(|| at("[game] rival needs leader or an opponent number".into()))?

@@ -219,6 +219,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1086](log/F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
 | [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
 | [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
 | [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
@@ -278,7 +279,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1029](log/F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
 | [F1028](log/F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](log/F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
-| [F1026](log/F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

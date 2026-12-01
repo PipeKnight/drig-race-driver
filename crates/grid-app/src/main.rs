@@ -3604,6 +3604,9 @@ fn scene_app(
                 );
             }
             let labels = pause_menu::Labels::load(&root);
+            if !opponent_drivers.is_empty() || profile.results_team.is_some() {
+                app.insert_resource(post_race::DriverRoster::load(&root, &profile, &opponent_drivers, &labels));
+            }
             // The original's overlay fade and loading screen
             // (docs/SCREEN_FLOW.md): black with "Loading" until the
             // pipelines are warm, then the race fades in.

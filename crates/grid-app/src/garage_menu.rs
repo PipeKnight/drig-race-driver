@@ -160,6 +160,60 @@ struct Text {
     shape: Mat4,
     material: usize,
     button: Option<usize>,
+    focus_parent: Option<Mat4>,
+}
+
+/// Shared focus events of the authored `main_menu_button` gadget.
+struct FocusArt {
+    default: f32,
+    activate: osd::Event,
+    deactivate: osd::Event,
+    header: [osd::Curve; 3],
+    diffuse: [osd::Curve; 3],
+    glow: osd::Curve,
+}
+
+impl FocusArt {
+    fn read(animation: &osd::Animation) -> MenuResult<Self> {
+        let channel = |name| animation.channels.iter().find(|channel| channel.target == name)
+            .map(|channel| channel.components.as_slice())
+            .ok_or_else(|| format!("no garage focus channel {name}"));
+        let xyz = |name| {
+            let [x, y, z, ..] = channel(name)? else { return Err(format!("invalid garage focus channel {name}")); };
+            Ok([x.clone(), y.clone(), z.clone()])
+        };
+        Ok(Self {
+            default: animation.default_frame,
+            activate: animation.event("activate").ok_or("no garage activate event")?.clone(),
+            deactivate: animation.event("deactivate").ok_or("no garage deactivate event")?.clone(),
+            header: xyz("text=header")?,
+            diffuse: xyz("matinst=main_menu_text#DiffuseColour")?,
+            glow: channel("matinst=main_menu_text#GlowAmount")?.first()
+                .ok_or("no garage focus glow curve")?.clone(),
+        })
+    }
+
+    fn xyz(curves: &[osd::Curve; 3], frame: f32) -> Vec3 {
+        Vec3::from_array(curves.each_ref().map(|curve| curve.sample(frame)))
+    }
+
+    fn frame(&self, cue: &mut Option<FocusCue>, selected: bool, now: f32) -> f32 {
+        let frame = cue.map_or(self.default, |cue| {
+            let event = if cue.selected { &self.activate } else { &self.deactivate };
+            event.at(cue.from, now - cue.started).0
+        });
+        if selected != cue.is_some_and(|cue| cue.selected) {
+            *cue = Some(FocusCue { selected, from: frame, started: now });
+        }
+        frame
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FocusCue {
+    selected: bool,
+    from: f32,
+    started: f32,
 }
 
 struct Screen {
@@ -171,6 +225,7 @@ struct Screen {
     default_frame: f32,
     lights: fe3d::Lights,
     buttons: Vec<Button>,
+    selection: usize,
     texts: Vec<Text>,
 }
 
@@ -179,6 +234,7 @@ struct Prepared {
     materials: Vec<osd::Material>,
     images: HashMap<String, Image>,
     reflection: Image,
+    focus: FocusArt,
 }
 
 fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared> {
@@ -189,6 +245,10 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
     let persistent_bytes = read(PERSISTENT)?;
     let persistent_tree = pssg::read_tree(&persistent_bytes)?;
     let persistent = osd::read_scene(&persistent_tree)?;
+    let button = persistent.node("main_menu_button_root").ok_or("no menu button gadget")?;
+    let animations = persistent.root_animations(&persistent_tree, button)?;
+    let focus = FocusArt::read(animations.into_iter().find(|animation| animation.event("activate").is_some())
+        .ok_or("no garage button focus animation")?)?;
     let scenes = [&source, &persistent];
     let room = source
         .node(&format!("{room_name}_root"))
@@ -296,6 +356,8 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
                 shape: Mat4::from_cols_array(&p.world),
                 material: material_index,
                 button,
+                focus_parent: p.parent.filter(|_| button.is_some() && name == "header")
+                    .map(|parent| Mat4::from_cols_array(&placed[parent].world)),
             });
         }
         if texts.len() < definition.buttons.len() + 1 {
@@ -312,6 +374,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
             default_frame: animation.default_frame,
             lights,
             buttons: definition.buttons,
+            selection: 0,
             texts,
         });
     }
@@ -345,6 +408,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
         materials,
         images,
         reflection,
+        focus,
     })
 }
 
@@ -353,6 +417,8 @@ struct Label {
     zone: u8,
     shape: Mat4,
     button: Option<usize>,
+    focus_parent: Option<Mat4>,
+    focus: Option<FocusCue>,
 }
 
 #[derive(Resource)]
@@ -361,21 +427,22 @@ pub(crate) struct Menu {
     active: Option<u8>,
     entered: f32,
     outgoing: Option<u8>,
-    pub(crate) selection: usize,
+    focus: FocusArt,
     pub(crate) visible: bool,
 }
 
 impl Menu {
-    pub(crate) fn links(&self, zone: u8) -> impl Iterator<Item = &str> {
-        self.screens.iter().filter(move |s| s.zone == zone)
-            .flat_map(|s| s.buttons.iter().map(|button| button.link.as_str()))
+    pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
+        let screen = self.screens.iter().find(|screen| screen.zone == zone)?;
+        screen.buttons.get(screen.selection).map(|button| button.link.as_str())
     }
 
-    pub(crate) fn step(&mut self, zone: u8, up: bool, down: bool) {
-        let count = self.links(zone).count();
-        if count > 0 {
-            self.selection = (self.selection + count + usize::from(down) - usize::from(up)) % count;
-        }
+    pub(crate) fn step(&mut self, zone: u8, up: bool, down: bool) -> bool {
+        let Some(screen) = self.screens.iter_mut().find(|screen| screen.zone == zone) else { return false };
+        let previous = screen.selection;
+        let count = screen.buttons.len();
+        screen.selection = (previous + count + usize::from(down) - usize::from(up)) % count;
+        screen.selection != previous
     }
 }
 
@@ -385,6 +452,7 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
         materials,
         images,
         reflection,
+        focus,
     } = prepare(root, room, &Labels::load(root))?;
     fe3d::plugin(app);
     let world = app.world_mut();
@@ -420,6 +488,8 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
                     zone: screen.zone,
                     shape: text.shape,
                     button: text.button,
+                    focus_parent: text.focus_parent,
+                    focus: None,
                 },
                 Mesh3d(mesh),
                 MeshMaterial3d(handle),
@@ -433,7 +503,7 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
         active: None,
         entered: 0.,
         outgoing: None,
-        selection: 0,
+        focus,
         visible: true,
     })
     .add_systems(Update, draw.after(GarageCameraUpdate));
@@ -449,13 +519,11 @@ fn navigate(
     mut camera: ResMut<GarageCamera>,
 ) {
     let zone = camera.zone();
-    if keys.just_pressed(KeyCode::Enter) && menu.links(zone).nth(menu.selection) == Some("career")
+    if keys.just_pressed(KeyCode::Enter) && menu.selected_link(zone) == Some("career")
     {
         camera.enter_zone(2, false);
-        menu.selection = 0;
     } else if keys.just_pressed(KeyCode::Escape) && zone == 2 {
         camera.enter_zone(1, false);
-        menu.selection = 0;
     } else {
         menu.step(zone, keys.just_pressed(KeyCode::ArrowUp), keys.just_pressed(KeyCode::ArrowDown));
     }
@@ -466,7 +534,7 @@ fn draw(
     camera: Res<GarageCamera>,
     mut menu: ResMut<Menu>,
     mut labels: Query<(
-        &Label,
+        &mut Label,
         &mut Transform,
         &mut Visibility,
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
@@ -512,20 +580,30 @@ fn draw(
             Some((screen, screen.mount * Mat4::from_translation(slide)))
         })
         .collect();
-    for (label, mut transform, mut shown, material) in &mut labels {
+    for (mut label, mut transform, mut shown, material) in &mut labels {
         let Some(&(screen, world)) = active.iter().find(|(screen, _)| screen.zone == label.zone)
         else {
             *shown = Visibility::Hidden;
+            label.focus = None;
             continue;
         };
         *shown = Visibility::Visible;
-        *transform = Transform::from_matrix(world * label.shape);
+        let mut shape = label.shape;
+        let frame = label.focus_parent.map(|parent| {
+            let selected = active_zone == Some(label.zone) && label.button == Some(screen.selection);
+            let frame = menu.focus.frame(&mut label.focus, selected, now);
+            let offset = FocusArt::xyz(&menu.focus.header, frame)
+                - FocusArt::xyz(&menu.focus.header, menu.focus.default);
+            shape = Mat4::from_translation(parent.transform_vector3(offset)) * shape;
+            frame
+        });
+        *transform = Transform::from_matrix(world * shape);
         if let Some(mut material) = materials.get_mut(&material.0) {
-            let selected = label.zone == zone && label.button == Some(menu.selection);
-            material.constants =
-                screen
-                    .lights
-                    .constants(None, None, if selected { 1. } else { 0. });
+            if let Some(frame) = frame {
+                material.values.colour = FocusArt::xyz(&menu.focus.diffuse, frame).extend(material.values.colour.w);
+                material.values.a.x = menu.focus.glow.sample(frame);
+            }
+            material.constants = screen.lights.constants(None, None, 0.);
         }
     }
 }
@@ -586,6 +664,28 @@ mod tests {
                 assert_eq!(screen.exit.seconds(1.), 0.4);
             }
             assert!(main.mount.w_axis.distance(career.mount.w_axis) > 0.5);
+            let mut menu = Menu {
+                screens: prepared.screens, focus: prepared.focus,
+                active: None, entered: 0., outgoing: None, visible: true,
+            };
+            assert!(menu.step(1, true, false));
+            assert_eq!(menu.selected_link(1), Some("exit"));
+            assert!(menu.step(2, false, true));
+            assert_eq!(menu.selected_link(2), Some("driver_offers"));
+            let mut cue = None;
+            assert!((menu.focus.frame(&mut cue, true, 0.) - 2. / 3.).abs() < 1e-5);
+            let partial = menu.focus.frame(&mut cue, true, 0.1);
+            assert!(partial > 2. / 3. && partial < 1.);
+            assert_eq!(menu.focus.frame(&mut cue, false, 0.1), partial);
+            assert!((menu.focus.frame(&mut cue, false, 0.32) - 2. / 3.).abs() < 1e-5);
+            menu.focus.frame(&mut cue, true, 0.5);
+            let active = menu.focus.frame(&mut cue, true, 0.72);
+            assert!((active - 1.).abs() < 1e-5);
+            assert!((FocusArt::xyz(&menu.focus.header, active).z - 1.3577555).abs() < 1e-5);
+            assert!((menu.focus.glow.sample(active) - 0.05).abs() < 1e-5);
+            assert!(menu.step(1, false, true));
+            assert_eq!(menu.selected_link(1), Some("career"));
+            assert_eq!(menu.selected_link(2), Some("driver_offers"));
         }
     }
 }

@@ -113,11 +113,10 @@ const DEFS: [Def; 3] = [
         // The shared Results states bind title_1 and table_title.
         title: &["title_1"],
         body: &["table_title"],
-        // The race timer and the row arrows and flags.
+        // The race timer and the row arrows.
         hidden: &[
             "text=timer",
             "{30}component/leaderboard_arrow=arrow",
-            "library/image_flag=flag",
         ],
     },
     Def {
@@ -231,6 +230,7 @@ struct Gate {
     header: bool,
     player_only: bool,
     scrollbar: bool,
+    flag: bool,
     /// Which background component the row count selects (true = scroll).
     chrome_scroll: Option<bool>,
     /// A stats page glyph: drawn only on its page (`true`: the big one).
@@ -244,13 +244,15 @@ fn gate(names: &[&str], def: &Def) -> Gate {
     fn rows<'a>(n: &'a str, def: &Def) -> Option<&'a str> {
         if def.rows.is_empty() { None } else { n.strip_prefix(def.rows) }
     }
+    let row = names.iter().any(|n| rows(n, def) == Some("0"));
+    let image_flag = any("library/image_flag=flag");
     let hidden = names.iter().any(|n| def.hidden.contains(n) || rows(n, def).is_some_and(|k| k != "0"))
+        || (image_flag && !row)
         || names.first() == Some(&"scroller_v_manual=centre_face");
     let variant = names
         .windows(2)
         .find(|w| w[1].ends_with("library_simple=content"))
         .map_or(Variant::Any, |w| def.content.iter().find(|c| c.0 == w[0]).map_or(Variant::Never, |c| c.1));
-    let row = names.iter().any(|n| rows(n, def) == Some("0"));
     Gate {
         hidden,
         variant,
@@ -259,6 +261,7 @@ fn gate(names: &[&str], def: &Def) -> Gate {
         // The row cursor pill; the drift statistics' pills are always lit.
         player_only: row && any("null=track_info_pill"),
         scrollbar: any("null=scrollbar"),
+        flag: def.screen == DEFS[0].screen && row && image_flag,
         chrome_scroll: if def.screen == DEFS[0].screen {
             if any(CHROME_SCROLL) {
                 Some(true)
@@ -410,7 +413,13 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
     match field {
         Field::Title => v.title.clone(),
         Field::Body => v.body.clone(),
+        Field::Header(Column::Team) if board.fourth == Fourth::Points && !v.identities.is_empty() => {
+            v.team_header.clone()
+        }
         Field::Header(c) => cell(0, c),
+        Field::Cell(Column::Team) if matches!(board.fourth, Fourth::Team | Fourth::Points) && !v.identities.is_empty() => {
+            row_identity(slot, board).and_then(|identity| identity.team.clone()).unwrap_or_default()
+        }
         Field::Cell(c) => {
             let rows = v.table.len().saturating_sub(1);
             let start = window(rows, v.player_row.map(|p| p.saturating_sub(1)), board.screen.def().visible);
@@ -420,6 +429,13 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
         Field::Pill => slot.and_then(|k| v.buttons.get(k)).cloned().unwrap_or_default(),
         Field::Line(k) => v.stat.as_ref().map(|p| p.lines[k].clone()).unwrap_or_default(),
     }
+}
+
+fn row_identity(slot: Option<usize>, board: &Board) -> Option<&crate::post_race::ResultIdentity> {
+    let rows = board.view.table.len().saturating_sub(1);
+    let player = board.view.player_row.map(|p| p.saturating_sub(1));
+    let start = window(rows, player, board.screen.def().visible);
+    board.view.identities.get(start + slot?)
 }
 
 /// Whether row `slot` of the window is the player's row.
@@ -1425,7 +1441,7 @@ struct Prepared {
     lights: fe3d::Lights,
 }
 
-fn prepare(root: &Path) -> Result<Prepared, String> {
+fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes: Vec<Vec<u8>> = PACKAGES.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
     let trees: Vec<pssg::Tree> =
@@ -1436,7 +1452,15 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
     let layouts: Vec<Layout> = SCREENS.iter().map(|s| layout(&refs, s.def())).collect::<Result<_, _>>()?;
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
-    let images = layout_textures(&layouts, &bundle)?;
+    let mut images = layout_textures(&layouts, &bundle)?;
+    let ids = flags.iter().map(|name| name.as_bytes()).collect::<Vec<_>>();
+    if let Ok(flags) = texture::read_named(&bundle, &ids) {
+        for flag in flags {
+            if let Ok(image) = bundle_image(&bundle, &flag) {
+                images.insert(String::from_utf8_lossy(flag.id).into_owned(), image);
+            }
+        }
+    }
     let (cubes, _) = osd_scene::cubes(&read, &[(CUBES, ["env_soft.dds", "env_sharp.dds"])])?;
     let fonts = layout_fonts(root, &layouts)?;
     let meshes = layouts
@@ -1466,13 +1490,16 @@ fn layout_textures(layouts: &[Layout], bundle: &pssg::Tree<'_>) -> Result<HashMa
     let ids: Vec<&[u8]> = wanted.iter().map(|w| w.as_bytes()).collect();
     let mut images = HashMap::new();
     for t in texture::read_named(bundle, &ids).map_err(|e| format!("{BUNDLE}: {e}"))? {
-        let wrap = texture::wrap(bundle, t.id).unwrap_or([texture::Wrap::Repeat; 2]);
-        let (dds, _) = t.validated_dds();
-        let image = crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
-            .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(t.id)))?;
-        images.insert(String::from_utf8_lossy(t.id).into_owned(), image);
+        images.insert(String::from_utf8_lossy(t.id).into_owned(), bundle_image(bundle, &t)?);
     }
     Ok(images)
+}
+
+fn bundle_image(bundle: &pssg::Tree<'_>, texture: &texture::Texture<'_>) -> Result<Image, String> {
+    let wrap = texture::wrap(bundle, texture.id).unwrap_or([texture::Wrap::Repeat; 2]);
+    let (dds, _) = texture.validated_dds();
+    crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
+        .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(texture.id)))
 }
 
 fn layout_fonts(root: &Path, layouts: &[Layout]) -> Result<HashMap<String, osd_scene::Font>, String> {
@@ -1729,8 +1756,15 @@ pub fn install(app: &mut App, root: &Path) {
     let slot = Arc::new(Mutex::new(None));
     let fill = slot.clone();
     let root = root.to_path_buf();
+    let flags = app.world().get_resource::<crate::post_race::DriverRoster>()
+        .map_or_else(Vec::new, |roster| {
+            let mut ids = roster.flag_textures().map(str::to_owned).collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        });
     std::thread::spawn(move || {
-        let result = prepare(&root);
+        let result = prepare(&root, &flags);
         if let Ok(mut s) = fill.lock() {
             *s = Some(result);
         }
@@ -1833,6 +1867,8 @@ impl LiveScreen {
 
 #[derive(Resource)]
 struct Live {
+    flags: HashMap<String, Handle<Image>>,
+    flag_materials: HashMap<(AssetId<Fe3dMaterial>, AssetId<Image>), Handle<Fe3dMaterial>>,
     /// Per screen, in the order of [`SCREENS`].
     screens: Vec<LiveScreen>,
     fonts: HashMap<String, osd_scene::Font>,
@@ -2033,6 +2069,8 @@ fn spawn(
         });
     }
     commands.insert_resource(Live {
+        flags: named.into_iter().filter(|(name, _)| name.starts_with("image_flag_")).collect(),
+        flag_materials: HashMap::new(),
         screens,
         fonts: p.fonts,
         lights: p.lights,
@@ -2131,6 +2169,9 @@ fn update(
         }
         live.camera_world = current.camera.to_matrix();
         let mut drawn = 0;
+        let mut flags_drawn = 0;
+        let mut teams_drawn = 0;
+        let mut points_drawn = 0;
         for (mut a, mut visibility, mut mesh, mut material, mut transform) in &mut art {
             if a.screen != board.screen {
                 visibility.set_if_neq(Visibility::Hidden);
@@ -2144,17 +2185,35 @@ fn update(
                 None => usize::from(!on_player_row(a.slot, board)),
             };
             let state = &current.materials[item.material][state];
-            if material.0 != *state {
-                material.0 = state.clone();
-            }
             let rest = current.rest(item, a.slot, rows);
             if let Some(world) = rest {
                 transform.set_if_neq(Transform::from_matrix(world));
             }
             let mut on = rest.is_some() && visible(&item.gate, if item.strip.is_some() { None } else { a.slot }, board);
+            let flag = (item.gate.flag && on && board.fourth != Fourth::Class).then(|| {
+                let name = row_identity(a.slot, board)?.flag.as_deref()?;
+                let image = live.flags.get(name)?;
+                let key = (state.id(), image.id());
+                if let Some(flag) = live.flag_materials.get(&key) {
+                    return Some(flag.clone());
+                }
+                let mut m = materials.get(state)?.clone();
+                m.diffuse = image.clone();
+                let handle = materials.add(m);
+                live.flag_materials.insert(key, handle.clone());
+                Some(handle)
+            }).flatten();
+            on &= !item.gate.flag || flag.is_some();
+            flags_drawn += usize::from(on && flag.is_some());
+            let state = flag.as_ref().unwrap_or(state);
+            if material.0 != *state {
+                material.0 = state.clone();
+            }
             if let Shape::Text { layout, field } = &item.shape {
                 let text = text_of(*field, a.slot, board);
                 on &= !text.trim().is_empty();
+                teams_drawn += usize::from(on && *field == Field::Cell(Column::Team) && !board.view.identities.is_empty());
+                points_drawn += usize::from(on && *field == Field::Cell(Column::Points));
                 if on
                     && a.text.as_deref() != Some(text.as_str())
                     && let Some(font) = live.fonts.get(&layout.font)
@@ -2168,7 +2227,7 @@ fn update(
             drawn += usize::from(on);
         }
         println!(
-            "results_art board rows={} drift={} drawn={drawn} screen={:?} motions={}",
+            "results_art board rows={} drift={} drawn={drawn} screen={:?} motions={} flags={flags_drawn} teams={teams_drawn} points={points_drawn}",
             board.view.table.len().saturating_sub(1),
             board.drift,
             board.screen,
@@ -2200,7 +2259,7 @@ fn update(
     }
     live.pulse.advance(dt, live.lights.g_rate);
     let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing));
-    for h in live.screens.iter().flat_map(|s| &s.materials).flatten() {
+    for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.flag_materials.values()) {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants
         {
@@ -2381,8 +2440,26 @@ mod tests {
     }
 
     #[test]
+    fn team_and_flag_follow_the_same_scrolled_row_as_the_driver() {
+        let mut b = board(20, 15, false);
+        b.fourth = Fourth::Points;
+        b.view.team_header = "TEAM".into();
+        b.view.identities.resize_with(20, Default::default);
+        b.view.identities[8] = crate::post_race::ResultIdentity {
+            team: Some("Team 8".into()),
+            flag: Some("image_flag_f_usa".into()),
+        };
+        assert_eq!(text_of(Field::Cell(Column::Driver), Some(0), &b), "r8c1");
+        assert_eq!(text_of(Field::Cell(Column::Team), Some(0), &b), "Team 8");
+        assert_eq!(text_of(Field::Header(Column::Team), None, &b), "TEAM");
+        assert_eq!(text_of(Field::Cell(Column::Points), Some(0), &b), "r8c4");
+        assert_eq!(row_identity(Some(0), &b).unwrap().flag.as_deref(), Some("image_flag_f_usa"));
+        assert!(row_identity(Some(1), &b).unwrap().flag.is_none());
+    }
+
+    #[test]
     fn visibility_by_variant_row_and_player() {
-        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, chrome_scroll: None, page: None };
+        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, flag: false, chrome_scroll: None, page: None };
         let b = board(5, 2, false);
         assert!(visible(&race, Some(4), &b));
         assert!(!visible(&race, Some(5), &b), "past the last car");
@@ -2459,7 +2536,7 @@ mod tests {
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
         assert_eq!(text_of(Field::Cell(Column::DriftType), Some(2), &b), "r2c0");
-        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, chrome_scroll: None, page: None };
+        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, flag: false, chrome_scroll: None, page: None };
         assert!(visible(&row, Some(2), &b) && !visible(&row, Some(3), &b));
         let cursor = Gate { player_only: true, ..row };
         assert!(!visible(&cursor, Some(0), &b), "no player row on the scoreboard");
@@ -2494,7 +2571,7 @@ mod tests {
     #[ignore]
     fn stats_screen_lays_out() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let p = prepare(&root).unwrap();
+        let p = prepare(&root, &[]).unwrap();
         let l = &p.layouts[Screen::Stats as usize];
         println!("pose {:?} items {} skipped {:?}", l.pose, l.items.len(), l.skipped);
         for k in 0..3 {
@@ -2531,7 +2608,7 @@ mod tests {
     #[ignore]
     fn drift_scoreboard_lays_out() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let p = prepare(&root).unwrap();
+        let p = prepare(&root, &[]).unwrap();
         let l = &p.layouts[Screen::DriftScoreboard as usize];
         println!("pose {:?} pitch {} items {} skipped {:?}", l.pose, l.pitch, l.items.len(), l.skipped);
         assert!((l.pitch.y + 8.).abs() < 0.5, "{}", l.pitch);
@@ -2567,8 +2644,13 @@ mod tests {
     #[ignore]
     fn results_screen_lays_out() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let p = prepare(&root).unwrap();
+        let flags = ["image_flag_f_usa".into(), "image_flag_f_southafrica".into()];
+        let p = prepare(&root, &flags).unwrap();
         let l = &p.layouts[0];
+        assert!(l.items.iter().any(|item| item.gate.flag));
+        assert!(flags.iter().all(|flag| p.images.get(flag).is_some_and(|image| {
+            image.texture_descriptor.size.width == 64 && image.texture_descriptor.size.height == 32
+        })));
         let texts = l.items.iter().filter(|i| matches!(i.shape, Shape::Text { .. })).count();
         let rows = l.items.iter().filter(|i| i.gate.row).count();
         println!(
@@ -2791,7 +2873,7 @@ mod tests {
     #[ignore]
     fn pill_strips_lay_out() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-        let p = prepare(&root).unwrap();
+        let p = prepare(&root, &[]).unwrap();
         for (screen, l) in SCREENS.iter().zip(&p.layouts) {
             // The stats screen has no pills.
             if matches!(screen, Screen::Stats) {
