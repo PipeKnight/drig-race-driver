@@ -290,6 +290,15 @@ pub const WRECK_TRANSITIONS: f32 = 2.;
 /// `terminal_flash` slowMo: the time scale 0.1 (0xCAFCD4) [D].
 pub const WRECK_SLOW: f32 = 0.1;
 
+/// The race is over and the player is out without terminal damage (which has
+/// its own wreck screen) or a finish: the results follow (AUTHORED: in the
+/// original only Retire from Race takes the player out this way; here the
+/// autopilot's removal request does too). `player` is the standings'
+/// `(over, player status)`, `None` without opponents.
+pub(crate) fn ended_with_player_out(finished: bool, wrecked: bool, player: Option<(bool, Status)>) -> bool {
+    !finished && !wrecked && matches!(player, Some((true, Status::Out(_))))
+}
+
 /// The game-time scale `elapsed` real seconds into the wreck transitions:
 /// `terminal_flash` holds [`WRECK_SLOW`] for its 1 s, then `terminal_fade`
 /// rampSlowMo (0x57A140) gives min(0.1 + (2 × its elapsed)², 1) [D]. The
@@ -752,6 +761,18 @@ pub fn update(
         post.on_retire();
     }
     let wrecked = driving.runtime.terminal_wheel().is_some() && !finished;
+    // The race ended with the player out by some other path than terminal
+    // damage (the autopilot's removal request, drive_tick): the results, as
+    // after Retire from Race. Without it the frozen race never leaves.
+    let player = driving.opponents.as_ref().map(|o| (o.standings.over(), o.standings.status(0)));
+    if post.stage == Stage::Hidden && ended_with_player_out(finished, wrecked, player) {
+        log_line!(
+            "drive_post_race version=1 segment={} tick={} stage=results reason=out",
+            driving.segment,
+            driving.runtime.ticks
+        );
+        post.on_retire();
+    }
     if !wrecked {
         post.wreck_tick = None;
     } else if post.wreck_tick.is_none() {
@@ -1185,11 +1206,14 @@ impl PostRace {
                 ]
             }
             // The detail is the best combo's score: the language texts read
-            // "Best Combo: [AMOUNT] Points", the single form "1 Point" [D];
-            // grouped as on the scoreboard [I].
+            // "Best Combo: [AMOUNT] Points", the single form "1 Point" [D].
+            // The filler 0x51E4A0 formats the total (0x4D1720) and [AMOUNT]
+            // (0x4D17D0) through the same number formatter 0x4E3660, which
+            // groups thousands with the currency's separator (0x4DF2F0; comma
+            // for the default dollars) [D].
             StatKind::DriftTotal => [
                 l("post_race_stats_drift_total_title"),
-                board.map_or(0, |b| b.total).to_string(),
+                crate::drift_event::grouped(board.map_or(0, |b| b.total)),
                 board.map_or_else(String::new, |b| {
                     let amount = b.best_combo.round() as i64;
                     if amount == 1 {
@@ -1871,7 +1895,24 @@ mod tests {
         // One stat: the normal page only, with the total and the combos.
         let stat = view.stat.unwrap();
         assert!(!stat.big);
-        assert_eq!(stat.lines, ["post_race_stats_drift_total_title".to_owned(), "12345".into(), "post_race_stats_best_combo_multiple".into()]);
+        assert_eq!(stat.lines, ["post_race_stats_drift_total_title".to_owned(), "12,345".into(), "post_race_stats_best_combo_multiple".into()]);
+    }
+
+    #[test]
+    fn a_race_over_with_the_player_out_goes_to_the_results() {
+        let out = Some((true, Status::Out(Out::Wrecked)));
+        assert!(ended_with_player_out(false, false, out));
+        // Terminal damage keeps its wreck screen; a finish its stats.
+        assert!(!ended_with_player_out(false, true, out));
+        assert!(!ended_with_player_out(true, false, out));
+        // The race goes on, or the player is still classified.
+        assert!(!ended_with_player_out(false, false, Some((false, Status::Out(Out::Wrecked)))));
+        assert!(!ended_with_player_out(false, false, Some((true, Status::Estimated))));
+        assert!(!ended_with_player_out(false, false, Some((true, Status::Racing))));
+        assert!(!ended_with_player_out(false, false, None));
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.on_retire();
+        assert_eq!(post.stage, Stage::Results);
     }
 
     #[test]

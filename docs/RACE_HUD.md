@@ -142,6 +142,11 @@ Free race flow `f_post` in `system/flow.bin`; screens in `system/states.bin` [D]
     the results.
 - Retire from Race (pause menu) retires and finalises as before, then shows the **results**
   instead of closing the app.
+- Any other way the race ends with the player out, without a finish or terminal damage (which has
+  its own wreck screen), also leads to the results, as Retire from Race does
+  (`post_race::ended_with_player_out`, AUTHORED). In the original only Retire from Race takes the
+  player out like this; here the autopilot's removal of a stuck car does too
+  (F1093).
 - Results:
   - Rows in classification order, a header and up to 12 cars (the original list's `size="12"`).
   - Pos, Name, Time, Vehicle (each car's model), Team ("--": the prototype has no teams).
@@ -992,11 +997,24 @@ over the art (the stats screen has no pills).
   tries every translation channel of a node: the first one found was the two-key `explode` of
   `Anim!79`, which left the glyphs parked out of view. Both slides' FEANIMDATA (femad1221,
   femad1204) have defaultFrame 3 (the "on" key) and no events of their own, so the screen has no
-  `enter`/`exit` slide in the port and appears at once; who plays the 0 → 3 → 4 s keys per page
-  was not traced [I], and the port does not play them. F1032 confirmed that the presenter's trailing
+  `enter`/`exit` slide in the port and appears at once. F1032 confirmed that the presenter's trailing
   `release_counted_reference` (0x559FA0) is an atomic reference release rather than a slide dispatch.
+- No per-page slide (F1094). The presenter 0x53D460 and its callees send only text messages
+  (vtable 0xCB9710, built by 0x476100) to the glyphs; the one Play message (vtable 0xCB969C) the
+  screen sends is the handler's `per_set_pause`. Plays are matched by event name (0x478990, the
+  first FEEVENT of that name in the FEANIMDATA's chain wins), and the chains of `Anim!109` and
+  `Anim!108` hold only the shared generic tail (from `feaeg32`), with no `per_set_pause`, `enter`,
+  `exit` or `between_set_pause`. So nothing plays the 0 → 3 → 4 s keys while the screen runs and
+  the glyphs rest on defaultFrame 3, the "on" key the port draws [D: data and decompile; I: the
+  name match covers every Play the screen sends]. Backlog row 162's slide was an interpretation
+  of the three keys. Game-data test `stats_glyphs_rest_on_their_default_frame`.
+- Grouping (F1094): the drift-total filler 0x51E4A0 formats the total (0x4D1720, +0x130) and
+  [AMOUNT] (0x4D17D0, the best combo, +0xEC) through the same number formatter 0x4E3660, which
+  groups thousands with the currency separator (0x4DF2F0: comma for dollars and pounds, dot for
+  euros and yen). The port groups the total like the detail (`drift_event::grouped`, comma).
 Tests: `stats_pages_time_out_into_the_results`, `stats_lines_fill_their_page`, game data
-`stats_screen_lays_out`. Not ported: `update_stats_lighting`, the replay cameras behind the screen
+`stats_screen_lays_out`, `stats_glyphs_rest_on_their_default_frame`. Not ported: `update_stats_lighting`, the
+replay camera switch between pages (0x9EE380: +0x238, camera object +0x1F0, time +0x234 at least 0.05 s), the replay cameras behind the screen
 (`replay_roof1`, `stats_funky_camera`), the ghost-car details, the pages of the other stat ids.
 
 Not ported: `fepause_final` behind the screen (the front-end session owns the blur).

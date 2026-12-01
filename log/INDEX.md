@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1094](F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
+| [F1093](F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 | [F1092](F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |

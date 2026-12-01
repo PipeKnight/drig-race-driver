@@ -2610,6 +2610,35 @@ mod tests {
         assert!(hi.x - lo.x > 0.25 && hi.y - lo.y > 0.1, "drawn at a readable size");
     }
 
+    /// Needs GRID_GAME_ROOT: the stat glyphs do not slide per page. Their
+    /// slides (`Anim!109` chunky, `Anim!108` normal: parked 0, on 3, off 4)
+    /// rest at the FEANIMDATA defaultFrame, which is the "on" key the layout
+    /// places them at, and their event chain is only the shared generic tail:
+    /// neither the screen's `enter`/`exit` nor the presenter's 2 s
+    /// `per_set_pause` Play message (handler 0x5426F0) names an event of
+    /// theirs, so nothing plays the 0 and 4 keys [D: data; I: Play message
+    /// matched by event name as for every screen event].
+    #[test]
+    #[ignore]
+    fn stats_glyphs_rest_on_their_default_frame() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join(PACKAGES[0])).unwrap();
+        let tree = pssg::read_tree(&bytes).unwrap();
+        let scene = osd::read_scene(&tree).unwrap();
+        for id in ["Anim!109", "Anim!108"] {
+            let an = scene.animations.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("{id}"));
+            let c = an.channels.iter().find(|c| slide(c, Vec3::new(c.components[0].sample(0.), c.components[1].sample(0.), c.components[2].sample(0.))).is_some());
+            let c = c.unwrap_or_else(|| panic!("{id}: no three-key slide"));
+            let keys: Vec<f32> = c.components[2].0.iter().map(|k| k.time).collect();
+            println!("{id} default {} keys {keys:?} events {}", an.default_frame, an.events.len());
+            assert_eq!(keys.len(), 3);
+            assert!((an.default_frame - keys[1]).abs() < 1e-3, "{id}: rests on the middle key");
+            for name in ["enter", "exit", "per_set_pause", "between_set_pause", "pausecomplete"] {
+                assert!(an.event(name).is_none(), "{id}: {name}");
+            }
+        }
+    }
+
     /// Needs GRID_GAME_ROOT: the drift scoreboard lays out with every
     /// statistic, the drift type columns and its title, inside the view.
     #[test]

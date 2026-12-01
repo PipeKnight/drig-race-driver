@@ -79,7 +79,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.
-- Open: career run 13 (Le Mans) not rerun after F530; Drift GP and Freestyle Drift offer the seven drift
+- Career run 13 (Le Mans) rerun and paid as routine B (F1093). Drift GP and Freestyle Drift offer the seven drift
   cars (F783). Okutama loads (F663), and retirement and marshal flags are ported (rows 45–47 closed).
 
 ### Audio
@@ -220,6 +220,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1094](log/F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
+| [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 | [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
@@ -278,8 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1037](log/F1037.md) | 2026-12-01 | Prepush docs tier checks the fidelity backlog table |
 | [F1036](log/F1036.md) | 2026-12-01 | Fix backlog row 160 table columns (Fidelity backlog CI red since F1029) |
 | [F1035](log/F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
-| [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
-| [F1033](log/F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -518,7 +518,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0046DBF0		func	not ported	docs/AUDIO_RESEARCH.md:1715				4 or 0xB (0x46DBF0, an XOR-protected word).
 0x0046E8D0	track_order_find	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:787		[O]		`track_order_add` (0x91BCB0) adds an entry; `track_order_find` (0x46E8D0) finds an entry's node.
 0x0046EC20		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:197		[O]		`game+0x22F0` is the race history (`RACEHISTORY`, CAREER_RESEARCH §9.2) [I: 0x46EC20 on it says
-0x004707C0	stat_page	func	crates/grid-app/src/post_race.rs:1164 grid-app::post_race::stat_page	docs/RACE_HUD.md:965				title in the first line, the value (0x4707C0, a number as text) in
+0x004707C0	string_c_str	func	crates/grid-app/src/post_race.rs:952 grid-app::post_race::stat_page	docs/RACE_HUD.md:963	F1094	[D]		the string object's character data (a c_str accessor), not a stat page; the stats fillers pass its text to the glyph text messages
 0x00470880	audio_name_format	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:846	F623	[O]		`audio_name_format` (0x470880) writes it as `%c_%02d` (`M_01`, `F_55`, `N_42`; with a prefix
 0x004709D0		func	not ported	docs/AUDIO_RESEARCH.md:714		[O]		the state class with vtable CD77E0 reads `mode` (name lookup 4709D0 → 411AE0) and
 0x00470A60	play_ui_sample	func	not ported	docs/FLASHBACK.md:145		[D]		policy 0x607BC0 at 0x608447) and plays the sample (0x470A60). `slowMo`/`rampSlowMo` set the
@@ -531,7 +531,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00472F80		func	not ported	docs/GARAGE_WORLD.md:82		[V]		[V] The receiver is `apply_placement_matrix` (0x489FD0), dispatched by the shared glyph message handler at 0x48FDFD using token 0xDAACDC. It reads the receiv...
 0x00474100	itemflow_play_discrete	func	crates/grid-tools/src/hud_audio.rs:235 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2303	F772	[V]		not a function entry in the master analysis; move (0x4910DF), an itemflow value step (0x474100) or a step at its
 0x00474130	itemflow_play_dead_end	func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2304	F772	[V]		not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
-0x00475F70	osd_state_message_new	func	not ported	docs/RACE_HUD.md:1214	F810	[I]		FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
+0x00475F70	osd_state_message_new	func	not ported	docs/RACE_HUD.md:1006	F810	[I]		FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
+0x00476100	glyph_text_message_build	func	not ported	docs/RACE_HUD.md	F1094	[D]		builds the SetText message (vtable 0xCB9710) the stats fillers send to the glyphs
 0x004766F0	noise3_reset	func	not ported	docs/FRONT_END_FLOW.md		[D]		noise generator reset: calls each octave +8
 0x00476720	noise3_evaluate	func	crates/grid-app/src/camera_noise.rs:114 grid-app::camera_noise::Generator	docs/FRONT_END_FLOW.md:199	F812	[D]	Generator	0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
 0x00477940		func	not ported	docs/GARAGE_WORLD.md:26		[V]		[V] 0x4CC8E0 checks `targetzone_01..99` for `magnets` and populates the corresponding magnet lists with matching items from `dynamic_screen_list`. It checks ...
@@ -715,7 +716,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D0960	FeMaterialLibrary_RegisterConstants	func	crates/grid-app/src/fe3d.rs:300 grid-app::fe3d::Constants	docs/FRONT_END_FLOW.md:170 ; docs/RACE_HUD.md:809	F819	[D]	Constants	FE::MaterialLibrary, 0x4D0960).
 0x004D1600		func	not ported	docs/LE_MANS.md:108	F429 G130	[V]		with no finished-first rule. 0x4D1600 is the adjustment's only reader, so
 0x004D166B		label	not ported	docs/SERIES.md:228				inside 0x004D1600; Not ported: `lemans_progress_adjustment` (read only at 0x4D166B, the time-limited races' progress
-0x004D17D0		func	not ported	docs/RACE_HUD.md:970	F826	[I]		so [AMOUNT] is the best combo's score (0x4D17D0 [I: not decompiled]).
+0x004D1720	drift_total_score	func	crates/grid-app/src/post_race.rs grid-app::post_race::stat_page	docs/RACE_HUD.md	F1094	[D]		drift scoring +0x130: the event total the drift-total stat page shows
+0x004D17D0	drift_best_combo_score	func	crates/grid-app/src/post_race.rs grid-app::post_race::stat_page	docs/RACE_HUD.md:968	F1094	[D]		drift scoring +0xEC: the best combo's score, the [AMOUNT] of post_race_stats_best_combo_*
 0x004D1890		func	crates/grid-app/src/drift_event.rs:405 grid-app::drift_event (in board)	docs/DISCIPLINES.md:238	F362			The stats screen's count comes from 0x4D1890 (not traced); the
 0x004D27F0	tier_tile_unlocked	func	not ported	docs/CAREER_RESEARCH.md:763	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
 0x004D5420		func	not ported	docs/FLASHBACK.md:50		[D]		options 0x4D5420 and a career state 0x58ABC0) [D]:
@@ -737,19 +739,21 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004DCDF0	PauseWorld_ApplyRaceCamera	func	not ported	docs/RACE_HUD.md:826				of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
 0x004DCFA0	fe_set_reflection_mode	func	crates/grid-app/src/fe_world.rs:75 grid-app::fe_world::LOADING	docs/FRONT_END_FLOW.md:155 ; docs/GARAGE_WORLD.md:27	F813 F810 F809	[V]		`reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
 0x004DD090	grant_all_global	func	not ported	docs/CAREER_RESEARCH.md:771		[V]		the rookie licence in Europe, USA and Japan) and 0x4DD090 (`grant_all_global`, grants all; [I] a
-0x004DF740	results_localize_driver_name	func	not ported	docs/RACE_HUD.md:1135	F1080	[D]		The native row fill `0x54D270` gets the driver label via `0x4DF740`, which
-0x004DFAD0	fact_list_next	func	crates/grid-app/src/loading_stats.rs:9 grid-app::loading_stats	docs/FRONT_END_FLOW.md:302	F821	[D]		in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
-0x004DFC00	FeMaterialLibrary_BuildConstants	func	crates/grid-app/src/fe3d.rs:218 grid-app::fe3d::constants	docs/FRONT_END_FLOW.md:167 ; docs/RACE_HUD.md:809	F819 F810	[D]	Pulse constants	0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
-0x004E031F		label	not ported	docs/FRONT_END_FLOW.md:167	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
-0x004E0393		label	not ported	docs/FRONT_END_FLOW.md:167	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
-0x004E0D80	active_track_file_string	func	not ported	docs/RACE_HUD.md:1047		[D]	route_string	and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in the
-0x004E0EB0	active_track_route_string	func	not ported	docs/RACE_HUD.md:1047		[D]		and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in the
-0x004E1030	race_car_by_grid_index	func	not ported	docs/FRONT_END_FLOW.md:461	F1063	[D]		`0x4E1030` and `0xA69630`, separately from the opening target node.
+0x004DF2F0	number_group_thousands	func	crates/grid-app/src/drift_event.rs grid-app::drift_event::grouped	docs/RACE_HUD.md	F1094	[D]		groups thousands with the currency separator: comma for dollars and pounds, dot for euros and yen
+0x004DF740	results_localize_driver_name	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Reads driver first/surname string IDs and resolves localized text before row binding.
+0x004DFAD0	fact_list_next	func	crates/grid-app/src/loading_stats.rs:9 grid-app::loading_stats	docs/FRONT_END_FLOW.md:282	F821	[D]		in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
+0x004DFC00	FeMaterialLibrary_BuildConstants	func	crates/grid-app/src/fe3d.rs:218 grid-app::fe3d::constants	docs/FRONT_END_FLOW.md:150 ; docs/RACE_HUD.md:809	F819 F810	[D]	Pulse constants	0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
+0x004E031F		label	not ported	docs/FRONT_END_FLOW.md:150	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
+0x004E0393		label	not ported	docs/FRONT_END_FLOW.md:150	F819	[D]		inside 0x004DFC00; The constant builder 0x4DFC00 (0x4E031F–0x4E0393) only inserts w into `_refMinGamma` and
+0x004E0D80	active_track_file_string	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1072	[D]		Reads track_model.file_string for the active track model.
+0x004E0EB0	active_track_route_string	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1072	[D]		Reads track_model.route_string for the active track model.
+0x004E1030	race_car_by_grid_index	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1063	[D]		Finds the occupied vehicle whose grid index is stored at car +0x2E4C.
 0x004E1B50		func	not ported	docs/CAREER_RESEARCH.md:233				shows wages (0x4E1B50) and objectives (0x652270) in the first two rows. Total is the rows' sum;
 0x004E20A0	career_received_sponsor_count	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E20D0	career_available_sponsor_at	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E2750	FeRender_Setup	func	crates/grid-app/src/fe_world.rs:75 grid-app::fe_world::LOADING	docs/FRONT_END_FLOW.md:154 ; docs/RACE_HUD.md:815	F813	[D]	LOADING	`reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
 0x004E30C0		func	not ported	docs/GARAGE_WORLD.md:27		[V]		[V] The reflection cube follows a mode in 0x4DCFA0 (called from 0x4E30C0 and the message handler 0x4ED780):
+0x004E3660	number_format	func	crates/grid-app/src/drift_event.rs grid-app::drift_event::grouped	docs/RACE_HUD.md	F1094	[D]		number to text for the front end, grouped through 0x4DF2F0; formats both drift total and [AMOUNT]
 0x004E4890	fill_required_to_unlock	func	not ported	docs/CAREER_RESEARCH.md:772		[V]		cheat or debug path). 0x4E4890 (`fill_required_to_unlock`) fills the tile's "required to unlock"
 0x004E4A20	career_slot_sponsor	func	not ported		F808	[V]		Task (coordinator, after F799): step 2 of the livery series, second half: the sponsor designer. Static analysis only (`tools/re/grid_re.py dis`/`decompile`, ...
 0x004E4A80	career_clear_slot	func	crates/grid-tools/src/career/state.rs:706 grid-tools::career::state::clear_sponsor_slot	docs/CAREER_SCREEN.md:236	F808	[V]		0x522490 sets the flag that 0x509030 acts on with 0x4E4A80) [V static].

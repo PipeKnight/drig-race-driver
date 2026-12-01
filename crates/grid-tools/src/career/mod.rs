@@ -885,7 +885,9 @@ mod tests {
         assert!(!c.reputation_pots.contains_key(&13), "routine B keeps the pot");
         // Again: the same pot; and leading the class wins the team bonus.
         let order: Vec<Entrant> = (1..=5).map(ai).chain([P, ai(6), ai(7)]).collect();
-        let p = apply_event_in_classes(&cat, &mut c, 13, &[result(&order)], &plain(), &class_of).unwrap();
+        // The run's settings: every aid on, the career's Normal difficulty.
+        let normal = RaceSettings { star_level: 1, ..plain() };
+        let p = apply_event_in_classes(&cat, &mut c, 13, &[result(&order)], &normal, &class_of).unwrap();
         assert_eq!(p.position, Some(0));
         assert_eq!(
             p.reputation_base,
@@ -896,6 +898,52 @@ mod tests {
         let mut a = founded();
         let p = apply_event(&cat, &mut a, 13, &[result(&order)], &plain()).unwrap();
         assert_eq!(p.position, Some(5));
+    }
+
+    /// The unattended Le Mans 24 Hours run of Q10 (`local/q10-lemans/run3`):
+    /// the player 13th of 17 overall behind three cars of its class (GT2)
+    /// was paid as fourth in class, prize 60,000, reputation 10,800 from the
+    /// whole pot (base 12,000 at Normal, star level 1: F = -0.1), no team
+    /// win, and the save kept no pot entry for event 13.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn le_mans_24_hours_pays_the_q10_run_as_fourth_in_class() {
+        let cat = catalogue();
+        let event = cat.event(13).unwrap();
+        let order: Vec<Entrant> = [1, 2, 3, 5, 4, 7, 8, 15, 9, 11, 12, 6]
+            .into_iter()
+            .map(ai)
+            .chain([P])
+            .chain([13, 16, 10, 14].into_iter().map(ai))
+            .collect();
+        let gt2 = |e: Entrant| match e {
+            Entrant::Ai { driver, .. } => [15, 11, 12, 13, 16, 10, 14].contains(&driver),
+            _ => true,
+        };
+        let class_of = |e: Entrant| Some(if gt2(e) { 1 } else { 2 });
+        let mut c = founded();
+        // The run's settings: every aid on, the career's Normal difficulty.
+        let normal = RaceSettings { star_level: 1, ..plain() };
+        let p = apply_event_in_classes(&cat, &mut c, 13, &[result(&order)], &normal, &class_of).unwrap();
+        eprintln!(
+            "event 13: prize_first={} money={:?} pot={} rep={:?} base={} bonus={}",
+            event.prize_money_for_first,
+            event.money_fractions,
+            event.reputation_pot,
+            cat.reputation_fractions,
+            p.reputation_base,
+            p.reputation_bonus
+        );
+        assert_eq!(p.position, Some(3));
+        assert_eq!(p.prize, 60_000);
+        assert_eq!(p.team_win_bonus, 0);
+        assert_eq!(
+            p.reputation_base,
+            rules::reputation_base(&cat.reputation_fractions, event.reputation_pot, 3)
+        );
+        assert_eq!((p.reputation_base, p.reputation_bonus), (12_000, -1_200));
+        assert_eq!(p.reputation(), 10_800);
+        assert!(!c.reputation_pots.contains_key(&13));
     }
 
     /// The head-to-heads F520 made raceable pay as the original (0x6788D0,
