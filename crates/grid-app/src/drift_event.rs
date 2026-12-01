@@ -562,13 +562,14 @@ fn present(
     labels: Option<Res<crate::pause_menu::Labels>>,
     post: Option<Res<crate::post_race::PostRace>>,
     replay: Option<Res<crate::replay::Replay>>,
-    osd: Option<Res<crate::osd_scene::Installed>>,
+    (osd, presentation): (Option<Res<crate::osd_scene::Installed>>, Option<Res<crate::race_start::Presentation>>),
     mut panel: Query<&mut Visibility, With<Panel>>,
     mut text: Query<&mut Text, With<PanelText>>,
 ) {
     // Hidden behind the post-race screens, while a replay plays and when
     // the OSD scene shows the original drift groups (drift_osd).
     let shown = osd.is_none()
+        && !presentation.as_ref().is_some_and(|p| p.hud_hidden())
         && !post.as_ref().is_some_and(|p| p.active())
         && !replay.as_ref().is_some_and(|r| r.owns_input());
     for mut visibility in &mut panel {

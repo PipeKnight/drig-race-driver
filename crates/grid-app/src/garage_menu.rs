@@ -476,6 +476,7 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
                 world
                     .resource_mut::<Assets<fe3d::Fe3dMaterial>>()
                     .add(fe3d::Fe3dMaterial {
+                        backdrop: false,
                         reflection: reflection.clone(),
                         dirt: texture("TDirt1"),
                         pattern: texture("TPattern"),

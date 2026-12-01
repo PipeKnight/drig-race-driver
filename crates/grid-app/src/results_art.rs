@@ -681,6 +681,7 @@ fn play_seconds(motions: &[Motion], play: Play) -> f32 {
 
 #[derive(Clone, Debug)]
 struct MaterialDef {
+    backdrop: bool,
     values: fe3d::Values,
     /// 1 for the sharp reflection cube, 0 for the soft one.
     sharp: bool,
@@ -955,7 +956,7 @@ fn layout_items(
     };
     let mut skipped: HashMap<&'static str, usize> = HashMap::new();
     let mut materials = Vec::new();
-    let mut material_index: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut material_index = HashMap::new();
     let states: Vec<HashMap<&str, [Option<Vec3>; 2]>> = scenes.iter().map(|s| state_colours(s)).collect();
     let mut items = Vec::new();
     let mut motions = Vec::new();
@@ -1040,9 +1041,14 @@ fn layout_items(
             },
             None => Shape::Static(render.mesh.clone()),
         };
-        let material = *material_index.entry((p.scene, render.material)).or_insert_with(|| {
+        // The table's centre face is a backdrop for the whole list. A
+        // transparent mesh-centre sort can put it over the heading even
+        // though most of the glyph surface lies nearer to the camera.
+        let backdrop = g.chrome_scroll.is_some() && node.name() == "null=centre_face";
+        let material = *material_index.entry((p.scene, render.material, backdrop)).or_insert_with(|| {
             let name = |n: &str| m.texture(n).map(str::to_owned);
             materials.push(MaterialDef {
+                backdrop,
                 values,
                 sharp: m.texture("TR1").is_some_and(|t| t.contains("sharp")),
                 dirt: name("TDirt1"),
@@ -1612,6 +1618,7 @@ pub(crate) fn install_loading_boards(
                     values.colour = colour.extend(values.colour.w);
                 }
                 materials.add(Fe3dMaterial {
+                    backdrop: false,
                     reflection: reflection.clone(),
                     dirt: texture(&m.dirt),
                     pattern: texture(&m.pattern),
@@ -1952,6 +1959,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
+                backdrop: m.backdrop,
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
                 pattern: texture(&m.pattern),
@@ -2714,7 +2722,12 @@ mod tests {
             assert!(l.items.iter().any(|item| item.gate.chrome_scroll == Some(scroll)
                 && item.chrome_world.len() == DEFS[0].visible
                 && item.chrome_world.first() != item.chrome_world.last()));
+            let backdrops = l.items.iter().filter(|item| item.gate.chrome_scroll == Some(scroll)
+                && l.materials[item.material].backdrop).count();
+            assert_eq!(backdrops, 1, "one centre face per frame branch");
         }
+        assert!(l.items.iter().all(|item| !l.materials[item.material].backdrop
+            || matches!(item.shape, Shape::Static(_))));
         // The slide in and out: off to the left at the start of `enter`,
         // at rest when it ends, off to the right at the end of `exit`.
         let moved = l.items.iter().filter(|i| !i.motion.is_empty()).count();

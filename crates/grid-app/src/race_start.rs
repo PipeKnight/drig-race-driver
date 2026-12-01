@@ -239,6 +239,17 @@ impl Presentation {
         self.phase == Phase::Lights
     }
 
+    fn reveals(&self) -> bool {
+        self.segment == 0 && self.source.reveal.is_some()
+    }
+
+    fn reset(&mut self, segment: u64) {
+        self.phase = Phase::Waiting;
+        self.elapsed = 0.;
+        self.approach = reveal::Playback::default();
+        self.segment = segment;
+    }
+
     pub(crate) fn camera_locked(&self) -> bool {
         matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Pan)
     }
@@ -294,7 +305,7 @@ impl Presentation {
             self.elapsed += dt;
             let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
             let (duration, next) = match self.phase {
-                Phase::Prepare => (self.source.prepare, if self.source.reveal.is_some() { Phase::Reveal } else { next_view }),
+                Phase::Prepare => (self.source.prepare, if self.reveals() { Phase::Reveal } else { next_view }),
                 Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
                 Phase::Approach => {
                     let (track, focus) = scene.map_or((None, None), |(track, focus)| (Some(track), focus));
@@ -341,15 +352,12 @@ fn advance(
     mut presentation: ResMut<Presentation>,
 ) {
     if presentation.segment != driving.segment {
-        presentation.phase = Phase::Waiting;
-        presentation.elapsed = 0.;
-        presentation.approach = reveal::Playback::default();
-        presentation.segment = driving.segment;
+        presentation.reset(driving.segment);
         *borders = crate::transition::Borders::on();
     }
     let before = presentation.phase;
     let head_cam = cameras.as_deref().is_some_and(crate::camera::Cameras::is_head_cam);
-    let wait_for_fade = before == Phase::Prepare && head_cam && presentation.source.reveal.is_none();
+    let wait_for_fade = before == Phase::Prepare && head_cam && !presentation.reveals();
     let ready = !driving.paused
         && driving.failure.is_none()
         && matches!(
@@ -546,6 +554,13 @@ mod tests {
             p.advance(0.02, true, head_cam, scene);
             assert!(p.lights());
             println!("{path} cars={cars}: eye {:?} → {:?}, next={next:?}", first.eye, middle.eye);
+            // Restart skips the intro selector, including on a Career grid
+            // with a valid reveal. It rejoins the same view/light handoff.
+            p.reset(1);
+            p.advance(0., true, head_cam, scene);
+            p.advance(p.source.prepare, true, head_cam, scene);
+            assert_eq!(p.phase, next);
+            assert!(!p.lights() && !p.approach.focusing());
         }
     }
 

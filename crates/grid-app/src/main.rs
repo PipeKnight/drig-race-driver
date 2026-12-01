@@ -3430,12 +3430,14 @@ fn scene_app(
     // The full Fira Mono instead of Bevy's ASCII subset ("Nürburgring").
     ui_font::install(&mut app);
     if let Some(mut driving) = driving {
-        // The standard offline grid cutscene is shared by Career and Race Day.
-        // The solo tests and the drift/touge/derby start variants are distinct.
-        let standard_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
-            && trial_laps.is_some() && driving.opponents.is_some()
-            && drift_format.is_none() && !pro_touge && !demolition;
-        if standard_grid {
+        let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
+            && trial_laps.is_some() && driving.opponents.is_some();
+        let standard_grid = offline_grid && drift_format.is_none() && !pro_touge && !demolition;
+        // Race Day Battle and Derby bypass the reveal and rejoin the ordinary
+        // pan/head-cam and lights. Keep their separate Results branches.
+        let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
+            && (drift_format == Some(Format::DriftBattle) || demolition);
+        if standard_grid || no_intro_discipline {
             let reveal = driving.opponents.as_ref()
                 .filter(|_| career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {

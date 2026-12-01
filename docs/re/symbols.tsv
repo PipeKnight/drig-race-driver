@@ -665,12 +665,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C9720	livery_colour_index_of	func	not ported	docs/CAREER_SCREEN.md:189	F807	[V]		Livery carousels (F807)** [V static]: the original's "colour grid" is one 3D carousel of pills per part (`PatternCarousel`, `NumberCarousel`, `Primary/Second...
 0x004C97B0	livery_colour_id_at	func	crates/grid-app/src/career_screen.rs:3845 grid-app::career_screen::step_livery	docs/CAREER_SCREEN.md:189	F807	[V]		0x4C97B0): no wrap, an end holds and plays `dead_end`. Returns whether
 0x004C9860	livery_clear_choice	func	not ported		F807	[V]		Task (coordinator, after F799): step 2 of the livery series, the livery page's colour grid. Static analysis only (`tools/re/grid_re.py`, master project); gri...
-0x004C9910		func	not ported	docs/FRONT_END_FLOW.md:371		[V]		game (FUN_004C9910 on game+0xBA0), sets a counter at +0x40 to 1 and posts a
-0x004C9930		func	not ported	docs/FRONT_END_FLOW.md:364		[V]		game+0xBA0 (read by FUN_004C9930) equals 1 and the predicate FUN_004CA6A0 on game+0xA0 is true.
+0x004C9910	set_loading_phase	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings		[V]		Moves current +4 into previous +8 and stores the next phase at +4.
+0x004C9930	previous_loading_phase	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings		[V]		Reads +8; StateLoadingScreenSelect tests this phase for 1.
 0x004C9950	load_estimate_a	func	not ported	docs/FRONT_END_FLOW.md:323	F821	[D]		estimate (manager +0xC, 0x4C9950/0x4C9960) the timers are fitted into the time left (+0x218)
 0x004C9960	load_estimate_b	func	not ported	docs/FRONT_END_FLOW.md	F821	[D]		load estimate getter used to fit the stat timers (not ported: no estimate)
 0x004C9A70	param_read_vector	func	crates/grid-app/src/fe_world.rs:244 grid-app::fe_world::group_vector	docs/FRONT_END_FLOW.md:131	F819 F813	[D]	group_vector	reader 0x4C9A70 stores them in that order, whatever the file's comment
-0x004CA6A0	can_show_loading_standings	func	not ported	docs/FRONT_END_FLOW.md:391	F1033	[V]		Eligibility gate used by StateLoadingScreenSelect; mode is checked by the caller.
+0x004CA6A0	can_show_loading_standings	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1033	[V]		Tests Career context, offer/head-to-head exclusions and bracket eligibility. The caller separately checks previous loading phase.
 0x004CAD80	available	func	crates/grid-tools/src/flashback.rs:72 grid-tools::flashback::available ; crates/grid-app/src/replay.rs:276 grid-app::replay	docs/FLASHBACK.md:68	F366	[D]		0x542A00: 0x937150 and 0x4CAD80).
 0x004CADD0		func	not ported	docs/FLASHBACK.md:70		[D]		Using one: `used += 1` (0x6A2260) through 0x4CADD0, called only from 0x59AFA0 [D], the enter
 0x004CB040		func	not ported	docs/CAREER_RESEARCH.md:236		[V]		+0xB0 (0x4CB040). Routine A (0x665560) and B (0x665890) add the event's credited money after each
@@ -906,7 +906,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00584810		func	not ported	docs/CAMERA_VIEWS.md:247	F613 F499	[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
 0x00584842		label	not ported	docs/CAMERA_VIEWS.md:422				inside 0x00584810; Look capture** (F499, needs a live run): the controller's +0x1C..+0x1F bytes during a race (controller `[[car+0x90]+0x2250]` per 0x584842), and per frame cha...
 0x005849F0		func	not ported	docs/CAMERA_VIEWS.md:247	F499	[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
-0x00584AF0	StatePostRaceExit::enter	func	crates/grid-app/src/post_race.rs	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		End method 3 skips round completion and clears the active result vector.
+0x00584AF0	StatePostRaceExit::enter	func	crates/grid-app/src/post_race.rs	docs/RACE_HUD.md#the-native-results-camera-anchor ; docs/FRONT_END_FLOW.md		[D]		End method 3 clears the active result vector. The ordinary exit maps active event to next_race, inactive to end_of_event.
 0x00584E70	saved	func	crates/grid-app/src/camera.rs:509 grid-app::camera::saved	docs/CAMERA_VIEWS.md:83	F349	[D]	save	(a reverse view saves its owner, 0x584E70), here `<data dir>/camera.ini`.
 0x00585280	race_intro_glyph_path	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Reads route glyph_root, falling back to C.straight.
 0x00585320	race_intro_dolly_name	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Reads route camera_track, falling back to straight_dolly.
@@ -1523,7 +1523,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0067C590	speed_band	func	crates/grid-app/src/wheel_debris.rs:29 grid-app::wheel_debris::LOW_SPEED ; crates/grid-tools/src/tyre_smoke.rs:1399 grid-tools::tyre_smoke::speed_band	docs/TYRE_SMOKE_RESEARCH.md:160 ; docs/GROUND_EFFECTS_RESEARCH.md:254		[D]	LOW_SPEED	4..10, medium 10..15; the high band keeps the medium multiplier [D 67C590].
 0x0067C5FB		label	not ported	docs/GROUND_EFFECTS_RESEARCH.md:261				inside 0x0067C590; forced to 0 at `67C5FB`.
 0x0067C9B0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:124				(`0x67C9B0`) 200/0.5/0.1/40/0.75/0.5/200 are overridden by the file.
-0x0067CEF0		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:44				not a function entry in the master analysis; +0x10/+0x14 the races (vf 0x24 = their count, 0x67DAC0), +0x30 active (vf 0x1C, 0x67CEF0),
+0x0067CEF0	event_run_is_active	func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:44 ; docs/FRONT_END_FLOW.md		[V]		Event vf +0x1C returns byte +0x30; the ordinary post-race exit uses it to distinguish next_race from end_of_event.
 0x0067CF00	event_race_index	func	not ported	docs/RACE_HUD.md:528	F785	[D]		E's virtual 0x2C (0x67CF00) returns E+0x34, the race index within the event;
 0x0067D3A0		func	not ported	docs/DISCIPLINES.md:498				estimator"), +0x1C 0x67D3A0 reset}.
 0x0067D540	leaderboards_rank	func	crates/grid-tools/src/career/leaderboard.rs:149 grid-tools::career::leaderboard::sort_and_rank	docs/CAREER_RESEARCH.md:438	F792	[V]		0x693BF0 + 0x67D540) [V]. [I] The original's order of equal values is

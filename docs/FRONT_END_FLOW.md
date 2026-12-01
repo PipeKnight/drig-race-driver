@@ -75,8 +75,14 @@ The original has no separate loading "mode". Loading is a set of states nested u
 `prerace` (pause path: `prerace_restart`, then the pan to the vehicle). No loading states, no
 loading screen: the race restarts in place.
 
-**Next race** (championship) [D]: `go_to_next_race` → `wait_for_deregister_race` →
-`race_load_coordinator`, i.e. step 3 of Menu → race without going through the garage.
+**Next race** (championship) [D]: the Career `next_race` outcome runs the loading-world overlay,
+autosave and unload path, then links to `c_exit_next_race` → `wait_for_deregister_race` →
+`race_load_coordinator` → `select_loading_screen`. The installed links bypass both the garage and
+the normal `StateLoading(to_race)` entry. In the ordinary `StatePostRaceExit` branch (`0x584D18`
+inside `0x584AF0`), the current event's virtual `+0x1C` (`0x67CEF0`) reads its active byte `+0x30`:
+true returns `next_race`, false returns `end_of_event`. There is no direct test of the player's
+finish status in that branch. Whether accepting a normal retirement keeps the event active through
+all handlers still needs an original-game check.
 
 ## 2. Loading screen content
 
@@ -491,10 +497,17 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   the separate receiver at `0x471BE0`; its per-frame calculation remains open.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
-  chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
-  game+0xBA0 (read by FUN_004C9930) equals 1 and the predicate FUN_004CA6A0 on game+0xA0 is true.
-  Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
-  [I] mode 1 is career. [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
+  chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**
+  at game+0xBA8 (read by `0x4C9930` on game+0xBA0) equals 1 and `0x4CA6A0` on
+  game+0xA0 permits it. Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
+  `0x4C9910` moves the current phase into the previous slot before storing a new one.
+  `StateLoading` writes garage 0 / race 1; `ScreenPressStart` writes 2.
+  [I] This predicts facts on the ordinary garage-to-race leg and possible standings on
+  the race-to-garage leg. The direct Career next-round route reaches this selector without
+  another `StateLoading` enter; `StateNextRace` does not directly set the phase. The preceding
+  garage phase may therefore still be in the previous slot on an uninterrupted championship.
+  These are graph predictions, pending original-game verification.
+  [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
   first field, a zero dword at +0xC and clear bytes at +0x1C and +0x1F; if +0x11 is set it also
   requires `u32(+0x14) <= u32(+0x18)`. `populate_loading_event` (0x4EF3B0) resets the state,
   saves the game reference in the first field, stores the active mode ID in +0x0C (career ID 0

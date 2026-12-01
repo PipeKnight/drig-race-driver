@@ -512,6 +512,7 @@ pub fn install(
     let defs: Vec<Fe3dMaterial> = lines
         .iter()
         .map(|l| Fe3dMaterial {
+            backdrop: false,
             reflection: reflection.clone(),
             dirt: image(&l.dirt),
             pattern: image(&l.pattern),
@@ -793,6 +794,7 @@ mod tests {
         let materials: Vec<_> = (0..3)
             .map(|_| {
                 app.world_mut().resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                    backdrop: false,
                     reflection: Handle::default(),
                     dirt: Handle::default(),
                     pattern: Handle::default(),

@@ -283,7 +283,7 @@ fn update(
     mut sound: ResMut<HudSound>,
     sink: Res<HudSink>,
     listening: super::engine_sound::Listening,
-    start: Option<Res<super::StartSequence>>,
+    (start, presentation): (Option<Res<super::StartSequence>>, Option<Res<super::race_start::Presentation>>),
     drift: Option<ResMut<super::drift_event::DriftEvent>>,
     flashback: Option<Res<super::flashback::Flashback>>,
 ) {
@@ -297,7 +297,16 @@ fn update(
     let mut cues = Vec::new();
     // Start lights: the original's 1 s stage timer from the countdown start.
     let (seconds, stages) = start.map_or((super::START_SEQUENCE_SECONDS, 6), |s| (s.seconds, s.textures.len()));
-    match listening.trial.as_ref().map(|t| t.state.phase()) {
+    let light_phase = if presentation.as_ref().is_some_and(|p| !p.lights()) {
+        // The trial still reports its held Countdown before the first
+        // visible light. Clear an earlier run's red history on restart.
+        sound.countdown = None;
+        sound.green = false;
+        None
+    } else {
+        listening.trial.as_ref().map(|t| t.state.phase())
+    };
+    match light_phase {
         Some(Phase::Countdown(left)) => {
             let remaining = f64::from(*left) * f64::from(grid_tools::source_vehicle::DELTA);
             let elapsed = (seconds - remaining).max(0.);
