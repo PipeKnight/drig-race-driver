@@ -105,10 +105,11 @@ pub(crate) fn drive_present(
         source_projector_request::Context<'_, '_>,
         Option<Res<Time<Real>>>,
         Option<ResMut<frame_pacing::Drawn>>,
+        Option<Res<race_start::Presentation>>,
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
-    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn) = render_clock;
+    let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -360,8 +361,9 @@ pub(crate) fn drive_present(
     }
     // Change View (C, pad LB) cycles the car's views; Look Back (End, pad Y)
     // holds the view's reverse camera; diagnostics look_back forces it.
-    let back = actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
-        || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back);
+    let camera_locked = grid_presentation.as_ref().is_some_and(|p| p.camera_locked());
+    let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
+        || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let mut fallback = None;
     let cameras = match cameras.as_deref_mut() {
         Some(c) => c,
@@ -371,7 +373,8 @@ pub(crate) fn drive_present(
     // new segment: the car moved in the dark of the fade (row 43).
     let continuity = driving.segment << 32 | u64::from(driving.auto_reset.placements);
     let sample = camera::Sample::of(&driving.runtime, continuity);
-    if actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView)) {
+    let view_change = !camera_locked && actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView));
+    if view_change {
         // The blend's lift clears the car's collision box (0x7F9CA0).
         let car = driving
             .geometry
@@ -390,23 +393,29 @@ pub(crate) fn drive_present(
     }
     // Look Left/Right/Up/Down (Delete/PageDown, pad right stick) turn the
     // view as in the original (0x8348F0, docs/CAMERA_VIEWS.md "Look input").
-    let look = actions.as_ref().map_or_else(camera::Look::default, |a| camera::Look {
+    let look = actions.as_ref().filter(|_| !camera_locked).map_or_else(camera::Look::default, |a| camera::Look {
         x: a.value(input::Action::LookLeft) - a.value(input::Action::LookRight),
         y: a.value(input::Action::LookUp) - a.value(input::Action::LookDown),
     });
     // Right mouse button orbits a chase view (AUTHORED free look).
     let side = if back { -1. } else { 1. };
-    let shot = cameras.frame(&sample, back, look, |o| free_look::offset(free_look.as_deref(), o, side));
-    let view_change = actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView));
+    let shot = cameras.frame(&sample, back, look, |o| {
+        if camera_locked { o } else { free_look::offset(free_look.as_deref(), o, side) }
+    });
     let clock = (driving.segment, driving.runtime.ticks, driving.shown.steps);
     let shot = shots.show(shot, clock, view_change, driving.shown.alpha);
+    let shot = if let Some(p) = grid_presentation.as_ref().filter(|_| camera_locked) {
+        p.shot(cameras.grid_view().unwrap_or(shot))
+    } else {
+        shot
+    };
     frame_pacing::drawn(
         drawn.as_deref_mut(),
         frame_pacing::Frame {
             frame_ms: real.as_ref().map_or(0., |r| r.delta_secs_f64() * 1e3),
             ticks: driving.runtime.ticks,
             alpha: driving.shown.alpha,
-            view: cameras.ident(),
+            view: if camera_locked { "pan_to_car" } else { cameras.ident() },
             car: driving.shown_pose(0),
             eye: shot.eye,
             rotation: shot.rotation,
@@ -414,7 +423,7 @@ pub(crate) fn drive_present(
     );
     // The same gesture turns the driver's view in the head-cam (AUTHORED,
     // owner request: backlog row 101), up to 90 degrees either way.
-    let inside = cameras.own_car() == camera::OwnCar::Interior;
+    let inside = !camera_locked && cameras.own_car() == camera::OwnCar::Interior;
     if inside && let Some(l) = free_look.as_mut().filter(|l| l.yaw.abs() > free_look::HEAD_YAW) {
         free_look::hold_head(l);
     }

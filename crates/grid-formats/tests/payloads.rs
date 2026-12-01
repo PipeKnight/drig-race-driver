@@ -1,5 +1,26 @@
 use grid_formats::{mesh, pssg, texture};
 
+#[test]
+#[ignore = "requires GRID_GAME_ROOT purchased source"]
+fn garage_object_banks_read_uncompressed_building_textures() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    for (name, expected) in [("garage_01", 3), ("garage_02", 1), ("garage_03", 1)] {
+        let bytes = grid_formats::game_fs::read(root.join(format!("tracks/frontend/{name}/patchup_ot.pssg"))).unwrap();
+        let tree = pssg::read_tree(&bytes).unwrap();
+        let textures = texture::read_textures(&tree).unwrap();
+        let uncompressed: Vec<_> = textures.iter().filter(|t| t.format == texture::Format::Bgra8).collect();
+        assert_eq!(uncompressed.len(), expected, "{name}");
+        for texture in uncompressed {
+            let (dds, levels) = texture.validated_dds();
+            assert_eq!(dds.get(..4), Some(b"DDS ".as_slice()));
+            let expected_bytes: usize = (0..levels)
+                .map(|level| texture.format.level_size((texture.width >> level).max(1), (texture.height >> level).max(1)))
+                .sum();
+            assert_eq!(dds.len(), 128 + expected_bytes);
+        }
+    }
+}
+
 // Synthetic schema deliberately declares attributes on ROOT. Other nodes use
 // those global IDs, exercising the shared-ID behavior observed in GRID.
 const NAMES: &[&str] = &[

@@ -674,6 +674,7 @@ fn a_race_finishing_at_a_later_gate_is_classified() {
 fn finish_one_lap(route: &str) {
     use crate::post_race::{Cell, Stage};
     let mut app = race_app_with(route, &["lac"], 1, true);
+    app.world_mut().resource_mut::<crate::post_race::PostRace>().finish_replay = true;
     while post(&app).stage == Stage::Hidden {
         app.update();
         assert!(ticks(&app) < 12_000, "no finish");

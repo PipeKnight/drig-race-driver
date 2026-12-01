@@ -34,6 +34,8 @@ use std::path::{Path, PathBuf};
 
 /// Exit code of the career screen: the race profile is written, start it.
 pub const CAREER_GO: i32 = 22;
+#[cfg(not(target_os = "android"))]
+pub(crate) const CAREER_RACE_DAY: i32 = 23;
 pub const SAVE: &str = "career.save";
 pub const EVENT: &str = "career-event.txt";
 pub const PROFILE: &str = "career-race.ini";
@@ -828,6 +830,17 @@ pub struct InProgress {
 }
 
 impl InProgress {
+    /// Interpret car slots the same way for result collection and loading standings.
+    fn classify_result(&self, out: &mut RaceOut, career: &Career) {
+        if let Some(race) = self.next()
+            && !self.field.is_empty()
+        {
+            to_field(&mut out.result, &self.field, race);
+        } else if self.field.is_empty() && self.offer.is_none() && career.team_mate.is_some() {
+            teammate_car(&mut out.result);
+        }
+    }
+
     /// The last race as a [`RaceOut`] (driver offers).
     pub fn last_out(&self) -> Option<RaceOut> {
         Some(RaceOut {
@@ -1930,6 +1943,20 @@ impl Screen {
         self.text(key, "")
     }
 
+    fn home_action(&self, link: &str) -> Option<Action> {
+        let pending = self.lemans_pending();
+        Some(Action::Go(match link {
+            "event_mode" if self.current.is_some() => Page::Event,
+            "event_mode" if pending => Page::LeMans,
+            "event_mode" => Page::Regions,
+            "driver_offers" if pending => Page::LeMans,
+            "driver_offers" => Page::DriverOffers,
+            "team_management" => Page::Team,
+            "view_vehicles" => Page::Garage,
+            _ => return None,
+        }))
+    }
+
     fn actions(&self) -> Vec<(String, Action)> {
         let mut rows: Vec<(String, Action)> = Vec::new();
         // While Le Mans is pending, Race Events and Driver Offers open the
@@ -2765,19 +2792,8 @@ impl Screen {
         let event_path = self.dir.join(EVENT);
         if let (Some(e), Ok(text)) = (&mut self.current, grid_formats::game_fs::read_to_string(&result_path)) {
             let mut out = read_race_out(&text)?;
-            let race = e.next().cloned().unwrap_or_else(|| Planned {
-                route: String::new(),
-                laps: 0,
-                slot: 0,
-                layout: 0,
-                cars: Vec::new(),
-            });
-            if !e.field.is_empty() {
-                to_field(&mut out.result, &e.field, &race);
-            } else if e.offer.is_none() && self.career.team_mate.is_some() {
-                teammate_car(&mut out.result);
-            }
-            if race.layout > 0 {
+            e.classify_result(&mut out, &self.career);
+            if let Some(race) = e.next().filter(|race| race.layout > 0) {
                 self.career.count_race(race.layout);
             }
             log_line!(
@@ -3124,6 +3140,215 @@ impl Screen {
     }
 }
 
+/// Read-only snapshot for the loader, taken before the destination Career
+/// app can consume the race result and remove the finished event.
+pub(crate) struct LoadingStandings {
+    event: InProgress,
+    career: Career,
+}
+
+impl LoadingStandings {
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn capture(dir: &Path, exit: bool) -> Option<Self> {
+        let career = save::load(&dir.join(SAVE)).ok()?;
+        let mut event = InProgress::read(&grid_formats::game_fs::read_to_string(dir.join(EVENT)).ok()?).ok()?;
+        if exit {
+            let mut out = read_race_out(&grid_formats::game_fs::read_to_string(dir.join(RESULT)).ok()?).ok()?;
+            event.classify_result(&mut out, &career);
+            event.add(out);
+        }
+        Some(Self { event, career })
+    }
+
+    /// Original `can_show_loading_standings` (0x4CA6A0). Bracket events
+    /// require the populated-stage prefix, which the career save does not keep.
+    fn points<'a>(&self, cat: &'a Catalogue) -> Option<&'a [i32]> {
+        let event = cat.event(self.event.event_id)?;
+        if self.event.offer.is_some() || event.head_to_head || matches!(event.competition_format_id, 3 | 5 | 6) {
+            return None;
+        }
+        cat.points.get(&event.points_id).map(Vec::as_slice)
+    }
+
+    pub(crate) fn boards(&self, cat: &Catalogue, labels: &Labels) -> Option<[crate::post_race::View; 2]> {
+        use crate::post_race::View;
+        let points = self.points(cat)?;
+        let e = &self.event;
+        let label = |key: &str| labels.get(key).to_owned();
+        let header = [
+            label("post_race_positions_table_positions_column"),
+            label("post_race_positions_table_name_column"),
+            label("post_race_position_table_team_column"),
+            label("post_race_positions_table_vehicle_column"),
+            label("post_race_positions_table_points_column"),
+            String::new(),
+        ];
+        let mut drivers = View {
+            title: label("driver_event_standings_title"),
+            body: label("driver_event_standings_subtitle"),
+            table: vec![header.clone()],
+            ..View::default()
+        };
+        let mut teams = View {
+            title: label("team_event_standings_title"),
+            body: label("team_event_standings_subtitle"),
+            table: vec![header],
+            ..View::default()
+        };
+        let team_text = |team| {
+            if team == 0 {
+                if self.career.team_name.is_empty() { label("default_player_team_name") } else { self.career.team_name.clone() }
+            } else {
+                team_name(cat, team, labels)
+            }
+        };
+        // The v1 result rows persist the driver ID but not the team ID.
+        // Restore the event's identity before adding scores across rounds.
+        let mut results = e.results.clone();
+        for car in results.iter_mut().flat_map(|race| &mut race.order) {
+            if let Entrant::Ai { driver, .. } = car.entrant
+                && let Some(field) = e.field.iter().find(|f| matches!(f.entrant, Entrant::Ai { driver: id, .. } if id == driver))
+            {
+                car.entrant = field.entrant;
+            }
+        }
+        let mut standings = grid_tools::career::rules::standings(points, &results);
+        let rank = standings.last().map_or(0, |row| row.rank + usize::from(row.points != 0));
+        let legacy_entrant = |slot| match slot {
+            0 => Entrant::Player,
+            TEAMMATE_CAR if self.career.team_mate.is_some() => Entrant::TeamMate,
+            driver => Entrant::Ai { driver, team: driver },
+        };
+        let field: Vec<_> = if e.field.is_empty() {
+            (0..FIELD as i32).map(legacy_entrant).collect()
+        } else {
+            e.field.iter().map(|driver| driver.entrant).collect()
+        };
+        for entrant in field {
+            if !standings.iter().any(|r| r.entrant == entrant) {
+                standings.push(grid_tools::career::rules::Standing { entrant, points: 0, wins: 0, races: 0, rank });
+            }
+        }
+        let mut team_points = std::collections::BTreeMap::<i32, i32>::new();
+        for row in standings {
+            let field = e.field.iter().find(|f| f.entrant == row.entrant);
+            let (fallback_name, team) = match row.entrant {
+                Entrant::Player => ("You".into(), 0),
+                Entrant::TeamMate => ("Team mate".into(), 0),
+                Entrant::Ai { driver, team } => (format!("Car {driver}"), team),
+            };
+            if row.entrant == Entrant::Player {
+                drivers.player_row = Some(drivers.table.len());
+            }
+            let slot = match row.entrant {
+                Entrant::Player => None,
+                Entrant::TeamMate => Some(TEAMMATE_CAR),
+                Entrant::Ai { driver, .. } => Some(driver),
+            };
+            let legacy_model = || slot.and_then(|slot| {
+                let i = usize::try_from(slot.checked_sub(1)?).ok()?;
+                let count = e.field_cars.len().max(1);
+                e.field_cars.get(i % count).map(String::as_str).filter(|stem| !stem.is_empty())
+            }).unwrap_or(&e.car);
+            let stem = field.map_or_else(legacy_model, |f| f.stem.as_str());
+            let car = grid_tools::car::Car::new(stem).map_or_else(|_| stem.to_owned(), |car| car.label().to_owned());
+            drivers.table.push([
+                (row.rank + 1).to_string(),
+                field.map_or(fallback_name, |f| f.name.clone()),
+                team_text(team),
+                car,
+                row.points.to_string(),
+                String::new(),
+            ]);
+            *team_points.entry(team).or_default() += row.points;
+        }
+        let mut ranked: Vec<_> = team_points.into_iter().collect();
+        // Matches the payout tiebreak: team 0 first on equal points.
+        ranked.sort_by_key(|&(team, points)| (std::cmp::Reverse(points), team));
+        for (i, (team, points)) in ranked.into_iter().enumerate() {
+            if team == 0 {
+                teams.player_row = Some(teams.table.len());
+            }
+            teams.table.push([(i + 1).to_string(), String::new(), team_text(team), String::new(), points.to_string(), String::new()]);
+        }
+        Some([drivers, teams])
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() {
+    let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let mut cat = Catalogue::load(&root).unwrap();
+    let id = cat.events.values().find(|e| !e.head_to_head && e.competition_format_id == 1
+        && cat.points.get(&e.points_id).is_some_and(|p| matches!(p.as_slice(), [first, second, ..] if first > second))).unwrap().id;
+    let mut event = InProgress::read(&format!(
+        "grid-career-event 1\nevent {id}\ncar bmw_si_tour\nfield bmw_si_tour\n\
+         race tracks/europe/donington/route_0 1 0 0 1\n\
+         entrant p 0 0 bmw_si_tour 0 You\nentrant a 43 2 bmw_si_tour 0 Rival\n",
+    )).unwrap();
+    let out = RaceOut {
+        result: RaceResult {
+            order: [Entrant::Ai { driver: 1, team: 0 }, Entrant::Player].map(|entrant| Classified {
+                entrant, finished: true, undamaged: true,
+            }).to_vec(),
+            flashbacks: None,
+        },
+        settings: RaceSettings::default(),
+        best_lap: None,
+        top_mph: None,
+    };
+    let dir = std::env::temp_dir().join(format!("drig-loading-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    save::store(&dir.join(SAVE), &Career::new()).unwrap();
+    std::fs::write(dir.join(EVENT), event.write()).unwrap();
+    std::fs::write(dir.join(RESULT), write_race_out(&out)).unwrap();
+    let entry = LoadingStandings::capture(&dir, false).unwrap();
+    let exit = LoadingStandings::capture(&dir, true).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join(RESULT)).unwrap(), write_race_out(&out));
+    assert_eq!(InProgress::read(&std::fs::read_to_string(dir.join(EVENT)).unwrap()).unwrap(), event);
+    for file in [SAVE, EVENT, RESULT] {
+        std::fs::remove_file(dir.join(file)).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+
+    let labels = Labels::load(&root);
+    let [entry_drivers, entry_teams] = entry.boards(&cat, &labels).unwrap();
+    assert_eq!(entry_drivers.table[1][4], "0");
+    assert_eq!(entry_teams.player_row, Some(1));
+    let [exit_drivers, exit_teams] = exit.boards(&cat, &labels).unwrap();
+    assert_eq!(exit_drivers.table[1][1], "Rival");
+    assert_eq!(exit_drivers.player_row, Some(2));
+    assert_eq!(exit_teams.player_row, Some(2));
+    assert!(exit_drivers.table[1][4].parse::<i32>().unwrap() > 0);
+
+    let restored = LoadingStandings { event: InProgress::read(&exit.event.write()).unwrap(), career: Career::new() };
+    assert_eq!(restored.boards(&cat, &labels).unwrap(), [exit_drivers, exit_teams]);
+    event.offer = Some(2);
+    assert!(LoadingStandings { event, career: Career::new() }.boards(&cat, &labels).is_none());
+    cat.events.get_mut(&id).unwrap().head_to_head = true;
+    assert!(entry.boards(&cat, &labels).is_none());
+    cat.events.get_mut(&id).unwrap().head_to_head = false;
+    cat.events.get_mut(&id).unwrap().competition_format_id = 3;
+    assert!(entry.boards(&cat, &labels).is_none());
+}
+
+pub(crate) fn loading_auto() -> bool {
+    auto().is_some()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn skip_reward_standings(app: &mut App) {
+    let Some(mut screen) = app.world_mut().get_resource_mut::<Screen>() else { return };
+    let title = format!("{} - {}", screen.text("driver_event_standings_title", "Event Standings"), screen.text("driver_event_standings_subtitle", "Drivers"));
+    if let Page::Rewards(pages, 0) = &mut screen.page
+        && pages.len() > 1 && pages[0].title == title
+    {
+        pages.remove(0);
+    }
+}
+
 fn route_name(route: &str) -> String {
     let mut parts = route.rsplit('/');
     let r = parts.next().unwrap_or("");
@@ -3156,6 +3381,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let cat = Catalogue::load(&root)?;
     let dir = crate::settings::data_dir().to_path_buf();
     std::fs::create_dir_all(&dir)?;
+    let returning = dir.join(RESULT).is_file();
     let save_path = dir.join(SAVE);
     let mut career = if save_path.is_file() {
         save::load(&save_path)?
@@ -3211,35 +3437,62 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let input_settings = profile.input()?;
     let (actions, pad) = crate::input::load(&root, &input_settings, false)?;
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
-    let mut app = App::new();
-    let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
-        // Centred like a supervised race window, or where the last race's
-        // window was (transition::window).
-        primary_window: Some(crate::transition::window(
-            Window {
-                title: "DRIG - Career".into(),
-                resolution: (1280, 800).into(),
-                position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
-                present_mode: profile.present_mode.unwrap_or_default(),
-                ..default()
+    let garage = if hosted {
+        let phase = crate::garage_world::career_phase(&screen.career, &screen.cat);
+        // Returning from a race must keep the collected page/reward visible.
+        // The preexisting automation drives the career pages directly.
+        let zone = if returning || auto().is_some() { 2 } else { 1 };
+        match crate::garage_world::prepare(&root, &db, phase, zone)
+            .and_then(|garage| crate::career_garage_app(&root, &profile, garage))
+        {
+            Ok(app) => {
+                log_line!("career_garage event=ready phase={phase} zone={zone:02}");
+                Some(app)
+            }
+            Err(error) => {
+                eprintln!("Career garage unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut app = if let Some(app) = garage {
+        app
+    } else {
+        let mut app = App::new();
+        let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
+            // Centred like a supervised race window, or where the last race's
+            // window was (transition::window).
+            primary_window: Some(crate::transition::window(
+                Window {
+                    title: "DRIG - Career".into(),
+                    resolution: (1280, 800).into(),
+                    position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
+                    present_mode: profile.present_mode.unwrap_or_default(),
+                    ..default()
+                },
+                true,
+            )),
+            exit_condition: if hosted {
+                bevy::window::ExitCondition::DontExit
+            } else {
+                bevy::window::ExitCondition::OnAllClosed
             },
-            true,
-        )),
-        exit_condition: if hosted {
-            bevy::window::ExitCondition::DontExit
-        } else {
-            bevy::window::ExitCondition::OnAllClosed
-        },
-        ..default()
-    }));
-    #[cfg(target_os = "macos")]
-    let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
-    app.add_plugins(if hosted { crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui) } else { plugins });
-    #[cfg(target_os = "macos")]
-    if !hosted {
-        crate::macos_pad::install(&mut app);
-    }
-    crate::ui_font::install(&mut app);
+            ..default()
+        }));
+        #[cfg(target_os = "macos")]
+        let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
+        app.add_plugins(if hosted { crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui) } else { plugins });
+        #[cfg(target_os = "macos")]
+        if !hosted {
+            crate::macos_pad::install(&mut app);
+        }
+        crate::ui_font::install(&mut app);
+        app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
+            .add_systems(Startup, spawn_camera);
+        app
+    };
     // The original's overlay fade (docs/SCREEN_FLOW.md): GRID World fades
     // in from black, and out to "Loading" when a race starts.
     crate::transition::install(&mut app, labels.get("loading"), crate::transition::Start::Screen);
@@ -3257,9 +3510,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
-        .insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
-        .add_systems(Startup, spawn)
-        .add_systems(Update, (update, present, livery_carousel).chain());
+        .add_systems(PostStartup, spawn)
+        .add_systems(Update, (update, present_garage, present, livery_carousel)
+            .chain().before(crate::garage_world::GarageCameraUpdate));
     Ok(app)
 }
 
@@ -3275,11 +3528,17 @@ struct PanelPlace;
 /// The panel itself (compact while the livery carousel shows below it).
 #[derive(Component)]
 struct Panel;
+#[derive(Component)]
+struct GarageNotice;
 
 const ROWS: usize = 18;
 
-fn spawn(mut commands: Commands) {
-    let camera = commands.spawn((Camera2d, crate::ViewerCamera)).id();
+fn spawn_camera(mut commands: Commands) {
+    commands.spawn((Camera2d, crate::ViewerCamera));
+}
+
+fn spawn(mut commands: Commands, viewer: Single<Entity, With<crate::ViewerCamera>>) {
+    let camera = *viewer;
     let font = |size: f32| TextFont {
         font_size: FontSize::Px(size),
         ..default()
@@ -3327,6 +3586,15 @@ fn spawn(mut commands: Commands) {
                     ));
                 });
         });
+    commands.spawn((
+        GarageNotice,
+        Text::new(""),
+        font(18.),
+        TextColor(Color::WHITE),
+        Node { position_type: PositionType::Absolute, left: px(32.), bottom: px(44.), ..default() },
+        UiTargetCamera(camera),
+        Visibility::Hidden,
+    ));
 }
 
 /// What `GRID_CAREER_AUTO` (diagnostics) picks on a page: the walk through
@@ -3405,6 +3673,8 @@ fn update(
     mut done: Local<bool>,
     mut auto_wait: Local<f32>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
+    mut camera: Option<ResMut<crate::garage_world::GarageCamera>>,
+    mut garage: Option<ResMut<crate::garage_menu::Menu>>,
 ) {
     if *done || fade.leaving() {
         keys.clear();
@@ -3413,6 +3683,39 @@ fn update(
     let mut repeat = screen.repeat;
     let mut nav: Nav = crate::pause_menu::nav(&actions, &mut repeat, time.delta_secs());
     screen.repeat = repeat;
+    if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
+        && camera.zone() == 1
+    {
+        keys.clear();
+        let previous = garage.selection;
+        garage.step(1, nav.up, nav.down);
+        if nav.back || nav.pause {
+            act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels);
+        } else if nav.select {
+            match garage.links(1).nth(garage.selection) {
+                Some("career") => {
+                    if camera.enter_zone(2, false) {
+                        let page = if screen.current.is_some() { Page::Event } else { screen.page.clone() };
+                        act(&mut screen, Action::Go(page), &mut fade, &mut done, &lookup, &labels);
+                    }
+                }
+                Some("free_race") => {
+                    #[cfg(not(target_os = "android"))]
+                    fade.leave(crate::transition::Next::Code(CAREER_RACE_DAY as u8),
+                        crate::transition::Speed::Quick, "garage_race_day");
+                }
+                Some("exit") => act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels),
+                Some(link) => screen.message = format!("{}: unavailable", labels.get(&format!("main_menu_{link}_button_title"))),
+                None => {}
+            }
+        } else if previous != garage.selection {
+            screen.message.clear();
+        }
+        let cues = crate::hud_sound::menu_cue(&nav, nav.select, previous != garage.selection, false, false);
+        screen.sounds.extend(cues);
+        crate::hud_sound::drain(&mut screen.sounds, sink.as_deref());
+        return;
+    }
     if let Page::TeamName(typed) = &mut screen.page {
         type_name(typed, keys.read());
         // Letters type: P (Pause) and the numpad's menu keys do not act.
@@ -3422,7 +3725,26 @@ fn update(
     } else {
         keys.clear();
     }
-    let rows = screen.actions();
+    let garage_home = garage.is_some() && screen.page == Page::Home;
+    if garage_home && (nav.back || nav.pause) {
+        if let (Some(camera), Some(garage)) = (camera.as_deref_mut(), garage.as_deref_mut())
+            && camera.enter_zone(1, false)
+        {
+            garage.selection = 0;
+            screen.message.clear();
+            screen.cursor = 0;
+        }
+        sounds(&mut screen.sounds, &nav, Some(&Action::Quit), false, false, false, sink.as_deref());
+        return;
+    }
+    let rows = if garage_home {
+        garage.as_deref().into_iter().flat_map(|menu| menu.links(2))
+            .filter_map(|link| screen.home_action(link))
+            .map(|action| (String::new(), action))
+            .collect()
+    } else {
+        screen.actions()
+    };
     let n = rows.len().max(1);
     let mut chosen = None;
     let cursor_before = screen.cursor;
@@ -3457,7 +3779,7 @@ fn update(
         });
     }
     for (interaction, row) in &clicks {
-        if *interaction == Interaction::Pressed && row.0 < rows.len() {
+        if !garage_home && *interaction == Interaction::Pressed && row.0 < rows.len() {
             if screen.cursor == row.0 {
                 chosen = Some(rows[row.0].1.clone());
             }
@@ -4026,6 +4348,33 @@ fn livery_carousel(
     let view = view.flatten();
     if shown.view != view {
         shown.view = view;
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn present_garage(
+    screen: Res<Screen>,
+    camera: Option<Res<crate::garage_world::GarageCamera>>,
+    menu: Option<ResMut<crate::garage_menu::Menu>>,
+    mut panel: Query<&mut Visibility, (With<PanelPlace>, Without<GarageNotice>)>,
+    mut notice: Query<(&mut Text, &mut Visibility), With<GarageNotice>>,
+) {
+    let (Some(camera), Some(mut menu)) = (camera, menu) else { return };
+    let in_main = camera.zone() == 1;
+    menu.visible = in_main || screen.page == Page::Home;
+    if !in_main {
+        menu.selection = screen.cursor;
+    }
+    if let Ok(mut panel) = panel.single_mut() {
+        *panel = if menu.visible { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    if let Ok((mut text, mut visibility)) = notice.single_mut() {
+        if in_main && !screen.message.is_empty() {
+            text.0.clone_from(&screen.message);
+            *visibility = Visibility::Inherited;
+        } else {
+            *visibility = Visibility::Hidden;
+        }
     }
 }
 

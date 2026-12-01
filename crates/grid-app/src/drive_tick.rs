@@ -46,12 +46,14 @@ pub(crate) fn drive_tick(
     // Window runs: the race starts once the pipeline warm-up is done.
     mut start_hold: Option<ResMut<pipeline_warmup::StartHold>>,
     warmup: Option<Res<pipeline_warmup::Warmup>>,
+    grid_presentation: Option<Res<race_start::Presentation>>,
 ) {
     let _tick_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DriveTick);
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_TICK);
     driving.keep_previous_poses();
     // One queued gear edge per fixed tick, dropped when the tick does not run.
-    let shift = shifts.pop();
+    let before_lights = grid_presentation.as_ref().is_some_and(|p| !p.lights());
+    let shift = shifts.pop().filter(|_| !before_lights);
     if driving.paused
         || driving.failure.is_some()
         || driving
@@ -94,7 +96,12 @@ pub(crate) fn drive_tick(
         if trial.finished() {
             return;
         }
-        trial.countdown();
+        if !before_lights {
+            trial.countdown();
+            if grid_presentation.is_some() && trial.driving() {
+                log_line!("race_start_presentation segment={} phase=Go tick={}", driving.segment, driving.runtime.ticks);
+            }
+        }
     }
     let driving = &mut *driving;
     let autopilot = if !held

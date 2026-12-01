@@ -1,4 +1,4 @@
-//! Borrowed BC1/BC2/BC3 blocks with count/size-validated tightly packed mip chains.
+//! Borrowed BC1/BC2/BC3 and BGRA8 textures with validated tightly packed mip chains.
 use crate::{Result, fail, pssg::Tree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,11 +132,9 @@ impl Texture<'_> {
 }
 
 pub fn read_textures<'a>(tree: &Tree<'a>) -> Result<Vec<Texture<'a>>> {
-    read_matching(tree, |_| true, false)
+    read_matching(tree, |_| true)
 }
 
-/// Only the TEXTURE nodes whose id is listed; others (any format) are skipped.
-/// Uncompressed `ui8x4` texels are accepted here.
 /// Texture addressing of a TEXTURE node, its `wrapS` / `wrapT` attributes.
 /// [I] 1 repeats and 2 clamps: in the OSD scene (`Osd/dial2.pssg`) only the
 /// strips that scroll past their ends carry 1 (the odometer drum, the drift
@@ -161,14 +159,14 @@ pub fn wrap(tree: &Tree, id: &[u8]) -> Result<[Wrap; 2]> {
     fail(0, "texture not found")
 }
 
+/// Only the TEXTURE nodes whose id is listed; others (any format) are skipped.
 pub fn read_named<'a>(tree: &Tree<'a>, ids: &[&[u8]]) -> Result<Vec<Texture<'a>>> {
-    read_matching(tree, |id| ids.contains(&id), true)
+    read_matching(tree, |id| ids.contains(&id))
 }
 
 fn read_matching<'a>(
     tree: &Tree<'a>,
     wanted: impl Fn(&[u8]) -> bool,
-    uncompressed: bool,
 ) -> Result<Vec<Texture<'a>>> {
     let mut textures = Vec::new();
     for i in 0..tree.nodes.len() {
@@ -190,7 +188,7 @@ fn read_matching<'a>(
             b"dxt1" => Format::Bc1,
             b"dxt3" => Format::Bc2,
             b"dxt5" => Format::Bc3,
-            b"ui8x4" if uncompressed => Format::Bgra8,
+            b"ui8x4" => Format::Bgra8,
             _ => return fail(tree.nodes[i].offset, "unsupported texture format"),
         };
         if tree.integer(i, b"imageBlockCount")? != 1 {

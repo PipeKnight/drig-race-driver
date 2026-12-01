@@ -213,6 +213,8 @@ pub fn at_rest(linear: [f32; 4], angular: [f32; 4]) -> bool {
 pub enum Stage {
     Hidden,
     Stats,
+    /// The finish flow's replay, before the classification is finalised.
+    FinishReplay,
     Results,
     /// Drift events: the player's drift scoreboard before the results
     /// (`post_race_drift_scoreboard` [D]).
@@ -251,6 +253,8 @@ pub struct PostRace {
     pub variant: Variant,
     /// A drift event: stats, scoreboard, drift results (`f_post` drift links).
     pub drift: bool,
+    /// The regular race's Stats → replay → Results branch.
+    pub(crate) finish_replay: bool,
     pub stage: Stage,
     cursor: usize,
     answer: usize,
@@ -278,6 +282,7 @@ impl PostRace {
         Self {
             variant,
             drift: false,
+            finish_replay: false,
             stage: Stage::Hidden,
             cursor: 0,
             answer: 1,
@@ -403,11 +408,12 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let (repeat, drift) = (self.repeat, self.drift);
+        let (repeat, drift, finish_replay) = (self.repeat, self.drift, self.finish_replay);
         *self = Self::new(self.variant);
         self.segment = segment;
         self.repeat = repeat;
         self.drift = drift;
+        self.finish_replay = finish_replay;
     }
 
     /// One input frame, queueing its sounds: a pill move or a Yes/No
@@ -431,7 +437,7 @@ impl PostRace {
     fn navigate(&mut self, nav: Nav) -> Option<Command> {
         let n = self.pills().len();
         match self.stage {
-            Stage::Hidden => None,
+            Stage::Hidden | Stage::FinishReplay => None,
             Stage::Stats => {
                 if nav.select || self.stat_page >= self.stat_kinds().len() {
                     self.stage = self.first_results();
@@ -513,8 +519,10 @@ impl PostRace {
     }
 }
 
-pub fn install(app: &mut App, variant: Variant) {
-    app.insert_resource(PostRace::new(variant))
+pub fn install(app: &mut App, variant: Variant, finish_replay: bool) {
+    let mut post = PostRace::new(variant);
+    post.finish_replay = finish_replay;
+    app.insert_resource(post)
         .add_systems(
             Update,
             update
@@ -654,11 +662,37 @@ pub fn update(
     }
     // The car is held while the screens are up (no gear edges leak).
     *shifts = ShiftQueue::default();
-    let command = post.step(nav);
+    let leaving_stats = post.stage == Stage::Stats;
+    let command = if post.stage == Stage::FinishReplay {
+        // The replay owns even its exit frame. Advance here on the next
+        // frame, also covering a request that could not start.
+        post.stage = post.first_results();
+        Some(Command::Finalize)
+    } else {
+        post.step(nav)
+    };
     crate::hud_sound::drain(&mut post.sounds, sink.as_deref());
     let Some(command) = command else {
         return;
     };
+    if command == Command::Finalize
+        && leaving_stats
+        && post.finish_replay
+        && !(driving.scripted_ticks.is_some() && crate::settings::diagnostics().results_continue.is_some())
+        && let Some(replay) = replay.as_mut()
+        && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
+    {
+        // Both c_post and f_post go through replay_enabled_check after
+        // the Stats looper and before the regular Results screen.
+        post.stage = Stage::FinishReplay;
+        replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
+        log_line!(
+            "drive_post_race version=1 segment={} tick={} stage=finish_replay",
+            driving.segment,
+            driving.runtime.ticks
+        );
+        return;
+    }
     log_line!(
         "drive_post_race version=1 segment={} tick={} command={command:?} stage={:?}",
         driving.segment,
@@ -1029,7 +1063,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden => {}
+            Stage::Hidden | Stage::FinishReplay => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -1246,8 +1280,9 @@ fn present(
     (mut art, ready): (Option<ResMut<crate::results_art::Shown>>, Option<Res<crate::results_art::Ready>>),
     mut shown: Local<Option<(View, bool)>>,
 ) {
+    let visible = post.active() && post.stage != Stage::FinishReplay;
     for mut visibility in &mut panel {
-        let want = if post.active() {
+        let want = if visible {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -1260,12 +1295,12 @@ fn present(
     let scoreboard = matches!(post.stage, Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard));
     let stats = post.stage == Stage::Stats;
     let art_stage = results || scoreboard || stats;
-    if (!post.active() || !art_stage)
+    if !art_stage
         && let Some(art) = art.as_mut().filter(|a| a.board.is_some())
     {
         art.board = None;
     }
-    if !post.active() {
+    if !visible {
         *shown = None;
         return;
     }

@@ -396,6 +396,37 @@ fn view_replay_plays_the_whole_race_from_the_results() {
     });
 }
 
+/// A regular finish requests the recorded race before showing its results.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn the_finish_replay_keeps_results_hidden_until_exit() {
+    use crate::post_race::Stage;
+    big_stack(|| {
+        let mut app = with_replay(race_app_with(DONINGTON, &["lac"], 1, true), DONINGTON);
+        app.world_mut().resource_mut::<PostRace>().finish_replay = true;
+        let stage = |app: &App| app.world().resource::<PostRace>().stage;
+        while stage(&app) == Stage::Hidden {
+            frame(&mut app);
+            assert!(ticks(&app) < 12_000, "no finish");
+        }
+        assert_eq!(stage(&app), Stage::Stats);
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(stage(&app), Stage::FinishReplay);
+        let replay_tick = ticks(&app);
+        let session = replay(&app).session.as_ref().expect("finish replay");
+        assert_eq!((session.kind, session.origin), (Kind::Full, Origin::Results));
+        assert!(session.player.start < session.player.end);
+        frame(&mut app);
+        assert_eq!(ticks(&app), replay_tick);
+        assert_eq!(stage(&app), Stage::FinishReplay);
+        tap(&mut app, KeyCode::Escape);
+        assert!(replay(&app).session.is_none());
+        assert_eq!(stage(&app), Stage::Results);
+        assert!(!app.world().resource::<PauseMenu>().open);
+        assert!(app.world().resource::<Driving>().opponents.as_ref().unwrap().standings.over());
+    });
+}
+
 /// The automatic crash replay with a real wreck: the player loses a wheel
 /// through the field's shared loose-wheel path (`MultiRuntime::
 /// force_wheel_loss`, as `grid-opponent-race`'s scripted crash does), and

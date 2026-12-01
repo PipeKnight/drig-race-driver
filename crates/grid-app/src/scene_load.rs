@@ -765,8 +765,14 @@ pub(crate) fn append_entities(
     sources: &[mesh::Mesh<'_>],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let placement_bytes = read(&root.join(route.file("objects.ens")))?;
-    let type_bytes = read(&root.join(route.track_file("objecttypes.pssg")))?;
     let placement_tree = pssg::read_tree(&placement_bytes)?;
+    // The schema alone lists these types even on layouts without instances.
+    // Do not open the template bank if this placement set never uses it;
+    // some shipped static scenes pair it with an empty XML exported bank.
+    if !(0..placement_tree.nodes.len()).any(|i| placement_tree.name(i) == b"TEMPLATEENTITYINSTANCE") {
+        return Ok(());
+    }
+    let type_bytes = read(&root.join(route.track_file("objecttypes.pssg")))?;
     let type_tree = pssg::read_tree(&type_bytes)?;
     let entities = entities::read(&placement_tree, &type_tree)?;
     if let Err(error) = route_cloth_cache::append(root, route, car, &type_tree, objects, &entities) {

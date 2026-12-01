@@ -19,6 +19,7 @@ use crate::pause_menu::Labels;
 use crate::transition::{RingImage, draw_rings, loading_row, ring_image};
 use bevy::prelude::*;
 use std::path::Path;
+use crate::career_screen::LoadingStandings;
 
 /// `load_world_fade_up` [D persistentdatacommon.xml].
 const FADE_UP: f32 = 0.5;
@@ -26,12 +27,153 @@ const FADE_UP: f32 = 0.5;
 #[derive(Component)]
 struct Fade;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ProgressUpdate;
+
+/// `None` at the host is ordinary Race Day/cold-start loading.
+pub(crate) struct CareerLoad {
+    pub(crate) exit: bool,
+    pub(crate) standings: Option<LoadingStandings>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BoardTiming {
+    pub(crate) enter: f32,
+    pub(crate) exit: f32,
+    pub(crate) max_scroll: usize,
+}
+
+#[derive(Resource)]
+pub(crate) struct Progress {
+    exit: bool,
+    timings: Option<[BoardTiming; 2]>,
+    index: usize,
+    elapsed: f32,
+    leaving: bool,
+    scroll: usize,
+}
+
+impl Progress {
+    fn new(exit: bool, timings: Option<[BoardTiming; 2]>) -> Self {
+        Self { exit, timings, index: 0, elapsed: 0., leaving: false, scroll: 0 }
+    }
+
+    pub(crate) fn board(&self) -> Option<usize> {
+        (self.timings.is_some() && self.index < 2).then_some(self.index)
+    }
+
+    pub(crate) fn elapsed(&self) -> f32 { self.elapsed }
+    pub(crate) fn scroll(&self) -> usize { self.scroll }
+    pub(crate) fn leaving(&self) -> bool { self.leaving }
+
+    fn page(&self) -> &'static str {
+        match self.board() {
+            Some(0) => "drivers",
+            Some(_) => "teams",
+            None if self.exit => "rewards",
+            None => "facts",
+        }
+    }
+
+    fn step(&mut self, dt: f32, select: bool, up: bool, down: bool) {
+        self.elapsed += dt;
+        let Some(timing) = self.timings.and_then(|boards| self.board().map(|i| boards[i])) else { return };
+        if self.leaving {
+            if self.elapsed >= timing.exit {
+                self.index += 1;
+                self.elapsed = 0.;
+                self.leaving = false;
+                self.scroll = 0;
+                log_line!("career_loading page={}", self.page());
+            }
+        } else if self.elapsed >= timing.enter.max(FADE_UP) {
+            if up {
+                self.scroll = self.scroll.saturating_sub(1);
+            }
+            if down {
+                self.scroll = (self.scroll + 1).min(timing.max_scroll);
+            }
+            if select {
+                self.leaving = true;
+                self.elapsed = 0.;
+            }
+        }
+    }
+}
+
+/// The host can build in parallel, but it may not skip either table or
+/// switch away immediately after entering the loading-facts state.
+pub(crate) fn ready(app: &App, facts_min: f32) -> bool {
+    app.world().get_resource::<Progress>().is_none_or(|p| {
+        p.board().is_none() && (p.exit || p.timings.is_none() || p.elapsed >= facts_min)
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn showed_exit_standings(app: &App) -> bool {
+    app.world().get_resource::<Progress>().is_some_and(|p| p.exit && p.index == 2)
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn career_loading_waits_for_both_tables_then_uses_its_direction() {
+        let timings = [BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2 }; 2];
+        for exit in [false, true] {
+            let mut app = App::new();
+            let mut p = Progress::new(exit, Some(timings));
+            for page in ["drivers", "teams"] {
+                assert_eq!(p.page(), page);
+                app.insert_resource(p);
+                assert!(!ready(&app, 0.8));
+                p = app.world_mut().remove_resource::<Progress>().unwrap();
+                p.step(0.1, true, false, false);
+                assert!(!p.leaving());
+                p.step(0.5, false, false, true);
+                assert_eq!(p.scroll(), 1);
+                p.step(0.1, true, false, true);
+                assert_eq!(p.scroll(), 2);
+                p.step(0.2, false, false, false);
+                assert_eq!(p.page(), page);
+                p.step(0.2, false, false, false);
+                assert_eq!(p.scroll(), 0);
+            }
+            assert_eq!(p.page(), if exit { "rewards" } else { "facts" });
+            app.insert_resource(p);
+            assert_eq!(ready(&app, 0.8), exit);
+            assert_eq!(showed_exit_standings(&app), exit);
+            app.world_mut().resource_mut::<Progress>().step(0.8, false, false, false);
+            assert!(ready(&app, 0.8));
+
+            app.insert_resource(Progress::new(exit, None));
+            assert_eq!(app.world().resource::<Progress>().page(), if exit { "rewards" } else { "facts" });
+            assert!(ready(&app, 0.8));
+            assert!(!showed_exit_standings(&app));
+        }
+    }
+}
+
+pub(crate) fn showing_facts(progress: Option<Res<Progress>>) -> bool {
+    progress.is_none_or(|p| !p.exit && p.board().is_none())
+}
+
 /// The loading screen app, built but not run, for the front end host.
-pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
+pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
     let labels = Labels::load(&root);
     let text = labels.get("loading").to_owned();
+    let exit = career.as_ref().is_some_and(|c| c.exit);
+    let boards = career.as_ref().and_then(|c| c.standings.as_ref())
+        .and_then(|snapshot| match grid_tools::career::data::Catalogue::load(&root) {
+            Ok(catalogue) => snapshot.boards(&catalogue, &labels),
+            Err(error) => {
+                eprintln!("loading screen: cannot read career standings ({error})");
+                None
+            }
+        });
     let mut app = App::new();
     let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -49,19 +191,24 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
         .insert_resource(Text2Show(text))
         .add_systems(Startup, spawn)
-        .add_systems(Update, animate);
-    crate::frame_pacing::install_window_shots_as(&mut app, "loading");
+        .add_systems(Update, (advance.in_set(ProgressUpdate), animate).chain());
+    let shot_name = match career.as_ref() {
+        Some(career) if career.exit => "loading-career-exit",
+        Some(_) => "loading-career-entry",
+        None => "loading",
+    };
+    crate::frame_pacing::install_window_shots_as(&mut app, shot_name);
     // `GRID_LOADING_WORLD=off`: the plain fallback, for A/B shots and its smoke.
     let world = if crate::dev::var_os("GRID_LOADING_WORLD").is_some_and(|v| v == "off") {
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
-        install_world(&mut app, &root, &labels)
+        install_world(&mut app, &root, &labels, exit, boards.as_ref())
     };
-    let camera = match world {
-        Ok(camera) => Some(camera),
+    let (camera, timings) = match world {
+        Ok((camera, timings)) => (Some(camera), timings),
         Err(e) => {
             eprintln!("loading screen: no 3D world ({e})");
-            None
+            (None, None)
         }
     };
     // The player's controls, as in the menus: the pad's right stick (Fe View
@@ -72,11 +219,22 @@ pub fn app(args: &[String]) -> Result<App, Box<dyn std::error::Error>> {
         println!("loading_input {input} pad_preset={pad}");
         crate::input::install(&mut app, actions);
     }
-    app.insert_resource(WorldCamera(camera));
+    let progress = Progress::new(exit, timings);
+    if career.is_some() {
+        log_line!("career_loading direction={} page={}", if exit { "exit" } else { "entry" }, progress.page());
+    }
+    app.insert_resource(progress).insert_resource(WorldCamera(camera))
+        .insert_resource(ContinueHint(labels.get("default_buttontext_continue").to_owned()));
     Ok(app)
 }
 
-fn install_world(app: &mut App, root: &Path, labels: &Labels) -> Result<Entity, String> {
+fn install_world(
+    app: &mut App,
+    root: &Path,
+    labels: &Labels,
+    exit: bool,
+    boards: Option<&[crate::post_race::View; 2]>,
+) -> Result<(Entity, Option<[BoardTiming; 2]>), String> {
     use crate::fe_world::{self, WorldAssets};
     use grid_formats::{osd, pssg};
 
@@ -90,13 +248,22 @@ fn install_world(app: &mut App, root: &Path, labels: &Labels) -> Result<Entity, 
     let params_bytes = read("frontend/fe_paramcontrol.xml")?;
     let params = String::from_utf8_lossy(&params_bytes);
     let assets = WorldAssets { scene, bundle, params: &params };
-    let camera = fe_world::install(app, root, spec, &assets)?;
-    if !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
+    let camera = fe_world::install(app, root, spec, &assets, &tree)?;
+    let timings = boards.and_then(|views| {
+        match crate::results_art::install_loading_boards(app, root, camera, &assets, views) {
+            Ok(timings) => Some(timings),
+            Err(error) => {
+                eprintln!("loading screen: no standings artwork ({error})");
+                None
+            }
+        }
+    });
+    if !exit && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
         && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels)
     {
         eprintln!("loading screen: no stat panel ({e})");
     }
-    Ok(camera)
+    Ok((camera, timings))
 }
 
 #[derive(Resource)]
@@ -106,7 +273,13 @@ struct Text2Show(String);
 #[derive(Resource)]
 struct WorldCamera(Option<Entity>);
 
-fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, mut images: ResMut<Assets<Image>>) {
+#[derive(Resource)]
+struct ContinueHint(String);
+
+#[derive(Component)]
+struct StandingsHint;
+
+fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, hint: Res<ContinueHint>, mut images: ResMut<Assets<Image>>) {
     let camera = world.0.unwrap_or_else(|| commands.spawn(Camera2d).id());
     let ring = ring_image(&mut images);
     commands
@@ -121,6 +294,11 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
         ))
         .with_children(|screen| loading_row(screen, text.0.clone(), Some(ring), ()));
     commands.spawn((
+        StandingsHint, Text::new(hint.0.clone()), TextColor(Color::WHITE),
+        Node { position_type: PositionType::Absolute, right: px(32.), bottom: px(44.), ..default() },
+        UiTargetCamera(camera), Visibility::Hidden,
+    ));
+    commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             width: percent(100.),
@@ -132,6 +310,26 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
         UiTargetCamera(camera),
         Fade,
     ));
+}
+
+fn advance(
+    time: Res<Time<Real>>,
+    actions: Option<Res<crate::input::Actions>>,
+    mut progress: ResMut<Progress>,
+    mut repeat: Local<crate::pause_menu::Repeat>,
+    mut hint: Query<&mut Visibility, With<StandingsHint>>,
+) {
+    let dt = time.delta_secs();
+    let nav = actions.as_ref().map(|actions| crate::pause_menu::nav(actions, &mut repeat, dt)).unwrap_or_default();
+    let auto = progress.board().is_some() && progress.elapsed >= 3. && crate::career_screen::loading_auto();
+    progress.step(dt, nav.select || auto, nav.up, nav.down);
+    for mut visibility in &mut hint {
+        visibility.set_if_neq(if progress.board().is_some() && !progress.leaving {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
 }
 
 /// The fade up and the circle, by the app's own clock (each loading screen

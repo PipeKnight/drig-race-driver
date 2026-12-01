@@ -1040,7 +1040,14 @@ pub fn record(
     driving: Res<crate::Driving>,
     damage: Option<Res<crate::damage_parts::DamageParts>>,
     pending: Option<ResMut<PendingShots>>,
+    grid_presentation: Option<Res<crate::race_start::Presentation>>,
 ) {
+    if grid_presentation.is_some_and(|p| !p.lights()) {
+        if let Some(mut pending) = pending {
+            pending.0.clear();
+        }
+        return;
+    }
     let mut none = Vec::new();
     let shots = match pending {
         Some(p) => &mut p.into_inner().0,

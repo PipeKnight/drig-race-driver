@@ -2121,6 +2121,19 @@ impl Cameras {
         }
     }
 
+    /// The original pan temporarily shows chase_close for a saved head-cam.
+    /// Use the same exterior shot for bumper so the grid can show the car;
+    /// preserve the selected view and restore it on the next normal frame.
+    pub(crate) fn grid_view(&mut self) -> Option<Shot> {
+        if self.own_car() == OwnCar::Whole {
+            return None;
+        }
+        let chase = self.views.0.iter().position(|v| v.ident == DEFAULT_VIEW)?;
+        let shot = self.shots[chase]?;
+        self.shown = Some(chase);
+        Some(shot)
+    }
+
     /// The shown view's history.
     #[cfg(test)]
     fn history(&self) -> &History {

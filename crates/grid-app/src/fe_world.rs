@@ -133,14 +133,14 @@ impl Material for Surface {
 }
 
 /// A position over time: three curves in the parent's space.
-struct Path3 {
+pub(crate) struct Path3 {
     curves: Option<[osd::Curve; 3]>,
     rest: Vec3,
     parent: Mat4,
 }
 
 impl Path3 {
-    fn at(&self, t: f32) -> Vec3 {
+    pub(crate) fn at(&self, t: f32) -> Vec3 {
         let local = match &self.curves {
             Some([x, y, z]) => Vec3::new(x.sample(t), y.sample(t), z.sample(t)),
             None => self.rest,
@@ -187,18 +187,18 @@ fn mat(m: &[f32; 16]) -> Mat4 {
     Mat4::from_cols_array(m)
 }
 
-/// The `Translation` channel of node `id`, if an animation moves it.
-fn translation(scene: &osd::Scene<'_>, id: &str) -> Option<[osd::Curve; 3]> {
-    scene.animations.iter().flat_map(|a| &a.channels).find_map(|c| {
-        (c.target == id && c.semantic == osd::Semantic::Translation && c.components.len() == 3)
+/// The `Translation` channel of the node in its root's animation set.
+fn translation(animations: &[&osd::Animation], node: &osd::Node) -> Option<[osd::Curve; 3]> {
+    animations.iter().flat_map(|a| &a.channels).find_map(|c| {
+        (crate::results_art::targets(c, node) && c.semantic == osd::Semantic::Translation && c.components.len() == 3)
             .then(|| [c.components[0].clone(), c.components[1].clone(), c.components[2].clone()])
     })
 }
 
-fn path(scene: &osd::Scene<'_>, node: usize) -> Path3 {
+pub(crate) fn path(scene: &osd::Scene<'_>, animations: &[&osd::Animation], node: usize) -> Path3 {
     let n = &scene.nodes[node];
     Path3 {
-        curves: translation(scene, &n.id),
+        curves: translation(animations, n),
         rest: Vec3::new(n.local[12], n.local[13], n.local[14]),
         parent: n.parent.map_or(Mat4::IDENTITY, |p| mat(&scene.world(p))),
     }
@@ -291,7 +291,13 @@ pub struct WorldAssets<'a> {
 }
 
 /// Spawns the world and its camera; returns the camera (for the UI over it).
-pub fn install(app: &mut App, install_root: &Path, spec: &Spec, assets: &WorldAssets<'_>) -> Result<Entity, String> {
+pub fn install(
+    app: &mut App,
+    install_root: &Path,
+    spec: &Spec,
+    assets: &WorldAssets<'_>,
+    database: &grid_formats::pssg::Tree<'_>,
+) -> Result<Entity, String> {
     let WorldAssets { scene, bundle, params } = assets;
     let lights = |name: &str| format!("no {} {name}", spec.lights);
     let ambient = group_colour(params, spec.lights, spec.zone, "ambient").ok_or_else(|| lights("ambient"))?;
@@ -306,13 +312,17 @@ pub fn install(app: &mut App, install_root: &Path, spec: &Spec, assets: &WorldAs
         .ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
     let root = scene.node(spec.root).ok_or(format!("no {}", spec.root))?;
     let (nodes, screens) = drawn(scene, root);
+    let animations = scene.root_animations(database, root).map_err(|error| error.to_string())?;
     let camera_id = format!("camera={}", spec.camera);
+    let camera_node = scene.node_in(root, &camera_id).ok_or(format!("no {camera_id} in {}", spec.root))?;
     let camera = scene
         .cameras
         .iter()
-        .find(|c| scene.nodes[c.node].id == camera_id)
-        .ok_or(format!("no {camera_id}"))?;
-    let target = scene.node(&format!("target={}", spec.camera)).ok_or(format!("no target={}", spec.camera))?;
+        .find(|c| c.node == camera_node)
+        .ok_or(format!("no perspective camera {camera_id}"))?;
+    let target = scene
+        .node_in(root, &format!("target={}", spec.camera))
+        .ok_or(format!("no target={} in {}", spec.camera, spec.root))?;
     let render_path = "frontend/persistentdatarender.xml";
     let render_bytes = grid_formats::game_fs::read(install_root.join(render_path))
         .map_err(|e| format!("{render_path}: {e}"))?;
@@ -320,8 +330,8 @@ pub fn install(app: &mut App, install_root: &Path, spec: &Spec, assets: &WorldAs
     let tweaks = crate::camera_noise::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} camera tweaks", spec.tweaks))?;
     let spring = crate::camera_spring::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} spring tweaks", spec.tweaks))?;
     let world_camera = WorldCamera {
-        eye: path(scene, camera.node),
-        target: path(scene, target),
+        eye: path(scene, &animations, camera.node),
+        target: path(scene, &animations, target),
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
     };
@@ -450,6 +460,40 @@ fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn garage_camera_paths_follow_the_active_root() {
+        let install = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for file in ["feNonPersistentDatabase.pssg", "fe_DLC_0.pssg"] {
+            let bytes = grid_formats::game_fs::read(install.join("frontend").join(file)).unwrap();
+            let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
+            let scene = osd::read_scene(&tree).unwrap();
+            for room in 1..=3 {
+                let root = scene.node(&format!("garage_{room:02}_root")).unwrap();
+                let animations = scene.root_animations(&tree, root).unwrap();
+                let animation = animations[0];
+                for (event, src, dst) in [("zone_01_02", "01", "02"), ("zone_02_01", "02", "01")] {
+                    let event = animation.event(event).unwrap();
+                    let (from, cues, _) = event.sample(animation.default_frame, 0.);
+                    let camera = cues[0].attribute("camera").unwrap();
+                    let half = event.at(animation.default_frame, 0.5).0;
+                    let to = event.at(animation.default_frame, event.seconds(animation.default_frame)).0;
+                    for kind in ["camera", "target"] {
+                        let node = scene.node_in(root, &format!("{kind}={camera}")).unwrap();
+                        let path = path(&scene, &animations, node);
+                        let saved = |zone| {
+                            let node = scene.node_in(root, &format!("{kind}=zone_{zone}")).unwrap();
+                            mat(&scene.world(node)).transform_point3(Vec3::ZERO)
+                        };
+                        assert!(path.at(from).abs_diff_eq(saved(src), 0.001), "{file}: room {room} {kind} start");
+                        assert!(path.at(to).abs_diff_eq(saved(dst), 0.001), "{file}: room {room} {kind} end");
+                        assert!(path.at(half).distance(saved(src)) > 1., "{file}: room {room} {kind} midpoint");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_zone_replaces_only_the_values_it_sets() {
@@ -585,12 +629,15 @@ mod tests {
         let bytes = grid_formats::game_fs::read(Path::new(&root).join(LOADING.package)).unwrap();
         let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
         let scene = osd::read_scene(&tree).unwrap();
-        let cam = scene.cameras.iter().find(|c| scene.nodes[c.node].id == "camera=load_cam").unwrap();
+        let world_root = scene.node(LOADING.root).unwrap();
+        let animations = scene.root_animations(&tree, world_root).unwrap();
+        let camera_node = scene.node_in(world_root, "camera=load_cam").unwrap();
+        let cam = scene.cameras.iter().find(|c| c.node == camera_node).unwrap();
         assert!((cam.fov_degrees - 55.4).abs() < 0.1, "{}", cam.fov_degrees);
-        let target = scene.node("target=load_cam").unwrap();
+        let target = scene.node_in(world_root, "target=load_cam").unwrap();
         let mut camera = WorldCamera {
-            eye: path(&scene, cam.node),
-            target: path(&scene, target),
+            eye: path(&scene, &animations, cam.node),
+            target: path(&scene, &animations, target),
             noise: None,
             spring: None,
         };
@@ -598,7 +645,7 @@ mod tests {
         // forward axis matches the saved matrix's -Z.
         let t = camera.transform(0.);
         // Six meshes of its own; the 16 screen panels it places stay with their screens.
-        let (nodes, screens) = drawn(&scene, scene.node(LOADING.root).unwrap());
+        let (nodes, screens) = drawn(&scene, world_root);
         let meshes = nodes.iter().filter(|p| scene.nodes[p.node].render.is_some()).count();
         assert_eq!((meshes, screens), (6, 16));
         // Every drawn texture is a stub in the database and full in the bundle.

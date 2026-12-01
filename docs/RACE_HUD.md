@@ -980,6 +980,7 @@ after the last page or on select; `View::stat` holds the page (`StatPage`: big, 
 art's third screen (`results_art::Screen::Stats`, `screen/post_race_stats`, `norm_02` hidden)
 draws `Field::Line` k on the glyphs of its page (`Gate::page`). The panel keeps its Continue hint
 over the art (the stats screen has no pills).
+
 - Camera: `pause_root`'s `Anim!96` event `post_race_stats_cam` is [setcamera, Goto 1.333,
   complete]; `Def::camera_event` names it and the pose is camera1 at that frame (the screen at
   x -33, z -55 from the camera, left of the view's centre). The node `post_race_stats_cam` of
@@ -999,6 +1000,26 @@ Tests: `stats_pages_time_out_into_the_results`, `stats_lines_fill_their_page`, g
 (`replay_roof1`, `stats_funky_camera`), the ghost-car details, the pages of the other stat ids.
 
 Not ported: `fepause_final` behind the screen (the front-end session owns the blur).
+
+#### Finish replay and Results
+
+Fnew-restore-the-finish-replay-betwee-514c. The installed `system/flow.bin` directs both `c_post`
+(Career) and `f_post` (Race Day) from regular Stats `continue` to `stats_flow_looper`, then
+`replay_enabled_check`. The looper's transition handler (0x507EA0) can return `loop` instead of
+the base link. The enabled branch stops the current replay, starts playback (`StateReplayBegin`
+enter 0x59AED0), fades in, and holds in `StateReplay` until exit or loop (0x57E260).
+`StateReplayEnabledCheck` selects `enabled` only when both the race-world byte at +0x2244
+and its controller's byte at +0x14C are nonzero (0x57D7E0); the meaning of the two flags
+is open. The playback node runs under `c_post_replay_interface` in Career. The disabled
+branch goes to the results chain. The Stats `no_replay` link has its own quick darken/reveal
+and jumps to the results discipline selector.
+
+The desktop regular grid race now uses a non-menu `FinishReplay` stage on leaving Stats
+when there is a readable recording. The same full replay player is used as for View
+Replay; Results is shown and the field classified after the replay exits. The replay
+exit frame does not also go to the post-race menu. The missing-recording and unattended
+results-check paths go directly to Results. The native Stats loop condition, exit fades,
+special-event branches and camera handoff still need their own mapping and playback.
 
 Row state colour [I]. The text materials carry DiffuseColour 0.1 (`fe_shadersetup.xml` gives the
 front-end instances a DiffuseColour/Alpha and a GlowAmount stream), which reads dark on the grey

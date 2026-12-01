@@ -224,6 +224,13 @@ pub struct Clock {
     pub tangents: [f32; 2],
 }
 
+impl Clock {
+    /// Eased progress for a normalized time. The clock's consumer owns elapsed time.
+    pub fn progress(self, fraction: f32) -> f32 {
+        ease(self.tangents, fraction.clamp(0., 1.)).clamp(0., 1.)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cue {
     pub name: String,
@@ -465,6 +472,53 @@ impl Scene<'_> {
     pub fn node(&self, id: &str) -> Option<usize> {
         self.nodes.iter().position(|n| n.id == id)
     }
+    /// Resolves an authored name below an instance root. Reused names may
+    /// carry a PSSG `!n` suffix and can occur in other roots.
+    pub fn node_in(&self, root: usize, name: &str) -> Option<usize> {
+        self.nodes.iter().enumerate().find_map(|(index, node)| {
+            if node.name() != name {
+                return None;
+            }
+            let mut current = Some(index);
+            while let Some(node) = current {
+                if node == root {
+                    return Some(index);
+                }
+                current = self.nodes[node].parent;
+            }
+            None
+        })
+    }
+
+    /// The local animations the root's `USERDATA` binds through `NEANIMSET`.
+    /// Another root can use the same channel names with different keys.
+    pub fn root_animations(&self, tree: &Tree<'_>, root: usize) -> Result<Vec<&Animation>> {
+        let id = self.nodes[root].id.as_bytes();
+        let source = (0..tree.nodes.len())
+            .find(|&node| tree.name(node) == b"ROOTNODE" && tree.string(node, b"id").is_ok_and(|value| value == id));
+        let Some(source) = source else {
+            return fail(root, "scene root missing from PSSG");
+        };
+        let Some(userdata) = children(tree, source, b"USERDATA").next() else {
+            return Ok(Vec::new());
+        };
+        let set_id = reference(tree, userdata, b"object")?;
+        let Some(set) = (0..tree.nodes.len())
+            .find(|&node| tree.name(node) == b"NEANIMSET" && tree.string(node, b"id").is_ok_and(|id| id == set_id.as_bytes()))
+        else {
+            return fail(tree.nodes[userdata].offset, "unresolved scene animation set");
+        };
+        children(tree, set, b"NEANIMATIONREF")
+            .map(|node| {
+                let id = reference(tree, node, b"animation")?;
+                self.animations.iter().find(|animation| animation.id == id).ok_or(crate::Error {
+                    offset: tree.nodes[node].offset,
+                    message: "unresolved scene animation",
+                })
+            })
+            .collect()
+    }
+
     pub fn material(&self, id: &str) -> Option<usize> {
         self.materials.iter().position(|m| m.id == id)
     }
@@ -1335,35 +1389,45 @@ mod tests {
         for file in ["feNonPersistentDatabase.pssg", "fe_DLC_0.pssg"] {
             let bytes = crate::game_fs::read(root.join("frontend").join(file)).unwrap();
             let tree = crate::pssg::read_tree(&bytes).unwrap();
-            let animations = animations(&tree).unwrap();
-            let garage = animations.iter().find(|a| a.event("zone_01_02").is_some()).unwrap();
-            for (name, start, quarter, end, camera, style, reset) in [
-                ("zone_01_02", 0., 0.296875, 1., "zone_01-02", "zone", "true"),
-                ("zone_02_01", 1., 0.703125, 0., "zone_01-02", "zone", "true"),
-                ("zone_21_06_s", 0., 0.296875, 1., "zone_06", "zonesmooth", "false"),
-            ] {
-                let event = garage.event(name).unwrap();
-                let (frame, cues, complete) = event.sample(garage.default_frame, 0.);
-                assert_eq!((frame, complete), (start, false), "{file}: {name}");
-                let setcamera = cues[0];
-                assert_eq!(setcamera.name, "setcamera");
-                assert_eq!(setcamera.attribute("camera"), Some(camera));
-                assert_eq!(setcamera.attribute("style"), Some(style));
-                assert_eq!(setcamera.attribute("reset"), Some(reset));
-                assert_eq!(cues.last().unwrap().name, "complete");
-                assert_eq!(event.at(start, 0.25).0, quarter);
-                let (frame, cues, complete) = event.at(start, 1.);
-                assert_eq!((frame, cues.last().copied(), complete), (end, Some("zone_transition_complete"), true));
-                println!("{file}: {} {name} {start} -> {quarter} -> {end}; camera={camera} style={style}", garage.owner());
+            let scene = read_scene(&tree).unwrap();
+            for room in 1..=3 {
+                let root = scene.node(&format!("garage_{room:02}_root")).unwrap();
+                let animations = scene.root_animations(&tree, root).unwrap();
+                assert_eq!(animations.len(), 1);
+                let garage = animations[0];
+                for name in ["camera=zone_01-02", "target=zone_01-02"] {
+                    let node = scene.node_in(root, name).unwrap();
+                    assert_eq!(scene.nodes[node].parent, Some(root));
+                    assert!(garage.channels.iter().any(|c| c.target == name && c.semantic == Semantic::Translation));
+                }
+                for (name, start, quarter, end, camera, style, reset) in [
+                    ("zone_01_02", 0., 0.296875, 1., "zone_01-02", "zone", "true"),
+                    ("zone_02_01", 1., 0.703125, 0., "zone_01-02", "zone", "true"),
+                    ("zone_21_06_s", 0., 0.296875, 1., "zone_06", "zonesmooth", "false"),
+                ] {
+                    let event = garage.event(name).unwrap();
+                    let (frame, cues, complete) = event.sample(garage.default_frame, 0.);
+                    assert_eq!((frame, complete), (start, false), "{file}: {name}");
+                    let setcamera = cues[0];
+                    assert_eq!(setcamera.name, "setcamera");
+                    assert_eq!(setcamera.attribute("camera"), Some(camera));
+                    assert_eq!(setcamera.attribute("style"), Some(style));
+                    assert_eq!(setcamera.attribute("reset"), Some(reset));
+                    assert_eq!(cues.last().unwrap().name, "complete");
+                    assert_eq!(event.at(start, 0.25).0, quarter);
+                    let (frame, cues, complete) = event.at(start, 1.);
+                    assert_eq!((frame, cues.last().copied(), complete), (end, Some("zone_transition_complete"), true));
+                    println!("{file}: {} {name} {start} -> {quarter} -> {end}; camera={camera} style={style}", garage.owner());
+                }
+                let event = garage.event("zone_02_03").unwrap();
+                let (frame, cues, ended) = event.sample(1., 0.49);
+                assert_eq!((frame, cues.len(), ended), (1., 1, false));
+                assert_eq!(cues[0].attribute("fade"), Some("fade_to_black_quick"));
+                let (frame, cues, ended) = event.sample(1., 0.5);
+                assert_eq!((frame, ended), (1., true));
+                assert_eq!(cues[1].attribute("camera"), Some("zone_03"));
+                assert_eq!(cues.last().unwrap().attribute("fade"), Some("fade_to_clear_quick"));
             }
-            let event = garage.event("zone_02_03").unwrap();
-            let (frame, cues, ended) = event.sample(1., 0.49);
-            assert_eq!((frame, cues.len(), ended), (1., 1, false));
-            assert_eq!(cues[0].attribute("fade"), Some("fade_to_black_quick"));
-            let (frame, cues, ended) = event.sample(1., 0.5);
-            assert_eq!((frame, ended), (1., true));
-            assert_eq!(cues[1].attribute("camera"), Some("zone_03"));
-            assert_eq!(cues.last().unwrap().attribute("fade"), Some("fade_to_clear_quick"));
         }
     }
 

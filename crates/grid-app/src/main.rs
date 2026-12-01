@@ -125,6 +125,9 @@ mod loading_stats;
 mod camera_noise;
 mod camera_spring;
 mod fe_world;
+mod garage_menu;
+mod garage_world;
+mod race_start;
 mod fe3d;
 mod balance_pass;
 mod flashback;
@@ -344,6 +347,20 @@ impl StartSequence {
                 .collect(),
             seconds: f64::from(shipped.seconds),
         })
+    }
+
+    fn for_view(root: &Path, route: &Route, driving: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        match Self::load(root, route) {
+            Err(error)
+                if !driving
+                    && error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                // Scene-only layouts such as the front-end garages have no
+                // countdown data. They may still be viewed with a fixed camera.
+                Ok(Self::default())
+            }
+            sequence => sequence,
+        }
     }
 }
 const START_LIGHT_TEXTURES: [&str; 7] = [
@@ -651,13 +668,40 @@ pub(crate) fn race_app(
     args: Vec<String>,
     hosted: bool,
 ) -> Result<Option<App>, Box<dyn std::error::Error>> {
+    let profile = settings::load(&args)?;
+    scene_app(args, hosted, profile, None)
+}
+
+/// Reuse the normal track scene loader, materials and camera setup for the
+/// hosted garage. Career uses its own car/event settings when it starts a race.
+pub(crate) fn career_garage_app(
+    root: &Path,
+    profile: &settings::Settings,
+    garage: (Route, garage_world::GarageCamera),
+) -> Result<App, Box<dyn std::error::Error>> {
+    let mut scene_profile = settings::Settings::new();
+    scene_profile.root = Some(root.to_owned());
+    scene_profile.present_mode = profile.present_mode;
+    scene_profile.frame_latency = profile.frame_latency;
+    scene_profile.render_height = profile.render_height;
+    scene_profile.render_height_version = profile.render_height_version;
+    scene_profile.refresh_pacing = profile.refresh_pacing;
+    scene_app(vec!["--resolution".into(), "1280x800".into()], true, scene_profile, Some(garage))?
+        .ok_or_else(|| "could not build the career garage app".into())
+}
+
+fn scene_app(
+    args: Vec<String>,
+    hosted: bool,
+    profile: settings::Settings,
+    career_garage: Option<(Route, garage_world::GarageCamera)>,
+) -> Result<Option<App>, Box<dyn std::error::Error>> {
     let headlight_lumens = headlight_pilot::requested()?;
     let temporal_pair = temporal_audit::pair_requested()?;
     let source_lighting_units = source_light_trial::requested()?;
     let source_projector_request = source_projector_request::requested(source_lighting_units, headlight_lumens)?;
     println!("prototype_build revision={BUILD_REVISION}");
-    // Settings files first (docs/SETTINGS.md); the flags below override them.
-    let profile = settings::load(&args)?;
+    let in_career_garage = career_garage.is_some();
     // Before the renderer exists: Vulkan pre-rotation test switch (third_party/wgpu-hal, F927).
     #[cfg(not(target_arch = "wasm32"))]
     if settings::diagnostics().pre_rotation {
@@ -713,6 +757,7 @@ pub(crate) fn race_app(
     let mut input_settings = profile.input()?;
     let mut ai_settings = profile.ai()?;
     let mut output = None;
+    let mut garage_phase = None;
     let mut lod = String::from("LOD0_");
     let mut track = false;
     let mut include_batches = false;
@@ -1017,6 +1062,9 @@ pub(crate) fn race_app(
                         .ok_or("--route needs tracks/<region>/<track>/<route>")?,
                 )?
                 .with_subroute(subroute)?
+            }
+            "--garage-preview" => {
+                garage_phase = Some(args.next().ok_or("--garage-preview needs a garage phase")?.parse()?);
             }
             "--subroute" => {
                 let subroute = args.next().ok_or("--subroute needs 0 or 1")?.parse()?;
@@ -1603,6 +1651,7 @@ pub(crate) fn race_app(
                 println!(
                     "--route: purchased circuit route folder (default tracks/europe/donington/route_0); the donington/reference/collision scenes and driving use it. Time-trial bests are kept for the default route and car only."
                 );
+                println!("--garage-preview PHASE: diagnostic static scene and authored garage camera (1/2/3/6/P switch zones; Tab tests the Career sub-camera).");
                 println!(
                     "--car STEM: purchased car folder cars/STEM for the player and the car scene (default lac; bmw is the other Touring_cars model). --opponent-cars STEM[,STEM...]: opponent models, cycled over the field (default: the player's car; bmw,lac alternates as in the euro_touring 6+6 roster)."
                 );
@@ -1628,6 +1677,22 @@ pub(crate) fn race_app(
     }
     let root = game_root(root)?;
     println!("game_root path={}", root.display());
+    let garage_camera = if let Some((garage_route, camera)) = career_garage {
+        route = garage_route;
+        track = true;
+        Some(camera)
+    } else if let Some(phase) = garage_phase {
+        if drive || headless || collision || reference || series.is_some() || eye.is_some() || target.is_some() {
+            return Err("--garage-preview requires a static track view without an explicit camera".into());
+        }
+        let (garage_route, camera) = garage_world::prepare_preview(&root, phase)?;
+        route = garage_route;
+        track = true;
+        println!("garage_preview phase={phase} route={}", route.path());
+        Some(camera)
+    } else {
+        None
+    };
     // The first loader's error names only an OS error; say what is missing.
     #[cfg(target_os = "android")]
     if !grid_formats::game_fs::is_dir(root.join("tracks")) {
@@ -2113,7 +2178,7 @@ pub(crate) fn race_app(
             trial_laps.unwrap_or(8)
         );
     }
-    let start_sequence = StartSequence::load(&root, &route)?;
+    let start_sequence = StartSequence::for_view(&root, &route, drive)?;
     // Narrow route exception only after the complete object diagnostic guard passed.
     // This does not enable enhanced Detroit play or arbitrary AA modes.
     let object_coverage_dlaa = validated_coverage_dlaa;
@@ -3290,7 +3355,9 @@ pub(crate) fn race_app(
                 })
                 .set(WindowPlugin {
                     primary_window: Some(transition::window(Window {
-                        title: if drive {
+                        title: if in_career_garage {
+                            "DRIG - Career"
+                        } else if drive {
                             "GRID independent driving prototype"
                         } else {
                             "GRID independent static resource viewer"
@@ -3311,7 +3378,10 @@ pub(crate) fn race_app(
                     ..default()
                 }),
         );
-        let plugins = if hosted { front_end_host::hosted(plugins, front_end_host::Gpu::Race) } else { plugins };
+        let plugins = if hosted {
+            let gpu = if in_career_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
+            front_end_host::hosted(plugins, gpu)
+        } else { plugins };
         #[cfg(target_os = "macos")]
         let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
         // Diagnostics GRID_MENU_LOOPS (front_end_host.rs): the scripted race
@@ -3329,7 +3399,7 @@ pub(crate) fn race_app(
         if !hosted {
             macos_pad::install(&mut app);
         }
-        if !drive {
+        if !drive && garage_camera.is_none() {
             app.add_systems(Update, update_orbit);
         }
         // [video] render_height: the 3D view renders at most that many rows
@@ -3360,6 +3430,14 @@ pub(crate) fn race_app(
     // The full Fira Mono instead of Bevy's ASCII subset ("Nürburgring").
     ui_font::install(&mut app);
     if let Some(mut driving) = driving {
+        // The standard offline grid cutscene is shared by Career and Race Day.
+        // The solo tests and the drift/touge/derby start variants are distinct.
+        let standard_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
+            && trial_laps.is_some() && driving.opponents.is_some()
+            && drift_format.is_none() && !pro_touge && !demolition;
+        if standard_grid && let Err(error) = race_start::install(&mut app, &root) {
+            warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
+        }
         // Diagnostics prop_script=TEMPLATE:INDEX with --drive-ticks: authored
         // validation drive into a breakable route prop.
         if driving.scripted_ticks.is_some()
@@ -3551,7 +3629,7 @@ pub(crate) fn race_app(
                 &mut app,
                 profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
             );
-            post_race::install(&mut app, variant);
+            post_race::install(&mut app, variant, standard_grid);
             results_art::install(&mut app, &root);
         }
         // Drift Battle on top of the race, Drift GP on top of the solo run
@@ -4049,6 +4127,13 @@ pub(crate) fn race_app(
         .add_systems(Last, texture_upload::convert_added)
         .add_systems(Startup, setup)
         .add_systems(Update, object_materials::update_night_emissive);
+    if let Some(camera) = garage_camera {
+        garage_world::install(&mut app, camera, !in_career_garage);
+        garage_menu::install(&mut app, &root, route.track_name(), !in_career_garage)?;
+        if windowed && !in_career_garage {
+            frame_pacing::install_window_shots_as(&mut app, "garage");
+        }
+    }
     if to_menu {
         app.insert_resource(LauncherToMenu);
     }
@@ -4081,13 +4166,15 @@ fn update_start_lights(
     lights: Option<ResMut<StartLights>>,
     start: Option<Res<StartSequence>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    grid_presentation: Option<Res<race_start::Presentation>>,
 ) {
     let Some(mut lights) = lights else {
         return;
     };
     let seconds = start.map_or(START_SEQUENCE_SECONDS, |s| s.seconds);
     let stage = start_light_stage(
-        trial.as_ref().map(|t| (t.state.phase(), t.state.elapsed())),
+        trial.as_ref().filter(|_| grid_presentation.as_ref().is_none_or(|p| p.lights()))
+            .map(|t| (t.state.phase(), t.state.elapsed())),
         seconds,
         lights.textures.len() - 1,
     );

@@ -44,6 +44,15 @@ The original has no separate loading "mode". Loading is a set of states nested u
    `l_zone_loading_stats`, zone 9).
 5. `f_enter_finished_loading` → `f_pre_enter_race` (`enter_race` inside `ingame`) →
    `decision_maker` → `prerace` → … race intro (RACE_HUD.md).
+   The installed `cutscene/prerace.xml` is a short control/OSD setup: at time zero it disables
+   camera changes, enables throttle only, hides the race OSD and resets the lights; its last key
+   is 0.1 s later. The camera presentation belongs to the subsequent flow's `StateRaceIntro` /
+   `StateRaceIntroDrift` variants and `pan_to_vehicle` (`osd_on_time=1.8`, `fade_off_time=0.1`).
+   After the pan, all four career event kinds enter `startseq`. Its `cutscene/startsequence.xml`
+   advances vehicle state, enables camera changes and throttle only, shows race OSD, waits for
+   the network gate, waits 1.0 s, starts replay recording and lights (`immediate=false`), then
+   blocks on `WaitForLights`. Test-drive and spectator start paths have their own files with
+   immediate lights; spectator also mutes them. These are asset observations, not port timing.
 
 **Results → menu** (Continue, or Exit → Yes) [D]
 1. `overlay_fade_on_hh` darkens the results → `end_race_prepare_finish_race` (or
@@ -387,20 +396,48 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
 
 ## 3. Executable findings
 
+- [V] `StateInGamePanToVehicle` uses vtable `0xCDB184`. `read_pan_timers` (`0x57A980`) reads
+  `osd_on_time` and `fade_off_time`; `enter_pan_to_vehicle` (`0x589CA0`) sends `pauseenter`
+  and `pan_to_car` to the pause world. `update_pan_to_vehicle` (`0x582340`) maintains its own
+  elapsed time for the OSD and fade requests. `receive_pan_complete` (`0x5823F0`) can send
+  `pan_to_car` a second time before setting the completion flag. The camera setup
+  (`0x57A840`) temporarily chooses `chase_close` from a saved `head-cam`.
+- [O] The persistent `pause_root` animation binds `pan_to_car` to a 2.5 s playback from
+  13.333 s to 15.0 s ending with `pan_complete`. The eye and target share the `camera1`
+  pair. Their translation keys, not a bespoke easing curve, move the image. The eye goes
+  from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The separate
+  `StateRaceIntro` (`0xCDB6E8`) loads speed, zoom and look parameters at `0x57D9B0`, and
+  `0x59BE60` handles reveal/trigger-distance events and route overrides. The pan clip and
+  the preceding slow-motion reveal are distinct.
+
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the game mode at
   game+0xBA0 (read by FUN_004C9930) equals 1 and the predicate FUN_004CA6A0 on game+0xA0 is true.
   Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
   [I] mode 1 is career. [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
   first field, a zero dword at +0xC and clear bytes at +0x1C and +0x1F; if +0x11 is set it also
-  requires `u32(+0x14) <= u32(+0x18)`. Treating the count comparison alone as event completion
-  omits the other gates; their owners remain open.
+  requires `u32(+0x14) <= u32(+0x18)`. `populate_loading_event` (0x4EF3B0) resets the state,
+  saves the game reference in the first field, stores the active mode ID in +0x0C (career ID 0
+  inside that mode object), sets +0x1C for event kinds 1/2 (driver offers), and sets +0x1F from
+  `event_is_head_to_head` (0x637930). It enables the count comparison for competition formats 3,
+  5 and 6 (Drift GP, pro touge, midnight touge); `collect_loading_bracket` (0x4EC4C0) assigns 3/4
+  stages for 8/16 entrants and counts the longest contiguous populated stage prefix. The counts
+  are for bracket standings and are not the `InProgress.results` race count.
 - [D, F1033] Joining state IDs in the shipped `flow.bin` and `states.bin` yields 24 selectors.
   The career race-entry standings path shows driver and team standings, optional Hall of Fame
   and sponsor/teammate pages and then `ScreenLoadingStats`. On career race exit the corresponding
   standings path instead joins the rewards entry; the other (`stats`) link goes directly there.
   A shared selector can therefore return a link, but the next screen still depends on the caller's
   flow node.
+- [O] `driver_event_standings` and `team_event_standings` are `ScreenLimboBase` screens backed by
+  `screen/leaderboards=driver_standings` and `screen/leaderboards=team_standings` in the
+  persistent database. They share the `leaderboards` glyph. Each has a vertical list with
+  12 visible rows and a Select→`NEXT` link. The static column headers are the `event_standings`
+  library object (position, driver, team, car, points) and `team_event` (position, team, points);
+  the respective `IBDriverEventStandings` / `IBTeamEventStandings` behaviors supply the list rows.
+  The authored header strings, `Continue` hint and hidden logo are explicit in `states.bin`.
+  The persistent glyph supplies its own slide events and row spacing; these are shared with the
+  post-race art, but the placements here belong to the loading world and use its camera.
 - [V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
   - its parse method 0x57BA80 maps `type` to_garage → 0 and to_race → 1 at +0x3C;
   - its enter method 0x582C90 registers with the `limbo` component, passes the type to the
@@ -548,6 +585,28 @@ Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
 profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then
 rebuilds Career. The result is collected by the existing Career app on
 construction. The outer window owns the size and fullscreen mode throughout.
+
+For an eligible own-team points event, the same Loading app now presents the two installed
+`leaderboards` placements: drivers, then teams, each with a 12-row viewport and Select to
+continue. Race entry proceeds to the animated loading facts after the tables. Race exit adds the
+pending classification to a read-only standings snapshot before the new Career app can consume
+the result; after the tables, it goes directly to that app and does not repeat the driver list in
+the reward pages. If the event has more rounds, the destination is the existing in-progress
+event page. Race Day, driver offers and head-to-heads skip the standings. The shipped
+Drift GP/touge stage predicate remains open until the career state holds the bracket's stage
+data. The optional Hall of Fame and sponsor/teammate loading screens remain open.
+
+**Grid start.** Desktop Career and Race Day conventional grid races play the installed
+`prerace` wait, `pause_root` camera pan and `startsequence` lead-in before decrementing the
+route's own start-light timer (Fnew-play-the-authored-grid-camera-an-1b7f). The HUD is hidden
+until the pan's authored OSD time, the bars slide off as the driving camera takes over, and
+the car remains on the grid with throttle-only input. Replay recording starts with the
+lights. The camera event supplies positions, easing and the starting FOV. Converting its
+offsets from centimetres and anchoring its last key to the live rig is inferred; the lens
+blends to the player's driving FOV by the hand-off. A saved interior or bumper view uses
+the chase view during the pan and then returns to the saved view. The extra pan request,
+intro-specific fade request, dynamic slow-motion reveal and special start variants remain
+open. There is no change to offscreen/headless driving.
 
 **Kept outside the host:**
 

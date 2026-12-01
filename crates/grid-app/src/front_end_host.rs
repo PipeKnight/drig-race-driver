@@ -336,7 +336,11 @@ mod host {
 
     /// Builds a screen's app on a background thread up to its plugins'
     /// `finish`; `Host::attach` does the rest on the main thread.
-    fn build(screen: Screen, args: Vec<String>) -> Receiver<Result<Built, String>> {
+    fn build(
+        screen: Screen,
+        args: Vec<String>,
+        loading: Option<crate::loading_screen::CareerLoad>,
+    ) -> Receiver<Result<Built, String>> {
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("front-end-build".into())
@@ -347,7 +351,7 @@ mod host {
                         Screen::Menu => event_menu::screen_app(&args, true)?,
                         #[cfg(not(target_os = "android"))]
                         Screen::Career => crate::career_screen::screen_app(&args, true)?,
-                        Screen::Loading => crate::loading_screen::app(&args)?,
+                        Screen::Loading => crate::loading_screen::app(&args, loading)?,
                         Screen::Race => crate::race_app(args, true)?
                             .ok_or("the race arguments start no race")?,
                     };
@@ -395,6 +399,7 @@ mod host {
         flags: Vec<String>,
         dir: PathBuf,
         home: Screen,
+        race_return: Screen,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
@@ -582,6 +587,7 @@ mod host {
             flags,
             dir,
             home,
+            race_return: home,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
@@ -598,7 +604,7 @@ mod host {
             hidden_frames: hidden.then_some(0),
         };
         match race {
-            Some(args) => host.build_screen(Screen::Race, args),
+            Some(args) => host.build_screen(Screen::Race, args, None),
             None => host.start(home),
         }
         app.world_mut().insert_non_send(host);
@@ -663,17 +669,22 @@ mod host {
                     args.push(ticks.to_string());
                 }
             }
-            self.build_screen(screen, args);
+            self.build_screen(screen, args, None);
         }
 
         /// Builds `screen` with `args`, and the loading screen in front of it.
-        fn build_screen(&mut self, screen: Screen, args: Vec<String>) {
+        fn build_screen(
+            &mut self,
+            screen: Screen,
+            args: Vec<String>,
+            loading: Option<crate::loading_screen::CareerLoad>,
+        ) {
             println!("front_end version=1 event=build screen={screen:?}");
             // The loading screen and the screen behind it build at the same
             // time; the loading screen is small and attaches first.
             self.building
-                .push((Screen::Loading, build(Screen::Loading, self.flags.clone())));
-            self.building.push((screen, build(screen, args)));
+                .push((Screen::Loading, build(Screen::Loading, self.flags.clone(), loading)));
+            self.building.push((screen, build(screen, args, None)));
         }
 
         /// Finished builds into `ready`. A failed loading screen is skipped
@@ -714,12 +725,24 @@ mod host {
             if self.building.iter().any(|(s, _)| *s == Screen::Loading) {
                 return None;
             }
-            let loading_up = self.shown.as_ref().is_some_and(|s| s.screen == Screen::Loading);
-            if loading_up && self.loading_since.is_some_and(|t| t.elapsed() < LOADING_MIN) {
+            let loading = self.shown.as_ref().filter(|s| s.screen == Screen::Loading);
+            if loading.is_some_and(|s| {
+                self.loading_since.is_some_and(|t| t.elapsed() < LOADING_MIN)
+                    || !crate::loading_screen::ready(&s.app, LOADING_MIN.as_secs_f32())
+            }) {
                 return None;
             }
             let i = self.ready.iter().position(|(s, _)| *s != Screen::Loading)?;
-            take(&mut self.ready, i)
+            let (screen, app) = self.ready.remove(i);
+            #[cfg(not(target_os = "android"))]
+            let app = {
+                let mut app = app;
+                if screen == Screen::Career && loading.is_some_and(|s| crate::loading_screen::showed_exit_standings(&s.app)) {
+                    crate::career_screen::skip_reward_standings(&mut app);
+                }
+                app
+            };
+            Some((screen, app))
         }
 
         /// One host frame; `Some(code)` ends the process with that code.
@@ -797,13 +820,20 @@ mod host {
                     if self.loops.is_none() {
                         event_menu::HOST_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
+                    self.race_return = Screen::Menu;
                     self.start(Screen::Race)
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_GO) => {
+                    self.race_return = Screen::Career;
                     let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
-                    self.build_screen(Screen::Race, args);
+                    let standings = crate::career_screen::LoadingStandings::capture(&self.dir, false);
+                    self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
                 }
+                #[cfg(not(target_os = "android"))]
+                (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),
+                #[cfg(not(target_os = "android"))]
+                (Screen::Menu, 0) if self.home == Screen::Career => self.start(Screen::Career),
                 (Screen::Race, event_menu::BACK_TO_MENU) => {
                     // Free the race before the menu is built.
                     self.shown = None;
@@ -811,7 +841,15 @@ mod host {
                     if let Some(loops) = &mut self.loops {
                         loops.done += 1;
                     }
-                    self.start(self.home);
+                    #[cfg(not(target_os = "android"))]
+                    if self.race_return == Screen::Career {
+                        let standings = crate::career_screen::LoadingStandings::capture(&self.dir, true);
+                        self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
+                    } else {
+                        self.start(self.race_return);
+                    }
+                    #[cfg(target_os = "android")]
+                    self.start(self.race_return);
                 }
                 _ => return Some(code),
             }

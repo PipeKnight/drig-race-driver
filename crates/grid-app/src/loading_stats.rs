@@ -569,7 +569,7 @@ fn spawn(app: &mut App, p: Panel) {
         facts: p.facts,
         cursor,
     });
-    app.add_systems(Update, update);
+    app.add_systems(Update, update.after(crate::loading_screen::ProgressUpdate).run_if(crate::loading_screen::showing_facts));
 }
 
 /// Runs the cycle by the app's clock, places the lines at its key time and

@@ -47,9 +47,16 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   [garage navigation](docs/GARAGE_WORLD.md#navigation-and-camera-dispatch-f1031). F1032 maps the
   camera cues, receivers and style blending for representative forward, reverse, smooth and
   overlay transitions. F1055 verifies cue attributes and nested timing on the shipped base
-  and DLC events. Next: the scene-only garage loader and the camera style blend in the window.
+  and DLC events. The desktop Career host now builds the source-selected garage layout and
+  uses the authored Main ↔ GRID World camera and glyph transitions
+  (Fnew-connect-the-authored-garage-to-d-2c11). The child pages still use their existing layouts.
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
+- Hosted Career presents the shipped driver and team loading tables for ordinary own-team
+  points events (Fnew-show-both-original-standings-dur-2a93). Desktop regular grid races play the
+  authored camera pan before the lights (Fnew-play-the-authored-grid-camera-an-1b7f) and use
+  Stats → replay → Results on a recorded finish (Fnew-restore-the-finish-replay-betwee-514c).
+  Integrated window verification, the native slow-motion reveal and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.

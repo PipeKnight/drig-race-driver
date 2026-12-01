@@ -98,6 +98,10 @@ pub struct Fade {
 }
 
 impl Fade {
+    pub(crate) fn clear() -> Self {
+        Self { from: TO_CLEAR, to: TO_CLEAR, ..Self::black(None) }
+    }
+
     /// Black at rest (the overlay's default frame).
     pub fn black(start: Option<Start>) -> Self {
         Self {
@@ -176,7 +180,11 @@ impl Fade {
     }
 
     fn advance(&mut self, dt: f32) {
-        self.elapsed = (self.elapsed + dt.min(MAX_STEP)).min(self.seconds.max(0.));
+        self.advance_exact(dt.min(MAX_STEP));
+    }
+
+    pub(crate) fn advance_exact(&mut self, dt: f32) {
+        self.elapsed = (self.elapsed + dt).min(self.seconds.max(0.));
     }
 }
 
@@ -257,7 +265,7 @@ pub struct Borders {
 }
 
 impl Borders {
-    fn on() -> Self {
+    pub(crate) fn on() -> Self {
         Self { from: 0., to: 0., elapsed: BORDER_SECONDS }
     }
 
@@ -266,7 +274,7 @@ impl Borders {
     }
 
     /// `border_off` (once).
-    fn slide_off(&mut self) {
+    pub(crate) fn slide_off(&mut self) {
         if self.to < BARS_OFF {
             self.from = self.frame();
             self.to = BARS_OFF;
@@ -286,9 +294,8 @@ impl Borders {
 
 /// Shows the overlay's letterbox bars on a front-end screen (after
 /// [`install`]). The original's screens draw their button help on the
-/// bottom bar (`component/overlay_helptext` is its child); the race has
-/// them only in its intro, which DRIG does not have (`border_off` at the
-/// hand-over to the in-game cameras, FUN_0058BAF0).
+/// bottom bar (`component/overlay_helptext` is its child). The grid
+/// presentation removes them at the hand-over to the driving camera.
 pub fn borders(app: &mut App) {
     app.insert_resource(Borders::on());
 }
@@ -559,22 +566,25 @@ fn spawn(
             });
     }
     commands
-        .spawn((
-            Overlay,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100.),
-                height: percent(100.),
-                ..default()
-            },
-            BackgroundColor(Color::BLACK),
-            // Above everything, the warm-up cover included.
-            GlobalZIndex(i32::MAX),
-            UiTargetCamera(camera),
-        ))
+        .spawn((Overlay, fade_layer(camera, 1.)))
         .with_children(|screen| {
             loading_row(screen, text.0.clone(), ring, (Loading, Visibility::Hidden));
         });
+}
+
+pub(crate) fn fade_layer(camera: Entity, alpha: f32) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100.),
+            height: percent(100.),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0., 0., 0., alpha)),
+        // Above everything, the warm-up cover included.
+        GlobalZIndex(i32::MAX),
+        UiTargetCamera(camera),
+    )
 }
 
 /// A blank loading-circle texture, which [`draw_rings`] fills.

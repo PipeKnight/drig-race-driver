@@ -155,6 +155,26 @@ const DEFS: [Def; 3] = [
     },
 ];
 
+const LOADING_DEFS: [Def; 2] = [
+    loading_def("screen/leaderboards=driver_standings", &[("null=event_standings", Variant::Any)]),
+    loading_def("screen/leaderboards=team_standings", &[("null=team_event", Variant::Any)]),
+];
+
+const fn loading_def(screen: &'static str, content: &'static [(&'static str, Variant)]) -> Def {
+    // The title and list objects are selected by ScreenLimboBase in states.bin.
+    Def {
+        screen,
+        camera_event: "",
+        rows: "gadget/list_items=",
+        header: "gadget/list_titles=titles",
+        visible: 12,
+        content,
+        title: &["title_1"],
+        body: &["table_title"],
+        hidden: &["text=timer", "text=title_0", "null=scrollbar", "component/leaderboard_noscroll=noscroll", "library/image_flag=flag"],
+    }
+}
+
 /// The statistic glyphs of the stats screen: the big first page and the
 /// normal one (`post_race_stats_root`) [D].
 const STATS_CHUNKY: &str = "component/post_race_stats_chunky=chunky";
@@ -445,7 +465,7 @@ pub(crate) fn targets(c: &osd::Channel, n: &osd::Node) -> bool {
 }
 
 /// The camera pose of the results screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Pose {
     time: f32,
     eye: Vec3,
@@ -752,6 +772,18 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
         None => return Err(format!("no event {}", def.camera_event)),
     };
     let cam = s0.cameras.iter().find(|c| c.node == camera);
+    layout_items(scenes, def, screen, Some(anim), pose, cam)
+}
+
+fn layout_items(
+    scenes: &[&osd::Scene],
+    def: &Def,
+    screen: usize,
+    pose_animation: Option<usize>,
+    pose: Pose,
+    cam: Option<&osd::Camera>,
+) -> Result<Layout, String> {
+    let s0 = scenes[0];
     // Scene-0 nodes the pose animation moves: the screen and its ancestors.
     let mut chain = HashSet::new();
     let mut i = Some(screen);
@@ -767,7 +799,7 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
         .map(|(si, s)| {
             let mut m = HashMap::new();
             for (ai, an) in s.animations.iter().enumerate() {
-                if si == 0 && ai == anim {
+                if si == 0 && Some(ai) == pose_animation {
                     continue;
                 }
                 for c in an.channels.iter().filter(|c| c.semantic == osd::Semantic::Translation) {
@@ -784,7 +816,7 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
         .map(|(si, s)| {
             let mut m = HashMap::new();
             for (ai, an) in s.animations.iter().enumerate() {
-                if (si == 0 && ai == anim) || (an.event("enter").is_none() && an.event("exit").is_none()) {
+                if (si == 0 && Some(ai) == pose_animation) || (an.event("enter").is_none() && an.event("exit").is_none()) {
                     continue;
                 }
                 for c in an.channels.iter().filter(|c| c.semantic == osd::Semantic::Translation) {
@@ -796,8 +828,8 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
         .collect();
     let local = |si: usize, n: usize| -> [f32; 16] {
         let node = &scenes[si].nodes[n];
-        if si == 0 && chain.contains(&n) {
-            let channels: Vec<&osd::Channel> = a.channels.iter().filter(|c| targets(c, node)).collect();
+        if si == 0 && chain.contains(&n) && let Some(animation) = pose_animation {
+            let channels: Vec<&osd::Channel> = s0.animations[animation].channels.iter().filter(|c| targets(c, node)).collect();
             return animated(&node.local, &channels, pose.time);
         }
         let saved = Vec3::new(node.local[12], node.local[13], node.local[14]);
@@ -1329,42 +1361,11 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
         trees.iter().zip(PACKAGES).map(|(t, p)| osd::read_scene(t).map_err(|e| format!("{p}: {e}"))).collect::<Result<_, _>>()?;
     let refs: Vec<&osd::Scene> = scenes.iter().collect();
     let layouts: Vec<Layout> = SCREENS.iter().map(|s| layout(&refs, s.def())).collect::<Result<_, _>>()?;
-    // Bundle textures.
-    let wanted: HashSet<&str> = layouts
-        .iter()
-        .flat_map(|l| &l.materials)
-        .flat_map(|m| [&m.dirt, &m.pattern, &m.diffuse])
-        .filter_map(|t| t.as_deref())
-        .collect();
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
-    let ids: Vec<&[u8]> = wanted.iter().map(|w| w.as_bytes()).collect();
-    let mut images = HashMap::new();
-    for t in texture::read_named(&bundle, &ids).map_err(|e| format!("{BUNDLE}: {e}"))? {
-        let wrap = texture::wrap(&bundle, t.id).unwrap_or([texture::Wrap::Repeat; 2]);
-        let (dds, _) = t.validated_dds();
-        let image = crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
-            .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(t.id)))?;
-        images.insert(String::from_utf8_lossy(t.id).into_owned(), image);
-    }
-    // Reflection cubes.
+    let images = layout_textures(&layouts, &bundle)?;
     let (cubes, _) = osd_scene::cubes(&read, &[(CUBES, ["env_soft.dds", "env_sharp.dds"])])?;
-    // Fonts.
-    let mut fonts = HashMap::new();
-    for item in layouts.iter().flat_map(|l| &l.items) {
-        if let Shape::Text { layout: t, .. } = &item.shape
-            && !fonts.contains_key(&t.font)
-        {
-            let path = ["PSSG", "pssg"]
-                .iter()
-                .map(|ext| PathBuf::from(format!("frontend/fonts/{}.{ext}", t.font)))
-                .find(|p| grid_formats::game_fs::is_file(root.join(p)))
-                .ok_or(format!("font {} missing", t.font))?;
-            let bytes = grid_formats::game_fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
-            let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            fonts.insert(t.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{}: {e}", path.display()))?));
-        }
-    }
+    let fonts = layout_fonts(root, &layouts)?;
     let meshes = layouts
         .iter()
         .map(|l| {
@@ -1380,6 +1381,263 @@ fn prepare(root: &Path) -> Result<Prepared, String> {
     let xml = String::from_utf8_lossy(&read(PARAMS)?).into_owned();
     let lights = fe3d::Lights::read(&xml, "ingame", Some("leaderboards")).unwrap_or_default();
     Ok(Prepared { layouts, images, cubes, fonts, meshes, lights })
+}
+
+fn layout_textures(layouts: &[Layout], bundle: &pssg::Tree<'_>) -> Result<HashMap<String, Image>, String> {
+    let wanted: HashSet<&str> = layouts
+        .iter()
+        .flat_map(|l| &l.materials)
+        .flat_map(|m| [&m.dirt, &m.pattern, &m.diffuse])
+        .filter_map(|t| t.as_deref())
+        .collect();
+    let ids: Vec<&[u8]> = wanted.iter().map(|w| w.as_bytes()).collect();
+    let mut images = HashMap::new();
+    for t in texture::read_named(bundle, &ids).map_err(|e| format!("{BUNDLE}: {e}"))? {
+        let wrap = texture::wrap(bundle, t.id).unwrap_or([texture::Wrap::Repeat; 2]);
+        let (dds, _) = t.validated_dds();
+        let image = crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
+            .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(t.id)))?;
+        images.insert(String::from_utf8_lossy(t.id).into_owned(), image);
+    }
+    Ok(images)
+}
+
+fn layout_fonts(root: &Path, layouts: &[Layout]) -> Result<HashMap<String, osd_scene::Font>, String> {
+    let mut fonts = HashMap::new();
+    for item in layouts.iter().flat_map(|l| &l.items) {
+        if let Shape::Text { layout: t, .. } = &item.shape
+            && !fonts.contains_key(&t.font)
+        {
+            let path = ["PSSG", "pssg"]
+                .iter()
+                .map(|ext| PathBuf::from(format!("frontend/fonts/{}.{ext}", t.font)))
+                .find(|p| grid_formats::game_fs::is_file(root.join(p)))
+                .ok_or(format!("font {} missing", t.font))?;
+            let bytes = grid_formats::game_fs::read(root.join(&path)).map_err(|e| format!("{}: {e}", path.display()))?;
+            let tree = pssg::read_tree(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            fonts.insert(t.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{}: {e}", path.display()))?));
+        }
+    }
+    Ok(fonts)
+}
+
+fn loading_layouts(scene: &osd::Scene<'_>) -> Result<Vec<Layout>, String> {
+    let root = scene.node(crate::fe_world::LOADING.root).ok_or("loading world root missing")?;
+    LOADING_DEFS.iter().map(|def| {
+        let screen = scene.node_in(root, def.screen)
+            .ok_or_else(|| format!("no {}", def.screen))?;
+        layout_items(&[scene], def, screen, None, Pose::default(), None)
+    }).collect()
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn loading_tables_bind_shipped_columns_and_assets() {
+    let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let bytes = grid_formats::game_fs::read(root.join(PACKAGES[0])).unwrap();
+    let tree = pssg::read_tree(&bytes).unwrap();
+    let scene = osd::read_scene(&tree).unwrap();
+    let layouts = loading_layouts(&scene).unwrap();
+    let bytes = grid_formats::game_fs::read(root.join(BUNDLE)).unwrap();
+    let bundle = pssg::read_tree(&bytes).unwrap();
+    let _ = layout_textures(&layouts, &bundle).unwrap();
+    let _ = layout_fonts(&root, &layouts).unwrap();
+    let loading_root = scene.node("loading_root").unwrap();
+    let position = |name| {
+        let world = scene.world(scene.node_in(loading_root, name).unwrap());
+        Vec3::new(world[12], world[13], world[14])
+    };
+    let eye = position("camera=load_cam");
+    let target = position("target=load_cam");
+    let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+    let projection = Mat4::perspective_rh(55.4_f32.to_radians(), 16. / 9., 0.1, 10_000.);
+    for (layout, required) in layouts.iter().zip([
+        &[Column::Position, Column::Driver, Column::Team, Column::Car, Column::Points][..],
+        &[Column::Position, Column::Team, Column::Points][..],
+    ]) {
+        for field in [Field::Title, Field::Body].into_iter()
+            .chain(required.iter().flat_map(|&column| [Field::Header(column), Field::Cell(column)]))
+        {
+            let item = layout.items.iter().find(|item| matches!(&item.shape, Shape::Text { field: f, .. } if *f == field));
+            let item = item.unwrap_or_else(|| panic!("missing loading field {field:?}"));
+            let clip = (projection * view).project_point3(item.world.w_axis.truncate());
+            assert!(clip.x.abs() < 1. && clip.y.abs() < 1. && (0. ..=1.).contains(&clip.z),
+                "{field:?} outside loading camera: {clip:?}");
+        }
+        assert!(layout.pitch.length() > 0.);
+        assert!(play_seconds(&layout.motions, Play::Enter) > 0.);
+        assert!(play_seconds(&layout.motions, Play::Exit) > 0.);
+    }
+}
+
+/// Mount both limbo lists in the loading world and share its camera,
+/// textures and reflection. No separate post-race camera or render target.
+pub(crate) fn install_loading_boards(
+    app: &mut App,
+    root: &Path,
+    camera: Entity,
+    assets: &crate::fe_world::WorldAssets<'_>,
+    views: &[crate::post_race::View; 2],
+) -> Result<[crate::loading_screen::BoardTiming; 2], String> {
+    let layouts = loading_layouts(&assets.scene)?;
+    let images = layout_textures(&layouts, &assets.bundle)?;
+    let fonts = layout_fonts(root, &layouts)?;
+    let spec = &crate::fe_world::LOADING;
+    let cubes = osd::read_cubemaps(&assets.bundle).map_err(|e| e.to_string())?;
+    let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?;
+    let mut cube = osd_scene::cube(cube);
+    cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    let lights = fe3d::Lights::read(assets.params, spec.lights, spec.zone).unwrap_or_default();
+    fe3d::plugin(app);
+    let world = app.world_mut();
+    let mut image_assets = world.resource_mut::<Assets<Image>>();
+    let reflection = image_assets.add(cube);
+    let white = image_assets.add(white());
+    let named: HashMap<_, _> = images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
+    let texture = |name: &Option<String>| name.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
+    let constants = lights.constants(None, None, 0.);
+    let mut board_materials = Vec::new();
+    let timings = std::array::from_fn(|i| crate::loading_screen::BoardTiming {
+        enter: play_seconds(&layouts[i].motions, Play::Enter),
+        exit: play_seconds(&layouts[i].motions, Play::Exit),
+        max_scroll: views[i].table.len().saturating_sub(1 + LOADING_DEFS[i].visible),
+    });
+    for (board, (layout, view)) in layouts.iter().zip(views).enumerate() {
+        let mut materials = world.resource_mut::<Assets<Fe3dMaterial>>();
+        let handles: Vec<_> = layout.materials.iter().map(|m| {
+            [false, true].map(|player| {
+                let mut values = m.values;
+                if let Some(colour) = m.states[usize::from(!player)] {
+                    values.colour = colour.extend(values.colour.w);
+                }
+                materials.add(Fe3dMaterial {
+                    reflection: reflection.clone(),
+                    dirt: texture(&m.dirt),
+                    pattern: texture(&m.pattern),
+                    diffuse: texture(&m.diffuse),
+                    values,
+                    constants,
+                })
+            })
+        }).collect();
+        board_materials.extend(handles.iter().flatten().cloned());
+        for item in &layout.items {
+            if item.strip.is_some() {
+                continue;
+            }
+            let rows = if item.gate.row { view.table.len().saturating_sub(1) } else { 1 };
+            for row in 0..rows {
+                let player = item.gate.row && Some(row + 1) == view.player_row;
+                if item.gate.player_only && !player {
+                    continue;
+                }
+                let mesh = match &item.shape {
+                    Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
+                    Shape::Text { layout, field } => {
+                        let cell = |i: usize, column| {
+                            let j = match column {
+                                Column::Position => 0,
+                                Column::Driver => 1,
+                                Column::Team => 2,
+                                Column::Car => 3,
+                                Column::Points => 4,
+                                _ => 5,
+                            };
+                            view.table[i][j].as_str()
+                        };
+                        let text = match *field {
+                            Field::Title => &view.title,
+                            Field::Body => &view.body,
+                            Field::Header(column) => cell(0, column),
+                            Field::Cell(column) => cell(row + 1, column),
+                            _ => "",
+                        };
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let mesh = osd_scene::text_mesh(&fonts[&layout.font], text, layout, &item.bounds);
+                        fe3d::mesh(&mesh, &item.bounds, item.family)
+                    }
+                };
+                let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+                world.spawn((
+                    LoadingItem { board, row: item.gate.row.then_some(row), world: item.world, motion: item.motion.clone() },
+                    Mesh3d(mesh), MeshMaterial3d(handles[item.material][usize::from(player)].clone()),
+                    Transform::from_matrix(item.world), Visibility::Hidden,
+                ));
+            }
+        }
+    }
+    let layouts = layouts.into_iter().map(|layout| LoadingLayout {
+        pitch: layout.pitch,
+        motions: layout.motions,
+    }).collect();
+    app.insert_resource(LoadingLayouts {
+        layouts, materials: board_materials, lights, camera, pulse: fe3d::Pulse::default(),
+    }).add_systems(
+        Update, update_loading_boards.after(crate::loading_screen::ProgressUpdate),
+    );
+    Ok(timings)
+}
+
+#[derive(Component)]
+struct LoadingItem {
+    board: usize,
+    row: Option<usize>,
+    world: Mat4,
+    motion: Vec<usize>,
+}
+
+#[derive(Resource)]
+struct LoadingLayouts {
+    layouts: Vec<LoadingLayout>,
+    materials: Vec<Handle<Fe3dMaterial>>,
+    lights: fe3d::Lights,
+    camera: Entity,
+    pulse: fe3d::Pulse,
+}
+
+struct LoadingLayout {
+    pitch: Vec3,
+    motions: Vec<Motion>,
+}
+
+fn update_loading_boards(
+    progress: Res<crate::loading_screen::Progress>,
+    time: Res<Time>,
+    mut boards: ResMut<LoadingLayouts>,
+    cameras: Query<&GlobalTransform>,
+    mut materials: ResMut<Assets<Fe3dMaterial>>,
+    mut items: Query<(&LoadingItem, &mut Visibility, &mut Transform)>,
+) {
+    let current = progress.board();
+    if current.is_some() {
+        let boards = &mut *boards;
+        boards.pulse.advance(time.delta_secs(), boards.lights.g_rate);
+        let camera = cameras.get(boards.camera).ok().map(GlobalTransform::to_matrix);
+        let constants = boards.lights.constants(camera.as_ref(), None, boards.pulse.value(boards.lights.g_swing));
+        for handle in &boards.materials {
+            if let Some(mut material) = materials.get_mut(handle) && material.constants != constants {
+                material.constants = constants;
+            }
+        }
+    }
+    for (item, mut visibility, mut transform) in &mut items {
+        let row = item.row.map_or(Some(0), |row| row.checked_sub(progress.scroll()));
+        let Some(row) = row.filter(|&row| Some(item.board) == current && row < LOADING_DEFS[item.board].visible) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let layout = &boards.layouts[item.board];
+        let play = if progress.leaving() { Play::Exit } else { Play::Enter };
+        let motion: Vec3 = item.motion.iter().map(|&i| {
+            let motion = &layout.motions[i];
+            motion.offset(motion.frame(play, progress.elapsed()))
+        }).sum();
+        visibility.set_if_neq(Visibility::Visible);
+        transform.set_if_neq(Transform::from_matrix(Mat4::from_translation(layout.pitch * row as f32 + motion) * item.world));
+    }
 }
 
 #[derive(Resource)]

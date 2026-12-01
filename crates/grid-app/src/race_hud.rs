@@ -769,6 +769,7 @@ fn frame(
     drift: Option<Res<crate::drift_event::DriftEvent>>,
     le_mans: Option<Res<crate::le_mans_event::LeMansEvent>>,
     world: Option<Res<WorldRecord>>,
+    grid_presentation: Option<Res<crate::race_start::Presentation>>,
     mut state: ResMut<HudState>,
     mut view: ResMut<HudView>,
 ) {
@@ -819,7 +820,8 @@ fn frame(
         grid_tools::time_trial::Phase::Running if t.state.elapsed() < 1. => Some(go),
         _ => None,
     });
-    let hidden = menu.as_ref().is_some_and(|m| m.open)
+    let hidden = grid_presentation.as_ref().is_some_and(|p| p.hud_hidden())
+        || menu.as_ref().is_some_and(|m| m.open)
         || post.as_ref().is_some_and(|p| p.stage != crate::post_race::Stage::Hidden)
         || replay.as_ref().is_some_and(|r| r.session.is_some())
         || front.as_ref().is_some_and(|f| f.open);
@@ -852,7 +854,7 @@ fn frame(
         throttle: controls.throttle,
         brake: controls.brake,
         odometer: state.odometer,
-        countdown: if driving.paused { None } else { countdown },
+        countdown: if driving.paused || grid_presentation.is_some_and(|p| !p.lights()) { None } else { countdown },
         wrong_way: wrong_way && !finished,
         yellow_flag: race.is_some_and(|o| o.yellow_flag),
         penalty: touge.and_then(|t| t.pill),
