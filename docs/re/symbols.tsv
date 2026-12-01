@@ -517,6 +517,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00470E40		func	not ported	docs/AUDIO_RESEARCH.md:715		[O]		`start_race` (5791A0); its enter method 579210 calls 411C10 through 470E40 and, with
 0x00470FA0	glyph_stack_pos	func	not ported	docs/RACE_HUD.md:923	F825	[D]		Stacker load 0x4AA580: children sorted by position (pos 0x470FA0 = bound min on the axis, size
 0x004710B0	glyph_stack_size	func	not ported	docs/RACE_HUD.md:924	F825	[D]		0x4710B0 = max − min); start = the first child's pos; each child keeps the gap
+0x00471A00	set_intro_look_target	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-race-reveal-target-ble-a822	[D]		Stores the body point and snapshots the previous look offset before resetting the blend clocks.
 0x00471E70	blend_fe_camera_pose	func	not ported	docs/GARAGE_WORLD.md:47	F1032	[V]		Static trace; see linked documentation.
 0x00474100	itemflow_play_discrete	func	crates/grid-tools/src/hud_audio.rs:235 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2303	F772	[V]		not a function entry in the master analysis; move (0x4910DF), an itemflow value step (0x474100) or a step at its
 0x00474130	itemflow_play_dead_end	func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2304	F772	[V]		not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
@@ -545,6 +546,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0047C2E0	camera_frame_from_target	func	not ported	docs/FRONT_END_FLOW.md:195		[D]		first about the camera's side axis (row 0 of the frame from 0x47C2E0, side = up × (eye −
 0x0047C7F0	camera_orbit_by_angles	func	crates/grid-app/src/camera_noise.rs:166 grid-app::camera_noise::orbit ; crates/grid-app/src/camera_spring.rs:18 grid-app::camera_spring	docs/FRONT_END_FLOW.md:194	F820 F812	[D]	orbit	(0x47C7F0): the first about the camera's side axis (pitch), the second
 0x0047D100	camera_noise_apply_alt	func	not ported	docs/FRONT_END_FLOW.md:197		[D]		(0x47D100, flag byte +0x190) is off by default. Order and signs [E, F820: 0x47C7F0 run in
+0x0047DCA0	intro_look_message_receiver	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-race-reveal-target-ble-a822	[D]		Dispatches type 0xDAADCC to 0x471A00.
+0x0047DCC0	update_intro_look_target	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-race-reveal-target-ble-a822	[D]		Reprojects the body point at the current eye-to-target radius and applies the two target offsets.
 0x0047E770	camera_spring_component_ctor	func	crates/grid-app/src/camera_spring.rs:47 grid-app::camera_spring::DEFAULT	docs/FRONT_END_FLOW.md:211	F820	[D]		The constructor's defaults (0x47B250, 0x47E770) [D].
 0x0047E890	camera_spring_component_update	func	crates/grid-app/src/camera_spring.rs:124 grid-app::camera_spring::angles	docs/FRONT_END_FLOW.md:226	F820	[I]	angles	The component's update (0x47E890) turns the camera with 0x47C7F0 by
 0x0047EAE0	camera_spring_on_stick	func	crates/grid-app/src/camera_spring.rs:106 grid-app::camera_spring::input	docs/FRONT_END_FLOW.md:221	F820	[D]	input	clamps each to ±`spring_limit` and scales it by −0.5 (0x47EAE0). The
@@ -940,6 +943,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005A2840		func	not ported	docs/TOUGE.md:66				not a function entry in the master analysis; Meaning of `+4`.** `+4` in {2, 3} selects the Haruna drift intro and results scenes (`haruna_drift_intro_reveal`, `drift_results_intro_haruna`, 0x5A2840/0x5A...
 0x005A3020	RenderGarageWorld_ctor	func	not ported	docs/GARAGE_WORLD.md:51	F809	[V]		its constructor 0x5A3020 sets vtable 0xCD7970 and copies four 16-byte rows from its argument (+0x10..+0x4F).
 0x005A30E0	RenderGarageWorld_name	func	not ported	docs/GARAGE_WORLD.md:50	F809	[V]		not a function entry in the master analysis; 0x5A30E0 returns its name;
+0x005A3150	build_intro_look_message	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	Fnew-trace-the-race-reveal-target-ble-a822	[D]		Builds a look target message with a point, strength, approach and revert timing.
 0x005A3FD0		func	not ported	docs/FRONT_END_FLOW.md:368		[V]		not a function entry in the master analysis; [V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
 0x005A3FE0		func	not ported	docs/FRONT_END_FLOW.md:362		[V]		not a function entry in the master analysis; [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
 0x005A42B0		func	not ported	docs/DISCIPLINES.md:247 ; docs/RESET_AND_RESPAWN_RESEARCH.md:508				0x65F250, 0x5A42B0) with the Settings object at +8 (vtable 0xCEA030: 0x697D60, the parser 0x62FAE0,

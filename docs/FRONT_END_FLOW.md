@@ -453,6 +453,13 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   Custom glyphs already carry their world transform. Later `trigger_distance`
   and `start_look_at` refer to a selected vehicle's body position via
   `0x4E1030` and `0xA69630`, separately from the opening target node.
+- [D] `start_look_at` sends the body point in a look-magnet message (`0x5A3150`).
+  Type `0xDAADCC` reaches `0x47DCA0` → `0x471A00`, which saves the point,
+  strength, timing and previous offset. On its first frame, `0x47DCC0`
+  reprojects the point onto the sphere defined by the camera's current
+  eye-to-target distance. It eases the authored target toward that point
+  and independently fades the preceding offset. The message carries a
+  position snapshot rather than a vehicle handle. See Fnew-trace-the-race-reveal-target-ble-a822.
 - [D] The distance message is type `0xDAACCC`; the `GlyphAnchorAnimated`
   dispatcher (`0x4A7390`) stores it via `0x48B140`. Its update (`0x4A7140`)
   divides frame delta by the authored accuracy and applies `0x48AEA0`'s
