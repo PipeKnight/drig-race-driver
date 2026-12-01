@@ -162,12 +162,37 @@ pub enum Pill {
     Retire,
 }
 
-pub const RESULTS_PILLS: [(Pill, &str); 4] = [
-    (Pill::Continue, "post_race_menu_continue_button_header"),
-    (Pill::Replay, "post_race_menu_replay_button_header"),
-    (Pill::Exit, "post_race_menu_quit"),
-    (Pill::Restart, "terminal_damage_restart_button_header"),
-];
+const CONTINUE: (Pill, &str) = (Pill::Continue, "post_race_menu_continue_button_header");
+const VIEW_REPLAY: (Pill, &str) = (Pill::Replay, "post_race_menu_replay_button_header");
+const EXIT: (Pill, &str) = (Pill::Exit, "post_race_menu_quit");
+const RESTART: (Pill, &str) = (Pill::Restart, "terminal_damage_restart_button_header");
+pub const RESULTS_PILLS: [(Pill, &str); 4] = [CONTINUE, VIEW_REPLAY, EXIT, RESTART];
+
+/// The generic offline Results itemflow (0x54DD70). Other screens keep
+/// their own rules, including the separately configured special events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ResultsMode {
+    #[default]
+    Other,
+    RaceDay,
+    Career { has_next_race: bool, pro_mode: bool },
+}
+
+impl ResultsMode {
+    fn pills(self, replay: bool) -> &'static [(Pill, &'static str)] {
+        match (self, replay) {
+            (Self::Other, _) => &RESULTS_PILLS,
+            (Self::RaceDay, true) => &[CONTINUE, VIEW_REPLAY, RESTART],
+            (Self::RaceDay, false) => &[CONTINUE, RESTART],
+            (Self::Career { has_next_race: true, pro_mode: false }, true) => {
+                &[CONTINUE, VIEW_REPLAY, EXIT]
+            }
+            (Self::Career { has_next_race: true, pro_mode: false }, false) => &[CONTINUE, EXIT],
+            (Self::Career { .. }, true) => &[CONTINUE, VIEW_REPLAY],
+            (Self::Career { .. }, false) => &[CONTINUE],
+        }
+    }
+}
 pub const WRECK_PILLS: [(Pill, &str); 3] = [
     (Pill::Restart, "terminal_damage_restart_button_header"),
     (Pill::Retire, "terminal_damage_retire_button_header"),
@@ -238,6 +263,8 @@ pub enum Return {
 pub enum Command {
     /// Stats → results: end the race (finalisation from the front end, 0x583B00).
     Finalize,
+    /// Accept the classification and advance the race flow.
+    Continue,
     Restart,
     /// Leave the event: close the app.
     Exit,
@@ -258,6 +285,8 @@ pub struct PostRace {
     pub drift: bool,
     /// The regular race's Stats → replay → Results branch.
     pub(crate) finish_replay: bool,
+    pub(crate) results_mode: ResultsMode,
+    results_replay: bool,
     pub stage: Stage,
     cursor: usize,
     answer: usize,
@@ -288,6 +317,8 @@ impl PostRace {
             variant,
             drift: false,
             finish_replay: false,
+            results_mode: ResultsMode::Other,
+            results_replay: false,
             stage: Stage::Hidden,
             cursor: 0,
             answer: 1,
@@ -313,6 +344,10 @@ impl PostRace {
         matches!(self.stage, Stage::Results | Stage::Confirm(_, Return::Results))
     }
 
+    pub(crate) fn uses_generic_offline_results(&self) -> bool {
+        self.results_mode != ResultsMode::Other
+    }
+
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
         match self.variant {
             Variant::FreeRace => &WRECK_PILLS,
@@ -323,8 +358,24 @@ impl PostRace {
     fn pills(&self) -> &'static [(Pill, &'static str)] {
         match self.stage {
             Stage::Wreck | Stage::Confirm(_, Return::Wreck) => self.wreck_pills(),
+            Stage::Results | Stage::Confirm(_, Return::Results) => {
+                self.results_mode.pills(self.results_replay)
+            }
             _ => &RESULTS_PILLS,
         }
+    }
+
+    fn set_results_replay(&mut self, available: bool) {
+        if self.results_replay == available {
+            return;
+        }
+        if !self.shows_results() {
+            self.results_replay = available;
+            return;
+        }
+        let selected = self.pills()[self.cursor].0;
+        self.results_replay = available;
+        self.cursor = self.pills().iter().position(|(pill, _)| *pill == selected).unwrap_or(0);
     }
 
     /// The player crossed the line for the last time.
@@ -418,12 +469,14 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let (repeat, drift, finish_replay) = (self.repeat, self.drift, self.finish_replay);
+        let (repeat, drift, finish_replay, results_mode) =
+            (self.repeat, self.drift, self.finish_replay, self.results_mode);
         *self = Self::new(self.variant);
         self.segment = segment;
         self.repeat = repeat;
         self.drift = drift;
         self.finish_replay = finish_replay;
+        self.results_mode = results_mode;
     }
 
     /// One input frame, queueing its sounds: a pill move or a Yes/No
@@ -480,7 +533,7 @@ impl PostRace {
                         self.cursor = 0;
                         return None;
                     }
-                    Pill::Continue => return Some(Command::Exit),
+                    Pill::Continue => return Some(Command::Continue),
                     Pill::Replay => {
                         return Some(if self.stage == Stage::Wreck {
                             Command::TerminalReplay
@@ -529,9 +582,10 @@ impl PostRace {
     }
 }
 
-pub fn install(app: &mut App, variant: Variant, finish_replay: bool) {
+pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, results_mode: ResultsMode) {
     let mut post = PostRace::new(variant);
     post.finish_replay = finish_replay;
+    post.results_mode = results_mode;
     app.insert_resource(post)
         .add_systems(
             Update,
@@ -539,7 +593,7 @@ pub fn install(app: &mut App, variant: Variant, finish_replay: bool) {
                 .before(crate::pause_menu::update)
                 .before(crate::drive_actions),
         )
-        .add_systems(Update, (spawn, present).chain().after(update))
+        .add_systems(Update, (spawn, present).chain().after(crate::pause_menu::update))
         .add_systems(Update, wreck_slow_motion.after(update));
 }
 
@@ -590,6 +644,11 @@ pub fn update(
             fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_restart");
         }
         post.reset(segment);
+    }
+    if post.results_mode != ResultsMode::Other {
+        post.set_results_replay(
+            replay.as_ref().is_some_and(|r| r.window(crate::replay::Kind::Full).is_some()),
+        );
     }
     // A Pro Touge's first run ends without the results (touge_event).
     let finished = trial.as_ref().is_some_and(|t| t.finished())
@@ -749,9 +808,12 @@ pub fn update(
             }
         }
         Command::Restart => crate::restart(&mut driving, trial.as_deref_mut()),
+        Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
+            leave.career_save_exit();
+        }
         // Back to the event menu when the race came from it (the original's
         // `end_race_finish_race` returns to its front end).
-        Command::Exit => leave.event(),
+        Command::Continue | Command::Exit => leave.event(),
         Command::RetireAndExit => {
             crate::pause_menu::retire_player(&mut driving, trial.as_deref());
             leave.event();
@@ -1153,8 +1215,8 @@ impl PostRace {
                         ]);
                     }
                 }
-                view.pills = pill_line(&RESULTS_PILLS, self.cursor);
-                view.buttons = RESULTS_PILLS.iter().map(|(_, id)| l(id)).collect();
+                view.pills = pill_line(self.pills(), self.cursor);
+                view.buttons = self.pills().iter().map(|(_, id)| l(id)).collect();
                 view.button = self.cursor;
             }
             Stage::Stats => {
@@ -1242,8 +1304,8 @@ impl PostRace {
                         },
                     ]);
                 }
-                view.pills = pill_line(&RESULTS_PILLS, self.cursor);
-                view.buttons = RESULTS_PILLS.iter().map(|(_, id)| l(id)).collect();
+                view.pills = pill_line(self.pills(), self.cursor);
+                view.buttons = self.pills().iter().map(|(_, id)| l(id)).collect();
                 view.button = self.cursor;
             }
             Stage::Wreck | Stage::Confirm(_, Return::Wreck) => {
@@ -1405,6 +1467,13 @@ fn present(
     }
     // The shown table, one line per row (unattended runs check it).
     if matches!(post.stage, Stage::Results) {
+        if post.results_mode != ResultsMode::Other {
+            let pills: Vec<_> = post.pills().iter().map(|(pill, _)| pill).collect();
+            log_line!(
+                "drive_post_race_pills version=1 items={pills:?} focus={} art={art_on}",
+                view.button
+            );
+        }
         for (i, row) in view.table.iter().enumerate() {
             log_line!("drive_post_race_table version=1 row={i} cells={}", row.join("|"));
         }
@@ -1468,7 +1537,78 @@ mod tests {
         assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Finalize));
         assert_eq!(post.stage, Stage::Results);
         // Continue leaves the event.
-        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Exit));
+        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
+    }
+
+    #[test]
+    fn generic_results_actions_follow_mode_progress_and_replay_after_finish_or_retire() {
+        use Pill::*;
+
+        for (mode, last_pill) in [
+            (ResultsMode::RaceDay, Some(Restart)),
+            (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
+            (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
+            (ResultsMode::Career { has_next_race: true, pro_mode: true }, None),
+        ] {
+            for replay in [false, true] {
+                for retired in [false, true] {
+                    let mut post = PostRace::new(Variant::FreeRace);
+                    post.results_mode = mode;
+                    post.reset(1);
+                    post.set_results_replay(replay);
+                    if retired {
+                        post.on_retire();
+                    } else {
+                        post.on_finish();
+                        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Finalize));
+                    }
+                    assert_eq!(post.stage, Stage::Results);
+                    let expected: Vec<_> = [Some(Continue), replay.then_some(Replay), last_pill]
+                        .into_iter().flatten().collect();
+                    assert_eq!(post.pills().iter().map(|(pill, _)| *pill).collect::<Vec<_>>(), expected);
+                    let view = post.view(&[], &Labels::default());
+                    let buttons: Vec<_> = expected.iter().map(|pill| {
+                        RESULTS_PILLS.iter().find(|(candidate, _)| candidate == pill).unwrap().1
+                    }).collect();
+                    assert_eq!(view.buttons, buttons);
+                    assert_eq!(view.button, 0);
+                    post.step(press(|n| n.left = true));
+                    assert_eq!(post.view(&[], &Labels::default()).button, expected.len() - 1);
+                    let action = post.step(press(|n| n.select = true));
+                    match *expected.last().unwrap() {
+                        Restart => {
+                            assert_eq!(post.stage, Stage::Confirm(Confirm::Restart, Return::Results));
+                            assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Restart));
+                        }
+                        Exit => {
+                            assert_eq!(post.stage, Stage::Confirm(Confirm::Exit, Return::Results));
+                            assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Exit));
+                        }
+                        Replay => assert_eq!(action, Some(Command::Replay(crate::replay::Kind::Full))),
+                        Continue => assert_eq!(action, Some(Command::Continue)),
+                        Retire => unreachable!(),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generic_results_keeps_the_focused_action_when_replay_appears() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.results_mode = ResultsMode::RaceDay;
+        post.on_retire();
+        post.step(press(|n| n.left = true));
+        assert_eq!(post.cursor, 1);
+        post.set_results_replay(true);
+        assert_eq!(post.cursor, 2);
+        post.step(press(|n| n.select = true));
+        assert_eq!(post.stage, Stage::Confirm(Confirm::Restart, Return::Results));
+        post.step(press(|n| n.back = true));
+        post.step(press(|n| n.left = true));
+        assert_eq!(post.pills()[post.cursor].0, Pill::Replay);
+        post.set_results_replay(false);
+        assert_eq!(post.pills()[post.cursor].0, Pill::Continue);
     }
 
     /// The stats screen pages by itself: a big position page, then the
@@ -1580,7 +1720,7 @@ mod tests {
         post.step(press(|n| n.right = true));
         assert_eq!(post.step(press(|n| n.select = true)), None);
         assert_eq!(post.stage, Stage::Results);
-        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Exit));
+        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
         // Retire goes to the scoreboard too; a restart keeps the discipline.
         post.reset(1);
         assert!(post.drift && !post.active());

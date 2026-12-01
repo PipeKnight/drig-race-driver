@@ -799,6 +799,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005153B0	handle_loading_stat_trigger	func	not ported	docs/FRONT_END_FLOW.md:338	F1032	[V]		Static trace; see linked documentation.
 0x0051BBB0	bind_results_row_labels_and_flag	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor	F1080	[D]		Sends row text and selects the file-string flag at list.%d.anim.content.flag.
 0x0051C930		func	not ported	docs/RACE_RULES_RESEARCH.md:319		[V]		not a function entry in the master analysis; [V] The column layout is built in 0x52E2C0 and 0x51C930. How each cell is formatted (gap or absolute
+0x0051D2F0	select_results_board_frame	func	crates/grid-app/src/results_art.rs	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		Sends scroll or noscroll to the table background and selects the visible row count.
 0x0051D820	post_race_stats_exit	func	not ported	docs/RACE_HUD.md:952	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x0051D940	post_race_stats_on_trigger	func	not ported	docs/RACE_HUD.md:953	F826	[D]		not a function entry in the master analysis; 0x51D940 (vtable slot 34), camera state 0x537170.
 0x0051D9F0		func	not ported	docs/RACE_HUD.md:958				the stat id at the cursor (1 position 0x537270, 2 0x51D9F0, 3 0x51DB70, 4 0x51DD30, 5 0x51DEF0,
@@ -838,6 +839,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005426F0	on_stats_time	func	crates/grid-app/src/post_race.rs:332 grid-app::post_race::on_stats_time	docs/RACE_HUD.md:952	F826	[D]		results (ScreenPostRaceStats 0x5426F0 sends `per_set_pause` after
 0x00542A00		func	crates/grid-app/src/replay.rs:276 grid-app::replay	docs/FLASHBACK.md:89	F366	[D]		not a function entry in the master analysis; 0x542A00: 0x937150 and 0x4CAD80).
 0x0054D270	RaceResultsList_FillRows	func	crates/grid-app/src/results_art.rs:672 grid-app::results_art::hold_ends	docs/RACE_HUD.md:837	F810	[D]	held hold_ends results_art_held	row filler 0x54D270 instancing one row glyph per entry (`list.%d`, with a
+0x0054DD70	select_generic_results_pills	func	crates/grid-app/src/post_race.rs	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		Selects pills from mode, event progress, replay availability and special-discipline predicates.
+0x0054E010	configure_results_board_frame	func	crates/grid-app/src/results_art.rs	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		Dispatches generic leaderboard sizing on Results entry.
 0x00553D40		func	not ported	docs/COCKPIT.md:17		[D]		`<mirrors enabled>` is never read: only the options menu (0x553D40) refers to the category. So the mirror is built and rendered at every preset, "off" includ...
 0x005552B0	post_race_stats_load	func	not ported	docs/RACE_HUD.md:952	F826			0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x005554F0		func	not ported	docs/CAREER_RESEARCH.md:230				Bank screen** `ScreenRewardsBankAccount` (factory near 0x571400, constructor 0x5554F0, vtable
@@ -903,6 +906,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00584810		func	not ported	docs/CAMERA_VIEWS.md:247	F613 F499	[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
 0x00584842		label	not ported	docs/CAMERA_VIEWS.md:422				inside 0x00584810; Look capture** (F499, needs a live run): the controller's +0x1C..+0x1F bytes during a race (controller `[[car+0x90]+0x2250]` per 0x584842), and per frame cha...
 0x005849F0		func	not ported	docs/CAMERA_VIEWS.md:247	F499	[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
+0x00584AF0	StatePostRaceExit::enter	func	crates/grid-app/src/post_race.rs	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		End method 3 skips round completion and clears the active result vector.
 0x00584E70	saved	func	crates/grid-app/src/camera.rs:509 grid-app::camera::saved	docs/CAMERA_VIEWS.md:83	F349	[D]	save	(a reverse view saves its owner, 0x584E70), here `<data dir>/camera.ini`.
 0x00585280	race_intro_glyph_path	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Reads route glyph_root, falling back to C.straight.
 0x00585320	race_intro_dolly_name	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Reads route camera_track, falling back to straight_dolly.
@@ -936,6 +940,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00596440	vehicle_lights	func	crates/grid-tools/src/environment.rs:74 grid-tools::environment::vehicle_lights ; crates/grid-app/src/dash.rs:326 grid-app::dash::backlight_on	docs/COCKPIT.md:295 ; docs/TRACK_ENVIRONMENT.md:98	F678	[V]		the car lights on at the start (0x596440 → 0xA08DA0). The lighting
 0x00596A40	state_instant_replay_enter	func	not ported	docs/REPLAY.md:473 ; docs/FLASHBACK.md:252	F794 F780 F778	[D]	request_terminal	not a function entry in the master analysis; and its exit (terminal). The silent replay's enter 0x596A40 (its arguments read by 0x57B1B0:
 0x00596C90	state_instant_replay_rewind_enter	func	not ported	docs/REPLAY.md:63 ; docs/RACE_HUD.md:509	F778	[D]		rewind (0x596C90) adds. Afterwards `flow.bin` plays the crash replay
+0x00597430	select_pause_world_view_animation	func	not ported	docs/RACE_HUD.md#the-native-results-camera-anchor		[D]		Sends the current view's back animation, with the _43 suffix below 14:9.
 0x00597E30	race_intro_start_look	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Starts a cue-driven look, resets its timer and switches to the slow camera audio.
 0x00597FB0	race_intro_update_look	func	not ported	docs/FRONT_END_FLOW.md#3-executable-findings	F1070	[D]		Updates speech and look timers, then advances the distance cue or requests exit.
 0x00598180	teardown_drift_gp_cinematic_camera	func	not ported	docs/AUDIO_RESEARCH.md:2424		[D]		Its teardown 0x598180 calls 0x4120C0 and clears the override. The

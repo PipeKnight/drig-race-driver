@@ -3641,7 +3641,21 @@ fn scene_app(
                 &mut app,
                 profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
             );
-            post_race::install(&mut app, variant, standard_grid);
+            let results_mode = if standard_grid && profile.time_limit.is_none() {
+                if career_result.is_some() {
+                    profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
+                        // Career's Pro Mode selection is not exposed yet.
+                        post_race::ResultsMode::Career { has_next_race, pro_mode: false }
+                    })
+                } else if from_menu && profile.race_day_circuit_results {
+                    post_race::ResultsMode::RaceDay
+                } else {
+                    post_race::ResultsMode::Other
+                }
+            } else {
+                post_race::ResultsMode::Other
+            };
+            post_race::install(&mut app, variant, standard_grid, results_mode);
             if standard_grid {
                 match post_race::ResultsCamera::load(
                     &root, &route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),

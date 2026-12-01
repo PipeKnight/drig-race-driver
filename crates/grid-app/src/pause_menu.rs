@@ -306,6 +306,8 @@ pub struct PauseMenu {
     /// open, and the race restarts when the darkening ends
     /// ([`PauseMenu::darken_step`]).
     darken: Option<f32>,
+    /// Retire Race was confirmed; keep the race paused until the overlay is black.
+    pub(crate) retiring: bool,
 }
 
 impl PauseMenu {
@@ -326,6 +328,7 @@ impl PauseMenu {
             save_to: None,
             sounds: Vec::new(),
             darken: None,
+            retiring: false,
         }
     }
 
@@ -348,6 +351,7 @@ impl PauseMenu {
         self.open = false;
         self.screen = Screen::Main;
         self.darken = None;
+        self.retiring = false;
     }
 
     /// Advances `restart_darken` by `dt` seconds: `None` when Restart is not
@@ -920,6 +924,25 @@ pub fn update(
     {
         return;
     }
+    if menu.retiring {
+        *shifts = ShiftQueue::default();
+        if leave.overlay().is_none_or(|fade| fade.is_black()) {
+            menu.close();
+            log_line!(
+                "drive_menu version=1 segment={} tick={} action=retire-race screen={:?}",
+                driving.segment, driving.runtime.ticks, menu.screen
+            );
+            retire_player(&mut driving, trial.as_deref());
+            driving.paused = false;
+            if let Some(post) = post.as_mut() {
+                post.on_retire();
+            }
+            if let Some(fade) = leave.overlay() {
+                fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
+            }
+        }
+        return;
+    }
     // A restart from elsewhere (R) closes the menu.
     if menu.open && !driving.paused {
         menu.close();
@@ -977,6 +1000,16 @@ pub fn update(
             reset_car(&mut driving);
         }
         Command::RetireRace => {
+            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results())
+                && let Some(fade) = leave.overlay()
+            {
+                // Yes hides the question; keep the pause scene and race held under the darken.
+                menu.open = true;
+                menu.retiring = true;
+                *shifts = ShiftQueue::default();
+                fade.fade_to_black(crate::transition::Speed::Normal, "retire_race");
+                return;
+            }
             log("retire-race");
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;

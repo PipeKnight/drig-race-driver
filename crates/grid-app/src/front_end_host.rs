@@ -834,7 +834,7 @@ mod host {
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),
                 #[cfg(not(target_os = "android"))]
                 (Screen::Menu, 0) if self.home == Screen::Career => self.start(Screen::Career),
-                (Screen::Race, event_menu::BACK_TO_MENU) => {
+                (Screen::Race, event_menu::BACK_TO_MENU | crate::career_screen::CAREER_SAVE_EXIT) => {
                     // Free the race before the menu is built.
                     self.shown = None;
                     super::reclaim_devices();
@@ -842,7 +842,7 @@ mod host {
                         loops.done += 1;
                     }
                     #[cfg(not(target_os = "android"))]
-                    if self.race_return == Screen::Career {
+                    if self.race_return == Screen::Career && code == event_menu::BACK_TO_MENU {
                         let standings = crate::career_screen::LoadingStandings::capture(&self.dir, true);
                         self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
                     } else {

@@ -113,13 +113,11 @@ const DEFS: [Def; 3] = [
         // The shared Results states bind title_1 and table_title.
         title: &["title_1"],
         body: &["table_title"],
-        // The race timer, the row arrows and flags, the frame without
-        // scroller [I: the frame of a list that scrolls].
+        // The race timer and the row arrows and flags.
         hidden: &[
             "text=timer",
             "{30}component/leaderboard_arrow=arrow",
             "library/image_flag=flag",
-            "component/leaderboard_noscroll=noscroll",
         ],
     },
     Def {
@@ -233,6 +231,8 @@ struct Gate {
     header: bool,
     player_only: bool,
     scrollbar: bool,
+    /// Which background component the row count selects (true = scroll).
+    chrome_scroll: Option<bool>,
     /// A stats page glyph: drawn only on its page (`true`: the big one).
     page: Option<bool>,
 }
@@ -259,6 +259,17 @@ fn gate(names: &[&str], def: &Def) -> Gate {
         // The row cursor pill; the drift statistics' pills are always lit.
         player_only: row && any("null=track_info_pill"),
         scrollbar: any("null=scrollbar"),
+        chrome_scroll: if def.screen == DEFS[0].screen {
+            if any(CHROME_SCROLL) {
+                Some(true)
+            } else if any(CHROME_FIXED) {
+                Some(false)
+            } else {
+                None
+            }
+        } else {
+            None
+        },
         page: if any(STATS_CHUNKY) {
             Some(true)
         } else if any(STATS_NORMAL) {
@@ -436,6 +447,7 @@ fn visible(gate: &Gate, slot: Option<usize>, board: &Board) -> bool {
         && row.is_none_or(|r| r < rows)
         && (!gate.player_only || (row.is_some() && row == player))
         && (!gate.scrollbar || rows > shown)
+        && gate.chrome_scroll.is_none_or(|scroll| scroll == (rows > shown))
         && gate.page.is_none_or(|big| board.view.stat.as_ref().is_some_and(|p| p.big == big))
 }
 
@@ -574,6 +586,8 @@ enum Shape {
 #[derive(Clone, Debug)]
 struct Item {
     world: Mat4,
+    /// Board background transforms after the numbered native row-count events.
+    chrome_world: Vec<Mat4>,
     material: usize,
     family: u32,
     bounds: [f32; 6],
@@ -776,6 +790,60 @@ fn layout(scenes: &[&osd::Scene], def: &Def) -> Result<Layout, String> {
     layout_items(scenes, def, screen, Some(anim), pose, cam)
 }
 
+const CHROME_SCROLL: &str = "component/leaderboard_scroll=scroll";
+const CHROME_FIXED: &str = "component/leaderboard_noscroll=noscroll";
+
+/// Evaluate each authored row-count event on the background subtree. The
+/// board slide, text, rows and camera keep their common layout transforms.
+fn chrome_poses(
+    scenes: &[&osd::Scene],
+    placed: &[osd_glyph::Placed],
+    item: usize,
+    component: &str,
+    capacity: usize,
+    local: &dyn Fn(usize, usize) -> [f32; 16],
+) -> Vec<Mat4> {
+    type RowCountMotion<'a> = (&'a osd::Animation, Vec<&'a osd::Channel>);
+    let mut path: Vec<([f32; 16], Option<RowCountMotion<'_>>)> = Vec::new();
+    let mut at = Some(item);
+    let max_rows = capacity.to_string();
+    while let Some(i) = at {
+        let p = &placed[i];
+        let scene = scenes[p.scene];
+        let node = &scene.nodes[p.node];
+        if node.name() == component {
+            if path.iter().all(|(_, binding)| binding.is_none()) {
+                return Vec::new();
+            }
+            return (1..=capacity).map(|rows| {
+                let event = rows.to_string();
+                path.iter().rev().fold(p.world, |world, (rest, binding)| {
+                    if let Some((animation, channels)) = binding
+                        && let Some(step) = animation.event(&event)
+                    {
+                        let time = step.at(animation.default_frame, f32::MAX).0;
+                        grid_formats::scene::compose(&animated(rest, channels, time), &world)
+                    } else {
+                        grid_formats::scene::compose(rest, &world)
+                    }
+                })
+            }).map(|world| Mat4::from_cols_array(&world)).collect();
+        }
+        let binding = scene.animations.iter().find_map(|animation| {
+            animation.event("1")?;
+            animation.event(&max_rows)?;
+            let channels: Vec<_> = animation.channels.iter().filter(|channel| {
+                matches!(channel.semantic, osd::Semantic::Translation | osd::Semantic::Rotation | osd::Semantic::Scale)
+                    && targets(channel, node)
+            }).collect();
+            (!channels.is_empty()).then_some((animation, channels))
+        });
+        path.push((local(p.scene, p.node), binding));
+        at = p.parent;
+    }
+    Vec::new()
+}
+
 fn layout_items(
     scenes: &[&osd::Scene],
     def: &Def,
@@ -971,6 +1039,10 @@ fn layout_items(
         });
         items.push(Item {
             world: Mat4::from_cols_array(&p.world),
+            chrome_world: g.chrome_scroll.map_or_else(Vec::new, |scroll| {
+                let branch = if scroll { CHROME_SCROLL } else { CHROME_FIXED };
+                chrome_poses(scenes, &placed, pi, branch, def.visible, &local)
+            }),
             material,
             family,
             bounds: node.bounds,
@@ -1747,10 +1819,14 @@ struct LiveScreen {
 impl LiveScreen {
     /// Where the layout puts `item` in row (or pill) `slot`; `None` for a
     /// pill node the board's pills do not place.
-    fn rest(&self, item: &Item, slot: Option<usize>) -> Option<Mat4> {
+    fn rest(&self, item: &Item, slot: Option<usize>, rows: usize) -> Option<Mat4> {
         match item.strip {
             Some((f, _)) => slot.and_then(|k| self.pills.get(k)).and_then(|p| p[f]),
-            None => Some(Mat4::from_translation(self.pitch * slot.unwrap_or(0) as f32) * item.world),
+            None => {
+                let index = rows.saturating_sub(1).min(item.chrome_world.len().saturating_sub(1));
+                let world = item.chrome_world.get(index).copied().unwrap_or(item.world);
+                Some(Mat4::from_translation(self.pitch * slot.unwrap_or(0) as f32) * world)
+            }
         }
     }
 }
@@ -2033,6 +2109,7 @@ fn update(
         }
     }
     let board = &board.clone();
+    let rows = board.view.table.len().saturating_sub(1);
     if live.board.as_ref() != Some(board) {
         if live.board.as_ref().is_none_or(|d| d.screen != board.screen) {
             live.play = Some((Play::Enter, 0.));
@@ -2070,7 +2147,7 @@ fn update(
             if material.0 != *state {
                 material.0 = state.clone();
             }
-            let rest = current.rest(item, a.slot);
+            let rest = current.rest(item, a.slot, rows);
             if let Some(world) = rest {
                 transform.set_if_neq(Transform::from_matrix(world));
             }
@@ -2110,7 +2187,7 @@ fn update(
             }
             let item = &current.items[a.item];
             if !item.motion.is_empty()
-                && let Some(rest) = current.rest(item, a.slot)
+                && let Some(rest) = current.rest(item, a.slot, rows)
             {
                 let m: Vec3 = item.motion.iter().map(|&m| frames[m]).sum();
                 transform.set_if_neq(Transform::from_matrix(Mat4::from_translation(m) * rest));
@@ -2305,7 +2382,7 @@ mod tests {
 
     #[test]
     fn visibility_by_variant_row_and_player() {
-        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, page: None };
+        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, chrome_scroll: None, page: None };
         let b = board(5, 2, false);
         assert!(visible(&race, Some(4), &b));
         assert!(!visible(&race, Some(5), &b), "past the last car");
@@ -2382,7 +2459,7 @@ mod tests {
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
         assert_eq!(text_of(Field::Cell(Column::DriftType), Some(2), &b), "r2c0");
-        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, page: None };
+        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, chrome_scroll: None, page: None };
         assert!(visible(&row, Some(2), &b) && !visible(&row, Some(3), &b));
         let cursor = Gate { player_only: true, ..row };
         assert!(!visible(&cursor, Some(0), &b), "no player row on the scoreboard");
@@ -2533,10 +2610,11 @@ mod tests {
         };
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for it in &l.items {
+            let world = it.chrome_world.last().copied().unwrap_or(it.world);
             let b = it.bounds;
             for k in 0..8 {
                 let c = Vec3::new(b[if k & 1 == 0 { 0 } else { 3 }], b[if k & 2 == 0 { 1 } else { 4 }], b[if k & 4 == 0 { 2 } else { 5 }]);
-                let n = ndc(it.world.transform_point3(c));
+                let n = ndc(world.transform_point3(c));
                 lo = lo.min(n);
                 hi = hi.max(n);
             }
@@ -2550,6 +2628,11 @@ mod tests {
         }
         assert_eq!(l.items.iter().filter(|i| matches!(i.shape, Shape::Text { field: Field::Title, .. })).count(), 1);
         assert!(rows > 0 && texts > 0);
+        for scroll in [false, true] {
+            assert!(l.items.iter().any(|item| item.gate.chrome_scroll == Some(scroll)
+                && item.chrome_world.len() == DEFS[0].visible
+                && item.chrome_world.first() != item.chrome_world.last()));
+        }
         // The slide in and out: off to the left at the start of `enter`,
         // at rest when it ends, off to the right at the end of `exit`.
         let moved = l.items.iter().filter(|i| !i.motion.is_empty()).count();
@@ -2580,6 +2663,23 @@ mod tests {
         }
         println!("items slide in {slides_in} out {slides_out} from off screen {from_off} of {moved}");
         assert!(slides_out * 2 > moved && slides_in * 2 > moved && from_off > 0);
+    }
+
+    #[test]
+    fn results_frame_switches_only_above_visible_capacity() {
+        let mut board = Board {
+            view: View::default(),
+            drift: false,
+            fourth: Fourth::Team,
+            screen: Screen::Results,
+        };
+        let fixed = gate(&["null=frame_base", CHROME_FIXED], &DEFS[0]);
+        let scroll = gate(&["null=frame", CHROME_SCROLL], &DEFS[0]);
+        for count in [1, DEFS[0].visible, DEFS[0].visible + 1] {
+            board.view.table.resize_with(count + 1, Default::default);
+            assert_eq!(visible(&fixed, None, &board), count <= DEFS[0].visible);
+            assert_eq!(visible(&scroll, None, &board), count > DEFS[0].visible);
+        }
     }
 
     /// A strip like the results screens': two pill templates (x 0 and 2.0),

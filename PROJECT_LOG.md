@@ -69,8 +69,13 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   grid-relative world anchor (F1059). The integrated
   navigation, loading, start and finish window checks passed (F1075).
   The shared Results art now uses a fitted widescreen frame and only its bound title
-  (F1077). The updated matched capture, labels/flags,
-  pill fidelity, full speech-driven focus selection and special-event presentation remain open.
+  (F1077), verified at 1280×1024 in the Donington rear-grid comparison
+  (F1082). Ordinary desktop Race Day
+  and Career Results now share mode-specific buttons and replay availability;
+  Career Exit preserves the unfinished round
+  (F1083).
+  Row labels/flags, the Continue hint, exact frame and lens, full
+  speech-driven focus selection and special-event presentation remain open.
 - Front end: Race Day, desktop career and launcher races use the one-window host (F1023/F1025/F1034,
   [front-end flow](docs/FRONT_END_FLOW.md#5-port-state-machine-authored)). Career collects the race
   result and resumes GRID World in the same window, using the shared loading screen.
@@ -213,6 +218,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
+| [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
+| [F1082](log/F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
 | [F1081](log/F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
 | [F1080](log/F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
 | [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
@@ -270,9 +278,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1027](log/F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
 | [F1026](log/F1026.md) | 2026-12-01 | End-of-series Android APK from main 844ad631; backlog row 159 (no exit from the phone menu) |
 | [F1025](log/F1025.md) | 2026-11-30 | Android menu and races in one activity (stage 2) |
-| [F1024](log/F1024.md) | 2026-11-30 | Row 139: empty OSD minimap mesh caused the slab_allocator use-after-free errors |
-| [F1023](log/F1023.md) | 2026-11-30 | Race start in the one-window host |
-| [F1022](log/F1022.md) | 2026-11-30 | Upstream PR for the UTF-8 code page proxy fix |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

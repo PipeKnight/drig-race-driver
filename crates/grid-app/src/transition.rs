@@ -366,6 +366,16 @@ impl Leave<'_> {
         fade.leave(next, Speed::Normal, "leave_event");
     }
 
+    /// Return to the garage without submitting the current Career race.
+    pub(crate) fn career_save_exit(&mut self) {
+        let next = Next::Code(crate::career_screen::CAREER_SAVE_EXIT as u8);
+        if let Some(fade) = self.fade.as_mut() {
+            fade.leave(next, Speed::Normal, "career_save_exit");
+        } else {
+            exit_with(next, &mut self.exit);
+        }
+    }
+
     /// A fade out is running: menus take no more input.
     pub fn leaving(&self) -> bool {
         self.fade.as_ref().is_some_and(|f| f.leaving())

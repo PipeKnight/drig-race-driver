@@ -1074,6 +1074,41 @@ the camera's art projection within narrow windows; Stats and the separate
 drift scoreboard use their own framing. The driving diagnostic help is
 hidden while Results is shown. See F1077.
 
+**Generic Results controls.** Native enter `0x550E00` calls `0x54DD70`
+to select from four possible slots. In ordinary Race Day, Continue
+and Restart Race surround View Replay when playback is available. In
+ordinary Career, Continue and optional View Replay are followed by Exit
+only when another round remains and Pro Mode is off. Both retirement and
+finish use the same itemflow. The port uses its actual readable replay
+window; the original tests replay enable flags. Special disciplines
+retain their separate rules.
+
+Career Continue accepts the result and reaches the event-round increment
+at `0x826BE7`. Confirmed Exit takes `StatePostRaceExit`'s `user_exit`
+branch (`0x584AF0`) and clears only this round's result through `0x655330`.
+Earlier rounds remain, and the next visit to GRID World can resume the
+same round. DRIG similarly returns with the unfinished event untouched.
+Its existing event page handles resumption; the original's separate
+Unfinished Event prompt and direct next-round loading on Continue are
+still open.
+
+**Retire Race handoff.** The ordinary Career and Race Day Pause graphs
+hold the race through a normal one-second darken, finalise classification
+at `0x585E00`, then begin the normal one-second Results reveal. The native
+replay-enabled path can initialise its controller while black; neither
+branch starts interactive replay or displays Stats. DRIG makes the same
+visible handoff with the shared fade and existing classification writer.
+This keeps the pause tick fixed and does not change the recorded stream.
+The installed ordinary Pause path opens after Go; the port still accepts
+its existing earlier Pause input.
+
+**Board frame.** Generic enter `0x550E00` → `0x54E010` → `0x51D2F0`
+selects `noscroll` at or below visible capacity, `scroll` above it, then
+sends the visible row count. The shipped `Anim!7` moves the base and
+scales the middle and face; at 12 rows the base is at local Y
+−28.461454. The port selects and sizes this artwork independently of the
+title, standings cells, outer overlay, and world camera.
+
 **Overlay and camera split** (F1081).
 In the matched 1280×1024 reference, the black bands are the authored
 orthographic overlay. The `Anim!160` quads project to opaque inner edges
@@ -1082,7 +1117,9 @@ extend inward to y=174.92 and 838.21. The reference pixels agree at both
 horizontal margins, and the world is visible through the inner strips.
 That is independent of the port's fitted Results art canvas. The authored
 art lens is 42.653858° in all fourteen `Anim!96` FOV keys; the exact
-native aspect-dependent pose selection has not been traced.
+Results hold is still open. Native Pause (`0x597430`) and Stats
+(`0x537170`) choose `_43` back clips below 14:9. The 5:4 still does not
+establish which clip was held when Results became visible.
 
 The world-anchor message carries a matrix, style and switch flag. In the
 standard Results branch the switch flag is false: the `0x4EDA90` frame

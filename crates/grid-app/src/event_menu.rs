@@ -678,6 +678,9 @@ pub fn profile(kind: Kind, c: &Choice) -> String {
             AI
         }
     };
+    if matches!(kind, Kind::Race | Kind::Series) {
+        game += "race_day_circuit_results = on\n";
+    }
     if c.livery != 0 {
         game += &format!("livery = {}\n", c.livery);
     }
@@ -2234,7 +2237,7 @@ env PATH=/x
     }
 
     #[test]
-    fn location_and_route_cycle_and_the_profile_matches_the_launchers() {
+    fn location_and_route_cycle_and_match_the_launchers_race_settings() {
         let mut m = Menu::new(catalog(), &Choice::default());
         let start = m.choice.route.clone();
         m.change(Row::Location, true);
@@ -2243,7 +2246,8 @@ env PATH=/x
         assert_eq!(m.choice.route, start);
         // The launchers start from the back.
         m.choice.grid = GridOption::Back;
-        let menu = parsed(&profile(Kind::Race, &m.choice));
+        let mut menu = parsed(&profile(Kind::Race, &m.choice));
+        assert!(std::mem::take(&mut menu.race_day_circuit_results));
         assert_eq!(menu, launcher("race").0);
     }
 
@@ -2270,11 +2274,11 @@ env PATH=/x
         (parsed(&text), text)
     }
 
-    /// The menu offers every launcher's event and writes the same settings
-    /// (the launchers keep working; a menu race is the launcher's race).
+    /// The menu offers every launcher's event and writes the same race
+    /// settings, plus its own Results presentation context.
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
-    fn every_launcher_event_is_offered_and_written_identically() {
+    fn every_launcher_event_is_offered_with_the_same_race_settings() {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let labels = Labels::load(&root);
         let catalog = Catalog::load(&root, &labels);
@@ -2334,6 +2338,11 @@ env PATH=/x
             );
             assert!(t.cars.contains(&choice.car), "{name}: car");
             let mut menu = parsed(&profile(t.kind, &choice));
+            assert_eq!(
+                std::mem::take(&mut menu.race_day_circuit_results),
+                matches!(t.kind, Kind::Race | Kind::Series),
+                "{name}: Results presentation context"
+            );
             let mut want = ini.clone();
             if t.kind == Kind::Freestyle {
                 // The launcher's 90 s is not one of the original's times

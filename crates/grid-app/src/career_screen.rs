@@ -36,6 +36,8 @@ use std::path::{Path, PathBuf};
 pub const CAREER_GO: i32 = 22;
 #[cfg(not(target_os = "android"))]
 pub(crate) const CAREER_RACE_DAY: i32 = 23;
+/// Confirmed Exit on Results: keep the unfinished event without collecting this race.
+pub(crate) const CAREER_SAVE_EXIT: i32 = 24;
 pub const SAVE: &str = "career.save";
 pub const EVENT: &str = "career-event.txt";
 pub const PROFILE: &str = "career-race.ini";
@@ -1477,7 +1479,7 @@ fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
             race.args(race_args(&dir, flags.clone()));
             Some(race)
         }
-        crate::event_menu::BACK_TO_MENU => Some(screen()),
+        crate::event_menu::BACK_TO_MENU | CAREER_SAVE_EXIT => Some(screen()),
         _ => None,
     })?;
     Ok(code)
@@ -3126,9 +3128,15 @@ impl Screen {
         }
         let reveal = e.lemans.is_some()
             || self.cat.event(e.event_id).is_some_and(|event| !event.head_to_head);
+        let results = if reveal && e.lemans.is_none() {
+            let more = if e.results.len() + 1 < e.races.len() { "on" } else { "off" };
+            format!("career_results_more_races = {more}\n")
+        } else {
+            String::new()
+        };
         profile = profile.replacen("[game]
 ", &format!("[game]
-{}{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" },
+{}{}{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" }, results,
             speech_lines(&self.cat, &self.career, e, next, points.as_deref()), rival_line(e, next, points.as_deref()), self.team_livery_line(e)), 1);
         crate::settings::write_replacing(&self.dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
         log_line!(

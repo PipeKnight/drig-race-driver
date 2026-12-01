@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1084](F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
+| [F1083](F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
+| [F1082](F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
 | [F1081](F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
 | [F1080](F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
 | [F1079](F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |

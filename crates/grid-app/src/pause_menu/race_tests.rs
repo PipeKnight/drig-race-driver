@@ -654,6 +654,74 @@ fn retire_from_race_shows_the_results(route: &'static str, models: &'static [&'s
 
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn generic_pause_retirement_fades_without_advancing_or_starting_replay() {
+    use crate::post_race::{PostRace, ResultsMode, Stage};
+    use crate::replay::{Kind, Replay, race_tests::with_replay};
+    use crate::transition::Fade;
+    use grid_tools::route::DONINGTON;
+
+    big_stack(|| {
+        let run = |tick, recording, overlay| {
+            let mut app = race_app();
+            if recording {
+                app = with_replay(app, DONINGTON);
+            }
+            app.world_mut().resource_mut::<PostRace>().results_mode = ResultsMode::RaceDay;
+            if overlay {
+                app.insert_resource(Fade::clear());
+            }
+            keys(&mut app).press(KeyCode::KeyW);
+            while ticks(&app) < tick {
+                app.update();
+            }
+            keys(&mut app).release(KeyCode::KeyW);
+            tap(&mut app, KeyCode::Escape);
+            tap(&mut app, KeyCode::ArrowUp);
+            tap(&mut app, KeyCode::Enter);
+            let held_tick = ticks(&app);
+            let held_world = digest(&app);
+            let window = |app: &App| {
+                app.world().get_resource::<Replay>().and_then(|replay| replay.window(Kind::Full))
+            };
+            let recorded = window(&app);
+            assert_eq!(recorded.is_some(), recording);
+            tap(&mut app, KeyCode::Enter);
+            if overlay {
+                assert_eq!(post(&app).stage, Stage::Hidden);
+                app.world_mut().resource_mut::<Fade>().advance_exact(0.5);
+                tap(&mut app, KeyCode::Escape);
+                tap(&mut app, KeyCode::KeyR);
+                // This harness inserts ButtonInput without Bevy's input plugin,
+                // which normally expires the direct restart edge each frame.
+                keys(&mut app).clear_just_pressed(KeyCode::KeyR);
+                tap(&mut app, KeyCode::Enter);
+                assert_eq!(post(&app).stage, Stage::Hidden);
+                assert_eq!(digest(&app), held_world);
+                assert_eq!(window(&app), recorded);
+                app.world_mut().resource_mut::<Fade>().advance_exact(0.5);
+                app.update();
+                let fade = app.world().resource::<Fade>();
+                assert_eq!(fade.alpha(), 1.);
+                assert!(!fade.done());
+                assert!(fade.next().is_none());
+                app.world_mut().resource_mut::<Fade>().advance_exact(1.);
+                app.update();
+                assert_eq!(app.world().resource::<Fade>().alpha(), 0.);
+            }
+            assert_eq!(post(&app).stage, Stage::Results);
+            assert_eq!(ticks(&app), held_tick);
+            assert_eq!(window(&app), recorded);
+            assert!(!app.world().get_resource::<Replay>().is_some_and(Replay::owns_input));
+            (held_tick, results(&app), digest(&app))
+        };
+        for (tick, recording) in [(0, false), (30, true), (500, true)] {
+            assert_eq!(run(tick, recording, true), run(tick, recording, false));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn a_finished_race_goes_through_stats_to_classified_results() {
     big_stack(|| finish_one_lap(grid_tools::route::DONINGTON));
 }

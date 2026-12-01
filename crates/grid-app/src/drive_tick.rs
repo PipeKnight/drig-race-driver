@@ -594,10 +594,13 @@ pub(crate) fn drive_actions(
     mut exit: MessageWriter<AppExit>,
     mut trial: Option<ResMut<time_trial::Trial>>,
     replay: Option<Res<replay::Replay>>,
-    front: Option<Res<front_end::FrontEnd>>,
+    (front, pause): (Option<Res<front_end::FrontEnd>>, Option<Res<pause_menu::PauseMenu>>),
 ) {
     // A replay owns the keys while it plays, the front end before the race.
-    if replay.is_some_and(|r| r.owns_input()) || front.is_some_and(|f| f.open) {
+    if replay.is_some_and(|r| r.owns_input())
+        || front.is_some_and(|f| f.open)
+        || pause.is_some_and(|menu| menu.retiring)
+    {
         return;
     }
     if input.just_pressed(KeyCode::KeyR) {
