@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1030](F1030.md) | 2026-12-01 | Release v0.1.1 files from 381f39d9: packages, checks, draft notes |
 | [F1029](F1029.md) | 2026-12-01 | Owner report: idle engine camera trembling not ported (backlog row 160) |
 | [F1028](F1028.md) | 2026-12-01 | Version 0.1.1: workspace, manifest, packaging scripts, player notes |
 | [F1027](F1027.md) | 2026-12-01 | Android Back: one step back, Exit Game prompt in the menu (row 159) |
