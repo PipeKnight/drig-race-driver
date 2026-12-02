@@ -4,6 +4,8 @@ import json
 import struct
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_packed_contact_schedule as schedule
 
 ROOT, digest = schedule.ROOT, schedule.digest

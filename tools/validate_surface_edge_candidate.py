@@ -4,6 +4,9 @@ import unittest
 import numpy as np
 from PIL import Image
 import io
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from prepare_surface_edge_candidate import derive
 
 

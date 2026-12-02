@@ -54,18 +54,18 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L01 | `tools/disassemble_packed_grid_shader.py` imports `disassemble_grid_shader` without putting its folder on `sys.path`, so it fails under `py -I` | 11-05 camera session | agent | S | open |
-| L02 | With a wrong game folder, `--list-tracks` and the event menu print nothing and exit 0; nothing checks the install | F909 | agent | S | open |
-| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | open |
-| L04 | The older Ghidra runners (address_refs, field_stores, loader_survey, texture_survey) were never tried on the master project: test them or retire them | RE base, 10-21 | agent | S | open |
-| L05 | The daily disk cleanup has no free-space threshold (it did nothing at 6.7 GiB free) | 11-30 disk report | agent | S | open |
-| L06 | Sessions build in the debug profile (63 of 137 GiB in `C:\cargo-build`); cause not found | 11-30 disk report | agent | S | open |
-| L07 | PROJECT_LOG.md is 34 756 bytes, over its 30 KB limit (log_entry.py warns on every check) | F1090 era | agent | S | open |
-| L08 | Peak memory of nextest (one process per test) not measured on this memory-bound PC | F1090 | agent | S | open |
-| L09 | The F888 build-lock limit kill was never seen on a real cargo build (stand-in tests only) | F1051 | agent | S | open |
-| L10 | `tools/prune_build_dirs.ps1` safety: refuse junctions and other reparse points, check that the hash dir is under the build root. It exists only on Codex's branch (`4621f80b`, G448/G451); main still runs `rd /s /q` without it | Codex thread | agent | S | open |
-| L11 | No Android aarch64 cargo check in prepush or CI after the F779 break | F779 | agent | S | open |
-| L12 | Bring the partial trackers of section 4 up to date | this audit | agent | M | open |
+| L01 | `tools/disassemble_packed_grid_shader.py` imports `disassemble_grid_shader` without putting its folder on `sys.path`, so it fails under `py -I` | 11-05 camera session | agent | S | done (F1111) |
+| L02 | With a wrong game folder, `--list-tracks` and the event menu print nothing and exit 0; nothing checks the install | F909 | agent | S | done (F1111) |
+| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | scheduled 01:00 2026-12-03 under the gpu lock (F1111); result in a follow-up entry |
+| L04 | The older Ghidra runners (address_refs, field_stores, loader_survey, texture_survey) were never tried on the master project: test them or retire them | RE base, 10-21 | agent | S | done (F1111) |
+| L05 | The daily disk cleanup has no free-space threshold (it did nothing at 6.7 GiB free) | 11-30 disk report | agent | S | partly done (F1111): rule in DISK_USAGE §13; the scheduled-task prompt (local/bundle-t/cleanup_prompt.md) needs the coordinator or owner to apply it |
+| L06 | Sessions build in the debug profile (63 of 137 GiB in `C:\cargo-build`); cause not found | 11-30 disk report | agent | S | done (F1111) |
+| L07 | PROJECT_LOG.md is 34 756 bytes, over its 30 KB limit (log_entry.py warns on every check) | F1090 era | agent | S | done (F1111) |
+| L08 | Peak memory of nextest (one process per test) not measured on this memory-bound PC | F1090 | agent | S | done (F1111): nextest 117 s, test peak 2.83 GiB vs cargo test 1211 s, 4.40 GiB; no cap needed |
+| L09 | The F888 build-lock limit kill was never seen on a real cargo build (stand-in tests only) | F1051 | agent | S | done (F1111) |
+| L10 | `tools/prune_build_dirs.ps1` safety: refuse junctions and other reparse points, check that the hash dir is under the build root. It exists only on Codex's branch (`4621f80b`, G448/G451); main still runs `rd /s /q` without it | Codex thread | agent | S | done (F1111) |
+| L11 | No Android aarch64 cargo check in prepush or CI after the F779 break | F779 | agent | S | done (F1111) |
+| L12 | Bring the partial trackers of section 4 up to date | this audit | agent | M | done (F1111) |
 
 ### Distribution (bundle D)
 

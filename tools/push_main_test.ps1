@@ -16,6 +16,9 @@ log/new-<slug>.md entry. Cases:
             C reports "batched by pid".
   fallback  B's queued commit is good, C's says BREAK; B's batch gate fails, B pushes alone,
             C runs its own gate later and fails: origin has B's commit only, three gates.
+Both cases leave an untracked draft entry (log/new-b-draft-0000.md, placeholder bullet) in B's
+working tree: the push must neither number nor commit it, and it stays untracked
+(F1111).
 No cargo; about a minute.
 #>
 $ErrorActionPreference = 'Stop'
@@ -124,6 +127,8 @@ try {
         $k = New-Case $case
         $env:PUSH_MAIN_TEST_GATES = $k.Gates
         Add-Work $k.B 'b-work'
+        $draft = Join-Path $k.B 'log\new-b-draft-0000.md'
+        Write-Lf $draft "Fnew-b-draft-0000 Next item of B (2026-11-03, test).`n- (write the bullets here)`n"
         Add-Work $k.C $(if ($case -eq 'fallback') { 'c-BREAK' } else { 'c-work' })
         $hold = Enter-BuildLock -Kind push -Purpose 'push_main_test harness' -HoldMinutes 10
         $runB = $null; $runC = $null
@@ -157,6 +162,9 @@ try {
             if ($rb.Text -notmatch 'batch gate failed') { $p += 'B did not report the failed batch' }
             if ($files -notcontains 'log/F0002.md' -or @($files | Where-Object { $_ -like 'log/new-*' }).Count) { $p += "log files: $(@($files | Where-Object { $_ -like 'log/*' }) -join ', ')" }
         }
+        if (-not (Test-Path -LiteralPath $draft) -or ([IO.File]::ReadAllText($draft) -notmatch '^Fnew-b-draft-0000 ')) { $p += 'B draft changed or gone' }
+        if ((Invoke-G $k.B status --porcelain --untracked-files=all -- log) -notcontains '?? log/new-b-draft-0000.md') { $p += 'B draft not left untracked' }
+        if ($files -contains 'log/new-b-draft-0000.md' -or ($log -join ' ') -match 'draft') { $p += 'B draft reached origin' }
         $left = Join-Path (Get-BuildLockRoot 'push') 'pending'
         if ((Test-Path -LiteralPath $left) -and @(Get-ChildItem -LiteralPath $left).Count) { $p += "pending left: $(@(Get-ChildItem -LiteralPath $left | ForEach-Object Name) -join ', ')" }
         if ($p.Count) {

@@ -5,6 +5,8 @@ import random
 import struct
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from prepare_deformation_impact import PROBE_SHA, DESCRIPTOR, SETTINGS, record
 from validate_steering_control import digest, PE_SHA
 

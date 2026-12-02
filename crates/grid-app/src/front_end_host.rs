@@ -402,6 +402,9 @@ mod host {
         /// Flags every screen gets (`event_menu::passed_on`).
         flags: Vec<String>,
         dir: PathBuf,
+        /// The screen Back returns to from the menu (desktop: the career screen's
+        /// Back arm is the only reader; L11).
+        #[cfg(not(target_os = "android"))]
         home: Screen,
         race_return: Screen,
         shown: Option<Shown>,
@@ -606,6 +609,7 @@ mod host {
         let mut host = Host {
             flags,
             dir,
+            #[cfg(not(target_os = "android"))]
             home,
             race_return: first,
             shown: None,

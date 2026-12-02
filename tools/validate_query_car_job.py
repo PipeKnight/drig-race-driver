@@ -4,6 +4,8 @@ import collections
 import json
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_outer_publication as composed
 import validate_whole_vehicle_step as step
 import validate_vehicle_gearing as gearing

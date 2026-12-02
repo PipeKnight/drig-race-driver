@@ -11,6 +11,8 @@ import random
 import struct
 import subprocess
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import ANALYSIS, private
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -5,6 +5,8 @@ import math
 import random
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_handling_damage import fixtures as healthy, check, SIZE, PREFIX
 from validate_collision_damage import IMAGE, CAR, M, sha, f, u, put, f32, run
 

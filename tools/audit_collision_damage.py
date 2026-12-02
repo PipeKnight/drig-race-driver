@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 import struct
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_collision_damage import CAR,PHYSICAL,SIZE,OUTSIZE,M,fixtures,sha,u,projection
 
 

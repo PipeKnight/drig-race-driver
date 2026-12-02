@@ -197,10 +197,10 @@ Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three own
 
 ### What does not work yet
 
-- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Not yet tried on a phone. A Bluetooth keyboard may also work through GameActivity, but this is untested; GameActivity's text input listener takes key events before winit on the phone (F1027), so only Escape and the system Back key are known to reach the game (`PadBridge.systemKey`).
+- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Used in races on the owner's Xiaomi 13 Ultra (F540, F912). Tilt stopped working on a friend's phone running at 120 FPS; the code does not explain it and no log from that phone exists (F636). The 60 FPS default cap of F636 shows in the owner's log (`android_frame_cap hz=Some(60.0)`, F948), but tilt on the friend's phone was never rechecked (L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)). A Bluetooth keyboard may also work through GameActivity, but this is untested; GameActivity's text input listener takes key events before winit on the phone (F1027), so only Escape and the system Back key are known to reach the game (`PadBridge.systemKey`).
 - **Gamepads (P11b):** code since F404, see "Gamepads" below; not yet tried on a phone. A Bluetooth keyboard may work through winit, but this is untested (see Controls: only Escape and Back are forwarded, F1027).
-- **Data without the bundled APK:** since F405 the code-only APK imports the user's own GRID folder ("Importing the game data" below); adb still works. Not yet tried on a phone.
-- **Not measured yet:** frame rate (the counter below now shows it), thermal behaviour and memory on a phone (P12). Audio is not paused on suspend yet, so it may keep playing in the background [I].
+- **Data without the bundled APK:** since F405 the code-only APK imports the user's own GRID folder ("Importing the game data" below); adb still works. Tried on the owner's phone: the v0.1.0 APK imported 829 MB in 68 s and opened the event menu (F1018). The menu and the race run in one activity (F1025), and the system Back key works (F1027).
+- **Not measured yet:** memory on a phone (P12). Frame rate and throttling are measured on the owner's phone (F912, F933, F948; "Frame rate" below). Audio is not paused on suspend yet, so it may keep playing in the background [I].
 
 ## Frame rate
 

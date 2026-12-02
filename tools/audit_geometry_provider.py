@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_geometry_provider as primary
 import replay_carried_geometry_regression as regression
 

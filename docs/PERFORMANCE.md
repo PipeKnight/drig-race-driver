@@ -2012,7 +2012,8 @@ not a frame rate. The scripted run breaks no prop; the current build has 14 deta
     3x slower (`DriveTick` 5.5 instead of 1.85 ms), and builds were running when the owner played.
 - The FPS counter costs nothing measurable (offscreen A/B).
 - Not measured: the owner's windowed run with each present mode on an idle PC. That needs a window,
-  which this session must not open.
+  which this session must not open. It stays an open owner check; no backlog row or queue item tracks
+  it yet (L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 
 **Headless derby with breakable props** (`GRID_DYNAMIC_PROPS=1 grid-opponent-race ... --route
 tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai`, serial). The F561 race breaks

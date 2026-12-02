@@ -9,6 +9,8 @@ import json
 import math
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from survey_pssg_payloads import survey
 
 IDENTITY = [float(i % 5 == 0) for i in range(16)]

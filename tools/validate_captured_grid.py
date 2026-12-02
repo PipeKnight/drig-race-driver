@@ -3,6 +3,8 @@ Cell tokens remain inert IDs; shape traversal/live query behavior is separate.
 """
 import argparse, hashlib, json, random, struct, subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_candidate_grid import f32, word
 ROOT=Path(__file__).resolve().parents[1]
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()

@@ -8,6 +8,8 @@ import struct
 import subprocess
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_packed_mesh_contact as legacy
 import validate_packed_shape_constructor as constructor
 from validate_vcqtc import chunks

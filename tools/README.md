@@ -85,7 +85,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [read_grid_audio_globals.ps1](read_grid_audio_globals.ps1) | Bounded read-only parameter-descriptor capture; no game input or code changes. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_grid_audio_modules.ps1](read_grid_audio_modules.ps1) | Resolve actual mapped files, including WOW64 redirection, without touching the game. | [GRID_AUDIO_CAPTURE](../docs/GRID_AUDIO_CAPTURE.md) |
 | [read_grid_engine_controller.ps1](read_grid_engine_controller.ps1) | Read-only, bounded private GRID audio-object discovery and capture. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
-| [read_grid_world_settings.ps1](read_grid_world_settings.ps1) | Bounded read-only snapshot of the original physics world scheduler and solver settings for one car: car (0xE85F28 list) -> +DB0 -> +8 physical -> +32C world -> +98 … | [FRAME_STEPPING](../docs/FRAME_STEPPING.md) |
+| [read_grid_world_settings.ps1](read_grid_world_settings.ps1) | Bounded read-only snapshot of the original physics world scheduler and solver settings for one car: car (0xE85F28 list) -> +DB0 -> +8 physical -> +32C world -> +98 … | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_reference_collision_state.ps1](read_reference_collision_state.ps1) | Read-only, bounded inspection of the already owned private GRID process. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_reference_process_context.ps1](read_reference_process_context.ps1) | Bounded read-only x86 process-context diagnostic; offsets are runtime hypotheses. |  |
 | [read_reference_vehicle_state.ps1](read_reference_vehicle_state.ps1) | Bounded read-only indexed render-component survey. | [VEHICLE_STATE](../docs/VEHICLE_STATE.md) |
@@ -615,6 +615,7 @@ description is the first header found. Rows with a single file are validators wi
 | progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |
 | public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | push_main_test | Self-test of tools\push_main.ps1: push lock, log numbering at push and the merge queue. | [push_main_test.ps1](push_main_test.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| py_imports | Parse Python tool scripts and check that sibling imports work under `py -I`. | [check_py_imports.py](check_py_imports.py) |  |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |

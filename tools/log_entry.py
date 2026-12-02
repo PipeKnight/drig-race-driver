@@ -28,6 +28,10 @@ Push flow (docs: AGENTS.md "Durable records"):
      the index table in PROJECT_LOG.md. Commit what it changed (`git commit --amend`).
   4. `check` must pass; push. A rejected push means origin moved: go back to step 2.
 
+Only log/new-<slug>.md files that git tracks (staged or committed) are checked and numbered;
+an untracked draft in the working tree, such as a session's entry for its next item, is left
+alone with a note, so push_main never numbers or commits it.
+
 check fails when two files carry the same number, when an entry's number on origin/main
 holds a different entry (another session's), when a change removes text from an entry that
 is already on origin/main (use --allow-edit N, or GRID_LOG_ALLOW_EDIT=N,M for wrappers such as
@@ -300,12 +304,23 @@ def move_entry(text, series, old, numbers, changed_files):
 
 # --- entries numbered at push time (log/new-<slug>.md) -------------------------------------
 
-def new_files():
-    """[(series or None, slug, path)] for log/new-<slug>.md; series from the first line's token."""
+def tracked_new_names():
+    """Names of the log/new-*.md files git tracks (the index: staged or committed)."""
+    out = git("ls-files", "-z", "--", "log", check=False)
+    return {Path(f).name for f in out.split("\0") if f.startswith("log/new-")}
+
+
+def new_files(untracked=False):
+    """[(series or None, slug, path)] for log/new-<slug>.md; series from the first line's token.
+
+    Only files git tracks count: an untracked draft (a session's next entry, not yet committed)
+    is not part of the change being pushed, so it is neither checked nor numbered (F1111).
+    untracked=True lists those drafts instead."""
+    tracked = tracked_new_names()
     out = []
     for p in sorted(LOG.glob("new-*.md")):
         m = NEW.match(p.name)
-        if not m:
+        if not m or (p.name in tracked) == untracked:
             continue
         first = read(p).split("\n", 1)[0]
         hm = re.match(r"^#*\s*([FG])new-%s(?![A-Za-z0-9-])" % re.escape(m.group(1)), first)
@@ -534,6 +549,9 @@ def cmd_check(a):
             problems.append("%s: the first line must start with Fnew-%s (or Gnew-%s)" % (p.name, slug, slug))
         if PLACEHOLDER in text:
             problems.append("%s: still has the placeholder bullet" % p.name)
+    for s, slug, p in new_files(untracked=True):
+        notes.append("%s is not tracked by git, so it is not part of this change: left unnumbered "
+                     "(commit it with its work to have it numbered)" % p.name)
     if a.fix and not problems:
         stage = number_new(numbers, changed_files)
         if stage:

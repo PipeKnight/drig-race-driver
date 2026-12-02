@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_source_boundary_plans import PLANS, inspect, snapshot
 from validate_standard_properties import GAME, ROOT, digest
 

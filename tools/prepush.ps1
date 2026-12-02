@@ -22,9 +22,9 @@ Tiers (each also runs the ones above it):
              changed (F1036), and no text file under third_party/ may contain CR (F877).
   crate      the changed leaf crates only: their release tests with --include-ignored, and
              release Clippy -D warnings for them; for grid-app also the render smoke (one
-             offscreen frame of the release grid-app, F714).
+             offscreen frame of the release grid-app, F714) and the Android Clippy.
   workspace  the release test suite of the whole workspace with --include-ignored, the
-             workspace release Clippy -D warnings and the render smoke.
+             workspace release Clippy -D warnings, the render smoke and the Android Clippy.
   full       workspace + rebuild grid-opponent-race and grid-soak, the identity check against
              tools/identity.tsv and grid-soak quick: the AGENTS.md "Check levels" gate.
 
@@ -92,6 +92,15 @@ another (workspace suite 187.5 s -> 103.6 s, docs/TOOLCHAIN.md "Test runner"). T
 stay `cargo test ... --no-run`; nextest reuses their output. A run without a target selection
 (test-grid-app, which includes grid_android's doctests) stays `cargo test`. GRID_TEST_RUNNER=cargo
 forces cargo test everywhere; without cargo-nextest the gate runs cargo test as before.
+
+Android Clippy (L11 of docs/LEFTOVER_AUDIT_2026-12-02.md): whenever the render smoke runs
+(grid-app in the crate tier, the workspace and full tiers), the gate also runs
+`tools\build_android.ps1 -Clippy` (`cargo ndk -t arm64-v8a clippy --release --lib -p grid-app
+-- -D warnings` on the seeded Android artifacts) under the same build-lock hold. Desktop
+Clippy does not compile `cfg(target_os = "android")` code, so F779's Android E0425 and the 15
+dead-code errors it hid passed every tier. Without the Android tools (build_android.ps1's
+default C:\Users\debros\Tools) the step reports "skipped (no Android tools)", not a pass;
+GRID_PREPUSH_ANDROID=0 skips it on purpose. Limit 20 min.
 
 Pass cache (v2): a run whose steps all passed records them (name and command) under its code key
 in C:\cargo-build\prepush-cache (machine-wide). The key is the content of every non-documentation
@@ -425,6 +434,7 @@ if ($Precheck) {
     }
     $renderSmoke = ($tier -ge 2 -or $crates -contains 'grid-app')
     $raceSoak = ($tier -ge 3)
+    if ($renderSmoke) { Add-Step 'android-clippy' 'android' 'tools\build_android.ps1 -Clippy' 'build' 20 }
     if ($renderSmoke) { Add-Step 'build-grid-app' 'cargo' 'build --release -p grid-app --bin grid-app' 'build' 40 }
     if ($raceSoak) { Add-Step 'build-race-soak' 'cargo' 'build --release -p grid-tools --bin grid-opponent-race --bin grid-soak' 'build' 10 }
 }
@@ -656,11 +666,12 @@ function Invoke-Sanity([string]$Log) {
     $python = Get-Python
     $py = @($classes | Where-Object { $_.Path -like '*.py' -and (Test-Path -LiteralPath (Join-Path $repo $_.Path) -PathType Leaf) })
     if ($py.Count -and -not $python) { $notes.Add('no Python found (GRID_PYTHON); .py files not parsed') }
-    foreach ($c in $py) {
+    if ($py.Count -and $python) {
+        # Parses each file and checks that sibling imports survive `py -I` (L01).
         $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        $msg = & $python -I -c 'import ast,sys; ast.parse(open(sys.argv[1],''rb'').read(), sys.argv[1])' (Join-Path $repo $c.Path) 2>&1
+        $msg = & $python -I (Join-Path $repo 'tools\check_py_imports.py') @($py | ForEach-Object { Join-Path $repo $_.Path }) 2>&1
         $ErrorActionPreference = $saved
-        if ($LASTEXITCODE -ne 0) { $problems.Add("$($c.Path): $($msg | Select-Object -Last 1)") }
+        if ($LASTEXITCODE -ne 0) { foreach ($m in @($msg | Where-Object { "$_" -notmatch '^check_py_imports:' })) { $problems.Add("$m") } }
     }
     $logTool = Join-Path $repo 'tools\log_entry.py'
     if (Test-Path -LiteralPath $logTool) {
@@ -755,6 +766,9 @@ function Invoke-RenderSmoke([string]$Log) {
     return 0
 }
 
+# The Android Clippy step (L11) needs the tools build_android.ps1 uses; without them it is skipped.
+$androidTools = 'C:\Users\debros\Tools\cargo-ndk-4.1.2\bin'
+$androidSkip = if ($env:GRID_PREPUSH_ANDROID -eq '0') { 'skipped (GRID_PREPUSH_ANDROID=0)' } elseif (-not (Test-Path -LiteralPath $androidTools)) { "skipped (no Android tools: $androidTools)" } else { $null }
 $results = New-Object System.Collections.Generic.List[object]
 $started = Get-Date
 $cargo = (Get-Command cargo).Source
@@ -772,6 +786,7 @@ foreach ($s in $steps) {
     $log = Join-Path $Out ('{0:D2}-{1}.log' -f $n, $s.Name)
     if ($covered.ContainsKey($s.Name)) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (cached pass)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
+    if ($s.Kind -eq 'android' -and $androidSkip) { Write-Host "prepush: $($s.Name) $androidSkip"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $androidSkip; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     $t0 = Get-Date; $waited = 0; $code = 1
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
@@ -793,6 +808,7 @@ foreach ($s in $steps) {
         'cargo' { $code = Invoke-Logged $log $cargo $s.Command }
         'identity' { $code = Invoke-Identity $log }
         'render' { $code = Invoke-RenderSmoke $log }
+        'android' { $code = Invoke-Logged $log 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'tools\build_android.ps1')`" -Clippy" }
         'soak' {
             $env:GRID_AI_CHARACTERISTICS = $characteristics
             $soak = Join-Path (Get-TargetDir) 'release\grid-soak.exe'

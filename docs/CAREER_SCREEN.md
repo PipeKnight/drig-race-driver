@@ -71,7 +71,7 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
    - The player and the hired team mate take over the two lowest-index cars of a team drawn among the non-key teams with enough cars. The team mate keeps that car's livery; the player drives the event's first raceable model in livery 0 (AUTHORED).
    - A team mate who is one of the event's drivers gives that seat to an `event_legend` driver.
    - AUTHORED: an AI car whose model the port cannot race drives the player's model in livery 0.
-   - Not ported: the Ravenwest guest cars, Le Mans selection fields.
+   - Not ported: the Ravenwest guest cars, Le Mans selection fields. In the original a Le Mans field (0x663860) gives every AI car its `lemans_restrictions.driver_id`, so the team-sum rule of F793 applies to it too [D static]; the port does not build these fields (`career::field`), so this has not been checked in a run (F1000; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
    - The AI is the free race's: `difficulty 0.606` (Normal) and `catchup = on` (F439).
 3. **Grid** (F474, [V 0x5C7D40]): `career::field::grid` per race.
    - The player's slot from the race's pool row (`player_grid_position_base/range`).
@@ -282,5 +282,5 @@ A win also pays the rookie Team Win Bonus of 20,000 (§3.1), because each AI car
 ## Not done
 
 - Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the Rankings pages' hire button (`driver_leaderboard_purchase_driver`) and leaderboard speech, and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
-- The Ravenwest guest cars, Le Mans selection fields (`lemans_restrictions`) and the original's player car and livery choice in an own-team field.
+- The Ravenwest guest cars, Le Mans selection fields (`lemans_restrictions`; the original gives each AI car its `driver_id`, F793, unverified in a run since F1000) and the original's player car and livery choice in an own-team field.
 - Flashback limits per difficulty and pro mode's restart ban (§8).

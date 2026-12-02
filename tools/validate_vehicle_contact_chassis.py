@@ -1,4 +1,7 @@
 """Source contact/control/force/assist update through local chassis publication."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_contact_force as base
 import validate_vehicle_contact_assists as assists
 import validate_vehicle_chassis as chassis

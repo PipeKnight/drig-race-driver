@@ -1,6 +1,8 @@
 """Whole original world collector/dispatch and packed-shape queries, private inputs."""
 import argparse, hashlib, json, math, random, struct, subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_vcqtc import chunks
 from validate_leaf_query import fixture
 ROOT=Path(__file__).resolve().parents[1]

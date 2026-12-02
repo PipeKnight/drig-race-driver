@@ -34,6 +34,13 @@ Keep an orphan whose newest file is younger than this. Default 6.
 
 .PARAMETER ForWorktree
 Delete only the build dir of this checkout (it must still exist), whatever its age.
+
+.NOTES
+Safety (ported from Codex G448/G451, F1111): a dir is
+deleted only when it is a real directory named {2 hex}\{14 hex} directly under
+the build root, and neither the root, the bucket, the hash dir nor anything
+inside it is a junction, symlink or other reparse point. A refused dir is
+reported as `refuse` and skipped; the rest of the run goes on.
 #>
 param(
     [string]$Root = 'C:\cargo-build',
@@ -58,18 +65,43 @@ function Get-BuildDir([string]$Dir) {
 
 function Measure-Dir([string]$Dir) {
     $bytes = [long]0; $newest = [datetime]::MinValue
-    foreach ($f in [System.IO.Directory]::EnumerateFiles($Dir, '*', [System.IO.SearchOption]::AllDirectories)) {
-        $fi = New-Object System.IO.FileInfo $f
-        $bytes += $fi.Length
-        if ($fi.LastWriteTime -gt $newest) { $newest = $fi.LastWriteTime }
+    $directories = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $directories.Push([IO.DirectoryInfo]::new($Dir))
+    while ($directories.Count) {
+        $directory = $directories.Pop()
+        if ($directory.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw "refusing to traverse linked build directory: $($directory.FullName)"
+        }
+        foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+            if ($entry -is [IO.DirectoryInfo]) {
+                $directories.Push($entry)
+            } else {
+                $bytes += $entry.Length
+                if ($entry.LastWriteTime -gt $newest) { $newest = $entry.LastWriteTime }
+            }
+        }
     }
     [pscustomobject]@{ Bytes = $bytes; Newest = $newest }
 }
 
 function Remove-Tree([string]$Dir) {
-    # rd is much faster than Remove-Item on tens of thousands of files.
-    cmd /c "rd /s /q `"$Dir`""
-    if (Test-Path -LiteralPath $Dir) { throw "could not delete $Dir (a process may hold a file)" }
+    $rootItem = Get-Item -LiteralPath $Root -Force
+    $item = Get-Item -LiteralPath $Dir -Force
+    $bucket = $item.Parent
+    if (-not $rootItem.PSIsContainer -or -not $item.PSIsContainer -or
+        $rootItem.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $bucket.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $bucket.Parent.FullName -ne $rootItem.FullName -or
+        $bucket.Name -notmatch '^[0-9a-f]{2}$' -or
+        $item.Name -notmatch '^[0-9a-f]{14}$') {
+        throw "refusing to prune build directory outside the validated build root: $Dir"
+    }
+    # Measure-Dir walked this tree just before and refused any reparse point in
+    # it, so rd cannot leave the tree; rd is much faster than Remove-Item on
+    # tens of thousands of files.
+    cmd /c "rd /s /q `"$($item.FullName)`""
+    if (Test-Path -LiteralPath $item.FullName) { throw "could not delete $Dir (a process may hold a file)" }
 }
 
 if ($ForWorktree) {
@@ -97,10 +129,13 @@ foreach ($line in $lines) {
 $cutoff = (Get-Date).AddHours(-$MinIdleHours)
 $total = [long]0
 foreach ($p in Get-ChildItem -LiteralPath $Root -Directory) {
-    if ($p.Name -notmatch '^[0-9a-f]{2}$') { continue }   # seed, perf-android, ...
+    if ($p.Name -notmatch '^[0-9a-f]{2}$' -or
+        $p.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }   # seed, perf-android, ...
     foreach ($h in Get-ChildItem -LiteralPath $p.FullName -Directory) {
+        if ($h.Name -notmatch '^[0-9a-f]{14}$' -or
+            $h.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }
         if ($live.ContainsKey($h.FullName.ToLower())) { continue }
-        $m = Measure-Dir $h.FullName
+        try { $m = Measure-Dir $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)"; continue }
         $gb = $m.Bytes / 1GB
         if ($m.Newest -gt $cutoff) {
             Write-Output ("keep    {0} {1,6:N2} GiB  changed {2:MM-dd HH:mm}, younger than {3} h" -f $h.FullName, $gb, $m.Newest, $MinIdleHours)
@@ -108,7 +143,9 @@ foreach ($p in Get-ChildItem -LiteralPath $Root -Directory) {
         }
         Write-Output ("orphan  {0} {1,6:N2} GiB  last change {2:MM-dd HH:mm}" -f $h.FullName, $gb, $m.Newest)
         $total += $m.Bytes
-        if ($Apply) { Remove-Tree $h.FullName }
+        if ($Apply) {
+            try { Remove-Tree $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)" }
+        }
     }
     if ($Apply -and -not (Get-ChildItem -LiteralPath $p.FullName -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $p.FullName }
 }

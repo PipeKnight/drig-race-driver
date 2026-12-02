@@ -214,8 +214,12 @@ rendering errors); it passed `--view start`, which has no skinned mesh in frame.
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
 
-Not covered by any tier, as before: the Android build (`tools\build_android.ps1 -Clippy` checks
-the `cfg(target_os = "android")` code) and the real app (`tools\build_gate.ps1`).
+Android Clippy (L11, F1111). Wherever the render smoke
+runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold
+(`android-clippy`, limit 20 min), so `cfg(target_os = "android")` code is compiled before a
+push; F779's Android E0425 had passed every tier. Without the Android tools the step says
+"skipped (no Android tools)"; GRID_PREPUSH_ANDROID=0 skips it on purpose. Still not covered:
+the APK packaging and the real app (`tools\build_gate.ps1`).
 
 **Measured** (21 October 2026, this PC, other sessions building; logs in this worktree's
 `local/prepush/`):
@@ -368,6 +372,10 @@ change touches (BOM and CRLF kept), stages all of it and prints
 `numbered Fnew-<slug> -> F<n>: log/F<nnnn>.md`. Two sessions no longer take the same number, so
 the rebase conflict on `log/` and the renumbering of mentions disappear. An old push_main still
 works: its `check --fix` call numbers the file and its amend commits the staged result.
+Only new- files that git tracks (staged or committed) are checked and numbered. An untracked
+draft, such as a session's entry for its next item, gets the note "not tracked by git ... left
+unnumbered", and push_main stages only the files `check --fix` created, so the draft stays out of
+the pushed commit (F1111; both self-tests cover it).
 `new --numbered` (or `--number N`) keeps the old behaviour. Self-test:
 `py -I tools/log_entry_test.py`.
 
@@ -650,7 +658,9 @@ characteristics table comes from `local/` of the main checkout when the worktree
 | 4. front-end-loops | after the queue, alone: `grid-app --menu` going menu → loading → race → loading → menu 8 times in one process (`tools/front_end_loops.ps1`, docs/FRONT_END_FLOW.md section 5); skipped with `-SkipSmoke` | the host's verdict: over 48 MB or 40 handles of growth per race from the middle menu to the last, more threads than the middle menu's + 2, a change in the host's entity count, fewer than 5 menus, or an early exit |
 
 Not covered: the career screen (`launchers/Play GRID Career.cmd`; the career session's unattended
-`GRID_CAREER_AUTO` runs), the audio race-start test (car-series session) and Android.
+`GRID_CAREER_AUTO` runs), the audio race-start test (car-series session) and Android (F524). The
+APKs are rebuilt after the gate passes, but no part of the gate runs them (L12 of
+[LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 
 **Runtime.** full-4 (20 October 2026, F523 + this gate, 4 jobs, one other grid-app open):
 1084 s in all, perf 161 s, the memory race and 38 smoke runs 922 s; 52 checks, 0 failed, 4 xfail
@@ -762,7 +772,7 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
 Owner request: parallel sessions build slowly and load the CPU. Findings and changes:
 
 - **Tests are cheap; builds are not.** In a full release run with `--include-ignored` (local/visual-damage/tests-f306.log), all test bodies take about 85 s together; 63 s of that is the grid-tools asset tests. 161 of the 170 test executables are empty: they are the unit-test harnesses of the grid-tools probe binaries, and none of them has a `#[test]`. Plain `cargo test --workspace` still compiles and links every one.
-- **Alias.** Repository `.cargo/config.toml` defines `cargo t`, which is `test --workspace --release --lib --test * --bin grid-app`. Add `-- --include-ignored` for the asset tests. It runs every real test: library unit tests, `grid-formats/tests`, and the grid-app binary tests. It skips the empty probe harnesses. The flag set was checked on a throwaway workspace: a library, an integration test and an app binary ran; the probe binaries were not built as tests. `cargo td -p CRATE` is the dev-profile variant for quick iteration, `test --tests`: every target with a test harness of that package (library, binaries, integration tests). Until F800 it was `test --lib --test *`, which fails for grid-app ("no test target matches pattern `*`": its tests are in the binary).
+- **Alias.** Repository `.cargo/config.toml` defines `cargo t`, which is `test --workspace --release --lib --test * --bin grid-app`. Add `-- --include-ignored` for the asset tests. It runs every real test: library unit tests, `grid-formats/tests`, and the grid-app binary tests. It skips the empty probe harnesses. The flag set was checked on a throwaway workspace: a library, an integration test and an app binary ran; the probe binaries were not built as tests. `cargo td -p CRATE` is the per-package variant for quick iteration, `test --release --tests`: every target with a test harness of that package (library, binaries, integration tests). Until F800 it was `test --lib --test *`, which fails for grid-app ("no test target matches pattern `*`": its tests are in the binary). Until L06 of the 2026-12-02 leftover audit it used the dev profile; that rebuilt all of Bevy in debug per worktree (the seed holds only release artifacts) and left 5 to 13 GiB of `debug/` in each build dir that used it (docs/DISK_USAGE.md section 13). Plain `cargo test`, `check` or `clippy` without `--release` do the same; use the release profile everywhere.
 - **Alias in worktrees (17 October 2026, P9).** A worktree under `C:\Dev\Reassembly\.claude\worktrees\` also reads the main checkout's `.cargo/config.toml`, and cargo merges the two `t` alias arrays. `cargo t` then fails at once: "the argument '--workspace' cannot be used multiple times". In a worktree, spell it out: `cargo test --workspace --release --lib --test "*" --bin grid-app --no-fail-fast -- --include-ignored`. `cargo td` fails the same way ("the argument '--lib' cannot be used multiple times"). Since F800, `tools/build_lock.ps1 cargo t|td ...` expands the array alias from its own checkout's `.cargo/config.toml` before it calls cargo (`Expand-CargoAlias`), so both aliases work through the lock in every worktree. A string alias would not help: a string in one file and an array in the other stop cargo from loading its configuration at all, and the main checkout keeps the array form until a release merges.
 - **sccache v0.18.0, measured and not adopted.**
   - Source: official GitHub release `sccache-v0.18.0-x86_64-pc-windows-msvc.zip`, SHA-256 `8965c74d…348363d`, matching the published `.sha256`. A first download through Invoke-WebRequest was truncated (5.9 of 9.7 MB) and failed the check. curl gave the full file.
