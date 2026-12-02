@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1115](F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
 | [F1114](F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
 | [F1113](F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
 | [F1112](F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
