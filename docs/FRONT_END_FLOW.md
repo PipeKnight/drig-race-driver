@@ -686,6 +686,16 @@ Race Day. The main menu runs the in-app update's health report, daily check and 
 screen, whose Back asks Exit Game. `tools/career_loop_smoke.ps1` (default `-Entry menu`) starts
 without flags and checks main menu → GRID World → race → rewards → quit.
 
+**Menu subtitles [D].** The purchased PC `states.bin` declares five `subheader` text bindings
+for `g_main` and four for `career_menu`. Expanding the corresponding roots in
+`feNonPersistentDatabase.pssg` with `fePersistentDatabase.pssg` supplies six and four button
+headers respectively, plus one title each, but no `text=subheader` in either expanded tree.
+Other glyph roots do contain `text=subheader`; the shared `main_menu_button_root` focus
+animation targets the header's translation and the menu material's colour/glow. These
+resource observations do not establish whether the running PC menu presents the subtitle
+through another path or leaves those bindings unused. The port displays the bound headers
+and titles.
+
 **Career.** The desktop `--career` entry uses the same host as Race Day, with
 Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
 profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1113](F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
 | [F1112](F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
 | [F1111](F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |

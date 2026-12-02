@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1113](log/F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
 | [F1112](log/F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
 | [F1111](log/F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1056](log/F1056.md) | 2026-12-01 | Bind front-end cameras to the active scene animation set |
 | [F1055](log/F1055.md) | 2026-12-01 | Read compound front-end events and garage camera cues |
 | [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
-| [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
