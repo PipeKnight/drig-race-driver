@@ -751,6 +751,19 @@ pub fn update(
             driving.runtime.ticks
         );
         post.on_finish();
+        if post.results_mode != ResultsMode::Other
+            && driving.scripted_ticks.is_none()
+            && let Some(opponents) = &driving.opponents
+            && opponents.autopilot.is_none()
+            && !opponents.drivers.is_empty()
+            && opponents.standings.status(0) == Status::Finished
+            && let Err(error) = crate::achievements::record_circuit_finish(
+                crate::settings::data_dir(),
+                opponents.standings.position(0),
+            )
+        {
+            eprintln!("Could not save race achievements: {error}");
+        }
     }
     // A disqualified player (Demolition Derby) goes to the results.
     if driving.runtime.disqualified() && post.stage == Stage::Hidden {
