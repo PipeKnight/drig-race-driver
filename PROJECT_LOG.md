@@ -188,6 +188,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1120](log/F1120.md) | 2026-12-02 | Trace native Career fixture setup and background capture |
 | [F1119](log/F1119.md) | 2026-12-02 | Verify native Career scratch resume in game |
 | [F1118](log/F1118.md) | 2026-12-02 | Bundle T tooling and process fixes |
 | [F1117](log/F1117.md) | 2026-12-02 | Resume the isolated native Career test profile |
@@ -247,7 +248,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1063](log/F1063.md) | 2026-12-01 | Place the authored race reveal at the starting grid |
 | [F1062](log/F1062.md) | 2026-12-01 | Mount original Main and GRID World menu glyphs |
 | [F1061](log/F1061.md) | 2026-12-01 | Keep the Career reveal camera and target above the track |
-| [F1060](log/F1060.md) | 2026-12-01 | Integrate the GRID World garage, loading and race presentation |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
