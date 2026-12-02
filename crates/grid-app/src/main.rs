@@ -2948,7 +2948,17 @@ fn scene_app(
     // After the audit, which covers the track's own placements; the forest
     // is drawn on every preset (it was an enhanced-only pilot before).
     if track && !collision && graphics.source_trees {
-        tree_cards = source_trees::append(&root, &route, &mut car, graphics.foliage_coverage, graphics.tree_sheet_colours)?;
+        match source_trees::append(&root, &route, &mut car, graphics.foliage_coverage, graphics.tree_sheet_colours) {
+            Ok(cards) => tree_cards = cards,
+            // A mod's forest placements (Dirt 3's route trees.bin) may use a
+            // layout the reader does not take; the track draws without them.
+            Err(error)
+                if scene_load::mod_supplied(&root, &[route.track_file("trees.pssg"), route.file("trees.bin")]) =>
+            {
+                println!("source_trees skipped=mod_placements error={error}");
+            }
+            Err(error) => return Err(error),
+        }
     }
     let anchor = if let Some(driving) = &driving {
         Some(Mat4::from_cols_array(&driving.runtime.pose()))

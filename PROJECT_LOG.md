@@ -220,6 +220,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
+| [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 | [F1094](log/F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
 | [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 | [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
@@ -278,8 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1039](log/F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
 | [F1038](log/F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
 | [F1037](log/F1037.md) | 2026-12-01 | Prepush docs tier checks the fidelity backlog table |
-| [F1036](log/F1036.md) | 2026-12-01 | Fix backlog row 160 table columns (Fidelity backlog CI red since F1029) |
-| [F1035](log/F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

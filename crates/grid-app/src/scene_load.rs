@@ -144,6 +144,7 @@ pub(crate) fn load_package(
     // (`tracksplit.pssg#...`); append_route_split resolves them.
     let mut shared = std::collections::BTreeSet::new();
     if track {
+        let mut layered = Vec::new();
         for binding in material::read_texture_bindings(&tree)? {
             if binding.sampler == b"TDiffuseAlphaMap"
                 && binding.container == Some(b"tracksplit.pssg".as_slice())
@@ -160,6 +161,24 @@ pub(crate) fn load_package(
             {
                 return Err("duplicate diffuse binding".into());
             }
+            // Layered road shaders of later EGO tracks (a Dirt 3 track
+            // through the mods overlay) have no TDiffuseAlphaMap; their
+            // lowest saved layer stands in (an instance may leave layer 1
+            // unsaved) [I: a plain stand-in for the blend].
+            if binding.sampler.starts_with(b"TDiffuseSpecMap") {
+                layered.push(binding);
+            }
+        }
+        layered.sort_by_key(|binding| binding.sampler);
+        for binding in layered {
+            let shader = String::from_utf8(binding.shader.to_vec())?;
+            if let std::collections::btree_map::Entry::Vacant(slot) = bindings.entry(shader) {
+                let texture = String::from_utf8(binding.texture.to_vec())?;
+                if binding.container == Some(b"tracksplit.pssg".as_slice()) {
+                    shared.insert(texture.clone());
+                }
+                slot.insert(texture);
+            }
         }
     }
     let decal_materials = if track { track_decals::materials(&tree)? } else { Default::default() };
@@ -170,18 +189,20 @@ pub(crate) fn load_package(
     let mut omitted_draws = 0;
     // `water.fx` (land.pssg sea and lakes: a normal map and constants, no
     // diffuse) is drawn by water.rs; its draws are counted here.
-    let water: std::collections::BTreeSet<&[u8]> = if track {
-        (material::read_constants(&tree)?.into_iter())
-            .filter(|s| s.group == b"water.fx")
-            .map(|s| s.shader)
-            .collect()
+    // `batched_track.fx` draws (`batchmaterial`; later EGO tracks number it,
+    // `batchmaterial!0`) repeat ordinary geometry and stay omitted
+    // (docs/DONINGTON_SCENE.md) unless `--include-batches`.
+    let (water, batch): (std::collections::BTreeSet<&[u8]>, std::collections::BTreeSet<&[u8]>) = if track {
+        let constants = material::read_constants(&tree)?;
+        let of = |group: &[u8]| constants.iter().filter(|s| s.group == group).map(|s| s.shader).collect();
+        (of(b"water.fx"), of(b"batched_track.fx"))
     } else {
         Default::default()
     };
     let mut omitted_water = 0;
     let mut water_bounds = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
     for draw in draws {
-        if track && !include_batches && draw.material == b"batchmaterial" {
+        if track && !include_batches && batch.contains(draw.material) {
             omitted_draws += 1;
             continue;
         }
@@ -290,7 +311,7 @@ pub(crate) fn load_package(
             bindings.insert(part.material.clone(), name);
         }
         let Some(name) = bindings.get(&part.material) else {
-            if track && part.material == "batchmaterial" {
+            if track && batch.contains(part.material.as_bytes()) {
                 continue;
             }
             return Err(format!("unresolved diffuse material {:?}", part.material).into());
@@ -356,8 +377,15 @@ pub(crate) fn load_package(
             }
         }
     }
-    if objects {
-        append_objects(root, route, &mut car)?;
+    if objects && let Err(error) = append_objects(root, route, &mut car) {
+        // A mod's route placements may use layouts the readers do not
+        // take (Dirt 3's XML `objects.ens` and chunked `ornaments.bin`,
+        // docs/DIRT3_TRACK_IMPORT.md): its track still draws, without
+        // route objects. The install's own files stay strict.
+        if !mod_supplied(root, &[route.file("ornaments.bin"), route.file("objects.ens")]) {
+            return Err(error);
+        }
+        println!("route_objects skipped=mod_placements error={error}");
     }
     Ok(car)
 }
@@ -525,6 +553,15 @@ pub(crate) fn ornament_types(
         result.types.iter().filter(|t| t.scenery).count()
     );
     Ok(result)
+}
+
+/// Whether the mods overlay supplies any of these game-relative files. A
+/// mod's placement data may use a later EGO layout the readers do not take
+/// (docs/DIRT3_TRACK_IMPORT.md); such an optional layer is skipped with a log
+/// line, while the install's own files stay strict.
+pub(crate) fn mod_supplied(root: &Path, files: &[impl AsRef<Path>]) -> bool {
+    grid_formats::game_fs::overlay()
+        .is_some_and(|o| files.iter().any(|file| o.lookup(&root.join(file)).is_some()))
 }
 
 pub(crate) fn append_objects(

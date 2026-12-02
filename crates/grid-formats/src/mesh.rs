@@ -361,6 +361,14 @@ fn read_meshes_retaining_skin<'a>(
                 (b"ST", b"half2") => {
                     texcoords.push(halves::<2>(data, count, offset, stride)?);
                 }
+                // Later EGO tracks (Dirt 3's tracksplit.pssg) pack two UV sets
+                // into one half4 stream: x, y then z, w [O: both ranges are
+                // texture-like and differ; I: their shader roles].
+                (b"ST", b"half4") => {
+                    let values = halves::<4>(data, count, offset, stride)?;
+                    texcoords.push(values.iter().map(|v| [v[0], v[1]]).collect());
+                    texcoords.push(values.iter().map(|v| [v[2], v[3]]).collect());
+                }
                 // Retained in the tree, but not interpreted by this mesh subset.
                 (b"SkinIndices", b"float") => {
                     let values: Vec<f32> = floats::<1>(data, count, offset, stride, true)?
