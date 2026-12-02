@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1103](F1103.md) | 2026-12-02 | GOG GRID: packed exe defeats the UTF-8 fix; GetProcAddress wrap |
 | [F1102](F1102.md) | 2026-12-02 | Load the next Career round directly from Results |
 | [F1101](F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
 | [F1100](F1100.md) | 2026-12-02 | minisign release key for DRIG updates |

@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1103](log/F1103.md) | 2026-12-02 | GOG GRID: packed exe defeats the UTF-8 fix; GetProcAddress wrap |
 | [F1102](log/F1102.md) | 2026-12-02 | Load the next Career round directly from Results |
 | [F1101](log/F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
 | [F1100](log/F1100.md) | 2026-12-02 | minisign release key for DRIG updates |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1046](log/F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |
 | [F1045](log/F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
 | [F1044](log/F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
-| [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
