@@ -81,11 +81,11 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L18 | Ninja difficulty unlock (`unlockedDifficulty`) not ported | F756 | agent | S | open |
-| L19 | Leaderboards lack the hire button (`driver_leaderboard_purchase_driver`) and the leaderboard speech | F792 | agent | S-M | open |
-| L20 | Ravenwest guest cars not ported; nor the player's car and livery choice in an own-team field | F474 | agent | S-M | open |
-| L21 | The career end-to-end run does not cover a real season's opening money or the teammate share | F1093 | agent | S | open |
-| L22 | Mod liveries in the career | F1011 | agent | M | open |
+| L18 | Ninja difficulty unlock (`unlockedDifficulty`) not ported | F756 | agent | S | done (F1134): `Career::unlocked_difficulties` [V 0x657280, 0x52EAE0]; the Race Options offer Ninja once the career won the top rank's International head-to-head. Career races still run at Normal: the port has no career Race Options (AUTHORED, unchanged) |
+| L19 | Leaderboards lack the hire button (`driver_leaderboard_purchase_driver`) and the leaderboard speech | F792 | agent | S-M | done (F1134): Hire driver on the in-season Driver Rankings with the original's checks [V 0x546ED0, 0x4E1BC0, 0x4DA830] and rejection lines [V 0x547050]; the speech choice [V 0x59B3B0] is logged, not played (no front-end speech player) |
+| L20 | Ravenwest guest cars not ported; nor the player's car and livery choice in an own-team field | F474 | agent | S-M | done (F1134): guest cars [V 0x638FA0, 0x649B70, 0x664310, 0x62BD60]. Player car and livery: the Select Car choice in the team livery; a driver offer's livery or a mod livery now reaches the race profile. The original's own-team entry (0x664030) sets neither and its setter was not traced [I] |
+| L21 | The career end-to-end run does not cover a real season's opening money or the teammate share | F1093 | agent | S | done (F1134): the ignored test `a_career_from_an_empty_bank_reaches_le_mans_and_pays_the_teammate_share` starts from an empty bank, takes driver offers until the team is founded (opening money 12,900 of 52,900 earned), races open events, hires the cheapest affordable driver once the team mate slot opens, checks every payout and the team mate share, and drives Le Mans with him in season 2. Not done: a live autopilot season run in grid-app |
+| L22 | Mod liveries in the career | F1011 | agent | M | done (F1134): a Livery row on the Car page of a model with mod liveries; saved per model; the player's car keeps it in the race |
 
 ### Audio (bundle A)
 
@@ -159,7 +159,7 @@ Each line names the tracker and the missing part.
 - Row 36: stale text; Shibuya route_2 measured 0.03 spins per lap over 16 seeds in F805.
 - Row 56: the F1017 Freestyle start and its soak gap (L31).
 - Row 60: open (its first clause is struck through). The sponsor designer was done in F808; add the
-  designer Undo (F807/F808) and the L18–L20 items.
+  designer Undo (F807/F808). L18–L22 done in F1134.
 - Row 65: add the replay-sound listening check (L23).
 - Row 68: the T 4 test-drive lap-time layout, the Midnight Touge F 6 variant, byte 0x655 (F814).
 - Row 69: leaving the post-race flow hides the board at once instead of playing its exit;

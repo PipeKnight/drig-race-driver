@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1134](F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
 | [F1133](F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
 | [F1132](F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
 | [F1131](F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |

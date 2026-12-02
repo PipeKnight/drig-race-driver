@@ -98,6 +98,14 @@ pub fn write(c: &Career) -> Result<String, Error> {
         put(format!("previous_season {}", entry_text(e)));
     }
     put(format!("lemans_refused {}", c.lemans_refused as u8));
+    for r in 0..4 {
+        if c.guests_due[r] || c.guests_raced[r] {
+            put(format!("guests {r} {} {}", c.guests_due[r] as u8, c.guests_raced[r] as u8));
+        }
+    }
+    for (vehicle, livery) in &c.mod_liveries {
+        put(format!("mod_livery {vehicle} {livery}"));
+    }
     for e in &c.head_to_heads {
         put(format!("head_to_head {e}"));
     }
@@ -110,6 +118,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     // The leaderboards in full, as the original's save (0x64A660) [V].
     let lb = &c.leaderboards;
     put(format!("lb_counter {}", lb.counter));
+    if let Some(best) = lb.best_driver {
+        put(format!("lb_best_driver {best}"));
+    }
     for (key, list) in [("lb_driver", &lb.drivers), ("lb_team", &lb.teams)] {
         for e in list {
             put(format!("{key} {} {} {} {}", e.id, e.value, e.rank, e.change));
@@ -238,6 +249,18 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 .previous_season
                 .push(season_entry(f.next(), f.next(), key)?),
             "lemans_refused" => c.lemans_refused = flag(f.next(), key)?,
+            "mod_livery" => {
+                let vehicle = num(f.next(), key)?;
+                c.mod_liveries.insert(vehicle, num(f.next(), key)?);
+            }
+            "guests" => {
+                let r: usize = num(f.next(), key)?;
+                if r >= 4 {
+                    return Err(Error(format!("{key}: rank {r} out of range")));
+                }
+                c.guests_due[r] = flag(f.next(), key)?;
+                c.guests_raced[r] = flag(f.next(), key)?;
+            }
             "head_to_head" => {
                 c.head_to_heads.insert(num(f.next(), key)?);
             }
@@ -249,6 +272,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "races_won" => c.races_won = num(f.next(), key)?,
             "races_lost" => c.races_lost = num(f.next(), key)?,
             "lb_counter" => c.leaderboards.counter = num(f.next(), key)?,
+            "lb_best_driver" => c.leaderboards.best_driver = Some(num(f.next(), key)?),
             "lb_driver" | "lb_team" => {
                 let e = super::leaderboard::Entry {
                     id: num(f.next(), key)?,

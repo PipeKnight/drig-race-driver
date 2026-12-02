@@ -215,7 +215,7 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
         .map_or(0, |k| k + 1);
     format!(
         "# Written by the career screen (docs/CAREER_SCREEN.md) for the next career race.\n\
-         [game]\nroute = {}\ncar = {}\nopponent_cars = {}\nopponent_liveries = {}\nopponent_names = {}\n\
+         [game]\nroute = {}\ncar = {}\n{}opponent_cars = {}\nopponent_liveries = {}\nopponent_names = {}\n\
          opponent_drivers = {}\nopponent_teams = {}\nteammate = {teammate}\n\
          [drive]\nenabled = on\nlaps = {}\nopponents = {}\ngrid_position = {}\n\
          ai_characteristics = ai-driver-characteristics.tsv\n\
@@ -223,6 +223,9 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
          [private]\nbody_contacts = derive\nbody_events = derive\ndeformation = derive\n",
         race.route,
         player.stem,
+        // The player's livery: a driver offer's car, or a mod livery the
+        // team chose for its car; 0 (the default) leaves the line out.
+        if player.livery == 0 { String::new() } else { format!("livery = {}\n", player.livery) },
         list(&|c| c.stem.clone()),
         list(&|c| c.livery.to_string()),
         list(&|c| c.name.clone()),
@@ -235,6 +238,25 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
         cars.len(),
         race.slot + 1,
     )
+}
+
+/// The liveries mods add to the catalogue's car models
+/// ([`grid_formats::game_fs::extra_liveries`] whose package resolves, as the
+/// event menu lists them).
+fn mod_liveries(cat: &Catalogue, root: &Path) -> BTreeMap<String, Vec<(usize, String)>> {
+    let mut out = BTreeMap::new();
+    for v in cat.vehicles.values() {
+        let Ok(model) = grid_tools::car::Car::new(&v.stem) else { continue };
+        let extras: Vec<(usize, String)> = grid_formats::game_fs::extra_liveries(&v.stem)
+            .into_iter()
+            .filter(|(n, _)| grid_formats::game_fs::is_file(root.join(model.livery(*n))))
+            .map(|(n, m)| (n, m.to_owned()))
+            .collect();
+        if !extras.is_empty() {
+            out.insert(v.stem.clone(), extras);
+        }
+    }
+    out
 }
 
 /// The race's result in field entrants: car k of the race is
@@ -1667,6 +1689,11 @@ enum Page {
     /// leaderboard from row `top`; after End Of Season (`season_end`)
     /// Continue leads on instead of Back.
     Rankings { board: Board, top: usize, season_end: bool },
+    /// Hire driver (`driver_leaderboard_purchase_driver`, the in-season
+    /// Driver Rankings' button4, 0x546ED0): the drivers on show from row
+    /// `top` that the button is live for, one row each ([I] the original
+    /// presses it on the list's selected row).
+    RankHire(usize),
 }
 
 /// The leaderboard a Rankings page shows.
@@ -1714,6 +1741,9 @@ enum Action {
     CycleRegion,
     CycleFee,
     Hire(i32),
+    /// Approaches a driver from the Driver Rankings
+    /// ([`grid_tools::career::Career::leaderboard_hire`]).
+    RankHire(i32),
     /// Places the offer in the designer slot (Replace,
     /// `sponsor_buttontext_replace`).
     PlaceSponsor(usize, i32),
@@ -1727,6 +1757,9 @@ enum Action {
     ListCar(usize),
     /// Sells the team's car `i` to the dealer.
     SellCar(usize),
+    /// Races the team's cars of vehicle `.0` in livery `.1` (0: the team
+    /// livery; otherwise a mod livery, docs/MODS.md section 5).
+    CarLivery(i32, usize),
     NextRace,
     Abandon,
     /// The next reward screen, then GRID World.
@@ -1772,6 +1805,9 @@ struct Screen {
     used: Vec<grid_tools::career::ebay::UsedCar>,
     /// Widget and popup sounds not yet played (`hud_sound::drain`).
     sounds: Vec<grid_tools::hud_audio::Cue>,
+    /// The liveries mods add to each car model (stem -> number and mod
+    /// folder), as the event menu's Livery row offers them.
+    extra_liveries: BTreeMap<String, Vec<(usize, String)>>,
 }
 
 impl Page {
@@ -1853,6 +1889,7 @@ impl Screen {
             | Page::Rankings { season_end: true, .. }
             | Page::LeMans => return None,
             Page::Rankings { .. } => Page::Team,
+            Page::RankHire(top) => Page::Rankings { board: Board::Drivers, top: *top, season_end: false },
             Page::DriverOffers | Page::Events(Region::LeMans) if self.lemans_pending() => Page::LeMans,
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
             Page::Events(_) => Page::Regions,
@@ -1913,6 +1950,7 @@ impl Screen {
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
             Page::Rankings { board: Board::Drivers, .. } => self.text("driver_leaderboard_title", "Driver Rankings"),
             Page::Rankings { board: Board::Teams, .. } => self.text("team_leaderboard_title", "Team Rankings"),
+            Page::RankHire(_) => self.text("driver_leaderboard_purchase_driver", "Hire driver"),
         }
     }
 
@@ -1932,6 +1970,95 @@ impl Screen {
         let at = entries.iter().position(|e| e.id == id).unwrap_or(0);
         let top = at.saturating_sub(RANK_FIND_OFFSET).min(entries.len().saturating_sub(RANK_ROWS));
         Page::Rankings { board, top, season_end }
+    }
+
+    /// `trigger_driver_leaderboard_speech` on opening the in-season Driver
+    /// Rankings (StateDriverLeaderboardSpeech, 0x59B3B0): the line chosen
+    /// by [`grid_tools::career::leaderboard::Leaderboards::driver_speech`]
+    /// and the best place kept in the save. [I] The port has no front-end
+    /// speech player: the line is logged, not played.
+    fn driver_leaderboard_speech(&mut self) -> Result<bool, String> {
+        let best = self.career.leaderboards.best_driver;
+        if let Some(name) = self.career.leaderboards.driver_speech() {
+            log_line!("drive_career version=1 event=speech name={name}");
+        }
+        if self.career.leaderboards.best_driver != best {
+            self.save()?;
+        }
+        Ok(false)
+    }
+
+    /// Hire driver on a Driver Rankings row (0x546ED0 input) [V]: the
+    /// approach is turned down (`leaderboards_driver_not_hireable`, one of
+    /// three lines), fails for money (`leaderboards_hire_funds_error`, [I]
+    /// the team mate screen's Insufficient Funds strings) or hires him;
+    /// the original then confirms on the team mate screen, the port hires
+    /// at once as that screen's own rows do and shows it.
+    fn rank_hire(&mut self, driver: i32) -> Result<bool, String> {
+        use grid_tools::career::LeaderboardHire;
+        let outcome = self.career.leaderboard_hire(&self.cat, driver);
+        log_line!("drive_career version=1 event=leaderboard_hire driver={driver} outcome={outcome:?}");
+        let name = self.driver_name(driver);
+        match outcome {
+            LeaderboardHire::Unavailable => {}
+            LeaderboardHire::Rejected => {
+                // AUTHORED: a clock seed (the port does not keep the
+                // career's generator, +0xA0).
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| d.subsec_nanos());
+                let line =
+                    self.career.rejection_line(&self.cat, |lo, hi| grid_tools::series::Mt::new(seed).range(lo, hi));
+                let fallback = [
+                    "",
+                    "[NAME] feels joining your team would be a step down.",
+                    "[NAME] doesn't want to join a less successful team in his home region.",
+                    "[NAME] prefers to continue racing at a higher licence level in his home region.",
+                ];
+                let text = self.text(
+                    &format!("leaderboards_driver_not_hireable_subtitle{line}"),
+                    fallback[(line as usize).min(3)],
+                );
+                self.message = format!(
+                    "{} {}",
+                    self.text("leaderboards_driver_not_hireable_title", "Approach Rejected!"),
+                    text.replace("[NAME]", &name).trim_end()
+                );
+            }
+            LeaderboardHire::InsufficientFunds => {
+                self.message = format!(
+                    "{}: {}",
+                    self.text("team_mate_hire_insufficient_funds_title", "Insufficient Funds"),
+                    self.text(
+                        "team_mate_hire_insufficient_funds_subtitle",
+                        "You do not have enough money to hire the selected teammate"
+                    )
+                );
+            }
+            LeaderboardHire::Hire => {
+                self.career.hire_driver(&self.cat, driver)?;
+                self.save()?;
+                log_line!("drive_career version=1 event=hired driver={driver} money={}", self.career.money);
+                self.page = Page::TeamMate;
+                self.cursor = 0;
+                self.message = format!("Hired {name}.");
+            }
+        }
+        Ok(false)
+    }
+
+    /// The Hire driver picks: the drivers on show from row `top` the button
+    /// is live for (not the player, not the team mate, a team mate slot
+    /// open), whatever the approach's outcome.
+    fn rank_hire_rows(&self, top: usize) -> Vec<(String, Action)> {
+        use grid_tools::career::LeaderboardHire;
+        self.board(Board::Drivers)
+            .iter()
+            .skip(top)
+            .take(RANK_ROWS)
+            .filter(|e| self.career.leaderboard_hire(&self.cat, e.id) != LeaderboardHire::Unavailable)
+            .map(|e| (self.rank_line(Board::Drivers, e), Action::RankHire(e.id)))
+            .collect()
     }
 
     /// A Rankings row: the place, the driver and team or the team, the
@@ -2321,6 +2448,9 @@ impl Screen {
                         ));
                     }
                     rows.push((self.sell_row(c), Action::ListCar(*i)));
+                    if let Some(row) = self.car_livery_row(c.vehicle_id) {
+                        rows.push(row);
+                    }
                 }
             }
             Page::Ebay(_) => {
@@ -2388,7 +2518,16 @@ impl Screen {
                 if season_end {
                     return rows;
                 }
+                // Hire driver: in-season driver board only, greyed (left
+                // out) while no driver on show can be approached.
+                if board == Board::Drivers && !self.rank_hire_rows(top).is_empty() {
+                    rows.push((
+                        self.text("driver_leaderboard_purchase_driver", "Hire driver"),
+                        Action::Go(Page::RankHire(top)),
+                    ));
+                }
             }
+            Page::RankHire(top) => rows.extend(self.rank_hire_rows(*top)),
             Page::SeasonStart => return vec![("Continue".into(), Action::Go(Page::Home))],
             Page::LeMans => {
                 rows.push((
@@ -2470,6 +2609,56 @@ impl Screen {
 
     fn stem(&self, vehicle_id: i32) -> String {
         self.cat.vehicles.get(&vehicle_id).map_or(format!("car {vehicle_id}"), |v| v.stem.clone())
+    }
+
+    /// The livery the team's cars of `vehicle_id` race in: the chosen mod
+    /// livery while a mod still supplies it, else 0 (the team livery).
+    fn car_livery(&self, vehicle_id: i32) -> usize {
+        let stem = self.stem(vehicle_id);
+        self.career
+            .mod_liveries
+            .get(&vehicle_id)
+            .copied()
+            .filter(|n| self.extra_liveries.get(&stem).is_some_and(|e| e.iter().any(|(m, _)| m == n)))
+            .unwrap_or(0)
+    }
+
+    /// A livery's name on the Car page: the team livery or the mod folder.
+    fn livery_name(&self, stem: &str, livery: usize) -> String {
+        self.extra_liveries
+            .get(stem)
+            .and_then(|e| e.iter().find(|(n, _)| *n == livery))
+            .map_or_else(|| "Team livery".to_owned(), |(_, m)| m.clone())
+    }
+
+    /// Keeps `livery` for the team's cars of `vehicle_id` (0: the team
+    /// livery) and saves.
+    fn set_car_livery(&mut self, vehicle_id: i32, livery: usize) -> Result<bool, String> {
+        if livery == 0 {
+            self.career.mod_liveries.remove(&vehicle_id);
+        } else {
+            self.career.mod_liveries.insert(vehicle_id, livery);
+        }
+        self.save()?;
+        log_line!("drive_career version=1 event=car_livery vehicle={vehicle_id} livery={livery}");
+        let stem = self.stem(vehicle_id);
+        self.message = format!("The {stem} races in {}.", self.livery_name(&stem, livery));
+        Ok(false)
+    }
+
+    /// The Car page's Livery row when mods add liveries for the model: it
+    /// shows the current one and steps to the next (team livery, then each
+    /// mod livery in number order).
+    fn car_livery_row(&self, vehicle_id: i32) -> Option<(String, Action)> {
+        let stem = self.stem(vehicle_id);
+        let extras = self.extra_liveries.get(&stem).filter(|e| !e.is_empty())?;
+        let options: Vec<usize> = std::iter::once(0).chain(extras.iter().map(|(n, _)| *n)).collect();
+        let now = self.car_livery(vehicle_id);
+        let k = options.iter().position(|&n| n == now).unwrap_or(0);
+        Some((
+            format!("Livery: {}", self.livery_name(&stem, now)),
+            Action::CarLivery(vehicle_id, options[(k + 1) % options.len()]),
+        ))
     }
 
     /// One eBay offer: the history the buy screen shows (`ebay_buy_screen_*`
@@ -2797,6 +2986,9 @@ impl Screen {
                 lines.extend(self.totals_lines(self.career.season_totals()));
                 lines.push(String::new());
                 lines.push("Continue: the driver and team rankings, then the new season.".into());
+            }
+            Page::RankHire(_) => {
+                lines.push("Hire driver: pick a driver on show to approach for your team.".into());
             }
             Page::Rankings { board, top, .. } => {
                 let entries = self.board(*board);
@@ -3203,7 +3395,11 @@ impl Screen {
                 &self.career,
                 grid_tools::career::field::Entry::Event(offer.event_id),
                 &offer.car,
-                0,
+                self.cat
+                    .vehicles
+                    .iter()
+                    .find(|(_, v)| v.stem == offer.car)
+                    .map_or(0, |(&id, _)| self.car_livery(id)),
                 &offer.races,
                 |p| grid_formats::game_fs::exists(root.join(p)),
                 seed,
@@ -3590,7 +3786,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         team_fee: None,
         used: Vec::new(),
         sounds: Vec::new(),
+        extra_liveries: BTreeMap::new(),
     };
+    screen.extra_liveries = mod_liveries(&screen.cat, &root);
     screen.collect()?;
     screen.page = screen.landing(screen.page.clone());
     screen.refresh_offers(&routes, &labels, &root);
@@ -4099,11 +4297,14 @@ fn act(
             // Finding and paging keep the cursor on its row.
             let same = matches!((&screen.page, &page),
                 (Page::Rankings { board: a, .. }, Page::Rankings { board: b, .. }) if a == b);
+            let opened_drivers = !same
+                && !matches!(screen.page, Page::RankHire(_))
+                && matches!(page, Page::Rankings { board: Board::Drivers, season_end: false, .. });
             screen.page = page;
             if !same {
                 screen.cursor = usize::from(screen.page.saved_event_prompt());
             }
-            Ok(false)
+            if opened_drivers { screen.driver_leaderboard_speech() } else { Ok(false) }
         }
         Action::Start(i, car) => screen.start(i, &car).and_then(|()| screen.go()).map(|()| true),
         Action::TakeOffer(i) => screen.take_offer(i).and_then(|()| screen.go()).map(|()| true),
@@ -4157,6 +4358,7 @@ fn act(
                 false
             })
         }
+        Action::CarLivery(vehicle, livery) => screen.set_car_livery(vehicle, livery),
         Action::BuyUsed(i) => {
             let s = &mut *screen;
             match s.used.get(i).cloned() {
@@ -4232,6 +4434,7 @@ fn act(
                     false
                 })
         }
+        Action::RankHire(driver) => screen.rank_hire(driver),
         Action::PlaceSponsor(slot, offer) => {
             let s = &mut *screen;
             s.career.place_in_slot(offer, slot).and_then(|()| s.save()).map(|()| {
@@ -4388,6 +4591,7 @@ fn page_name(page: &Page) -> String {
         Page::Livery(_) => "livery".into(),
         Page::SeasonEnd => "season_end".into(),
         Page::Rankings { board, top, .. } => format!("rankings:{}:{top}", format!("{board:?}").to_lowercase()),
+        Page::RankHire(top) => format!("rank_hire:{top}"),
         Page::SeasonStart => "season_start".into(),
         Page::LeMans => "lemans".into(),
         Page::ConfirmSkipLeMans => "confirm_skip_lemans".into(),
@@ -5445,6 +5649,85 @@ speech_event_wins = 0
     /// The sponsor designer pages (F808): eight slots; a slot lists the
     /// available offers best first, with Remove and Swap only when filled;
     /// Remove opens a Yes/No popup; Swap lists the other seven slots.
+    /// Mod liveries in the career (docs/MODS.md section 5): the Car page of
+    /// a model a mod adds liveries for steps through the team livery and
+    /// each mod livery; the choice is saved, the player's car in the
+    /// team's events wears it and the race profile names it.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_mod_livery_chosen_on_the_car_page_reaches_the_race() {
+        use grid_tools::career::state::OwnedCar;
+        let (cat, routes, root) = catalogue();
+        let mut career = new_career(&cat);
+        career.add_money(&cat, cat.start_money);
+        career.cars.push(OwnedCar {
+            vehicle_id: 9,
+            livery: 0,
+            race_wins: 0,
+            event_wins: 0,
+            major_crashes: 0,
+            odometer_m: 0.0,
+        });
+        let car = career.cars.len() - 1;
+        let dir = std::env::temp_dir().join(format!("grid-career-livery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Screen {
+            cat,
+            career,
+            offers: Vec::new(),
+            driver_offers: Vec::new(),
+            current: None,
+            saved_unfinished: false,
+            page: Page::Car(car),
+            cursor: 0,
+            repeat: Repeat::default(),
+            dir: dir.clone(),
+            message: String::new(),
+            labels: Labels::default(),
+            root: root.clone(),
+            team_region: None,
+            team_fee: None,
+            used: Vec::new(),
+            sounds: Vec::new(),
+            extra_liveries: BTreeMap::new(),
+        };
+        assert_eq!(s.stem(9), "bmw");
+        // Without a mod livery the page has no Livery row.
+        assert!(!s.actions().iter().any(|(_, a)| matches!(a, Action::CarLivery(..))));
+        s.extra_liveries.insert("bmw".into(), vec![(20, "my-mod".into()), (21, "other".into())]);
+        let row = |s: &Screen| s.actions().into_iter().find(|(_, a)| matches!(a, Action::CarLivery(..))).unwrap();
+        assert_eq!(row(&s), ("Livery: Team livery".to_owned(), Action::CarLivery(9, 20)));
+        s.set_car_livery(9, 20).unwrap();
+        assert_eq!(s.message, "The bmw races in my-mod.");
+        assert_eq!(row(&s), ("Livery: my-mod".to_owned(), Action::CarLivery(9, 21)));
+        s.set_car_livery(9, 21).unwrap();
+        assert_eq!(row(&s).1, Action::CarLivery(9, 0));
+        s.set_car_livery(9, 20).unwrap();
+        let saved = grid_tools::career::save::load(&dir.join(SAVE)).unwrap();
+        assert_eq!(saved.mod_liveries, BTreeMap::from([(9, 20)]));
+        // A livery whose mod is gone falls back to the team livery.
+        let mods = std::mem::take(&mut s.extra_liveries);
+        assert_eq!(s.car_livery(9), 0);
+        s.extra_liveries = mods;
+        assert_eq!(s.car_livery(9), 20);
+        // bmw_si_tour with the team's BMW: the player's car is livery 20 and
+        // the profile says so.
+        s.refresh_offers(&routes, &Labels::default(), &root);
+        let index = s.offers.iter().position(|o| o.event_id == 7).expect("bmw_si_tour offered");
+        s.start(index, "bmw").unwrap();
+        let e = s.current.as_ref().unwrap();
+        assert_eq!((e.field[0].entrant, e.field[0].livery), (Entrant::Player, 20));
+        let profile = field_profile(&e.field, &e.races[0], None);
+        assert!(profile.contains("\ncar = bmw\nlivery = 20\n"), "{profile}");
+        let mut set = crate::settings::Settings::new();
+        set.apply(&profile, Path::new(".")).unwrap();
+        assert_eq!(set.livery, Some(20));
+        // Back on the team livery the line is left out.
+        s.set_car_livery(9, 0).unwrap();
+        assert!(s.career.mod_liveries.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn the_sponsor_designer_lists_slots_replacements_remove_and_swap() {
@@ -5471,6 +5754,7 @@ speech_event_wins = 0
             team_fee: None,
             used: Vec::new(),
             sounds: Vec::new(),
+            extra_liveries: BTreeMap::new(),
         };
         let rows = s.actions();
         assert_eq!(rows.len(), SPONSOR_SLOTS + 1, "{rows:?}");
@@ -5526,6 +5810,7 @@ speech_event_wins = 0
             team_fee: None,
             used: Vec::new(),
             sounds: Vec::new(),
+            extra_liveries: BTreeMap::new(),
         };
         assert_eq!(s.landing(Page::Home), Page::TeamName(String::new()));
         s.page = Page::TeamName(String::new());
@@ -5596,6 +5881,54 @@ speech_event_wins = 0
         assert_eq!(s.parent(), Some(Page::Team));
         let next = s.actions().into_iter().find(|(l, _)| l == "Next" || l == "Previous");
         assert!(next.is_some(), "{:?}", s.actions());
+        // Opening the in-season driver board stores the player's best place
+        // (StateDriverLeaderboardSpeech) in the save.
+        s.career.leaderboards.best_driver = None;
+        s.driver_leaderboard_speech().unwrap();
+        assert_eq!(s.career.leaderboards.best_driver, s.career.leaderboards.player_place());
+        // Hire driver: on the in-season driver board once a team mate can be
+        // hired; every driver on show but the player can be approached.
+        let europe = &mut s.career.reputation[Region::Europe as usize];
+        *europe = (*europe).max(s.cat.ranks[1].reputation_to_unlock);
+        assert!(s.career.can_hire(&s.cat));
+        let Some((label, Action::Go(pick @ Page::RankHire(_)))) =
+            s.actions().into_iter().find(|(_, a)| matches!(a, Action::Go(Page::RankHire(_))))
+        else {
+            panic!("{:?}", s.actions())
+        };
+        assert_eq!(label, "Hire driver");
+        s.page = pick;
+        assert_eq!(s.parent().map(|p| matches!(p, Page::Rankings { board: Board::Drivers, season_end: false, .. })), Some(true));
+        let picks: Vec<i32> = s
+            .actions()
+            .into_iter()
+            .filter_map(|(_, a)| if let Action::RankHire(id) = a { Some(id) } else { None })
+            .collect();
+        assert_eq!(picks.len(), RANK_ROWS - 1, "{:?}", s.actions());
+        assert!(!picks.contains(&grid_tools::career::leaderboard::PLAYER));
+        // Without money every approach is turned down or fails for funds.
+        s.career.money = 0;
+        s.rank_hire(picks[0]).unwrap();
+        assert!(
+            s.message.starts_with("Approach Rejected! ") || s.message.starts_with("Insufficient Funds"),
+            "{}",
+            s.message
+        );
+        assert!(matches!(s.page, Page::RankHire(_)));
+        // A pool driver within the player's rank is hired and shown.
+        s.career.money = 100_000_000;
+        let ok = s
+            .cat
+            .hireable
+            .iter()
+            .map(|h| h.driver_id)
+            .find(|&id| s.career.leaderboard_hire(&s.cat, id) == grid_tools::career::LeaderboardHire::Hire)
+            .expect("a hireable driver");
+        s.rank_hire(ok).unwrap();
+        assert_eq!(s.page, Page::TeamMate);
+        assert_eq!(s.career.team_mate.as_ref().map(|t| t.driver_id), Some(ok));
+        assert!(s.message.starts_with("Hired "), "{}", s.message);
+        s.page = s.rank_page(Board::Drivers, grid_tools::career::leaderboard::PLAYER, false);
         assert!(s.career.end_season());
         assert_eq!(s.career.season_number, 2);
         assert_eq!(s.landing(Page::Home), Page::Home);

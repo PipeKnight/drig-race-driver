@@ -225,9 +225,10 @@ pub fn apply(
     car_model: &[usize],
     car: &mut super::Car,
     teammate: Option<usize>,
+    paint_player: bool,
     design: &Design,
 ) -> Result<usize, Box<dyn Error>> {
-    let player = available(root, &models[0])
+    let player = (paint_player && available(root, &models[0]))
         .then(|| load(root, &models[0], if car.track { "car0/" } else { "" }, design))
         .transpose()?;
     let mate = match teammate.filter(|&k| k > 0 && k <= car.liveries.len()) {

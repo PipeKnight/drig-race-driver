@@ -189,6 +189,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
 | [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
 | [F1132](log/F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
 | [F1131](log/F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
@@ -248,7 +249,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1077](log/F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
 | [F1076](log/F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
 | [F1075](log/F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
-| [F1074](log/F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

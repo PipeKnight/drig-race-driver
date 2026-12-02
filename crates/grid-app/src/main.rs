@@ -3072,7 +3072,9 @@ fn scene_app(
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     if let Some(design) = &profile.team_livery {
-        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, design) {
+        // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
+        let paint_player = player_livery < livery_count(&root, &player_car);
+        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
             Ok(painted) => println!("team_livery_applied cars={painted}"),
             Err(error) => eprintln!("team livery skipped: {error}"),
         }
