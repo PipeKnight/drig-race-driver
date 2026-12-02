@@ -1889,6 +1889,7 @@ struct Live {
     display: Handle<OsdDisplay>,
     window_size: UVec2,
     size: UVec2,
+    overlay: FrameOverlay,
     /// The board the entities were last set up for.
     board: Option<Board>,
     /// The event the drawn screen plays and how long it has run.
@@ -2091,6 +2092,7 @@ fn spawn(
         display,
         window_size: UVec2::ZERO,
         size: UVec2::ZERO,
+        overlay: FrameOverlay::Fitted,
         board: None,
         play: None,
     });
@@ -2283,16 +2285,33 @@ fn results_frame(window: UVec2) -> UVec2 {
     UVec2::new(width as u32, height as u32)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameOverlay {
+    Fitted,
+    OrdinaryResults,
+    Replay,
+}
+
+/// Settled opaque bands plus the inner `scroller_bg` strips. The latter
+/// span 31 of the overlay camera's 951.722 units of vertical coverage.
+fn results_bands() -> (f32, f32, f32) {
+    let (top, bottom) = crate::transition::bar_shares(0.);
+    (top * 100., bottom * 100., 31. * 100. / 951.722)
+}
+
 /// Composite Results at its fitted size. Other post-race screens use their
 /// existing full-window view.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn resize(
     live: Option<ResMut<Live>>,
+    post: Res<crate::post_race::PostRace>,
+    replay: Option<Res<crate::replay::Replay>>,
     viewer: Query<&Camera, (With<crate::ViewerCamera>, Without<ResultsCamera>)>,
     ui: Query<&Camera, (With<IsDefaultUiCamera>, Without<ResultsCamera>)>,
     mut images: ResMut<Assets<Image>>,
     mut displays: ResMut<Assets<OsdDisplay>>,
     mut projection: Query<&mut Projection, With<ResultsCamera>>,
-    mut nodes: Query<(&mut Node, &mut Visibility)>,
+    mut nodes: Query<(&mut Node, &mut Visibility, Option<&mut BackgroundColor>)>,
 ) {
     let (Some(mut live), Some(camera)) = (live, ui.iter().next().or(viewer.iter().next())) else {
         return;
@@ -2305,25 +2324,56 @@ fn resize(
     } else {
         window_size
     };
-    if window_size == live.window_size && size == live.size {
+    let overlay = if post.shows_results() && post.uses_generic_offline_results() {
+        if replay.as_ref().is_some_and(|replay| replay.owns_input()) {
+            FrameOverlay::Replay
+        } else {
+            FrameOverlay::OrdinaryResults
+        }
+    } else {
+        FrameOverlay::Fitted
+    };
+    if window_size == live.window_size && size == live.size && overlay == live.overlay {
         return;
     }
     live.window_size = window_size;
+    live.overlay = overlay;
     let scale = 100. * size.as_vec2() / window_size.as_vec2();
     let margin = (Vec2::splat(100.) - scale) * 0.5;
-    if let Ok((mut node, _)) = nodes.get_mut(live.nodes[1]) {
+    if let Ok((mut node, ..)) = nodes.get_mut(live.nodes[1]) {
         node.left = percent(margin.x);
         node.top = percent(margin.y);
         node.width = percent(scale.x);
         node.height = percent(scale.y);
     }
-    for (entity, (left, top, width, height)) in live.matte.into_iter().zip([
-        (0., 0., 100., margin.y),
-        (0., 100. - margin.y, 100., margin.y),
-        (0., margin.y, margin.x, scale.y),
-        (100. - margin.x, margin.y, margin.x, scale.y),
-    ]) {
-        if let Ok((mut node, mut visibility)) = nodes.get_mut(entity) {
+    let (matte, dim_top, dim_bottom) = match overlay {
+        FrameOverlay::OrdinaryResults => {
+            let (top, bottom, strip) = results_bands();
+            ([
+                (0., 0., 100., top, 1.),
+                (0., top, 100., strip, 0.85),
+                (0., 100. - bottom - strip, 100., strip, 0.85),
+                (0., 100. - bottom, 100., bottom, 1.),
+            ], top + strip, bottom + strip)
+        }
+        FrameOverlay::Fitted => ([
+            (0., 0., 100., margin.y, 1.),
+            (0., 100. - margin.y, 100., margin.y, 1.),
+            (0., margin.y, margin.x, scale.y, 1.),
+            (100. - margin.x, margin.y, margin.x, scale.y, 1.),
+        ], 0., 0.),
+        FrameOverlay::Replay => ([(0., 0., 0., 0., 0.); 4], 0., 0.),
+    };
+    if let Ok((mut dim, ..)) = nodes.get_mut(live.nodes[0]) {
+        // The strips attenuate the world once, outside the board's dim.
+        dim.top = percent(dim_top);
+        dim.height = percent(100. - dim_top - dim_bottom);
+    }
+    for (entity, (left, top, width, height, alpha)) in live.matte.into_iter().zip(matte) {
+        if let Ok((mut node, mut visibility, colour)) = nodes.get_mut(entity) {
+            if let Some(mut colour) = colour {
+                colour.set_if_neq(BackgroundColor(Color::srgba(0., 0., 0., alpha)));
+            }
             node.left = percent(left);
             node.top = percent(top);
             node.width = percent(width);
@@ -2362,6 +2412,16 @@ fn drop_sun_cascades(art: Query<Entity, With<ResultsCamera>>, mut lights: Query<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_results_bands_match_the_reference_window() {
+        let (top, bottom, strip) = results_bands();
+        let pixels = |share| share * 1024. / 100.;
+        let edges = [top, top + strip, 100. - bottom - strip, 100. - bottom];
+        for (share, expected) in edges.into_iter().zip([141.75, 174.92, 838.21, 871.30]) {
+            assert!((pixels(share) - expected).abs() < 0.4);
+        }
+    }
     use crate::post_race::View;
 
     const ROW: &str = "gadget/list_items=0";
