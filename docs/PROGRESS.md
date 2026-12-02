@@ -64,6 +64,25 @@ objdiff, and found through reccmp-style address annotations. None of these proje
 content or scenario measure; those two are DRIG's own, because a behavioural port can cover code
 without the game working.
 
+### Measuring machine-code matches separately
+
+The original Windows `grid.exe` is a linked 32-bit x86 PE. An objdiff pilot needs two
+relocatable x86 objects for the same unit. Keep the unpacked reference binary and the
+extracted object private. Record its build ID or SHA-256, the unit's original address
+range, and the symbol and relocation mappings used to extract it. Build the matching
+source unit for 32-bit x86 COFF with a recorded compiler, flags and calling convention.
+Start with one small leaf function whose boundaries and inputs are already verified.
+
+Point `target_path` at the reference object and `base_path` at the candidate in a local
+`objdiff.json`, with both build switches off if the two files are already built. Run
+`objdiff-cli report generate -p PATH_TO_PROJECT -o report.json`. Check the mapped symbols
+and report both the number of comparable functions and the exact-match count. Keep the
+pilot's denominator local to the units actually compared.
+
+This comparison can run on macOS, Linux or Windows. The arm64 macOS objdiff CLI can
+compare x86 COFF inputs. A Windows setup may help when the original compiler or the
+team's unpacked Ghidra project is hosted there.
+
 ## 3. Code
 
 ### 3.1 Inputs
