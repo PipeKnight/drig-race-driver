@@ -738,8 +738,8 @@ A/B on 2026-12-02 01:00–01:37, the workspace suite of the full gate, one build
 - **Equally strict.** A target selection (`--lib`, `--bins`, `--bin`, `--test`) runs no doctests in
   either runner, so the gate's selector commands lose nothing. `--run-ignored all` is
   `--include-ignored`; `--no-fail-fast` keeps going after a failure; nextest exits 100 when a test
-  fails, so the step fails. Nextest retries nothing by default (no `.config/nextest.toml`), so a
-  flaky test still fails the gate.
+  fails, so the step fails. Nextest retries no test except the GPU-device tests below (two retries,
+  named in the step status), so any other flaky test still fails the gate.
 - **Faster:** 45 % less wall time for the test run (187.5 s → 103.6 s). libtest runs the 21 binaries
   one after another and the grid-app binary (1108 tests, 95 s) and grid-tools (427 tests, 70 s) one
   after the other; nextest runs every test as its own process, all binaries together.
@@ -756,8 +756,10 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
   output (it printed "Finished ... in 0.70s", nothing recompiled).
 - A run step whose command names its targets and ends in `-- --include-ignored` becomes
   `cargo nextest run <same selection> --run-ignored all`: test-workspace, test-grid-formats,
-  test-grid-tools, test-grid-tools-bins, test-grid-world. test-grid-app has no target selection
-  and runs grid_android's doctests, so it stays `cargo test`.
+  test-grid-tools, test-grid-tools-bins, test-grid-world, and since the GPU follow-up below also
+  test-grid-app (`--lib --bins --test *`). Its lib is a cdylib, which has no doctests, so the set
+  of tests is the same as plain `cargo test -p grid-app`; the old note that it ran grid_android's
+  doctests was wrong (its log has no Doc-tests section).
 - The step status reads nextest's `Summary [...] N tests run: N passed` line (`(N passed,
   M failed, nextest)`); the pass cache keys on the converted command, so the first gate after the
   switch reruns a step once.
@@ -766,6 +768,53 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
   seconds" lines do.
 - Fallback: without cargo-nextest (another PC, a fresh profile) the gate runs `cargo test` as
   before; `GRID_TEST_RUNNER=cargo` forces it (for a comparison or if nextest misbehaves).
+
+GPU-device tests run alone, with a bounded retry (`.config/nextest.toml`, F1090 follow-up,
+2 December 2026). After the switch, `grid-app::bin_buffer_upload bin_buffers_follow_scene_changes`
+aborted with 0xc0000005 in nearly every full gate (three of career13's, three of fervent-edison's
+on 2 December). WER event 1000 names the NVIDIA D3D12 user-mode driver `nvwgf2umx.dll`
+32.0.16.2101 at +0x804076/+0x8040b2, the same fault F922 moved out of the grid-app unit-test
+process. The test builds eight Bevy apps in one process: one stays alive, and seven fresh ones each
+open and drop a device. Beside the parallel suite, each device creation took 22–76 s instead of
+under 1 s, and the abort came after 165–281 s, when every other GPU test had long finished. The
+same signature also hit the test alone under the gpu lock (spatial-audio, 2 of 3 that evening) and
+on 2026-12-01 before nextest (F1055). So the cause is driver/GPU state plus load, not parallelism
+alone. The config:
+
+- the `gpu` test group (`max-threads = 1`) with `threads-required = "num-test-threads"`: every test
+  that opens a device (the seven grid-app integration test files and the in-binary
+  `in_own_process` tests) runs alone, as under `cargo test`;
+- `retries = 2` for those tests only. A test that passes only on a retry is FLAKY in nextest's
+  summary, and prepush appends `[N flaky, passed on a retry: ...]` to the step status, so a retry
+  shows in the gate verdict and the log entry quoting it. A third failure fails the gate. No other
+  test is retried.
+- `gpu_test_process::tests::device_tests_run_alone_under_nextest` fails when a unit test calling
+  `in_own_process`, or an integration test file that opens a device, is not covered by the
+  override, or when a retry setting appears anywhere else.
+
+Measurements on 2026-12-02 evening: one gpu-lock hold, the gate's workspace nextest command, the
+same release build. Other sessions' builds ran meanwhile. The logs and the script
+(`local/gpu-group/measure.ps1`, which samples available memory, commit and CPU every 2 s) are in
+the fervent-edison worktree.
+
+| Run | Setting | Result |
+|---|---|---|
+| base-full | no config, whole suite in parallel | bin_buffer_upload ABORT after 306.5 s; min available 5.2 GiB, peak commit 66.8 GB |
+| base-load | no config; the suite without the GPU tests, with bin_buffer_upload looped beside it (no other GPU test running) | 1st run ABORT after 228 s, then 2 passes (14 s, 16 s) |
+| base-gpuonly ×2 | no config; the 8 grid-app integration tests in parallel, nothing else | 2/2 pass, 13.5 s / 14.1 s |
+| fixed-full ×3 | `.config/nextest.toml` | 3/3 pass (2040 tests), no retry used; bin_buffer_upload alone in 12.4 s / 12.1 s / 65.2 s; suite 289–430 s; min available 7.2 / 6.4 / 0.4 GiB |
+
+Concurrent device creation by itself did not fault: the GPU tests in parallel passed. Load
+beside the test did: the fault came with no other GPU test running. Memory exhaustion is not
+the trigger either. base-full faulted with 5.2 GiB available, while fixed-full-3 passed with
+0.4 GiB at its low point. Nextest's peak memory, measured this time (F1090 left it open): machine
+commit 60–68 GB during a suite run, with other sessions' builds included. The first full gate
+with the config (F1090 follow-up's log entry) passed with one reported retry: bin_buffer_upload
+aborted after 34 s while it ran alone, then passed in 15.9 s. Running alone lowers the fault
+rate but does not remove it, so the retry is needed. The crate tier's test-grid-app still ran
+plain `cargo test` then, and bin_buffer_upload aborted there (alone, no retry) in the push's
+precheck (`local/prepush/20261202-233041`); test-grid-app now runs through nextest too. The base runs also failed the new scanner test,
+because no config was there; that is the guard working.
 
 ## Build and test cost — 16 October 2026
 

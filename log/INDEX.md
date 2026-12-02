@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1125](F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
 | [F1123](F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
 | [F1122](F1122.md) | 2026-12-02 | Frame hitch counters for the shared main and render stall (F1111 step 1) |

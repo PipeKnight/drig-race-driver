@@ -6,8 +6,12 @@
 //! after the one unit test that opens real devices had finished, while
 //! unrelated CPU tests ran in parallel; the fault killed the whole libtest
 //! process. The game opens one device per process and keeps it
-//! (`front_end_host`), and so do the GPU integration tests (`tests/`, one
-//! process each). Here every test body that creates a device runs in a fresh
+//! (`front_end_host`); the GPU integration tests (`tests/`) are processes of
+//! their own, though `bin_buffer_upload` opens a fresh app's device several
+//! times. Under cargo-nextest every test that opens a device also runs alone
+//! (`.config/nextest.toml`, [`tests::device_tests_run_alone_under_nextest`]):
+//! the same fault hit `bin_buffer_upload` beside the parallel suite (F1090
+//! follow-up). Here every test body that creates a device runs in a fresh
 //! run of the same test binary filtered to that one test, so the driver's
 //! device state and threads live and die with a process that does nothing
 //! else. The parent waits, echoes the child's output (libtest captures it)
@@ -125,5 +129,70 @@ mod tests {
         assert!(modules > 300, "found only {modules} test modules: the scan is broken");
         assert!(with_device >= 1, "the scan no longer finds pane_slab's device test");
         assert!(outside.is_empty(), "these test modules open a GPU device in the shared test process: {outside:?}");
+    }
+
+    /// The name of the function around byte `at` of `text`.
+    fn enclosing_fn(text: &str, at: usize) -> Option<String> {
+        let start = text[..at].rfind("fn ")? + 3;
+        let name: String = text[start..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// Every test that opens a GPU device runs alone under cargo-nextest: the
+    /// gate's `gpu` override in `.config/nextest.toml` names each unit test
+    /// that calls `in_own_process` and covers each integration test file that
+    /// opens a device (F1090 follow-up: the NVIDIA driver faulted when one ran
+    /// beside the rest of the suite).
+    #[test]
+    fn device_tests_run_alone_under_nextest() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");
+        let config_path = crates.parent().expect("the workspace").join(".config").join("nextest.toml");
+        let config = grid_formats::game_fs::read_to_string(&config_path).expect("read .config/nextest.toml");
+        let filter = config
+            .lines()
+            .find(|l| l.trim_start().starts_with("filter") && l.contains("kind(test)"))
+            .expect("the gpu override's filter line");
+        assert!(config.contains("test-group = 'gpu'") && config.contains("threads-required = 'num-test-threads'"));
+        // The retry is bounded and only for these tests (prepush names a test that needed one).
+        let retries: Vec<&str> =
+            config.lines().map(str::trim).filter(|l| !l.starts_with('#') && l.contains("retries")).collect();
+        assert_eq!(retries, ["retries = 2"], "one bounded retry setting, in the gpu override only");
+        assert!(config.find("retries = 2") > config.find("[[profile.default.overrides]]"), "retries outside the gpu override");
+        let (mut unit, mut integration, mut missing) = (0, 0, Vec::new());
+        for entry in std::fs::read_dir(crates).expect("list the crates").flatten() {
+            let package = entry.file_name().to_string_lossy().into_owned();
+            let mut files = Vec::new();
+            rust_files(&entry.path().join("src"), &mut files);
+            for file in &files {
+                let text = grid_formats::game_fs::read_to_string(file).expect("read a source file");
+                if file.ends_with("gpu_test_process.rs") {
+                    continue;
+                }
+                for (at, _) in text.match_indices("in_own_process(") {
+                    let name = enclosing_fn(&text, at).expect("the test around in_own_process");
+                    unit += 1;
+                    if !filter.contains(&format!("::{name})")) {
+                        missing.push(format!("{package} unit test {name}"));
+                    }
+                }
+            }
+            let mut tests = Vec::new();
+            rust_files(&entry.path().join("tests"), &mut tests);
+            for file in &tests {
+                let text = grid_formats::game_fs::read_to_string(file).expect("read a test source");
+                if !DEVICE.iter().any(|call| text.contains(call)) {
+                    continue;
+                }
+                integration += 1;
+                let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                let whole_package = filter.contains(&format!("package({package}) & (kind(test)"));
+                if !whole_package && !filter.contains(&format!("binary_id({package}::{stem})")) {
+                    missing.push(format!("{package} integration test {stem}"));
+                }
+            }
+        }
+        println!("device tests: {unit} unit, {integration} integration files");
+        assert!(unit >= 2 && integration >= 7, "the scan no longer finds the known device tests: {unit} unit, {integration} integration");
+        assert!(missing.is_empty(), "these device tests are not in the gpu override of .config/nextest.toml: {missing:?}");
     }
 }

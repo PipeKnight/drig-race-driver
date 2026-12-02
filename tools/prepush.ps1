@@ -85,13 +85,17 @@ does: a non-zero exit or a caught wgpu error fails it. A lock is given back afte
 
 Test runner (F994 item 6, F1090): when cargo-nextest is
 installed (`cargo nextest`, ~\.cargo\bin) the test runs that name their targets (--lib, --bins,
---bin, --test: test-workspace, test-grid-formats, test-grid-tools*, test-grid-world) run as
+--bin, --test: test-workspace, test-grid-app, test-grid-formats, test-grid-tools*, test-grid-world) run as
 `cargo nextest run <same selection> --no-fail-fast --run-ignored all`: the same tests (a target
 selection runs no doctests), each in its own process, binaries in parallel instead of one after
 another (workspace suite 187.5 s -> 103.6 s, docs/TOOLCHAIN.md "Test runner"). The compile steps
-stay `cargo test ... --no-run`; nextest reuses their output. A run without a target selection
-(test-grid-app, which includes grid_android's doctests) stays `cargo test`. GRID_TEST_RUNNER=cargo
+stay `cargo test ... --no-run`; nextest reuses their output. test-grid-app names its targets
+too (--lib --bins --test *): its lib is a cdylib, which has no doctests, so this is the same set
+of tests as plain `cargo test -p grid-app`, and its GPU tests get the nextest.toml rules below
+(under plain cargo test bin_buffer_upload aborted alone with no retry, 2 December). GRID_TEST_RUNNER=cargo
 forces cargo test everywhere; without cargo-nextest the gate runs cargo test as before.
+.config/nextest.toml runs the tests that open a GPU device alone, with two retries for those only;
+a test that passed only on a retry is named in the step status ("N flaky, passed on a retry").
 
 Android Clippy (L11 of docs/LEFTOVER_AUDIT_2026-12-02.md): whenever the render smoke runs
 (grid-app in the crate tier, the workspace and full tiers), the gate also runs
@@ -403,7 +407,7 @@ function Add-Test([string]$Name, [string]$Command, [double]$Minutes) { $tests.Ad
 # route 0 with the Donington scene objects, looking at skinned armco (10-60 s; the start view has
 # no skinned mesh in frame and passed the faulty F710 build).
 $renderArgs = '--route tracks/usa/washington/route_0 --scene donington --camera 214,2.4,874 --look-at 223,1.0,893'
-$appTest = 'test --release -p grid-app --no-fail-fast -- --include-ignored'
+$appTest = 'test --release -p grid-app --lib --bins --test * --no-fail-fast -- --include-ignored'
 $formatsTest = 'test --release -p grid-formats --lib --test * --no-fail-fast -- --include-ignored'
 $renderSmoke = $false; $raceSoak = $false
 Add-Step 'sanity' 'sanity' 'diff --check, Markdown links, script parse, log tool' ''
@@ -838,6 +842,12 @@ foreach ($s in $steps) {
             $fails = if ($nx -match '(\d+) failed') { [int]$Matches[1] } else { 0 }
             $nxPassed = [int]([regex]::Match($nx, 'run: (\d+) passed').Groups[1].Value)
             $status += " ($nxPassed passed, $fails failed, nextest)"
+            # A GPU test that passed only on a retry (.config/nextest.toml) is named, never silent.
+            $flaky = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\s*FLAKY ' } | ForEach-Object { ($_ -replace '^\s*FLAKY\s+(\S+)\s+\[[^\]]*\]\s+(\([^)]*\)\s+)?', 'retry $1: ').Trim() } | Sort-Object -Unique)
+            if ($nx -match '(\d+) flaky' -or $flaky.Count) {
+                $n = if ($nx -match '(\d+) flaky') { [int]$Matches[1] } else { $flaky.Count }
+                $status += " [$n flaky, passed on a retry: $($flaky -join '; ')]"
+            }
         } elseif ($summary.Count) {
             $passed = 0; $fails = 0
             foreach ($l in $summary) { if ($l -match '(\d+) passed; (\d+) failed') { $passed += [int]$Matches[1]; $fails += [int]$Matches[2] } }
