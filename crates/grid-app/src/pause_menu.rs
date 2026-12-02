@@ -158,6 +158,9 @@ pub struct Options {
     /// Advanced controls, percent: steering, accelerate and brake dead zone
     /// and saturation.
     pub tunes: [[u8; 2]; 3],
+    /// `[sound] hrtf`: the port's optional binaural headphone mode (no counterpart in
+    /// the original; off by default). It takes effect at the next race start.
+    pub hrtf: bool,
 }
 
 impl Default for Options {
@@ -175,6 +178,7 @@ impl Default for Options {
             minimap: true,
             dials: true,
             tunes: [[20, 100], [0, 100], [0, 100]],
+            hrtf: false,
         }
     }
 }
@@ -241,6 +245,7 @@ enum Field {
     Tune(usize, usize),
     Linearity,
     MultiTurn,
+    Hrtf,
 }
 
 const SOUND: [(&str, Field); 3] = [
@@ -266,9 +271,14 @@ const ADVANCED: [(&str, Field); 8] = [
     ("900_degree_mode_toggle_header", Field::MultiTurn),
 ];
 
+/// The port's own Sound Setup row after the original three: the optional binaural
+/// headphone mode (`[sound] hrtf`). Its label is not in the language table.
+const HRTF_LABEL: &str = "3D headphones (HRTF)";
+const SOUND_ROWS: [(&str, Field); 4] = [SOUND[0], SOUND[1], SOUND[2], (HRTF_LABEL, Field::Hrtf)];
+
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
     match setup {
-        Setup::Sound => &SOUND,
+        Setup::Sound => &SOUND_ROWS,
         Setup::Screen => &SCREEN,
         Setup::Advanced => &ADVANCED,
     }
@@ -558,6 +568,7 @@ fn change(values: &mut Options, field: Field, up: bool) {
         Field::Music => values.music = step_percent(values.music, VOLUME_STEP, up, 0, 100),
         // 20 steps, as the option's integer slider (`wheelLinearity` /20) [D].
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
+        Field::Hrtf => values.hrtf = !values.hrtf,
         Field::MultiTurn => {}
     }
 }
@@ -740,6 +751,7 @@ impl PauseMenu {
                             Field::Dials => Some(on(v.dials)),
                             Field::SpeedUnit => Some(l(if v.mph { "mph" } else { "kph" })),
                             Field::Tune(g, w) => Some(format!("{}%", v.tunes[*g][*w])),
+                            Field::Hrtf => Some(hrtf_value(v.hrtf, &on)),
                             _ => None,
                         };
                         let enabled = value.is_some();
@@ -765,6 +777,21 @@ impl PauseMenu {
     }
 }
 
+/// The HRTF row's value: on/off, and when that is not what plays now, why (it needs a
+/// stereo output and applies at the next race start; voice_out.rs).
+fn hrtf_value(chosen: bool, on: &dyn Fn(bool) -> String) -> String {
+    use grid_tools::speaker_pan::Layout;
+    let playing = crate::voice_out::layout() == Layout::Binaural;
+    let note = if chosen && crate::voice_out::output_layout() != Layout::Stereo {
+        " (stereo only)"
+    } else if chosen != playing {
+        " (next race)"
+    } else {
+        ""
+    };
+    format!("{}{note}", on(chosen))
+}
+
 /// Initial option values from the settings and the input map.
 pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Actions>) -> Options {
     let base = Options::default();
@@ -780,6 +807,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         mph: settings.osd_mph.unwrap_or(base.mph),
         minimap: settings.osd_minimap.unwrap_or(base.minimap),
         dials: settings.osd_dials.unwrap_or(base.dials),
+        hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         ..base
     };
     if let Some(actions) = actions {
@@ -1772,7 +1800,12 @@ mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            let ours: Vec<String> = fields(setup).iter().map(|(s, _)| (*s).to_owned()).collect();
+            // The port's own rows (HRTF) are not in the original layout.
+            let ours: Vec<String> = fields(setup)
+                .iter()
+                .filter(|(s, _)| *s != HRTF_LABEL)
+                .map(|(s, _)| (*s).to_owned())
+                .collect();
             assert_eq!(headers(id), ours, "{id}");
         }
         // Confirmations: No then Yes, Yes active by default.

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1127](F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 | [F1126](F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
 | [F1125](F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |

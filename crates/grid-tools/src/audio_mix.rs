@@ -494,21 +494,21 @@ pub fn treble_gain_hf(treble_db: f32) -> f32 {
 /// The EFX low-pass reference frequency: AL_LOWPASS_GAINHF is the gain at 5 kHz.
 pub const LOWPASS_REFERENCE_HZ: f32 = 5000.;
 
-/// The EFX low-pass (AL_FILTER_LOWPASS, gain 1) at a given AL_LOWPASS_GAINHF. The EFX
-/// guide fixes only the 5 kHz reference; "Generic Software"'s filter design is not
-/// established, so this is a high shelf at 5 kHz with slope 1 (the Audio EQ Cookbook form
-/// OpenAL Soft uses) [I]. GAINHF 1 is an exact pass-through.
+/// The EFX low-pass (AL_FILTER_LOWPASS, gain 1) at a given AL_LOWPASS_GAINHF: the one-pole
+/// low-pass y = (1 − a)·x + a·y₋₁ whose gain at 5 kHz is GAINHF. Measured on the original's
+/// "Generic Software" device (docs/AUDIO_RESEARCH.md §44): this form with no free parameter
+/// fits its response from 100 Hz to 16 kHz within 0.11 dB RMS (0.5 dB at most), at 13
+/// GAINHF values from 1 to 0.05 [O response, I form]. Like the original it cuts below 5 kHz
+/// as well (−12 dB at 1 kHz for GAINHF 0.05). GAINHF 1 is an exact pass-through.
 #[derive(Clone, Copy, Debug)]
 pub struct Lowpass {
     gain_hf: f32,
-    b: [f32; 3],
-    a: [f32; 2],
-    x: [f32; 2],
-    y: [f32; 2],
+    a: f32,
+    y: f32,
 }
 impl Default for Lowpass {
     fn default() -> Self {
-        Self { gain_hf: 1., b: [1., 0., 0.], a: [0.; 2], x: [0.; 2], y: [0.; 2] }
+        Self { gain_hf: 1., a: 0., y: 0. }
     }
 }
 impl Lowpass {
@@ -520,34 +520,30 @@ impl Lowpass {
             return;
         }
         self.gain_hf = gain_hf;
-        if gain_hf == 1. {
-            (self.b, self.a) = ([1., 0., 0.], [0.; 2]);
-            return;
-        }
-        let w0 = std::f32::consts::TAU * (LOWPASS_REFERENCE_HZ / rate).min(0.49);
-        let (sin, cos) = w0.sin_cos();
-        let a = gain_hf.sqrt();
-        // Slope 1: alpha = sin(w0)/2 · √2.
-        let s = 2. * a.sqrt() * (sin / 2. * std::f32::consts::SQRT_2);
-        let a0 = (a + 1.) - (a - 1.) * cos + s;
-        self.b = [
-            a * ((a + 1.) + (a - 1.) * cos + s) / a0,
-            -2. * a * ((a - 1.) + (a + 1.) * cos) / a0,
-            a * ((a + 1.) + (a - 1.) * cos - s) / a0,
-        ];
-        self.a = [2. * ((a - 1.) - (a + 1.) * cos) / a0, ((a + 1.) - (a - 1.) * cos - s) / a0];
+        self.a = lowpass_pole(gain_hf, rate);
     }
     pub fn gain_hf(&self) -> f32 {
         self.gain_hf
     }
-    /// One sample (direct form I). At GAINHF 1 the coefficients are (1, 0, 0 | 0, 0), so the
-    /// output is the input exactly.
+    /// One sample. At GAINHF 1 the pole is 0, so the output is the input exactly.
     pub fn process(&mut self, x: f32) -> f32 {
-        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1] - self.a[0] * self.y[0] - self.a[1] * self.y[1];
-        self.x = [x, self.x[0]];
-        self.y = [y, self.y[0]];
+        let y = (1. - self.a) * x + self.a * self.y;
+        self.y = y;
         y
     }
+}
+
+/// The pole a of the one-pole low-pass whose magnitude at [`LOWPASS_REFERENCE_HZ`] is
+/// `gain_hf`: solving |(1 − a)/(1 − a·e^(−jω))|² = g² for the root in [0, 1) gives
+/// a = ((1 − g²c) − √((1 − g²c)² − (1 − g²)²)) / (1 − g²) with c = cos ω; 0 at g = 1.
+pub fn lowpass_pole(gain_hf: f32, rate: f32) -> f32 {
+    let g2 = (gain_hf as f64).clamp(0., 1.).powi(2);
+    if g2 >= 1. {
+        return 0.;
+    }
+    let c = (std::f64::consts::TAU * (LOWPASS_REFERENCE_HZ as f64 / rate as f64).min(0.49)).cos();
+    let p = 1. - g2 * c;
+    ((p - (p * p - (1. - g2).powi(2)).max(0.).sqrt()) / (1. - g2)) as f32
 }
 
 #[cfg(test)]
@@ -572,9 +568,9 @@ mod tests {
     }
 
     #[test]
-    fn lowpass_is_a_5khz_shelf_and_exact_at_unity() {
+    fn lowpass_matches_the_measured_generic_software_filter() {
         let rate = 48_000.;
-        // Steady-state gain of a sine through the filter.
+        // Steady-state gain (dB) of a sine through the filter.
         let gain = |gain_hf: f32, hz: f32| {
             let mut f = Lowpass::default();
             f.set(gain_hf, rate);
@@ -585,14 +581,23 @@ mod tests {
                     peak = peak.max(y.abs());
                 }
             }
-            peak
+            20. * peak.log10()
         };
-        // Low frequencies pass; the reference frequency sits halfway in dB (shelf
-        // midpoint); the top of the band reaches GAINHF.
-        assert!((gain(0.1, 100.) - 1.).abs() < 0.01);
-        let mid = 20. * gain(0.1, 5000.).log10();
-        assert!((mid + 10.).abs() < 0.5, "{mid}");
-        assert!((gain(0.1, 20_000.) - 0.1).abs() < 0.02);
+        // The original at 44.1 kHz (docs/AUDIO_RESEARCH.md §44), dB at 1, 5, 10 and 15 kHz;
+        // the 48 kHz port stays within 0.5 dB (the higher rate is up to 0.3 dB lower at the
+        // top).
+        for (gain_hf, measured) in [
+            (0.841, [-0.11, -1.52, -3.89, -5.54]),
+            (0.345, [-1.22, -9.27, -14.30, -16.76]),
+            (0.1, [-7.15, -20.01, -25.40, -27.92]),
+            (0.053, [-12.01, -25.54, -30.90, -33.45]),
+        ] {
+            for (hz, want) in [1000., 5000., 10_000., 15_000.].into_iter().zip(measured) {
+                let got = gain(gain_hf, hz);
+                assert!((got - want).abs() < 0.5, "GAINHF {gain_hf} at {hz} Hz: {got} vs {want}");
+            }
+        }
+        assert!(gain(0.1, 50.).abs() < 0.05);
         // GAINHF 1 changes no sample, before and after a filtered stretch.
         let mut f = Lowpass::default();
         let xs: Vec<f32> = (0..200).map(|i| (i as f32 * 0.37).sin()).collect();

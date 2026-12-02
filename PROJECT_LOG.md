@@ -86,7 +86,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Engine (continuous mixer, gear shifts F528, every car's bank loads F519), tyres, collisions (F479),
   scrape (F488), glass (F511), landing and thumps (F502/F504), mix modes StartLine/Crashed/EndOfRace
   (F493/F496/F500). Spatial: listener as drawn (F1089), Car listener, reverb zones, stereo to 7.1
-  panning, recorded check (F1092); owner listening test and HRTF open.
+  panning, recorded check (F1092); optional HRTF headphone mode and the treble filter measured
+  on the original backend (F1122); owner listening test open.
 - Open: gear clunk, backfire, whine and turbo (researched in F529, next for car-series,
   `local/handoff/car-series.md`); wind, crowd, beeps, speech, music (row 70); engine still sounds
   artificial to the owner (row 72); never compared by ear on this build.
@@ -188,6 +189,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1127](log/F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 | [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
 | [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
@@ -247,7 +249,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1070](log/F1070.md) | 2026-12-01 | Restore the head-cam start branch and trace the preceding race reveal |
 | [F1069](log/F1069.md) | 2026-12-01 | Show both original standings during career loading |
 | [F1068](log/F1068.md) | 2026-12-01 | Restore the post-race overlay transitions |
-| [F1067](log/F1067.md) | 2026-12-01 | Restore the finish replay between Stats and Results |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

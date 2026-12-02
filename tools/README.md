@@ -571,7 +571,9 @@ description is the first header found. Rows with a single file are validators wi
 | Topic | What it checks | Files | Doc |
 |---|---|---|---|
 | alongside_capture | Alongside squeeze capture for the original (FIRST_CORNER_LIVE section 13, rows 30/31). | [alongside_capture.py](alongside_capture.py) | [FIRST_CORNER_LIVE](../docs/FIRST_CORNER_LIVE.md) |
+| analyse_openal_backend_probe | Analyses a tools/probe_openal_backend.cpp run (capture.wav, schedule.tsv, passby_*.csv): EFX low-pass response per GAINHF with design fits vs the port's shelf, AL_PITCH … | [analyse_openal_backend_probe.py](analyse_openal_backend_probe.py) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | blink_detect | Blink detector for consecutive window frames: large on-screen regions whose brightness jumps for one or a few frames and returns (row 115). | [blink_detect.py](blink_detect.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| build_openal_backend_probe | Builds the 32-bit OpenAL backend probe (tools/probe_openal_backend.cpp) into local\audio\backend-probe-20261202\ (ignored); run the exe with that folder as its argument. | [build_openal_backend_probe.cmd](build_openal_backend_probe.cmd) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | car_collision | Compare native car collision geometry, source bounds and saved live description words. | [validate_car_collision.py](validate_car_collision.py) | [CAR_COLLISION](../docs/CAR_COLLISION.md) |
 | career_loop_smoke | Interactive career-loop smoke: main menu -> GRID World -> driver offer -> race -> rewards -> GRID World -> quit (docs/CAREER_SCREEN.md). | [career_loop_smoke.ps1](career_loop_smoke.ps1) | [CAREER_SCREEN](../docs/CAREER_SCREEN.md) |
 | claude_usage_audit | Offline audit of local Claude Code transcripts: context per call, cache misses, polling shell calls, large tool results, compactions and idle cross-session turns per … | [claude_usage_audit.py](claude_usage_audit.py) | [CLAUDE_TOKEN_AUDIT](../docs/CLAUDE_TOKEN_AUDIT.md) |
@@ -610,6 +612,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
 | phone_proxy | Phone proxy: predicts how a source change moves the Xiaomi 13 Ultra frame from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.ps1](phone_proxy.ps1) | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
+| probe_openal_backend | Measures the original 32-bit OpenAL backend (Creative router + wrap_oal, "Generic Software"): plays EFX low-pass (AL_LOWPASS_GAINHF) and AL_PITCH test signals and … | [probe_openal_backend.cpp](probe_openal_backend.cpp) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |

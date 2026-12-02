@@ -3526,9 +3526,9 @@ fn scene_app(
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
             // The speaker layout the 3D voices pan to, before the first voice starts
             // (`[sound] speakers`, default the device's; docs/AUDIO_RESEARCH.md §40).
-            voice_out::set_layout(voice_out::choose_layout(profile.sound_speakers.as_deref().unwrap_or("auto")));
+            voice_out::set_layout(voice_out::choose_output(profile.sound_speakers.as_deref().unwrap_or("auto"), profile.sound_hrtf.unwrap_or(false)));
             println!("audio_output version=1 layout={}", voice_out::layout().name());
-            voice_out::record::install(&mut app);
+            voice_out::install(&mut app);
             // The original group mix (docs/AUDIO_RESEARCH.md); without it the
             // mixers keep the Normal/Chase levels.
             let mix = match grid_tools::audio_mix::Table::load(&root) {
