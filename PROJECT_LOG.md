@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1100](log/F1100.md) | 2026-12-02 | minisign release key for DRIG updates |
 | [F1099](log/F1099.md) | 2026-12-02 | Owner queue: Q4 and Q5 leftovers back in progress, waiting-on-owner rule |
 | [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 | [F1097](log/F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 | [F1042](log/F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
 | [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
-| [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
