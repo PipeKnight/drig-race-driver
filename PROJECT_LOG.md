@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1116](log/F1116.md) | 2026-12-02 | Prepare an isolated native Career loading reference |
 | [F1115](log/F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
 | [F1114](log/F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
 | [F1113](log/F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1059](log/F1059.md) | 2026-12-01 | Connect the original grid anchor to the Results camera |
 | [F1058](log/F1058.md) | 2026-12-01 | Connect the authored garage to desktop career |
 | [F1057](log/F1057.md) | 2026-12-01 | Capture the original Donington Results screen |
-| [F1056](log/F1056.md) | 2026-12-01 | Bind front-end cameras to the active scene animation set |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
