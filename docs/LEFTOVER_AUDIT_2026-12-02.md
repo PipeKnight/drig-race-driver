@@ -130,7 +130,7 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L42 | The CI-built v0.3.0 `d3d9.dll` of the owner's fork differs in bytes from the tested local build and was never run in DiRT or GRID | F1098 | agent | S | open |
+| L42 | The CI-built v0.3.0 `d3d9.dll` of the owner's fork differs in bytes from the tested local build and was never run in DiRT or GRID | F1098 | agent | S | done 2026-12-02: the v0.3.0 release DLL was run and fails on GOG GRID ([F1103](../log/F1103.md)); the CI-built v0.3.1 release DLL was run on GOG (menus, race) and Steam (startup), both pass ([F1110](../log/F1110.md)) |
 
 ## 3. Owner items found by the audit
 

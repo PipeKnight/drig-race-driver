@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
 | [F1109](log/F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 | [F1108](log/F1108.md) | 2026-12-02 | One Android APK for players (Q5 follow-up 2, row 133) |
 | [F1107](log/F1107.md) | 2026-12-02 | Player build refuses developer flags (Q5 follow-up 1, row 133) |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 | [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
 | [F1051](log/F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
-| [F1050](log/F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
