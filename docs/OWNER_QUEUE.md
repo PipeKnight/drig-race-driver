@@ -11,6 +11,10 @@ Rules:
 - A fidelity discrepancy goes into [FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) as usual. Add it here only
   when the owner set its timing or approved a series of rows; then link the row ("row 142").
 - Close an item by setting **status** to `done (F123)` or `dropped (owner, date)`. Do not delete the row.
+- `waiting (owner ...)` only when no agent work is left in the item. When a session reports, every point of its
+  "not done" list goes back to a session at once, or gets its own row with a reason the owner can see. An owner
+  check never blocks agent work that does not depend on its answer (owner, 2026-12-02: HRTF and the Q5 leftovers
+  had been parked behind owner tests).
 - `py -I tools/owner_queue.py` prints the open items, together with the open backlog rows from owner
   requests and reports, grouped as: startable now, waiting on the owner, deferred, other.
   The coordinator runs it:
@@ -27,8 +31,8 @@ Rules:
 | Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules | after the FPS work | in progress (child session) | row 143 |
 | Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | done (F1043) | row 156 |
 | Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | done (F1046, F1047, F1048, F1090) | F993; F994 |
-| Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | waiting (owner headphone and speaker test; row 154 fixed in F1089, row 142 items 1–4 in F1092; then the optional HRTF mode) | row 154; row 142; row 72 |
-| Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | owner | waiting (owner: minisign key, first update between two published releases, Linux hardware checklist; F1091 did the code) | row 130; row 131; row 132; row 135; docs/UPDATES.md |
+| Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | in progress (2026-12-02, spatial-audio: optional HRTF mode, Doppler and treble filter measured against original captures, then a short owner listening checklist; row 154 F1089, row 142 items 1-4 F1092) | row 154; row 142; row 72 |
+| Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | owner | in progress (2026-12-02: distribution session on player-build flag rejection, one Android APK, Android and macOS in-app update, an end-to-end update test without the owner; career session on the main-menu career entry and row 147; F1091 did the desktop code. Owner: minisign key decision, Linux hardware checklist) | row 130; row 131; row 132; row 135; docs/UPDATES.md |
 | Q6 | 2026-11-19 | Original UI restoration, then rain, official DLC and cut content; the bloom/white-balance and HDR settings come with the UI work | after the FPS series | in progress (UI restoration, F1031+) | row 136; row 137; row 138; row 140; row 141 |
 | Q7 | 2026-12-01 | Matched v0.1.0-vs-main crops (Le Mans, Istanbul) | after the original look is fully restored | waiting (original look) | F1040 |
 | Q8 | 2026-12-01 | RecompLauncher entry in README "Featured in" (no badge), via the owner's README preview | after the listing goes live | waiting (listing) | F1040; docs/RECOMPLAUNCHER.md |

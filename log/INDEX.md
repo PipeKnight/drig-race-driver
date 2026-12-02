@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1099](F1099.md) | 2026-12-02 | Owner queue: Q4 and Q5 leftovers back in progress, waiting-on-owner rule |
 | [F1098](F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 | [F1097](F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
 | [F1096](F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
