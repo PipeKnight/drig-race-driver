@@ -386,13 +386,14 @@ function Invoke-BuildLockCmdLine([string]$Line, $Deadline = $null) {
 }
 
 # Lines worth quoting when a step hit its deadline: libtest's "has been running for over 60
-# seconds" lines (they name the hung test) and the last $Tail lines of the log.
+# seconds" lines and nextest's "SLOW [> 60.000s]" lines (both name the hung test) and the last
+# $Tail lines of the log.
 function Get-BuildLockHangReport([string]$Log, [int]$Tail = 15) {
     $out = New-Object System.Collections.Generic.List[string]
     if (-not (Test-Path -LiteralPath $Log)) { return @("(no log at $Log)") }
-    $slow = @(Select-String -LiteralPath $Log -SimpleMatch 'has been running for over 60 seconds' | ForEach-Object { $_.Line.Trim() })
-    if ($slow.Count) { $out.Add("libtest, tests still running after 60 s ($($slow.Count)):"); foreach ($l in $slow) { $out.Add("  $l") } }
-    else { $out.Add('libtest named no test running over 60 s') }
+    $slow = @(Select-String -LiteralPath $Log -Pattern 'has been running for over 60 seconds|^\s*SLOW \[' | ForEach-Object { $_.Line.Trim() })
+    if ($slow.Count) { $out.Add("tests still running after 60 s ($($slow.Count)):"); foreach ($l in $slow) { $out.Add("  $l") } }
+    else { $out.Add('libtest/nextest named no test running over 60 s') }
     $out.Add("last $Tail lines of ${Log}:")
     foreach ($l in @(Get-Content -LiteralPath $Log -Tail $Tail)) { $out.Add("  $l") }
     return @($out)

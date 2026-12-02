@@ -26,7 +26,7 @@ Rules:
 |---|---|---|---|---|---|
 | Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules | after the FPS work | in progress (child session) | row 143 |
 | Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | done (F1043) | row 156 |
-| Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | in progress (child session) | F993; F994 |
+| Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | done (F1046, F1047, F1048, F1090) | F993; F994 |
 | Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("было бы очень здорово сделать даже лучше оригинала"). Start with row 154 | after release v0.1.0 (now past): next free slot | in progress (child session, 2026-12-01) | row 154; row 142; row 72 |
 | Q5 | 2026-11-19 | Distribution, high priority: few files per install, in-app update, release/debug split in the release and APK scripts, Linux test on real hardware | after the weekly reset (now past): next free slot | in progress (child session, 2026-12-01) | row 130; row 131; row 132; row 135 |
 | Q6 | 2026-11-19 | Original UI restoration, then rain, official DLC and cut content; the bloom/white-balance and HDR settings come with the UI work | after the FPS series | in progress (UI restoration, F1031+) | row 136; row 137; row 138; row 140; row 141 |

@@ -705,6 +705,58 @@ reference) turns a known problem into `xfail`; an entry not seen in a run is lis
 body count ("prop bodies up to N"), so the known cost of broken props is matched only where a
 pile-up happened, and a slow race without one still fails.
 
+### Test runner: cargo-nextest (F994 item 6, F1090)
+
+**Adopted for the gate's target-selected test runs, 2 December 2026.** cargo-nextest 0.9.152
+(official GitHub release `cargo-nextest-0.9.152-x86_64-pc-windows-msvc`, SHA-256
+`233efae1…92d9d7`, checked at download) is installed as `%USERPROFILE%\.cargo\bin\cargo-nextest.exe`;
+the downloaded copy stays in the main checkout's `local\tools\cargo-nextest-0.9.152\`.
+
+A/B on 2026-12-02 01:00–01:37, the workspace suite of the full gate, one build-lock + gpu-lock hold
+(`-Exclusive`), no other compile running, the same release build for both (scratchpad script
+`nextest_ab_inner.ps1`; logs in the fervent-edison worktree's `local\nextest-ab\`):
+
+| Run | Command | Wall time | Result |
+|---|---|---|---|
+| build | `cargo test --workspace --release --lib --test * --bin grid-app --no-fail-fast --no-run` | 527.1 s | exit 0 |
+| A | the same `cargo test ... -- --include-ignored` | 187.5 s | 23 result lines, 1976 passed, 0 failed |
+| B | `cargo nextest run --workspace --release --lib --test * --bin grid-app --no-fail-fast --run-ignored all` | 103.6 s (nextest: 101.6 s) | 1974 tests across 21 binaries, 1974 passed, 0 skipped, 1 leaky |
+
+- **Same tests.** A's two extra "passed" are the `gpu_test_process` child runs (two result lines
+  "1 passed; 1 filtered out"): libtest prints a line for each child, nextest counts the parent test
+  only. Both runs had 21 test binaries with the same tests; nothing was skipped or filtered.
+- **Equally strict.** A target selection (`--lib`, `--bins`, `--bin`, `--test`) runs no doctests in
+  either runner, so the gate's selector commands lose nothing. `--run-ignored all` is
+  `--include-ignored`; `--no-fail-fast` keeps going after a failure; nextest exits 100 when a test
+  fails, so the step fails. Nextest retries nothing by default (no `.config/nextest.toml`), so a
+  flaky test still fails the gate.
+- **Faster:** 45 % less wall time for the test run (187.5 s → 103.6 s). libtest runs the 21 binaries
+  one after another and the grid-app binary (1108 tests, 95 s) and grid-tools (427 tests, 70 s) one
+  after the other; nextest runs every test as its own process, all binaries together.
+- **Leaky:** `transition::tests::a_hand_off_passes_on_the_marker_the_leaving_screen_waits_for`
+  passed but left a handle open after it ended (nextest's "leaky"). That is a pass, not a failure.
+- **Limits.** One A/B run, A before B (both after the same build, so neither had a cold disk cache).
+  Peak memory with one process per test was not measured; on this memory-bound PC watch the first
+  full gates. Per-test processes also mean a test can no longer depend on another test's state in
+  the same process; none did in the A/B.
+
+How prepush uses it (`tools/prepush.ps1` header "Test runner"):
+
+- The compile steps stay `cargo test ... --no-run` under the build lock; nextest reuses their
+  output (it printed "Finished ... in 0.70s", nothing recompiled).
+- A run step whose command names its targets and ends in `-- --include-ignored` becomes
+  `cargo nextest run <same selection> --run-ignored all`: test-workspace, test-grid-formats,
+  test-grid-tools, test-grid-tools-bins, test-grid-world. test-grid-app has no target selection
+  and runs grid_android's doctests, so it stays `cargo test`.
+- The step status reads nextest's `Summary [...] N tests run: N passed` line (`(N passed,
+  M failed, nextest)`); the pass cache keys on the converted command, so the first gate after the
+  switch reruns a step once.
+- The deadline report (`Get-BuildLockHangReport` in build_lock.ps1) also quotes nextest's
+  `SLOW [> 60.000s]` lines, which name a hung test as libtest's "has been running for over 60
+  seconds" lines do.
+- Fallback: without cargo-nextest (another PC, a fresh profile) the gate runs `cargo test` as
+  before; `GRID_TEST_RUNNER=cargo` forces it (for a comparison or if nextest misbehaves).
+
 ## Build and test cost — 16 October 2026
 
 Owner request: parallel sessions build slowly and load the CPU. Findings and changes:

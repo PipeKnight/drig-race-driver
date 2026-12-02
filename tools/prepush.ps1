@@ -83,6 +83,16 @@ most come first. The render smoke (F714) draws one offscreen frame through the G
 does: a non-zero exit or a caught wgpu error fails it. A lock is given back after a failure.
 -Priority (push_main passes it, item 3) queues both locks before every ordinary waiter.
 
+Test runner (F994 item 6, F1090): when cargo-nextest is
+installed (`cargo nextest`, ~\.cargo\bin) the test runs that name their targets (--lib, --bins,
+--bin, --test: test-workspace, test-grid-formats, test-grid-tools*, test-grid-world) run as
+`cargo nextest run <same selection> --no-fail-fast --run-ignored all`: the same tests (a target
+selection runs no doctests), each in its own process, binaries in parallel instead of one after
+another (workspace suite 187.5 s -> 103.6 s, docs/TOOLCHAIN.md "Test runner"). The compile steps
+stay `cargo test ... --no-run`; nextest reuses their output. A run without a target selection
+(test-grid-app, which includes grid_android's doctests) stays `cargo test`. GRID_TEST_RUNNER=cargo
+forces cargo test everywhere; without cargo-nextest the gate runs cargo test as before.
+
 Pass cache (v2): a run whose steps all passed records them (name and command) under its code key
 in C:\cargo-build\prepush-cache (machine-wide). The key is the content of every non-documentation
 path, this script, the toolchain and the private inputs; not the tier. A later run with the same
@@ -421,7 +431,19 @@ if ($Precheck) {
 foreach ($x in $tests) { Add-Step "build-$($x.Name)" 'cargo' ((($x.Command -split ' -- ', 2)[0]) + ' --no-run') 'build' $x.Minutes }
 if ($raceSoak) { Add-Step 'identity' 'identity' 'grid-opponent-race solo, 12-car, 12-car DF+AI vs tools/identity.tsv' '' 10 'build-race-soak' }
 if ($renderSmoke) { Add-Step 'render-smoke' 'render' "grid-app $renderArgs --render" 'gpu' 5 'build-grid-app' }
-foreach ($x in $tests) { Add-Step $x.Name 'cargo' $x.Command 'gpu' $x.Minutes "build-$($x.Name)" }
+# Test runner ("Test runner" above): nextest for the runs that name their targets.
+$nextestExe = $null
+if ($env:GRID_TEST_RUNNER -ne 'cargo') {
+    $nextestExe = Get-Command cargo-nextest -ErrorAction SilentlyContinue
+    if (-not $nextestExe) { $nextestExe = Get-Command (Join-Path $env:USERPROFILE '.cargo\bin\cargo-nextest.exe') -ErrorAction SilentlyContinue }
+}
+function ConvertTo-RunCommand([string]$Command) {
+    $parts = $Command -split ' -- ', 2
+    if (-not $script:nextestExe -or $parts.Count -ne 2 -or $parts[1].Trim() -ne '--include-ignored') { return $Command }
+    if ($parts[0] -notmatch '^test ' -or $parts[0] -notmatch ' --(lib|bins|bin|test)( |$)') { return $Command }
+    return ('nextest run ' + $parts[0].Substring(5) + ' --run-ignored all')
+}
+foreach ($x in $tests) { Add-Step $x.Name 'cargo' (ConvertTo-RunCommand $x.Command) 'gpu' $x.Minutes "build-$($x.Name)" }
 # grid-soak quick builds nothing and runs for minutes on the CPU: no lock.
 if ($raceSoak) { Add-Step 'soak-quick' 'soak' 'grid-soak quick' '' 10 'build-race-soak' }
 if ($HoldMinutes -le 0) { $HoldMinutes = if ($tier -eq 1 -or $Precheck) { 65 } else { 55 } }
@@ -795,7 +817,12 @@ foreach ($s in $steps) {
     }
     if ($s.Kind -eq 'cargo' -and (Test-Path -LiteralPath $log)) {
         $summary = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^test result:' })
-        if ($summary.Count) {
+        $nx = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\s*Summary \[.*\] \d+ tests? run: ' }) | Select-Object -Last 1
+        if ($nx -and $nx -match 'run: (\d+) passed') {
+            $fails = if ($nx -match '(\d+) failed') { [int]$Matches[1] } else { 0 }
+            $nxPassed = [int]([regex]::Match($nx, 'run: (\d+) passed').Groups[1].Value)
+            $status += " ($nxPassed passed, $fails failed, nextest)"
+        } elseif ($summary.Count) {
             $passed = 0; $fails = 0
             foreach ($l in $summary) { if ($l -match '(\d+) passed; (\d+) failed') { $passed += [int]$Matches[1]; $fails += [int]$Matches[2] } }
             $status += " ($passed passed, $fails failed)"
