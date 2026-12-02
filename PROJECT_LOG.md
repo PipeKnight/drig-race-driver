@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1097](log/F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
 | [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
 | [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 | [F1094](log/F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](log/F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
 | [F1038](log/F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
-| [F1037](log/F1037.md) | 2026-12-01 | Prepush docs tier checks the fidelity backlog table |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -125,3 +125,29 @@ The DLL's log, with `log=1`, shows that it loaded and what it did. It reported `
 ### 3.5 Verdict
 
 **DiRT 1 runs on this PC with the DLL plus the core-count edit.** The DLL alone gets the game into the menus but not into a race. The edit alone does not get past the intro.
+
+### 3.6 Core-count fix moved into the DLL (2026-12-02)
+
+The owner asked for the manual XML edit to become a DLL option. Branch `cpu-cores` of the owner's fork [PipeKnight/dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/cpu-cores), commit `53aaeed` (not on main, no release yet).
+
+**Where the count comes from [O, Ghidra, throwaway project under `local/dirt1/re/`].** DiRT 1.2.0.0 reads `dwNumberOfProcessors` from its single `GetSystemInfo` import, which has many callers:
+- `FUN_009ad1e0` stores it in `DAT_00c8558c`, which the worker setup `FUN_009f0600` uses;
+- `FUN_009f0460` sets thread ideal processors and affinity masks with `% count`;
+- `FUN_008d0930`, `FUN_00740a20`, `FUN_008beff0`, `FUN_00743ee0`, `FUN_008b23c0` and `FUN_008b76f0` also call it.
+
+The hardware-info writer `FUN_007471c0` writes `cores` (string at `0x00aae4b0`). It halves the count only when `FUN_0070a030` returns true. `FUN_0070a030` is the exe's only `cpuid` site: an old Pentium 4 GenuineIntel Hyper-Threading check, false on current CPUs. The layout rules in `hardware_settings_restrictions.xml` then pick `workerMap8Core.xml` for 8 or more. The exe does not import `GetNativeSystemInfo`. Dump: `local/dirt1/re/cores.txt`.
+
+**Option.** `[compat] cpu_cores=N`, default 0 (off). The DLL patches the exe's `GetSystemInfo` and `GetNativeSystemInfo` imports to report at most N processors, keeping only the lowest N bits of the active processor mask. DiRT's `d3d9_sortmodes.ini` sets 4; GRID's sets 0. With `log=1` the log shows `cpu_cores: wrapped 1 GetSystemInfo and 0 GetNativeSystemInfo import(s), 20 processors reported as 4`.
+
+**Tests.** DLL SHA-256 `6aff77507ae3b0416c3749ca52fdee61bede663a43b8db8f97f95bfc3f07d2b4`, built with WinLibs 16.2.0 r2. Each game ran from a mirror with junctions, muted and under the gpu lock with a deadline, at system code page 65001. Saved settings and registry were backed up and restored. DiRT used the unedited restrictions file.
+
+| Run | Game | Setting | Saved settings at start | Result |
+|---|---|---|---|---|
+| G2-cores-saved | DiRT 1.2.0.0 | `cpu_cores=4` | owner's 8-core config | Config rewritten to `workerMap4Core.xml`. Race about 70 s, no crash |
+| G3-cores-fresh | DiRT 1.2.0.0 | `cpu_cores=4` | none (new profile) | Config written with `workerMap4Core.xml`. Race about 46 s, no crash; stopped when another window took the foreground |
+| R2-grid-off | GRID (Steam), `grid-unpacked.exe` | `cpu_cores=0` | owner's | Menus, then a Race Day race at Okutama with a race clock of 3:34, no crash. No `cpu_cores` log line; `empty_search_fix` wrapped at code page 65001 |
+| R3-grid-on | GRID | `cpu_cores=4` | owner's | Menus, then the same race with a race clock of 3:58, no crash. Log: `20 processors reported as 4`. 67 threads instead of 83; same 4-core layout |
+
+R1-grid-off (`cpu_cores=0`) ran 348 s without a crash but stayed behind a Windows Firewall prompt, which the owner answered; R2 replaced it. In every run the registry key was unchanged. After the runs, the DiRT install (14,691 files) and the GRID install (22,375 files) checked as unchanged. Evidence: `local/dirt1/runs/G2-cores-saved`, `G3-cores-fresh`, `local/gridmirror/runs/R1-grid-off`, `R2-grid-off`, `R3-grid-on` (result.txt, logs, window shots; not for publication).
+
+**[I]** Capping the reported processor count replaces both halves of the manual edit: DiRT recomputes the layout on each start and overwrites the saved 8-core config. The manual edit stays in the README as the fallback.

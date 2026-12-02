@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1097](F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
 | [F1096](F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
 | [F1095](F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 | [F1094](F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
