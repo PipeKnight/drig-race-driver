@@ -234,3 +234,6 @@ log entry F1111.
 - Dynamic resolution no longer moves in the countdown. It still steps down after hitches.
 - The Istanbul countdown runs at 53-54 FPS. It is limited by the display wait (vsync), not by the GPU.
 - The cold first launch still freezes for up to 6.4 s while loading.
+
+The follow-up (hitch counters, hitch-robust pacer and dynres, pacing a presentation-limited countdown)
+is in docs/PERFORMANCE.md "F1111 follow-up: frame hitches, hitch-robust pacing and dynres".

@@ -13,8 +13,10 @@
 //!   of the window.
 //! - A `fixed_tick_slow` line for each tick of `SLOW_MS` or more (at most
 //!   `SLOW_LINES` per run): tick wall time, race tick, page faults during the
-//!   tick and the slowest systems (`schedule/#index=ms`; systems of one
-//!   schedule run in parallel, so their times can overlap).
+//!   tick, the main thread's CPU time in the tick (`cpu`: well below `ms`
+//!   means the thread waited or was descheduled, not computed) and the
+//!   slowest systems (`schedule/#index=ms`; systems of one schedule run in
+//!   parallel, so their times can overlap).
 //! - `perf_timing` (`GRID_PERF_TIMING`): the run's worst tick the same way.
 //!
 //! Systems are named by their index in the schedule: release builds have no
@@ -199,6 +201,7 @@ fn wrap(world: &mut World, label: TickLabel, revision: &'static str) -> Wrapped 
             tick,
             table: table.clone(),
             faults: None,
+            cpu: None,
         }));
         wrapped.count += 1;
     }
@@ -213,6 +216,7 @@ struct Timed {
     tick: bool,
     table: Arc<Table>,
     faults: Option<u64>,
+    cpu: Option<u64>,
 }
 
 impl Timed {
@@ -250,6 +254,7 @@ impl System for Timed {
                 slot.ns.store(0, Ordering::Relaxed);
             }
             self.faults = page_faults();
+            self.cpu = thread_cpu_ns();
         }
         let from = Instant::now();
         // SAFETY: the caller upholds `run_unsafe`'s contract for this
@@ -261,10 +266,14 @@ impl System for Timed {
                 .faults
                 .zip(page_faults())
                 .map(|(a, b)| b.saturating_sub(a));
+            let cpu = self
+                .cpu
+                .zip(thread_cpu_ns())
+                .map(|(a, b)| b.saturating_sub(a));
             // SAFETY: the tick system is exclusive (checked when wrapped), so
             // nothing else accesses the world while it runs.
             let label = (self.table.label)(unsafe { world.world() });
-            tick_end(&self.table, wall, label, faults);
+            tick_end(&self.table, wall, label, faults, cpu);
         } else {
             self.add(from);
         }
@@ -314,18 +323,21 @@ struct Record {
     run: u64,
     label: Option<u64>,
     faults: Option<u64>,
+    /// Main-thread CPU time of the tick, ns.
+    cpu: Option<u64>,
     top: Vec<(String, u64)>,
 }
 
 impl Record {
     fn fields(&self, prefix: &str) -> String {
         let mut s = format!(
-            "{prefix}ms={:.2} {prefix}rev={} {prefix}run={} {prefix}tick={} {prefix}faults={}",
+            "{prefix}ms={:.2} {prefix}rev={} {prefix}run={} {prefix}tick={} {prefix}faults={} {prefix}cpu={}",
             self.ns as f64 / 1e6,
             self.revision,
             self.run,
             self.label.map_or("-".into(), |t| t.to_string()),
-            self.faults.map_or("-".into(), |f| f.to_string())
+            self.faults.map_or("-".into(), |f| f.to_string()),
+            self.cpu.map_or("-".into(), |c| format!("{:.2}", c as f64 / 1e6))
         );
         // `fixed_worst.FixedUpdate/#3=` in perf_timing, `FixedUpdate/#3=` alone.
         let dot = prefix
@@ -367,7 +379,7 @@ fn top(table: &Table) -> Vec<(String, u64)> {
         .collect()
 }
 
-fn tick_end(table: &Table, ns: u64, label: Option<u64>, faults: Option<u64>) {
+fn tick_end(table: &Table, ns: u64, label: Option<u64>, faults: Option<u64>, cpu: Option<u64>) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     state.runs += 1;
     state.window_max = state.window_max.max(ns);
@@ -382,6 +394,7 @@ fn tick_end(table: &Table, ns: u64, label: Option<u64>, faults: Option<u64>) {
         run: state.runs,
         label,
         faults,
+        cpu,
         top: top(table),
     };
     if slow && state.slow_lines < SLOW_LINES {
@@ -456,6 +469,59 @@ pub(crate) fn page_faults() -> Option<u64> {
 #[cfg(not(any(windows, unix)))]
 pub(crate) fn page_faults() -> Option<u64> {
     None
+}
+
+/// CPU time (user and system) of the calling thread so far, ns. Exact on
+/// Unix (`CLOCK_THREAD_CPUTIME_ID`, macOS included); on Windows
+/// `GetThreadTimes` counts whole scheduler ticks (about 15.6 ms), so only a
+/// long stall shows there.
+#[cfg(unix)]
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime writes the local it is given.
+    let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0;
+    ok.then(|| t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64)
+}
+
+#[cfg(windows)]
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn GetThreadTimes(thread: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let [mut c, mut e, mut k, mut u] = [0u64; 4];
+    // SAFETY: this thread's pseudo handle and four FILETIME out-pointers
+    // (two 32-bit halves, little-endian, the layout of a u64; FILETIME is
+    // 4-aligned, so the stricter u64 alignment is fine).
+    let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) } != 0;
+    ok.then(|| (k + u) * 100)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub(crate) fn thread_cpu_ns() -> Option<u64> {
+    None
+}
+
+/// A thread CPU time sample tagged with its thread. Bevy runs systems on pool
+/// threads, so two probes of one frame can run on different threads, and the
+/// difference of their thread CPU times would mean nothing.
+#[derive(Clone, Copy)]
+pub(crate) struct ThreadCpu {
+    thread: std::thread::ThreadId,
+    ns: u64,
+}
+
+impl ThreadCpu {
+    pub(crate) fn now() -> Option<Self> {
+        thread_cpu_ns().map(|ns| Self { thread: std::thread::current().id(), ns })
+    }
+
+    /// This thread's CPU time since the sample, or `None` on another thread.
+    pub(crate) fn since(self) -> Option<u64> {
+        let now = Self::now()?;
+        (now.thread == self.thread).then(|| now.ns.saturating_sub(self.ns))
+    }
 }
 
 #[cfg(test)]

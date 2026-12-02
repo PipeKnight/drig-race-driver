@@ -1,4 +1,4 @@
-"""Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown and loading stalls. Usage: py -I tools/trace_compare.py LOG... (one verdict table, then per-log details)."""
+"""Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls and frame_hitch lines. Usage: py -I tools/trace_compare.py LOG... (one verdict table, then per-log details)."""
 import re, sys, statistics as st
 from collections import Counter
 
@@ -47,7 +47,7 @@ def parse(path):
             d['rows'] = int(m.group(1)) if m else 0
             d['phase'], d['n'], d['line'] = phase, len(wins), i
             wins.append(d)
-        elif k in ('refresh_pace', 'render_dynamic', 'pipeline_new', 'transform_burst', 'fixed_tick_slow', 'asset_churn'):
+        elif k in ('refresh_pace', 'render_dynamic', 'pipeline_new', 'transform_burst', 'fixed_tick_slow', 'asset_churn', 'frame_hitch'):
             ev.append((i, phase, k, l))
     return wins, ev
 
@@ -108,6 +108,9 @@ def summary(path):
     s['slow_ticks'] = sum(1 for i, p, k, l in ev if k == 'fixed_tick_slow' and p == 'race')
     s['bursts8'] = sum(1 for i, p, k, l in ev if k == 'transform_burst' and p == 'race' and float(re.search(r'ms=(\S+)', l).group(1)) >= 8)
     s['top'] = sorted(race, key=lambda w: -w.get('max_ms', 0))[:5]
+    hitches = [(p, dict(NUM.findall(l))) for i, p, k, l in ev if k == 'frame_hitch']
+    s['hitches'] = Counter(p for p, _ in hitches)
+    s['hitch_top'] = sorted(hitches, key=lambda h: -float(h[1].get('ms', 0)))[:5]
     return s
 
 
@@ -141,6 +144,10 @@ def main():
         print(f"  countdown: {n} windows, median FPS {fps:.1f}, avg {avg:.2f} ms, acquire {acq:.2f} ms, rows {crow}, pace {cpace}")
         print(f"  loading: {s['load'][0]:.1f} s of frames before the countdown, frames >=1 s: {s['load'][1]}, longest {s['load'][2]:.0f} ms; pipelines built by phase {dict(s['pipes'])}")
         print(f"  spike causes (race windows with a frame >=33 ms): {dict(s['dip_causes'])}; fixed_tick_slow {s['slow_ticks']}, transform_burst >=8 ms {s['bursts8']}")
+        if s['hitches']:
+            print(f"  frame_hitch lines by phase: {dict(s['hitches'])}; slowest (CPU far below wall time = waited or descheduled):")
+            for p, h in s['hitch_top']:
+                print('   ' + p + ' ' + ' '.join(f'{k}={h[k]}' for k in ('ms', 'main', 'main_cpu', 'fixed', 'r_ms', 'r_cpu', 'cpu_load', 'faults', 'major', 'ivcsw', 'vcsw', 'img_kb') if k in h))
         for t in s['top']:
             rw = ' '.join(f'{a}={b:g}' for a, b in t['rw'].items() if b >= 2)
             print(f"   n={t['n']:3d} max={t['max_ms']:.0f} fps={t['fps']:.0f} pace={t['pace']} cause={cause(t)} fixed_max={t.get('fixed_max_ms', 0):.1f} img_kb_s={t.get('img_kb_s', 0):.0f} rworst[{rw}]")
