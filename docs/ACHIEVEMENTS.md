@@ -65,10 +65,79 @@ verified trigger logic.
 | 53 | Win from the rear in a pack car while driving cleanly | DLC vehicle, starting slot, contacts and result |
 | 54 | Win online in every vehicle from the pack | Requires multiplayer and the DLC roster |
 
-The initial implementation uses ordinary circuit events with opponents in Race Day or
-GRID World. It persists three DRIG IDs under the active data directory, writes a log line
-on the first unlock, and shows newly earned titles at the end of the race. An actual
-classified finish is required, and scripted or autopilot sessions are excluded.
-The Flashback milestone also requires a victory and a rewind that spent a charge.
-There is no dedicated collection screen or RecompLauncher event forwarding yet. Future gameplay messages and artwork belong to DRIG. The Xbox Live
-items need multiplayer equivalents and should stay out of an offline completion requirement.
+## Current implementation
+
+Classified circuit results in Race Day and GRID World currently drive three local milestones.
+The flow requires an actual classified finish against opponents and excludes scripted or
+autopilot sessions. DRIG records each first unlock under the active data directory, logs
+it, and shows its title at the end of the race. A Flashback victory requires that the
+player spend a rewind charge and then win. This slice still needs end-to-end playtesting.
+
+| Xbox reference | DRIG title | DRIG event ID |
+|---:|---|---|
+| 10 | Across the Stripe | `first-classified-finish` |
+| 44 | Clear Air | `first-circuit-win` |
+| 22 | Second Chance | `flashback-circuit-win` |
+
+The IDs and display titles are authored for DRIG. The trigger ideas come from the numbered
+Xbox reference above. The initial trigger scope is ordinary circuit races. Other disciplines
+should be added after checking where the original grants credit.
+
+## Implementation plan
+
+### 1. Confirm the rules and track the evidence
+
+Keep the numbered Xbox list as the completeness checklist. For each row, record the allowed
+modes, required difficulty or DLC, the event that checks the condition, and the evidence.
+When public guides disagree, verify against the original before claiming parity. Good first
+cases are the difficulty requirement for 12, the classification requirement for 41, and the
+Pro Mode requirement for 43. Use the actual trigger boundary when possible, such as a saved
+career transaction, the final result of a two-run event, or one eligible lap. Mark each row
+as mapped, implemented, or verified. Mark rows blocked by missing game modes explicitly.
+
+### 2. Add the offline milestones in batches
+
+| Batch | Xbox rows | Implementation and acceptance check |
+|---|---|---|
+| Results and laps | 10, 14, 16, 20, 22, 24–27, 34, 38, 40, 41, 43, 44 | Read final classifications, lap results, event types and eligibility. Cover real finishes, retirements, disqualifications, late estimates and multi-round events. Keep the current three as the first regression baseline. |
+| Driving telemetry | 1–5, 15, 23, 28, 39 | Count player contacts, drift chains, airtime, rollovers and speed from simulation events. Test edge thresholds, multiple contacts in one pileup, and overlap between a restart, a rewind and committed results. |
+| Career transactions and standings | 7–9, 11–13, 21, 29, 30, 32, 33, 35, 37, 42, 45 | Read career changes when they commit. Test contract replacements, payouts, interrupted events, duplicate result processing, and reopening an existing career. |
+| Long-term progress | 6, 17–19, 31, 36 | Track distance by car and visits by stable venue ID. Define the base roster and venue set from the supported game data. Test variant editions, unit conversion, reloads and repeated trips. |
+| 8 Ball Pack | 51–53 | Detect the player-provided DLC content and verify DLC car IDs. Run positive and negative cases with the base game, with the add-on, and with an incomplete add-on installation. |
+| Multiplayer-dependent | 46–50, 54 | Design DRIG's equivalents once ranked multiplayer and durable results exist. Keep these out of offline completion until their prerequisites are available. |
+
+Record inputs at the subsystem that owns the fact. Race results, career saves and drift
+state are separate sources. Accumulate per-race facts only for the active attempt and
+commit long-term progress at a defined boundary. Verify how the original treats distance,
+contacts and other counters during Flashback before choosing whether to rewind those facts
+or keep a run-level total.
+
+### 3. Add persistence and a player-facing collection
+
+Keep the existing three IDs stable so a later build can import the current unlock files.
+Persist unlocks and progress under the active player data directory with a versioned format,
+safe updates and duplicate protection. Add a collection screen with descriptions, locked
+and earned states, progress for counters, and separate base-game and add-on groups. Check
+that a brand-new player, a player with existing unlocks and a player with an older career
+can all open the screen. Define and test the policy for retroactive credit before offering it.
+The existing end-of-race notifications should stay tied to new unlocks.
+
+### 4. Integrate with RecompLauncher
+
+Use the [Recomp Achievements event format](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
+Map stable DRIG event names to a versioned `source: events` list for `drig-race-driver`.
+Keep the engine's unlock logic and local save independent of the launcher. Forward eligible
+live events when a launcher session is active, and handle an absent or disconnected launcher
+without interrupting play or losing the local unlock. Imported or historical progress
+needs explicit behavior, distinct from a new live ranked unlock. Exercise a test list on
+supported desktop builds before requesting publication. Verify SDK license compatibility
+with DRIG before vendoring any implementation.
+
+### 5. Verify before calling a batch complete
+
+Exercise the unlock, the closest failure case, the duplicate case, and persistence after
+relaunch. Include real races for eligibility and presentation. Run the core tests on
+Windows, Linux and macOS and check Android's local save/UI path separately. For the
+RecompLauncher adapter, also verify with a launcher session, without one, and with a
+disconnection. A row is verified once its observed DRIG result agrees with the recorded
+reference conditions in the claimed scope.
