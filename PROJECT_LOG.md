@@ -189,6 +189,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
+| [F1129](log/F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 | [F1128](log/F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
 | [F1127](log/F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 | [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
@@ -247,8 +249,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1073](log/F1073.md) | 2026-12-01 | Trace the race reveal target blend |
 | [F1072](log/F1072.md) | 2026-12-01 | Trace the native Results camera anchor |
 | [F1071](log/F1071.md) | 2026-12-01 | Trace the native pre-race distance animation clock |
-| [F1070](log/F1070.md) | 2026-12-01 | Restore the head-cam start branch and trace the preceding race reveal |
-| [F1069](log/F1069.md) | 2026-12-01 | Show both original standings during career loading |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

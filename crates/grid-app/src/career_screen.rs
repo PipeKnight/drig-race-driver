@@ -27,7 +27,7 @@ use bevy::prelude::*;
 use grid_tools::career::data::EventRace;
 use grid_tools::career::{
     Career, Catalogue, Classified, Entrant, Flashbacks, Payout, RaceResult, RaceSettings, Region,
-    SeasonEntry, SeasonState, SeasonTotals, TeamLivery, apply_driver_offer, apply_event_in_classes, save,
+    SeasonEntry, SeasonState, SeasonTotals, TeamLivery, apply_driver_offer, apply_event_in_classes, apply_retired_event, save,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,7 @@ pub(crate) const CAREER_RACE_DAY: i32 = 23;
 /// Confirmed Exit on Results: keep the unfinished event without collecting this race.
 pub(crate) const CAREER_SAVE_EXIT: i32 = 24;
 pub(crate) const CAREER_NEXT_ROUND: i32 = 25;
+pub(crate) const CAREER_RETIRE_EVENT: i32 = 26;
 pub const SAVE: &str = "career.save";
 pub const EVENT: &str = "career-event.txt";
 pub const PROFILE: &str = "career-race.ini";
@@ -1405,7 +1406,7 @@ pub fn write_result(
     top: Option<Res<TopSpeed>>,
     flashback: Option<Res<crate::flashback::Flashback>>,
 ) {
-    let codes = [CAREER_NEXT_ROUND as u8, crate::event_menu::BACK_TO_MENU as u8];
+    let codes = [CAREER_NEXT_ROUND as u8, crate::event_menu::BACK_TO_MENU as u8, CAREER_RETIRE_EVENT as u8];
     let exiting = exits.read().find_map(|e| codes.into_iter().find(|code| *e == AppExit::from_code(*code)));
     let leaving = fade.and_then(|f| f.next()).and_then(|next| {
         codes.into_iter().find(|code| next == crate::transition::Next::Code(*code))
@@ -1414,6 +1415,16 @@ pub fn write_result(
         return;
     };
     *written = true;
+    if code == CAREER_RETIRE_EVENT as u8 {
+        let Some((event, round)) = path.next_round else {
+            log_line!("drive_career version=1 event=retire_event_failed round=unknown");
+            return;
+        };
+        if let Err(error) = crate::settings::write_replacing(&path.path, format!("retire_event {event} {round}\n")) {
+            log_line!("drive_career version=1 event=retire_event_failed error={error:?}");
+        }
+        return;
+    }
     let rows = crate::post_race::table(&driving, trial.as_deref());
     let fb = flashback.map(|f| Flashbacks {
         used: f.manager.used,
@@ -1549,7 +1560,7 @@ fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
             race.args(race_args(&dir, flags.clone()));
             Some(race)
         }
-        crate::event_menu::BACK_TO_MENU | CAREER_SAVE_EXIT => Some(screen()),
+        crate::event_menu::BACK_TO_MENU | CAREER_SAVE_EXIT | CAREER_RETIRE_EVENT => Some(screen()),
         _ => None,
     })?;
     if let Some(error) = failure { Err(error) } else { Ok(code) }
@@ -2936,17 +2947,23 @@ impl Screen {
     fn collect(&mut self) -> Result<(), String> {
         let result_path = self.dir.join(RESULT);
         let event_path = self.dir.join(EVENT);
+        let mut retired = false;
         if let (Some(e), Ok(text)) = (&mut self.current, grid_formats::game_fs::read_to_string(&result_path)) {
-            if let Some(out) = e.pending_result(&text, false)? {
+            if text.starts_with("retire_event ") {
+                retired = e.offer.is_none() && e.lemans.is_none() && e.results.len() + 1 < e.races.len()
+                    && text.trim_end() == format!("retire_event {} {}", e.event_id, e.results.len());
+            } else if let Some(out) = e.pending_result(&text, false)? {
                 e.accept_result(out, &mut self.career);
                 crate::settings::write_replacing(&event_path, e.write()).map_err(|err| err.to_string())?;
             }
+        }
+        if !retired {
             let _ = std::fs::remove_file(&result_path);
         }
         let Some(e) = self.current.clone() else {
             return Ok(());
         };
-        if !e.done() {
+        if !retired && !e.done() {
             self.page = Page::Event;
             return Ok(());
         }
@@ -2993,7 +3010,7 @@ impl Screen {
         let settings = e.settings.unwrap_or_default();
         // The standings and the last race's sponsor objectives, as the
         // reward screens show them, before the event pays.
-        let standings = match event_points(&self.cat, &e) {
+        let standings = match event_points(&self.cat, &e).filter(|_| !retired) {
             Some(points) => {
                 let mate = self
                     .career
@@ -3014,11 +3031,18 @@ impl Screen {
             let stem = &e.field.iter().find(|f| f.entrant == who)?.stem;
             cat.vehicles.values().find(|v| &v.stem == stem).map(|v| v.class_id)
         };
-        let payout =
-            apply_event_in_classes(cat, &mut self.career, e.event_id, &e.results, &settings, &class_of)?;
+        let payout = if retired {
+            apply_retired_event(cat, &mut self.career, e.event_id, &e.results, &settings)?
+        } else {
+            apply_event_in_classes(cat, &mut self.career, e.event_id, &e.results, &settings, &class_of)?
+        };
         let ebay = self.ebay_lines();
         self.save()?;
         let _ = std::fs::remove_file(&event_path);
+        if retired {
+            let _ = std::fs::remove_file(&result_path);
+            log_line!("drive_career version=1 event=retired_event event_id={}", e.event_id);
+        }
         log_line!(
             "drive_career version=1 event=paid event_id={} position={} prize={} team_mate={} team_win={} flashback={} sponsors={} reputation={} money={} total_reputation={}",
             e.event_id,
@@ -3304,7 +3328,9 @@ impl LoadingStandings {
             event.classify_result(&mut out, &career);
             event.add(out);
         }
-        Some(Self { event, career })
+        // Fresh garage entry has no previous race phase and shows facts.
+        // Keep the existing standings on a saved event with collected rounds.
+        (!event.results.is_empty()).then_some(Self { event, career })
     }
 
     /// Original `can_show_loading_standings` (0x4CA6A0). Bracket events
@@ -3451,27 +3477,25 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
     save::store(&dir.join(SAVE), &Career::new()).unwrap();
     std::fs::write(dir.join(EVENT), event.write()).unwrap();
     std::fs::write(dir.join(RESULT), write_race_out(&out)).unwrap();
-    let entry = LoadingStandings::capture(&dir, false).unwrap();
+    assert!(LoadingStandings::capture(&dir, false).is_none());
     let exit = LoadingStandings::capture(&dir, true).unwrap();
     assert_eq!(std::fs::read_to_string(dir.join(RESULT)).unwrap(), write_race_out(&out));
     assert_eq!(InProgress::read(&std::fs::read_to_string(dir.join(EVENT)).unwrap()).unwrap(), event);
+    std::fs::write(dir.join(EVENT), exit.event.write()).unwrap();
+    let entry = LoadingStandings::capture(&dir, false).unwrap();
     for file in [SAVE, EVENT, RESULT] {
         std::fs::remove_file(dir.join(file)).unwrap();
     }
     std::fs::remove_dir(dir).unwrap();
 
     let labels = Labels::load(&root);
-    let [entry_drivers, entry_teams] = entry.boards(&cat, &labels).unwrap();
-    assert_eq!(entry_drivers.table[1][4], "0");
-    assert_eq!(entry_teams.player_row, Some(1));
     let [exit_drivers, exit_teams] = exit.boards(&cat, &labels).unwrap();
     assert_eq!(exit_drivers.table[1][1], "Rival");
     assert_eq!(exit_drivers.player_row, Some(2));
     assert_eq!(exit_teams.player_row, Some(2));
     assert!(exit_drivers.table[1][4].parse::<i32>().unwrap() > 0);
 
-    let restored = LoadingStandings { event: InProgress::read(&exit.event.write()).unwrap(), career: Career::new() };
-    assert_eq!(restored.boards(&cat, &labels).unwrap(), [exit_drivers, exit_teams]);
+    assert_eq!(entry.boards(&cat, &labels).unwrap(), [exit_drivers, exit_teams]);
     event.offer = Some(2);
     assert!(LoadingStandings { event, career: Career::new() }.boards(&cat, &labels).is_none());
     cat.events.get_mut(&id).unwrap().head_to_head = true;

@@ -870,6 +870,31 @@ pub fn apply_event_in_classes(
     settings: &RaceSettings,
     class_of: &dyn Fn(Entrant) -> Option<i32>,
 ) -> Result<Payout, String> {
+    apply_event_outcome(catalogue, career, event_id, races, settings, class_of, false)
+}
+
+/// Settles completed rounds after Retire from Event. Native routine A skips
+/// placement rewards when called with the retirement flag (0x677A53), then
+/// still sums sponsorship and flashback bonuses (0x677F96).
+pub fn apply_retired_event(
+    catalogue: &Catalogue,
+    career: &mut Career,
+    event_id: i32,
+    races: &[RaceResult],
+    settings: &RaceSettings,
+) -> Result<Payout, String> {
+    apply_event_outcome(catalogue, career, event_id, races, settings, &|_| None, true)
+}
+
+fn apply_event_outcome(
+    catalogue: &Catalogue,
+    career: &mut Career,
+    event_id: i32,
+    races: &[RaceResult],
+    settings: &RaceSettings,
+    class_of: &dyn Fn(Entrant) -> Option<i32>,
+    retired: bool,
+) -> Result<Payout, String> {
     let event = catalogue
         .event(event_id)
         .ok_or(format!("event {event_id} absent"))?;
@@ -942,7 +967,9 @@ pub fn apply_event_in_classes(
             .find(|s| s.entrant == who && s.races > 0)
             .map(|s| s.rank)
     };
-    payout.position = rank_of(Entrant::Player);
+    if !retired {
+        payout.position = rank_of(Entrant::Player);
+    }
     let mut team_mate_reputation = None;
     if let Some(pos) = payout.position {
         payout.prize = rules::prize(event, pos);

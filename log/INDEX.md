@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1130](F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
+| [F1129](F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 | [F1128](F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
 | [F1127](F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 | [F1126](F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |

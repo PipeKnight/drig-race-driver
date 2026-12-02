@@ -858,6 +858,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0053D460	results_art_line	func	crates/grid-app/src/results_art.rs:351 grid-app::results_art::line ; crates/grid-app/src/post_race.rs:1165 grid-app::post_race::StatKind	docs/RACE_HUD.md:964	F1094 F826	[D]	StatKind line	the presenter 0x53D460 writes only `chunky` and `norm_01` [D].
 0x0053FE10		func	crates/grid-tools/src/series.rs:585 grid-tools::series ; crates/grid-tools/src/race.rs:107 grid-tools::race::format_lemans_time	docs/LE_MANS.md:117	F429 G130	[V]		not a function entry in the master analysis; `le_mans_%s` [V 0x53FE10]).
 0x00540373		func	not ported	docs/RACE_HUD.md:487				not a function entry in the master analysis; `+%02u:%02u.%02u`, truncated hundredths, a blank for the first row (callers 0x540373, 0x542037,
+0x00540452	results_dnf_zero_points	label	crates/grid-app/src/post_race.rs	docs/FRONT_END_FLOW.md		[D]		Writes zero to the points glyph after the unfinished and non-Stock-Car checks.
 0x00542037		func	not ported	docs/RACE_HUD.md:487				not a function entry in the master analysis; `+%02u:%02u.%02u`, truncated hundredths, a blank for the first row (callers 0x540373, 0x542037,
 0x0054225A		func	not ported	docs/RACE_HUD.md:488				not a function entry in the master analysis; 0x54225A; the Touge stats' difference 0x51EB72 uses it too). Port: `post_race::time_text` writes
 0x00542560	post_race_stats_enter	func	crates/grid-app/src/results_art.rs:151 grid-app::results_art (in def) ; crates/grid-app/src/post_race.rs:1179 grid-app::post_race	docs/RACE_HUD.md:959	F826	[D]		The enter function 0x542560 hides the three statistic glyphs and
@@ -963,6 +964,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0058BF40	set_race_intro_distance_cues	func	not ported	docs/FRONT_END_FLOW.md:434	F1070	[D]		(`0x597FB0`) continue separately. `0x58BF40` converts the input position to centimetres
 0x0058C150		func	not ported	docs/GARAGE_WORLD.md:80		[V]		The pre-race info screens send it: 0x58C150, 0x5986F0, 0x5991C0 and 0x59C550 (`C.pre_race_info_%d`, the drift GP page).
 0x0058D220	race_intro_choose_look_clip	func	not ported	docs/FRONT_END_FLOW.md:486	F1066	[D]		choose the side. `0x58D220` dispatches the `center_left`/`center_right`
+0x0058DE30	StateRetireEvent::enter	func	not ported	docs/FRONT_END_FLOW.md			[D]		Passes retirement flag to the Career settlement dispatcher, then deactivates the event.
 0x0058E2E0	terminal_damage_delay_link	func	crates/grid-app/src/post_race.rs:317 grid-app::post_race::WRECK_AFTER_REST	docs/RACE_HUD.md:511 ; docs/REPLAY.md:471	F794 F770	[D]	WRECK_AFTER_REST	... and returns "done" this long after the rest (0x58E2E0) [D].
 0x0058ECCE		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x0058EB60; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x0058EE83		func	not ported	docs/GARAGE_WORLD.md:72				not a function entry in the master analysis; | `garage_zone_manager` | 0xCC1350 | 0x5882F7, 0x58EE83, 0x5AD4D0 |
@@ -1434,6 +1436,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0065AD90		func	crates/grid-app/src/career_screen.rs:1218 grid-app::career_screen (in payout_text) ; crates/grid-tools/src/career/state.rs:497 grid-tools::career::state::unlock_all_cars	docs/CAREER_RESEARCH.md:300 ; docs/CAREER_SCREEN.md:206	F514	[V]		AUTHORED text: the original shows no popup for it (0x65AD90).
 0x0065B2C0	with_subroute	func	crates/grid-tools/src/route.rs:128 grid-tools::route::with_subroute ; crates/grid-app/src/flashback.rs:412 grid-app::flashback ; crates/grid-tools/src/touge.rs:11 grid-tools::touge	docs/FLASHBACK.md:67 ; docs/SPEECH_AUDIO_RESEARCH.md:267 ; docs/TOUGE.md:55	F794 F412 F407	[V]		reset 0x65B2C0 reads it back (0x6AA260) [D].
 0x0065B897		label	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:45		[D]		inside 0x0065B2C0; when the options are applied and at race set-up (callers 57AD79, 6566AE, 65B897) [D]:
+0x0065D0D0	deactivate_event	func	not ported	docs/FRONT_END_FLOW.md			[D]		Clears the runtime event active byte at +0x30.
 0x0065D440		func	crates/grid-tools/src/career/state.rs:864 grid-tools::career::state::apply_event_in_classes	docs/CAREER_RESEARCH.md:327	F495			no head-to-head unlock check (0x656D40) and no call of 0x65D440.
 0x0065DD50	Detector	func	crates/grid-tools/src/drift.rs:380 grid-tools::drift::Detector	docs/DISCIPLINES.md:194	F362	[V]		per car one entry (constructor 0x652E30): a drift detector (0x65DD50 and
 0x0065E9E0	refresh_seeds	func	crates/grid-tools/src/career/ebay.rs:366 grid-tools::career::ebay::refresh_seeds	docs/CAREER_RESEARCH.md:706				0x65E9E0: one seed `int(0, 0xFFFF)` per `vehicle` row, in table
@@ -1496,6 +1499,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0066F940		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:122				`0x66FA80` (secondary base mgr+4 of the vehicle PFX manager, constructor `0x66F940`,
 0x0066FA80		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:122				`0x66FA80` (secondary base mgr+4 of the vehicle PFX manager, constructor `0x66F940`,
 0x0066FF70	Standing	func	crates/grid-tools/src/career/rules.rs:148 grid-tools::career::rules::Standing ; crates/grid-app/src/name_tag.rs:56 grid-app::name_tag::RivalRule	docs/CAREER_RESEARCH.md:197 ; docs/RACE_HUD.md:536 ; docs/SPEECH_CAREER_PARAMETERS.md:62		[V]		in a later race, the championship leader over the earlier races (Standing 0x66FF70,
+0x006702A5	standings_participation_check	label	not ported	docs/FRONT_END_FLOW.md		[D]		Checks the finished flag and event exceptions before counting and scoring a result.
 0x00670470	champ_win_place	func	crates/grid-tools/src/speech.rs:2544 grid-tools::speech (in publish)	docs/SPEECH_CAREER_PARAMETERS.md:55 ; docs/SPEECH_AUDIO_RESEARCH.md:388	F624 F596	[O]		Record +0x40, a championship value (0x670470) [I: not ported, as `driverChampWinPos`].
 0x006706B0	player_standing	func	crates/grid-tools/src/speech.rs:2384 grid-tools::speech (in block)	docs/SPEECH_CAREER_PARAMETERS.md:86 ; docs/SPEECH_AUDIO_RESEARCH.md:901	F624	[I]		race (0x6706B0). [I] The results are the current order once a car has finished.
 0x00670B20		func	not ported	docs/FLASHBACK.md:287	F795	[D]		build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
@@ -1523,6 +1527,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00677040		label	crates/grid-tools/src/series.rs:494 grid-tools::series::build_lemans_field_for	docs/LE_MANS.md:128		[V]		inside 0x00676F50; [V 0x677009, 0x677040 → 0x663860, compare at 0x663A6F].
 0x00677718		label	not ported	docs/CAREER_RESEARCH.md:270		[D]		inside 0x006775B0; The point values come from `rewards.xml` [D], with the same defaults in the constructor (0x677718).
 0x006779C0	apply_event	func	crates/grid-tools/src/career/state.rs:828 grid-tools::career::state::apply_event ; crates/grid-tools/src/career/rules.rs:17 grid-tools::career::rules::reputation_base	docs/CAREER_RESEARCH.md:187		[V]	reputation_base	0x6779C0) [V unless marked]:
+0x00677A53	retired_event_payout_branch	label	crates/grid-tools/src/career/state.rs	docs/FRONT_END_FLOW.md			[D]		Retirement bypasses the placement rewards before the sponsor and flashback totals.
 0x00677D87	teammate_share	label	crates/grid-tools/src/career/rules.rs:227 grid-tools::career::rules::teammate_share	docs/CAREER_RESEARCH.md:207		[V]		inside 0x006779C0; The team's share of the teammate's prize [V 0x677D87–0x677E85]:
 0x00677E85		label	crates/grid-tools/src/career/rules.rs:227 grid-tools::career::rules::teammate_share			[V]		inside 0x006779C0; The team's share of the teammate's prize [V 0x677D87–0x677E85]:
 0x00677F98		label	not ported	docs/CAREER_RESEARCH.md:226		[V]		inside 0x006779C0; All five reward routines sum it: A 0x677F98, B 0x6786E0, head-to-head 0x6788DD, driver offers

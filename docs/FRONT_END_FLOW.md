@@ -598,6 +598,20 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   Drivers → Teams → Bank Account (total $0) → GRID World garage. Both rounds
   used confirmed race retirement; a normally finished classification and the
   separate **Retire from Event** branch were not exercised in this capture.
+- [D] The alternate pause choice goes through `retire_event_confirm` to
+  `StateRetireEvent::enter` (`0x58DE30`). It calls the Career dispatcher
+  `0x67B910` with its first argument set to 1 (the normal end-of-event
+  caller passes 0), then clears the runtime event's active byte through
+  `0x65D0D0`. The ordinary payout routine's flag branch at `0x677A53`
+  bypasses placement rewards and rejoins the sponsor and flashback totals.
+- [D] The native Results points column writes `0` at `0x540452` when
+  the result is not finished (`0x4E1930` reads the row's `+0x11`) and
+  the discipline is not Stock Car (`0x4C88A7` returns discipline value 2).
+  Championship scoring is separate: the fold at `0x6702A5` can count an
+  unfinished row on the final race or when another event predicate permits
+  it. The fold reads a raw points-table index; the ordinary payout at
+  `0x677B18` checks the accumulated race count. The raw final DNF index
+  and the full payout rule remain to be verified.
 
 ## 4. Open
 
@@ -747,15 +761,23 @@ profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then
 rebuilds Career. The result is collected by the existing Career app on
 construction. The outer window owns the size and fullscreen mode throughout.
 
-For an eligible own-team points event, the same Loading app now presents the two installed
-`leaderboards` placements: drivers, then teams, each with a 12-row viewport and Select to
-continue. Race entry proceeds to the animated loading facts after the tables. Race exit adds the
-pending classification to a read-only standings snapshot before the new Career app can consume
-the result; after the tables, it goes directly to that app and does not repeat the driver list in
-the reward pages. If the event has more rounds, the destination is the existing in-progress
-event page. Race Day, driver offers and head-to-heads skip the standings. The shipped
+Fresh Career race entry opens the animated loading facts. The same Loading app presents the
+installed `leaderboards` placements for eligible own-team points events after a collected round:
+drivers, then teams, each with a 12-row viewport and Select to continue. A direct next round uses
+the accepted classification, then proceeds through the facts state into the race. Resume uses
+the saved classifications, if any. Race exit adds the pending classification to a read-only
+standings snapshot before Career consumes it; after the tables it does not repeat the driver list
+in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
 Drift GP/touge stage predicate remains open until the career state holds the bracket's stage
 data. The optional Hall of Fame and sponsor/teammate loading screens remain open.
+
+Non-final ordinary events offer both **Retire from Race** and **Retire from
+Event**. The first classifies the current round as a DNF, and Results Continue
+accepts it before building the successor. The second tags the current event
+and round for settlement and returns through Career without submitting a race
+result. Career pays earned sponsor and flashback bonuses from collected races
+without assigning a championship position. Results Exit still preserves the
+unfinished round for Resume.
 
 **Grid start.** Desktop Career and Race Day conventional grid races play the installed
 `prerace` wait, `pause_root` camera pan and `startsequence` lead-in before decrementing the

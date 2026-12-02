@@ -90,6 +90,7 @@ pub enum Setup {
 pub enum Confirm {
     Restart,
     RetireRace,
+    RetireEvent,
     FinishTestDrive,
     ResetCar,
     /// Results screen Exit (`exit_race_confirm`).
@@ -109,6 +110,7 @@ impl Confirm {
                 "restart_race_confirm_subtitle",
             ),
             (Self::RetireRace, _) => ("retire_race_confirm_title", "retire_race_confirm_subtitle"),
+            (Self::RetireEvent, _) => ("retire_event_confirm_title", "retire_event_confirm_subtitle"),
             (Self::FinishTestDrive, _) => (
                 "end_test_drive_confirm_title",
                 "end_test_drive_confirm_subtitle",
@@ -125,6 +127,7 @@ impl Confirm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
+    RetireChoice,
     Confirm(Confirm),
     Options,
     Setup(Setup),
@@ -216,6 +219,7 @@ pub enum Command {
     Resume,
     Restart,
     RetireRace,
+    RetireEvent,
     Exit,
     ResetCar,
     /// `instant_replay`: the last 10 s (docs/REPLAY.md); the menu stays
@@ -318,6 +322,7 @@ pub struct PauseMenu {
     darken: Option<f32>,
     /// Retire Race was confirmed; keep the race paused until the overlay is black.
     pub(crate) retiring: bool,
+    can_retire_event: bool,
 }
 
 impl PauseMenu {
@@ -339,6 +344,7 @@ impl PauseMenu {
             sounds: Vec::new(),
             darken: None,
             retiring: false,
+            can_retire_event: false,
         }
     }
 
@@ -407,7 +413,9 @@ impl PauseMenu {
             let cue = crate::hud_sound::menu_cue(&nav, left, cursor, values != self.values, side);
             self.sounds.extend(cue);
             // A confirmation is a `ScreenYesNo` popup over the menu.
-            let popup = |open: bool, screen: Screen| open && matches!(screen, Screen::Confirm(_));
+            let popup = |open: bool, screen: Screen| {
+                open && matches!(screen, Screen::Confirm(_) | Screen::RetireChoice)
+            };
             self.sounds.extend(crate::hud_sound::overlay_cue(popup(open, screen), popup(self.open && !shut, self.screen)));
             if shut {
                 self.sounds.push(Cue::ScreenWhooshOut);
@@ -463,10 +471,28 @@ impl PauseMenu {
                         self.screen = Screen::Options;
                         self.options = 0;
                     }
+                    Link::RetireRace if self.can_retire_event => {
+                        self.screen = Screen::RetireChoice;
+                        self.answer = 0;
+                    }
                     Link::RetireRace => self.confirm(Confirm::RetireRace),
                     Link::Exit => self.confirm(Confirm::FinishTestDrive),
                     Link::InstantReplay => return Some(Command::InstantReplay),
                     Link::GhostCar => {}
+                }
+                None
+            }
+            Screen::RetireChoice => {
+                if back {
+                    self.screen = Screen::Main;
+                } else {
+                    if nav.left || nav.right || nav.up || nav.down {
+                        self.answer = 1 - self.answer;
+                    }
+                    if nav.select {
+                        let confirm = if self.answer == 0 { Confirm::RetireRace } else { Confirm::RetireEvent };
+                        self.confirm(confirm);
+                    }
                 }
                 None
             }
@@ -489,6 +515,7 @@ impl PauseMenu {
                 Some(match confirm {
                     Confirm::Restart => Command::Restart,
                     Confirm::RetireRace => Command::RetireRace,
+                    Confirm::RetireEvent => Command::RetireEvent,
                     Confirm::FinishTestDrive | Confirm::Exit => Command::Exit,
                     Confirm::ResetCar => Command::ResetCar,
                 })
@@ -698,15 +725,18 @@ impl PauseMenu {
                     self.can_reset.then_some("pause_reset_to_track"),
                 );
             }
-            Screen::Confirm(confirm) => {
-                let (title, subtitle) = confirm.strings(self.variant);
+            Screen::RetireChoice | Screen::Confirm(_) => {
+                let (title, subtitle, choices) = match self.screen {
+                    Screen::Confirm(confirm) => {
+                        let (title, subtitle) = confirm.strings(self.variant);
+                        (title, subtitle, ["overlay_popup_generic_decline", "overlay_popup_generic_accept"])
+                    }
+                    _ => ("select_retire_type_title", "select_retire_type_subtitle",
+                        ["pause_mainmenu_button_retire_race", "pause_mainmenu_button_retire_event"]),
+                };
                 view.title = l(title);
                 view.subtitle = l(subtitle);
-                view.rows = [
-                    "overlay_popup_generic_decline",
-                    "overlay_popup_generic_accept",
-                ]
-                .iter()
+                view.rows = choices.iter()
                 .enumerate()
                 .map(|(i, id)| (l(id), String::new(), true, i == self.answer))
                 .collect();
@@ -942,6 +972,7 @@ pub fn update(
     ),
     mut replay: Option<ResMut<crate::replay::Replay>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
+    result_path: Option<Res<crate::career_screen::ResultPath>>,
     mut script: Local<RestartScript>,
 ) {
     // A replay owns the input; after it the menu shows again. The front end
@@ -963,7 +994,7 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             if let Some(post) = post.as_mut() {
-                post.on_retire();
+                post.on_race_retirement();
             }
             if let Some(fade) = leave.overlay() {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
@@ -996,6 +1027,8 @@ pub fn update(
     let mut nav = nav(&actions, &mut repeat, dt);
     menu.repeat = repeat;
     script.drive(&mut menu, &mut nav, now);
+    menu.can_retire_event = post.as_ref().is_some_and(|post| post.has_next_career_race())
+        && result_path.as_ref().is_some_and(|path| path.has_next_round());
     let command = menu.step(nav);
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     let Some(command) = command else {
@@ -1042,9 +1075,13 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             match post.as_mut() {
-                Some(post) => post.on_retire(),
+                Some(post) => post.on_race_retirement(),
                 None => leave.event(),
             }
+        }
+        Command::RetireEvent => {
+            log("retire-event");
+            leave.career_retire_event();
         }
         Command::Exit => {
             log("finish-test-drive");

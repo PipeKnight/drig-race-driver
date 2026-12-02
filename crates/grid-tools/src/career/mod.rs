@@ -11,7 +11,8 @@ pub mod state;
 pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
-    Career, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer, apply_event, apply_event_in_classes,
+    Career, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer, apply_event,
+    apply_event_in_classes, apply_retired_event,
 };
 
 #[cfg(test)]
@@ -342,6 +343,22 @@ mod tests {
         first.flashbacks = fb(0);
         let p = apply_driver_offer(&cat, &mut c, 12, false, &[first], &plain()).unwrap();
         assert_eq!(p.flashback_bonus, 3000);
+    }
+
+    #[test]
+    fn retiring_the_event_keeps_earned_race_bonuses_without_a_placement() {
+        let cat = tiny();
+        let mut career = founded();
+        let mut race = result(&[P, ai(1)]);
+        race.flashbacks = Some(Flashbacks { used: 1, maximum: 3 });
+        let payout = apply_retired_event(&cat, &mut career, 7, &[race], &plain()).unwrap();
+
+        assert_eq!(payout.position, None);
+        assert_eq!(payout.prize, 0);
+        assert_eq!(payout.reputation(), 0);
+        assert_eq!(payout.team_win_bonus, 0);
+        assert_eq!(payout.flashback_bonus, 2000);
+        assert!(!career.event_results.contains_key(&7));
     }
 
     #[test]

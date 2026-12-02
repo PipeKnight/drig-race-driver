@@ -377,6 +377,7 @@ pub struct PostRace {
     pub(crate) finish_replay: bool,
     pub(crate) results_mode: ResultsMode,
     results_replay: bool,
+    retired_from_race: bool,
     pub stage: Stage,
     cursor: usize,
     answer: usize,
@@ -409,6 +410,7 @@ impl PostRace {
             finish_replay: false,
             results_mode: ResultsMode::Other,
             results_replay: false,
+            retired_from_race: false,
             stage: Stage::Hidden,
             cursor: 0,
             answer: 1,
@@ -436,6 +438,15 @@ impl PostRace {
 
     pub(crate) fn uses_generic_offline_results(&self) -> bool {
         self.results_mode != ResultsMode::Other
+    }
+
+    pub(crate) fn has_next_career_race(&self) -> bool {
+        matches!(self.results_mode, ResultsMode::Career { has_next_race: true, .. })
+    }
+
+    pub(crate) fn on_race_retirement(&mut self) {
+        self.retired_from_race = true;
+        self.on_retire();
     }
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
@@ -915,9 +926,9 @@ pub fn update(
             leave.career_save_exit();
         }
         Command::Continue
-            if finished
+            if (finished || post.retired_from_race)
                 && matches!(post.stage, Stage::Results)
-                && matches!(post.results_mode, ResultsMode::Career { has_next_race: true, .. })
+                && post.has_next_career_race()
                 && result_path.as_ref().is_some_and(|path| path.has_next_round()) =>
         {
             leave.career_next_round();
@@ -1534,7 +1545,17 @@ fn present(
     }
     if let Some(p) = &points {
         for row in &mut rows {
-            row.points = Some(p.0.get(row.position.saturating_sub(1)).copied().unwrap_or(0));
+            // Ordinary Career Results writes zero for a DNF, regardless of
+            // its displayed position (0x540452). Special disciplines keep
+            // their own classification, including the Stock Car exception.
+            let points = if matches!(post.results_mode, ResultsMode::Career { .. })
+                && matches!(row.time, Cell::Out(..))
+            {
+                0
+            } else {
+                p.0.get(row.position.saturating_sub(1)).copied().unwrap_or(0)
+            };
+            row.points = Some(points);
         }
     }
     let identities = if results && !post.drift {
