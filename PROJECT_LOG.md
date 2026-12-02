@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1111](log/F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
 | [F1109](log/F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 | [F1108](log/F1108.md) | 2026-12-02 | One Android APK for players (Q5 follow-up 2, row 133) |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
 | [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
 | [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
-| [F1051](log/F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

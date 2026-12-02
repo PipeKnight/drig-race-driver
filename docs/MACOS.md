@@ -220,3 +220,17 @@ On Apple Silicon, macOS 15.7.7 (24G720), Rust/Cargo 1.99.0 and Python 3.12.5:
 The engine needed no Windows/ARM source changes for this compilation.
 Intel macOS builds, actual Metal rendering, audio, input, numerical fidelity
 and frame rate remain untested.
+
+## Frame traces of v0.1.1 on 2 December 2026
+
+The owner traced v0.1.1 (381f39d9) three times on the M4 with its 120 Hz ProMotion display: Donington first, cold, then Istanbul twice. The logs are compared with the 82c88068 traces of 27 November by
+`py -I tools/trace_compare.py LOG...`. The log stays owner-private; the full numbers and verdicts are in
+log entry F1111.
+
+- The median is 60 FPS on both tracks, and the slowest one-second window is 28-30 FPS.
+- At Donington, frames of 20 ms or more fell from 14 % to 2.3 %. At Istanbul they rose from 6 % to 10-13 %.
+- New rare hitches of 84-350 ms appear in render encode, render prepare, present and the main fixed update. There are 28-42 dip windows per race, against 1-2 before. These hitches are now the main Mac problem.
+- The refresh pacer no longer drops to vsync on drawable waits. It still drops after seconds that contain hitches.
+- Dynamic resolution no longer moves in the countdown. It still steps down after hitches.
+- The Istanbul countdown runs at 53-54 FPS. It is limited by the display wait (vsync), not by the GPU.
+- The cold first launch still freezes for up to 6.4 s while loading.
