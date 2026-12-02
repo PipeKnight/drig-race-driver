@@ -103,6 +103,10 @@ try {
     }
 } finally { $zip.Dispose() }
 
+# One APK for players (row 133): only package_android.ps1's DRIG-v<version>-android-arm64.apk.
+$stray = @(Get-ChildItem -LiteralPath $OutDir -File -Filter '*.apk' | Where-Object { $_.Name -ne "DRIG-v$Version-android-arm64.apk" })
+if ($stray.Count) { Fail "the release folder holds a non-public APK: $(($stray.Name) -join ', '); players get one APK, move it out of $OutDir" }
+
 # SHA256SUMS.txt lists every release file in the folder (other platforms may add theirs).
 $sums = Get-ChildItem -LiteralPath $OutDir -File |
     Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.zip', '.apk', '.txt', '.gz', '.AppImage', '.dmg' } |

@@ -151,6 +151,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_android.ps1
    - Order of the steps: `zipalign -c -P 16 4` (4-byte and 16 KB page alignment), `apksigner sign` (v2 and v3 set explicitly; v1 and v4 off: minSdk 31 needs no JAR signature and no `.idsig` file is left beside the APK), `apksigner verify --print-certs`, then the content check again on the signed file.
    - `tools\release_playable.ps1` runs it with `-NoPrompt` in its APK worktree; `-NoPublicApk` skips it. Without the key or a stored password the draft says "Public APK: NOT BUILT" with the reason.
 
+**One APK for players** (row 133). A release has exactly one APK, this public one:
+- players get no separate developer, profile or bundled APK;
+- `package_android.ps1` and `package_desktop.ps1` stop with `fail` when the release folder holds any other `.apk`, so no second APK reaches `SHA256SUMS.txt` or the release;
+- the developer APKs stay developer tools under `local/android/apk`: `build_android.ps1` without `-Player` (default features, `dev-tools` on), `-Profile` and the PRIVATE `-BundleData` builds that `release_playable.ps1` makes for the owner's phones.
+
 **Release key (the owner's, once).** The keystore is the main checkout's ignored `local\android\signing\drig-release.p12` (PKCS12, alias `drig`, RSA 4096). Only the owner creates it and chooses its password:
 
 ```

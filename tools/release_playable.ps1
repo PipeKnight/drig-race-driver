@@ -39,6 +39,9 @@ Steps, each skippable:
              code-only DRIG-v<version>-android-arm64.apk into local\release\v<version>\ (and its
              SHA256SUMS.txt) with the owner's release key. Without the key or a stored password it
              builds nothing and the draft says "public APK not built" with the reason.
+             That public APK is the only APK players get (row 133): the PRIVATE APKs are developer
+             builds for the owner's phones and never go into the release folder (package_android.ps1
+             and package_desktop.ps1 refuse any other .apk there).
                                          -NoApk, -NoProfileApk, -NoPublicApk, -KeepApkWorktree
   test order local\android\<APK test order>.txt: the previous APK names and sizes become the new
              ones, the "updated" time and the upper end of the F range move on, and when the
