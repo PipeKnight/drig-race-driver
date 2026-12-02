@@ -4140,7 +4140,7 @@ fn scene_app(
         if !drive {
             return Err("--career-result requires a race".into());
         }
-        app.insert_resource(career_screen::ResultPath(path))
+        app.insert_resource(career_screen::ResultPath::new(path))
             .init_resource::<career_screen::TopSpeed>()
             .add_systems(Update, career_screen::track_top_speed)
             .add_systems(Last, career_screen::write_result);

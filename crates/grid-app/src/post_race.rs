@@ -720,6 +720,7 @@ pub fn update(
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut replay: Option<ResMut<crate::replay::Replay>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
+    result_path: Option<Res<crate::career_screen::ResultPath>>,
     mut waited: Local<f32>,
 ) {
     // A replay owns the input; its exit returns here. Nothing more after
@@ -912,6 +913,14 @@ pub fn update(
         Command::Restart => crate::restart(&mut driving, trial.as_deref_mut()),
         Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
             leave.career_save_exit();
+        }
+        Command::Continue
+            if finished
+                && matches!(post.stage, Stage::Results)
+                && matches!(post.results_mode, ResultsMode::Career { has_next_race: true, .. })
+                && result_path.as_ref().is_some_and(|path| path.has_next_round()) =>
+        {
+            leave.career_next_round();
         }
         // Back to the event menu when the race came from it (the original's
         // `end_race_finish_race` returns to its front end).

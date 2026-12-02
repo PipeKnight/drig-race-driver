@@ -376,6 +376,15 @@ impl Leave<'_> {
         }
     }
 
+    pub(crate) fn career_next_round(&mut self) {
+        let next = Next::Code(crate::career_screen::CAREER_NEXT_ROUND as u8);
+        if let Some(fade) = self.fade.as_mut() {
+            fade.leave(next, Speed::Normal, "career_next_round");
+        } else {
+            exit_with(next, &mut self.exit);
+        }
+    }
+
     /// A fade out is running: menus take no more input.
     pub fn leaving(&self) -> bool {
         self.fade.as_ref().is_some_and(|f| f.leaving())

@@ -645,6 +645,14 @@ mod host {
     }
 
     impl Host {
+        #[cfg(not(target_os = "android"))]
+        fn start_career_race(&mut self) {
+            self.race_return = Screen::Career;
+            let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
+            let standings = crate::career_screen::LoadingStandings::capture(&self.dir, false);
+            self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
+        }
+
         fn start(&mut self, screen: Screen) {
             let mut args = self.flags.clone();
             if screen == Screen::Race {
@@ -824,11 +832,16 @@ mod host {
                     self.start(Screen::Race)
                 }
                 #[cfg(not(target_os = "android"))]
-                (Screen::Career, crate::career_screen::CAREER_GO) => {
-                    self.race_return = Screen::Career;
-                    let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
-                    let standings = crate::career_screen::LoadingStandings::capture(&self.dir, false);
-                    self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
+                (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(),
+                #[cfg(not(target_os = "android"))]
+                (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND) if self.race_return == Screen::Career => {
+                    if let Err(error) = crate::career_screen::prepare_next_round(&self.dir, &self.flags) {
+                        eprintln!("grid-app: Career next round: {error}");
+                        return Some(1);
+                    }
+                    self.shown = None;
+                    super::reclaim_devices();
+                    self.start_career_race();
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),

@@ -38,6 +38,7 @@ pub const CAREER_GO: i32 = 22;
 pub(crate) const CAREER_RACE_DAY: i32 = 23;
 /// Confirmed Exit on Results: keep the unfinished event without collecting this race.
 pub(crate) const CAREER_SAVE_EXIT: i32 = 24;
+pub(crate) const CAREER_NEXT_ROUND: i32 = 25;
 pub const SAVE: &str = "career.save";
 pub const EVENT: &str = "career-event.txt";
 pub const PROFILE: &str = "career-race.ini";
@@ -836,6 +837,19 @@ pub struct InProgress {
 }
 
 impl InProgress {
+    /// Old return-to-garage results are untagged. A direct handoff requires
+    /// its own round tag so a result left behind by a crash cannot advance
+    /// the saved event twice.
+    fn pending_result(&self, text: &str, required_tag: bool) -> Result<Option<RaceOut>, String> {
+        if let Some((tag, body)) = text.split_once('\n')
+            && let Some(tag) = tag.strip_prefix("round ")
+        {
+            let expected = format!("{} {}", self.event_id, self.results.len());
+            return if tag == expected { read_race_out(body).map(Some) } else { Ok(None) };
+        }
+        if required_tag { Ok(None) } else { read_race_out(text).map(Some) }
+    }
+
     /// Interpret car slots the same way for result collection and loading standings.
     fn classify_result(&self, out: &mut RaceOut, career: &Career) {
         if let Some(race) = self.next()
@@ -845,6 +859,20 @@ impl InProgress {
         } else if self.field.is_empty() && self.offer.is_none() && career.team_mate.is_some() {
             teammate_car(&mut out.result);
         }
+    }
+
+    fn accept_result(&mut self, mut out: RaceOut, career: &mut Career) {
+        self.classify_result(&mut out, career);
+        if let Some(race) = self.next().filter(|race| race.layout > 0) {
+            career.count_race(race.layout);
+        }
+        log_line!(
+            "drive_career version=1 event=race_added event_id={} race={} position={}",
+            self.event_id,
+            self.results.len() + 1,
+            out.result.position(Entrant::Player).unwrap_or(0) + 1
+        );
+        self.add(out);
     }
 
     /// The last race as a [`RaceOut`] (driver offers).
@@ -1284,7 +1312,28 @@ pub fn status_lines(cat: &Catalogue, c: &Career) -> Vec<String> {
 
 /// In a career race: where the race writes its result when it leaves.
 #[derive(Resource)]
-pub struct ResultPath(pub PathBuf);
+pub struct ResultPath {
+    path: PathBuf,
+    /// Round captured when the race starts, before the next host changes the save.
+    next_round: Option<(i32, usize)>,
+}
+
+impl ResultPath {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        let next_round = (path.file_name().and_then(|name| name.to_str()) == Some(RESULT))
+            .then(|| path.with_file_name(EVENT))
+            .and_then(|event| grid_formats::game_fs::read_to_string(event).ok())
+            .and_then(|text| InProgress::read(&text).ok())
+            .filter(|event| event.offer.is_none() && event.lemans.is_none()
+                && event.results.len() + 1 < event.races.len())
+            .map(|event| (event.event_id, event.results.len()));
+        Self { path, next_round }
+    }
+
+    pub(crate) fn has_next_round(&self) -> bool {
+        self.next_round.is_some()
+    }
+}
 
 /// In a career race: the player's top speed so far, m/s (speed-test offers).
 #[derive(Resource, Default)]
@@ -1342,10 +1391,9 @@ pub fn race_out(
     }
 }
 
-/// Writes the result when the race leaves to the career screen: as soon as
-/// its fade out to the screen starts (the hand-off starts the screen before
-/// the race exits, and the screen reads the result when it opens), or on
-/// the BACK_TO_MENU exit of a race without the fade. Once.
+/// Writes the result when the race accepts its classification, at fade start
+/// (the process supervisor can start the destination before this race exits)
+/// or at AppExit without a fade. Once.
 #[allow(clippy::too_many_arguments)]
 pub fn write_result(
     mut exits: MessageReader<AppExit>,
@@ -1357,13 +1405,14 @@ pub fn write_result(
     top: Option<Res<TopSpeed>>,
     flashback: Option<Res<crate::flashback::Flashback>>,
 ) {
-    let code = crate::event_menu::BACK_TO_MENU as u8;
-    let back = AppExit::from_code(code);
-    let exiting = exits.read().any(|e| *e == back);
-    let leaving = fade.is_some_and(|f| f.next() == Some(crate::transition::Next::Code(code)));
-    if *written || !(exiting || leaving) {
+    let codes = [CAREER_NEXT_ROUND as u8, crate::event_menu::BACK_TO_MENU as u8];
+    let exiting = exits.read().find_map(|e| codes.into_iter().find(|code| *e == AppExit::from_code(*code)));
+    let leaving = fade.and_then(|f| f.next()).and_then(|next| {
+        codes.into_iter().find(|code| next == crate::transition::Next::Code(*code))
+    });
+    let Some(code) = leaving.or(exiting).filter(|_| !*written) else {
         return;
-    }
+    };
     *written = true;
     let rows = crate::post_race::table(&driving, trial.as_deref());
     let fb = flashback.map(|f| Flashbacks {
@@ -1375,7 +1424,15 @@ pub fn write_result(
         log_line!("drive_career version=1 event=race_result_missing");
         return;
     }
-    match crate::settings::write_replacing(&path.0, write_race_out(&out)) {
+    let mut text = write_race_out(&out);
+    if code == CAREER_NEXT_ROUND as u8 {
+        let Some((event, round)) = path.next_round else {
+            log_line!("drive_career version=1 event=race_result_missing round=unknown");
+            return;
+        };
+        text.insert_str(0, &format!("round {event} {round}\n"));
+    }
+    match crate::settings::write_replacing(&path.path, text) {
         Ok(()) => log_line!(
             "drive_career version=1 event=race_result position={} cars={} flashbacks_used={} flashbacks_maximum={}",
             out.result.position(Entrant::Player).unwrap_or(0) + 1,
@@ -1477,8 +1534,15 @@ fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     // The screen and the race hand over with the shared fade
     // (`transition::run_supervised`, docs/SCREEN_FLOW.md §2.4): the leaving
     // one stays black with "Loading" until the next one shows.
+    let mut failure = None;
     let code = crate::transition::run_supervised(screen(), None, |code| match code {
-        CAREER_GO => {
+        CAREER_GO | CAREER_NEXT_ROUND => {
+            if code == CAREER_NEXT_ROUND
+                && let Err(error) = prepare_next_round(&dir, &flags)
+            {
+                failure = Some(error);
+                return None;
+            }
             let mut race = std::process::Command::new(&exe);
             race.args(race_args(&dir, flags.clone()));
             Some(race)
@@ -1486,7 +1550,34 @@ fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
         crate::event_menu::BACK_TO_MENU | CAREER_SAVE_EXIT => Some(screen()),
         _ => None,
     })?;
-    Ok(code)
+    if let Some(error) = failure { Err(error) } else { Ok(code) }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let event_path = dir.join(EVENT);
+    let result_path = dir.join(RESULT);
+    let mut event = InProgress::read(&grid_formats::game_fs::read_to_string(&event_path)?)?;
+    let mut career = save::load(&dir.join(SAVE))?;
+    let profile = crate::settings::load(args)?;
+    let root = crate::game_root(profile.root)?;
+    let cat = Catalogue::load(&root)?;
+    if event.offer.is_some() || event.lemans.is_some()
+        || event.results.len() + 1 >= event.races.len()
+        || !cat.event(event.event_id).is_some_and(|row| !row.head_to_head)
+    {
+        return Err("Career event has no ordinary next round".into());
+    }
+    let result = event
+        .pending_result(&grid_formats::game_fs::read_to_string(&result_path)?, true)?
+        .ok_or("pending result does not match the saved Career round")?;
+    event.accept_result(result, &mut career);
+    // Prepare the profile before committing the new event. If either write
+    // fails, never launch the successor with an old or incomplete profile.
+    write_next_profile(dir, &cat, &Labels::load(&root), &career, &event)?;
+    crate::settings::write_replacing(&event_path, event.write())?;
+    std::fs::remove_file(result_path)?;
+    Ok(())
 }
 
 // ---- The screen ----------------------------------------------------------
@@ -2650,7 +2741,7 @@ impl Screen {
                             place.map_or(String::new(), |p| format!(" - finished {}", p + 1))
                         ));
                     }
-                    if let Some(points) = self.event_points(e)
+                    if let Some(points) = event_points(&self.cat, e)
                         && !e.results.is_empty()
                     {
                         lines.push(format!(
@@ -2827,19 +2918,10 @@ impl Screen {
         let result_path = self.dir.join(RESULT);
         let event_path = self.dir.join(EVENT);
         if let (Some(e), Ok(text)) = (&mut self.current, grid_formats::game_fs::read_to_string(&result_path)) {
-            let mut out = read_race_out(&text)?;
-            e.classify_result(&mut out, &self.career);
-            if let Some(race) = e.next().filter(|race| race.layout > 0) {
-                self.career.count_race(race.layout);
+            if let Some(out) = e.pending_result(&text, false)? {
+                e.accept_result(out, &mut self.career);
+                crate::settings::write_replacing(&event_path, e.write()).map_err(|err| err.to_string())?;
             }
-            log_line!(
-                "drive_career version=1 event=race_added event_id={} race={} position={}",
-                e.event_id,
-                e.results.len() + 1,
-                out.result.position(Entrant::Player).unwrap_or(0) + 1
-            );
-            e.add(out);
-            crate::settings::write_replacing(&event_path, e.write()).map_err(|err| err.to_string())?;
             let _ = std::fs::remove_file(&result_path);
         }
         let Some(e) = self.current.clone() else {
@@ -2892,7 +2974,7 @@ impl Screen {
         let settings = e.settings.unwrap_or_default();
         // The standings and the last race's sponsor objectives, as the
         // reward screens show them, before the event pays.
-        let standings = match self.event_points(&e) {
+        let standings = match event_points(&self.cat, &e) {
             Some(points) => {
                 let mate = self
                     .career
@@ -3114,80 +3196,76 @@ impl Screen {
         Ok(())
     }
 
-    /// A test offer runs solo (AUTHORED).
-    fn solo(&self, e: &InProgress) -> bool {
-        e.offer
-            .and_then(|o| self.cat.driver_offers.get(&o))
-            .is_some_and(grid_tools::career::rules::is_test_offer)
-    }
-
-    /// An own-team event's points table (none for driver offers and
-    /// head-to-heads, which pay without standings).
-    fn event_points(&self, e: &InProgress) -> Option<Vec<i32>> {
-        let event = self.cat.event(e.event_id).filter(|ev| e.offer.is_none() && !ev.head_to_head)?;
-        self.cat.points.get(&event.points_id).cloned()
-    }
-
-    /// `[game] team_livery` (docs/TEAM_LIVERY.md): an event of the player's
-    /// own team (no driver offer) once the team has a livery; the race puts
-    /// it on the player and the team mate where the model has a
-    /// `livery_user` package. The order of the three colours matches the
-    /// shader's red, green and blue weights [I].
-    fn team_livery_line(&self, e: &InProgress) -> String {
-        let Some(l) = self.career.team_livery.filter(|_| e.offer.is_none() && self.career.team_founded) else {
-            return String::new();
-        };
-        let choices = &self.cat.livery_choices;
-        let (Some(pattern), [Some(a), Some(b), Some(c)]) = (choices.pattern_file(l.pattern), l.colours.map(|c| choices.colour(c))) else {
-            return String::new();
-        };
-        let design = crate::team_livery::Design { pattern: pattern.to_owned(), colours: [a, b, c] };
-        format!("team_livery = {}\n", design.write())
-    }
-
     /// Writes the next race's profile.
     fn go(&self) -> Result<(), String> {
         let e = self.current.as_ref().ok_or("no event")?;
-        let next = e.next().ok_or("event finished")?;
-        let mut profile = if let Some(run) = &e.lemans {
-            lemans_profile(&e.field, next, run, e.results.len())
-        } else if e.field.is_empty() {
-            race_profile(&e.car, &e.field_cars, next, self.solo(e))
-        } else {
-            field_profile(&e.field, next, self.career.team_mate.as_ref().map(|t| t.driver_id))
-        };
-        let points = self.event_points(e);
-        if let Some(points) = &points {
-            profile = with_points(&profile, points);
-        }
-        let reveal = e.lemans.is_some()
-            || self.cat.event(e.event_id).is_some_and(|event| !event.head_to_head);
-        let results = if reveal && e.lemans.is_none() {
-            let more = if e.results.len() + 1 < e.races.len() { "on" } else { "off" };
-            format!("career_results_more_races = {more}\n")
-        } else {
-            String::new()
-        };
-        let team = match e.offer.and_then(|id| self.cat.driver_offers.get(&id)) {
-            Some(offer) => team_name(&self.cat, offer.team_id, &self.labels),
-            None => self.career.team_name.clone(),
-        };
-        let team = team.replace(['\r', '\n'], " ");
-        profile = profile.replacen("[game]
-", &format!("[game]
-{}{}results_team = {team}\n{}{}{}", if reveal { "career_grid_reveal = on\n" } else { "" }, results,
-            speech_lines(&self.cat, &self.career, e, next, points.as_deref()), rival_line(e, next, points.as_deref()), self.team_livery_line(e)), 1);
-        crate::settings::write_replacing(&self.dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
-        log_line!(
-            "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",
-            e.event_id,
-            e.results.len() + 1,
-            next.route,
-            next.laps,
-            next.slot + 1
-        );
-        Ok(())
+        write_next_profile(&self.dir, &self.cat, &self.labels, &self.career, e)
     }
+}
+
+/// An own-team event's points table (none for driver offers and
+/// head-to-heads, which pay without standings).
+fn event_points(cat: &Catalogue, event: &InProgress) -> Option<Vec<i32>> {
+    let row = cat.event(event.event_id).filter(|row| event.offer.is_none() && !row.head_to_head)?;
+    cat.points.get(&row.points_id).cloned()
+}
+
+/// `[game] team_livery` (docs/TEAM_LIVERY.md): an event of the player's
+/// own team (no driver offer) once the team has a livery; the race puts
+/// it on the player and the team mate where the model has a
+/// `livery_user` package. The order of the three colours matches the
+/// shader's red, green and blue weights [I].
+fn team_livery_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String {
+    let Some(l) = career.team_livery.filter(|_| e.offer.is_none() && career.team_founded) else {
+        return String::new();
+    };
+    let choices = &cat.livery_choices;
+    let (Some(pattern), [Some(a), Some(b), Some(c)]) = (choices.pattern_file(l.pattern), l.colours.map(|c| choices.colour(c))) else {
+        return String::new();
+    };
+    let design = crate::team_livery::Design { pattern: pattern.to_owned(), colours: [a, b, c] };
+    format!("team_livery = {}\n", design.write())
+}
+
+fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Career, e: &InProgress) -> Result<(), String> {
+    let next = e.next().ok_or("event finished")?;
+    let offer = e.offer.and_then(|id| cat.driver_offers.get(&id));
+    let mut profile = if let Some(run) = &e.lemans {
+        lemans_profile(&e.field, next, run, e.results.len())
+    } else if e.field.is_empty() {
+        // A test offer runs solo (AUTHORED).
+        race_profile(&e.car, &e.field_cars, next, offer.is_some_and(grid_tools::career::rules::is_test_offer))
+    } else {
+        field_profile(&e.field, next, career.team_mate.as_ref().map(|t| t.driver_id))
+    };
+    let points = event_points(cat, e);
+    if let Some(points) = &points {
+        profile = with_points(&profile, points);
+    }
+    let reveal = e.lemans.is_some() || cat.event(e.event_id).is_some_and(|event| !event.head_to_head);
+    let results = if reveal && e.lemans.is_none() {
+        let more = if e.results.len() + 1 < e.races.len() { "on" } else { "off" };
+        format!("career_results_more_races = {more}\n")
+    } else {
+        String::new()
+    };
+    let team = offer.map_or_else(|| career.team_name.clone(), |offer| team_name(cat, offer.team_id, labels));
+    let team = team.replace(['\r', '\n'], " ");
+    let reveal = if reveal { "career_grid_reveal = on\n" } else { "" };
+    let speech = speech_lines(cat, career, e, next, points.as_deref());
+    let rival = rival_line(e, next, points.as_deref());
+    let livery = team_livery_line(cat, career, e);
+    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}"), 1);
+    crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
+    log_line!(
+        "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",
+        e.event_id,
+        e.results.len() + 1,
+        next.route,
+        next.laps,
+        next.slot + 1
+    );
+    Ok(())
 }
 
 /// Read-only snapshot for the loader, taken before the destination Career
@@ -3203,7 +3281,7 @@ impl LoadingStandings {
         let career = save::load(&dir.join(SAVE)).ok()?;
         let mut event = InProgress::read(&grid_formats::game_fs::read_to_string(dir.join(EVENT)).ok()?).ok()?;
         if exit {
-            let mut out = read_race_out(&grid_formats::game_fs::read_to_string(dir.join(RESULT)).ok()?).ok()?;
+            let mut out = event.pending_result(&grid_formats::game_fs::read_to_string(dir.join(RESULT)).ok()?, false).ok()??;
             event.classify_result(&mut out, &career);
             event.add(out);
         }
@@ -4553,8 +4631,14 @@ mod tests {
             lemans: None,
         };
         assert_eq!(InProgress::read(&e.write()).unwrap(), e);
+        let legacy = write_race_out(&back);
+        let pending = format!("round 7 0\n{legacy}");
+        assert_eq!(e.pending_result(&legacy, false).unwrap(), Some(back.clone()));
+        assert_eq!(e.pending_result(&legacy, true).unwrap(), None);
+        assert_eq!(e.pending_result(&pending, true).unwrap(), Some(back.clone()));
         e.add(back.clone());
         assert!(!e.done());
+        assert_eq!(e.pending_result(&pending, false).unwrap(), None);
         assert_eq!(e.next().unwrap().laps, 2);
         e.add(back.clone());
         e.add(back);
@@ -5376,9 +5460,9 @@ speech_event_wins = 0
         // that exists and three table colours.
         s.career.team_founded = true;
         s.career.team_livery = TeamLivery::first(&s.cat.livery_choices);
-        assert_eq!(s.team_livery_line(&e), "", "a driver offer races in its team's livery");
+        assert_eq!(team_livery_line(&s.cat, &s.career, &e), "", "a driver offer races in its team's livery");
         let own = InProgress { offer: None, ..e.clone() };
-        let line = s.team_livery_line(&own);
+        let line = team_livery_line(&s.cat, &s.career, &own);
         let mut settings = crate::settings::Settings::new();
         settings.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
         let design = settings.team_livery.unwrap_or_else(|| panic!("{line:?}"));
