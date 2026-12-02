@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1108](F1108.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
 | [F1107](F1107.md) | 2026-12-02 | Player build refuses developer flags (Q5 follow-up 1, row 133) |
 | [F1106](F1106.md) | 2026-12-02 | Restore the ordinary Results overlay bands |
 | [F1105](F1105.md) | 2026-12-02 | Diagnostic front-end windows follow the window preferences; row 147 closed |
