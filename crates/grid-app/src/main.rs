@@ -399,6 +399,12 @@ fn main() {
     let start = player::start(&args);
     #[cfg(not(target_os = "android"))]
     player::setup_output(&args, &start);
+    // The player build runs only player flags (row 133): no silent developer path.
+    #[cfg(not(target_os = "android"))]
+    if let Some(message) = player::refusal(&args, dev::ENABLED) {
+        eprintln!("{message}");
+        crate::log_out::exit(player::REFUSED);
+    }
     #[cfg(target_os = "android")]
     android::init();
     // Mobile preset: more compute threads, before Bevy creates its pools.

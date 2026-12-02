@@ -88,23 +88,53 @@ pub enum Start {
     Developer,
 }
 
-/// Whether every argument is a player flag (with its value).
-pub fn only_player_flags(args: &[String]) -> bool {
+/// The first argument that is not a player flag, and whether it is a player
+/// flag missing its value.
+fn first_non_player(args: &[String]) -> Option<(&str, bool)> {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
         if WITH_VALUE.contains(&a) {
             if i + 1 >= args.len() {
-                return false;
+                return Some((a, true));
             }
             i += 2;
-        } else if SWITCHES.contains(&a) {
+        } else if SWITCHES.contains(&a) || a.starts_with("-psn_") {
+            // `-psn_…`: the process serial number older macOS Finder adds.
             i += 1;
         } else {
-            return false;
+            return Some((a, false));
         }
     }
-    true
+    None
+}
+
+/// Whether every argument is a player flag (with its value).
+pub fn only_player_flags(args: &[String]) -> bool {
+    first_non_player(args).is_none()
+}
+
+/// Exit code of a refused command line (the usual code for usage errors).
+pub const REFUSED: i32 = 2;
+
+/// The player build accepts only the player flags (backlog row 133): any
+/// other argument, developer or unknown, stops the program with this message
+/// instead of running a developer path. `None` in a developer build or when
+/// every argument is a player flag.
+pub fn refusal(args: &[String], developer_build: bool) -> Option<String> {
+    if developer_build {
+        return None;
+    }
+    let (arg, missing_value) = first_non_player(args)?;
+    Some(if missing_value {
+        format!("DRIG: {arg} needs a value. `DRIG --help` lists the flags.")
+    } else {
+        format!(
+            "DRIG: {arg} is not a player flag. This player build accepts only the flags \
+             `DRIG --help` lists; developer flags need a developer build (built from source \
+             with the default features, docs/SETTINGS.md)."
+        )
+    })
 }
 
 pub fn start(args: &[String]) -> Start {
@@ -575,6 +605,24 @@ mod tests {
                 .apply(&file, std::path::Path::new("."))
                 .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
         }
+    }
+
+    #[test]
+    fn player_build_refuses_developer_flags() {
+        // The parser of the player build (no dev-tools): developer and unknown
+        // flags are refused with a message, player flags pass.
+        let message = refusal(&args("--menu --track donington"), false).unwrap();
+        assert!(message.contains("--menu is not a player flag"), "{message}");
+        assert!(refusal(&args("--fullscreen --capture-frames 10"), false).unwrap().contains("--capture-frames"));
+        assert!(refusal(&args("--no-such-flag"), false).is_some());
+        assert!(refusal(&args("donington"), false).is_some());
+        assert!(refusal(&args("--resolution"), false).unwrap().contains("--resolution needs a value"));
+        assert_eq!(refusal(&args("--fullscreen --track donington --quality low"), false), None);
+        assert_eq!(refusal(&[], false), None);
+        assert_eq!(refusal(&args("-psn_0_12345"), false), None);
+        // The developer build keeps its developer dispatch.
+        assert_eq!(refusal(&args("--menu --track donington"), true), None);
+        assert_eq!(start(&args("--menu")), Start::Developer);
     }
 
     #[test]

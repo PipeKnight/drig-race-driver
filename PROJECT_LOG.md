@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1107](log/F1107.md) | 2026-12-02 | Player build refuses developer flags (Q5 follow-up 1, row 133) |
 | [F1106](log/F1106.md) | 2026-12-02 | Restore the ordinary Results overlay bands |
 | [F1105](log/F1105.md) | 2026-12-02 | Diagnostic front-end windows follow the window preferences; row 147 closed |
 | [F1104](log/F1104.md) | 2026-12-02 | Main menu opens GRID World without --career |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1050](log/F1050.md) | 2026-12-01 | Row 143: split grid-app main.rs into area modules (batch 1) |
 | [F1049](log/F1049.md) | 2026-12-01 | Owner starts the Dirt 3 Shibuya import probe (Q18, row 163) |
 | [F1048](log/F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
-| [F1047](log/F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

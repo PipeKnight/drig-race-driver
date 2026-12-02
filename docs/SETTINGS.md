@@ -207,7 +207,7 @@ These flags are the stable player command line. `--help` prints them, and third-
 
 The window, resolution, render-height and quality flags are applied after the settings files as an override layer (`player::overrides`, applied by `settings::load`). They therefore reach every screen and race the menu starts, and they are not written to `settings.ini`. `--race` and `--track` use the menu's normal start: the event menu presses Continue at once with the saved event and the route replaced. The race then writes `event-menu.ini` like a menu start, and leaving the race returns to the menu.
 
-Any other flag selects the developer command line (`--menu`, `--route`, `--drive`, `--render`, the profiles, …). A developer build lists those flags with `--help-dev`. The player build still accepts the ones the menu passes to its own screens.
+In a developer build any other flag selects the developer command line (`--menu`, `--route`, `--drive`, `--render`, the profiles, …), which `--help-dev` lists. The player build accepts only the flags above (row 133): any other argument, developer or unknown, or a flag without its value, stops it with exit code 2 and one line such as `DRIG: --menu is not a player flag. …` (in the run log when no terminal started it), so nothing takes a developer path silently. Its menu, career and races run in one process and pass no developer flags to themselves; the multi-process runners (`GRID_FRONT_END=processes`) exist only in developer builds. A `-psn_…` argument from older macOS Finder versions is ignored.
 
 ### Player build and developer build (backlog rows 130 and 132)
 
@@ -219,11 +219,12 @@ The `dev-tools` Cargo feature of grid-app is on by default. The owner's builds, 
 
 - It reads no diagnostic `GRID_*` environment variable (`dev::var`, crates/grid-app/src/dev.rs). The variables it still reads are the ones the program passes to its own child processes (`GRID_SERIES_EXPERIMENTAL`, the screen hand-off variables in transition.rs) and the smoke switches `GRID_MENU_AUTO` / `GRID_MENU_LOOPS` ([EVENT_MENU.md](EVENT_MENU.md)). Every run takes the default path.
 - It ignores the `[diagnostics]` settings section and logs `settings_diagnostics ignored=N`.
+- It accepts only the player flags and refuses every other argument (above).
 - On Windows it is a GUI program, so starting it opens no console window. When a terminal starts it, `--help`, `--version` and `--list-tracks` print to that terminal.
 
 `tools\release_playable.ps1` builds both variants: the developer prototype (`update_prototype.ps1`) and, in its `player` step, the player exe packaged into the release draft folder (`-NoPlayer` skips it). The APK scripts already build both: `build_android.ps1` the developer APKs, `package_android.ps1` the player APK.
 
-Still in the player build: the developer flags (they need a command line and change nothing in a menu start), the CPU lap timers behind the frame split (one `Instant` per lap), and the per-tick race log lines, which go to the run log.
+Still in the player build: the code behind the developer flags (unreachable there, see above), the CPU lap timers behind the frame split (one `Instant` per lap), and the per-tick race log lines, which go to the run log.
 
 ### Run logs (backlog row 130, owner decision 2026-11-25: the same everywhere)
 
