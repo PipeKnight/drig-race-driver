@@ -128,7 +128,7 @@ The DLL's log, with `log=1`, shows that it loaded and what it did. It reported `
 
 ### 3.6 Core-count fix moved into the DLL (2026-12-02)
 
-The owner asked for the manual XML edit to become a DLL option. Branch `cpu-cores` of the owner's fork [PipeKnight/dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/cpu-cores), commit `53aaeed` (not on main, no release yet).
+The owner asked for the manual XML edit to become a DLL option. Branch `cpu-cores` of the owner's fork [PipeKnight/dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/cpu-cores), commit `53aaeed`, merged into main and published as [release v0.3.0](https://github.com/PipeKnight/dirt-d3d9-sortmodes/releases/tag/v0.3.0) on 2026-12-02.
 
 **Where the count comes from [O, Ghidra, throwaway project under `local/dirt1/re/`].** DiRT 1.2.0.0 reads `dwNumberOfProcessors` from its single `GetSystemInfo` import, which has many callers:
 - `FUN_009ad1e0` stores it in `DAT_00c8558c`, which the worker setup `FUN_009f0600` uses;

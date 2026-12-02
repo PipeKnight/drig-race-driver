@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 | [F1097](log/F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
 | [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
 | [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 | [F1040](log/F1040.md) | 2026-12-01 | Owner confirmed the phone fixes; three sessions archived |
 | [F1039](log/F1039.md) | 2026-12-01 | Session archive, disk cleanup and compaction; lost worktree evidence |
-| [F1038](log/F1038.md) | 2026-12-01 | Progress figures refreshed by one script after each release |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
