@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1121](F1121.md) | 2026-12-02 | Identify the native first Career race gate |
 | [F1120](F1120.md) | 2026-12-02 | Trace native Career fixture setup and background capture |
 | [F1119](F1119.md) | 2026-12-02 | Verify native Career scratch resume in game |
 | [F1118](F1118.md) | 2026-12-02 | Bundle T tooling and process fixes |

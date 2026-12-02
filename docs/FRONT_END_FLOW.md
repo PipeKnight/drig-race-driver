@@ -502,11 +502,11 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   game+0xA0 permits it. Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
   `0x4C9910` moves the current phase into the previous slot before storing a new one.
   `StateLoading` writes garage 0 / race 1; `ScreenPressStart` writes 2.
-  [I] This predicts facts on the ordinary garage-to-race leg and possible standings on
-  the race-to-garage leg. The direct Career next-round route reaches this selector without
-  another `StateLoading` enter; `StateNextRace` does not directly set the phase. The preceding
-  garage phase may therefore still be in the previous slot on an uninterrupted championship.
-  These are graph predictions, pending original-game verification.
+  [O] The Bay Bridge Trophy trace below observed `1/0` on initial entry, `1/1`
+  on direct next round, and `0/1` on final return. [D] The direct route in the
+  installed graph bypasses `StateLoading(to_race)` and `StateNextRace` does not
+  directly write the phase. The trace establishes the effective phases at selection;
+  the writer responsible for the direct leg's previous phase is still unidentified.
   [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
   first field, a zero dword at +0xC and clear bytes at +0x1C and +0x1F; if +0x11 is set it also
   requires `u32(+0x14) <= u32(+0x18)`. `populate_loading_event` (0x4EF3B0) resets the state,
@@ -555,6 +555,49 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   | `StateTriggerLoadingSpinner` | 0xCD71D0 (vtable 0xCC6EA0) |
   | `ScreenUnloadRace` | 0xCD71BC |
   | `StateRaceLoadCoordinator` | 0xCDDD10 |
+
+### First Career entry
+
+- [V] Main's `career` link enters `StateIsFirstCareerRace`. Its factory `0x5A8C10`
+  installs vtable `0xCD8BBC`; the handler `0x57B660` calls `0x4C7250`, which reads
+  the profile value `done_first_career_race`. A missing or zero value takes `yes`
+  to `leave_to_career_race`. A nonzero value takes `no` to `has_saved_event`,
+  whose `no` branch enters `career_entry`.
+- [V] The native setter `0x4C72C0` stores 1 in `done_first_career_race`.
+  [O] Founding an own team through the native wallet routine alone did not set
+  that value on the isolated Rookie profile: selecting GRID World still launched
+  the intro race (`current=1 previous=0`, `stats`).
+
+### Driver-offer entry and return
+
+- [O] With the first-race gate completed, the Hudson Tech offer (Quikshift DC
+  Challenge, Washington Park Circuit, Chevrolet Lacetti) goes from offer list
+  to event details, then Race Options. `Go to Race` selected `current=1 previous=0`
+  and `stats`. The visible card was **Driver Offers — 0 Completed — Earnings: $0**,
+  followed by the exterior race introduction and player reveal.
+- [O] Retire → Race Results → Continue selected `current=0 previous=1` and `stats`.
+  The spinner led to **Offer Update** (failed payment, failed bonus, total $0),
+  then **Bank Account** on the next Continue. These observations are from a
+  disposable profile seeded with the native team-founding and first-race routines;
+  they do not establish the selector behavior of an own-team event.
+
+### Own-team event: first entry, next round and final return
+
+- [O] The Lucas Oil Bay Bridge Trophy card under ARL Rookie Badge lists two
+  races and accepts the starter Mustang Boss 302. From the garage Race Options,
+  `Go to Race` selected `current=1 previous=0 → stats`. The loading world showed
+  **Event History** (1 entered, 0 finished), then **Favourite Discipline**
+  (Pro Muscle, 1 race), followed by the San Francisco race introduction.
+- [O] In round one, the Retire dialog distinguishes **Retire from Race** from
+  **Retire from Event**. Choosing the former and confirming produced a DNF
+  worth zero points and left the event active. Results → Continue selected
+  `current=1 previous=1 → standings`: Event Standings Drivers → Teams → round
+  two, in the same process, with no garage. Standings include the retired player.
+- [O] The final round's Retire dialog offered only **Retire from Race**.
+  Results → Continue selected `current=0 previous=1 → standings`: cumulative
+  Drivers → Teams → Bank Account (total $0) → GRID World garage. Both rounds
+  used confirmed race retirement; a normally finished classification and the
+  separate **Retire from Event** branch were not exercised in this capture.
 
 ## 4. Open
 

@@ -673,6 +673,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C1C60	glyph_particle_system_clone	func	not ported	docs/FRONT_END_FLOW.md:380	F821	[D]		0xCBC630 it overrides only the clone (0x4C1C60), the message handler (0x490370: the base
 0x004C5300	GlyphStackerLeft_factory	func	not ported	docs/RACE_HUD.md:921	F825	[D]		a `GlyphStackerLeft` (type registry 0x4B09B0, factory 0x4C5300, vtable 0xCBE810) of two pill
 0x004C6DB0		func	crates/grid-app/src/transition.rs:10 grid-app::transition	docs/GARAGE_WORLD.md:53 ; docs/SCREEN_FLOW.md:26	F756	[V]		(FUN_004C6DB0, `states.xml`). Once the screen is black on the way into a
+0x004C7250		func	not ported	docs/FRONT_END_FLOW.md:562		[V]		installs vtable `0xCD8BBC`; the handler `0x57B660` calls `0x4C7250`, which reads
+0x004C72C0		func	not ported	docs/FRONT_END_FLOW.md:566		[V]		[V] The native setter `0x4C72C0` stores 1 in `done_first_career_race`.
 0x004C7F50		func	not ported	docs/RACE_HUD.md:122		[I]		`.points` = Points, only when 0x4C7F50 holds (career [I]);
 0x004C8200	format_lemans_time	func	crates/grid-app/src/post_race.rs:970 grid-app::post_race (in time_text)	docs/RACE_HUD.md:479	F763	[D]		(0x4C8200 -> 0x908860 [D], the Le Mans results' format).
 0x004C8280	results_gap	func	crates/grid-app/src/post_race.rs:952 grid-app::post_race::results_gap	docs/RACE_HUD.md:481	F763			The results list's difference text (0x4C8280, written into
@@ -891,6 +893,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057B180	state_instant_replay_exit	func	not ported	docs/FLASHBACK.md:254 ; docs/REPLAY.md:474	F794 F780 F778	[D]		not a function entry in the master analysis; +0x2C terminal, +0x2D silent) and exit 0x57B180 (which sets +0x28 |= 0x100 and restores force
 0x0057B1B0	state_instant_replay_load	func	not ported	docs/REPLAY.md:473	F794	[D]		and its exit (terminal). The silent replay's enter 0x596A40 (its arguments read by 0x57B1B0:
 0x0057B220	state_instant_replay_link	func	not ported	docs/REPLAY.md:293 ; docs/FLASHBACK.md:80	F778	[D]		input queries `push ID; call [vtable+0x2C]` exist for Jump In 0x1C (0x57B220, 0x57F630, 0x6DE370)
+0x0057B660		func	not ported	docs/FRONT_END_FLOW.md:562		[V]		installs vtable `0xCD8BBC`; the handler `0x57B660` calls `0x4C7250`, which reads
 0x0057BA80		func	not ported	docs/FRONT_END_FLOW.md:535		[V]		its parse method 0x57BA80 maps `type` to_garage → 0 and to_race → 1 at +0x3C;
 0x0057BAE0		func	not ported	docs/FRONT_END_FLOW.md:539		[V]		not a function entry in the master analysis; its update method 0x57BAE0 decrements the counter and finishes once it drops below 0, so the
 0x0057BB00		func	not ported	docs/FRONT_END_FLOW.md:541		[V]		its exit method 0x57BB00 sends `exit` and sets a busy flag at +0x38;
@@ -992,6 +995,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005A42B0		func	not ported	docs/DISCIPLINES.md:247 ; docs/RESET_AND_RESPAWN_RESEARCH.md:508				0x65F250, 0x5A42B0) with the Settings object at +8 (vtable 0xCEA030: 0x697D60, the parser 0x62FAE0,
 0x005A5630	MovePauseWorldToCamera_Build	func	not ported	docs/RACE_HUD.md:826				of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
 0x005A5990		func	not ported	docs/RACE_HUD.md:500	F763	[D]		not a function entry in the master analysis; Wreck-screen delay [D]: `StateTerminalDamageDelay` (vtable 0xCDA548; 0x5A5990 is only a shared
+0x005A8C10		func	not ported	docs/FRONT_END_FLOW.md:561		[V]		[V] Main's `career` link enters `StateIsFirstCareerRace`. Its factory `0x5A8C10`
 0x005AB610		func	not ported		F763			Wreck delay: `StateTerminalDamageDelay` (registered 0xC760D0, factory 0x5AB610, vtable 0xCDA548) only waits for a message (0x5A5990 sets a done bit); the sen...
 0x005AB670	state_terminal_damage_replay_factory	func	not ported	docs/REPLAY.md:152				factory 0x5AB670, enter 0x57F530), the state that applies TerminalFX_02, backs the ids
 0x005ABC80		func	not ported	docs/TEAM_LIVERY.md:14		[V]		and hand the result to 0x5ABC80.
@@ -4442,6 +4446,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CD83D4		global	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				| 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
 0x00CD8560	state_garage_prepare_vtable	vtable	not ported	docs/GARAGE_WORLD.md:35		[V]		[V, F1033] `enter_garage_prepare` (0x58EFB0, `StateGaragePrepare` vtable 0xCD8560) sends one request to `non_persistent_database` (`LoadGarageSpecificNonPers...
 0x00CD8AC4	state_instant_replay_vtable	vtable	not ported	docs/FLASHBACK.md:254	F780	[D]		(0x7EADD0) and zeroes every device (0x7E8450); its exit 0x57B180 (vtable 0xCD8AC4 slot 10, the
+0x00CD8BBC		vtable	not ported	docs/FRONT_END_FLOW.md:562		[V]		installs vtable `0xCD8BBC`; the handler `0x57B660` calls `0x4C7250`, which reads
 0x00CD8D38		global	not ported	docs/RACE_HUD.md:598				(a virtual, .rdata 0xCD8D38) picks M = 2, or 4 when the game mode `[game+0x23D0]+0x50` is 4 (test
 0x00CD8D60		vtable	not ported	docs/FRONT_END_FLOW.md:534		[V]		[V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
 0x00CD8DE0		vtable	not ported	docs/FRONT_END_FLOW.md:499		[V]		[V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
