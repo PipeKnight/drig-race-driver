@@ -1548,7 +1548,14 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// front end (front_end_host.rs), without a winit plugin of its own.
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
-    let root = crate::game_root(profile.root.clone())?;
+    let root = match crate::game_root(profile.root.clone()) {
+        #[cfg(target_os = "linux")]
+        Err(error) if error.is::<crate::GameInstallNotFound>() => {
+            eprintln!("DRIG: {error}");
+            return Ok(missing_install_app(hosted));
+        }
+        root => root?,
+    };
     println!("game_root path={}", root.display());
     let labels = Labels::load(&root);
     let catalog = Catalog::load(&root, &labels);
@@ -1654,6 +1661,57 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         .add_systems(Startup, spawn)
         .add_systems(Update, (update, present).chain());
     Ok(app)
+}
+
+/// A fresh Linux install can open the engine before the owner has selected GRID.
+/// This screen uses the engine's bundled font and needs no game data.
+#[cfg(target_os = "linux")]
+fn missing_install_app(hosted: bool) -> App {
+    let mut app = App::new();
+    let plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "DRIG".into(),
+                resolution: (720, 420).into(),
+                ..default()
+            }),
+            ..default()
+        })
+        .disable::<bevy::audio::AudioPlugin>();
+    app.add_plugins(if hosted {
+        crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui)
+    } else {
+        plugins
+    });
+    crate::ui_font::install(&mut app);
+    app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
+        .add_systems(Startup, |mut commands: Commands| {
+            let camera = commands.spawn(Camera2d).id();
+            commands.spawn((
+                Node {
+                    width: percent(100.),
+                    height: percent(100.),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect::all(px(32.)),
+                    row_gap: px(16.),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            )).with_children(|panel| {
+                panel.spawn((
+                    Text::new("GRID (2008) files required"),
+                    TextFont { font_size: FontSize::Px(28.), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                panel.spawn((
+                    Text::new("Install your PC copy of GRID (2008) in Steam, or restart DRIG with --game-root pointing to the folder that contains grid.exe. You can also set root under [game] in settings.ini."),
+                    TextFont { font_size: FontSize::Px(18.), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+            });
+        });
+    app
 }
 
 /// The player's quick start (`--race`, `--track`, player.rs): the first menu
