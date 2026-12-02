@@ -10,7 +10,7 @@ Proton, or a copy from Windows). This does not run or convert the original Windo
 | File | Contents |
 |---|---|
 | `DRIG-v<ver>-linux-x86_64.tar.gz` | folder `DRIG-v<ver>-linux-x86_64/` with `drig`, `LICENSE`, `LICENSES/`, `README.txt`, `build.json`, `recomplauncher.json` |
-| `DRIG-v<ver>-linux-x86_64.AppImage` | the same files in a type 2 AppImage (squashfs), `recomplauncher.json` at its root; start with `chmod +x` and run |
+| `DRIG-v<ver>-x86_64.AppImage` | the same files plus XKB runtime libraries in a type 2 AppImage (squashfs), `recomplauncher.json` at its root; start with `chmod +x` and run |
 | `SHA256SUMS.txt` | one line per package |
 
 The tarball also suits launchers inside a Flatpak sandbox, where an AppImage cannot mount itself.
@@ -34,6 +34,9 @@ the folder ([RECOMPLAUNCHER.md](RECOMPLAUNCHER.md)).
 in the ordinary library (`steamapps/common/Grid`); the Proton prefix `compatdata/12750` holds only
 the original's saves and is not needed.
 
+If the engine cannot find a Steam installation and no game root is configured, the menu
+shows how to point it at the original files. The message is available offline and uses no GRID data.
+
 Case: GRID's files have Windows spellings (`Osd`, `ActionMap`, ...), and Linux file systems are
 case-sensitive. The engine opens data through manifest spellings and the case-insensitive
 `FileIndex`; a Donington race from a case-sensitive ext4 copy had no case-only misses (see "What
@@ -54,12 +57,14 @@ was tested").
 
 ### Build host (WSL2 on the build PC)
 
-Ubuntu 24.04 in WSL2. Build on the ext4 filesystem (`~/drig-build`), never on `/mnt/c`.
+Ubuntu 22.04 in WSL2. Build on the ext4 filesystem (`~/drig-build`), never on `/mnt/c`.
+Build on Ubuntu 22.04 to keep the AppImage and its XKB libraries compatible with glibc 2.35.
 
 ```sh
 sudo apt-get install build-essential pkg-config git curl ca-certificates file xz-utils \
   libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev \
-  libxi-dev libxrandr-dev libvulkan1 mesa-vulkan-drivers vulkan-tools libfuse2t64 desktop-file-utils
+  libxkbcommon-x11-0 libxcb-xkb1 libxi-dev libxrandr-dev libvulkan1 mesa-vulkan-drivers \
+  vulkan-tools libfuse2 desktop-file-utils
 curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --default-toolchain none
 rustup toolchain install 1.99.0 -c rustfmt -c clippy   # rust-toolchain.toml selects it
 ```
@@ -75,7 +80,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_linux.ps1 -Com
 ```
 
 This checks out exactly that commit in `~/drig-build` and runs `tools/package_linux.sh`. The
-packages go to the main checkout's `local/release/v<ver>/`. On any Linux machine, from a clean
+packages go to the main checkout's `local/release/v<ver>/`. On Ubuntu 22.04, from a clean
 checkout:
 
 ```sh

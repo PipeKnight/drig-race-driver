@@ -2066,16 +2066,23 @@ fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
         None => grid_tools::install::discover(&grid_tools::install::steam_roots()).map_err(
-            |tried| {
-                format!(
-                    "GRID was not found in the Steam libraries ({tried:?}); set [game] root in the settings file or pass --game-root"
-                )
-            },
+            GameInstallNotFound,
         )?,
     };
     install_mods(&root);
     Ok(root)
 }
+
+#[derive(Debug)]
+struct GameInstallNotFound(Vec<PathBuf>);
+
+impl std::fmt::Display for GameInstallNotFound {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "GRID was not found in the Steam libraries ({:?}); set [game] root in the settings file or pass --game-root", self.0)
+    }
+}
+
+impl std::error::Error for GameInstallNotFound {}
 
 /// Applies the player's mods folder over `root` once per process (docs/MODS.md),
 /// with one `mods ...` summary line. Without mod files nothing is installed and

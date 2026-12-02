@@ -1,0 +1,61 @@
+name: AppImage smoke
+
+on:
+  push:
+    branches: [codex/release-v0.1.1-appimage]
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install build libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libxcb-xkb1
+          rustup toolchain install
+      - name: Build Linux packages
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          bash tools/package_linux.sh --version "$version" --out "$RUNNER_TEMP/drig-release" \
+            --tools "$RUNNER_TEMP/drig-appimage-tools"
+      - name: Run offline on clean Ubuntu 22.04 with no GRID files
+        run: |
+          docker build -t drig-appimage-smoke - <<'DOCKERFILE'
+          FROM ubuntu:22.04
+          RUN apt-get update -q && apt-get install -y --no-install-recommends \
+              libasound2 libudev1 libvulkan1 mesa-vulkan-drivers libwayland-client0 \
+              libxcursor1 libxi6 libxrandr2 xauth x11-utils xvfb \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker run --rm --network none -i -v "$RUNNER_TEMP/drig-release:/release:ro" drig-appimage-smoke \
+            xvfb-run -a -s '-screen 0 800x600x24' bash -se <<'SMOKE'
+          if ldconfig -p | grep 'libxkbcommon-x11.so.0'; then
+            echo 'Unexpected host libxkbcommon-x11' >&2
+            exit 1
+          fi
+          image=(/release/DRIG-*-x86_64.AppImage)
+          test "${#image[@]}" = 1
+          "${image[0]}" --appimage-extract-and-run --version | grep '^DRIG '
+          "${image[0]}" --appimage-extract-and-run --data-dir /tmp/drig-data >/tmp/drig.log 2>&1 &
+          game=$!
+          trap 'kill "$game" 2>/dev/null || true; cat /tmp/drig.log' EXIT
+          sleep 20
+          kill -0 "$game"
+          xwininfo -name DRIG | grep 'Map State: IsViewable'
+          grep 'event=attach screen=Menu' /tmp/drig.log
+          ! grep -E 'panicked at|wgpu Validation Error' /tmp/drig.log
+          SMOKE
+      - name: Save the exact checked AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drig-v0.1.1-appimage-tested
+          path: ${{ runner.temp }}/drig-release/DRIG-v0.1.1-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
