@@ -2454,6 +2454,174 @@ The before runs used a build-only switch back to the old listener, removed befor
   Mac run yet; the unit test `the_listener_velocity_is_steady_at_uneven_frame_times` replays the
   Mac's frame pattern.
 
+## 38. The Car listener ported (backlog row 142 item 3)
+
+**Original [O, §21–§22].** The game keeps two listeners and 433AA0 assigns each group to one: the
+player car's own groups (Exhaust, Engine, Turbo, Gearbox, PanelColl, Wheels, Skids,
+Displacement, OtherMech) are positioned relative to the Car listener 43F7A0, and WorldColl, Crowd,
+Ambience and the opponents (AI) relative to the camera listener 43F570. With d = camera − car,
+43F7A0 sets:
+- Chase camera: t = clamp((θ − π/6)·3/π, 0, 1), θ the angle between the camera's forward and the
+  car's; orientation = slerp(car, camera, t); position = car + virt + t·(d − virt), virt the point
+  at d's height and horizontal length straight behind the car. Behind a chase camera that looks
+  along the car, the car's voices are heard from straight behind, so a camera swinging sideways
+  does not throw the engine to one ear. Turned more than 60° from the car, the listener is the
+  camera's.
+- Detached and DetachedMultiCar outside EndOfRace: car + 0.25·d with the camera's orientation.
+- Otherwise (Internal, Bonnet; trackside in EndOfRace): the camera.
+
+**Before.** The port heard the player's engine, exhaust and tyres centred, and its collisions from
+the car's centre with the camera's orientation [I, F529].
+
+**Port.**
+- `grid-app/src/car_listener.rs` reconstructs 43F7A0 (`car_listener`, with tests for the chase
+  blend, the 60° hand-over, Detached and EndOfRace). `Listening::car_ear` applies it to the
+  player car drawn this frame; `Listening::camera_ear` is 43F570.
+- The player's engine voice mixes EngineBay and Exhaust in one source, so its gains are the two
+  emitters' gains weighted by their group and distance levels (`speaker_pan::power_mix`) [I:
+  OpenAL pans the two groups' sources separately; the mechanical one-shots in that voice share
+  the pan]. Its distance terms use the Car listener's position.
+- The player's tyres (one source at the car's centre), scrapes, hits and the damage loops of the
+  car groups use the Car listener; the opponents and WorldColl keep the camera listener.
+- Visible effect: chase and cockpit views keep the player's car centred (front/back on surround
+  layouts); Detached views place it to the side the car is on, at a quarter of the camera's
+  distance.
+
+## 39. Track reverb zones ported (backlog row 142 item 1)
+
+**Original [O static; RE report in local/audio/reverb-research/REPORT.md].**
+- All 293 boxes in the tracks' `ambience_triggers.xml` are AMBIENCE_REVERB triggers. Their
+  REVERB_SETTING names an `audio/effects.bin` preset (case differs between the two files: the
+  lookup ignores case [I]). Parsing: 9193E0 → 917CB0 → 90D430/90D0F0.
+- Once per race 0x90B2D0 attaches a 2 m query sphere to the player car's rigid body. Each frame
+  0x9139C0 updates the overlaps, and 0x908A20 fires a trigger once when the car enters it. Leaving
+  does nothing: the last box entered stays in effect. AI cars never trigger.
+- 0x90DC80 → 0x434BD0 → 0x433840 → 0x43E460 sets the preset at once (no cross-fade).
+  DefaultReverb is set at level load. Every frame 0x43E200 forces InCar while the audio camera is
+  Internal and reapplies the zone afterwards (0x433900).
+- 0xA306D0 → 0xA269B0 sends an EFX EAX reverb: GAINHF ← Treble, GAINLF ← Bass,
+  REFLECTIONS_DELAY ← PreDelay, REFLECTIONS_GAIN ← Reflections, LATE_REVERB_GAIN ← Reverb,
+  DECAY_TIME ← Decay, DECAY_HFRATIO ← Damping (dB as 10^(dB/20)). Frequency is never sent.
+- The shipped Generic Software device (hardware_settings: software mixing, reverbs=1) has one
+  effect slot. 0x4283C0 sends Exhaust, Engine, Turbo, Gearbox, Crowd, Ambience and AI through
+  MainFilter, and the collision, wheel, skid, displacement and other-mechanical groups through
+  InCarFilter, to GlobalReverb at the source's own gain and distance. Codriver, 3D speech, HUD and
+  music stay dry.
+
+| Preset | PreDelay s | Reflections dB | Reverb dB | Decay s | Damping | Bass dB | Treble dB |
+|---|---|---|---|---|---|---|---|
+| DefaultReverb | .0273 | −30 | −36 | 1.16 | .5 | −4 | 0 |
+| VShapedValley | .0273 | −12 | −11 | 2.16 | .3 | −4 | 0 |
+| ValleySide | .0273 | −20 | −22 | 1.16 | .5 | 0 | 0 |
+| Tunnel | .0273 | −10 | +1 | 2.60 | .44 | −9.5 | −14.5 |
+| WideUShapedValley | .0273 | −30 | −16 | 1.16 | .1 | −4 | 0 |
+| BuiltUpTown | .0273 | −24 | −14.5 | .5 | .5 | 0 | 0 |
+| SparseBuildings | .0273 | −26 | −22 | .5 | .3 | 0 | 0 |
+| OpenPlane | .0273 | −22 | −25 | 3.16 | .4 | −4 | 0 |
+| Forest | .0273 | −24 | −22 | 2.16 | .5 | −1.5 | −4 |
+| InCar | .006 | −8.3 | −95 | 1.5 | .73 | 0 | −13 |
+
+**Port.**
+- `grid_tools::reverb` loads the presets and the zones, tracks the last box the 2 m car sphere
+  entered (`Tracker`), and picks InCar for the cockpit camera (`effective`).
+- `Reverb` is an EAX-style software reverb with the same parameters: early reflections after the
+  pre-delay, then a four-line feedback delay network. The mid frequencies decay in Decay seconds
+  and the 5 kHz band in Decay × Damping; the input is shelved by GAINHF and GAINLF [I: Creative's
+  own software reverb is not in the game].
+- Every 3D voice adds its pre-pan signal to one mono send bus (`voice_out::WET`). The reverb voice
+  (`reverb_sound.rs`) renders it and spreads it over the layout's channels at equal power. HUD,
+  speech and music do not send.
+- A track without boxes plays DefaultReverb. The preset changes at once, as in the original.
+
+**Names (docs/re/symbols.tsv).**
+- 0x9193E0 `TriggerInstances_Parse`, 0x917CB0 `TriggerInstance_Parse`, 0x90D430 `TriggerMgr_AddAmbienceReverb`, 0x90D0F0 `AmbienceReverbTrigger_ctor`.
+- 0x90B2D0 `TriggerManager_AttachCarPhantom`, 0x9139C0 `TriggerTester_UpdateOverlaps`, 0x908A20 `Trigger_Update`.
+- 0x90DA50 `AmbienceReverbTrigger_Fire`, 0x90DC80 `ReverbTrigger_Fire`, 0x434BD0 `AudioTriggerBroadcaster_OnReverb`.
+- 0x433840 `DSPManager_FindEffect`, 0x433900 `DSPManager_ReapplyReverb`, 0x43E460 `DSPManager_SetZoneReverb`, 0x42BF60 `DSPManager_ApplyEffectToDSP`, 0x43E200 `DSPManager_UpdateCameraDSP`, 0x464B50 `DSPManager_LoadPresets`.
+- 0x4283C0 `AudioMgr_ConfigureDSPRouting`, 0xA306D0 `CMStreamEffect_Commit`, 0xA269B0 `CMStream_SetEffect`, 0xA24820 `CMStream_InitEFX`.
+
+## 40. Speaker layouts and the general panner (backlog row 142 item 2)
+
+**Original [O].** Every 3D voice gets a listener-space position (AL_SOURCE_RELATIVE off, the
+listener set by 43F570/43F7A0, §21–§22) and OpenAL pans it. The game never asks for a channel
+count: the device (Creative's OpenAL or the generic software device) pans to the speaker setup
+Windows is configured for. HUD, speech and music are 2D (relative at the origin) and play from the
+front pair.
+
+**Port.**
+- `grid_tools::speaker_pan::Layout` (stereo, quad, 5.1, 7.1 in WAVEFORMATEXTENSIBLE order).
+  Stereo keeps `audio_mix::pan_gains` unchanged, so headphones and two speakers sound as before.
+  The other layouts pan pairwise at equal power between the two speakers around the voice's
+  azimuth (ITU-R BS.775 placement, quad at ±45°/±135°) [I: the device's own law is not in the
+  game]. The LFE stays silent. Every layout keeps a voice's power at 2 (the stereo centre's 1²+1²),
+  so a layout switch does not change loudness.
+- bevy_audio opens the default device's default configuration (rodio `open_default_sink`), so
+  `voice_out::device_layout` reads the same configuration's channel count through cpal 0.17.3 (the
+  version rodio 0.22.2 uses). `[sound] speakers = auto | stereo | quad | 5.1 | 7.1` overrides it;
+  `stereo` (also `headphones`) forces two channels. The phone is always stereo.
+- `voice_out::Out` interleaves one voice's frames in the layout's channels; the engine, tyre,
+  collision, crowd and ambience voices pan through it. HUD and speech stay two-channel sources;
+  rodio's channel conversion plays them from the front pair.
+
+## 41. Recording the output (GRID_AUDIO_RECORD)
+
+`GRID_AUDIO_RECORD=DIR` adds a silent recorder voice. Every voice adds its output frame to a
+shared bus (`grid_tools::audio_bus`, 8192 frames, writers 1024 frames ahead of the reader), and
+the recorder writes the sum to `DIR/drig-audio.wav` (32-bit float, the layout's channels,
+48 kHz) [I: the sum of the voices before rodio's own mixer; the output device's conversion is not
+included]. `DIR/drig-audio-geometry.tsv` holds one line per note, `frame kind values...`, the frame
+on the recording's clock:
+- `opponent right ahead distance`: an opponent car in the camera listener's space (m);
+- `impact right ahead strength`: a collision voice started (listener space).
+
+`tools/audio_spatial_check.py DIR` correlates the left/right balance with the nearest opponent's
+side, checks front/back on layouts with rear speakers and the side of each impact, and prints the
+p95 of the level step between 21 ms windows (choppiness).
+
+## 42. Recorded check from the chase and cockpit cameras (backlog row 142 item 4)
+
+Run: release grid-app built from the row 142 tree, one autopilot race per view and layout
+(`tools/build_gate/memory-race.ini`, 4000 ticks, about 69 s each), `GRID_AUDIO_RECORD` on, and the
+process muted at the Windows mixer (the recorder taps the voices before the device). Evidence:
+`local/audio/row142/{stereo,5.1}/{chase_close,head-cam}/` (drig-audio.wav,
+drig-audio-geometry.tsv, check.json, stdout.log). `tools/audio_spatial_check.py` per run:
+
+| layout | view | opponents L/R r | side agrees | front/back | impacts decided | level step p50/p95/max dB |
+|---|---|---|---|---|---|---|
+| stereo | chase_close | 0.779 | 906/935 | – | 0/0 | 1.22 / 3.81 / 7.54 |
+| stereo | head-cam | 0.691 | 882/985 | – | 5/6 | 1.08 / 3.49 / 6.16 |
+| 5.1 | chase_close | 0.756 | 969/996 | 2101/2122 | 0/0 | 1.08 / 3.56 / 7.36 |
+| 5.1 | head-cam | 0.701 | 951/1080 | 2356/2407 | 5/6 | 0.83 / 2.88 / 7.08 |
+
+All four verdicts pass. Observations:
+- An opponent's side matches the louder side in 89–97 % of the decided 21 ms windows, and on 5.1
+  its front or rear in 97–98 %.
+- 5.1 channel levels: in chase the centre carries most of the player's car (−8.3 dB against
+  −18/−17 dB front pair, −27 dB rears), because the chase listener sits on the car's axis and a
+  voice straight ahead pans to the centre speaker alone (§40). In the cockpit the rears rise to
+  −20/−19 dB with the opponents behind. The LFE stays silent.
+- Impacts: the measure is the rise of the whole mix's balance after an impact, so the engine and
+  passing opponents can outweigh a quiet or nearly central impact. The checker decides only
+  impacts at least 20° off centre and at least 0.05 strong, once per window [I: thresholds chosen
+  on these four runs]. In chase every impact of the player's car arrives within about 10° of the
+  centre (listener behind the car on its axis), so none is decided there. In the cockpit 5 of 6
+  agree in each layout. The one miss in each run is a different impact, and the same impact
+  agrees in the other run (frame 1581946 in 5.1 is lr −0.49 with an opponent closing at 14 m on
+  the left; in stereo the same hit is lr +1.0). That is noise in the measurement. A stem that
+  records the collision voices on their own would make this check exact.
+- Choppiness (row 154): the level step between consecutive 21 ms windows has a median of about
+  1 dB and a p95 of 2.9–3.8 dB in all four runs; chase and cockpit are alike. These recordings
+  have no before-fix counterpart. Row 154's own evidence is the listener trace (§37).
+- Not covered by the recording: Doppler and the treble filter. They are checked by unit tests
+  and by the row 154 listener trace (Doppler step p95 0.0008, §37), not by ear against the
+  original. Comparing with original captures (GRID_AUDIO_CAPTURE.md) is left to the owner's
+  listening test.
+
+Reproduce: build the release grid-app, then for each view and layout write `settings.ini`
+(`[sound] speakers = stereo|5.1`) and `camera.ini` into a data dir, set `GRID_AUTOPILOT=1` and
+`GRID_AUDIO_RECORD=<dir>`, run a race with `--drive-ticks 4000` while muted
+(`local/mute_grid.ps1`), then `py -I tools/audio_spatial_check.py <dir>`.
+
 ## Ordinary replay crowd updates (G386)
 
 The active audio-manager frame function 0x4549F0 reaches Ambience at

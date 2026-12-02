@@ -7,6 +7,7 @@
 use crate::{
     body_impacts::Impact,
     hud_audio::{Sound, wip_sound},
+    speaker_pan::{Gains, MAX_CHANNELS},
     source_vehicle::multi::Contacted,
 };
 use grid_formats::{audio_dictionary, binxml};
@@ -850,8 +851,10 @@ struct Voice {
     sound: usize,
     position: f64,
     step: f64,
-    /// Left and right gain: level times the voice's pan, fixed at the start.
-    gain: [f32; 2],
+    /// Channel gains: level times the voice's pan, fixed at the start.
+    gain: Gains,
+    /// The level alone (the reverb send, 4283C0: pre-pan).
+    level: f32,
 }
 
 /// Mixes collision one-shots at `rate`; gains include the voice level, its
@@ -865,6 +868,8 @@ pub struct Mixer {
     /// Looping voices by slot (each car's scrape at its index, see
     /// [`Mixer::looped`]); a sample is picked when the loop starts.
     loops: Vec<Option<Loop>>,
+    /// Output channels mixed (the speaker layout's, 2 by default).
+    channels: usize,
 }
 
 /// A looping scrape voice: gain and pitch follow the per-tick targets.
@@ -874,8 +879,10 @@ struct Loop {
     position: f64,
     step: f64,
     target_step: f64,
-    gain: [f32; 2],
-    target: [f32; 2],
+    gain: Gains,
+    target: Gains,
+    level: f32,
+    target_level: f32,
 }
 
 /// Per-sample approach of a loop's gain and pitch to the tick's targets,
@@ -897,7 +904,13 @@ impl Mixer {
             random: 0x1357_9bdf,
             last: HashMap::new(),
             loops: Vec::new(),
+            channels: 2,
         }
+    }
+
+    /// Mixes `channels` output channels (a speaker layout's, at most [`MAX_CHANNELS`]).
+    pub fn set_channels(&mut self, channels: usize) {
+        self.channels = channels.clamp(1, MAX_CHANNELS);
     }
 
     fn pick(&mut self, variety: &str) -> Option<usize> {
@@ -916,23 +929,24 @@ impl Mixer {
 
     /// Car `car`'s scrape loop this tick: started on its first call (one
     /// sample of `variety`, looped), then gain, pan and pitch follow.
-    pub fn scrape(&mut self, car: usize, variety: &str, pitch: f32, gain: f32, pan: [f32; 2]) {
+    pub fn scrape(&mut self, car: usize, variety: &str, pitch: f32, gain: f32, pan: Gains) {
         self.looped(car, variety, pitch, gain, pan);
     }
 
     /// Loop `slot` this tick, as [`Mixer::scrape`]; slots below
     /// [`LOOP_SLOTS`] are the cars' scrapes.
-    pub fn looped(&mut self, slot: usize, variety: &str, pitch: f32, gain: f32, pan: [f32; 2]) {
+    pub fn looped(&mut self, slot: usize, variety: &str, pitch: f32, gain: f32, pan: Gains) {
         if self.loops.len() <= slot {
             self.loops.resize(slot + 1, None);
         }
         if self.loops[slot].is_none() {
             let Some(sound) = self.pick(variety) else { return };
             let step = f64::from(pitch) * f64::from(self.bank.sounds[sound].rate) / f64::from(self.rate);
-            self.loops[slot] = Some(Loop { sound, position: 0., step, target_step: step, gain: [0.; 2], target: [0.; 2] });
+            self.loops[slot] = Some(Loop { sound, position: 0., step, target_step: step, gain: [0.; MAX_CHANNELS], target: [0.; MAX_CHANNELS], level: 0., target_level: 0. });
         }
         if let Some(l) = &mut self.loops[slot] {
             l.target = pan.map(|p| gain.max(0.) * p);
+            l.target_level = gain.max(0.);
             l.target_step = f64::from(pitch) * f64::from(self.bank.sounds[l.sound].rate) / f64::from(self.rate);
         }
     }
@@ -943,7 +957,8 @@ impl Mixer {
     /// faded the loops (docs/AUDIO_RESEARCH.md §29).
     pub fn hush(&mut self) {
         for l in self.loops.iter_mut().flatten() {
-            l.target = [0.; 2];
+            l.target = [0.; MAX_CHANNELS];
+            l.target_level = 0.;
         }
     }
 
@@ -959,8 +974,8 @@ impl Mixer {
     }
 
     /// Start `play` at `gain` (linear, group and distance included) with
-    /// stereo `pan` gains (`audio_mix::pan_gains`).
-    pub fn start(&mut self, variety: &str, pitch: f32, gain: f32, pan: [f32; 2]) -> bool {
+    /// the channel gains `pan` (`speaker_pan::Layout::gains`).
+    pub fn start(&mut self, variety: &str, pitch: f32, gain: f32, pan: Gains) -> bool {
         if gain <= 0. || self.voices.len() >= VOICES {
             return false;
         }
@@ -971,6 +986,7 @@ impl Mixer {
             position: 0.,
             step: f64::from(pitch) * f64::from(s.rate) / f64::from(self.rate),
             gain: pan.map(|p| gain * p),
+            level: gain,
         });
         true
     }
@@ -981,7 +997,15 @@ impl Mixer {
 
     /// One stereo frame (left, right).
     pub fn sample(&mut self) -> [f32; 2] {
-        let mut out = [0.; 2];
+        let (frame, _) = self.sample_frame();
+        [frame[0], frame[1]]
+    }
+
+    /// One frame in the mixed channels and the summed reverb send.
+    pub fn sample_frame(&mut self) -> (Gains, f32) {
+        let mut out = [0.; MAX_CHANNELS];
+        let mut wet = 0.;
+        let channels = self.channels;
         let bank = &self.bank;
         self.voices.retain_mut(|v| {
             let s = &bank.sounds[v.sound];
@@ -994,8 +1018,10 @@ impl Mixer {
             let a = s.pcm[i * s.channels];
             let b = s.pcm[(i + 1) * s.channels];
             let value = a + (b - a) * frac;
-            out[0] += value * v.gain[0];
-            out[1] += value * v.gain[1];
+            for (o, g) in out[..channels].iter_mut().zip(&v.gain) {
+                *o += value * g;
+            }
+            wet += value * v.level;
             v.position += v.step;
             true
         });
@@ -1005,25 +1031,29 @@ impl Mixer {
             if frames < 2 {
                 continue;
             }
-            for (g, t) in l.gain.iter_mut().zip(l.target) {
+            for (g, t) in l.gain[..channels].iter_mut().zip(l.target) {
                 *g += (t - *g) * LOOP_GLIDE;
             }
+            l.level += (l.target_level - l.level) * LOOP_GLIDE;
             l.step += (l.target_step - l.step) * f64::from(LOOP_GLIDE);
             let i = l.position as usize % frames;
             let frac = (l.position - l.position.floor()) as f32;
             let a = s.pcm[i * s.channels];
             let b = s.pcm[(i + 1) % frames * s.channels];
             let value = a + (b - a) * frac;
-            out[0] += value * l.gain[0];
-            out[1] += value * l.gain[1];
+            for (o, g) in out[..channels].iter_mut().zip(&l.gain) {
+                *o += value * g;
+            }
+            wet += value * l.level;
             l.position = (l.position + l.step) % frames as f64;
         }
-        out
+        (out, wet)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::speaker_pan::front;
     use super::*;
 
     fn car() -> Car {
@@ -1322,12 +1352,12 @@ mod tests {
         }
         let mut mixer = Mixer::new(bank, 48_000);
         // Hard right: everything in the right channel.
-        assert!(mixer.start("carFBHard", 1., 0.5, [0., 2f32.sqrt()]));
-        assert!(!mixer.start("dummy", 1., 1., [1., 1.]));
+        assert!(mixer.start("carFBHard", 1., 0.5, front([0., 2f32.sqrt()])));
+        assert!(!mixer.start("dummy", 1., 1., front([1., 1.])));
         let frames: Vec<[f32; 2]> = (0..48_000).map(|_| mixer.sample()).collect();
         let peak = |c: usize| frames.iter().map(|f| f[c].abs()).fold(0f32, f32::max);
         assert!(peak(1) > 0.01 && peak(1) < 1. && peak(0) == 0.);
-        mixer.scrape(0, "ScrapeSideRoad", 0.5, 0.5, [1., 1.]);
+        mixer.scrape(0, "ScrapeSideRoad", 0.5, 0.5, front([1., 1.]));
         assert_eq!(mixer.loops(), 1);
         // The loop keeps playing past its sample's end, centred.
         let late: Vec<[f32; 2]> = (0..96_000).map(|_| mixer.sample()).skip(72_000).collect();
@@ -1340,7 +1370,7 @@ mod tests {
         let quiet: Vec<[f32; 2]> = (0..9_600).map(|_| mixer.sample()).skip(4_800).collect();
         assert!(quiet.iter().all(|f| f[0].abs() < 1e-4), "{:?}", quiet.iter().map(|f| f[0].abs()).fold(0f32, f32::max));
         assert_eq!(mixer.loops(), 1);
-        mixer.scrape(0, "ScrapeSideRoad", 0.5, 0.5, [1., 1.]);
+        mixer.scrape(0, "ScrapeSideRoad", 0.5, 0.5, front([1., 1.]));
         let back = (0..48_000).map(|_| mixer.sample()[0].abs()).fold(0f32, f32::max);
         assert!(back > 0.001, "{back}");
     }

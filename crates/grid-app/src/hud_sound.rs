@@ -138,9 +138,9 @@ impl Source for Decoder {
     }
 }
 impl Decodable for HudSource {
-    type Decoder = Decoder;
-    fn decoder(&self) -> Decoder {
-        Decoder {
+    type Decoder = super::voice_out::Tapped<Decoder>;
+    fn decoder(&self) -> Self::Decoder {
+        super::voice_out::Tapped::new(Decoder {
             player: Player::new(self.bank.clone(), RATE),
             // One decoder owns the queue; a second decoder plays nothing.
             cues: self.cues.lock().ok().and_then(|mut c| c.take()),
@@ -148,7 +148,7 @@ impl Decodable for HudSource {
             frame: [0.; 2],
             channel: 0,
             count: 0,
-        }
+        })
     }
 }
 

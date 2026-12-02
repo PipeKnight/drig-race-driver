@@ -85,6 +85,7 @@ mod route_cloth_cache;
 mod player_view_visibility;
 mod cockpit;
 mod ambience_sound;
+mod car_listener;
 mod collision_sound;
 mod crowd_sound;
 mod car_materials;
@@ -217,6 +218,8 @@ mod sky_motion_projected;
 mod source_trees;
 mod tree_cards;
 mod speech_sound;
+mod reverb_sound;
+mod voice_out;
 mod car_batch;
 mod car_lod;
 mod static_batch;
@@ -3480,6 +3483,11 @@ fn scene_app(
         }
         // Offscreen captures never open an audio device or play sound.
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+            // The speaker layout the 3D voices pan to, before the first voice starts
+            // (`[sound] speakers`, default the device's; docs/AUDIO_RESEARCH.md §40).
+            voice_out::set_layout(voice_out::choose_layout(profile.sound_speakers.as_deref().unwrap_or("auto")));
+            println!("audio_output version=1 layout={}", voice_out::layout().name());
+            voice_out::record::install(&mut app);
             // The original group mix (docs/AUDIO_RESEARCH.md); without it the
             // mixers keep the Normal/Chase levels.
             let mix = match grid_tools::audio_mix::Table::load(&root) {
@@ -3528,6 +3536,20 @@ fn scene_app(
                 (Ok(bank), Ok(cells)) => crowd_sound::install(&mut app, bank, cells, mix.clone()),
                 (Err(error), _) => warn!("Crowd audio unavailable; driving continues: {error}"),
                 (_, Err(error)) => println!("crowd_audio version=1 event=none route={} reason={error}", route.path()),
+            }
+            // The track's reverb boxes and the software reverb every 3D voice sends to
+            // (AUDIO_RESEARCH §39); a track without boxes plays DefaultReverb.
+            match grid_tools::reverb::Presets::load(&root) {
+                Ok(presets) => {
+                    let path = route.path().to_string();
+                    let folder = path.rsplit_once('/').map_or(path.as_str(), |(folder, _)| folder);
+                    let zones = grid_tools::reverb::zones(&root, folder).unwrap_or_else(|error| {
+                        warn!("Reverb zones unavailable; DefaultReverb only: {error}");
+                        Vec::new()
+                    });
+                    reverb_sound::install(&mut app, presets, zones);
+                }
+                Err(error) => warn!("Reverb unavailable; driving continues dry: {error}"),
             }
             match grid_tools::hud_audio::Bank::load(&root) {
                 Ok(bank) => hud_sound::install(&mut app, bank, mix.clone()),

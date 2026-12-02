@@ -1,34 +1,39 @@
-//! Stereo output of the mono car sources (FIDELITY_BACKLOG row 71): the game
-//! hands OpenAL listener-space emitter positions and OpenAL pans them
-//! (docs/AUDIO_RESEARCH.md §7.2, §12). Each source's pan gains come from
-//! `grid_tools::audio_mix::pan_gains`, set by the game thread and read by
-//! the audio thread every 64 frames; the gains glide over about 10 ms.
+//! Spatial output of the mono car sources (FIDELITY_BACKLOG rows 71 and 142): the game
+//! hands OpenAL listener-space emitter positions and OpenAL pans them to the device's
+//! speakers (docs/AUDIO_RESEARCH.md §7.2, §12, §40). Each source's channel gains come from
+//! the output layout (`voice_out::layout`; stereo is `grid_tools::audio_mix::pan_gains`), set
+//! by the game thread and read by the audio thread every 64 frames; the gains glide over
+//! about 10 ms. The pre-pan signal feeds the reverb send (4283C0 routes every car voice to
+//! GlobalReverb).
+use super::voice_out::{self, Gains, Out};
 use bevy::audio::{ChannelCount, SampleRate, Source};
+use grid_tools::speaker_pan::MAX_CHANNELS;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::Duration,
 };
 
-/// Left/right gains shared between the game and the audio thread.
+/// Channel gains shared between the game and the audio thread.
 #[derive(Clone)]
-pub(crate) struct Pan(Arc<AtomicU64>);
+pub(crate) struct Pan(Arc<[AtomicU32; MAX_CHANNELS]>);
 
 impl Pan {
+    /// A voice at the listener (the layout's centre gains).
     pub(crate) fn centre() -> Self {
-        let pan = Self(Arc::new(AtomicU64::new(0)));
-        pan.set([1., 1.]);
+        let pan = Self(Arc::new(std::array::from_fn(|_| AtomicU32::new(0))));
+        pan.set(voice_out::centre());
         pan
     }
-    pub(crate) fn set(&self, gains: [f32; 2]) {
-        let word = u64::from(gains[0].to_bits()) | (u64::from(gains[1].to_bits()) << 32);
-        self.0.store(word, Ordering::Relaxed);
+    pub(crate) fn set(&self, gains: Gains) {
+        for (slot, gain) in self.0.iter().zip(gains) {
+            slot.store(gain.to_bits(), Ordering::Relaxed);
+        }
     }
-    pub(crate) fn get(&self) -> [f32; 2] {
-        let word = self.0.load(Ordering::Relaxed);
-        [f32::from_bits(word as u32), f32::from_bits((word >> 32) as u32)]
+    pub(crate) fn get(&self) -> Gains {
+        std::array::from_fn(|k| f32::from_bits(self.0[k].load(Ordering::Relaxed)))
     }
 }
 
@@ -59,24 +64,25 @@ struct Resample {
     next: f32,
 }
 
-/// Pan gains of `emitter` for a listener at `listener` facing like a Bevy
-/// camera with `rotation` (looking along -Z, +X to the right).
-pub(crate) fn pan_from(rotation: bevy::math::Quat, listener: bevy::math::Vec3, emitter: bevy::math::Vec3) -> [f32; 2] {
+/// Channel gains of `emitter` in the output layout for a listener at `listener` facing like
+/// a Bevy camera with `rotation` (looking along -Z, +X to the right).
+pub(crate) fn pan_from(rotation: bevy::math::Quat, listener: bevy::math::Vec3, emitter: bevy::math::Vec3) -> Gains {
     let rel = rotation.inverse() * (emitter - listener);
-    grid_tools::audio_mix::pan_gains([rel.x, rel.y, -rel.z])
+    voice_out::layout().gains([rel.x, rel.y, -rel.z])
 }
 
 /// Per-frame approach of the gains to the latest pan [I: smoothing only].
 pub(crate) const GLIDE: f32 = 0.002;
 
-/// A mono decoder played as interleaved stereo with its source's pan.
+/// A mono decoder played in the output layout's channels with its source's pan (stereo on
+/// headphones and two speakers).
 pub(crate) struct Stereo<D> {
     /// The mono decoder (tests drive it directly).
     pub(crate) inner: D,
     pan: Pan,
-    gains: [f32; 2],
-    target: [f32; 2],
-    right: Option<f32>,
+    gains: Gains,
+    target: Gains,
+    out: Out,
     frames: usize,
     rate: u32,
     doppler: Option<Resample>,
@@ -85,7 +91,7 @@ pub(crate) struct Stereo<D> {
 impl<D> Stereo<D> {
     pub(crate) fn new(inner: D, pan: Pan, rate: u32) -> Self {
         let gains = pan.get();
-        Self { inner, pan, gains, target: gains, right: None, frames: 0, rate, doppler: None }
+        Self { inner, pan, gains, target: gains, out: Out::spatial(), frames: 0, rate, doppler: None }
     }
     /// As `new`, resampled by the source's Doppler factor.
     pub(crate) fn with_doppler(inner: D, pan: Pan, rate: u32, doppler: Rate) -> Self {
@@ -97,34 +103,36 @@ impl<D> Stereo<D> {
 impl<D: Iterator<Item = f32>> Iterator for Stereo<D> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        if let Some(right) = self.right.take() {
-            return Some(right);
-        }
-        let read = self.frames.is_multiple_of(64);
-        let value = match &mut self.doppler {
-            None => self.inner.next()?,
-            Some(r) => {
-                if read {
-                    r.factor = f64::from(grid_tools::audio_mix::doppler_pitch(1., r.rate.get()));
+        let Self { inner, pan, gains, target, out, frames, doppler, .. } = self;
+        let channels = out.channels();
+        out.sample(|| {
+            let read = frames.is_multiple_of(64);
+            let value = match doppler {
+                None => inner.next()?,
+                Some(r) => {
+                    if read {
+                        r.factor = f64::from(grid_tools::audio_mix::doppler_pitch(1., r.rate.get()));
+                    }
+                    r.phase += r.factor;
+                    while r.phase >= 1. {
+                        r.previous = r.next;
+                        r.next = inner.next()?;
+                        r.phase -= 1.;
+                    }
+                    r.previous + (r.next - r.previous) * r.phase as f32
                 }
-                r.phase += r.factor;
-                while r.phase >= 1. {
-                    r.previous = r.next;
-                    r.next = self.inner.next()?;
-                    r.phase -= 1.;
-                }
-                r.previous + (r.next - r.previous) * r.phase as f32
+            };
+            if read {
+                *target = pan.get();
             }
-        };
-        if read {
-            self.target = self.pan.get();
-        }
-        self.frames = self.frames.wrapping_add(1);
-        for (g, t) in self.gains.iter_mut().zip(self.target) {
-            *g += (t - *g) * GLIDE;
-        }
-        self.right = Some(value * self.gains[1]);
-        Some(value * self.gains[0])
+            *frames = frames.wrapping_add(1);
+            let mut frame = [0.; MAX_CHANNELS];
+            for ((v, g), t) in frame[..channels].iter_mut().zip(gains.iter_mut()).zip(*target) {
+                *g += (t - *g) * GLIDE;
+                *v = value * *g;
+            }
+            Some((frame, value))
+        })
     }
 }
 
@@ -133,7 +141,7 @@ impl<D: Iterator<Item = f32>> Source for Stereo<D> {
         None
     }
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(2).unwrap()
+        self.out.channel_count()
     }
     fn sample_rate(&self) -> SampleRate {
         SampleRate::new(self.rate).unwrap()
@@ -167,7 +175,7 @@ mod tests {
         let pan = Pan::centre();
         let mut s = Stereo::new(std::iter::repeat(0.5f32), pan.clone(), 48_000);
         assert_eq!((s.next(), s.next()), (Some(0.5), Some(0.5)));
-        pan.set([0., 2f32.sqrt()]);
+        pan.set(voice_out::front([0., 2f32.sqrt()]));
         let mut last = [0.; 2];
         for _ in 0..20_000 {
             last = [s.next().unwrap(), s.next().unwrap()];
@@ -182,13 +190,13 @@ mod tests {
         let hard_right = [0., 2f32.sqrt()];
         let at = Vec3::new(10., 0., 10.);
         // Unrotated camera: +X is to the right.
-        assert_eq!(pan_from(Quat::IDENTITY, at, at + Vec3::X * 5.), hard_right);
+        assert_eq!(pan_from(Quat::IDENTITY, at, at + Vec3::X * 5.)[..2], hard_right);
         // Turned 90 degrees left (looking along -X): -Z is to the right.
         let left_turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let g = pan_from(left_turn, at, at - Vec3::Z * 5.);
         assert!((g[0] - hard_right[0]).abs() < 1e-3 && (g[1] - hard_right[1]).abs() < 1e-3, "{g:?}");
         // Straight ahead and the listener's own position are centred.
-        assert_eq!(pan_from(left_turn, at, at - Vec3::X * 5.).map(|v| (v * 1e3).round()), [1e3, 1e3]);
-        assert_eq!(pan_from(Quat::IDENTITY, at, at), [1., 1.]);
+        assert_eq!(pan_from(left_turn, at, at - Vec3::X * 5.).map(|v| (v * 1e3).round())[..2], [1e3, 1e3]);
+        assert_eq!(pan_from(Quat::IDENTITY, at, at)[..2], [1., 1.]);
     }
 }

@@ -48,6 +48,8 @@ pub(crate) struct EngineSound {
     /// Each car's gear whine while a replay is shown, run once per crossed
     /// replay tick on its replayed words (`replay::ReplayedWords`).
     replay_whines: Vec<CarWhine>,
+    /// The player's voice's channel gains: EngineBay and Exhaust heard by the Car listener.
+    pan: Pan,
 }
 impl EngineSound {
     pub(crate) fn new(bank: Arc<EngineBank>) -> Self {
@@ -68,6 +70,7 @@ impl EngineSound {
             muted: false,
             replay_db: 0.,
             replay_whines: Vec::new(),
+            pan: Pan::centre(),
         }
     }
     /// The replay level in dB (0 without a replay); the tyre and collision
@@ -577,15 +580,14 @@ fn start(
     field: Option<Res<super::Field>>,
 ) {
     // The player's engine and exhaust (EngineBay (0,0,4), Exhaust (0,0,-4)
-    // in the car) are heard by the Car listener at the car: in front of and
-    // behind it, so centred.
+    // in the car) are heard by the Car listener 43F7A0 (`update` sets the pan).
     if let Some(bank) = sound.bank.clone() {
         let handle = assets.add(EngineSource {
             bank,
             mailbox: sound.mailbox.clone(),
             bus: sound.bus.clone(),
             failure: sound.failure.clone(),
-            pan: Pan::centre(),
+            pan: sound.pan.clone(),
             doppler: None,
             mech: Some(sound.mech.clone()),
             player: true,
@@ -729,14 +731,35 @@ impl Listening<'_, '_> {
     pub(crate) fn camera_velocity(&self) -> Vec3 {
         self.motion.as_ref().map_or(Vec3::ZERO, |m| m.velocity)
     }
-    /// Stereo gains of `emitter` heard at `listener` (A23DC0's listener
-    /// space: the position relative to the listener in its orientation).
-    /// Both listeners face the camera's way [I: the Car listener's chase
-    /// blend 43F7A0 is not reconstructed]; the camera listener sits at the
-    /// camera, the Car listener at the player's car.
-    pub(crate) fn heard(&self, listener: Vec3, emitter: Vec3) -> [f32; 2] {
+    /// The camera listener 43F570: the rendered camera; without one, `player`'s pose.
+    pub(crate) fn camera_ear(&self, player: Mat4) -> super::car_listener::Ear {
+        self.listener.single().map_or_else(
+            |_| super::car_listener::Ear::of_car(player),
+            |t| {
+                let (rotation, position) = camera_pose(t);
+                super::car_listener::Ear { rotation, position }
+            },
+        )
+    }
+    /// The Car listener 43F7A0 for the player car drawn at `car`: where the player's own
+    /// groups (car_listener::CAR_GROUPS) are heard from.
+    pub(crate) fn car_ear(&self, car: Mat4) -> super::car_listener::Ear {
+        let end_of_race = self.modes().mode() == audio_mix::END_OF_RACE;
+        super::car_listener::car_listener(self.camera(), end_of_race, self.camera_ear(car), car)
+    }
+    /// Channel gains of `emitter` heard at `listener` facing the camera's way (A23DC0's
+    /// listener space): the camera listener's voices. The player's own groups use `car_ear`.
+    pub(crate) fn heard(&self, listener: Vec3, emitter: Vec3) -> super::voice_out::Gains {
         let rotation = self.listener.single().map_or(Quat::IDENTITY, |t| camera_pose(t).0);
         super::stereo::pan_from(rotation, listener, emitter)
+    }
+    /// A GRID_AUDIO_RECORD geometry row (`voice_out::record`, AUDIO_RESEARCH §41): `emitter`
+    /// in the listener space `heard` pans it in (metres right and ahead) and `value`.
+    pub(crate) fn note(&self, kind: &str, listener: Vec3, emitter: Vec3, value: f32) {
+        if super::voice_out::record::active() {
+            let rotation = self.listener.single().map_or(Quat::IDENTITY, |t| camera_pose(t).0);
+            super::car_listener::Ear { rotation, position: listener }.note(kind, emitter, value);
+        }
     }
 }
 fn update(
@@ -769,26 +792,32 @@ fn update(
     };
     let ear = listening.ear(&shown_pose(0, driving.runtime.pose()));
     let player = Mat4::from_cols_array(&shown_pose(0, driving.runtime.pose()));
+    // The player's own voices are heard by the Car listener 43F7A0 (car_listener.rs).
+    let car_ear = listening.car_ear(player);
     // EngineBay (0, 0, 4) and Exhaust (0, 0, -4) for a silent model.
     let emitters: Vec<_> = sound
         .banks
         .iter()
         .map(|b| b.as_ref().map_or([[0., 0., 4.], [0., 0., -4.]], |b| b.emitters))
         .collect();
-    let distances = |pose: Mat4, model: usize| {
-        emitters[model].map(|e| pose.transform_point3(Vec3::from_array(e)).distance(ear))
+    let distances = |pose: Mat4, model: usize, from: Vec3| {
+        emitters[model].map(|e| pose.transform_point3(Vec3::from_array(e)).distance(from))
     };
-    sound.bus.store(
-        pack_bus(bus_levels(
-            table,
-            &modes,
-            camera,
-            [audio_mix::ENGINE, audio_mix::EXHAUST],
-            trim,
-            distances(player, 0),
-        )),
-        Ordering::Relaxed,
+    let player_db = bus_levels(
+        table,
+        &modes,
+        camera,
+        [audio_mix::ENGINE, audio_mix::EXHAUST],
+        trim,
+        distances(player, 0, car_ear.position),
     );
+    sound.bus.store(pack_bus(player_db), Ordering::Relaxed);
+    // One voice mixes both emitters: its pan leans to the louder [I: OpenAL pans the two
+    // groups' sources apart; the mechanical one-shots in the voice share this pan].
+    let player_gains = emitters[0].map(|e| car_ear.gains(player.transform_point3(Vec3::from_array(e))));
+    sound
+        .pan
+        .set(grid_tools::speaker_pan::power_mix(&player_gains, &player_db).unwrap_or_else(super::voice_out::centre));
     // The player's clunk (Gearbox), backfire (Exhaust), turbo loops (Turbo),
     // turbo dump and pip (Engine) and handbrake (Other Mech) at the GearBox,
     // Exhaust, EngineBay and Cockpit emitters.
@@ -798,10 +827,10 @@ fn update(
         group_db: [audio_mix::GEARBOX, audio_mix::EXHAUST, audio_mix::TURBO, audio_mix::ENGINE, audio_mix::OTHER_MECH]
             .map(group),
         distance: [
-            player.transform_point3(Vec3::from_array(gearbox)).distance(ear),
-            player.transform_point3(Vec3::from_array(emitters[0][1])).distance(ear),
-            player.transform_point3(Vec3::from_array(emitters[0][0])).distance(ear),
-            player.transform_point3(Vec3::from_array(cockpit)).distance(ear),
+            player.transform_point3(Vec3::from_array(gearbox)).distance(car_ear.position),
+            player.transform_point3(Vec3::from_array(emitters[0][1])).distance(car_ear.position),
+            player.transform_point3(Vec3::from_array(emitters[0][0])).distance(car_ear.position),
+            player.transform_point3(Vec3::from_array(cockpit)).distance(car_ear.position),
         ],
     };
     for (a, bits) in sound.mech.iter().zip(levels.to_bits()) {
@@ -841,6 +870,7 @@ fn update(
             let pose = shown_pose(engine.car, car.pose());
             let at = Vec3::new(pose[12], pose[13], pose[14]);
             engine.pan.set(listening.heard(ear, at));
+            listening.note("opponent", ear, at, at.distance(ear));
             // Its engine voices carry the car's rigid-body velocity (0x42EF1B); the camera
             // listener moves with the camera (0x43F570).
             let v = match replayed.and_then(|cars| cars.get(engine.car)) {
@@ -860,7 +890,7 @@ fn update(
             let treble = audio_mix::ai_engine_treble_db(camera, at.distance(ear));
             engine.treble.store(audio_mix::treble_gain_hf(treble).to_bits(), Ordering::Relaxed);
             let at = Mat4::from_cols_array(&pose);
-            let distances = distances(at, engine.model);
+            let distances = distances(at, engine.model, ear);
             // Its backfire and whine: the AI group (4223D0: 0x11 for all of an
             // opponent's groups) at its GearBox, Exhaust and EngineBay.
             let (gearbox, cockpit) =

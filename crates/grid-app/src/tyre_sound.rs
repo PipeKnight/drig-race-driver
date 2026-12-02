@@ -301,26 +301,30 @@ fn audibility(
     };
     let words = |car: usize, runtime| car_words(replay, car, runtime);
     let ear = listening.ear(&words(0, &driving.runtime).0);
+    // The player's tyres are heard by the Car listener 43F7A0 at the car drawn this frame.
+    let car_ear = listening.car_ear(match (replay, driving.shown_pose(0)) {
+        (None, Some(shown)) => shown,
+        _ => Mat4::from_cols_array(&words(0, &driving.runtime).0),
+    });
     for (car, shared) in sound.shared.iter().enumerate() {
         let Some(runtime) = runtime(&driving, car) else {
             continue;
         };
         let (pose, vehicle, physical) = words(car, runtime);
-        let distances = tyre_audio::wheel_positions(vehicle, physical).map(|p| Vec3::from_array(p).distance(ear));
+        let from = if car == 0 { car_ear.position } else { ear };
+        let distances = tyre_audio::wheel_positions(vehicle, physical).map(|p| Vec3::from_array(p).distance(from));
         let levels =
             tyre_audio::bus_levels(sound.table.as_deref(), &modes, camera, car == 0, trim, distances);
         // Opponents' tyres (AI group) are heard from the camera; the
-        // player's four wheels are mixed into one source heard by the Car
-        // listener at the car, so centred [I: no per-wheel panning].
-        if car > 0
-            && let Some(pan) = sound.pans.get(car)
-        {
+        // player's four wheels are mixed into one source at the car's centre
+        // heard by the Car listener [I: no per-wheel panning].
+        if let Some(pan) = sound.pans.get(car) {
             // Where the car is drawn this frame, as its engine (row 154).
             let at = match (replay, driving.shown_pose(car)) {
                 (None, Some(shown)) => shown.w_axis.truncate(),
                 _ => Vec3::new(pose[12], pose[13], pose[14]),
             };
-            pan.set(listening.heard(ear, at));
+            pan.set(if car == 0 { car_ear.gains(at) } else { listening.heard(ear, at) });
         }
         if let Ok(mut frame) = shared.lock() {
             frame.levels = levels;

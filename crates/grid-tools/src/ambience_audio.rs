@@ -11,6 +11,7 @@ use crate::{
     collision_audio::{Curve, read_infos},
     hud_audio::{Sound, wip_sound},
     route::Route,
+    speaker_pan::{Gains, MAX_CHANNELS},
 };
 use grid_formats::{audio_dictionary, binxml};
 use std::{path::Path, sync::Arc};
@@ -437,8 +438,11 @@ struct Voice {
     /// The rate ratio it started with (Pitch); `step` adds the Doppler factor.
     pitch: f32,
     looped: bool,
-    gain: [f32; 2],
-    target: [f32; 2],
+    gain: Gains,
+    target: Gains,
+    /// The level alone (the reverb send, 4283C0: pre-pan).
+    level: f32,
+    target_level: f32,
 }
 
 /// Gain glide per sample toward the tick's target, as the collision loops
@@ -450,11 +454,18 @@ pub struct Mixer {
     sounds: Arc<[Sound]>,
     rate: u32,
     voices: Vec<Option<Voice>>,
+    /// Output channels mixed (the speaker layout's, 2 by default).
+    channels: usize,
 }
 
 impl Mixer {
     pub fn new(sounds: Arc<[Sound]>, rate: u32) -> Self {
-        Self { sounds, rate, voices: vec![None; SLOTS] }
+        Self { sounds, rate, voices: vec![None; SLOTS], channels: 2 }
+    }
+
+    /// Mixes `channels` output channels (a speaker layout's, at most [`MAX_CHANNELS`]).
+    pub fn set_channels(&mut self, channels: usize) {
+        self.channels = channels.clamp(1, MAX_CHANNELS);
     }
 
     /// Start `sound` in `slot` at `pitch` (the voice's rate ratio).
@@ -464,9 +475,10 @@ impl Mixer {
     pub fn start_pitched(&mut self, slot: usize, sound: usize, looped: bool, pitch: f32) {
         let Some(s) = self.sounds.get(sound) else { return };
         let step = f64::from(pitch) * f64::from(s.rate) / f64::from(self.rate);
-        let gain = self.voices.get(slot).copied().flatten().map_or([0.; 2], |v| v.gain);
+        let (gain, level) =
+            self.voices.get(slot).copied().flatten().map_or(([0.; MAX_CHANNELS], 0.), |v| (v.gain, v.level));
         if let Some(v) = self.voices.get_mut(slot) {
-            *v = Some(Voice { sound, position: 0., step, pitch, looped, gain, target: gain });
+            *v = Some(Voice { sound, position: 0., step, pitch, looped, gain, target: gain, level, target_level: level });
         }
     }
 
@@ -480,9 +492,10 @@ impl Mixer {
     }
 
     /// The slot's linear gain (group and distance included) and pan.
-    pub fn level(&mut self, slot: usize, gain: f32, pan: [f32; 2]) {
+    pub fn level(&mut self, slot: usize, gain: f32, pan: Gains) {
         if let Some(Some(v)) = self.voices.get_mut(slot) {
             v.target = pan.map(|p| gain.max(0.) * p);
+            v.target_level = gain.max(0.);
         }
     }
 
@@ -495,7 +508,8 @@ impl Mixer {
     /// Every voice glides to silence until its next level.
     pub fn hush(&mut self) {
         for v in self.voices.iter_mut().flatten() {
-            v.target = [0.; 2];
+            v.target = [0.; MAX_CHANNELS];
+            v.target_level = 0.;
         }
     }
 
@@ -505,7 +519,15 @@ impl Mixer {
 
     /// One stereo frame (left, right).
     pub fn sample(&mut self) -> [f32; 2] {
-        let mut out = [0.; 2];
+        let (frame, _) = self.sample_frame();
+        [frame[0], frame[1]]
+    }
+
+    /// One frame in the mixed channels and the summed reverb send.
+    pub fn sample_frame(&mut self) -> (Gains, f32) {
+        let mut out = [0.; MAX_CHANNELS];
+        let mut wet = 0.;
+        let channels = self.channels;
         let sounds = &self.sounds;
         for slot in self.voices.iter_mut() {
             let Some(v) = slot else { continue };
@@ -515,22 +537,25 @@ impl Mixer {
                 *slot = None;
                 continue;
             }
-            for (g, t) in v.gain.iter_mut().zip(v.target) {
+            for (g, t) in v.gain[..channels].iter_mut().zip(v.target) {
                 *g += (t - *g) * GLIDE;
             }
+            v.level += (v.target_level - v.level) * GLIDE;
             let i = v.position as usize % frames;
             let frac = (v.position - v.position.floor()) as f32;
             let a = s.pcm[i * s.channels];
             let b = s.pcm[(i + 1) % frames * s.channels];
             let value = a + (b - a) * frac;
-            out[0] += value * v.gain[0];
-            out[1] += value * v.gain[1];
+            for (o, g) in out[..channels].iter_mut().zip(&v.gain) {
+                *o += value * g;
+            }
+            wet += value * v.level;
             v.position += v.step;
             if v.looped {
                 v.position %= frames as f64;
             }
         }
-        out
+        (out, wet)
     }
 }
 

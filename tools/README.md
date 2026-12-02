@@ -251,6 +251,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 
 | File | What it does | Doc |
 |---|---|---|
+| [audio_spatial_check.py](audio_spatial_check.py) | Check a GRID_AUDIO_RECORD capture: placement of opponents and impacts, and choppiness. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [validate_audio_car_setup.py](validate_audio_car_setup.py) | Independent selected source metadata and malformed semantic controls. |  |
 | [validate_continuous_engine.py](validate_continuous_engine.py) | Repeatability, clipping and pause/reset checks; audible fidelity needs listening. |  |
 | [validate_engine_mixer.py](validate_engine_mixer.py) | Audit private deterministic RPM mixer renders; not native mixing fidelity. |  |

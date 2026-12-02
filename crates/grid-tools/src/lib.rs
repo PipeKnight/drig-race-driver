@@ -1,5 +1,6 @@
 //! Resource-to-behavior adapters shared by local diagnostics.
 pub mod ambience_audio;
+pub mod audio_bus;
 pub mod audio_mix;
 pub mod audio_pacing;
 pub mod ai_driver;
@@ -49,6 +50,7 @@ pub mod pursuit_driver;
 pub mod race;
 pub mod race_flags;
 pub mod reset_line_crossing;
+pub mod reverb;
 pub mod route;
 pub mod series;
 pub mod source_deformation;
@@ -56,6 +58,7 @@ pub mod source_physical;
 pub mod soak;
 pub mod soak_perf;
 pub mod source_vehicle;
+pub mod speaker_pan;
 pub mod speech;
 pub mod time_of_day;
 pub mod standard_car;

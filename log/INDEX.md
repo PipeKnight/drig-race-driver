@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1092](F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
 | [F1089](F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |

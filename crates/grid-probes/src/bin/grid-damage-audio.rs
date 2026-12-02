@@ -18,6 +18,7 @@ use grid_tools::{
     damage_audio::{Damage, Input, Place},
     engine_audio::RATE,
     engine_audio_continuous::{BLOCK, Bank as EngineBank},
+    speaker_pan::front,
 };
 use std::{fs, io::Write, path::Path};
 
@@ -160,12 +161,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             for l in frame.loops {
                 let g = gain(&l.variety, l.volume_db, l.group, place(l.place));
-                mixer.looped(LOOP_SLOTS + l.slot, &l.variety, l.pitch, g, [1.; 2]);
+                mixer.looped(LOOP_SLOTS + l.slot, &l.variety, l.pitch, g, front([1.; 2]));
                 loops += 1;
             }
             for s in frame.shots {
                 let g = gain(&s.variety, s.volume_db, s.group, place(s.place));
-                shots += usize::from(mixer.start(&s.variety, s.pitch, g, [1.; 2]));
+                shots += usize::from(mixer.start(&s.variety, s.pitch, g, front([1.; 2])));
             }
             for _ in 0..BLOCK {
                 let v = mixer.sample()[0];

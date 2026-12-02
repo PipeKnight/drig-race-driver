@@ -53,6 +53,10 @@ name = "grid-app"
 path = "src/desktop_main.rs"
 
 # Page faults per fixed tick (fixed_ticks.rs) and the Android calls.
+# The default output device's channel count (voice_out.rs), the version rodio uses.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = { version = "=0.17.3", default-features = false }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

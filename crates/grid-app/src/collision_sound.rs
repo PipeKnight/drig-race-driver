@@ -30,8 +30,8 @@ const RATE: u32 = grid_tools::engine_audio::RATE;
 /// loop slot k's level and pan (car k's scrape below `LOOP_SLOTS`), the
 /// end of a loop, or every loop silent until its next level.
 enum Start {
-    Shot(String, f32, f32, [f32; 2]),
-    Scrape(usize, String, f32, f32, [f32; 2]),
+    Shot(String, f32, f32, super::voice_out::Gains),
+    Scrape(usize, String, f32, f32, super::voice_out::Gains),
     Stop(usize),
     Hush,
 }
@@ -63,14 +63,14 @@ pub(crate) struct Decoder {
     mixer: Mixer,
     starts: Option<Receiver<Start>>,
     count: usize,
-    /// The right channel of the current frame, returned next.
-    right: Option<f32>,
+    /// The output layout's interleaving and the sends.
+    out: super::voice_out::Out,
 }
 impl Iterator for Decoder {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        if let Some(right) = self.right.take() {
-            return Some(right);
+        if !self.out.frame_due() {
+            return self.out.sample(|| None);
         }
         if self.count.is_multiple_of(64)
             && let Some(starts) = &self.starts
@@ -87,9 +87,8 @@ impl Iterator for Decoder {
             }
         }
         self.count = self.count.wrapping_add(1);
-        let [left, right] = self.mixer.sample().map(|v| if v.is_finite() { v } else { 0. });
-        self.right = Some(right);
-        Some(left)
+        let mixer = &mut self.mixer;
+        self.out.sample(|| Some(mixer.sample_frame()))
     }
 }
 impl Source for Decoder {
@@ -97,7 +96,7 @@ impl Source for Decoder {
         None
     }
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(2).unwrap()
+        self.out.channel_count()
     }
     fn sample_rate(&self) -> SampleRate {
         SampleRate::new(RATE).unwrap()
@@ -110,10 +109,10 @@ impl Decodable for CollisionSource {
     type Decoder = Decoder;
     fn decoder(&self) -> Decoder {
         Decoder {
-            mixer: Mixer::new(self.bank.clone(), RATE),
+            mixer: super::voice_out::with_channels(Mixer::new(self.bank.clone(), RATE), Mixer::set_channels),
             starts: self.starts.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            right: None,
+            out: super::voice_out::Out::spatial(),
         }
     }
 }
@@ -180,7 +179,7 @@ fn audibility(mut sound: ResMut<CollisionSound>, driving: Res<super::Driving>, l
 #[cfg(test)]
 pub(crate) fn test_loop(sound: &CollisionSound, gain: f32) {
     let variety = sound.bank.varieties.iter().find(|(_, v)| !v.samples.is_empty()).map(|(k, _)| k.clone()).unwrap();
-    let _ = sound.starts.send(Start::Scrape(0, variety, 1., gain, [1.; 2]));
+    let _ = sound.starts.send(Start::Scrape(0, variety, 1., gain, super::voice_out::front([1.; 2])));
 }
 
 #[derive(Resource)]
@@ -240,7 +239,11 @@ pub(crate) fn tick(
         None => cars.push((&driving.runtime, driving.runtime.contact_impacts())),
     }
     let (trim, camera, modes) = (listening.trim(), listening.camera(), listening.modes());
-    let ear = listening.ear(&driving.runtime.pose());
+    // The player's groups are heard by the Car listener 43F7A0 at the car drawn this frame,
+    // the AI group and WorldColl by the camera listener (433AA0, car_listener.rs).
+    let tick_pose = Mat4::from_cols_array(&driving.runtime.pose());
+    let camera_ear = listening.camera_ear(tick_pose);
+    let car_ear = listening.car_ear(driving.shown_pose(0).unwrap_or(tick_pose));
     let group_db = |sound: &CollisionSound, group: usize| {
         sound.table.as_ref().map_or(-9., |t| modes.group_db(t, camera, group, trim))
     };
@@ -250,9 +253,8 @@ pub(crate) fn tick(
         let solved: Vec<_> = impacts.iter().map(|(x, _)| *x).collect();
         let car = Car::of(runtime, heights, k == 0, &solved);
         let position = Vec3::new(car.pose[12], car.pose[13], car.pose[14]);
-        // The player's groups use the Car listener (the car itself), the
-        // AI group the camera (433AA0) [I: car pose as the Car listener].
-        let listener = if k == 0 { position } else { ear };
+        // The player's groups use the Car listener, the AI group the camera (433AA0).
+        let listener = if k == 0 { car_ear } else { camera_ear };
         let mut plays = Vec::new();
         // The first one-shot of a call that set the Crashed mix carries the
         // message's Crashed flag (+0x24) into the replay [I: one per call;
@@ -301,13 +303,13 @@ pub(crate) fn tick(
         if let Some(voice) = sound.listener.scrape_frame(k, &car)
             && let Some(variety) = sound.bank.varieties.get(&voice.variety)
         {
-            let distance = (position + Vec3::from_array(voice.offset)).distance(listener);
+            let distance = (position + Vec3::from_array(voice.offset)).distance(listener.position);
             let gain = audio_mix::backend_gain(
                 voice.volume_db,
                 group_db(sound, voice.group),
                 audio_mix::distance_db(distance, variety.min_distance, variety.max_distance),
             );
-            let pan = listening.heard(listener, position + Vec3::from_array(voice.offset));
+            let pan = listener.gains(position + Vec3::from_array(voice.offset));
             let _ = sound.starts.send(Start::Scrape(k, voice.variety, voice.pitch, gain, pan));
         }
         // 457BE0's player calls: suspension, engine, brake and steering damage.
@@ -324,10 +326,10 @@ pub(crate) fn tick(
                     Place::Wheel(i) => wheels[i.min(3)].anchor,
                 }))
             };
-            // [I] Engine and Other Mech heard from the camera as the engine
-            // and mechanical voices are; Displacement from the car as the
-            // player's other collision one-shots.
-            let heard_from = |group: usize| if group == grid_tools::collision_audio::DISPLACEMENT { position } else { ear };
+            // Engine, Other Mech and Displacement are the player's groups: the Car listener.
+            let heard_from = |group: usize| {
+                if super::car_listener::CAR_GROUPS.contains(&group) { car_ear } else { camera_ear }
+            };
             for slot in frame.stops {
                 let _ = sound.starts.send(Start::Stop(LOOP_SLOTS + slot));
             }
@@ -337,9 +339,9 @@ pub(crate) fn tick(
                 let gain = audio_mix::backend_gain(
                     l.volume_db,
                     group_db(sound, l.group),
-                    audio_mix::distance_db(at.distance(from), variety.min_distance, variety.max_distance),
+                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance),
                 );
-                let pan = listening.heard(from, at);
+                let pan = from.gains(at);
                 let _ = sound.starts.send(Start::Scrape(LOOP_SLOTS + l.slot, l.variety, l.pitch, gain, pan));
             }
             for shot in frame.shots {
@@ -348,10 +350,10 @@ pub(crate) fn tick(
                 let gain = audio_mix::backend_gain(
                     shot.volume_db,
                     group_db(sound, shot.group),
-                    audio_mix::distance_db(at.distance(from), variety.min_distance, variety.max_distance),
+                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance),
                 );
                 if gain > 0. {
-                    let pan = listening.heard(from, at);
+                    let pan = from.gains(at);
                     let _ = sound.starts.send(Start::Shot(shot.variety, shot.pitch, gain, pan));
                 }
             }
@@ -369,7 +371,7 @@ pub(crate) fn tick(
                 });
             }
             let Some(variety) = sound.bank.varieties.get(&play.variety) else { continue };
-            let distance = Vec3::from_array(play.position).distance(listener);
+            let distance = Vec3::from_array(play.position).distance(listener.position);
             let gain = audio_mix::backend_gain(
                 play.volume_db,
                 group_db(sound, play.group),
@@ -378,7 +380,8 @@ pub(crate) fn tick(
             if gain > 0. {
                 // The contact relative to the listener: the player's hits
                 // from the car (Car listener), AI cars' from the camera.
-                let pan = listening.heard(listener, Vec3::from_array(play.position));
+                let pan = listener.gains(Vec3::from_array(play.position));
+                listener.note("impact", Vec3::from_array(play.position), gain);
                 let _ = sound.starts.send(Start::Shot(play.variety, play.pitch, gain, pan));
             }
         }
@@ -402,23 +405,22 @@ fn replayed(
     if session.heard.is_empty() {
         return;
     }
-    let pose = player.pose.to_mat4().to_cols_array();
-    let ear = listening.ear(&pose);
-    let position = Vec3::new(pose[12], pose[13], pose[14]);
+    let pose = player.pose.to_mat4();
+    let (camera_ear, car_ear) = (listening.camera_ear(pose), listening.car_ear(pose));
     let replay_db = engine.as_ref().map_or(0., |e| e.replay_db());
     let (trim, camera, modes) = (listening.trim() + replay_db, listening.camera(), listening.modes());
     for shot in &session.heard {
         let Some(variety) = sound.bank.varieties.get(&shot.variety) else { continue };
-        let listener = if shot.car == 0 { position } else { ear };
+        let listener = if shot.car == 0 { car_ear } else { camera_ear };
         let at = Vec3::from_array(shot.position);
         let group = sound.table.as_ref().map_or(-9., |t| modes.group_db(t, camera, usize::from(shot.group), trim));
         let gain = audio_mix::backend_gain(
             shot.volume_db,
             group,
-            audio_mix::distance_db(at.distance(listener), variety.min_distance, variety.max_distance),
+            audio_mix::distance_db(at.distance(listener.position), variety.min_distance, variety.max_distance),
         );
         if gain > 0. {
-            let pan = listening.heard(listener, at);
+            let pan = listener.gains(at);
             let _ = sound.starts.send(Start::Shot(shot.variety.clone(), shot.pitch, gain, pan));
         }
         // 436300: a Crashed message sets the Crashed mix for 0.2 s.

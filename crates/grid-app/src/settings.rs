@@ -557,6 +557,9 @@ pub struct Settings {
     /// Music Volume; the port plays neither yet).
     pub sound_speech: Option<u8>,
     pub sound_music: Option<u8>,
+    /// `[sound] speakers`: `auto` (the output device's layout), `stereo`, `quad`, `5.1` or
+    /// `7.1` (voice_out.rs; FIDELITY_BACKLOG row 142).
+    pub sound_speakers: Option<String>,
     /// `[osd]` Screen Setup of the pause menu: lap timer, race position,
     /// speed unit mph.
     pub osd_lap_timer: Option<bool>,
@@ -907,6 +910,15 @@ impl Settings {
                 ("private", "body_contacts") => self.body_contacts = private(value),
                 ("private", "body_events") => self.body_events = private(value),
                 ("private", "deformation") => self.deformation = private(value),
+                ("sound", "speakers") => {
+                    if !matches!(
+                        value.trim().to_ascii_lowercase().as_str(),
+                        "auto" | "stereo" | "headphones" | "2" | "quad" | "4" | "5.1" | "6" | "7.1" | "8"
+                    ) {
+                        return Err(at("`speakers` needs auto, stereo, quad, 5.1 or 7.1".into()));
+                    }
+                    self.sound_speakers = Some(value.trim().to_string());
+                }
                 ("sound", "effects" | "speech" | "music") => {
                     let v = count(value).map_err(at)?;
                     if v > 100 {

@@ -137,9 +137,9 @@ impl Source for Decoder {
     }
 }
 impl Decodable for SpeechSource {
-    type Decoder = Decoder;
-    fn decoder(&self) -> Decoder {
-        Decoder {
+    type Decoder = super::voice_out::Tapped<Decoder>;
+    fn decoder(&self) -> Self::Decoder {
+        super::voice_out::Tapped::new(Decoder {
             // One decoder owns the queue; a second decoder plays nothing.
             commands: self.commands.lock().ok().and_then(|mut c| c.take()),
             group_db: self.group_db.clone(),
@@ -149,7 +149,7 @@ impl Decodable for SpeechSource {
             value: 0.,
             channel: 0,
             count: 0,
-        }
+        })
     }
 }
 

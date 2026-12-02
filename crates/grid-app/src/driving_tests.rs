@@ -1809,7 +1809,7 @@ fn race_start_mix(root: &Path, route: &Route, stem: &str) -> Vec<String> {
     let beside = [3f32, 0., 0.];
     let chase_close = [0f32, 1.7227, -4.7393];
     let opponent_pan = stereo::Pan::centre();
-    opponent_pan.set(grid_tools::audio_mix::pan_gains(std::array::from_fn(|k| beside[k] - chase_close[k])));
+    opponent_pan.set(voice_out::front(grid_tools::audio_mix::pan_gains(std::array::from_fn(|k| beside[k] - chase_close[k]))));
     let mut opponent = engine_sound::TestVoice::new(bank, opponent_pan);
     collision_sound::install_systems(
         &mut app,

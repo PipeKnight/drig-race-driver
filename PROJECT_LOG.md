@@ -84,8 +84,9 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 
 ### Audio
 - Engine (continuous mixer, gear shifts F528, every car's bank loads F519), tyres, collisions (F479),
-  scrape (F488), glass (F511), landing and thumps (F502/F504), stereo panning (F492), mix modes
-  StartLine/Crashed/EndOfRace (F493/F496/F500).
+  scrape (F488), glass (F511), landing and thumps (F502/F504), mix modes StartLine/Crashed/EndOfRace
+  (F493/F496/F500). Spatial: listener as drawn (F1089), Car listener, reverb zones, stereo to 7.1
+  panning, recorded check (F1092); owner listening test and HRTF open.
 - Open: gear clunk, backfire, whine and turbo (researched in F529, next for car-series,
   `local/handoff/car-series.md`); wind, crowd, beeps, speech, music (row 70); engine still sounds
   artificial to the owner (row 72); never compared by ear on this build.
@@ -219,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
 | [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
@@ -278,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1035](log/F1035.md) | 2026-12-01 | Release v0.1.1 published; README downloads updated |
 | [F1034](log/F1034.md) | 2026-12-01 | Run GRID World and career races in the shared window |
 | [F1033](log/F1033.md) | 2026-12-01 | Share one PSSG load between the loading world and stats |
-| [F1032](log/F1032.md) | 2026-12-01 | Play loading statistics from original front-end events |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -26,7 +26,7 @@ const RATE: u32 = grid_tools::engine_audio::RATE;
 /// or every voice silent until its next level.
 enum Message {
     Start(usize, usize, bool),
-    Level(usize, f32, [f32; 2]),
+    Level(usize, f32, super::voice_out::Gains),
     Stop(usize),
     Hush,
 }
@@ -50,13 +50,14 @@ pub(crate) struct Decoder {
     mixer: Mixer,
     messages: Option<Receiver<Message>>,
     count: usize,
-    right: Option<f32>,
+    /// The output layout's interleaving and the sends.
+    out: super::voice_out::Out,
 }
 impl Iterator for Decoder {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        if let Some(right) = self.right.take() {
-            return Some(right);
+        if !self.out.frame_due() {
+            return self.out.sample(|| None);
         }
         if self.count.is_multiple_of(64)
             && let Some(messages) = &self.messages
@@ -71,9 +72,8 @@ impl Iterator for Decoder {
             }
         }
         self.count = self.count.wrapping_add(1);
-        let [left, right] = self.mixer.sample().map(|v| if v.is_finite() { v } else { 0. });
-        self.right = Some(right);
-        Some(left)
+        let mixer = &mut self.mixer;
+        self.out.sample(|| Some(mixer.sample_frame()))
     }
 }
 impl Source for Decoder {
@@ -81,7 +81,7 @@ impl Source for Decoder {
         None
     }
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(2).unwrap()
+        self.out.channel_count()
     }
     fn sample_rate(&self) -> SampleRate {
         SampleRate::new(RATE).unwrap()
@@ -94,10 +94,10 @@ impl Decodable for AmbienceSource {
     type Decoder = Decoder;
     fn decoder(&self) -> Decoder {
         Decoder {
-            mixer: Mixer::new(self.play.sounds.clone(), RATE),
+            mixer: super::voice_out::with_channels(Mixer::new(self.play.sounds.clone(), RATE), Mixer::set_channels),
             messages: self.messages.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            right: None,
+            out: super::voice_out::Out::spatial(),
         }
     }
 }
