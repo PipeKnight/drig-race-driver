@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1117](F1117.md) | 2026-12-02 | Resume the isolated native Career test profile |
 | [F1116](F1116.md) | 2026-12-02 | Prepare an isolated native Career loading reference |
 | [F1115](F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
 | [F1114](F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
