@@ -396,6 +396,7 @@ pub struct PostRace {
     stat_time: f32,
     /// Keep the last Stats page up until the quick no-replay fade is black.
     stats_to_results: bool,
+    new_achievements: Vec<crate::achievements::Achievement>,
     /// Menu widget and popup sounds of the last steps (drained to the
     /// race's HUD sink by `update`).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
@@ -421,6 +422,7 @@ impl PostRace {
             stat_page: 0,
             stat_time: 0.,
             stats_to_results: false,
+            new_achievements: Vec::new(),
             sounds: Vec::new(),
         }
     }
@@ -719,6 +721,7 @@ pub fn update(
     (time, mut leave): (Option<Res<Time<Real>>>, crate::transition::Leave),
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut replay: Option<ResMut<crate::replay::Replay>>,
+    flashback: Option<Res<crate::flashback::Flashback>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
     mut waited: Local<f32>,
@@ -757,12 +760,12 @@ pub fn update(
             && opponents.autopilot.is_none()
             && !opponents.drivers.is_empty()
             && opponents.standings.status(0) == Status::Finished
-            && let Err(error) = crate::achievements::record_circuit_finish(
+        {
+            post.new_achievements = crate::achievements::record_circuit_finish(
                 crate::settings::data_dir(),
                 opponents.standings.position(0),
-            )
-        {
-            eprintln!("Could not save race achievements: {error}");
+                flashback.as_ref().is_some_and(|flashback| flashback.manager.used > 0),
+            );
         }
     }
     // A disqualified player (Demolition Derby) goes to the results.
@@ -1044,6 +1047,7 @@ struct Panel;
 struct Inner;
 #[derive(Component)]
 enum Part {
+    Achievements,
     Title,
     Body,
     Table(usize),
@@ -1094,6 +1098,22 @@ fn spawn(
             UiTargetCamera(camera),
         ))
         .with_children(|screen| {
+            screen.spawn((
+                Part::Achievements,
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    right: px(24.),
+                    top: px(24.),
+                    padding: UiRect::axes(px(16.), px(10.)),
+                    ..default()
+                },
+                Text::new(""),
+                font(19.),
+                TextColor(Color::srgb(1., 0.83, 0.36)),
+                BackgroundColor(PANEL),
+                GlobalZIndex(10),
+            ));
             screen
                 .spawn((
                     Inner,
@@ -1621,6 +1641,17 @@ fn present(
     for (part, mut text, mut colour, mut node) in &mut parts {
         let drawn = |on: bool| if on && !art_on { Display::Flex } else { Display::None };
         let value = match part {
+            Part::Achievements => {
+                let show = (stats || results) && !post.new_achievements.is_empty();
+                node.display = if show { Display::Flex } else { Display::None };
+                if show {
+                    let title = if post.new_achievements.len() == 1 { "Achievement unlocked" } else { "Achievements unlocked" };
+                    let names = post.new_achievements.iter().map(|a| a.title()).collect::<Vec<_>>().join("\n");
+                    format!("{title}\n{names}")
+                } else {
+                    String::new()
+                }
+            }
             Part::Title => {
                 node.display = drawn(true);
                 view.title.clone()

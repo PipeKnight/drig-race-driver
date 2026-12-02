@@ -3,23 +3,59 @@
 
 use std::{fs, io, path::Path};
 
-const FIRST_FINISH: &str = "first-classified-finish";
-const FIRST_WIN: &str = "first-circuit-win";
-
-pub(crate) fn record_circuit_finish(data: &Path, position: usize) -> io::Result<()> {
-    for id in race_unlocks(position) {
-        if unlock(data, id)? {
-            println!("achievement_unlocked {id}");
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Achievement {
+    FirstFinish,
+    FirstWin,
+    FlashbackWin,
 }
 
-fn race_unlocks(position: usize) -> &'static [&'static str] {
+impl Achievement {
+    fn id(self) -> &'static str {
+        match self {
+            Self::FirstFinish => "first-classified-finish",
+            Self::FirstWin => "first-circuit-win",
+            Self::FlashbackWin => "flashback-circuit-win",
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::FirstFinish => "Across the Stripe",
+            Self::FirstWin => "Clear Air",
+            Self::FlashbackWin => "Second Chance",
+        }
+    }
+}
+
+pub(crate) fn record_circuit_finish(data: &Path, position: usize, used_flashback: bool) -> Vec<Achievement> {
+    race_unlocks(position, used_flashback)
+        .iter()
+        .copied()
+        .filter(|achievement| {
+            let id = achievement.id();
+            match unlock(data, id) {
+                Ok(true) => {
+                    println!("achievement_unlocked {id}");
+                    true
+                }
+                Ok(false) => false,
+                Err(error) => {
+                    eprintln!("Could not save achievement {id}: {error}");
+                    false
+                }
+            }
+        })
+        .collect()
+}
+
+fn race_unlocks(position: usize, used_flashback: bool) -> &'static [Achievement] {
+    use Achievement::{FirstFinish, FirstWin, FlashbackWin};
     match position {
         0 => &[],
-        1 => &[FIRST_FINISH, FIRST_WIN],
-        _ => &[FIRST_FINISH],
+        1 if used_flashback => &[FirstFinish, FirstWin, FlashbackWin],
+        1 => &[FirstFinish, FirstWin],
+        _ => &[FirstFinish],
     }
 }
 
@@ -36,12 +72,14 @@ fn unlock(data: &Path, id: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Achievement::{FirstFinish, FirstWin, FlashbackWin};
 
     #[test]
     fn only_a_classified_finish_can_unlock_a_race_milestone() {
-        assert!(race_unlocks(0).is_empty());
-        assert_eq!(race_unlocks(4), &[FIRST_FINISH]);
-        assert_eq!(race_unlocks(1), &[FIRST_FINISH, FIRST_WIN]);
+        assert!(race_unlocks(0, true).is_empty());
+        assert_eq!(race_unlocks(4, true), &[FirstFinish]);
+        assert_eq!(race_unlocks(1, false), &[FirstFinish, FirstWin]);
+        assert_eq!(race_unlocks(1, true), &[FirstFinish, FirstWin, FlashbackWin]);
     }
 
     #[test]
@@ -51,11 +89,11 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
-        record_circuit_finish(&dir, 4).unwrap();
-        assert!(!unlock(&dir, FIRST_FINISH).unwrap());
-        assert!(!dir.join("achievements").join("first-circuit-win.unlock").exists());
-        record_circuit_finish(&dir, 1).unwrap();
-        assert!(!unlock(&dir, FIRST_WIN).unwrap());
+        assert_eq!(record_circuit_finish(&dir, 4, true), [FirstFinish]);
+        assert_eq!(record_circuit_finish(&dir, 1, false), [FirstWin]);
+        assert_eq!(record_circuit_finish(&dir, 1, true), [FlashbackWin]);
+        assert!(record_circuit_finish(&dir, 1, true).is_empty());
+        assert_eq!(FlashbackWin.title(), "Second Chance");
         fs::remove_dir_all(dir).unwrap();
     }
 }

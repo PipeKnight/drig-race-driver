@@ -31,7 +31,7 @@ verified trigger logic.
 | 19 | Reach 1,000 mi total | Total odometer |
 | 20 | Win the first head-to-head contest | Career event subtype and classification |
 | 21 | Upgrade to a better-ranked teammate | Compare contracts at the recruitment transition |
-| 22 | Recover with Flashback and go on to win | Live Flashback use and final classification |
+| 22 | Recover with Flashback and go on to win | Implemented for ordinary circuit races |
 | 23 | Accumulate twenty rollovers | Debounced rollover count |
 | 24 | Finish a full lap ahead of the field | Race progress at finish |
 | 25 | Put a competitor a lap down | Progress comparison during live racing |
@@ -66,8 +66,9 @@ verified trigger logic.
 | 54 | Win online in every vehicle from the pack | Requires multiplayer and the DLC roster |
 
 The initial implementation uses ordinary circuit events with opponents in Race Day or
-GRID World. It persists two original DRIG IDs under the active data directory and writes a
-log line the first time each unlocks. An actual classified finish is required, and scripted
-or autopilot sessions are excluded. There is no achievements screen or RecompLauncher
-event forwarding yet. Future gameplay messages and artwork belong to DRIG. The Xbox Live
+GRID World. It persists three DRIG IDs under the active data directory, writes a log line
+on the first unlock, and shows newly earned titles at the end of the race. An actual
+classified finish is required, and scripted or autopilot sessions are excluded.
+The Flashback milestone also requires a victory and a rewind that spent a charge.
+There is no dedicated collection screen or RecompLauncher event forwarding yet. Future gameplay messages and artwork belong to DRIG. The Xbox Live
 items need multiplayer equivalents and should stay out of an offline completion requirement.
