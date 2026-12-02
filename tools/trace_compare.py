@@ -71,6 +71,8 @@ def summary(path):
     hist_all = [x for w in after6 for x in w['hist']]
     hist_race = [x for w in race for x in w['hist']]
     s = {'name': name, 'windows': len(wins), 'race_windows': len(race)}
+    if not race:
+        return s
     s['med_fps_all'] = st.median(w['fps'] for w in wins)
     s['med_fps'] = st.median(w['fps'] for w in race)
     s['p10_fps'] = sorted(w['fps'] for w in race)[len(race) // 10]
@@ -115,7 +117,15 @@ def summary(path):
 
 
 def main():
-    S = [summary(p) for p in sys.argv[1:]]
+    S = []
+    for p in sys.argv[1:]:
+        s = summary(p)
+        if s['race_windows']:
+            S.append(s)
+        else:
+            print(f"{s['name']}: no race windows ({s['windows']} windows in all), skipped")
+    if not S:
+        return
     rows = [('race windows', 'race_windows', '{:.0f}'), ('median FPS (race)', 'med_fps', '{:.1f}'),
             ('median FPS (all windows)', 'med_fps_all', '{:.1f}'), ('p10 / min window FPS', None, None),
             ('frame p50/p90/p99/p99.9 ms (bin)', None, None), ('frames >=20 ms % (race)', 'ge20', '{:.2f}'),

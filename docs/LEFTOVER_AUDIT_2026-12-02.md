@@ -141,7 +141,7 @@ Size: S up to a few hours, M up to a day or two, L more.
 | O3 | L41: the lamp optical fix to Codex or to Claude? | Codex thread |
 | O4 | Format the whole workspace once (about 4280 hunks) and add `cargo fmt --check` to CI: when? The diff conflicts with any uncommitted work, Codex's included | F913 |
 | O5 | Rewrite git history to remove the usage figures that F937 deleted from the current files: yes or no | F937 |
-| O6 | Persistent pipeline cache (a Bevy patch) to cut start time from 5–10 s toward 2–3 s; design done: yes or no **Owner, 2026-12-02: yes ("Делаем постоянный кэш шейдеров, да!"); OWNER_QUEUE Q31, F1111 step 5.** | F848, F850 |
+| O6 | Persistent pipeline cache (a Bevy patch) to cut start time from 5–10 s toward 2–3 s; design done: yes or no **Owner, 2026-12-02: yes ("Делаем постоянный кэш шейдеров, да!"); OWNER_QUEUE Q31, F1111 step 5.** Done: F1128 (Vulkan; new-exe first start 6.1 s → 2.4 s on Windows). | F848, F850 |
 | O7 | Mac point-size resolutions as a menu option: yes or no | 11-26 |
 | O8 | L17: which RecompLauncher standard gaps to close | F1012 |
 | O9 | Delete the branch `readme-preview-v0.1.1` on origin (`44b67a2f`; F1035 applied it): word needed | F1035 |

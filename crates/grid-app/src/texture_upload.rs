@@ -77,7 +77,23 @@ pub(crate) fn render_creation() -> bevy::render::settings::RenderCreation {
         ..default()
     };
     drop_unreachable_dx12(&mut settings);
+    if let Some(dir) = pipeline_cache_dir(crate::dev::var("GRID_PIPELINE_CACHE").ok().as_deref()) {
+        bevy::render::render_resource::drig_set_pipeline_cache_dir(dir);
+    }
     bevy::render::settings::RenderCreation::Automatic(Box::new(settings))
+}
+
+/// The persistent pipeline cache's folder (F1111 step 5, patched
+/// `bevy_render`, docs/PIPELINE_WARMUP.md 2.4): `<data dir>/pipeline-cache`;
+/// `GRID_PIPELINE_CACHE=0` turns it off and any other value names the folder
+/// (for cold and warm timing runs). Only backends with a wgpu pipeline cache
+/// (Vulkan) use it.
+fn pipeline_cache_dir(var: Option<&str>) -> Option<std::path::PathBuf> {
+    match var {
+        Some("0") => None,
+        Some(dir) if !dir.is_empty() => Some(dir.into()),
+        _ => Some(crate::settings::data_dir().join("pipeline-cache")),
+    }
 }
 
 /// Leaves DX12 out of the backends when wgpu would not choose a DX12 adapter
@@ -787,6 +803,14 @@ fn alpha_block(bytes: &[u8; 8]) -> [u8; 16] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pipeline_cache_dir_can_be_switched_off_or_moved() {
+        assert_eq!(super::pipeline_cache_dir(Some("0")), None);
+        assert_eq!(super::pipeline_cache_dir(Some("C:/x")), Some("C:/x".into()));
+        // The default (`None`) reads the process-wide data dir, left
+        // uninitialised here for the tests that set it.
+    }
+
     use super::*;
 
     #[test]

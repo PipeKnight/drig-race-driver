@@ -168,23 +168,41 @@ Owner retest after F726 (prototype e66e1c24963c): "отдельные объек
   depends strongly on how warm the driver's per-executable shader cache is (2-3 s for an executable
   run dozens of times, 5-10 s for a new one).
 
-### 2.4 Persistent pipeline cache: design only (F850)
+### 2.4 Persistent pipeline cache (F850 design, built in F1111 step 5)
 
-Not implemented; the coordinator kept Bevy unpatched, the owner can decide later. It would bring a
-new executable's cover time toward the warm 2-3 s; it does not change the frame rate.
-- Hook: Bevy 0.19.1 creates every pipeline with `cache: None` (`render_resource/pipeline_cache.rs`,
-  line 565 render, line 623 compute) and has no setting for it. A patched `bevy_render` would hold
-  one process-wide `wgpu::PipelineCache` and pass it at those two sites.
+Owner decision OWNER_QUEUE Q31. The vendored `bevy_render` keeps one process-wide
+`wgpu::PipelineCache` on disk; it shortens the cover time of a first launch whose driver shader
+cache is cold, and does not change the frame rate or the image.
+- Code: `third_party/bevy_render/src/render_resource/drig_pipeline_cache.rs`, opened in
+  `PipelineCache::new` and passed as `cache:` to the render and compute pipeline creation sites
+  (third_party/README.md lists the changes to re-apply on a Bevy update). The game sets the folder
+  in `texture_upload.rs` `render_creation()`: `<data dir>/pipeline-cache`; `GRID_PIPELINE_CACHE=0`
+  switches it off, another value moves it.
 - Support (wgpu 29.0.4): `Features::PIPELINE_CACHE` exists only on Vulkan (Windows, Linux,
-  Android Vulkan). Metal's `create_pipeline_cache` does nothing (macOS keeps its own shader
-  cache); DX12 and GLES do not implement it. Bevy requests all adapter features by default
-  (`renderer/mod.rs:301`), so the feature is on where it exists.
-- Validation: wgpu checks the header (magic, ABI, backend, adapter key, driver cache UUID).
-  Outdated, corrupt or truncated data with `fallback: true` yields an empty cache, but a device
-  mismatch is an error, so the file name carries `wgpu::util::pipeline_cache_key(adapter_info)`.
-  wgpu has no payload checksum: store our own hash and length, write to a temporary file and rename.
-- Cost: a `[patch.crates-io]` section, a seed refresh, an Android seed rebuild and a full-tier
-  prepush for every Bevy update.
+  Android Vulkan). Metal, DX12 and GLES log `pipeline_cache status=unsupported` and run as before
+  (macOS keeps its own system shader cache).
+- File: `wgpu_pipeline_cache_vulkan_<vendor>_<device>.bin` (`wgpu::util::pipeline_cache_key`), with
+  our header: magic `DRIGPC01`, payload length, FNV-1a hash of the payload, and an adapter
+  fingerprint (backend, vendor, device, driver, driver info, name). A missing, truncated, damaged
+  or foreign file is ignored (`status=missing|truncated|bad_magic|bad_length|bad_hash|other_adapter`),
+  and wgpu itself creates the cache with `fallback: true` inside a validation error scope
+  (`status=rejected` gives an empty cache). The startup line is
+  `pipeline_cache status=... kb= ms= path=`.
+- Save: after pipelines were built and none finished for 2 s, the cache data is written on a
+  background thread to a temporary file and renamed (`pipeline_cache saved kb= pipelines= ms=`);
+  it saves again whenever later pipelines finish.
+- Check: `crates/grid-app/tests/pipeline_cache_file.rs` (GPU, prepush full tier) renders headless
+  apps on Vulkan: no file → written, then loaded, then a garbage file and a flipped payload byte
+  are rejected and a valid file is written again.
+- Measured (Windows, RTX 4070 Vulkan, driver 621.47, Istanbul race smoke, 178 pipelines; F1111
+  step 5 log entry). The NVIDIA driver keeps its own shader cache per executable, so a start of the
+  same executable is warm without our file; each run below used a fresh copy of the exe:
+  new exe, cache off: warm-up done at 6.1 s (6.1 s of frames before the countdown); new exe, cache
+  file loaded: 2.4 s (2.0 s), the same as a driver-warm start (2.5 s); a damaged file (flipped
+  byte, garbage) behaves like no file (5.9 and 6.4 s) and is rewritten. The file is 7.4 MB, loads
+  in 13 ms and saves in about 20 ms on its own thread. Where the driver cache is cold (a new game
+  build, a driver update, a cleared driver cache) the cover is about 3.6 s shorter; otherwise
+  nothing changes. Android Vulkan and Linux use the same path; not measured there.
 
 ### 2.5 Cameras that are off until play needs them: the cockpit mirror (Mac dips, F923)
 
