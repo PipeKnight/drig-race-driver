@@ -14,7 +14,7 @@ log_entry.py, then checks:
   untracked    an untracked draft log/new-<slug>.md (a session's next entry, placeholder bullet
                still in it) sits in the working tree during that push: `check --fix` passes with
                a "not tracked" note, leaves the draft as it was and does not stage it, and the
-               check after the amend passes too (F1111).
+               check after the amend passes too (F1118).
 Entries are checked and numbered only once git tracks them, so the cases stage them first.
 Python standard library only.
 """

@@ -314,7 +314,7 @@ def new_files(untracked=False):
     """[(series or None, slug, path)] for log/new-<slug>.md; series from the first line's token.
 
     Only files git tracks count: an untracked draft (a session's next entry, not yet committed)
-    is not part of the change being pushed, so it is neither checked nor numbered (F1111).
+    is not part of the change being pushed, so it is neither checked nor numbered (F1118).
     untracked=True lists those drafts instead."""
     tracked = tracked_new_names()
     out = []

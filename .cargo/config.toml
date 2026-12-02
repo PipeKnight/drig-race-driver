@@ -8,7 +8,7 @@ t = ["test", "--workspace", "--release", "--lib", "--test", "*", "--bin", "grid-
 # `--tests` takes every target with a test harness (library, binaries,
 # integration tests) and, unlike `--test "*"`, accepts a package without
 # integration tests (grid-app's tests are in its binary). Release profile since
-# L06 (F1111): the seed holds only release dependencies, and the
+# L06 (F1118): the seed holds only release dependencies, and the
 # dev-profile variant compiled all of Bevy again in debug in every worktree
 # (5 to 13 GiB of `debug/` per build dir; docs/DISK_USAGE.md section 13).
 td = ["test", "--release", "--tests"]

@@ -102,7 +102,7 @@ holds runtime-initialised `.rdata`/`.data`, and its `.text` differs from the exe
 at 0xC883F0. The image is imported once without analysis into `local/re-cache/ghidra-runtime`.
 
 Tested on the master on 2 December 2026 (L04 of LEFTOVER_AUDIT_2026-12-02.md,
-F1111), each from a worktree, 9 to 18 s per run:
+F1118), each from a worktree, 9 to 18 s per run:
 `address_refs -Addresses 0060bef0` found the one call from 00611F7C, the same as
 `grid_re.py xrefs`; `field_stores -Offsets 0x1650` and `-AllOperands -FunctionRange
 009bb000-009bc000` wrote their TSVs with the OK marker; `loader_survey` reported

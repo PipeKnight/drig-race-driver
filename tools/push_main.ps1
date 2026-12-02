@@ -137,7 +137,7 @@ function Complete-LogFix([string]$What) {
     # Returns $null or the failure reason. $script:renumbered collects since the caller reset it.
     # Untracked files under log/ that were there before (a session's draft entry for its next
     # item) are not part of the pushed commit: log_entry.py leaves them unnumbered and they are
-    # never staged here (F1111).
+    # never staged here (F1118).
     $before = @(Invoke-Git ls-files --others --exclude-standard -- log PROJECT_LOG.md)
     $fix = Invoke-LogFix
     if ($fix.Code -ne 0) { return "tools/log_entry.py check --fix failed on ${What}: $(($fix.Out | Where-Object { $_ -like 'FAIL*' }) -join ' | ')" }

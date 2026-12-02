@@ -214,7 +214,7 @@ rendering errors); it passed `--view start`, which has no skinned mesh in frame.
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
 
-Android Clippy (L11, F1111). Wherever the render smoke
+Android Clippy (L11, F1118). Wherever the render smoke
 runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold
 (`android-clippy`, limit 20 min), so `cfg(target_os = "android")` code is compiled before a
 push; F779's Android E0425 had passed every tier. Without the Android tools the step says
@@ -375,7 +375,7 @@ works: its `check --fix` call numbers the file and its amend commits the staged 
 Only new- files that git tracks (staged or committed) are checked and numbered. An untracked
 draft, such as a session's entry for its next item, gets the note "not tracked by git ... left
 unnumbered", and push_main stages only the files `check --fix` created, so the draft stays out of
-the pushed commit (F1111; both self-tests cover it).
+the pushed commit (F1118; both self-tests cover it).
 `new --numbered` (or `--number N`) keeps the old behaviour. Self-test:
 `py -I tools/log_entry_test.py`.
 

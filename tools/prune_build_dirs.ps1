@@ -36,7 +36,7 @@ Keep an orphan whose newest file is younger than this. Default 6.
 Delete only the build dir of this checkout (it must still exist), whatever its age.
 
 .NOTES
-Safety (ported from Codex G448/G451, F1111): a dir is
+Safety (ported from Codex G448/G451, F1118): a dir is
 deleted only when it is a real directory named {2 hex}\{14 hex} directly under
 the build root, and neither the root, the bucket, the hash dir nor anything
 inside it is a junction, symlink or other reparse point. A refused dir is

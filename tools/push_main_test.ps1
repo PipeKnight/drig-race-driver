@@ -18,7 +18,7 @@ log/new-<slug>.md entry. Cases:
             C runs its own gate later and fails: origin has B's commit only, three gates.
 Both cases leave an untracked draft entry (log/new-b-draft-0000.md, placeholder bullet) in B's
 working tree: the push must neither number nor commit it, and it stays untracked
-(F1111).
+(F1118).
 No cargo; about a minute.
 #>
 $ErrorActionPreference = 'Stop'

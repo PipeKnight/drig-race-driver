@@ -303,7 +303,7 @@ By owner: Codex 257 GB (38 GB written in 24 h), Claude 94 GB (41 GB), shared 68 
 
 ## 13. Debug build dirs and the low-disk threshold (2 December 2026, L05 and L06)
 
-Items L05 and L06 of docs/LEFTOVER_AUDIT_2026-12-02.md (F1111).
+Items L05 and L06 of docs/LEFTOVER_AUDIT_2026-12-02.md (F1118).
 
 **L06: why build dirs hold `debug/`.** The seed (`C:\cargo-build\seed`) holds only release artifacts. A measurement on 2 December with WizTree and `local/bundle-t/debug_audit.py`: the `debug/` subfolders of all build dirs held 27.9 GiB; `release/` held 81.6 GiB. Three build dirs held all of it:
 - 13.09 GiB: the `mac-perf` worktree;
