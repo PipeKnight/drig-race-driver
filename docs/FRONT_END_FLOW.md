@@ -693,8 +693,10 @@ headers respectively, plus one title each, but no `text=subheader` in either exp
 Other glyph roots do contain `text=subheader`; the shared `main_menu_button_root` focus
 animation targets the header's translation and the menu material's colour/glow. These
 resource observations do not establish whether the running PC menu presents the subtitle
-through another path or leaves those bindings unused. The port displays the bound headers
-and titles.
+through another path or leaves those bindings unused. The retained PC recording shows
+Race Day highlighted at 27.000 s, with no subtitle even though that item has a binding;
+the bottom strip shows only Select. This confirms that focus state, not the inner GRID
+World screen. The port displays the bound headers and titles.
 
 **Career.** The desktop `--career` entry uses the same host as Race Day, with
 Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
