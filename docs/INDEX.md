@@ -414,6 +414,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [FLOATING_AUDIT.md](FLOATING_AUDIT.md) Floating and untextured track pieces: the all-route audit (row 102) — Owner's request (F657): on Washington some pieces hang in the air and part of a kerb seems slightly above the road.
 - [FRONT_END_FLOW.md](FRONT_END_FLOW.md) Front-end flow: menu, loading, race, results — 9 November 2026, Claude Code.
 - [LAMP_REFLECTOR_RESEARCH.md](LAMP_REFLECTOR_RESEARCH.md) Lamp reflector material research — Initial19 October2026 static purchased-resource observations.
+- [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md) Leftover audit of 2 December 2026: unfinished work that no tracker held — On 2 December 2026 the owner asked for a scan of every active and archived session for unfinished work: "Просканируй их …
 - [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md) Light shafts: the god-ray cards (row 107) — Owner's report (2026-11-02, Washington, screenshots 29-32, 35): long black "drops" in the air.
 - [LINUX.md](LINUX.md) Native Linux build — Builds the Rust engine for Linux x86_64 and packages it as a code-only `.tar.gz` and AppImage (backlog row 135).
 - [MODS.md](MODS.md) Mods folder (files that shadow the original install) — 27 November 2026, Claude Code.

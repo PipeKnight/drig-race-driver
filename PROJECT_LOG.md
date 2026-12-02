@@ -220,6 +220,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1101](log/F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
 | [F1100](log/F1100.md) | 2026-12-02 | minisign release key for DRIG updates |
 | [F1099](log/F1099.md) | 2026-12-02 | Owner queue: Q4 and Q5 leftovers back in progress, waiting-on-owner rule |
 | [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
@@ -279,7 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1044](log/F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 | [F1043](log/F1043.md) | 2026-12-01 | Dirt 3 study: formats against our readers, lamp halos and windscreen glints (row 156) |
 | [F1042](log/F1042.md) | 2026-12-01 | Owner queue against forgotten owner decisions |
-| [F1041](log/F1041.md) | 2026-12-01 | Lost worktree evidence recovered from a shadow copy |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
