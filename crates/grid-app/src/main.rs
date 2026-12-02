@@ -852,6 +852,8 @@ fn scene_app(
             "--render-height" | "--quality" => {
                 args.next();
             }
+            // The window mode (a supervised front end's race, row 147).
+            "--fullscreen" | "--windowed" => {}
             "--settings" | "--data-dir" => {
                 if arg == "--data-dir" { native_smoke_data_dir_explicit = true; }
                 args.next();
@@ -3364,6 +3366,13 @@ fn scene_app(
             println!("capture_render_clock virtual_fps={fps} measured_display_fps=false");
         }
     } else {
+        // A race the front end's supervisor started opens the way the
+        // player's window preferences say (row 147); others as before.
+        let (window_mode, window_size) = if from_menu && !hosted {
+            profile.window_shape((graphics.width, graphics.height))
+        } else {
+            (bevy::window::WindowMode::Windowed, (graphics.width, graphics.height))
+        };
         let plugins = with_profile(
             DefaultPlugins
                 .set(bevy::render::RenderPlugin {
@@ -3380,7 +3389,8 @@ fn scene_app(
                             "GRID independent static resource viewer"
                         }
                         .into(),
-                        resolution: (graphics.width, graphics.height).into(),
+                        resolution: window_size.into(),
+                        mode: window_mode,
                         // [video] present_mode / frame_latency (default Bevy's Fifo, wgpu's 2).
                         present_mode: profile.present_mode.unwrap_or_default(),
                         desired_maximum_frame_latency: profile.frame_latency,

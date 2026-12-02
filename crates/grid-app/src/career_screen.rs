@@ -1519,7 +1519,9 @@ pub fn race_args(dir: &Path, mut flags: Vec<String>) -> Vec<String> {
 #[cfg(not(target_os = "android"))]
 fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
-    let flags = crate::event_menu::passed_on(args);
+    let mut flags = crate::event_menu::passed_on(args);
+    // The player's window flags reach the screen and the race (row 147).
+    flags.extend(crate::settings::window_flags(args));
     let dir = flags
         .windows(2)
         .rev()
@@ -3612,13 +3614,16 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             screen.cursor = 1;
         }
         let mut app = App::new();
+        let (career_mode, career_size) = profile.window_shape(crate::settings::WINDOW_SIZE);
         let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
             // Centred like a supervised race window, or where the last race's
             // window was (transition::window).
             primary_window: Some(crate::transition::window(
                 Window {
                     title: "DRIG - Career".into(),
-                    resolution: (1280, 800).into(),
+                    // The player's window preferences (row 147).
+                    resolution: career_size.into(),
+                    mode: career_mode,
                     position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
                     present_mode: profile.present_mode.unwrap_or_default(),
                     ..default()

@@ -1289,7 +1289,10 @@ pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
         .filter(|pair| pair[0] != "--settings")
         .flatten()
         .cloned()
-        .collect()
+        .collect();
+    // The player's window flags (the menu's window follows them).
+    flags.extend(crate::settings::window_flags(args));
+    flags
 }
 
 /// The flags a supervised child gets from the supervisor's own arguments.
@@ -1323,7 +1326,9 @@ pub(crate) fn passed_on(args: &[String]) -> Vec<String> {
 #[cfg(not(target_os = "android"))]
 pub fn supervise(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
-    let flags = passed_on(args);
+    let mut flags = passed_on(args);
+    // The player's window flags reach the menu screen and the race (row 147).
+    flags.extend(crate::settings::window_flags(args));
     let dir = flags
         .windows(2)
         .rev()
@@ -1595,12 +1600,15 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
     let data = crate::settings::data_dir();
     let mut app = App::new();
+    // The player's window preferences (row 147).
+    let (shown, size) = profile.window_shape(crate::settings::WINDOW_SIZE);
     let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         // Centred like a supervised race window, or where the last race's
         // window was (transition::window).
         primary_window: Some(crate::transition::window(Window {
             title: "DRIG".into(),
-            resolution: (1280, 800).into(),
+            resolution: size.into(),
+            mode: shown,
             position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
             present_mode: profile.present_mode.unwrap_or_default(),
             ..default()

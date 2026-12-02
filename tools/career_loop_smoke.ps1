@@ -155,6 +155,10 @@ $rewards = @($lines | Select-String 'event=page page=rewards' ).Count
 $raceResults = @($lines | Select-String 'drive_career version=1 event=race_added ').Count
 $payouts = @($lines | Select-String 'drive_career version=1 event=offer_paid ').Count
 $hostWindows = @($lines | Select-String 'front_end version=1 event=open window=one').Count
+# The window sizes the screens and the race showed (screen_transition
+# window_shown), to check -WindowArgs '--resolution','WxH' on every path
+# (backlog row 147).
+$sizes = (@($lines | Select-String 'event=window_shown physical=(\d+x\d+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }) | Sort-Object -Unique) -join ','
 $shotFiles = @(Get-ChildItem $data -Filter 'window-shot-*.png' -ErrorAction SilentlyContinue).Count
 if (-not ($PagesOnly -or $Season)) {
     if ($raceResults -ne 1 -or $payouts -ne 1) { $missing = 'exactly one collected result and payout' }
@@ -163,6 +167,6 @@ if (-not $PagesOnly -and $FrontEnd -eq 'host' -and $hostWindows -ne 1) { $missin
 $ok = ($code -eq $expected) -and (-not $missing)
 $verdict = if ($ok) { 'PASS' } else { 'FAIL' }
 $mode = if ($Season) { 'season' } elseif ($PagesOnly) { 'pages' } else { 'loop' }
-Write-Output "$verdict career-$mode`: front_end=$FrontEnd exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) windows=$hostWindows race_results=$raceResults payouts=$payouts money_after=$paid reward_pages=$rewards shots=$shotFiles"
+Write-Output "$verdict career-$mode`: entry=$Entry front_end=$FrontEnd exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) windows=$hostWindows race_results=$raceResults payouts=$payouts money_after=$paid reward_pages=$rewards shots=$shotFiles window_sizes=$(if ($sizes) { $sizes } else { 'none' })"
 Write-Output "log: $log"
 if (-not $ok) { exit 1 }

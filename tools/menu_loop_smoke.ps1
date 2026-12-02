@@ -17,6 +17,8 @@
 # window shot into the data dir; each of the 4 screens must save one. The
 # extra system in `Last` once kept the window hidden with no frames drawn
 # (the F773 window-show hang, reported by career-ui).
+# -WindowArgs '--windowed','--resolution','WxH' passes the player's window
+# flags; the verdict lists the window sizes shown (window_sizes=).
 # Prints a verdict and the log path. Runs longer than a minute go under
 # tools\build_lock.ps1 -Gpu (the build lock only for a build); this script does not build. -CheckOnly re-checks the
 # log of an earlier run in -OutDir (exit code taken as 0).
@@ -28,6 +30,7 @@ param(
     [string]$WindowShots = '1.5',
     [ValidateSet('host', 'processes')]
     [string]$FrontEnd = 'host',
+    [string[]]$WindowArgs = @(),
     # Re-checks the log in -OutDir without running the game.
     [switch]$CheckOnly
 )
@@ -51,7 +54,7 @@ $env:GRID_MENU_AUTO = "$Ticks"
 $env:GRID_MENU_AUTO_RACES = '1'
 $env:GRID_WINDOW_SHOTS = $WindowShots
 if ($FrontEnd -eq 'processes') { $env:GRID_FRONT_END = 'processes' } else { Remove-Item Env:GRID_FRONT_END -ErrorAction SilentlyContinue }
-$appArgs = @('--settings', $raceIni, '--data-dir', $data, '--drive-ticks', "$Ticks")
+$appArgs = @('--settings', $raceIni, '--data-dir', $data, '--drive-ticks', "$Ticks") + $WindowArgs
 $started = Get-Date
 if ($CheckOnly) { $code = 0 } else {
 $p = Start-Process -FilePath $Exe -ArgumentList $appArgs -RedirectStandardOutput $log -RedirectStandardError $err -PassThru -NoNewWindow
@@ -125,7 +128,10 @@ $errLines = if (Test-Path $err) { Get-Content $err } else { @() }
 $shots = @(@($lines) + @($errLines) | Select-String 'Screenshot saved').Count
 $shotsOk = (-not $WindowShots) -or ($shots -ge 4)
 $ok = ($code -eq 0) -and (-not $missing) -and $shotsOk
+# The window sizes every screen showed (screen_transition window_shown), to
+# check -WindowArgs '--resolution','WxH' on every path (backlog row 147).
+$sizes = (@($lines | Select-String 'event=window_shown physical=(\d+x\d+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }) | Sort-Object -Unique) -join ','
 $verdict = if ($ok) { 'PASS' } else { 'FAIL' }
-Write-Output "$verdict menu-loop: front_end=$FrontEnd exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) handoff_waits=$($waits -join ',') window_shots=$shots"
+Write-Output "$verdict menu-loop: front_end=$FrontEnd exit=$code seconds=$seconds steps=$($steps.Count) missing=$(if ($missing) { $missing } else { 'none' }) handoff_waits=$($waits -join ',') window_shots=$shots window_sizes=$(if ($sizes) { $sizes } else { 'none' })"
 Write-Output "log: $log"
 if (-not $ok) { exit 1 }

@@ -160,7 +160,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
   `DRIG-data` beside the exe, player flags (`--help`, docs/SETTINGS.md section 6), exe, notices .txt and SHA256SUMS (no zip) from
-  `tools/package_desktop.ps1`. In-app update (row 131, docs/UPDATES.md): ask-first daily check of the GitHub releases, verified download, swap with health check and rollback (Windows exe, Linux AppImage); untested across two real releases, no minisign key yet. Open: career not in the menu, career window preferences (row 147), developer flags still parse, single Android APK.
+  `tools/package_desktop.ps1`. In-app update (row 131, docs/UPDATES.md): ask-first daily check of the GitHub releases, verified download, swap with health check and rollback (Windows exe, Linux AppImage); untested across two real releases, no minisign key yet. The player start opens the main menu (GRID World, Race Day, Exit; F1104); every front-end window follows the window preferences (row 147 closed, F1103). Open: developer flags still parse, single Android APK.
 - macOS F577: native arm64 release build and code-only `DRIG.app` packaging pass
   on macOS 15.7.7, with no engine changes. CLI help and the menu's expected
   missing-installation exit pass; Finder launch, graphics, input, audio and
@@ -220,6 +220,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1105](log/F1105.md) | 2026-12-02 | Diagnostic front-end windows follow the window preferences; row 147 closed |
+| [F1104](log/F1104.md) | 2026-12-02 | Main menu opens GRID World without --career |
 | [F1103](log/F1103.md) | 2026-12-02 | GOG GRID: packed exe defeats the UTF-8 fix; GetProcAddress wrap |
 | [F1102](log/F1102.md) | 2026-12-02 | Load the next Career round directly from Results |
 | [F1101](log/F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
@@ -278,8 +280,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1048](log/F1048.md) | 2026-12-01 | push_main: precheck, merge queue and log numbers at push time |
 | [F1047](log/F1047.md) | 2026-12-01 | Prepush tier from the cargo dependency graph |
 | [F1046](log/F1046.md) | 2026-12-01 | Build lock split: gpu lock for test runs and measurements, priority for push gates |
-| [F1045](log/F1045.md) | 2026-12-01 | Owner drops Dirt 3 halos (Q17), row 156 closed, Dirt 3 car data noted |
-| [F1044](log/F1044.md) | 2026-12-01 | Owner queue: Dirt 3 done, rows 114 and 119 closed, four items started |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

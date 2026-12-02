@@ -764,6 +764,14 @@ static flow findings, pending special-discipline window checks.
   (`event_menu::supervise`, EVENT_MENU.md "Processes").
 - `--career-screen` and `GRID_FRONT_END=processes` keep the standalone career
   screen / process supervisor (`career_screen.rs`).
+- Their windows follow the player's window preferences like the host's (backlog row 147):
+  `settings::window_shape` turns `[video] window`/`resolution` and `--fullscreen`/`--windowed`/
+  `--resolution` into the window mode and size (1280x800 when no size is set) for the host, the
+  standalone `--career-screen` and `--menu-screen` windows and a race their supervisor starts
+  (`--from-menu` outside the host; other developer races keep their `[graphics]` size). The
+  supervisors and a launcher race's leave-to-menu pass the flags on (`settings::window_flags`).
+  They stay as diagnostic paths: the process-per-screen fade and hand-off are what the
+  launcher smokes compare the host against.
 - Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
   exist in the port yet; it would go Race → Loading → Race.
 

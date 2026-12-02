@@ -1466,6 +1466,52 @@ pub enum WindowMode {
     Fullscreen,
 }
 
+/// The default front-end window size when no `[video] resolution` is set.
+pub const WINDOW_SIZE: (u32, u32) = (1280, 800);
+
+/// A desktop window's mode and size from the player's preferences
+/// (`[video] window`/`resolution`, `--fullscreen`/`--windowed`/`--resolution`;
+/// docs/SETTINGS.md section 6): borderless full screen on the current
+/// display, else a window of the chosen size, else `default`. One rule for the
+/// one-window host and the standalone windows it does not own (the
+/// `--career-screen` and `--menu-screen` processes and a race started by
+/// their supervisor; backlog row 147).
+pub fn window_shape(
+    mode: Option<WindowMode>,
+    resolution: Option<(u32, u32)>,
+    default: (u32, u32),
+) -> (bevy::window::WindowMode, (u32, u32)) {
+    let shown = if mode == Some(WindowMode::Fullscreen) {
+        bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current)
+    } else {
+        bevy::window::WindowMode::Windowed
+    };
+    (shown, resolution.unwrap_or(default))
+}
+
+impl Settings {
+    /// [`window_shape`] of these settings (the player flags are already in
+    /// them when they came from [`load`]).
+    pub fn window_shape(&self, default: (u32, u32)) -> (bevy::window::WindowMode, (u32, u32)) {
+        window_shape(self.window, self.window_resolution, default)
+    }
+}
+
+/// The player's window flags in `args` for a child process (the last mode
+/// switch, the last `--resolution`), so a supervised screen or race opens the
+/// way the player asked; the child's [`load`] reads them. Desktop only.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub fn window_flags(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(mode) = args.iter().rfind(|a| *a == "--fullscreen" || *a == "--windowed") {
+        out.push(mode.clone());
+    }
+    if let Some(w) = args.windows(2).rfind(|w| w[0] == "--resolution") {
+        out.extend_from_slice(w);
+    }
+    out
+}
+
 /// `WIDTHxHEIGHT` within 320x200 ..= 16384x16384.
 pub fn parse_size(value: &str) -> Option<(u32, u32)> {
     let (w, h) = value.trim().split_once(['x', 'X'])?;
@@ -2139,6 +2185,42 @@ mod player_flag_tests {
         s.apply(file, Path::new(".")).unwrap();
         apply_player_flags(&mut s, &args(flags), Path::new(".")).unwrap();
         s
+    }
+
+    #[test]
+    fn window_shape_follows_the_preferences_and_flags() {
+        use bevy::window::{MonitorSelection, WindowMode as Shown};
+        // Nothing set: the caller's default size, windowed.
+        let s = with_flags("", "");
+        assert_eq!(s.window_shape(WINDOW_SIZE), (Shown::Windowed, (1280, 800)));
+        // [video] preferences.
+        let s = with_flags("[video]
+window = fullscreen
+resolution = 1600x900
+", "");
+        assert_eq!(
+            s.window_shape(WINDOW_SIZE),
+            (Shown::BorderlessFullscreen(MonitorSelection::Current), (1600, 900))
+        );
+        // Flags over the file.
+        let s = with_flags("[video]
+window = fullscreen
+resolution = 1600x900
+", "--windowed --resolution 1024x640");
+        assert_eq!(s.window_shape(WINDOW_SIZE), (Shown::Windowed, (1024, 640)));
+    }
+
+    #[test]
+    fn window_flags_pass_the_last_mode_and_size_on() {
+        assert!(window_flags(&args("--career --data-dir d")).is_empty());
+        assert_eq!(
+            window_flags(&args("--fullscreen --resolution 800x600 --windowed --resolution 1024x640")),
+            args("--windowed --resolution 1024x640")
+        );
+        // What a child gets reads back as the same preferences.
+        let s = with_flags("", &window_flags(&args("--fullscreen --resolution 1920x1080")).join(" "));
+        assert_eq!(s.window, Some(WindowMode::Fullscreen));
+        assert_eq!(s.window_resolution, Some((1920, 1080)));
     }
 
     #[test]

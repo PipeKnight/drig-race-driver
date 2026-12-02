@@ -271,7 +271,7 @@ mod host {
     use std::collections::HashMap;
     use bevy::prelude::*;
     use bevy::window::{
-        ExitCondition, MonitorSelection, PrimaryWindow, RawHandleWrapper, RawHandleWrapperHolder, WindowEvent,
+        ExitCondition, PrimaryWindow, RawHandleWrapper, RawHandleWrapperHolder, WindowEvent,
         WindowPosition,
     };
     use std::path::PathBuf;
@@ -540,7 +540,9 @@ mod host {
         };
         let fullscreen = mode == Some(crate::settings::WindowMode::Fullscreen);
         let fixed = fullscreen || resolution.is_some() || cfg!(target_os = "android");
-        let size = resolution.map_or(Vec2::new(1280., 800.), |(w, h)| Vec2::new(w as f32, h as f32));
+        let (shown, (width, height)) =
+            crate::settings::window_shape(mode, resolution, crate::settings::WINDOW_SIZE);
+        let size = Vec2::new(width as f32, height as f32);
         // Started by a launcher race (the hand-off, docs/SCREEN_FLOW.md
         // section 2.3): the window opens hidden where the race's was and
         // shows once the first screen has drawn ([`Host::reveal`]).
@@ -575,11 +577,7 @@ mod host {
                     resolution: (size.x as u32, size.y as u32).into(),
                     position,
                     visible: !hidden,
-                    mode: if fullscreen {
-                        bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Current)
-                    } else {
-                        bevy::window::WindowMode::Windowed
-                    },
+                    mode: shown,
                     ..default()
                 }),
                 exit_condition: ExitCondition::OnAllClosed,

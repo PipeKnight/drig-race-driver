@@ -919,6 +919,14 @@ fn handoff_ready(mut frames: Local<u32>, mut window: Query<&mut Window, With<Pri
     *frames += 1;
     if *frames == SHOW_FRAME {
         for mut window in &mut window {
+            // The size and mode the player's window preferences gave
+            // (settings::window_shape, backlog row 147; the smokes read it).
+            let mode = if matches!(window.mode, bevy::window::WindowMode::Windowed) { "windowed" } else { "fullscreen" };
+            log_line!(
+                "screen_transition version=1 event=window_shown physical={}x{} mode={mode}",
+                window.physical_width(),
+                window.physical_height()
+            );
             if !window.visible {
                 window.visible = true;
                 window.focused = true;

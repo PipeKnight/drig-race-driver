@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1105](F1105.md) | 2026-12-02 | Diagnostic front-end windows follow the window preferences; row 147 closed |
+| [F1104](F1104.md) | 2026-12-02 | Main menu opens GRID World without --career |
 | [F1103](F1103.md) | 2026-12-02 | GOG GRID: packed exe defeats the UTF-8 fix; GetProcAddress wrap |
 | [F1102](F1102.md) | 2026-12-02 | Load the next Career round directly from Results |
 | [F1101](F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
