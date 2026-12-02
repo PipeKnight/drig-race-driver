@@ -33,8 +33,8 @@ or write it once into DRIG-data\settings.ini:
     [game]
     root = D:\Games\GRID
 
-Career mode starts with the `--career` flag; the menu has no career entry
-yet.
+The main menu offers GRID World (the career), Race Day and Exit, as in the
+original; `--career` opens GRID World directly.
 
 `--help` lists every player option: full screen or window, resolution, render
 scale, quality, starting a race on a track directly.

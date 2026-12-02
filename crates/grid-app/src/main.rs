@@ -452,13 +452,14 @@ fn main() {
                 crate::log_out::exit(0);
             }
             player::Start::ListTracks => done(event_menu::list_routes(&without("--list-tracks")).map(|()| 0)),
-            player::Start::Career => done(career_screen::run(&args)),
+            player::Start::Career => done(career_screen::run(&args).map(|code| update::after_exit(code, &args))),
             _ => {
                 player::set_quick_start(&args);
+                // The main menu (GRID World, Race Day, Exit) as the original's.
                 done(if dev::var("GRID_FRONT_END").is_ok_and(|v| v == "processes") {
                     event_menu::supervise(&args)
                 } else {
-                    front_end_host::run(&args).map(|code| update::after_exit(code, &args))
+                    front_end_host::run_main_menu(&args).map(|code| update::after_exit(code, &args))
                 })
             }
         }

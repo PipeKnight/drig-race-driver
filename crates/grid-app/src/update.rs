@@ -349,6 +349,10 @@ pub fn tick(config: Option<&Config>, elapsed: f32) {
     }
 }
 
+/// The question's text (Race Day and the career's main menu).
+pub const QUESTION: &str =
+    "Look for new DRIG versions on GitHub once a day? Only the request is sent; nothing installs without your choice.";
+
 /// True once per process when the menu should ask (mode `ask`).
 pub fn ask_due(config: &Config) -> bool {
     config.mode == Mode::Ask && !ASKED.swap(true, Ordering::Relaxed)

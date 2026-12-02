@@ -8,7 +8,7 @@ DRIG's own GitHub releases and never downloads or ships GRID files.
 
 | Rule | How |
 |---|---|
-| Ask first | The first menu start of a player build asks once: "Check for new DRIG versions?" Yes saves `[update] check = on`, No saves `off`, Back asks again next start. Nothing goes over the network before a Yes. |
+| Ask first | The first menu start of a player build asks once (on the main menu, or on Race Day when it opens first): "Check for new DRIG versions?" Yes saves `[update] check = on`, No saves `off`, Back asks again next start. Nothing goes over the network before a Yes. |
 | Only DRIG's releases | One fixed URL, `https://api.github.com/repos/PipeKnight/drig-race-driver/releases/latest` (drafts and pre-releases are never "latest"). Download URLs must start with `https://github.com/PipeKnight/drig-race-driver/releases/download/v<version>/`; anything else is refused. |
 | Anonymous | No account, no id, no settings or logs sent. GitHub sees the IP address and the `User-Agent: DRIG/<version>` header, as for a manual download. |
 | Rare and quiet | At most once a day (`[update] last_check`, Unix seconds), one request, 10 s timeout, in a background thread. Offline, a refused request or a bad answer only logs one `update_check` line; the menu stays as it is. |

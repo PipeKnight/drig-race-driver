@@ -437,6 +437,14 @@ impl Menu {
         screen.buttons.get(screen.selection).map(|button| button.link.as_str())
     }
 
+    /// Selects the button of `zone` that links to `link`; false if none does.
+    pub(crate) fn select_link(&mut self, zone: u8, link: &str) -> bool {
+        let Some(screen) = self.screens.iter_mut().find(|screen| screen.zone == zone) else { return false };
+        let Some(at) = screen.buttons.iter().position(|button| button.link == link) else { return false };
+        screen.selection = at;
+        true
+    }
+
     pub(crate) fn step(&mut self, zone: u8, up: bool, down: bool) -> bool {
         let Some(screen) = self.screens.iter_mut().find(|screen| screen.zone == zone) else { return false };
         let previous = screen.selection;

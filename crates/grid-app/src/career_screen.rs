@@ -1627,6 +1627,9 @@ enum Page {
     /// Main-menu overlays for a saved unfinished event.
     ResumeEvent,
     DiscardEvent,
+    /// The update question over the main menu (docs/UPDATES.md), as on Race
+    /// Day: asked once per run in `ask` mode, No selected.
+    UpdateAsk,
     /// The screens after an event, in the original's order, and the one
     /// on show.
     Rewards(Vec<RewardPage>, usize),
@@ -1728,6 +1731,8 @@ enum Action {
     RandomiseLivery,
     /// Keeps the designed livery.
     PaintTeam(TeamLivery),
+    /// The answer to the update question (update::answer), then the main menu.
+    UpdateAnswer(bool),
     Quit,
 }
 
@@ -1759,11 +1764,15 @@ struct Screen {
 impl Page {
     /// A `ScreenYesNo` popup over its page (overlay_on / overlay_off).
     fn popup(&self) -> bool {
-        matches!(self, Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent)
+        matches!(
+            self,
+            Page::ConfirmSkipLeMans | Page::SponsorClear(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk
+        )
     }
 
+    /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
     fn saved_event_prompt(&self) -> bool {
-        matches!(self, Page::ResumeEvent | Page::DiscardEvent)
+        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk)
     }
 }
 
@@ -1835,7 +1844,7 @@ impl Screen {
             Page::Regions | Page::DriverOffers | Page::Team | Page::Garage => Page::Home,
             Page::Events(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
-            Page::ResumeEvent | Page::DiscardEvent => Page::Home,
+            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk => Page::Home,
             Page::TeamName(_) | Page::Livery(_) => Page::Team,
             Page::Details(i) => match self.offers.get(*i).and_then(|o| self.event_region(o.event_id)) {
                 Some(region) => Page::Events(region),
@@ -1886,6 +1895,7 @@ impl Screen {
             Page::ConfirmSkipLeMans => self.text("lemans_confirm_exit_title", "Skip Le Mans 24hr"),
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
+            Page::UpdateAsk => "Updates".into(),
             Page::TeamName(_) => self.text(self.name_key(true), "Team Name"),
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
             Page::Rankings { board: Board::Drivers, .. } => self.text("driver_leaderboard_title", "Driver Rankings"),
@@ -2400,6 +2410,12 @@ impl Screen {
                     (self.text("overlay_popup_generic_accept", "Yes"), yes),
                 ];
             }
+            Page::UpdateAsk => {
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), Action::UpdateAnswer(false)),
+                    (self.text("overlay_popup_generic_accept", "Yes"), Action::UpdateAnswer(true)),
+                ];
+            }
             Page::TeamName(typed) => {
                 let name = if typed.trim().is_empty() { self.default_team_name() } else { typed.trim().to_owned() };
                 rows.push((format!("{}: {name}", self.text("ok", "OK")), Action::NameTeam(name)));
@@ -2824,6 +2840,7 @@ impl Screen {
             Page::DiscardEvent => lines.push(self.text(
                 "confirm_discard_saved_event_subtitle", "Your progress in this event will be lost.",
             )),
+            Page::UpdateAsk => lines.push(crate::update::QUESTION.into()),
             Page::TeamName(typed) => {
                 lines.push(format!("{typed}_"));
                 lines.push(format!(
@@ -3569,9 +3586,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
     let garage = if hosted {
         let phase = crate::garage_world::career_phase(&screen.career, &screen.cat);
-        // Returning from a race must keep the collected page/reward visible.
-        // The preexisting automation drives the career pages directly.
-        let zone = if returning || auto().is_some() { 2 } else { 1 };
+        // Returning from a race must keep the collected page/reward visible;
+        // otherwise the main menu (zone 1) opens, GRID World one choice away.
+        let zone = if returning { 2 } else { 1 };
         match crate::garage_world::prepare(&root, &db, phase, zone)
             .and_then(|garage| crate::career_garage_app(&root, &profile, garage))
         {
@@ -3641,6 +3658,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     // The livery designer's pill carousel under the Team Branding panel.
     let patterns = screen.cat.livery_choices.patterns.iter().map(|p| p.1.clone()).collect();
     crate::livery_carousel::install(&mut app, &root, patterns);
+    // The update check and question over the main menu (docs/UPDATES.md),
+    // as on Race Day: hosted only (the player start), not in automation.
+    if hosted && auto().is_none() && crate::event_menu::auto_ticks().is_none() {
+        app.insert_resource(crate::update::config(&profile, screen.dir.join("settings.ini")));
+    }
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
@@ -3809,10 +3831,24 @@ fn update(
     sink: Option<Res<crate::hud_sound::HudSink>>,
     mut camera: Option<ResMut<crate::garage_world::GarageCamera>>,
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
+    updates: Option<Res<crate::update::Config>>,
 ) {
+    // In-app update (docs/UPDATES.md), as on Race Day: the health report of
+    // a new version (the main menu is the player start's first screen), the
+    // daily check and the question once per run over the main menu.
+    crate::update::tick(updates.as_deref(), time.elapsed_secs());
     if *done || fade.leaving() {
         keys.clear();
         return;
+    }
+    if let Some(config) = updates.as_deref()
+        && screen.page == Page::Home
+        && crate::update::ask_due(config)
+    {
+        screen.page = Page::UpdateAsk;
+        screen.cursor = 0;
+        screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
+        log_line!("drive_career version=1 event=update_prompt");
     }
     let mut repeat = screen.repeat;
     let mut nav: Nav = crate::pause_menu::nav(&actions, &mut repeat, time.delta_secs());
@@ -3821,13 +3857,27 @@ fn update(
         && camera.zone() == 1 && !screen.page.saved_event_prompt()
     {
         keys.clear();
+        // Diagnostics GRID_CAREER_AUTO: GRID World after 3 s, as the player
+        // enters it from the main menu.
+        if auto().is_some() {
+            *auto_wait += time.delta_secs();
+            if *auto_wait >= 3. && garage.select_link(1, "career") {
+                *auto_wait = 0.;
+                nav.select = true;
+            }
+        }
         let moved = garage.step(1, nav.up, nav.down);
         if nav.back || nav.pause {
             act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels);
         } else if nav.select {
+            if let Some(link) = garage.selected_link(1) {
+                log_line!("drive_career version=1 event=main_menu link={link}");
+            }
             match garage.selected_link(1) {
                 Some("career") => {
-                    if screen.saved_unfinished {
+                    // The automation keeps driving the saved event (as the
+                    // text pages, which skip the question under it).
+                    if screen.saved_unfinished && auto().is_none() {
                         act(&mut screen, Action::Go(Page::ResumeEvent), &mut fade, &mut done, &lookup, &labels);
                         screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
                     } else if camera.enter_zone(2, false) {
@@ -3945,6 +3995,9 @@ fn update(
     // The press's widget sound follows its action, the popup's after the
     // page it lands on is known (below).
     let pressed = action.clone();
+    if let (Action::UpdateAnswer(yes), Some(config)) = (&action, updates.as_deref()) {
+        crate::update::answer(*yes, config);
+    }
     act(&mut screen, action, &mut fade, &mut done, &lookup, &labels);
     if popup_before && pressed == Action::Abandon && screen.current.is_none()
         && let Some(camera) = camera.as_deref_mut()
@@ -4258,6 +4311,12 @@ fn act(
                 false
             })
         }
+        // Answered in `update`, which holds the update config.
+        Action::UpdateAnswer(_) => {
+            screen.page = Page::Home;
+            screen.cursor = 0;
+            Ok(false)
+        }
         Action::Quit => {
             *done = true;
             log_line!("drive_career version=1 event=quit");
@@ -4305,6 +4364,7 @@ fn page_name(page: &Page) -> String {
         Page::ConfirmSkipLeMans => "confirm_skip_lemans".into(),
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
+        Page::UpdateAsk => "update_ask".into(),
         _ => format!("{page:?}").to_lowercase(),
     }
 }
@@ -4516,8 +4576,14 @@ fn present_garage(
         *panel = if menu.visible && !screen.page.saved_event_prompt() { Visibility::Hidden } else { Visibility::Inherited };
     }
     if let Ok((mut text, mut visibility)) = notice.single_mut() {
-        if in_main && !screen.page.saved_event_prompt() && !screen.message.is_empty() {
-            text.0.clone_from(&screen.message);
+        // A found update is installed from Race Day (its update row).
+        let note = if screen.message.is_empty() {
+            crate::update::row().map(|row| format!("Race Day: {row}"))
+        } else {
+            Some(screen.message.clone())
+        };
+        if in_main && !screen.page.saved_event_prompt() && let Some(note) = note {
+            text.0 = note;
             *visibility = Visibility::Inherited;
         } else {
             *visibility = Visibility::Hidden;

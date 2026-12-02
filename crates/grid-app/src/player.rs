@@ -42,7 +42,7 @@ pub fn help() -> String {
 It needs your own installed copy of GRID; no game data is included.
 
 Usage: DRIG [FLAGS]
-With no flags the menu opens.
+With no flags the main menu opens: GRID World (the career), Race Day and Exit.
 
   --game-root PATH      the GRID game folder (default: Steam, then registered GOG on Windows)
   --data-dir DIR        where settings, records, replays and the log go
@@ -55,11 +55,11 @@ With no flags the menu opens.
                         (default native; [video] render_height)
   --quality Q           quality preset: off, low, medium, high or ultra; sets the
                         shadow quality (default high; [video] shadows)
-  --race                skip the menu: start the last event chosen in it (or the default one)
+  --race                skip the menus: start the last Race Day event (or the default one)
   --track ROUTE         start a race on this route, e.g. donington or
                         tracks/europe/donington/route_0 (implies --race)
   --list-tracks         print the routes the menu offers
-  --career              open the career instead of the event menu
+  --career              open GRID World (the career) directly
   --skip-intro          accepted; DRIG has no intro yet
   --version             print the version
   --help                print this text
@@ -149,6 +149,12 @@ pub fn set_quick_start(args: &[String]) {
 }
 
 /// The quick start, once per run.
+/// A quick start is waiting for the first Race Day menu: the main menu then
+/// opens Race Day first (front_end_host.rs `run_main_menu`).
+pub fn quick_start_pending() -> bool {
+    QUICK.get().is_some() && !QUICK_TAKEN.load(Ordering::Relaxed)
+}
+
 pub fn take_quick_start() -> Option<&'static Quick> {
     let quick = QUICK.get()?;
     (!QUICK_TAKEN.swap(true, Ordering::Relaxed)).then_some(quick)

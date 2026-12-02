@@ -188,7 +188,7 @@ The launchers are the owner's test fixtures (backlog row 133). They stay in the 
 
 ### Player flags (backlog row 134)
 
-These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the menu window, as `launchers/Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs).
+These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the main menu (GRID World, Race Day, Exit; `front_end_host::run_main_menu`), as `launchers/Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs). On Android, which has no career yet, Race Day is the first screen.
 
 | Flag | Meaning | Settings key |
 |---|---|---|
@@ -198,9 +198,9 @@ These flags are the stable player command line. `--help` prints them, and third-
 | `--resolution WxH` | window size (default 1280x800); in full screen the display's size is used | `[video] resolution = WxH` |
 | `--render-height H` | render scale: `auto`, `native` or 240-4320 rows | `[video] render_height` |
 | `--quality Q` | quality preset `off \| low \| medium \| high \| ultra`; today it sets the shadow quality (default `high`) | `[video] shadows` |
-| `--race` | skip the menu and start the event last chosen in it (or the default event) | - |
+| `--race` | skip the menus and start the event last chosen on Race Day (or the default event); leaving the race returns to Race Day, and Back there to the main menu | - |
 | `--track ROUTE` | start a race on that route; a route path (`tracks/europe/donington/route_0`), a path part (`donington`, first route) or a venue name as `--list-tracks` prints it; implies `--race` | - |
-| `--career` | open the career screen instead of the event menu | - |
+| `--career` | open GRID World (the career) directly instead of the main menu | - |
 | `--list-tracks` | print the menu's routes (`menu_route route=… venue=… events=…`) | - |
 | `--skip-intro` | accepted for launchers; DRIG has no intro | - |
 | `--version`, `--help` | print the version or the help | - |

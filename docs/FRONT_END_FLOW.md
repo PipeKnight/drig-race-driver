@@ -673,6 +673,19 @@ makes a new one on resume, bevy_winit removes and re-inserts the outer `RawHandl
 `follow_handle` removes and re-inserts the attached app's, so its renderer drops the old surface
 before it makes the new one (`front_end version=1 event=window_handle present=..`).
 
+**Main menu.** The desktop player start without flags (`run_main_menu`, F1091 leftover) and
+`--career` (`run_career`) use the same host as Race Day, with Career as the home screen: the
+career screen's garage zone 1 is the original's main menu (`g_main`: GRID World, Race Day,
+Exit; the other links say "unavailable"), GRID World is zone 2. Race Day (`CAREER_RACE_DAY`,
+23) attaches the event menu; under the main menu (`event_menu::UNDER_MAIN_MENU`) its Back
+leaves with success at once, without Exit Game, and the host rebuilds the main menu. A
+quick start (`--race`, `--track`) opens Race Day first, which takes it; its race returns to
+Race Day. The main menu runs the in-app update's health report, daily check and question
+(docs/UPDATES.md); a found update shows as a note and installs from Race Day's row.
+`--menu` (launchers' leave-to-menu, loop smokes) and Android keep Race Day as home and the top
+screen, whose Back asks Exit Game. `tools/career_loop_smoke.ps1` (default `-Entry menu`) starts
+without flags and checks main menu → GRID World → race → rewards → quit.
+
 **Career.** The desktop `--career` entry uses the same host as Race Day, with
 Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
 profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then

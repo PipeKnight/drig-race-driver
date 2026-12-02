@@ -30,9 +30,13 @@
 //!   [`event_menu::BACK_TO_MENU`] or any other code, which ends the process.
 //! - States for the screens built on this ([`FrontEnd`]) are kept in the host
 //!   world; see docs/FRONT_END_FLOW.md "Port state machine".
+//! - Home: the player start without flags ([`run_main_menu`]) and `--career`
+//!   ([`run_career`]) keep the career screen as home, whose zone 1 is the
+//!   original main menu (GRID World, Race Day, Exit); Race Day's Back returns
+//!   there. `--menu` and Android keep Race Day as home and the top screen.
 //! - `GRID_FRONT_END=processes` keeps the older one-process-per-screen
-//!   supervisor (`event_menu::supervise`). The career screen still uses its
-//!   own path (docs/FRONT_END_FLOW.md).
+//!   supervisor (`event_menu::supervise`), a diagnostic path; its windows
+//!   follow the same preferences (docs/FRONT_END_FLOW.md).
 //! - A race started without the menu ([`run_race`], [`hosts_race`]): a
 //!   desktop launcher's `--settings` race and every Android race start open
 //!   the host at Loading → Race, so the window and the event loop run while
@@ -465,13 +469,29 @@ mod host {
     /// The menu first: `grid-app --menu ...` on the desktop, every menu
     /// start on Android ([`super::hosts_menu`]). Returns the exit code.
     pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        open(args, event_menu::passed_on(args), Screen::Menu, None)
+        open(args, event_menu::passed_on(args), Screen::Menu, Screen::Menu, None)
     }
 
     /// Opens GRID World and returns each career race to its saved event.
     #[cfg(not(target_os = "android"))]
     pub fn run_career(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        open(args, event_menu::passed_on(args), Screen::Career, None)
+        open(args, event_menu::passed_on(args), Screen::Career, Screen::Career, None)
+    }
+
+    /// The player start without flags (main.rs, player.rs): the original's
+    /// main menu (the career screen's zone 1: GRID World, Race Day, Exit) is
+    /// home. Race Day is one of its pages and Back there returns to it
+    /// ([`event_menu::UNDER_MAIN_MENU`]); a quick start (`--race`,
+    /// `--track`) opens Race Day first, which takes it. Returns the exit
+    /// code.
+    #[cfg(not(target_os = "android"))]
+    pub fn run_main_menu(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+        let first = if crate::player::quick_start_pending() {
+            Screen::Menu
+        } else {
+            Screen::Career
+        };
+        open(args, event_menu::passed_on(args), Screen::Career, first, None)
     }
 
     /// A race started without the menu ([`super::hosts_race`]): the host
@@ -480,14 +500,16 @@ mod host {
     /// menu (desktop) opens the menu here with the launcher's flags. Returns
     /// the exit code.
     pub fn run_race(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        open(args, event_menu::launcher_menu_flags(args), Screen::Menu, Some(args.to_vec()))
+        open(args, event_menu::launcher_menu_flags(args), Screen::Menu, Screen::Menu, Some(args.to_vec()))
     }
 
-    /// The host with the menu first, or the race of `race`.
+    /// The host at `first` (or the race of `race`); `home` is the screen a
+    /// Race Day Back (Career) or a race's Back to menu returns to.
     fn open(
         args: &[String],
         flags: Vec<String>,
         home: Screen,
+        first: Screen,
         race: Option<Vec<String>>,
     ) -> Result<i32, Box<dyn std::error::Error>> {
         let dir = flags
@@ -587,7 +609,7 @@ mod host {
             flags,
             dir,
             home,
-            race_return: home,
+            race_return: first,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
@@ -603,9 +625,12 @@ mod host {
             outer,
             hidden_frames: hidden.then_some(0),
         };
+        // Race Day under the career screen's main menu: Back returns to it.
+        #[cfg(not(target_os = "android"))]
+        event_menu::UNDER_MAIN_MENU.store(home == Screen::Career, std::sync::atomic::Ordering::Relaxed);
         match race {
             Some(args) => host.build_screen(Screen::Race, args, None),
-            None => host.start(home),
+            None => host.start(first),
         }
         app.world_mut().insert_non_send(host);
         println!("front_end version=1 event=open window=one");

@@ -38,6 +38,11 @@ use std::path::{Path, PathBuf};
 pub const MENU_GO: i32 = 20;
 /// Exit code of a race started from the menu: back to the menu.
 pub const BACK_TO_MENU: i32 = 21;
+/// Set by the one-window host when Race Day opens under the main menu
+/// (front_end_host.rs `run_main_menu`, home Career): Back then leaves to the
+/// main menu instead of asking to close the game.
+pub static UNDER_MAIN_MENU: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// The event profile the menu writes into the data dir.
 pub const PROFILE: &str = "event-menu.ini";
 /// Android, before the one-window host: present when the next start was the
@@ -784,6 +789,8 @@ pub enum Command {
     Go(Choice),
     /// Yes on the exit prompt (Back, then Yes): close the game.
     Quit,
+    /// Back under the main menu ([`UNDER_MAIN_MENU`]): leave to it, no prompt.
+    Back,
     /// Select on the update row (update::select).
     Update,
     /// The answer to the update question (update::answer).
@@ -805,6 +812,10 @@ pub struct Menu {
     /// The open prompt is the update question, not the exit prompt
     /// (docs/UPDATES.md).
     update_prompt: bool,
+    /// Race Day is the top screen (no main menu above it, Android and
+    /// `--menu`): Back asks before the game closes. Under the main menu
+    /// ([`UNDER_MAIN_MENU`]) Back returns to it.
+    top: bool,
     /// The update row's value (update::row); None: no row.
     update_row: Option<String>,
 }
@@ -834,6 +845,7 @@ impl Menu {
             sounds: Vec::new(),
             exit_prompt: None,
             update_prompt: false,
+            top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
             update_row: None,
         }
         .at_continue()
@@ -1037,8 +1049,12 @@ impl Menu {
             // Select on a value row moves on, towards Continue.
             self.cursor = (self.cursor + 1).min(n - 1);
         }
-        // The menu is the top screen: Back asks before the game closes.
+        // The top screen: Back asks before the game closes. Under the main
+        // menu Race Day is one of its pages: Back returns there.
         if nav.back {
+            if !self.top {
+                return Some(Command::Back);
+            }
             self.exit_prompt = Some(1);
         }
         None
@@ -1105,9 +1121,7 @@ impl Menu {
             if self.update_prompt {
                 return View {
                     title: "Updates".into(),
-                    subtitle: "Look for new DRIG versions on GitHub once a day? Only the request is sent; \
-                        nothing installs without your choice."
-                        .into(),
+                    subtitle: crate::update::QUESTION.into(),
                     rows,
                     help: "Select: choose    Back: ask next time".into(),
                 };
@@ -1270,7 +1284,7 @@ pub fn menu_after(flags: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 /// The menu's flags after a launcher's race: the launcher's, without its
 /// race profile (the menu reads its own saved choice).
 pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
-    passed_on(args)
+    let mut flags: Vec<String> = passed_on(args)
         .chunks(2)
         .filter(|pair| pair[0] != "--settings")
         .flatten()
@@ -1884,6 +1898,17 @@ fn update(
                 "menu_quit",
             );
         }
+        Some(Command::Back) => {
+            // The same success exit; the host opens the main menu
+            // (front_end_host.rs, home Career).
+            *done = true;
+            log_line!("drive_event_menu version=1 event=back_to_main_menu");
+            fade.leave(
+                crate::transition::Next::Close,
+                crate::transition::Speed::Quick,
+                "menu_back",
+            );
+        }
         None => {}
     }
 }
@@ -2261,6 +2286,19 @@ env PATH=/x
         assert_eq!(m.click(1), None);
         assert_eq!(m.click(1), Some(Command::Quit));
         assert_eq!(m.sounds, [Cue::UdlrMove, Cue::UdlrMove, Cue::Select, Cue::OverlayOff]);
+    }
+
+    /// Under the main menu (front_end_host.rs `run_main_menu`) Race Day is
+    /// one of its pages: Back leaves to it at once, without Exit Game, and
+    /// the choice is kept for the next visit.
+    #[test]
+    fn back_under_the_main_menu_returns_to_it() {
+        let mut m = Menu::new(catalog(), &Choice::default());
+        m.top = false;
+        let (cursor, choice) = (m.cursor, m.choice.clone());
+        assert_eq!(m.step(press(|n| n.back = true)), Some(Command::Back));
+        assert_eq!((m.cursor, &m.choice, m.exit_prompt), (cursor, &choice, None));
+        assert_ne!(m.view(&Labels::default()).title, "Exit Game");
     }
 
     /// A car with a mod livery gets a Livery row after Car: Original (00)
