@@ -432,6 +432,15 @@ the duration of a build; Windows closes the handle when the holder dies, so a cr
 a stuck lock (a leftover file of a dead pid is reported as stale and taken over). Waiters queue
 in `C:\cargo-build\build-lock\queue\` first come first served (entries of dead pids are
 dropped) and print their queue position and the holder (pid, purpose, checkout, minutes).
+Records go through `ConvertFrom-BuildLockJson`, which turns the DateTime values PowerShell 7's
+ConvertFrom-Json makes of ISO strings back into the written strings: before, every record looked
+dead under pwsh (which Codex runs scripts under), and a pwsh waiter deleted every live entry, its
+own included, 52,794 times in five minutes on 3 December; a requeue that hit a pending delete then
+failed with access denied and killed a push_main. A waiter never deletes its own entry; an unreadable entry
+older than 10 s is dropped only when the pid in its name (`<ticks>-<pid>.json`) is gone; entry
+writes retry for up to 5 s on an I/O or access error; and the watchdog and `.ps1` commands always
+start Windows PowerShell 5.1 (`$PSHOME` of pwsh has no powershell.exe). A waiter whose entry was
+removed anyway writes it again (history event `requeued`).
 prepush.ps1 takes it once per gate, from Clippy through the tests (F626), update_prototype.ps1 for its tests and build,
 build_android.ps1 around cargo ndk and Gradle, release_playable.ps1 around each APK build, and
 build_gate.ps1 for the perf phase (so locked builds wait instead of disturbing the CPU timing;
@@ -496,7 +505,11 @@ pass an explicit larger `-HoldMinutes`.
 `tools/build_lock_test.ps1` checks all of this against a temporary lock root (never the real one)
 and prints one verdict line: wrapper timeout with an orphaned grandchild (no survivors, exit 124,
 a `timeouts.log` line, lock free), a normal command, a nested holder, the watchdog of a holder
-that ignores its limit (`-Status` shows OVER LIMIT first), and a prepush-like step timeout.
+that ignores its limit (`-Status` shows OVER LIMIT first), a prepush-like step timeout, and
+`queue-robust`: a pwsh-shaped record (DateTime `pid_start`) counts as live once normalised, the
+own entry and an unreadable entry of a live pid survive `Get-BuildLockQueue` while one of a dead
+pid is removed, and an entry write during a pending delete (a plain write fails with access
+denied) succeeds once the other handle closes.
 
 
 **Lock board and hold history (F1051, 2026-12-01).** The owner wanted to see who holds each lock,
@@ -508,6 +521,7 @@ unchanged):
 |---|---|---|
 | `queued` | `Enter-BuildLock` after its queue entry | `queued_utc`, `priority` |
 | `acquired` | `Enter-BuildLock` | `wait_s`, `started_utc`, `deadline_utc` |
+| `requeued` | `Enter-BuildLock` that found its queue entry removed and wrote it again | none |
 | `released` | `Exit-BuildLock` | `hold_s`, `wait_s`, `exit_code`, `outcome`, gpu `build_overlap_s` |
 | `left-queue` | `Enter-BuildLock` giving up (`timed-out-in-queue`, `left-queue`), or a waiter that drops a dead entry (`dead-in-queue`) | `wait_s`, `note`/`cleared_by` |
 | `killed-at-limit` | the watchdog | `hold_s`, `killed`, `lock_free` |

@@ -188,6 +188,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
 | [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
 | [F1123](log/F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
@@ -247,7 +248,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1069](log/F1069.md) | 2026-12-01 | Show both original standings during career loading |
 | [F1068](log/F1068.md) | 2026-12-01 | Restore the post-race overlay transitions |
 | [F1067](log/F1067.md) | 2026-12-01 | Restore the finish replay between Stats and Results |
-| [F1066](log/F1066.md) | 2026-12-01 | Play the distance-driven Career start approach |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
