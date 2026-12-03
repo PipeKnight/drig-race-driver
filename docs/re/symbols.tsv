@@ -974,6 +974,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0058D220	race_intro_choose_look_clip	func	not ported	docs/FRONT_END_FLOW.md:486	F1066	[D]		choose the side. `0x58D220` dispatches the `center_left`/`center_right`
 0x0058DE30	StateRetireEvent::enter	func	not ported	docs/FRONT_END_FLOW.md			[D]		Passes retirement flag to the Career settlement dispatcher, then deactivates the event.
 0x0058E2E0	terminal_damage_delay_link	func	crates/grid-app/src/post_race.rs:317 grid-app::post_race::WRECK_AFTER_REST	docs/RACE_HUD.md:511 ; docs/REPLAY.md:471	F794 F770	[D]	WRECK_AFTER_REST	... and returns "done" this long after the rest (0x58E2E0) [D].
+0x0058E930	StateEndRace::enter	func	not ported	docs/FRONT_END_FLOW.md	F1140	[D]		Vtable 0xCD8138; calls 0x587870, which reaches the event-history completion writer.
 0x0058ECCE		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x0058EB60; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x0058EE83		func	not ported	docs/GARAGE_WORLD.md:72				not a function entry in the master analysis; | `garage_zone_manager` | 0xCC1350 | 0x5882F7, 0x58EE83, 0x5AD4D0 |
 0x0058EFB0	enter_garage_prepare	func	not ported	docs/GARAGE_WORLD.md:35		[V]		[V, F1033] `enter_garage_prepare` (0x58EFB0, `StateGaragePrepare` vtable 0xCD8560) sends one request to `non_persistent_database` (`LoadGarageSpecificNonPers...
@@ -996,6 +997,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0059C550	place_generic_race_intro	func	crates/grid-app/src/race_start/reveal.rs:361 grid-app::race_start::reveal::grid_basis	docs/FRONT_END_FLOW.md:449 ; docs/GARAGE_WORLD.md:80	F1063	[V]	grid_basis	0x59C550 places the generic scene ahead of the field and looks back along
 0x0059D870		func	crates/grid-app/src/post_race.rs:385 grid-app::post_race	docs/REPLAY.md:483	F780	[D]		crash time in P+0xA18 from 0x59D870), the terminal replay's anchor.
 0x0059DC10	setup_race_intro	func	not ported	docs/FRONT_END_FLOW.md:442	F1071 F1063	[D]		not a function entry in the master analysis; [D] `StateRaceIntro` setup (`0x59DC10`) sends `SetCamera` with two receivers
+0x0059E470	StateCurrentEventStart::update	func	not ported	docs/FRONT_END_FLOW.md	F1140	[D]		Vtable 0xCD7F6C; fresh own-event branch calls 0x5E94A0.
 0x0059FAB0		func	not ported	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
 0x0059FB3F		label	not ported	docs/GARAGE_WORLD.md:44				inside 0x0059FAB0; | `garage_zone_manager` | 0xCC1350 | 0x4CE086, 0x5105C6, 0x51063A, 0x5106E8, 0x580D39, 0x580E58, 0x58158B, 0x5882F7, 0x58ECCE, 0x58EE83, 0x59FB3F, 0x5AD4D0 |
 0x005A0000		func	not ported	docs/REPLAY.md:295				and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
@@ -1117,6 +1119,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005E8F90	livery_colour_count	func	not ported	docs/CAREER_SCREEN.md:189	F807	[V]		Livery carousels (F807)** [V static]: the original's "colour grid" is one 3D carousel of pills per part (`PatternCarousel`, `NumberCarousel`, `Primary/Second...
 0x005E9060	team_livery_set_pattern	func	not ported	docs/TEAM_LIVERY.md:25	F798	[V]		the pattern is `livery_pattern.livery_image_name` (0x5E9060 → 0x4F2440,
 0x005E9160	team_livery_set_number	func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
+0x005E94A0	profile_record_event_entry	func	not ported	docs/FRONT_END_FLOW.md	F1140	[D]		Mode 0 adds to the entered count at history+0x3C.
 0x005EA0D0	RaceSetup_ctor	func	not ported	docs/RACE_HUD.md:598	F810 F785	[D]		a field of the race-setup object (constructor 0x5EA0D0): M 0 or 2 → T 2, M 3 → T 3, M 4 → T 4,
 0x005EA5E0	rear_view_mirror_set_dust	func	not ported	docs/COCKPIT.md:45 ; docs/FIDELITY_BACKLOG.md:215	F968	[I]		not a function entry in the master analysis; Cracks come from window_fl/fr damage at scale 0.7 (`rear_view_mirror_set_crack` (0x5EA610)), and dust from the mud colour (`rear_view_mirror_set_dust` (0x5EA... | note: iface (+0x130) slot +4: slot i dustColourAndScale vec4
 0x005EA610	rear_view_mirror_set_crack	func	not ported	docs/COCKPIT.md:45				Cracks come from window_fl/fr damage at scale 0.7 (`rear_view_mirror_set_crack` (0x5EA610)), and dust from the mud colour (`rear_view_mirror_set_dust` (0x5EA... | note: iface slot +8: slot i crackAndScale = (cracked, scale, 0, 0)

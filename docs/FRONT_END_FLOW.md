@@ -302,7 +302,17 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   the first "next" (0x4DFAD0) wraps to the first shuffled fact.
 - The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
   returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
-  entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+   entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+- **Event History (slot 7)**: the installed English `fact_event_results_*` strings show
+  **Event History**, `[VALUE] entered` and `[VALUE] finished`. [D] `StateCurrentEventStart`
+  update (`0x59E470`) calls the entered writer (`0x5E94A0`) for a fresh own-team event.
+  `StateEndRace::enter` (`0x58E930`) calls `0x587870`, which reaches the finished writer
+  in `race_history_record_event` (`0x60A960`, write at `0x60AD17`). Confirmed whole-event
+  retirement takes `StateRetireEvent::enter` (`0x58DE30`); its counter effect still needs a
+  live check. [O] In an isolated Bay Bridge Trophy save, cold Main and Resume round two
+  both read 2 entered / 1 finished; Continue after the final DNF changed that to 2 / 2.
+  Neither DNF earned points. DRIG's best placement per distinct event cannot reconstruct
+  these lifetime counters. See [trace](../log/F1140.md).
 - **Last Licence (slot 29)** [V]: `0x6AF460` supplies the latest licence rank, region and
   progression countdown from Career profile offsets `+0x168C/+0x1690/+0x1694`.
   The rank check (`0x62C370`) accepts 0–3 and `0x4E634E` rejects countdowns above 7.

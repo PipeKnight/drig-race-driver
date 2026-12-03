@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1140](F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
 | [F1139](F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
 | [F1138](F1138.md) | 2026-12-03 | Restore Career pause Quit to Garage |
 | [F1137](F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
