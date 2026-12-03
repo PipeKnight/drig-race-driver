@@ -3526,8 +3526,8 @@ impl LoadingStandings {
             event.classify_result(&mut out, &career);
             event.add(out);
         }
-        // Fresh garage entry has no previous race phase and shows facts.
-        // Keep the existing standings on a saved event with collected rounds.
+        // The host chooses the loading route. A standings route still needs
+        // a collected classification (or the final result captured above).
         (!event.results.is_empty()).then_some(Self { event, career })
     }
 

@@ -53,7 +53,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
 - Hosted Career presents the shipped driver and team loading tables for ordinary own-team
-  points events (F1069). Desktop regular grid races play the
+  points events (F1069). Direct round advances show standings; garage entry and Resume show
+  facts (F1136). Desktop regular grid races play the
   authored camera pan before the lights (F1065;
   one-window Donington Career PASS in F1074) and use
   Stats → replay → Results on a recorded finish (F1067).
@@ -189,6 +190,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1136](log/F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
 | [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
 | [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
 | [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
@@ -248,7 +250,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
 | [F1078](log/F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
 | [F1077](log/F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
-| [F1076](log/F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

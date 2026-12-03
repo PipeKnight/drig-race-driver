@@ -673,10 +673,14 @@ mod host {
 
     impl Host {
         #[cfg(not(target_os = "android"))]
-        fn start_career_race(&mut self) {
+        fn start_career_race(&mut self, direct_next_round: bool) {
             self.race_return = Screen::Career;
             let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
-            let standings = crate::career_screen::LoadingStandings::capture(&self.dir, false);
+            // Only Results → next round keeps the race-to-race loading phase.
+            // Garage entry, including Resume, uses the facts page.
+            let standings = direct_next_round
+                .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, false))
+                .flatten();
             self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
         }
 
@@ -859,7 +863,7 @@ mod host {
                     self.start(Screen::Race)
                 }
                 #[cfg(not(target_os = "android"))]
-                (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(),
+                (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(false),
                 #[cfg(not(target_os = "android"))]
                 (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND) if self.race_return == Screen::Career => {
                     if let Err(error) = crate::career_screen::prepare_next_round(&self.dir, &self.flags) {
@@ -868,7 +872,7 @@ mod host {
                     }
                     self.shown = None;
                     super::reclaim_devices();
-                    self.start_career_race();
+                    self.start_career_race(true);
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),

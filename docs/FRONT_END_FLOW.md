@@ -522,6 +522,19 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   standings path instead joins the rewards entry; the other (`stats`) link goes directly there.
   A shared selector can therefore return a link, but the next screen still depends on the caller's
   flow node.
+- [D] Main's saved-event prompt (`load_event_confirm`) sends Yes through
+  `go_to_career_race` → `leave_to_career_race` → `c_enter` → `start_current_event`.
+  This uses `c_enter_state_loading_race` (`StateLoading type=to_race`) and the same
+  `c_enter_race_enter_load` selector as ordinary Career entry. The direct next-round
+  path stays under `c_ingame` and uses a separate route. The saved classification
+  alone therefore does not identify the native Resume page: the selector also
+  depends on the runtime phase before `StateLoading(to_race)`.
+- [O] In Bay Bridge Trophy, after advancing to round two, **Quit to Garage**
+  returned to Main (`0/1 → stats`). GRID World opened **Unfinished Event**;
+  accepting its default Yes chose `1/0 → stats` and relaunched round two in the
+  same process. Direct Continue from round one had chosen `1/1 → standings`.
+  A new process loading a copy of that saved event also chose `1/0 → stats`
+  and relaunched round two.
 - [O] `driver_event_standings` and `team_event_standings` are `ScreenLimboBase` screens backed by
   `screen/leaderboards=driver_standings` and `screen/leaderboards=team_standings` in the
   persistent database. They share the `leaderboards` glyph. Each has a vertical list with
@@ -765,12 +778,11 @@ profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then
 rebuilds Career. The result is collected by the existing Career app on
 construction. The outer window owns the size and fullscreen mode throughout.
 
-Fresh Career race entry opens the animated loading facts. The same Loading app presents the
-installed `leaderboards` placements for eligible own-team points events after a collected round:
-drivers, then teams, each with a 12-row viewport and Select to continue. A direct next round uses
-the accepted classification, then proceeds through the facts state into the race. Resume uses
-the saved classifications, if any. Race exit adds the pending classification to a read-only
-standings snapshot before Career consumes it; after the tables it does not repeat the driver list
+Career race entry from the garage or an accepted Resume prompt opens the animated loading facts.
+For eligible own-team points events, a direct next round presents the installed `leaderboards`
+placements using the accepted classification: drivers, then teams, each with a 12-row viewport
+and Select to continue. It then proceeds through facts into the race. Race exit adds the pending
+classification to a read-only standings snapshot before Career consumes it; after the tables it does not repeat the driver list
 in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
 Drift GP/touge stage predicate remains open until the career state holds the bracket's stage
 data. The optional Hall of Fame and sponsor/teammate loading screens remain open.
