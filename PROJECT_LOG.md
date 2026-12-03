@@ -190,6 +190,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1142](log/F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
 | [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
 | [F1140](log/F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
 | [F1139](log/F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
@@ -249,7 +250,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
 | [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
 | [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
-| [F1082](log/F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
