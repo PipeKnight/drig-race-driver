@@ -81,6 +81,14 @@ The Windows-only linker setting in `.cargo/config.toml` does not affect macOS.
 The bundle is ad-hoc signed for local use; no paid Apple developer account is
 needed. It is not a notarized distribution build or a universal Intel/ARM app.
 Fonts and shaders are embedded in the engine; by default no original assets are bundled.
+
+### Game Mode
+
+The package declares the game category and Game Mode for macOS Sonoma and Sequoia
+(`GCSupportsGameMode`) and macOS Tahoe and later (`LSSupportsGameMode`).
+
+Open the app in Finder or with `open -a /path/to/DRIG.app`, then use native fullscreen.
+On Sonoma and Sequoia, the system's Game menu shows whether Game Mode is on.
 Rebuild the bundle when its running instance has exited.
 The packaging helper includes `crates/grid-app/assets/macos/DRIG.icns` as the
 application icon when present; its generated source image is `DRIG.png` beside it.
