@@ -346,6 +346,33 @@ mod tests {
     }
 
     #[test]
+    fn circuit_dnf_keeps_the_row_but_does_not_count_towards_payout() {
+        let cat = tiny();
+        let rival = ai(1);
+        let mut dnf = result(&[rival, P]);
+        dnf.order[1].finished = false;
+        let finish = result(&[P, rival]);
+        let event = cat.event(7).unwrap();
+        let points = &cat.points[&event.points_id];
+        for (races, expected_points, counted, expected_position) in [
+            ([dnf.clone(), dnf.clone()], 0, 0, None),
+            ([finish, dnf], 20, 1, Some(1)),
+        ] {
+            let rows = rules::event_standings(&cat, event.id, points, &races);
+            let player = rows.iter().find(|row| row.entrant == P).unwrap();
+            assert_eq!((player.points, player.races, player.wins), (expected_points, counted, counted));
+            let mut career = founded();
+            let payout = apply_event(&cat, &mut career, event.id, &races, &plain()).unwrap();
+            assert_eq!(payout.position, expected_position);
+            assert_eq!(career.event_results.get(&event.id).copied(), expected_position);
+            assert_eq!(payout.prize, expected_position.map_or(0, |pos| rules::prize(event, pos)));
+            if expected_position.is_none() {
+                assert_eq!((payout.money(), payout.reputation()), (0, 0));
+            }
+        }
+    }
+
+    #[test]
     fn retiring_the_event_keeps_earned_race_bonuses_without_a_placement() {
         let cat = tiny();
         let mut career = founded();

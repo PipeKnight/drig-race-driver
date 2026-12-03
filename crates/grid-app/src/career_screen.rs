@@ -1094,7 +1094,7 @@ speech_event_wins = {event_wins}
     );
     // The standings before this race, by the race's cars (the player first).
     if let Some(points) = points.filter(|_| !e.field.is_empty()) {
-        let table = rules::standings(points, &e.results);
+        let table = rules::event_standings(cat, e.event_id, points, &e.results);
         let of = |who: Entrant| table.iter().find(|s| s.entrant == who);
         let cars: Vec<Entrant> = std::iter::once(Entrant::Player)
             .chain(next.cars.iter().filter_map(|&i| e.field.get(i)).map(|f| f.entrant))
@@ -1133,13 +1133,13 @@ speech_no_damage = {}
 /// the car of the driver who leads the event standings, nothing when that
 /// is the player or a driver not in this race. The race drops a rival who
 /// is the team mate.
-pub fn rival_line(e: &InProgress, next: &Planned, points: Option<&[i32]>) -> String {
+pub fn rival_line(cat: &Catalogue, e: &InProgress, next: &Planned, points: Option<&[i32]>) -> String {
     use crate::name_tag::RivalRule;
     if e.offer.is_some() || e.field.is_empty() {
         return String::new();
     }
     let leader = points
-        .and_then(|p| grid_tools::career::rules::standings(p, &e.results).first().map(|s| s.entrant))
+        .and_then(|p| grid_tools::career::rules::event_standings(cat, e.event_id, p, &e.results).first().map(|s| s.entrant))
         .and_then(|who| next.cars.iter().position(|&i| e.field.get(i).is_some_and(|f| f.entrant == who)))
         .map(|k| k + 1);
     match RivalRule::for_event_race(e.results.len(), leader) {
@@ -1160,8 +1160,8 @@ pub fn with_points(profile: &str, points: &[i32]) -> String {
 
 /// The event standings so far (`driver_event_standings_*` [D]; the lines
 /// are AUTHORED text): rank, name, points, by `rules::standings`.
-pub fn standings_lines(points: &[i32], e: &InProgress, team_mate: &str) -> Vec<String> {
-    grid_tools::career::rules::standings(points, &e.results)
+pub fn standings_lines(standings: &[grid_tools::career::rules::Standing], e: &InProgress, team_mate: &str) -> Vec<String> {
+    standings
         .iter()
         .map(|s| {
             let name = e
@@ -2972,7 +2972,8 @@ impl Screen {
                             .team_mate
                             .as_ref()
                             .map_or_else(|| "Team mate".into(), |t| self.driver_name(t.driver_id));
-                        lines.extend(standings_lines(&points, e, &mate));
+                        let rows = grid_tools::career::rules::event_standings(&self.cat, e.event_id, &points, &e.results);
+                        lines.extend(standings_lines(&rows, e, &mate));
                     }
                 }
             }
@@ -3209,7 +3210,8 @@ impl Screen {
                     .team_mate
                     .as_ref()
                     .map_or_else(|| "Team mate".into(), |t| self.driver_name(t.driver_id));
-                standings_lines(&points, &e, &mate)
+                let rows = grid_tools::career::rules::event_standings(&self.cat, e.event_id, &points, &e.results);
+                standings_lines(&rows, &e, &mate)
             }
             None => Vec::new(),
         };
@@ -3492,7 +3494,7 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let team = team.replace(['\r', '\n'], " ");
     let reveal = if reveal { "career_grid_reveal = on\n" } else { "" };
     let speech = speech_lines(cat, career, e, next, points.as_deref());
-    let rival = rival_line(e, next, points.as_deref());
+    let rival = rival_line(cat, e, next, points.as_deref());
     let livery = team_livery_line(cat, career, e);
     profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}"), 1);
     crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
@@ -3581,7 +3583,7 @@ impl LoadingStandings {
                 car.entrant = field.entrant;
             }
         }
-        let mut standings = grid_tools::career::rules::standings(points, &results);
+        let mut standings = grid_tools::career::rules::event_standings(cat, e.event_id, points, &results);
         let rank = standings.last().map_or(0, |row| row.rank + usize::from(row.points != 0));
         let legacy_entrant = |slot| match slot {
             0 => Entrant::Player,
@@ -5039,7 +5041,7 @@ opponent_names = Ann Example,Lee Niven
             lemans: None,
         };
         assert_eq!(
-            standings_lines(&[20, 18, 16], &e, "Ann Example"),
+            standings_lines(&grid_tools::career::rules::standings(&[20, 18, 16], &e.results), &e, "Ann Example"),
             ["     1. You - 38 pts", "     1. Lee Niven - 38 pts", "     2. Ann Example - 32 pts"]
         );
         // The bank shows the balance and the season's earnings.
@@ -5249,16 +5251,16 @@ speech_event_wins = 0
         // The rival tag: race 1 tags the race leader; race 2 none while the player leads the
         // standings, else the standings leader's car in race 2's numbering.
         let first = InProgress { results: Vec::new(), ..e.clone() };
-        assert_eq!(rival_line(&first, &planned[0], Some(points)), "rival = leader
+        assert_eq!(rival_line(&cat, &first, &planned[0], Some(points)), "rival = leader
 ");
-        assert_eq!(rival_line(&e, &planned[1], Some(points)), "");
+        assert_eq!(rival_line(&cat, &e, &planned[1], Some(points)), "");
         let mut ai_won = e.clone();
         ai_won.results[0].order.swap(0, 1);
         let k = planned[1].cars.iter().position(|&i| i == planned[0].cars[0]).unwrap() + 1;
-        assert_eq!(rival_line(&ai_won, &planned[1], Some(points)), format!("rival = {k}
+        assert_eq!(rival_line(&cat, &ai_won, &planned[1], Some(points)), format!("rival = {k}
 "));
         let offer = InProgress { offer: Some(1), ..e.clone() };
-        assert_eq!(rival_line(&offer, &planned[1], Some(points)), "");
+        assert_eq!(rival_line(&cat, &offer, &planned[1], Some(points)), "");
         let mut c = career.clone();
         let win = out(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], false);
         let p = apply_event(&cat, &mut c, 7, &[win.result.clone(), win.result], &win.settings).unwrap();

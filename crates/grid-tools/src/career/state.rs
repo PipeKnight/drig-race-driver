@@ -1076,7 +1076,7 @@ fn apply_event_outcome(
         .get(&event.points_id)
         .cloned()
         .unwrap_or_default();
-    let table = rules::standings(&points, races);
+    let table = rules::event_standings(catalogue, event_id, &points, races);
     let routine_b = tier.region == Region::LeMans;
     let by_class = routine_b || event.use_lemans_selection;
     let rank_of = |who: Entrant| {

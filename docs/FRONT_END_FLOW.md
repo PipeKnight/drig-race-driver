@@ -610,8 +610,12 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   Championship scoring is separate: the fold at `0x6702A5` can count an
   unfinished row on the final race or when another event predicate permits
   it. The fold reads a raw points-table index; the ordinary payout at
-  `0x677B18` checks the accumulated race count. The raw final DNF index
-  and the full payout rule remain to be verified.
+  `0x677B18` checks the accumulated race count. [O] In Bay Bridge Trophy,
+  both DNF rows held index `0x0B`, but neither entered the scoring branch.
+  The player stayed in the final standings at zero points with zero
+  counted races and $0 in Bank Account. DRIG's ordinary circuit standings
+  keep such rows without adding points or counting the round, so an earlier
+  finish still contributes and an all-DNF entry has no placement reward.
 
 ## 4. Open
 
