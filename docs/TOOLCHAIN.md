@@ -92,6 +92,34 @@ change against the amended commit. `git rebase` replays commits without them. Do
 with `--no-verify`. If a rule is wrong for a real case, change `check_commit.py` and its
 self-test in the same commit.
 
+Concluding a merge, a cherry-pick or a rebase stop with `git commit` runs the hooks too. While
+such an operation is in progress, `tools/log_entry.py check --fix` only resolves and stages the
+`log/`, `log/INDEX.md` and `PROJECT_LOG.md` conflicts, then stops with "a rebase or merge is in
+progress": numbering and renumbering wait for push_main, which runs `check --fix` on the
+finished commit. The hook's plain `check` then checks the resolved state that is about to be
+committed, so the concluding commit passes when that state is valid and is refused when, for
+example, an entry number holds another entry than on origin/main. (Until the log entry "Commit
+hook refused merge conclusions" the plain check refused every commit while `MERGE_HEAD` or a
+rebase existed.) `git rebase --continue` itself does not run pre-commit.
+
+Owner-PR merges keep the PR's commits, so GitHub shows the PR as merged (never re-squash them
+into a new commit). In a temporary worktree on origin/main:
+
+```
+git fetch origin pull/N/head:refs/pr/N
+git merge --no-ff refs/pr/N                       # log/ conflicts: py -I tools/log_entry.py check --fix
+git commit                                        # only when the merge stopped; owner identity, hooks run
+git config --worktree rebase.rebaseMerges true    # push_main's rebase then keeps the merge
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1
+```
+
+`rebase.rebaseMerges` makes push_main's `git rebase origin/main` replay the merge commit instead
+of flattening it; if main moved and the replayed merge conflicts in `log/` again, push_main
+resolves it with `check --fix` as for any rebase stop. A PR entry whose number main already
+holds is renumbered by `check --fix` (main's entry keeps the number). Do not use
+`git merge -s ours` plus a separate content commit as a workaround: a replayed `ours` merge
+conflicts again.
+
 Measured on 2026-11-20 (this PC): the self-test makes 18 commits in about 21 s, about 1.2 s per
 commit including the git calls. Most of that is Python start-up and PowerShell for `.ps1` files.
 

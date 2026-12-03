@@ -38,6 +38,10 @@ is already on origin/main (use --allow-edit N, or GRID_LOG_ALLOW_EDIT=N,M for wr
 prepush, for a deliberate correction), when an entry
 still has the placeholder bullet, or when an index is stale. --fix repairs the first and the
 last automatically; it never pushes, commits or continues a rebase.
+While a merge, rebase or cherry-pick is in progress, --fix only resolves and stages the log/
+conflicts and stops; plain check (the pre-commit hook) checks the resolved state, so the commit
+that concludes the operation passes when that state is valid (owner-PR merges, F-entry
+"Commit hook refused merge conclusions").
 """
 
 import argparse
@@ -534,10 +538,16 @@ def cmd_check(a):
     problems += resolve_conflicts(base, a.fix, numbers, changed_files)
     if not problems and in_merge():
         if a.fix:
+            # --fix numbers, renames and moves entries against HEAD; mid-operation HEAD is not the
+            # commit that will be pushed, so it stops after resolving and staging.
             for p in regenerate():
                 git("add", "--", p.relative_to(ROOT).as_posix())
-        problems.append("a rebase or merge is in progress: `git rebase --continue` (or commit the merge), "
-                        "then run check again")
+            problems.append("a rebase or merge is in progress: `git rebase --continue` (or commit the merge), "
+                            "then run check again")
+        else:
+            # Read-only, as the pre-commit hook runs it: every conflict is resolved, so check the
+            # state the merge, rebase step or cherry-pick is about to commit.
+            notes.append("a rebase, merge or cherry-pick is being concluded: checking the resolved state")
     if problems:
         for p in problems:
             print("FAIL:", p)
