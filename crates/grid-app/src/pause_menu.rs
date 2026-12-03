@@ -36,6 +36,7 @@ pub enum Link {
     Restart,
     Settings,
     RetireRace,
+    QuitToGarage,
     /// `exit`: finish the test drive.
     Exit,
     GhostCar,
@@ -59,6 +60,16 @@ pub const FREE_RACE: [Button; 5] = [
     button(Link::Restart, "pause_mainmenu_button_restart"),
     button(Link::Settings, "pause_mainmenu_button_options"),
     button(Link::RetireRace, "pause_mainmenu_button_retire_race"),
+];
+
+/// Visible race actions in `pause_mainmenu_career_race` without sponsor objectives.
+const CAREER_RACE: [Button; 6] = [
+    FREE_RACE[0],
+    FREE_RACE[1],
+    FREE_RACE[2],
+    FREE_RACE[3],
+    button(Link::RetireRace, "pause_mainmenu_button_retire"),
+    button(Link::QuitToGarage, "pause_mainmenu_button_quit"),
 ];
 
 /// `pause_mainmenu_test_drive`, itemflow order [D].
@@ -220,6 +231,7 @@ pub enum Command {
     Restart,
     RetireRace,
     RetireEvent,
+    QuitToGarage,
     Exit,
     ResetCar,
     /// `instant_replay`: the last 10 s (docs/REPLAY.md); the menu stays
@@ -314,6 +326,8 @@ pub struct PauseMenu {
     /// Where leaving a settings screen saves the options (the app's
     /// `<data dir>/settings.ini`); `None` keeps them for the session (tests).
     pub save_to: Option<std::path::PathBuf>,
+    /// Career owns the event and can keep it open when leaving this race.
+    pub(crate) career: bool,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
     /// Seconds into `restart_darken` after Restart's Yes: the menu stays
@@ -341,6 +355,7 @@ impl PauseMenu {
             undo: values,
             repeat: Repeat::default(),
             save_to: None,
+            career: false,
             sounds: Vec::new(),
             darken: None,
             retiring: false,
@@ -350,6 +365,7 @@ impl PauseMenu {
 
     pub fn buttons(&self) -> &'static [Button] {
         match self.variant {
+            Variant::FreeRace if self.career => &CAREER_RACE,
             Variant::FreeRace => &FREE_RACE,
             Variant::TestDrive => &TEST_DRIVE,
         }
@@ -476,6 +492,7 @@ impl PauseMenu {
                         self.answer = 0;
                     }
                     Link::RetireRace => self.confirm(Confirm::RetireRace),
+                    Link::QuitToGarage => self.confirm(Confirm::Exit),
                     Link::Exit => self.confirm(Confirm::FinishTestDrive),
                     Link::InstantReplay => return Some(Command::InstantReplay),
                     Link::GhostCar => {}
@@ -516,7 +533,8 @@ impl PauseMenu {
                     Confirm::Restart => Command::Restart,
                     Confirm::RetireRace => Command::RetireRace,
                     Confirm::RetireEvent => Command::RetireEvent,
-                    Confirm::FinishTestDrive | Confirm::Exit => Command::Exit,
+                    Confirm::FinishTestDrive => Command::Exit,
+                    Confirm::Exit => Command::QuitToGarage,
                     Confirm::ResetCar => Command::ResetCar,
                 })
             }
@@ -1083,6 +1101,10 @@ pub fn update(
             log("retire-event");
             leave.career_retire_event();
         }
+        Command::QuitToGarage => {
+            log("quit-to-garage");
+            leave.career_save_exit();
+        }
         Command::Exit => {
             log("finish-test-drive");
             leave.event();
@@ -1279,6 +1301,7 @@ fn spawn(
                         padding: UiRect::all(px(24.)),
                         row_gap: px(8.),
                         min_width: px(420.),
+                        max_width: percent(90.),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
@@ -1555,6 +1578,24 @@ mod tests {
     }
 
     #[test]
+    fn career_quit_confirmation_cancels_or_leaves_the_race() {
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        menu.career = true;
+        menu.step(press(|n| n.pause = true));
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.buttons()[menu.main].link, Link::QuitToGarage);
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.screen, Screen::Confirm(Confirm::Exit));
+        menu.step(press(|n| n.left = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), None);
+        assert_eq!(menu.screen, Screen::Main);
+        assert!(menu.open);
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::QuitToGarage));
+        assert!(!menu.open);
+    }
+
+    #[test]
     fn free_race_main_menu_order_and_links() {
         let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
         assert_eq!(menu.step(Nav::default()), None);
@@ -1780,6 +1821,7 @@ mod tests {
             Link::Restart => "restart",
             Link::Settings => "settings",
             Link::RetireRace => "retire_race",
+            Link::QuitToGarage => "exit_confirm",
             Link::Exit => "exit",
             Link::GhostCar => "ghost_car",
         };
@@ -1793,6 +1835,16 @@ mod tests {
                 .collect();
             assert_eq!(screen(id), ours, "{id}");
         }
+        let career: Vec<_> = CAREER_RACE
+            .iter()
+            .map(|b| {
+                let id = if b.link == Link::RetireRace { "retire_confirm" } else { link(b.link) };
+                (id.to_owned(), b.string.to_owned())
+            })
+            .collect();
+        assert_eq!(&screen("pause_mainmenu_career_race")[..career.len()], career);
+        assert_eq!(screen("pause_mainmenu_driver_offers"), career);
+        assert_eq!(screen("pause_mainmenu_intro_race"), career);
         let options = |id: &str| {
             screen(id)
                 .into_iter()

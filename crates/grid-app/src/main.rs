@@ -3646,8 +3646,7 @@ fn scene_app(
                 let status = ffb::install(&mut app, &root, &input_settings, actions.wheel(), field.models[0].stem());
                 println!("drive_force_feedback {status}");
             }
-            // The original's pause menu (docs/PAUSE_MENU.md): Race Day free
-            // race for timed events, test drive for free practice.
+            // The original separates Career, Race Day and Test Drive pause menus.
             let mut menu = pause_menu::PauseMenu::new(
                 if trial_laps.is_some() {
                     pause_menu::Variant::FreeRace
@@ -3658,6 +3657,7 @@ fn scene_app(
                 driving.reset_tracker.is_some(),
                 pause_menu::initial_options(&profile, Some(&actions)),
             );
+            menu.career = career_result.is_some();
             // The original autosaves its profile when a settings screen is
             // left (docs/PAUSE_MENU.md).
             menu.save_to = Some(settings::data_dir().join("settings.ini"));

@@ -39,9 +39,14 @@ with `tools/validate_binxml.py`'s decoder, string scans made with `tools/scan_st
 | `c_` career race | `pause_mainmenu_career_race` | Continue, Instant Replay, Restart Race, Options, Retire, Quit to Garage, Sponsor Objectives |
 | intro / driver offers | `pause_mainmenu_intro_race`, `_driver_offers` | as career, without Sponsor Objectives |
 
-The app starts single races from a launcher, like Race Day. So timed events (races with or
-without opponents) use **free race**. Free practice has no closer original event than the
-**test drive** [I]. Both screens are reproduced exactly. The asset test
+Timed events outside Career (races with or without opponents) use **free race**.
+Free practice has no closer original event than the **test drive** [I].
+Career races use the six visible actions from the unsponsored menu. **Quit to Garage**
+uses `exit_race_confirm` (default Yes); No or Back keeps the race paused, and Yes
+returns to Main without collecting the current round. GRID World then offers Resume.
+[O] This route was observed between the two rounds of Bay Bridge Trophy, including
+Resume after restarting the game: [front-end flow](FRONT_END_FLOW.md).
+The Sponsor Objectives page remains open work. The asset test
 `menus_match_the_original_states_file` compares links, strings and order with `states.bin` [V].
 
 All main menus have the same overlay [D]: select `default_buttontext_select`, back
