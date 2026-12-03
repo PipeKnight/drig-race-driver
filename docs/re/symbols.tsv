@@ -1245,8 +1245,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0062BE40		func	crates/grid-tools/src/series.rs:388 grid-tools::series (in build_field)	docs/SERIES.md:514				0x62BE40: AI liveries in table order.
 0x0062BEE0		func	crates/grid-tools/src/career/field.rs:88 grid-tools::career::field (in ai_cars)			[V]		Legend substitution (0x663D40, 0x62BEE0) [V]: the hired team
 0x0062C140	season_state	func	crates/grid-tools/src/career/state.rs:22 grid-tools::career::state::SeasonState	docs/CAREER_RESEARCH.md:138		[V]	SeasonState	The season state (0x62C140) [V].
+0x0062C1D0	career_region_key	func	crates/grid-tools/src/career/data.rs	docs/FRONT_END_FLOW.md	F1139	[V]		Looks up the region name component for the licence locale key.
 0x0062C270	region_index_valid	func	not ported	docs/CAREER_RESEARCH.md:786		[V]		Who raises them [V]: 0x669060 checks only the ranges (0x62C380 rank <= 3, 0x62C270 region <= 4)
 0x0062C280	career_rank_index	func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:123 ; docs/SPEECH_AUDIO_RESEARCH.md:900		[O]		| isFinalCareerEvent | 0x418560 | block +0x72 | the event is a head-to-head (0x637930) of a tier whose career rank is international (0x637B10 → 0x62C280: roo...
+0x0062C2C0	career_rank_key	func	crates/grid-tools/src/career/state.rs	docs/FRONT_END_FLOW.md	F1139	[V]		Looks up the rank name component for the licence locale key.
+0x0062C370	loading_licence_rank_valid	func	not ported	docs/FRONT_END_FLOW.md	F1139	[V]		Accepts the unsigned rank range 0 to 3 for Last Licence.
 0x0062C380	rank_index_valid	func	not ported	docs/CAREER_RESEARCH.md:786		[V]		Who raises them [V]: 0x669060 checks only the ranges (0x62C380 rank <= 3, 0x62C270 region <= 4)
 0x0062C4A0	total_reputation	func	crates/grid-tools/src/career/state.rs:197 grid-tools::career::state::total_reputation	docs/CAREER_RESEARCH.md:275		[V]		Total reputation: the sum of the five region values (0x62C4A0) [V].
 0x0062C4D0	career_rank_threshold	func	not ported	docs/GARAGE_WORLD.md:37		[V]		[V] The normal phase selection uses the same profile licence countdown as `Career::licence_countdown`. `has_third_garage_licences` (0x4DA510) tests countdown...
@@ -1684,6 +1687,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006AD730	race_intro_candidate_eligible	func	not ported	docs/FRONT_END_FLOW.md:481	F1066	[D]		`0x6AD730` tests eligibility, including the player's class in endurance.
 0x006AEB50	race_intro_choose_speech_queue	func	not ported	docs/FRONT_END_FLOW.md:483	F1066	[D]		`0x6AEB50` limits the standard queue to one distinct car, samples the
 0x006AEF30	replay_controller_input	func	not ported	docs/REPLAY.md:489	F794	[D]		runs 0x6B6250, the terminal-intro tutorial, then the ordinary input 0x6AEF30, which moves time
+0x006AF460	profile_latest_licence	func	crates/grid-tools/src/career/state.rs	docs/FRONT_END_FLOW.md	F1139	[V]		Reads last promotion rank, region and remaining promotion countdown.
 0x006AF7C0	flashback_new	func	crates/grid-tools/src/flashback.rs:57 grid-tools::flashback::new ; crates/grid-app/src/flashback.rs:411 grid-app::flashback ; crates/grid-tools/src/career/rules.rs:119 grid-tools::career::rules::flashback_bonus	docs/FLASHBACK.md:49 ; docs/AI_CHOREOGRAPHER_PORT.md:37 ; docs/CAREER_RESEARCH.md:224	F795 F794 F439	[V]	available_flashbacks new	0x6AA200, from 0x6AF7C0 and `StateNextRace` 0x58ABC0) and the race
 0x006AF900	flashback_manager_reload_thunk	func	not ported	docs/FLASHBACK.md:67	F794	[D]		is reached through the thunk 0x6AF900 only from the race reset 0x65B2C0 (§3.2).
 0x006AF910	flashback_manager_publish_thunk	func	not ported	docs/FLASHBACK.md:57	F795 F794	[D]		thunk 0x6AF910, whose only caller is `StateNextRace`'s enter 0x58ABC0 (vtable 0xCD96E0). That

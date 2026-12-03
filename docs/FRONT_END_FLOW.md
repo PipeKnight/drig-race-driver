@@ -303,6 +303,16 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
 - The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
   returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
   entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+- **Last Licence (slot 29)** [V]: `0x6AF460` supplies the latest licence rank, region and
+  progression countdown from Career profile offsets `+0x168C/+0x1690/+0x1694`.
+  The rank check (`0x62C370`) accepts 0–3 and `0x4E634E` rejects countdowns above 7.
+  The builder uses `license_<rank>` for Rookie and International and
+  `license_<rank>_<region>` for Pro and Expert. It fills `fact_license_details` with
+  `10 − countdown` and `10` (`0x4E63E3–0x4E6468`). [O] A newly founded team in
+  Bay Bridge Trophy showed **Rookie, Licences: 3 / 10**. DRIG records the latest
+  regional promotion on awarding reputation. Saves without that field show the fact
+  when the last licence is recoverable; multiple promoted regions alone do not give
+  their order.
 - Animations [D pssg, F821/F1032]: the glyph's `Anim!1` (14.67 s; translation and rotation of the
   three helpers, `load_top#DiffuseColour`) is a strip of segments. Each `loading_N_in` FEEVENT jumps
   to a frame, triggers `parameters` and runs a `FEPLAYTOTRIGGERS` step 1.333 key seconds further

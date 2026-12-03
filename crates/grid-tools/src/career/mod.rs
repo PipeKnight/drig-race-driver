@@ -786,6 +786,28 @@ mod tests {
     }
 
     #[test]
+    fn last_licence_follows_recent_promotions_and_round_trips() {
+        let cat = tiny();
+        let mut career = founded();
+        assert_eq!(career.licences_held(&cat), 3);
+        assert_eq!(career.last_licence_key(&cat).as_deref(), Some("license_rookie"));
+        career.reputation[Region::Japan as usize] = 250000;
+        career.reputation[Region::Europe as usize] = 79999;
+        assert_eq!(career.last_licence_key(&cat).as_deref(), Some("license_expert_japan"));
+
+        apply_event(&cat, &mut career, 7, &[result(&[P, T])], &plain()).unwrap();
+        let mut loaded = save::read(&save::write(&career).unwrap()).unwrap();
+        assert_eq!(loaded.licences_held(&cat), 6);
+        assert_eq!(loaded.last_licence_key(&cat).as_deref(), Some("license_pro_europe"));
+
+        loaded.last_licence_region = None;
+        assert_eq!(loaded.last_licence_key(&cat), None, "two promoted regions have no known order");
+        loaded.reputation[Region::LeMans as usize] = 1_000_000;
+        assert_eq!(loaded.licences_held(&cat), 10);
+        assert_eq!(loaded.last_licence_key(&cat).as_deref(), Some("license_international"));
+    }
+
+    #[test]
     fn a_season_is_four_events_and_le_mans() {
         let cat = tiny();
         let mut c = founded();

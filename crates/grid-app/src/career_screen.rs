@@ -1311,13 +1311,7 @@ pub fn status_lines(cat: &Catalogue, c: &Career) -> Vec<String> {
             rank_name(c.rank(cat, region))
         ));
     }
-    // The fact's count (7 − countdown) holds only pro, expert and the
-    // Global Race Permit; the rookie licences come with the team.
-    lines.push(format!(
-        "Licences: {} / 7{}",
-        c.licences(cat),
-        if c.team_founded { " (rookie licences held)" } else { "" }
-    ));
+    lines.push(format!("Licences: {} / 10", c.licences_held(cat)));
     let state = match c.season_state() {
         SeasonState::Running => "running",
         SeasonState::LeMansPending => "Le Mans pending",

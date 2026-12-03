@@ -63,7 +63,9 @@ only counts towards the total.
   - Garages: 1 at first, 2 after the first licence, 3 after the fourth (0x4DA640).
   - The International tier is first shown after the fourth licence (`itl_presented_check`) and opens at
     overall rank 3 (`itl_unlocked_check`).
-  - [I] "Licences: [VALUE] / [TOTAL]" = 7 − countdown out of 7; the fact screen's producer was not found.
+  - [V] The Last Licence fact (`0x4E63E3–0x4E6468`) displays 10 − countdown out of 10,
+    counting the three rookie licences too. The career overview uses the same display count;
+    garage and tier progression still use the seven-promotion countdown.
 - Rookie licences in all three regions come with founding the team (0x66F640) [V].
 
 ### 1.3 Tiers [D]

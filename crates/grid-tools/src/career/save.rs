@@ -5,6 +5,7 @@
 //!
 //! Database rows are referred to by their database ids, as the original
 //! does.
+use super::data::Region;
 use super::state::{Career, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
 pub const MAGIC: &str = "grid-career";
@@ -49,6 +50,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
         "reputation {}",
         c.reputation.map(|r| r.to_string()).join(" ")
     ));
+    if let Some(region) = c.last_licence_region {
+        put(format!("last_licence_region {}", region.key()));
+    }
     put(format!("season_number {}", c.season_number));
     put(format!("team_founded {}", c.team_founded as u8));
     put(format!("team_name {}", c.team_name));
@@ -187,6 +191,11 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 for r in &mut c.reputation {
                     *r = num(f.next(), key)?;
                 }
+            }
+            "last_licence_region" => {
+                c.last_licence_region = Some(Region::from_key(rest)
+                    .filter(|region| matches!(region, Region::Europe | Region::UnitedStates | Region::Japan))
+                    .ok_or_else(|| Error(format!("{key}: invalid promotion region")))?);
             }
             "season_number" => c.season_number = num(f.next(), key)?,
             "team_founded" => c.team_founded = flag(f.next(), key)?,

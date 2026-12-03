@@ -190,6 +190,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1139](log/F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
+| [F1138](log/F1138.md) | 2026-12-03 | Restore Career pause Quit to Garage |
 | [F1137](log/F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
 | [F1136](log/F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
 | [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
@@ -248,8 +250,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1082](log/F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
 | [F1081](log/F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
 | [F1080](log/F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
-| [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
-| [F1078](log/F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

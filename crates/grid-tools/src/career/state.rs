@@ -97,6 +97,8 @@ pub struct Career {
     /// Reputation per region: europe, united_states, japan, international,
     /// le_mans (main_career +0x15F4) [V].
     pub reputation: [i64; 5],
+    /// Most recent regional promotion, for the Last Licence loading fact.
+    pub last_licence_region: Option<Region>,
     /// Season number, starting at 1 (main_career +0x1680) [V].
     pub season_number: i32,
     /// The own team exists (founded when the bank reaches
@@ -179,6 +181,7 @@ impl Career {
         Self {
             money: 0,
             reputation: [0; 5],
+            last_licence_region: None,
             season_number: 1,
             team_founded: false,
             team_name: String::new(),
@@ -328,10 +331,49 @@ impl Career {
         7 - earned as i32
     }
 
-    /// Licences held, as the "Licences: [VALUE] / [TOTAL]" fact [I]: 7 −
-    /// countdown out of 7.
+    /// Promotion licences earned after the three starter licences.
     pub fn licences(&self, catalogue: &Catalogue) -> i32 {
         7 - self.licence_countdown(catalogue)
+    }
+
+    /// The display count includes the three licences granted at team founding.
+    pub fn licences_held(&self, catalogue: &Catalogue) -> i32 {
+        if self.team_founded { 10 - self.licence_countdown(catalogue) } else { 0 }
+    }
+
+    fn add_reputation(&mut self, catalogue: &Catalogue, region: Region, amount: i64) {
+        let before = self.rank(catalogue, region);
+        self.reputation[region as usize] += amount;
+        let after = self.rank(catalogue, region);
+        if (1..=2).contains(&after) && after > before {
+            self.last_licence_region = Some(region);
+        }
+    }
+
+    /// Locale key for the most recent licence. Older saves can recover a
+    /// regional promotion if only one region has any promotion licences.
+    pub fn last_licence_key(&self, catalogue: &Catalogue) -> Option<String> {
+        if !self.team_founded {
+            return None;
+        }
+        match self.overall_rank(catalogue) {
+            0 => Some("license_rookie".into()),
+            3 => Some("license_international".into()),
+            _ => {
+                let region = self.last_licence_region.or_else(|| {
+                    let mut promoted = [Region::Europe, Region::UnitedStates, Region::Japan]
+                        .into_iter().filter(|&region| self.rank(catalogue, region) != 0);
+                    let only = promoted.next()?;
+                    promoted.next().is_none().then_some(only)
+                })?;
+                let tier = match self.rank(catalogue, region) {
+                    1 => "pro",
+                    2 => "expert",
+                    _ => return None,
+                };
+                Some(format!("license_{tier}_{}", region.key()))
+            }
+        }
     }
 
     /// Garages: 1, 2 after the first licence, 3 after the fourth (0x4DA640)
@@ -1150,7 +1192,7 @@ fn apply_event_outcome(
         }
     }
     career.count_in_season(SeasonEntry::Event(event.id));
-    career.reputation[tier.region as usize] += payout.reputation();
+    career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();
     career.season_reputation += payout.reputation();
     career.season_event_wins += u32::from(payout.position == Some(0));
@@ -1197,7 +1239,7 @@ pub fn apply_driver_offer(
         payout.driver_offer_bonus = offer.objective_money_bonus;
         payout.driver_offer_reputation = offer.objective_reputation_bonus;
     }
-    career.reputation[tier.region as usize] += payout.reputation();
+    career.add_reputation(catalogue, tier.region, payout.reputation());
     career.completed_offers.insert(offer_id);
     career.count_in_season(SeasonEntry::DriverOffer(offer_id));
     career.season_earnings += payout.money();
