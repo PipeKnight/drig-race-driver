@@ -190,6 +190,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1137](log/F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
 | [F1136](log/F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
 | [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
 | [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
@@ -249,7 +250,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1080](log/F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
 | [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
 | [F1078](log/F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
-| [F1077](log/F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
