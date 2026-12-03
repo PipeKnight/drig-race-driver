@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1131](F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
 | [F1130](F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
 | [F1129](F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 | [F1128](F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |

@@ -189,6 +189,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1131](log/F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
 | [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
 | [F1129](log/F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 | [F1128](log/F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
@@ -248,7 +249,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1074](log/F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
 | [F1073](log/F1073.md) | 2026-12-01 | Trace the race reveal target blend |
 | [F1072](log/F1072.md) | 2026-12-01 | Trace the native Results camera anchor |
-| [F1071](log/F1071.md) | 2026-12-01 | Trace the native pre-race distance animation clock |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

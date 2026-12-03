@@ -830,6 +830,15 @@ plain `cargo test` then, and bin_buffer_upload aborted there (alone, no retry) i
 precheck (`local/prepush/20261202-233041`); test-grid-app now runs through nextest too. The base runs also failed the new scanner test,
 because no config was there; that is the guard working.
 
+Root cause (2026-12-03, log entry "bin_buffer_upload driver crash"): the fault needs a process
+that creates a new wgpu device after earlier ones were dropped. Under CPU load every crashed run
+had already made 4 to 7 devices, never 1, and `WGPU_BACKEND=vulkan` crashed just as often,
+because the NVIDIA Vulkan driver runs through the same nvwgf2umx code. bin_buffer_upload was the
+only test that made a device per app; since F1130 its apps share the live scene's device
+(`RenderCreation::Manual`, as `front_end_host.rs` does): 0/48 crashes under the same load
+that crashed the old binary in 11 of 32 runs. A new device test that builds several
+apps should do the same. The gpu group and the bounded retry stay as a safety net.
+
 ## Build and test cost — 16 October 2026
 
 Owner request: parallel sessions build slowly and load the CPU. Findings and changes:
