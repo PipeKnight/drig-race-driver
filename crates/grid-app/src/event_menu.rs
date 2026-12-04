@@ -1643,7 +1643,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             bevy::window::ExitCondition::OnAllClosed
         },
         ..default()
-    }));
+    }), false);
     // GRID_AUDIO=off: no audio device (silent research runs).
     let plugins = if crate::frame_pacing::audio_off() {
         plugins.disable::<bevy::audio::AudioPlugin>()

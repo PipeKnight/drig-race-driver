@@ -183,7 +183,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         }),
         exit_condition: bevy::window::ExitCondition::DontExit,
         ..default()
-    }));
+    }), false);
     app.add_plugins(
         crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui).disable::<bevy::audio::AudioPlugin>(),
     );

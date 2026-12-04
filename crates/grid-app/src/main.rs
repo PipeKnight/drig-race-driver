@@ -3314,6 +3314,7 @@ fn scene_app(
                 })
                 .disable::<WinitPlugin>()
                 .disable::<bevy::audio::AudioPlugin>(),
+            false,
         ))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -3369,6 +3370,7 @@ fn scene_app(
                 })
                 .disable::<WinitPlugin>()
                 .disable::<bevy::audio::AudioPlugin>(),
+            true,
         ))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
             1.0 / 60.0,
@@ -3435,6 +3437,7 @@ fn scene_app(
                     },
                     ..default()
                 }),
+            !in_career_garage,
         );
         let plugins = if hosted {
             let gpu = if in_career_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
@@ -3473,7 +3476,7 @@ fn scene_app(
     }
     sky_motion_projected::install(&app);
     #[cfg(feature = "dlaa")]
-    native_dlaa::install(&mut app);
+    native_dlaa::install(&mut app, !headless);
     #[cfg(feature = "dlaa")]
     if opaque_conservative_requested {
         opaque_conservative_motion::install(&mut app)?;
@@ -4305,9 +4308,12 @@ fn update_start_lights(
 
 /// Bevy's plugins; with the `profile` feature its log plugin also carries the
 /// per-system span profile (docs/PERFORMANCE.md "Phone bisection").
-fn with_profile(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
+fn with_profile(
+    plugins: bevy::app::PluginGroupBuilder,
+    _temporal_scene: bool,
+) -> bevy::app::PluginGroupBuilder {
     #[cfg(feature = "dlaa")]
-    let plugins = native_dlaa::plugins(plugins);
+    let plugins = native_dlaa::plugins(plugins, _temporal_scene);
     #[cfg(feature = "profile")]
     let plugins = plugins.set(bevy::log::LogPlugin {
         custom_layer: |_| Some(Box::new(span_profile::SpanProfile)),

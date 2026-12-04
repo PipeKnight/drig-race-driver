@@ -3861,7 +3861,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
                 bevy::window::ExitCondition::OnAllClosed
             },
             ..default()
-        }));
+        }), false);
         #[cfg(target_os = "macos")]
         let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
         app.add_plugins(if hosted { crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui) } else { plugins });
