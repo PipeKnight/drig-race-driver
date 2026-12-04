@@ -3736,7 +3736,14 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// Builds the GRID World app without running its event loop.
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
-    let root = crate::game_root(profile.root.clone())?;
+    let root = match crate::game_root(profile.root.clone()) {
+        #[cfg(target_os = "linux")]
+        Err(error) if error.is::<crate::GameInstallNotFound>() => {
+            eprintln!("DRIG: {error}");
+            return Ok(crate::event_menu::missing_install_app(hosted));
+        }
+        root => root?,
+    };
     println!("game_root path={}", root.display());
     let labels = Labels::load(&root);
     let db = grid_tools::read_database(&root)?;

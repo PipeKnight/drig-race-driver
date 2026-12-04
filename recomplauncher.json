@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Race Driver: GRID (2008) PC folder (the Steam install, with grid.exe and cars)",
+      "label": "Your Race Driver: GRID (2008) PC folder (Steam or GOG, with grid.exe and cars)",
       "role": "game",
       "formats": [{ "type": "folder" }],
       "check": { "file": "grid.exe" }
@@ -14,8 +14,8 @@
   ],
   "start": {
     "program": [
-      "DRIG-v0.1.1-windows-x86_64.exe",
-      "DRIG-v0.1.1-linux-x86_64.AppImage",
+      "DRIG-v0.1.2-windows-x86_64.exe",
+      "DRIG-v0.1.2-linux-x86_64.AppImage",
       "drig"
     ],
     "args": ["--game-root", "{input:game}", "--data-dir", "{data}"]

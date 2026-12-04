@@ -3006,7 +3006,7 @@ checksum = "b40ca9252762c466af32d0b1002e91e4e1bc5398f77455e55474deb466355ff5"
 
 [[package]]
 name = "grid-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bevy",
  "cpal",
@@ -3025,14 +3025,14 @@ dependencies = [
 
 [[package]]
 name = "grid-formats"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "quick-xml",
 ]
 
 [[package]]
 name = "grid-probes"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gilrs",
  "grid-formats",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "grid-tools"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bevy_tasks",
  "grid-formats",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "grid-world"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "guillotiere"

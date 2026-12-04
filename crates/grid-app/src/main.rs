@@ -607,17 +607,26 @@ fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error
         }
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
-        None => grid_tools::install::discover_desktop().map_err(
-            |tried| {
-                format!(
-                    "GRID was not found automatically ({tried:?}); set [game] root in the settings file or pass --game-root"
-                )
-            },
-        )?,
+        None => grid_tools::install::discover_desktop().map_err(GameInstallNotFound)?,
     };
     install_mods(&root);
     Ok(root)
 }
+
+#[derive(Debug)]
+struct GameInstallNotFound(Vec<PathBuf>);
+
+impl std::fmt::Display for GameInstallNotFound {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "GRID was not found automatically ({:?}); set [game] root in the settings file or pass --game-root",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for GameInstallNotFound {}
 
 fn not_an_install(root: &Path) -> String {
     format!(

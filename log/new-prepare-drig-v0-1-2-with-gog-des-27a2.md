@@ -1,0 +1,4 @@
+Fnew-prepare-drig-v0-1-2-with-gog-des-27a2 Prepare DRIG v0.1.2 with GOG desktop support (2026-12-04, Codex).
+- GOG desktop support from F1085 leads the release, following Q24 and issue #93. The tested GOG executable has 4,199,424 bytes, matching the size in issue #101. Android still requires the 14,476,288-byte Steam executable. Matching the reported size does not establish a matching hash.
+- Updated the workspace and RecompLauncher manifest to v0.1.2. Ported the XKB bundling, glibc check and offline setup screen from the v0.1.1 AppImage update to the current main and kept the updater-compatible Linux filename. The Linux setup screen also covers the normal start through the Career host.
+- The release branch packages Linux on Ubuntu 22.04 and macOS on Apple Silicon, alongside the local Windows and signed Android packaging. Record final verdicts, hashes and published URLs in a follow-up entry.

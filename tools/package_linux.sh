@@ -4,14 +4,14 @@
 # Runs inside Linux from a clean source checkout on a Linux filesystem; on the build PC
 # tools/package_linux.ps1 syncs a commit into WSL2 and runs this under the build lock.
 #
-#   tools/package_linux.sh --version 0.1.1 --out DIR --tools DIR [--no-build] [--allow-dirty]
+#   tools/package_linux.sh --version 0.1.2 --out DIR --tools DIR [--no-build] [--allow-dirty]
 #                          [--cargo-args "ARGS"]
 #
 # --tools DIR caches the pinned appimagetool and AppImage runtime (downloaded from their official
 # GitHub releases when missing; every use checks the SHA-256 below). Writes into --out:
 #   DRIG-vVERSION-linux-x86_64.tar.gz   folder with drig, LICENSE, LICENSES/, README.txt, build.json,
 #                                       recomplauncher.json (docs/RECOMPLAUNCHER.md)
-#   DRIG-vVERSION-linux-x86_64.AppImage the same files in an AppImage (type 2, squashfs); its
+#   DRIG-vVERSION-linux-x86_64.AppImage       the same files in an AppImage (type 2, squashfs); its
 #                                       recomplauncher.json sits at the AppDir root
 #   SHA256SUMS.txt                      lines for both, replacing older lines of the same names
 # No game files are included. Ends with one VERDICT line.
@@ -46,7 +46,7 @@ done
 if ! command -v cargo >/dev/null && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
 fi
-for tool in cargo rustc git curl file readelf python3 sha256sum; do
+for tool in cargo rustc git curl file readelf python3 sha256sum ldconfig; do
     command -v "$tool" >/dev/null || { echo "VERDICT fail: $tool not found" >&2; exit 2; }
 done
 
@@ -93,10 +93,13 @@ file -b "$binary" | grep -q "ELF 64-bit LSB pie executable, x86-64" || {
     echo "VERDICT fail: $binary is not an x86-64 ELF executable" >&2; exit 5; }
 # Required glibc: the newest version needed without the WEAK flag (std references
 # pidfd_spawnp@GLIBC_2.39 weakly and falls back when the loader lacks it).
-glibc=$(readelf -V "$binary" | awk '/Name: GLIBC_/ && /Flags: none/ {print $3}' \
-    | sort -t. -k1,1 -k2,2n -k3,3n -u | tail -1)
+required_glibc() {
+    readelf -V "$@" | awk '/Name: GLIBC_/ && /Flags: none/ {print $3}' | sort -V | tail -1
+}
+glibc=$(required_glibc "$binary")
 
 name="DRIG-v$version-linux-x86_64"
+appimage_name="$name.AppImage"
 stage="$work/$name"
 mkdir -p "$stage"
 install -m 755 "$binary" "$stage/drig"
@@ -134,7 +137,7 @@ Data:       settings, records, replays and logs stay next to the program (portab
 
 Needs:      x86_64, glibc ${glibc#GLIBC_} or newer, a Vulkan driver (Mesa or the GPU vendor's),
             X11 or Wayland, ALSA (PulseAudio and PipeWire provide it). The AppImage needs
-            FUSE 2 (libfuse2) or: ./DRIG-v$version-linux-x86_64.AppImage --appimage-extract-and-run
+            FUSE 2 (libfuse2) or: ./$appimage_name --appimage-extract-and-run
 
 License: GPL-3.0-or-later (LICENSE); third-party notices in LICENSES/.
 Source: https://github.com/PipeKnight/drig-race-driver
@@ -143,7 +146,7 @@ EOF
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 tarball="$out/$name.tar.gz"
-appimage="$out/$name.AppImage"
+appimage="$out/$appimage_name"
 rm -f "$tarball" "$appimage"
 find "$stage" -exec touch -h -d "@$epoch" {} +
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -C "$work" -cf - "$name" \
@@ -151,11 +154,34 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -C "$work"
 
 # AppImage: the same files under usr/, a desktop entry and the icon at the AppDir root.
 appdir="$work/AppDir"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/share/doc/drig"
+mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/doc/drig"
 install -m 755 "$stage/drig" "$appdir/usr/bin/drig"
 cp -r "$stage/LICENSE" "$stage/LICENSES" "$stage/README.txt" "$stage/build.json" "$appdir/usr/share/doc/drig/"
 install -m 644 crates/grid-app/assets/macos/DRIG.png "$appdir/drig.png"
 install -m 644 "$stage/recomplauncher.json" "$appdir/recomplauncher.json"
+# winit opens XKB at runtime, so ldd on the player alone cannot find it.
+# Include the matching XKB libraries and their XCB extension, but leave the
+# host display server, C library, and graphics drivers to the host distro.
+libraries=$(ldconfig -p)
+for pair in libxkbcommon.so.0:libxkbcommon0 libxkbcommon-x11.so.0:libxkbcommon-x11-0 libxcb-xkb.so.1:libxcb-xkb1; do
+    soname=${pair%:*}
+    package=${pair#*:}
+    library=$(awk -v name="$soname" '$1 == name && /x86-64/ && !found {print $NF; found = 1}' <<< "$libraries")
+    copyright="/usr/share/doc/$package/copyright"
+    if [ ! -r "$library" ] || [ ! -r "$copyright" ]; then
+        echo "VERDICT fail: install $package and its copyright file (docs/LINUX.md)" >&2
+        exit 5
+    fi
+    install -m 755 "$library" "$appdir/usr/lib/$soname"
+    install -m 644 "$copyright" "$appdir/usr/share/doc/drig/LICENSES/$package.txt"
+done
+appimage_glibc=$(required_glibc "$binary" "$appdir"/usr/lib/*.so.*)
+if [ "$(printf '%s\n' "$appimage_glibc" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+    echo "VERDICT fail: AppImage requires $appimage_glibc; use the Ubuntu 22.04 build environment (docs/LINUX.md)" >&2
+    exit 5
+fi
+sed -i "s/\"min_glibc\": \"${glibc#GLIBC_}\"/\"min_glibc\": \"${appimage_glibc#GLIBC_}\"/" \
+    "$appdir/usr/share/doc/drig/build.json"
 cat > "$appdir/drig.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -172,6 +198,7 @@ EOF
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$here/usr/bin/drig" "$@"
 EOF
 chmod 755 "$appdir/AppRun"
@@ -182,10 +209,10 @@ ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$work/appimagetool" --no-appstream \
 
 sums="$out/SHA256SUMS.txt"
 touch "$sums"
-grep -v -F -e "  $name.tar.gz" -e "  $name.AppImage" "$sums" > "$work/sums" || true
-(cd "$out" && sha256sum "$name.tar.gz" "$name.AppImage") >> "$work/sums"
+awk -v tarball="$name.tar.gz" -v image="$appimage_name" '$2 != tarball && $2 != image' "$sums" > "$work/sums"
+(cd "$out" && sha256sum "$name.tar.gz" "$appimage_name") >> "$work/sums"
 sort -k2 "$work/sums" > "$sums"
 echo "built $revision dirty=$dirty min_glibc=${glibc#GLIBC_} appimagetool=$APPIMAGETOOL_VERSION runtime=$RUNTIME_VERSION"
-grep -F -e "$name.tar.gz" -e "$name.AppImage" "$sums"
+grep -F -e "$name.tar.gz" -e "$appimage_name" "$sums"
 ls -l "$tarball" "$appimage" | awk '{print $5, $NF}'
 echo "VERDICT pass out=$out"
