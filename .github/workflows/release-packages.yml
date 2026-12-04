@@ -62,7 +62,8 @@ jobs:
           trap 'kill "$xvfb" 2>/dev/null || true; cat /tmp/xvfb.log' EXIT
           display=$(timeout 15s head -n1 /tmp/x-display)
           test -n "$display"
-          export DISPLAY="$display"
+          export DISPLAY=":$display"
+          timeout 8s xdpyinfo >/dev/null
           timeout -k 5s 45s "${image[0]}" --appimage-extract-and-run \
             --data-dir /tmp/drig-data >/tmp/drig.log 2>&1 &
           game=$!

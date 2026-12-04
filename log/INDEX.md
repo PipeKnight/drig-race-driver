@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1143](F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 | [F1142](F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
 | [F1141](F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
 | [F1140](F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |

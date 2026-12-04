@@ -125,6 +125,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Earlier foundations are indexed in G379–G383 for DLAA hints, crowd readers, lamp ownership and source lighting.
 
 ### Android and platforms
+- [v0.1.2](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.2) is the Latest public release (2026-12-04, F1143). The Android importer accepts the supported GOG build, and the complete 1,957-file import passed desktop JVM tests with the original Steam and GOG data.
 - Desktop (#93): Steam remains the default when both installs are present; Windows can find the registered GOG build. The shared physics parameter reader derives identical BP01, DF01 and CD01 from either executable; see [settings](docs/SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe).
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
@@ -190,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1143](log/F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 | [F1142](log/F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
 | [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
 | [F1140](log/F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
@@ -249,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1086](log/F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
 | [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
 | [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
-| [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
