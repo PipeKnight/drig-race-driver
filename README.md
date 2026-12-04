@@ -193,7 +193,7 @@ Files placed in a `mods` folder next to your settings (one subfolder per mod, ho
 
 ### Android
 
-The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own copy. See [docs/ANDROID.md](docs/ANDROID.md). From v0.1.1 the release carries a signed APK: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
+The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own Steam or supported GOG copy. See [docs/ANDROID.md](docs/ANDROID.md). From v0.1.1 the release carries a signed APK: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
 
 ### macOS
 

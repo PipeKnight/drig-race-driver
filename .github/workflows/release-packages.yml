@@ -109,3 +109,37 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and verify Windows packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GRID_BUILD_REVISION = (git rev-parse --short=12 HEAD).Trim()
+          cargo build --release --locked -p grid-app --bin grid-app --no-default-features --target-dir target/player
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Select-String -LiteralPath Cargo.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
+          $out = Join-Path $env:RUNNER_TEMP 'drig-release'
+          pwsh -NoProfile -File tools/package_desktop.ps1 -NoBuild -OutDir $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $out "DRIG-v$version-windows-x86_64.exe"
+          $reported = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $reported -ne "DRIG $version (revision $env:GRID_BUILD_REVISION)") {
+            throw "Unexpected player version $reported"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drig-windows-x86_64
+          path: |
+            ${{ runner.temp }}/drig-release/*.exe
+            ${{ runner.temp }}/drig-release/*.zip
+            ${{ runner.temp }}/drig-release/*-LICENSES.txt
+          if-no-files-found: error
+          compression-level: 0

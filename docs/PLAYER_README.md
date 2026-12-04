@@ -11,7 +11,7 @@ DRIG is an independent, open-source engine for Race Driver: GRID (2008),
 written in Rust. It is not made, endorsed or supported by Codemasters.
 
 No game data is included. DRIG reads the files of your own purchased copy of
-GRID for Windows from Steam or GOG where it is installed. Android imports the Steam edition.
+GRID for Windows from Steam or GOG. On Android, copy that installation to your phone and select its folder.
 
 ## Start
 
@@ -56,10 +56,10 @@ it, copy settings.ini and the playtest folder from there into DRIG-data.
 
 ## Changes in v0.1.2
 
-- **GOG on desktop.** DRIG can start races with the supported GOG offline edition of GRID
+- **GOG on desktop and Android.** DRIG accepts the GOG offline edition of GRID
   (build 50950840988584044). Windows finds a registered GOG install when Steam GRID is absent.
   Use an explicit game folder to select GOG on Linux or when both editions are installed.
-  On Android, the importer still requires the Steam edition (issue #101).
+  On Android, choose the copied GOG game folder just as you would a Steam installation.
 - **Career.** Open GRID World from the main menu. Continue a saved event, advance to the next
   round from Results and quit to the garage from the pause menu.
 - **Linux.** The AppImage bundles the XKB libraries needed by X11, and DRIG shows setup

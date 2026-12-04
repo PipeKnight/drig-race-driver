@@ -89,10 +89,17 @@ public class GridImporterTest {
     }
 
     private GridImporter.Manifest manifest(String version) throws Exception {
+        return manifest(version, null);
+    }
+
+    private GridImporter.Manifest manifest(String version, byte[] alternative) throws Exception {
         StringBuilder text = new StringBuilder("grid-import 1\nversion " + version + "\n");
         for (Map.Entry<String, byte[]> file : game.entrySet()) {
             text.append(file.getValue().length).append('\t').append(sha(file.getValue()))
                     .append('\t').append(file.getKey()).append('\n');
+        }
+        if (alternative != null) {
+            text.append(alternative.length).append('\t').append(sha(alternative)).append("\tgrid.exe\n");
         }
         return GridImporter.parse(new StringReader(text.toString()));
     }
@@ -239,6 +246,76 @@ public class GridImporterTest {
     }
 
     @Test
+    public void alternativeExecutableUsesItsOwnSizeHashAndProgress() throws Exception {
+        byte[] alternative = bytes("MZ alternative");
+        GridImporter.Manifest manifest = manifest("v1", alternative);
+        File picked = copyGame(temp.newFolder("picked"), true);
+        File exe = new File(picked, "GRID.EXE");
+        Files.write(exe.toPath(), alternative);
+        File data = temp.newFolder("data");
+
+        // A provider can omit the size, as some SAF providers do.
+        FileTree tree = new FileTree(picked) {
+            @Override
+            public List<GridImporter.Node> children(GridImporter.Node directory) {
+                List<GridImporter.Node> children = super.children(directory);
+                children.replaceAll(node -> node.name.equals("GRID.EXE")
+                        ? new GridImporter.Node(node.id, node.name, false, -1) : node);
+                return children;
+            }
+        };
+        GridImporter.Resolver resolver = GridImporter.locate(tree);
+        GridImporter.Check check = GridImporter.check(resolver, manifest);
+        assertTrue(check.ok());
+        assertEquals(manifest.entries.size(), check.manifest.entries.size());
+        assertEquals(manifest.totalBytes() - game.get("grid.exe").length + alternative.length,
+                check.manifest.totalBytes());
+
+        assertTrue(GridImporter.copy(resolver, check.manifest, data, false, NO_PROGRESS).isEmpty());
+        assertArrayEquals(alternative, read(new File(data, "Grid/grid.exe")));
+        assertEquals(0, GridImporter.remainingBytes(data, GridImporter.resumeManifest(data, manifest)));
+        GridImporter.finish(data, check.manifest, SETTINGS);
+        assertTrue(GridImporter.upToDate(data, manifest));
+    }
+
+    @Test
+    public void alternativeSizeAloneDoesNotAcceptTheExecutable() throws Exception {
+        byte[] alternative = bytes("MZ alternative");
+        GridImporter.Manifest manifest = manifest("v1", alternative);
+        File picked = copyGame(temp.newFolder("picked"), false);
+        Files.write(new File(picked, "grid.exe").toPath(), bytes("MZ Alternative"));
+        GridImporter.Resolver resolver = GridImporter.locate(new FileTree(picked));
+        GridImporter.Check check = GridImporter.check(resolver, manifest);
+        assertTrue(check.ok());
+
+        File data = temp.newFolder("data");
+        assertEquals(Collections.singletonList("grid.exe"),
+                GridImporter.copy(resolver, check.manifest, data, false, NO_PROGRESS));
+        assertFalse(new File(data, "Grid/grid.exe").exists());
+    }
+
+    @Test
+    public void choosingAnotherEditionAfterAnInterruptedImportReplacesOnlyTheExecutable() throws Exception {
+        byte[] alternative = bytes("MZ alternative");
+        GridImporter.Manifest manifest = manifest("v1", alternative);
+        File picked = copyGame(temp.newFolder("picked"), false);
+        File data = temp.newFolder("data");
+        FileTree tree = new FileTree(picked);
+        GridImporter.Resolver resolver = GridImporter.locate(tree);
+        GridImporter.copy(resolver, GridImporter.check(resolver, manifest).manifest, data, false, NO_PROGRESS);
+        assertTrue(GridImporter.interrupted(data, manifest));
+
+        Files.write(new File(picked, "grid.exe").toPath(), alternative);
+        tree.opened.clear();
+        resolver = GridImporter.locate(tree);
+        GridImporter.Check check = GridImporter.check(resolver, manifest);
+        assertTrue(check.ok());
+        assertTrue(GridImporter.copy(resolver, check.manifest, data, false, NO_PROGRESS).isEmpty());
+        assertEquals(Collections.singletonList("grid.exe"), tree.opened);
+        assertArrayEquals(alternative, read(new File(data, "Grid/grid.exe")));
+    }
+
+    @Test
     public void finishKeepsAnEditedSettingsFileAndANewImportClearsTheMarker() throws Exception {
         GridImporter.Manifest manifest = manifest("v1");
         File data = temp.newFolder("data");
@@ -287,10 +364,11 @@ public class GridImporterTest {
                     }
                 });
         assertNotNull(resolver);
-        assertTrue(GridImporter.check(resolver, manifest).ok());
+        GridImporter.Check check = GridImporter.check(resolver, manifest);
+        assertTrue(check.ok());
         File data = temp.newFolder("data");
-        assertTrue(GridImporter.copy(resolver, manifest, data, false, NO_PROGRESS).isEmpty());
-        GridImporter.finish(data, manifest, SETTINGS);
+        assertTrue(GridImporter.copy(resolver, check.manifest, data, false, NO_PROGRESS).isEmpty());
+        GridImporter.finish(data, check.manifest, SETTINGS);
         assertTrue(GridImporter.upToDate(data, manifest));
     }
 
@@ -298,11 +376,12 @@ public class GridImporterTest {
     public void theCommittedManifestParses() throws Exception {
         GridImporter.Manifest manifest = committed();
         assertEquals(64, manifest.version.length());
-        boolean exe = false;
-        for (GridImporter.Entry entry : manifest.entries) {
-            exe |= entry.path.equals("grid.exe");
-        }
-        assertTrue(exe);
+        GridImporter.Manifest gog = manifest.forExecutableSize(4199424);
+        assertEquals(manifest.entries.size(), gog.entries.size());
+        assertEquals(14476288 - 4199424, manifest.totalBytes() - gog.totalBytes());
+        assertEquals("40350b08351e2968c6bee9bfd4d492fa14f34f643d9433301d8a6538e2996dc4",
+                gog.entries.stream().filter(entry -> entry.path.equals("grid.exe"))
+                        .findFirst().get().sha256);
         assertNotNull(manifest.entries.get(0).sha256);
     }
 }
