@@ -21,8 +21,11 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
           printf '%s\n' "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          sdkmanager --channel=3 'platforms;android-36' 'build-tools;36.1.0' 'ndk;30.0.16248370'
-          printf 'ANDROID_NDK_HOME=%s/ndk/30.0.16248370\n' "$ANDROID_HOME" >> "$GITHUB_ENV"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.1.0/zipalign"
+          ndk="$ANDROID_HOME/ndk/30.0.16248370"
+          test -f "$ndk/source.properties"
+          printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK_ROOT=%s\n' "$ndk" "$ndk" >> "$GITHUB_ENV"
           rustup toolchain install
           rustup target add aarch64-linux-android
           cargo install --locked cargo-ndk --version 4.1.2
