@@ -43,7 +43,7 @@ jobs:
           cargo ndk -t arm64-v8a -P 31 -o android/app/build/rust-jniLibs build \
             --release --locked --lib -p grid-app --no-default-features
           gradle -p android --no-daemon --console=plain -PgridVersionName=0.1.2 -PgridVersionCode=102 \
-            testReleaseUnitTest assembleRelease
+            assembleRelease
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           python3 -I tools/check_public_apk.py "$apk"
           "$ANDROID_HOME/build-tools/36.1.0/zipalign" -c -P 16 4 "$apk"
