@@ -1,0 +1,53 @@
+name: Build unsigned Android release
+
+on:
+  push:
+    branches: [release/android-v0.1.2]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 2f8c62d836efc2e4208545949719413223f13ab7
+      - name: Install release tools
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          sdkmanager --channel=3 'platforms;android-36' 'build-tools;36.1.0' 'ndk;30.0.16248370'
+          printf 'ANDROID_NDK_HOME=%s/ndk/30.0.16248370\n' "$ANDROID_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          cargo install --locked cargo-ndk --version 4.1.2
+          gradle_url=https://services.gradle.org/distributions/gradle-9.8.1-bin.zip
+          gradle_archive="$RUNNER_TEMP/gradle-9.8.1-bin.zip"
+          curl -fsSL --retry 3 "$gradle_url" -o "$gradle_archive"
+          printf '%s  %s\n' "$(curl -fsSL --retry 3 "$gradle_url.sha256")" "$gradle_archive" | sha256sum -c
+          unzip -q "$gradle_archive" -d "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/gradle-9.8.1/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and verify the unsigned player
+        run: |
+          export GRID_BUILD_REVISION=$(git rev-parse --short=12 HEAD)
+          test "$GRID_BUILD_REVISION" = 2f8c62d836ef
+          cargo ndk -t arm64-v8a -P 31 -o android/app/build/rust-jniLibs build \
+            --release --locked --lib -p grid-app --no-default-features
+          gradle -p android --no-daemon --console=plain -PgridVersionName=0.1.2 -PgridVersionCode=102 \
+            testReleaseUnitTest assembleRelease
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 -I tools/check_public_apk.py "$apk"
+          "$ANDROID_HOME/build-tools/36.1.0/zipalign" -c -P 16 4 "$apk"
+          cp "$apk" "$RUNNER_TEMP/grid-$GRID_BUILD_REVISION-player-unsigned.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drig-android-arm64-unsigned
+          path: ${{ runner.temp }}/grid-*-player-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
