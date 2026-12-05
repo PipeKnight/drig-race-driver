@@ -10,7 +10,7 @@ An Intel + NVIDIA PC can exercise the same Windows window, graphics backends, tr
 
 1. Download the Windows `.exe` files from [v0.1.1](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.1) and [v0.1.2](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.2). Put them in the same folder and open PowerShell there. For the two-version comparison, use the same unmodified Steam GRID installation for both versions.
 2. Set `$gridRoot` below to the folder containing `grid.exe`. Record the Windows build (`winver`), GPU model and graphics driver version once. Keep the driver, refresh rate and Windows graphics settings fixed for the first pass. Leave `TdrDelay` at its normal setting.
-3. Paste the helper into PowerShell, then run each row separately. In **Race Day**, choose the event from the row, the first Le Mans layout (`tracks/europe/le_mans/route_0`), Dallara Formula 3 (`df3`) and two laps. For Open Wheel, use the same difficulty and grid position in each run. After pressing **Go to Race**, wait for the race to appear, then drive through the start and first corner. If the screen stays black, record how long it lasted and whether the app or the desktop responds before closing or recovering the app.
+3. Paste the helper into PowerShell, then run each row separately. In **Race Day**, choose the event from the row, the first Le Mans layout (`tracks/europe/le_mans/route_0`), Dallara Formula 3 (`df3`) and two laps. For Open Wheel, use the same difficulty and grid position in each run. After pressing **Go to Race**, wait for the race to appear, then drive through the start and first corner and exit DRIG to finish the row. If the screen stays black, record how long it lasted and whether the app or the desktop responds before closing or recovering the app.
 
 ```powershell
 $gridRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Grid'
@@ -57,7 +57,7 @@ function Invoke-Drig103 {
 | Vulkan, Time Trial | `Invoke-Drig103 0.1.1 vulkan solo off` | Player only |
 | DX12, Time Trial | `Invoke-Drig103 0.1.1 dx12 solo high` | Player only |
 
-The Vulkan report had shadows Off and the DX12 report had shadows High. If results differ between backends, repeat the relevant rows with the same shadow setting before attributing the difference to the backend. `--quality off` controls shadows. Repeat the matrix with `0.1.2` in the same session after finishing v0.1.1. If all rows pass, run Open Wheel once more on each backend because the reported failures were intermittent. Each command launches a fresh process with a separate DRIG data folder. The graphics driver's shader cache can survive process restarts.
+The Vulkan report had shadows Off and the DX12 report had shadows High. If results differ between backends, repeat the relevant rows with the same shadow setting before attributing the difference to the backend. `--quality off` controls shadows. Repeat the matrix with `0.1.2` in the same session after finishing v0.1.1. If all rows pass, run Open Wheel once more on each backend to check for variation between launches. Each command launches a fresh process with a separate DRIG data folder. The graphics driver's shader cache can survive process restarts.
 
 ## What to save
 
