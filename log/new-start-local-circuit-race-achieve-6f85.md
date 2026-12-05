@@ -1,0 +1,4 @@
+Fnew-start-local-circuit-race-achieve-6f85 Start local circuit race achievements (2026-12-02, Mac).
+- [Achievement reference](../docs/ACHIEVEMENTS.md) maps all 54 Xbox 360 milestones in reference order, with the original published lists linked. The first DRIG milestones use local authored IDs for a classified circuit finish and a win in a real race with opponents.
+- The race result path records each eligible unlock at most once using exclusive file creation. The first pass is scoped to ordinary Race Day and career circuit races. Scripted and autopilot sessions are excluded. This does not yet include a UI, launcher reporting, or online-equivalent trophies.
+- Verified both milestone unit tests and the player build/test-target type check on macOS. A manual race-level exercise remains outstanding.

@@ -103,6 +103,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 
 ## Events, race rules, career and series
 
+- [ACHIEVEMENTS.md](ACHIEVEMENTS.md) DRIG achievements and the Xbox 360 reference — The Xbox 360 release has 50 base achievements (1,000 G) and four more in the 8 Ball Pack (100 G).
 - [CAMERA_COCKPIT_PLAN.md](CAMERA_COCKPIT_PLAN.md) Camera and cockpit roadmap — This is graphics-worktree scope; physics remains read-only input.
 - [CAMERA_VIEWS.md](CAMERA_VIEWS.md) In-race camera views (F349) — The playable app now shows the original's in-race views of the player's car, read from the car's shipped …
 - [CAREER_LOCATIONS.md](CAREER_LOCATIONS.md) Career locations: Washington GP and the Haruna head-to-head roads (F520) — Static data and headless races only; the original game was not launched.

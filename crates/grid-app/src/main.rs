@@ -191,6 +191,7 @@ mod opaque_conservative_motion;
 mod livery_carousel;
 mod particles;
 mod pause_menu;
+mod achievements;
 mod post_race;
 mod results_art;
 mod ornament_lod;
