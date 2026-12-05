@@ -190,6 +190,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     crate::ui_font::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
         .insert_resource(Text2Show(text))
+        .add_systems(PreStartup, crate::texture_upload::prepare_loading_images)
         .add_systems(Startup, spawn)
         .add_systems(Update, (advance.in_set(ProgressUpdate), animate).chain());
     let shot_name = match career.as_ref() {

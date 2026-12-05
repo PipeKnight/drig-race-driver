@@ -191,6 +191,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1144](log/F1144.md) | 2026-12-05 | Convert loading-screen textures for devices without BC |
 | [F1143](log/F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 | [F1142](log/F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
 | [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
@@ -250,7 +251,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1087](log/F1087.md) | 2026-12-01 | Share ordinary offline starts and layer the Results board backdrop |
 | [F1086](log/F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
 | [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
-| [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
