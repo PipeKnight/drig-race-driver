@@ -1568,7 +1568,7 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     let layouts = loading_layouts(&scene).unwrap();
     let bytes = grid_formats::game_fs::read(root.join(BUNDLE)).unwrap();
     let bundle = pssg::read_tree(&bytes).unwrap();
-    let _ = layout_textures(&layouts, &bundle).unwrap();
+    let _ = layout_textures(&layouts, &bundle, true).unwrap();
     let _ = layout_fonts(&root, &layouts).unwrap();
     let loading_root = scene.node("loading_root").unwrap();
     let position = |name| {
