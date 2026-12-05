@@ -170,6 +170,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [GRAPHICS_ROADMAP_RU.md](GRAPHICS_ROADMAP_RU.md) План улучшения графики GRID — 1.
 - [GRAPHICS_ROUTE_AUDIT.md](GRAPHICS_ROUTE_AUDIT.md) Graphics route audit — A rerunnable check of the normal playable picture on every raceable route.
 - [GRAPHICS_STATE_HISTORY.md](GRAPHICS_STATE_HISTORY.md) Graphics state history, G310–G376 — The Graphics bullets of [PROJECT_LOG.md](../PROJECT_LOG.md) "Current state" from 27 October to 1 November 2026, moved …
+- [GRAPHICS_WINDOWS_GPU_TRIAGE.md](GRAPHICS_WINDOWS_GPU_TRIAGE.md) Windows GPU triage for Le Mans race startup — Run the same Le Mans event through Vulkan and DX12 on Windows to investigate the race startup failure in …
 - [GRASS_RENDERING.md](GRASS_RENDERING.md) Grass cutout/shading diagnosis — 17 October2026, owner-reported black dots/strokes in native4K far-view crops.
 - [GRID_IMAGE_FORMATION.md](GRID_IMAGE_FORMATION.md) Original GRID image formation: Donington research — Purchased inputs are read-only.
 - [GROUND_EFFECTS_RESEARCH.md](GROUND_EFFECTS_RESEARCH.md) Ground effects: skid marks, wheel kick-up and ground cover — Recorded 15 October 2026 (F306).
