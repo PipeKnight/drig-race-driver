@@ -1,6 +1,8 @@
 //! Base RGBA filtering for native DLAA glazing with stock fallback.
 #[path = "native_glazing_pipeline.rs"]
 mod pipeline;
+#[path = "native_glazing_motion_material.rs"]
+mod motion;
 use bevy::{
     anti_alias::dlss::{Dlss, DlssPerfQualityMode, DlssSuperResolutionSupported},
     asset::{AssetEventSystems, AssetId, UntypedAssetId},
@@ -110,6 +112,9 @@ pub(super) fn install(
                 .after(RenderSystems::QueueMeshes)
                 .before(RenderSystems::QueueSweep),
         );
+    if crate::dev::var("GRID_DLAA_GLASS_MOTION").as_deref() != Ok("off") {
+        motion::install(app, zero)?;
+    }
     Ok(())
 }
 

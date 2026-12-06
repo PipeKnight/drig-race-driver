@@ -305,7 +305,7 @@ pub(crate) fn barrier(
     }
     Ok(())
 }
-fn copy_item(item: &Transparent3d) -> Transparent3d {
+pub(crate) fn copy_item(item: &Transparent3d) -> Transparent3d {
     Transparent3d {
         sorting_info: item.sorting_info,
         distance: item.distance,

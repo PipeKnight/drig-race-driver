@@ -185,6 +185,8 @@ mod name_tag;
 #[cfg(feature = "dlaa")]
 mod native_dlaa;
 #[cfg(feature = "dlaa")]
+mod native_thin_geometry;
+#[cfg(feature = "dlaa")]
 mod native_glazing;
 #[cfg(feature = "dlaa")]
 mod opaque_conservative_motion;
@@ -3476,7 +3478,7 @@ fn scene_app(
     }
     sky_motion_projected::install(&app);
     #[cfg(feature = "dlaa")]
-    native_dlaa::install(&mut app, !headless);
+    native_dlaa::install(&mut app, !headless, graphics.anti_aliasing == 3);
     #[cfg(feature = "dlaa")]
     if opaque_conservative_requested {
         opaque_conservative_motion::install(&mut app)?;
