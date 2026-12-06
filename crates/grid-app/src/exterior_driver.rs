@@ -37,6 +37,8 @@ use bevy::{
 use grid_formats::{binxml, jpk};
 use std::{collections::BTreeMap, error::Error, path::Path};
 
+pub(crate) mod body;
+
 /// The `lod_setting` names, in the parser's set order (0x848E50).
 const SETS: [&str; 7] = ["default", "low", "medium", "high", "ultra", "replay", "FE"];
 /// characterQuality, the "vehicleDrivers" option: the shipped default 2,
@@ -112,6 +114,8 @@ pub fn slot(level: usize, slots: &[u32]) -> Option<u32> {
 pub struct Pending {
     model: Model,
     caps: Caps,
+    /// The fixed viewer uses the installed Neutral pose on its focus car.
+    viewer: Option<(Mat4, Vec<Mat4>)>,
     /// Opponent cars: index, model-frame placement (the car's model offset),
     /// Neutral pose; `None` when the car has no driver clips.
     opponents: Vec<(usize, Mat4, Option<Neutral>)>,
@@ -147,7 +151,23 @@ pub fn prepare(
         opponents.len(),
         opponents.iter().filter(|o| o.2.is_some()).count()
     );
-    Ok(Some(Pending { model, caps, opponents, suits }))
+    Ok(Some(Pending { model, caps, viewer: None, opponents, suits }))
+}
+
+pub fn prepare_viewer(
+    root: &Path,
+    stem: &str,
+    placement: Mat4,
+    suit: Option<crate::suit::Tints>,
+) -> Result<Option<Pending>, Box<dyn Error>> {
+    let Some(mut pending) = prepare(root, &[], &[], vec![suit])? else {
+        return Ok(None);
+    };
+    let Some(neutral) = pending.model.neutral(root, stem)? else {
+        return Ok(None);
+    };
+    pending.viewer = Some((placement, neutral));
+    Ok(Some(pending))
 }
 
 /// One driver: its car, its placement in the car's model frame, its root
@@ -174,8 +194,10 @@ pub struct Drivers {
     joints: Vec<(Entity, usize)>,
 }
 
-pub fn install(app: &mut App) {
+pub fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
+    body::install(app)?;
     app.add_systems(Update, (spawn, present).chain().after(crate::drive_present));
+    Ok(())
 }
 
 /// The pose of a skinned mesh baked into its vertices: each vertex by the
@@ -225,8 +247,10 @@ fn spawn(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    scene: Option<Res<body::Scene>>,
+    mut body_materials: ResMut<Assets<body::Material>>,
 ) {
-    let (Some(pending), Some(driving)) = (pending, driving) else {
+    let Some(pending) = pending else {
         return;
     };
     commands.remove_resource::<Pending>();
@@ -235,20 +259,26 @@ fn spawn(
     // driver): the diffuse map, roughness 0.7, opaque, back faces culled;
     // one material per shader and suit (0x861C50, 0x862300).
     let mut by_shader = BTreeMap::new();
+    let mut body_images = BTreeMap::new();
     let mut material = |instance: &crate::driver::Instance, suit: Option<crate::suit::Tints>| {
         by_shader
             .entry((instance.shader.clone(), suit))
             .or_insert_with(|| {
+                if let Some(draw) = scene.as_ref().and_then(|scene| {
+                    body::prepare(model, instance, suit, scene, &mut images, &mut body_images, &mut body_materials)
+                }) {
+                    return draw;
+                }
                 let tinted = suit.and_then(|t| model.tinted(instance, &t));
                 let texture = (tinted.as_ref())
                     .or_else(|| instance.texture.as_ref().and_then(|t| model.textures.get(t)))
                     .and_then(|dds| crate::ground_effect_assets::image(dds, true).ok())
                     .map(|image| images.add(image));
-                materials.add(StandardMaterial {
+                body::Draw::Stock(materials.add(StandardMaterial {
                     base_color_texture: texture,
                     perceptual_roughness: 0.7,
                     ..default()
-                })
+                }))
             })
             .clone()
     };
@@ -256,6 +286,37 @@ fn spawn(
     let mut slots: Vec<u32> = model.instances.iter().map(|i| i.slot).collect();
     slots.sort_unstable();
     slots.dedup();
+    if let Some((placement, neutral)) = &pending.viewer {
+        let Some(chosen) = levels(&[0.], pending.caps)[0].and_then(|level| slot(level, &slots)) else {
+            return;
+        };
+        let skin: Vec<_> = model.skin().iter().zip(model.inverse_bind())
+            .map(|(&joint, inverse)| neutral[joint] * *inverse)
+            .collect();
+        let root = commands.spawn((
+            Name::new("driver/exterior"),
+            Transform::from_matrix(*placement),
+            Visibility::Visible,
+        )).id();
+        let mut count = 0;
+        for instance in model.instances.iter().filter(|instance| instance.slot == chosen) {
+            let Some(mesh) = bake(&instance.mesh, &skin) else { continue };
+            let mut entity = commands.spawn((
+                Name::new(format!("driver/exterior/{}", instance.id)),
+                Mesh3d(meshes.add(mesh)),
+                Transform::default(),
+                ChildOf(root),
+                PlayerDriver,
+            ));
+            material(instance, suit(0)).insert(&mut entity);
+            count += 1;
+        }
+        if count != 0 {
+            println!("exterior_drivers event=viewer level={chosen} meshes={count}");
+        }
+        return;
+    }
+    let Some(driving) = driving else { return };
     let mut seats = Vec::new();
     let mut joints = Vec::new();
     // The player's driver: the cockpit's skeleton, skinned, posed each frame.
@@ -270,18 +331,16 @@ fn spawn(
             let skin: Vec<Mat4> = (driver.skin().iter().zip(driver.inverse_bind())).map(|(&j, inverse)| world[j] * *inverse).collect();
             for instance in model.instances.iter().filter(|i| i.slot <= COARSEST as u32) {
                 let Some(mesh) = bake(&instance.mesh, &skin) else { continue };
-                let e = commands
-                    .spawn((
-                        Name::new(format!("driver/exterior/{}", instance.id)),
-                        Mesh3d(meshes.add(mesh)),
-                        MeshMaterial3d(material(instance, suit(0))),
-                        Transform::default(),
-                        Visibility::Hidden,
-                        ChildOf(root),
-                        PlayerDriver,
-                    ))
-                    .id();
-                parts.push((instance.slot, e));
+                let mut entity = commands.spawn((
+                    Name::new(format!("driver/exterior/{}", instance.id)),
+                    Mesh3d(meshes.add(mesh)),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ChildOf(root),
+                    PlayerDriver,
+                ));
+                material(instance, suit(0)).insert(&mut entity);
+                parts.push((instance.slot, entity.id()));
             }
         } else {
             let skin: Vec<Entity> = (driver.skin().iter())
@@ -293,21 +352,19 @@ fn spawn(
                 .collect();
             let inverse = bindposes.add(SkinnedMeshInverseBindposes::from(driver.inverse_bind().to_vec()));
             for instance in model.instances.iter().filter(|i| i.slot <= COARSEST as u32) {
-                let e = commands
-                    .spawn((
-                        Name::new(format!("driver/exterior/{}", instance.id)),
-                        Mesh3d(meshes.add(instance.mesh.clone())),
-                        MeshMaterial3d(material(instance, suit(0))),
-                        SkinnedMesh { inverse_bindposes: inverse.clone(), joints: skin.clone() },
-                        // The bind-pose bounds do not follow the seated pose.
-                        NoFrustumCulling,
-                        Transform::default(),
-                        Visibility::Hidden,
-                        ChildOf(root),
-                        PlayerDriver,
-                    ))
-                    .id();
-                parts.push((instance.slot, e));
+                let mut entity = commands.spawn((
+                    Name::new(format!("driver/exterior/{}", instance.id)),
+                    Mesh3d(meshes.add(instance.mesh.clone())),
+                    SkinnedMesh { inverse_bindposes: inverse.clone(), joints: skin.clone() },
+                    // The bind-pose bounds do not follow the seated pose.
+                    NoFrustumCulling,
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ChildOf(root),
+                    PlayerDriver,
+                ));
+                material(instance, suit(0)).insert(&mut entity);
+                parts.push((instance.slot, entity.id()));
             }
         }
         seats.push(Seat { car: 0, rest: driver.root(), root, meshes: parts });
@@ -332,17 +389,15 @@ fn spawn(
         let root = commands.spawn((Name::new(format!("driver/car{car}")), Transform::from_matrix(pose * *rest), Visibility::Visible)).id();
         let parts = (set.iter())
             .map(|(slot, mesh, n)| {
-                let e = commands
-                    .spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material(&model.instances[*n], suit(*car))),
-                        NotShadowCaster,
-                        Transform::default(),
-                        Visibility::Hidden,
-                        ChildOf(root),
-                    ))
-                    .id();
-                (*slot, e)
+                let mut entity = commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    NotShadowCaster,
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ChildOf(root),
+                ));
+                material(&model.instances[*n], suit(*car)).insert(&mut entity);
+                (*slot, entity.id())
             })
             .collect();
         seats.push(Seat { car: *car, rest: *rest, root, meshes: parts });

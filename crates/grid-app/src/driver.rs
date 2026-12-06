@@ -298,6 +298,8 @@ pub struct Instance {
     /// The shader's TTintColourMask texture id (body and helmet; the visor's
     /// triangles all lie on black, docs/COCKPIT.md "Suit tint").
     pub mask: Option<String>,
+    /// Diffuse, normal, specular and tint mask for `character_body_rd4.fx`.
+    pub(crate) body_textures: Option<[String; 4]>,
     pub mesh: Mesh,
 }
 
@@ -322,12 +324,26 @@ impl Model {
         let skin = scene::read_skin(&tree, &meshes, b"body_x4")?;
         let mut diffuse = std::collections::BTreeMap::new();
         let mut masks = std::collections::BTreeMap::new();
+        let mut normals = std::collections::BTreeMap::new();
+        let mut specular = std::collections::BTreeMap::new();
+        let body_shaders: std::collections::BTreeSet<_> = material::read_constants(&tree)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|shader| shader.group == b"character_body_rd4.fx")
+            .map(|shader| shader.shader)
+            .collect();
         for b in material::read_texture_bindings(&tree)? {
             if b.sampler == b"TDiffuseAlphaMap" && b.container.is_none() {
                 diffuse.insert(b.shader, b.texture);
             }
             if b.sampler == b"TTintColourMask" && b.container.is_none() {
                 masks.insert(b.shader, b.texture);
+            }
+            if b.sampler == b"TNormalMap" && b.container.is_none() {
+                normals.insert(b.shader, b.texture);
+            }
+            if b.sampler == b"TSpecularMap" && b.container.is_none() {
+                specular.insert(b.shader, b.texture);
             }
         }
         let utf8 = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
@@ -352,6 +368,24 @@ impl Model {
             geometry.insert_indices(Indices::U16(source.indices.clone()));
             let texture = diffuse.get(shader).copied();
             let mask = texture.and(masks.get(shader).copied());
+            let body_maps = (|| {
+                if !body_shaders.contains(shader)
+                    || source.tangents.len() != source.positions.len()
+                    || source.binormals.len() != source.positions.len()
+                {
+                    return None;
+                }
+                Some([texture?, *normals.get(shader)?, *specular.get(shader)?, mask?])
+            })();
+            if let Some(maps) = body_maps {
+                geometry.insert_attribute(crate::track_surface::SOURCE_TANGENT, source.tangents.clone());
+                geometry.insert_attribute(crate::track_surface::SOURCE_BINORMAL, source.binormals.clone());
+                for id in maps {
+                    if !needed.contains(&id) {
+                        needed.push(id);
+                    }
+                }
+            }
             for t in [texture, mask].into_iter().flatten() {
                 if !needed.contains(&t) {
                     needed.push(t);
@@ -366,6 +400,7 @@ impl Model {
                 shader: utf8(shader),
                 texture: texture.map(utf8),
                 mask: mask.map(utf8),
+                body_textures: body_maps.map(|maps| maps.map(utf8)),
                 mesh: geometry,
             });
         }
@@ -790,7 +825,9 @@ mod tests {
             decal_materials: Default::default(),
             object_glass_materials: Default::default(),
             object_two_sided_materials: Default::default(),
+            object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            mapped_ornaments: Default::default(),
             object_emissive_materials: Default::default(),
             emissive_time: 0.,
             center: Vec3::ZERO,
@@ -803,7 +840,7 @@ mod tests {
             piece_skins: Default::default(),
             lamp_associations: Default::default(),
         };
-        let cockpit = crate::cockpit::append(&root, "lac", &mut car, Mat4::IDENTITY, None).unwrap();
+        let cockpit = crate::cockpit::append(&root, "lac", &mut car, Mat4::IDENTITY, None, &Default::default()).unwrap();
         let (driver, clips) = (cockpit.driver.unwrap(), cockpit.interior.unwrap());
         let drawn: Vec<_> = car.parts.iter().filter(|p| p.name.starts_with("interior/driver/")).collect();
         assert_eq!(drawn.len(), 1);
@@ -878,7 +915,9 @@ mod tests {
             decal_materials: Default::default(),
             object_glass_materials: Default::default(),
             object_two_sided_materials: Default::default(),
+            object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            mapped_ornaments: Default::default(),
             object_emissive_materials: Default::default(),
             emissive_time: 0.,
             center: Vec3::ZERO,
@@ -891,7 +930,7 @@ mod tests {
             piece_skins: Default::default(),
             lamp_associations: Default::default(),
         };
-        let cockpit = crate::cockpit::append(&root, "lac", &mut car, Mat4::IDENTITY, None).unwrap();
+        let cockpit = crate::cockpit::append(&root, "lac", &mut car, Mat4::IDENTITY, None, &Default::default()).unwrap();
         let reach = cockpit.reach.unwrap();
         let expected = Setup {
             gear_right: true,
@@ -973,7 +1012,9 @@ mod tests {
                 decal_materials: Default::default(),
                 object_glass_materials: Default::default(),
                 object_two_sided_materials: Default::default(),
+                object_reversed_csm_materials: Default::default(),
                 object_opaque_csm_materials: Default::default(),
+                mapped_ornaments: Default::default(),
                 object_emissive_materials: Default::default(),
                 emissive_time: 0.,
                 center: Vec3::ZERO,
@@ -986,7 +1027,7 @@ mod tests {
                 piece_skins: Default::default(),
                 lamp_associations: Default::default(),
             };
-            let cockpit = match crate::cockpit::append(&root, &stem, &mut car, Mat4::IDENTITY, None) {
+            let cockpit = match crate::cockpit::append(&root, &stem, &mut car, Mat4::IDENTITY, None, &Default::default()) {
                 Ok(c) => c,
                 Err(e) => {
                     println!("{stem}: no cockpit ({e})");

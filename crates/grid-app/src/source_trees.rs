@@ -200,6 +200,8 @@ pub fn append(
                 levels: 1 + u8::from(has_card),
                 scenery: false,
                 impostor: has_card,
+                route_probe_key: None,
+                reflection_group: false,
             });
             let [x0, y0, z0, x1, y1, z1] = p.bounds;
             let (a, b) = (Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
@@ -211,7 +213,12 @@ pub fn append(
                     let w = m.transform_point3(Vec3::select(BVec3::new(c & 1 != 0, c & 2 != 0, c & 4 != 0), hi, lo));
                     (min, max) = (min.min(w), max.max(w));
                 }
-                levels.instances.push(super::ornament_lod::Instance { kind: kind_base + k as u32, min, max });
+                levels.instances.push(super::ornament_lod::Instance {
+                    kind: kind_base + k as u32,
+                    min,
+                    max,
+                    authored_id: None,
+                });
             }
             first_instance.insert(format!("{name} Root"), next);
             next += p.instances.len() as u32;
@@ -581,7 +588,9 @@ mod tests {
             decal_materials: Default::default(),
             object_glass_materials: Default::default(),
             object_two_sided_materials: Default::default(),
+            object_reversed_csm_materials: Default::default(),
             object_opaque_csm_materials: Default::default(),
+            mapped_ornaments: Default::default(),
             object_emissive_materials: Default::default(),
             emissive_time: 0.,
             center: Vec3::ZERO,

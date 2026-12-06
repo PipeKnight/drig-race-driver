@@ -7,7 +7,7 @@
 #import bevy_pbr::{prepass_io::{VertexOutput, FragmentOutput}, pbr_deferred_functions::deferred_output}
 #else
 #import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
-#import bevy_pbr::{pbr_types::PbrInput, mesh_view_bindings::lights, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, shadows::fetch_directional_shadow}
+#import bevy_pbr::{pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT}, mesh_view_bindings::lights, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, shadows::fetch_directional_shadow}
 #endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var first: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var first_sampler: sampler;
@@ -28,6 +28,13 @@ struct SurfaceUniforms {
     phong: vec4<f32>,
     phong_light: vec4<f32>,
     phong_direction: vec4<f32>,
+    infield_sun: vec4<f32>,
+    infield_back: vec4<f32>,
+    infield_ambient: vec4<f32>,
+    infield_direction: vec4<f32>,
+    infield_specular: vec4<f32>,
+    infield_specular_direction: vec4<f32>,
+    infield_fog: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> surface: SurfaceUniforms;
 #ifdef GRID_TRACK_SOURCE_NORMAL
@@ -85,6 +92,40 @@ fn ground_weight(code: f32, uv: vec2<f32>) -> f32 {
 }
 
 #ifndef PREPASS_PIPELINE
+fn phong_lobe(pbr: PbrInput, direction: vec3<f32>) -> f32 {
+    let I = normalize(pbr.world_position.xyz - view.world_position);
+    let i_n = dot(I, pbr.N);
+    let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(max(1.0 + i_n, 0.0), surface.phong.w)));
+    let reflected = I - 2.0 * i_n * pbr.N;
+    return pow(saturate(dot(reflected, direction)), surface.phong.x) * fresnel;
+}
+
+fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3<f32> {
+    let direction = surface.infield_direction.xyz;
+    var shadow = 1.0;
+    if (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u {
+        for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
+            let light = lights.directional_lights[i];
+            if dot(light.direction_to_light, direction) > 0.999
+                && (light.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+                let z = (view.view_from_world * pbr.world_position).z;
+                shadow = fetch_directional_shadow(i, pbr.world_position, pbr.world_normal, z, pbr.frag_coord.xy);
+                break;
+            }
+        }
+    }
+    let cosine = dot(pbr.N, direction);
+    let visibility = mix(1.0, shadow, surface.infield_sun.w);
+    let sun = surface.infield_sun.rgb * saturate(cosine) * visibility;
+    let back = surface.infield_back.rgb * (0.5 * (1.0 - cosine));
+    var highlight = vec3(0.0);
+    if surface.phong.x > 0.0 && surface.phong.z > 0.0 {
+        let lobe = phong_lobe(pbr, surface.infield_specular_direction.xyz);
+        highlight = lobe * surface.infield_specular.rgb * alpha * surface.infield_specular.w * visibility;
+    }
+    return to_linear(max((albedo * (sun + back + surface.infield_ambient.rgb) + highlight) * ao, vec3(0.0)));
+}
+
 // track_surface_simple.cg.fp (and the infield programs): the direct specular
 // added to the lit albedo. I runs from the eye; `alpha` is the mixed diffuse
 // alpha, `ao` the macro AO. The source's screen shadow mask becomes the sun's
@@ -185,6 +226,14 @@ fn fragment(
     // controls.z < 0: the material saves no macro map (no blend, no AO).
     let macro_weight = select(in.color.g, 0.0, surface.controls.z < 0.0);
     var albedo = mix(layer.rgb, macro_sample.rgb, macro_weight);
+    let infield_weight = surface.infield_direction.w;
+    if infield_weight > 0.0 {
+        // The infield colour maps contain display values so their filtering and
+        // layer combination precede the source lighting. Only the PBR fallback
+        // converts individual samples first.
+        let linear_layer = mix(to_linear(first_rgb), to_linear(second_rgb), in.color.r);
+        albedo = mix(linear_layer, to_linear(macro_sample.rgb), macro_weight);
+    }
     let skid_a_uv = vec2(in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.x) + surface.scales.w;
     let skid_b_uv = vec2(-in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.y) + surface.controls.x;
     let skid_a = textureSampleBias(skids, skid_sampler, skid_a_uv, mip_bias).r * in.color.a * 2.0 * surface.controls.y;
@@ -237,9 +286,36 @@ fn fragment(
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     out.color = vec4(out.color.rgb + specular, out.color.a);
+    var contact = 1.0;
+#ifdef GRID_TRACK_DYNAMIC_AO
+    contact = vehicle_ao(pbr.world_position);
+#endif
+    if infield_weight > 0.0 {
+        let road = mix(layer.rgb, macro_sample.rgb, macro_weight);
+        let marked = mix(road, surface.skid_colour.rgb, skid_a);
+        let colour = mix(marked, surface.skid_colour2.rgb, skid_b);
+        let day = infield_colour(pbr, colour, clamp(layer.a, 0.0, 1.0), ao);
+        if surface.infield_fog.w > 0.0 {
+            let range = distance(pbr.world_position.xyz, view.world_position.xyz);
+            let haze = saturate((range - 30.0) * surface.infield_fog.w) * surface.infield_ambient.w;
+            let day_code = to_display(day) * contact;
+            let colour = to_linear(mix(day_code, surface.infield_fog.rgb, haze));
+            var source = pbr;
+            source.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+            let source_output = main_pass_post_lighting_processing(source, vec4(colour, out.color.a));
+            if infield_weight >= 1.0 {
+                out.color = source_output;
+            } else {
+                let ordinary = vec4(to_linear(to_display(out.color.rgb) * contact), out.color.a);
+                out.color = mix(main_pass_post_lighting_processing(pbr, ordinary),
+                                source_output, infield_weight);
+            }
+            return out;
+        }
+        out.color = vec4(mix(out.color.rgb, day, infield_weight), out.color.a);
+    }
 #ifdef GRID_TRACK_DYNAMIC_AO
     // Apply the authored contact mask in display space before distance fog.
-    let contact = vehicle_ao(pbr.world_position);
     out.color = vec4(to_linear(to_display(out.color.rgb) * contact), out.color.a);
 #endif
     out.color = main_pass_post_lighting_processing(pbr, out.color);

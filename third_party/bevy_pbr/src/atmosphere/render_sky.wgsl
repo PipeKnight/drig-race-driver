@@ -56,6 +56,9 @@ fn main(in: FullscreenVertexOutput) -> RenderSkyOutput {
             transmittance = result.transmittance;
         }
         inscattering += sun_radiance * transmittance;
+    } else if settings.aerial_perspective == 0u {
+        inscattering = vec3f(0.0);
+        transmittance = vec3f(1.0);
     } else {
         let t = ndc_to_camera_dist(vec3(uv_to_ndc(in.uv), depth));
         inscattering = sample_aerial_view_lut(in.uv, t);

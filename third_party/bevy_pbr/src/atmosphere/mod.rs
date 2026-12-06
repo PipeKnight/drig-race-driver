@@ -343,6 +343,10 @@ pub struct AtmosphereSettings {
 
     /// The rendering method to use for the atmosphere.
     pub rendering_method: AtmosphereMode,
+
+    /// Blend atmospheric scattering over scene geometry as well as the sky.
+    /// Disable when the application supplies its own foreground fog.
+    pub aerial_perspective: bool,
 }
 
 impl Default for AtmosphereSettings {
@@ -360,6 +364,7 @@ impl Default for AtmosphereSettings {
             aerial_view_lut_max_distance: 3.2e4,
             sky_max_samples: 16,
             rendering_method: AtmosphereMode::LookupTexture,
+            aerial_perspective: true,
         }
     }
 }
@@ -379,6 +384,7 @@ pub struct GpuAtmosphereSettings {
     pub aerial_view_lut_max_distance: f32,
     pub sky_max_samples: u32,
     pub rendering_method: u32,
+    pub aerial_perspective: u32,
 }
 
 impl Default for GpuAtmosphereSettings {
@@ -402,6 +408,7 @@ impl From<AtmosphereSettings> for GpuAtmosphereSettings {
             aerial_view_lut_max_distance: s.aerial_view_lut_max_distance,
             sky_max_samples: s.sky_max_samples,
             rendering_method: s.rendering_method as u32,
+            aerial_perspective: u32::from(s.aerial_perspective),
         }
     }
 }

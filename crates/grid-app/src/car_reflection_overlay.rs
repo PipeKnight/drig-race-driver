@@ -56,7 +56,13 @@ use bevy::{
     shader::ShaderRef,
 };
 
+#[path = "car_reflection_overlay/lamp_linear_trial.rs"]
+pub(crate) mod lamp_linear_trial;
+#[path = "car_reflection_overlay/paint_normal.rs"]
+pub(crate) mod paint_normal;
+
 const SHADER: Handle<Shader> = uuid_handle!("6f1c2d8a-41b7-4f0e-9a53-2c7e1b9d4a60");
+const CUBE_TRANSFER: Handle<Shader> = uuid_handle!("3457ba41-6002-4661-922c-fcf691de2828");
 
 /// A car material's saved reflection controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -309,7 +315,20 @@ pub struct Response {
     pub glass: bool,
     /// Its car's packed paint map, linear.
     pub mask: Option<Handle<Image>>,
+    /// General-bank S1 atlases of this material's model, high then low.
+    pub(crate) paint_normals: [Option<Handle<Image>>; 2],
 }
+
+/// Exterior cabin glass uses the window program also used by the native DLAA filter.
+pub(crate) fn is_exterior_window(label: &str) -> bool {
+    crate::part_model(label).is_some()
+        && label
+            .split_once('/')
+            .is_some_and(|(_, material)| material == "Window Glass")
+}
+
+#[derive(Component)]
+pub(crate) struct ExteriorWindow;
 
 /// The base level's mean alpha (the reflection gate) and green (occlusion),
 /// and the share of texels whose alpha opens the gate fully (≥ 0.5).
@@ -341,19 +360,24 @@ pub struct Reflective(pub HashMap<AssetId<StandardMaterial>, Response>);
 /// Each car's packed paint map (`main_m1`) staged at load by car index. Green
 /// and alpha keep their place; the shared re-encoding swaps red and blue.
 #[derive(Resource, Default)]
-pub struct Masks(crate::body_occlusion::Prepared);
+pub struct Masks(crate::body_occlusion::Prepared, paint_normal::Banks);
 
 impl Masks {
     /// Every car's own map; none (the paint gates open) when one is missing.
-    pub fn prepare(car: &crate::Car, field: &crate::Field) -> Self {
+    pub fn prepare(root: &std::path::Path, car: &crate::Car, field: &crate::Field) -> Self {
         let raw = |dds: &[u8]| crate::body_occlusion::derive_with(dds, |p| p);
-        match crate::body_occlusion::prepare_with(car, field, raw) {
-            Ok(prepared) => Self(prepared),
+        let packed = match crate::body_occlusion::prepare_with(car, field, raw) {
+            Ok(prepared) => prepared,
             Err(error) => {
                 println!("car_reflections paint_masks=none reason={error}");
-                Self::default()
+                Default::default()
             }
-        }
+        };
+        Self(packed, paint_normal::Banks::prepare(root, field))
+    }
+
+    pub(crate) fn upload_normals(&mut self, images: &mut Assets<Image>) -> Vec<[Option<Handle<Image>>; 2]> {
+        self.1.upload(images)
     }
 
     pub fn upload(
@@ -378,16 +402,37 @@ impl Masks {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Resource, ShaderType)]
+pub(crate) struct SourceFinishLight {
+    sun: Vec4,
+    back: Vec4,
+    ambient: Vec4,
+    direction: Vec4,
+}
+
+impl SourceFinishLight {
+    fn new(rgb: crate::effective_lighting::EffectiveLighting, direction: [f32; 3],
+           shadow: f32, timeline: bool) -> Self {
+        Self {
+            sun: Vec3::from_array(rgb.sun).extend(shadow),
+            back: Vec3::from_array(rgb.back).extend(if timeline { 1. } else { 0. }),
+            ambient: Vec3::from_array(rgb.ambient).extend(0.),
+            direction: Vec3::from_array(direction).extend(1.),
+        }
+    }
+}
+
 /// Bindless (shared material bind group): consecutive overlay draws of
 /// different parts merge into one multi-draw when their mesh slabs match, so
 /// the transparent phase keeps its order and the encoder records far fewer
 /// draws (docs/PERFORMANCE.md, F865). The constants are `data`, one storage
 /// array as the shader declares it; bindless `uniform` would bind an array of
 /// buffers instead. Without bindless support the same fields bind as one
-/// uniform and six texture/sampler bindings.
+/// uniform and separate texture/sampler bindings.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[data(0, OverlayUniform, binding_array(10))]
+#[data(0, OverlayUniform, binding_array(14))]
 #[bindless]
+#[bind_group_data(u8)]
 pub struct Overlay {
     environment: Vec4,
     fresnel: Vec4,
@@ -400,6 +445,17 @@ pub struct Overlay {
     #[texture(5)]
     #[sampler(6)]
     mask: Option<Handle<Image>>,
+    #[texture(7, dimension = "cube")]
+    #[sampler(8)]
+    packed_cube: Option<Handle<Image>>,
+    #[texture(9)]
+    packed_validity: Option<Handle<Image>>,
+    #[texture(10)]
+    #[sampler(11)]
+    paint_normal_high: Option<Handle<Image>>,
+    #[texture(12)]
+    #[sampler(13)]
+    paint_normal_low: Option<Handle<Image>>,
     paint: Vec4,
     /// `SpecularValues` x, y and `MetallicSpecularValues` x, y.
     sun_terms: Vec4,
@@ -408,6 +464,7 @@ pub struct Overlay {
     sun_program: Vec4,
     /// `GhostCarValues`.
     ghost: Vec4,
+    source_light: SourceFinishLight,
     /// The transparent phase's sort bias (`Material::depth_bias`).
     bias: f32,
 }
@@ -421,6 +478,7 @@ pub struct OverlayUniform {
     sun_terms: Vec4,
     sun_program: Vec4,
     ghost: Vec4,
+    source_light: SourceFinishLight,
 }
 
 impl From<&Overlay> for OverlayUniform {
@@ -432,7 +490,15 @@ impl From<&Overlay> for OverlayUniform {
             sun_terms: o.sun_terms,
             sun_program: o.sun_program,
             ghost: o.ghost,
+            source_light: o.source_light,
         }
+    }
+}
+
+impl From<&Overlay> for u8 {
+    fn from(material: &Overlay) -> Self {
+        u8::from(material.paint_normal_high.is_some())
+            | (u8::from(material.paint_normal_low.is_some()) << 1)
     }
 }
 
@@ -455,9 +521,20 @@ impl Material for Overlay {
     fn specialize(
         _: &MaterialPipeline,
         d: &mut RenderPipelineDescriptor,
-        _: &MeshVertexBufferLayoutRef,
-        _: MaterialPipelineKey<Self>,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(fragment) = d.fragment.as_mut()
+            && let Some(low) = paint_normal::specialize_basis(&mut d.vertex, layout, key.bind_group_data)?
+        {
+            fragment.shader_defs.push(paint_normal::BASIS_DEF.into());
+            if d.multisample.count == 1 {
+                fragment.shader_defs.push("GRID_PAINT_INTEGER_PHASE".into());
+            }
+            if low {
+                fragment.shader_defs.push(paint_normal::LOW_DEF.into());
+            }
+        }
         if let Some(target) = d
             .fragment
             .as_mut()
@@ -514,7 +591,91 @@ fn unlit_specular(part: &mut StandardMaterial) {
     }
 }
 
-pub fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+fn finish_light_at(timeline: &crate::timeline_lighting::TimelineLighting, time: f64)
+    -> Option<SourceFinishLight> {
+    let (rgb, sample) = timeline.sample(time).ok()?;
+    let direction = sample.sun_direction?.direction_to_light();
+    let shadow = timeline.decal_shadow_strength(time, 0.);
+    Some(SourceFinishLight::new(rgb, direction, shadow, true))
+}
+
+fn update_finish_light(
+    timeline: Res<crate::timeline_lighting::TimelineLighting>,
+    event: Option<Res<crate::le_mans_event::LeMansEvent>>,
+    mut current: ResMut<SourceFinishLight>,
+    mut materials: ResMut<Assets<Overlay>>,
+    mut clock: Local<Option<f64>>,
+    mut driver: Option<ResMut<crate::exterior_driver::body::Scene>>,
+) {
+    let time = event.as_ref().map_or_else(crate::sky::static_start, |event| event.time_of_day);
+    if *clock == Some(time) { return }
+    *clock = Some(time);
+    let Some(light) = finish_light_at(&timeline, time) else { return };
+    if let Some(driver) = driver.as_mut() {
+        driver.follow(light, &timeline, time);
+    }
+    if *current == light { return }
+    *current = light;
+    let ids: Vec<_> = materials.iter().filter_map(|(id, material)|
+        (material.source_light.back.w > 0.).then_some(id)).collect();
+    for id in ids {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.source_light = light;
+        }
+    }
+}
+
+fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route)
+    -> Result<Option<grid_formats::track_lighting::Fog>, Box<dyn std::error::Error>> {
+    use grid_tools::{environment::Environment, time_of_day::Mode};
+    let environment = Environment::for_route(root, route)?;
+    let raw = &environment.lighting;
+    let mode = environment.mode();
+    let light = if mode == Mode::Timeline {
+        let timeline = app.world().get_resource::<crate::timeline_lighting::TimelineLighting>()
+            .ok_or("source vehicle light missing timeline")?;
+        let light = finish_light_at(timeline, crate::sky::static_start())
+            .ok_or("source vehicle light could not sample timeline")?;
+        app.add_systems(Update, update_finish_light.after(crate::le_mans_event::tick));
+        light
+    } else {
+        let (_, rgb) = crate::effective_lighting::PackedLighting::from_static(raw)?
+            .resolve(mode, None, 0.)?;
+        let [height_degrees, rotation_degrees] = raw.sun().ok_or("source vehicle light missing sun")?;
+        let sun = grid_formats::track_lighting::Sun { height_degrees, rotation_degrees };
+        let shadow = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
+        SourceFinishLight::new(rgb, sun.direction_to_light(), shadow, false)
+    };
+    println!("source_vehicle_light mode=authored scope=opaque-finish live={light:?}");
+    app.insert_resource(light);
+    let fog = grid_formats::track_lighting::Fog::from_lighting(raw).ok();
+    if let Some(mut driver) = crate::exterior_driver::body::Scene::new(raw, light, fog) {
+        if let Some(timeline) = app.world().get_resource::<crate::timeline_lighting::TimelineLighting>() {
+            driver.follow(light, timeline, crate::sky::static_start());
+        }
+        app.insert_resource(driver);
+    }
+    Ok(fog)
+}
+
+pub fn install(
+    app: &mut App,
+    source_route: Option<(&std::path::Path, &grid_tools::route::Route)>,
+    source_windows: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        CUBE_TRANSFER.id(),
+        Shader::from_wgsl(
+            include_str!("car_reflection_overlay/cube_transfer.wgsl"),
+            "grid_vehicle_cube_transfer.wgsl",
+        ),
+    )?;
+    if let Some((root, route)) = source_route {
+        match install_finish_light(app, root, route) {
+            Ok(fog) => lamp_linear_trial::install(app, root, source_windows, fog)?,
+            Err(error) => eprintln!("source vehicle finish unavailable: {error}"),
+        }
+    }
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -555,7 +716,62 @@ fn follow_bounds(
 /// The cube the overlays sample: the dynamic cube of a probe level or the
 /// track's static map ([`crate::car_reflections::Level`]).
 #[derive(Resource, Clone)]
-pub struct Environment(pub Handle<Image>);
+pub struct Environment {
+    pub(crate) image: Handle<Image>,
+    pub(crate) packed: bool,
+    pub(crate) current_packed: Option<CurrentPacked>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CurrentPacked {
+    pub(crate) cube: Handle<Image>,
+    pub(crate) validity: Handle<Image>,
+}
+
+impl Environment {
+    pub(crate) fn working(image: Handle<Image>) -> Self {
+        Self { image, packed: false, current_packed: None }
+    }
+
+    /// Shader modes: working HDR, legacy packed primary, or GPU-selected.
+    fn cube_mode(&self) -> u32 {
+        if self.current_packed.is_some() { 2 } else { u32::from(self.packed) }
+    }
+}
+
+#[derive(Default)]
+struct OverlayCache {
+    materials: HashMap<AssetId<StandardMaterial>, Handle<Overlay>>,
+    encoded: HashMap<AssetId<Image>, Option<Handle<Image>>>,
+}
+
+fn encoded_diffuse(
+    cache: &mut HashMap<AssetId<Image>, Option<Handle<Image>>>,
+    images: &mut Assets<Image>,
+    base: &Handle<Image>,
+) -> Option<Handle<Image>> {
+    images.get(base)?;
+    cache.entry(base.id()).or_insert_with(|| {
+        let stock = images.get(base)?;
+        let Some(mut encoded) = crate::texture_upload::encoded_colour_copy(stock) else {
+            eprintln!("source_vehicle_diffuse encoded_unavailable image={:?} format={:?}",
+                      base.id(), stock.texture_descriptor.format);
+            return None;
+        };
+        // The original opaque paint program's S0 caps anisotropic filtering
+        // at four samples and clamps its UVs. Keep lower quality limits.
+        if let bevy::image::ImageSampler::Descriptor(sampler) = &mut encoded.sampler {
+            sampler.address_mode_u = bevy::image::ImageAddressMode::ClampToEdge;
+            sampler.address_mode_v = bevy::image::ImageAddressMode::ClampToEdge;
+            sampler.anisotropy_clamp = sampler.anisotropy_clamp.min(4);
+        }
+        let source_format = stock.texture_descriptor.format;
+        let target = &encoded.texture_descriptor;
+        println!("source_vehicle_diffuse encoded image={:?} stock={source_format:?} format={:?} mips={} extent={:?} sampler={:?}",
+                 base.id(), target.format, target.mip_level_count, target.size, encoded.sampler);
+        Some(images.add(encoded))
+    }).clone()
+}
 
 /// Create, update or remove each part's overlay when its material, mesh or
 /// layers change.
@@ -564,6 +780,7 @@ fn follow(
     mut commands: Commands,
     reflective: Res<Reflective>,
     cube: Option<Res<Environment>>,
+    source_light: Option<Res<SourceFinishLight>>,
     changed: Query<
         Entity,
         (
@@ -589,7 +806,8 @@ fn follow(
     >,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut overlays: ResMut<Assets<Overlay>>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<Overlay>>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: Local<OverlayCache>,
 ) {
     // A part whose layers were removed (car_batch drawing it on its own
     // again) is back on the default layer: a removal is not a change, and
@@ -597,11 +815,15 @@ fn follow(
     // material next changed.
     let mut todo: Vec<Entity> = changed.iter().collect();
     todo.extend(unlayered.read());
-    todo.sort_unstable();
-    todo.dedup();
     let Some(cube) = cube else {
         return;
     };
+    if cube.is_changed() {
+        cache.materials.clear();
+        todo.extend(parts.iter().filter_map(|(entity, _, _, _, overlay, _)| overlay.map(|_| entity)));
+    }
+    todo.sort_unstable();
+    todo.dedup();
     for (entity, material, mesh, layers, existing, original) in parts.iter_many(&todo) {
         // A cracked pane's material is a copy of its intact one with the
         // crack map (damage_parts).
@@ -615,7 +837,8 @@ fn follow(
         };
         let (controls, glass) = (response.controls, response.glass);
         let cracked = original.is_some();
-        let handle = cache
+        let OverlayCache { materials, encoded } = &mut *cache;
+        let handle = materials
             .entry(material.id())
             .or_insert_with(|| {
                 if controls.lighting.is_some()
@@ -624,17 +847,36 @@ fn follow(
                     unlit_specular(&mut part);
                 }
                 let part = standard.get(material.id());
+                let finish = if !glass && controls.paint.is_some()
+                    && part.is_some_and(|p| p.alpha_mode == AlphaMode::Opaque) {
+                    source_light.as_deref().copied().unwrap_or_default()
+                } else { SourceFinishLight::default() };
+                let mut base = part.and_then(|m| m.base_color_texture.clone());
+                let mut encoded_sample = false;
+                if finish.direction.w > 0. {
+                    println!("source_vehicle_finish material_bound=true");
+                    if let Some(stock) = base.as_ref()
+                        && let Some(image) = encoded_diffuse(encoded, &mut images, stock)
+                    {
+                        base = Some(image);
+                        encoded_sample = true;
+                    }
+                }
                 overlays.add(Overlay {
                     environment: controls.colour.extend(controls.power),
                     fresnel: Vec4::new(
                         controls.min,
                         controls.max,
                         if glass || cracked { 1. } else { 0. },
-                        0.,
+                        if encoded_sample { 1. } else { 0. },
                     ),
-                    cube: cube.0.clone(),
-                    base: part.and_then(|m| m.base_color_texture.clone()),
+                    cube: cube.image.clone(),
+                    base,
                     mask: response.mask.clone(),
+                    packed_cube: cube.current_packed.as_ref().map(|packed| packed.cube.clone()),
+                    packed_validity: cube.current_packed.as_ref().map(|packed| packed.validity.clone()),
+                    paint_normal_high: response.paint_normals[0].clone().filter(|_| finish.direction.w > 0.),
+                    paint_normal_low: response.paint_normals[1].clone().filter(|_| finish.direction.w > 0.),
                     // Glass takes only the floors (its occlusion term has no
                     // map, so only the shadow floor acts).
                     paint: controls.paint.map_or(
@@ -655,9 +897,10 @@ fn follow(
                             (Some(_), None) => 2.,
                         },
                         DIRT_LEVEL,
-                        0.,
+                        cube.cube_mode() as f32,
                     ),
                     ghost: GHOST,
+                    source_light: finish,
                     bias: sort_bias(part.map(|m| m.alpha_mode)),
                 })
             })
@@ -720,7 +963,7 @@ mod tests {
             .init_resource::<Reflective>()
             .add_systems(Update, follow);
         let cube = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
-        app.insert_resource(Environment(cube));
+        app.insert_resource(Environment::working(cube));
         let material = app
             .world_mut()
             .resource_mut::<Assets<StandardMaterial>>()
@@ -734,7 +977,7 @@ mod tests {
             floors: Vec2::ZERO,
             lighting: None,
         };
-        let response = Response { controls, glass: false, mask: None };
+        let response = Response { controls, glass: false, mask: None, paint_normals: [None, None] };
         app.world_mut().resource_mut::<Reflective>().0.insert(material.id(), response);
         let hidden = crate::car_batch::hidden_layer();
         let part = app
@@ -881,7 +1124,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Assets<Image>>()
             .add(Image::default());
-        app.insert_resource(Environment(cube));
+        app.insert_resource(Environment::working(cube));
         let mesh = app
             .world_mut()
             .resource_mut::<Assets<Mesh>>()
@@ -921,6 +1164,7 @@ mod tests {
                     controls,
                     glass: paint.is_none(),
                     mask: None,
+                    paint_normals: [None, None],
                 };
                 app.world_mut()
                     .resource_mut::<Reflective>()
@@ -983,7 +1227,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Assets<Image>>()
             .add(Image::default());
-        app.insert_resource(Environment(image.clone()));
+        app.insert_resource(Environment::working(image.clone()));
         let high = BankKey {
             source: "fixture_high".into(),
             resource: "same_lights_on.tga".into(),
@@ -1016,6 +1260,7 @@ mod tests {
             },
             glass: true,
             mask: Some(mask),
+            paint_normals: [None, None],
         };
         app.world_mut()
             .resource_mut::<Reflective>()

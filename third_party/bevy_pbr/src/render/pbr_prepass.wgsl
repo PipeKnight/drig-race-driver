@@ -55,6 +55,13 @@ fn fragment(
 
     var out: prepass_io::FragmentOutput;
 
+#ifdef GRID_SIGNED_CASTER_DEPTH
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.caster_depths = vec2f(in.unclipped_depth + in.signed_caster_delta, saturate(in.unclipped_depth));
+#else
+    out.caster_depths = vec2f(in.position.z + in.signed_caster_delta, in.position.z);
+#endif
+#endif
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
     out.frag_depth = in.unclipped_depth;
 #endif // UNCLIPPED_DEPTH_ORTHO_EMULATION
@@ -144,8 +151,16 @@ fn fragment(
     return out;
 }
 #else
+#ifdef GRID_SIGNED_CASTER_DEPTH
+@fragment
+fn fragment(in: prepass_io::VertexOutput) -> @location(0) vec2f {
+    pbr_prepass_functions::prepass_alpha_discard(in);
+    return vec2f(in.position.z + in.signed_caster_delta, in.position.z);
+}
+#else
 @fragment
 fn fragment(in: prepass_io::VertexOutput) {
     pbr_prepass_functions::prepass_alpha_discard(in);
 }
+#endif
 #endif // PREPASS_FRAGMENT

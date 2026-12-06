@@ -1,5 +1,5 @@
 //! Saved decal.fx compositing: texture alpha times vertex alpha, no opaque shadows.
-//! Original shader lighting/normal/specular response is not reproduced here.
+pub(crate) mod source_light;
 use bevy::prelude::*;
 use grid_formats::pssg::Tree;
 use std::{collections::BTreeSet, error::Error};

@@ -49,13 +49,6 @@ pub(super) struct Sampling {
     variants: HashMap<AssetId<StandardMaterial>, Handle<Window>>,
 }
 
-pub(super) fn is_window(label: &str) -> bool {
-    crate::part_model(label).is_some()
-        && label
-            .split_once('/')
-            .is_some_and(|(_, material)| material == "Window Glass")
-}
-
 pub(super) fn install(
     app: &mut App,
     settings: &crate::graphics::Settings,

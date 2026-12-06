@@ -183,6 +183,10 @@ pub struct Type {
     pub levels: u8,
     pub scenery: bool,
     pub impostor: bool,
+    /// `None` for trees, which use their own probe selection.
+    pub route_probe_key: Option<bool>,
+    /// The authored prototype participates in the independent group traversal.
+    pub reflection_group: bool,
 }
 
 /// One placed instance: its type and world box.
@@ -191,6 +195,8 @@ pub struct Instance {
     pub kind: u32,
     pub min: Vec3,
     pub max: Vec3,
+    /// Slot-2 ID from the route's `ornaments.bin`; trees have their own namespace.
+    pub authored_id: Option<u32>,
 }
 
 /// What the loader found; the spawn turns it into [`Lods`] and
@@ -199,6 +205,7 @@ pub struct Instance {
 pub struct Levels {
     pub types: Vec<Type>,
     pub instances: Vec<Instance>,
+    pub authored_count: u32,
     /// Part name -> its level and the instance of each matrix.
     pub parts: HashMap<String, (u8, Vec<u32>)>,
 }
@@ -207,6 +214,7 @@ pub struct Levels {
 pub struct Lods {
     types: Vec<Type>,
     instances: Vec<Instance>,
+    pub(crate) authored_count: u32,
     /// Per instance this frame: the level shown (`NONE` when culled) and
     /// whether it is inside D.
     shown: Vec<u8>,
@@ -224,7 +232,41 @@ pub struct OrnamentLevel {
     pub level: u8,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ReflectionPlacement {
+    pub(crate) id: u32,
+    pub(crate) min: Vec3,
+    pub(crate) max: Vec3,
+    pub(crate) range: f32,
+    pub(crate) group: bool,
+}
+
+impl Lods {
+    pub(crate) fn reflection_placement(&self, part: &OrnamentLevel) -> Option<ReflectionPlacement> {
+        let instance = self.instances.get(part.instance as usize)?;
+        let kind = self.types.get(instance.kind as usize)?;
+        let id = instance.authored_id?;
+        (kind.route_probe_key == Some(true) && part.level == kind.levels.saturating_sub(1))
+            .then_some(ReflectionPlacement {
+                id,
+                min: instance.min,
+                max: instance.max,
+                range: kind.distances[2],
+                group: kind.reflection_group,
+            })
+    }
+
+    pub(crate) fn is_route_ornament(&self, instance: u32) -> bool {
+        self.types[self.instances[instance as usize].kind as usize].route_probe_key.is_some()
+    }
+}
+
 impl Levels {
+    pub(crate) fn route_probe_level(&self, instance: u32) -> Option<u8> {
+        let kind = &self.types[self.instances[instance as usize].kind as usize];
+        (kind.route_probe_key == Some(true)).then_some(kind.levels.saturating_sub(1))
+    }
+
     /// The level that casts the type's shadow: level 1 when it has one,
     /// unless that is an impostor.
     pub fn shadow_level(&self, instance: u32) -> u8 {
@@ -293,11 +335,13 @@ fn shadow_proxies(
             &OrnamentLevel,
             &Mesh3d,
             Option<&MeshMaterial3d<StandardMaterial>>,
+            Option<&crate::mapped_ornament::ShadowBase>,
             &GlobalTransform,
             Option<&Aabb>,
             Has<NotShadowCaster>,
             Option<&crate::source_trees::ShadowTwin>,
             Option<&MeshTag>,
+            Has<bevy::pbr::ReverseDirectionalShadowCulling>,
         ),
         With<RenderLayers>,
     >,
@@ -310,7 +354,7 @@ fn shadow_proxies(
     let state = &mut *state;
     // Pipeline warm-up: every shadow-level part casts through a step-0 proxy.
     let warming = warm.is_some_and(|w| w.proxies());
-    for (part, level, mesh, material, transform, aabb, shadowless, twin, tag) in &parts {
+    for (part, level, mesh, material, mapped_base, transform, aabb, shadowless, twin, tag, reverse_cull) in &parts {
         let fade = lods.fades[level.instance as usize];
         let casts = !shadowless || state.proxies.contains_key(&part);
         let step = match fade.presence() {
@@ -329,9 +373,9 @@ fn shadow_proxies(
                 }
             }
             (Some(tag), None) => {
-                let Some(source) = material else { continue };
-                let entry = state.materials.entry(source.0.id()).or_insert_with(|| {
-                    let mut base = standard.get(&source.0)?.clone();
+                let Some(source) = material.map(|base| &base.0).or(mapped_base.map(|base| &base.0)) else { continue };
+                let entry = state.materials.entry(source.id()).or_insert_with(|| {
+                    let mut base = standard.get(source)?.clone();
                     // The fragment must run to dither: an opaque caster becomes
                     // a mask that keeps every texel; a blended one casts none.
                     base.alpha_mode = match base.alpha_mode {
@@ -355,6 +399,9 @@ fn shadow_proxies(
                 ));
                 if let Some(aabb) = aabb {
                     proxy.insert(*aabb);
+                }
+                if reverse_cull {
+                    proxy.insert(bevy::pbr::ReverseDirectionalShadowCulling);
                 }
                 let proxy = proxy.id();
                 commands.entity(part).insert(NotShadowCaster);
@@ -404,6 +451,7 @@ impl Lods {
             eye: None,
             types: levels.types,
             instances: levels.instances,
+            authored_count: levels.authored_count,
         }
     }
 }
@@ -627,6 +675,8 @@ mod tests {
             levels: 3,
             scenery: true,
             impostor: false,
+            route_probe_key: Some(false),
+            reflection_group: false,
         }
     }
 
@@ -689,6 +739,8 @@ mod tests {
         let plain = Type {
             scenery: false,
             impostor: false,
+            route_probe_key: Some(false),
+            reflection_group: false,
             ..building()
         };
         assert_eq!(at(&plain, 50.), 0);
@@ -722,6 +774,8 @@ mod tests {
             levels: 2,
             scenery: false,
             impostor: false,
+            route_probe_key: Some(false),
+            reflection_group: false,
         };
         assert_eq!(range(&kind, 1), [0., 0.75, 0.]);
         assert_eq!(shadow_level(&kind), 1);
@@ -739,6 +793,8 @@ mod tests {
             levels: 2,
             scenery: false,
             impostor: true,
+            route_probe_key: None,
+            reflection_group: false,
         };
         assert_eq!(impostor_switch(30., 150.), 130.);
         assert_eq!(at(&tree, 100.), 0);
@@ -776,8 +832,9 @@ mod tests {
 
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
-            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE }],
+            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
             parts: HashMap::new(),
+            authored_count: 0,
         }));
         app.world_mut().run_schedule(PostUpdate);
         assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
@@ -823,8 +880,9 @@ mod tests {
         )).id();
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
-            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE }],
+            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
             parts: HashMap::new(),
+            authored_count: 0,
         }));
         let frame = |app: &mut App| {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
@@ -886,8 +944,9 @@ mod tests {
         )).id();
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
-            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE }],
+            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
             parts: HashMap::new(),
+            authored_count: 0,
         }));
         let frame = |app: &mut App, ms: u64| {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(ms));

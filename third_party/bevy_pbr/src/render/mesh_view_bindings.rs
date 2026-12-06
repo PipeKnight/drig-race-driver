@@ -13,6 +13,7 @@ use bevy_core_pipeline::{
         get_lut_bind_group_layout_entries, get_lut_bindings, Tonemapping, TonemappingLuts,
     },
 };
+use bevy_diagnostic::FrameCount;
 use bevy_ecs::{
     component::Component,
     entity::Entity,
@@ -70,6 +71,18 @@ use {crate::MESH_PIPELINE_VIEW_LAYOUT_SAFE_MAX_TEXTURES, bevy_utils::once, traci
 
 pub const TONEMAPPING_LUT_TEXTURE_BINDING_INDEX: u32 = 18;
 pub const TONEMAPPING_LUT_SAMPLER_BINDING_INDEX: u32 = 19;
+const DAY_SHADOW_MASK_BINDING: u32 = 39;
+
+/// Requests the optional current-view daylight visibility texture.
+#[derive(Resource)]
+pub struct DayShadowMaskEnabled;
+
+#[derive(Component)]
+pub struct DayShadowMaskView(pub TextureView);
+
+/// A producer has encoded the mask for this render frame.
+#[derive(Component)]
+pub struct DayShadowMaskFrame(pub u32);
 
 #[derive(Clone)]
 pub struct MeshPipelineViewLayout {
@@ -240,6 +253,7 @@ pub(crate) fn buffer_layout(
 fn layout_entries(
     layout_key: MeshPipelineViewLayoutKey,
     &MeshPipelineViewLayoutParams {
+        day_shadow_mask,
         clustered_forward_buffer_binding_type,
         visibility_ranges_buffer_binding_type,
         environment_map_entries,
@@ -487,6 +501,13 @@ fn layout_entries(
         ));
     }
 
+    if day_shadow_mask {
+        entries = entries.extend_with_indices(((
+            DAY_SHADOW_MASK_BINDING,
+            texture_2d(TextureSampleType::Float { filterable: false }),
+        ),));
+    }
+
     let mut binding_array_entries = DynamicBindGroupLayoutEntries::new(ShaderStages::FRAGMENT);
     if layout_key.contains(MeshPipelineViewLayoutKey::ENVIRONMENT_MAP) {
         binding_array_entries = binding_array_entries.extend_with_indices((
@@ -521,6 +542,7 @@ fn layout_entries(
 /// Parameters needed by [`layout_entries`].
 #[derive(Clone, Copy)]
 struct MeshPipelineViewLayoutParams {
+    day_shadow_mask: bool,
     clustered_forward_buffer_binding_type: BufferBindingType,
     visibility_ranges_buffer_binding_type: BufferBindingType,
     environment_map_entries: [BindGroupLayoutEntryBuilder; 3],
@@ -539,14 +561,20 @@ pub fn init_mesh_pipeline_view_layouts(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
     render_adapter: Res<RenderAdapter>,
+    day_shadow_mask: Option<Res<DayShadowMaskEnabled>>,
 ) {
     let clustered_forward_buffer_binding_type =
         render_device.get_supported_read_only_binding_type(CLUSTERED_FORWARD_STORAGE_BUFFER_COUNT);
     let visibility_ranges_buffer_binding_type =
         render_device.get_supported_read_only_binding_type(VISIBILITY_RANGES_STORAGE_BUFFER_COUNT);
 
+    let limits = render_device.limits();
+    let day_shadow_mask = day_shadow_mask.is_some()
+        && limits.max_bindings_per_bind_group > DAY_SHADOW_MASK_BINDING
+        && limits.max_sampled_textures_per_shader_stage >= 64;
     let res = MeshPipelineViewLayouts {
         params: Arc::new(MeshPipelineViewLayoutParams {
+            day_shadow_mask,
             clustered_forward_buffer_binding_type,
             visibility_ranges_buffer_binding_type,
             environment_map_entries: environment_map::get_bind_group_layout_entries(
@@ -573,6 +601,10 @@ pub fn init_mesh_pipeline_view_layouts(
 }
 
 impl MeshPipelineViewLayouts {
+    pub fn day_shadow_mask(&self) -> bool {
+        self.params.day_shadow_mask
+    }
+
     /// Get view bind group layout for the given key.
     pub fn get_view_layout(&self, layout_key: MeshPipelineViewLayoutKey) -> MeshPipelineViewLayout {
         let mut entries = layout_entries(layout_key, &self.params);
@@ -618,6 +650,8 @@ impl MeshPipelineViewLayouts {
 #[derive(Component)]
 pub struct MeshViewBindGroup {
     pub main: BindGroup,
+    pub day_shadow_mask: Option<BindGroup>,
+    pub day_shadow_mask_frame: Option<u32>,
     pub main_offsets: ArrayVec<u32, 7>,
     pub binding_array: BindGroup,
     pub empty: BindGroup,
@@ -631,6 +665,7 @@ pub fn prepare_mesh_view_bind_groups(
         Res<RenderAdapter>,
     ),
     mesh_pipeline: Res<MeshPipeline>,
+    frame: Res<FrameCount>,
     shadow_samplers: Res<ShadowSamplers>,
     (light_meta, global_clusterable_object_meta, fog_meta, view_uniforms): (
         Res<LightMeta>,
@@ -649,6 +684,7 @@ pub fn prepare_mesh_view_bind_groups(
         Option<&ViewTransmissionTexture>,
         Option<&AtmosphereTextures>,
         &Tonemapping,
+        Option<&DayShadowMaskView>,
         (
             Option<&RenderViewLightProbes<EnvironmentMapLight>>,
             Option<&RenderViewLightProbes<IrradianceVolume>>,
@@ -730,6 +766,7 @@ pub fn prepare_mesh_view_bind_groups(
             transmission_texture,
             atmosphere_textures,
             tonemapping,
+            day_shadow_mask,
             (render_view_environment_maps, render_view_irradiance_volumes),
             has_atmosphere,
             (
@@ -1015,13 +1052,27 @@ pub fn prepare_mesh_view_bind_groups(
             }
 
             let layout = mesh_pipeline.get_view_layout(layout_key);
+            let main_layout = pipeline_cache.get_bind_group_layout(&layout.main_layout);
+            if mesh_pipeline.view_layouts.day_shadow_mask() {
+                entries = entries.extend_with_indices(((
+                    DAY_SHADOW_MASK_BINDING,
+                    &fallback_image.d2.texture_view,
+                ),));
+            }
+            let main = render_device.create_bind_group("mesh_view_bind_group", &main_layout, &entries);
+            let day_shadow_mask = day_shadow_mask
+                .filter(|_| mesh_pipeline.view_layouts.day_shadow_mask())
+                .map(|mask| {
+                    let entry = entries.entries.last_mut().expect("day shadow mask entry");
+                    debug_assert_eq!(entry.binding, DAY_SHADOW_MASK_BINDING);
+                    entry.resource = BindingResource::TextureView(&mask.0);
+                    render_device.create_bind_group("mesh_view_day_shadow_mask", &main_layout, &entries)
+                });
             commands.entity(entity).insert((MeshViewBindGroup {
                 main_offsets: offsets,
-                main: render_device.create_bind_group(
-                    "mesh_view_bind_group",
-                    &pipeline_cache.get_bind_group_layout(&layout.main_layout),
-                    &entries,
-                ),
+                main,
+                day_shadow_mask_frame: day_shadow_mask.as_ref().map(|_| frame.0),
+                day_shadow_mask,
                 binding_array: render_device.create_bind_group(
                     "mesh_view_bind_group_binding_array",
                     &pipeline_cache.get_bind_group_layout(&layout.binding_array_layout),
