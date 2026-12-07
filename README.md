@@ -262,13 +262,21 @@ After cloning, install the git hooks once: `py -I tools/hooks/install.py` (or `p
 [docs/PROGRESS.md](docs/PROGRESS.md) measures how far DRIG is from the original game, in the style
 of other decompilation projects, and keeps a dated history:
 
-- **Game code**: the share of the original executable's game code (by bytes, and by function count)
-  that is documented, ported to Rust and verified against the original. Code that Bevy and the
-  Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are counted
-  separately and left out of the denominator.
-- **Content**: the share of the original routes, cars, race formats, disciplines and game modes
-  that work in DRIG.
-- **Gameplay scenarios**: the fixed scenario suite described below.
+- **Game code documented, ported and verified**: the share of the original executable's game code
+  (by bytes, and by function count) that is documented, ported to Rust and verified against the
+  original. Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and
+  third-party libraries are counted separately and left out of the denominator.
+- **Content working**: the share of the original routes, cars, race formats, disciplines and game
+  modes that work in DRIG.
+- **Gameplay scenarios passed**: the share of the fixed scenario suite described below that passes.
+- **Engine code matched**: the share of the Neon engine library's code that compiles byte for byte
+  like the original.
+
+Engine code is measured with objdiff on the Neon library (3,959 functions, about 1 MB of code,
+[report and scope](docs/re/OBJDIFF_PILOT.md#published-report)): hand-written C++ is rebuilt with the
+original compiler and compared with the original bytes. It covers only that library, not the whole
+executable, and DRIG's Rust code does not use it. Content and gameplay scenarios are measured since
+2026-11-30 and engine code since 2026-12-07; game code goes back to 2026-10-06.
 
 ![DRIG progress history](docs/progress/history.svg)
 
