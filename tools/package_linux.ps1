@@ -15,7 +15,7 @@ param(
     [string]$Commit = 'HEAD',
     # Default: the workspace version in -Commit's Cargo.toml.
     [string]$Version = '',
-    [string]$Distro = 'Ubuntu-24.04',
+    [string]$Distro = 'Ubuntu-22.04',
     [string]$Out = '',
     [int]$HoldMinutes = 120,
     # The player build (backlog row 132): no developer tooling, as the Windows release.

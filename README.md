@@ -59,7 +59,7 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
 | RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ([docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md)) |
-| Linux | `DRIG-vX-linux-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
+| Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
 | Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](https://github.com/PipeKnight/drig-race-driver#android) |
 

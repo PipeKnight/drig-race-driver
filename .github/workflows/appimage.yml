@@ -1,0 +1,42 @@
+name: AppImage smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/appimage.yml
+      - tools/package_linux.sh
+      - tools/package_linux.ps1
+      - tools/appimage_smoke.sh
+      - crates/grid-app/src/career_screen.rs
+      - crates/grid-app/src/event_menu.rs
+      - crates/grid-app/src/front_end_host.rs
+      - crates/grid-app/src/main.rs
+      - crates/grid-app/src/update.rs
+      - recomplauncher.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install build libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libxcb-xkb1
+          rustup toolchain install
+      - name: Build Linux packages
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          bash tools/package_linux.sh --version "$version" --out "$RUNNER_TEMP/drig-release" \
+            --tools "$RUNNER_TEMP/drig-appimage-tools"
+      - name: Start the AppImage offline on clean Ubuntu 22.04
+        timeout-minutes: 4
+        run: bash tools/appimage_smoke.sh "$RUNNER_TEMP/drig-release"

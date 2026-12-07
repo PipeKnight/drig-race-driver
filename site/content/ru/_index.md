@@ -44,7 +44,7 @@ DRIG — реимплементация Race Driver: GRID (2008) от Codemaster
 | Система | Файл |
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: один файл программы, ничего не нужно распаковывать |
-| Linux | `DRIG-vX-linux-x86_64.AppImage` (сделайте его исполняемым через `chmod +x` и запустите; нужен FUSE 2, либо запускайте с `--appimage-extract-and-run`) или `DRIG-vX-linux-x86_64.tar.gz` (распакуйте и запустите `drig`) |
+| Linux | `DRIG-vX-x86_64.AppImage` (сделайте его исполняемым через `chmod +x` и запустите; нужен FUSE 2, либо запускайте с `--appimage-extract-and-run`) или `DRIG-vX-linux-x86_64.tar.gz` (распакуйте и запустите `drig`) |
 | macOS | DMG, который добавляет в релиз сборка для Mac |
 | Android | экспериментальная сборка arm64; см. {{< doc "docs/ANDROID.md" >}} |
 

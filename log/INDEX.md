@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1154](F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
 | [F1153](F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 | [F1152](F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
 | [F1151](F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
