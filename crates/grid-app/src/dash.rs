@@ -651,7 +651,9 @@ mod tests {
                 decal_materials: Default::default(),
                 object_glass_materials: Default::default(),
                 object_two_sided_materials: Default::default(),
+                object_reversed_csm_materials: Default::default(),
                 object_opaque_csm_materials: Default::default(),
+                mapped_ornaments: Default::default(),
                 object_emissive_materials: Default::default(),
                 emissive_time: 0.,
                 center: Vec3::ZERO,
@@ -664,7 +666,7 @@ mod tests {
                 piece_skins: Default::default(),
                 lamp_associations: Default::default(),
             };
-            let Ok(cockpit) = crate::cockpit::append(&root, &stem, &mut car, Mat4::IDENTITY, None) else { continue };
+            let Ok(cockpit) = crate::cockpit::append(&root, &stem, &mut car, Mat4::IDENTITY, None, &Default::default()) else { continue };
             let dash = &cockpit.dash;
             cockpits += 1;
             lit += usize::from(!dash.backlit.is_empty());

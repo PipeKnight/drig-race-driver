@@ -10,6 +10,9 @@
     pbr_prepass_functions,
     mesh_view_bindings::view,
 }
+#ifdef OBJECT_AUX_CLIP_QUARTER
+#import grid::object_cutout::{camera_mesh_alpha, CAMERA_CUTOUT}
+#endif
 
 fn raw_source_alpha(in: prepass_io::VertexOutput) -> f32 {
     var alpha = pbr_bindings::material.base_color.a;
@@ -22,10 +25,14 @@ fn raw_source_alpha(in: prepass_io::VertexOutput) -> f32 {
 #else
     let source_uv = in.uv;
 #endif
-    let uv = (pbr_bindings::material.uv_transform * vec3<f32>(source_uv, 1.0)).xy;
     if (pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+#ifdef OBJECT_AUX_CLIP_QUARTER
+        alpha *= camera_mesh_alpha(source_uv, in.position.w);
+#else
+        let uv = (pbr_bindings::material.uv_transform * vec3<f32>(source_uv, 1.0)).xy;
         alpha *= textureSampleBias(pbr_bindings::base_color_texture,
             pbr_bindings::base_color_sampler, uv, view.mip_bias).a;
+#endif
     }
 #endif
     return alpha;
@@ -40,7 +47,7 @@ fn coverage_guard(in: prepass_io::VertexOutput) {
     if raw_source_alpha(in) < 0.5 { discard; }
 #endif
 #ifdef OBJECT_AUX_CLIP_QUARTER
-    if raw_source_alpha(in) <= 0.25 { discard; }
+    if raw_source_alpha(in) <= CAMERA_CUTOUT { discard; }
 #endif
     // OBJECT_AUX_NO_FIXED_CUTOFF is only a deliberate adaptation branch.
     // Source mask2 ALWAYS does not prove auxiliary shader-level no-discard.

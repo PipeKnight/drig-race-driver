@@ -1,10 +1,17 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
+#[path = "track_grade/history.rs"]
+pub(crate) mod history;
+
 use std::{io, path::Path};
 
 use bevy::{
     asset::uuid_handle,
-    core_pipeline::{Core3dSystems, FullscreenShader, schedule::Core3d, tonemapping::tonemapping},
+    core_pipeline::{
+        Core3dSystems, FullscreenShader, prepass::ViewPrepassTextures, schedule::Core3d,
+        tonemapping::tonemapping,
+    },
     diagnostic::FrameCount,
+    pbr::{MainPassZeroAlphaMaterial, MeshPipelineKey},
     post_process::motion_blur::motion_blur,
     prelude::*,
     render::{
@@ -18,15 +25,52 @@ use bevy::{
             *,
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
-        view::ViewTarget,
+        view::{ExtractedView, ViewTarget},
     },
 };
 use grid_formats::race_postprocess::{self, RaceEffect, RaceEffects};
-use grid_tools::route::Route;
+use grid_tools::{route::Route, time_of_day::Timeline};
 
 const SHADER: Handle<Shader> = uuid_handle!("7869d3a3-9cc4-40e0-938b-5f80a0886655");
 const COLOUR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const LUMINANCE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+const SCENE_CODE_FORMAT: TextureFormat = TextureFormat::Rgb10a2Unorm;
+const HARDWARE_SETTINGS: &str = "system/hardware_settings_config.xml";
+
+/// Apply the authored separate alpha equation without changing RGB blending or
+/// the fragment alpha used by discard, opacity and multisample coverage.
+pub(crate) fn clear_main_colour_alpha(key: MeshPipelineKey, fragment: &mut FragmentState) {
+    if key.contains(MeshPipelineKey::MAIN_PASS_ZERO_ALPHA)
+        && !key.intersects(
+            MeshPipelineKey::DEFERRED_PREPASS
+                | MeshPipelineKey::TEMPORAL_JITTER
+                | MeshPipelineKey::OIT_ENABLED,
+        )
+        && !fragment
+            .shader_defs
+            .iter()
+            .any(|def| crate::foundation_backing::def_name(def) == "PREPASS_PIPELINE")
+        && let [Some(target)] = fragment.targets.as_mut_slice()
+        && target.format == TextureFormat::Rgba16Float
+        && target.write_mask.contains(ColorWrites::ALPHA)
+    {
+        let mut blend = target.blend.unwrap_or(BlendState::REPLACE);
+        blend.alpha = BlendComponent {
+            src_factor: BlendFactor::Zero,
+            dst_factor: BlendFactor::Zero,
+            operation: BlendOperation::Add,
+        };
+        target.blend = Some(blend);
+    }
+}
+
+pub fn load_motion_blur(root: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    match grid_formats::game_fs::read(root.join(HARDWARE_SETTINGS)) {
+        Ok(bytes) => Ok(race_postprocess::read_motion_blur(&bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
 
 pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::error::Error>> {
     let global = grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?;
@@ -65,14 +109,15 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
 #[derive(Component, Clone, Copy)]
 pub struct TrackGrade {
     effects: RaceEffects,
-    motion_blur: bool,
+    /// None selects FinalMergeNoBlur. Some(0) is the zero-vector Swig diagnostic.
+    swig_motion_scale: Option<f32>,
 }
 
 impl TrackGrade {
-    pub fn new(effects: RaceEffects, motion_blur: bool) -> Self {
+    pub fn new(effects: RaceEffects, swig_motion_scale: Option<f32>) -> Self {
         Self {
             effects,
-            motion_blur,
+            swig_motion_scale,
         }
     }
 }
@@ -88,6 +133,13 @@ struct EffectUniform {
     frame: Vec4,
     rotation: Vec4,
     tone_threshold: Vec4,
+    motion: Vec4,
+}
+
+impl EffectUniform {
+    fn swig_accepts_live_vectors(&self, msaa: &Msaa) -> bool {
+        self.motion.z > 0. && msaa.samples() == 1
+    }
 }
 
 impl From<RaceEffect> for EffectUniform {
@@ -135,6 +187,7 @@ impl From<RaceEffect> for EffectUniform {
                 f32::from(u8::from(effect.threshold_enabled)),
                 0.,
             ),
+            motion: Vec4::new(effect.motion_partition, effect.motion_blur_length, 0., 0.),
         }
     }
 }
@@ -217,15 +270,25 @@ fn timeline_effect(
     (effect, scale)
 }
 
+/// The route clock used when a view has no live race event.
+#[derive(Resource)]
+pub(super) struct StaticTimeline {
+    pub timeline: Timeline,
+    pub day_fraction: f64,
+}
+
+#[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
 fn set_effect(
     mut commands: Commands,
     views: Query<(Entity, &TrackGrade, Option<&EffectUniform>)>,
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
+    history: Option<Res<history::History>>,
     (menu, event): (
         Option<Res<crate::pause_menu::PauseMenu>>,
         Option<Res<crate::le_mans_event::LeMansEvent>>,
     ),
+    static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
 ) {
@@ -252,8 +315,20 @@ fn set_effect(
             e.timeline
                 .as_ref()
                 .map(|timeline| (timeline, e.time_of_day))
+        })
+        .or_else(|| {
+            static_timeline
+                .as_deref()
+                .map(|sample| (&sample.timeline, sample.day_fraction))
         });
     for (view, effects, current) in &views {
+        if history.is_some() {
+            commands.entity(view).insert(history::GradeRoute {
+                inside,
+                head_camera,
+                pause_share: *share,
+            });
+        }
         let saved = if inside {
             effects.effects.interior
         } else {
@@ -268,7 +343,8 @@ fn set_effect(
             .map_or(effect, |pause| pause.blend(effect, *share));
         let mut value = EffectUniform::from(effect);
         value.rotation.w = scale;
-        value.tone_threshold.w = f32::from(u8::from(!effects.motion_blur));
+        value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
+        value.motion.z = effects.swig_motion_scale.unwrap_or(0.);
         if current != Some(&value) {
             commands.entity(view).insert(value);
         }
@@ -292,7 +368,9 @@ pub fn install(app: &mut App) {
     app.add_systems(Last, set_effect).add_plugins((
         ExtractComponentPlugin::<EffectUniform>::default(),
         UniformComponentPlugin::<EffectUniform>::default(),
+        ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
     ));
+    history::install(app);
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .init_resource::<Scratch>()
@@ -320,7 +398,7 @@ struct Stage {
     format: TextureFormat,
 }
 
-const STAGES: [Stage; 12] = [
+const STAGES: [Stage; 17] = [
     Stage {
         name: "display_x4",
         format: COLOUR_FORMAT,
@@ -363,6 +441,26 @@ const STAGES: [Stage; 12] = [
     },
     Stage {
         name: "final_merge",
+        format: TextureFormat::Rgba16Float,
+    },
+    Stage {
+        name: "encode_scene_rgb10",
+        format: SCENE_CODE_FORMAT,
+    },
+    Stage {
+        name: "main_ds",
+        format: COLOUR_FORMAT,
+    },
+    Stage {
+        name: "swig_live",
+        format: SCENE_CODE_FORMAT,
+    },
+    Stage {
+        name: "swig_still",
+        format: SCENE_CODE_FORMAT,
+    },
+    Stage {
+        name: "cheap_final_merge",
         format: TextureFormat::Rgba16Float,
     },
     Stage {
@@ -450,14 +548,14 @@ struct Images {
     view: Entity,
     size: UVec2,
     initialized: bool,
-    bounded_frame: Option<u32>,
+    prepared_frame: Option<u32>,
     current: usize,
     scene: TextureView,
     meter_ds: TextureView,
     meter_32: TextureView,
     meter_8: TextureView,
-    meter_1: TextureView,
-    luminance: [TextureView; 2],
+    meter_1: HistoryTexture,
+    luminance: [HistoryTexture; 2],
     bright: TextureView,
     medium_h: TextureView,
     medium: TextureView,
@@ -466,45 +564,91 @@ struct Images {
     softened: TextureView,
     soft_h: TextureView,
     soft: TextureView,
+    swig: Option<SwigImages>,
+}
+
+struct SwigImages {
+    unexposed: TextureView,
+    exposed: TextureView,
+}
+
+struct HistoryTexture {
+    texture: Texture,
+    view: TextureView,
+}
+
+impl HistoryTexture {
+    fn new(device: &RenderDevice, label: &str, format: TextureFormat, record: bool) -> Self {
+        let mut usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+        if record {
+            usage |= TextureUsages::COPY_SRC;
+        }
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some(label),
+            size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        Self { view: texture.create_view(&TextureViewDescriptor::default()), texture }
+    }
+}
+
+impl std::ops::Deref for HistoryTexture {
+    type Target = TextureView;
+
+    fn deref(&self) -> &TextureView {
+        &self.view
+    }
+}
+
+fn stage_texture(
+    device: &RenderDevice,
+    label: &str,
+    size: UVec2,
+    format: TextureFormat,
+) -> TextureView {
+    let size = size.max(UVec2::ONE);
+    device
+        .create_texture(&TextureDescriptor {
+            label: Some(label),
+            size: Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&TextureViewDescriptor::default())
 }
 
 impl Images {
     fn new(device: &RenderDevice, view: Entity, size: UVec2) -> Self {
-        let texture = |name, size: UVec2, format| {
-            let size = size.max(UVec2::ONE);
-            device
-                .create_texture(&TextureDescriptor {
-                    label: Some(name),
-                    size: Extent3d {
-                        width: size.x,
-                        height: size.y,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format,
-                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&TextureViewDescriptor::default())
-        };
-        let colour = |name, size| texture(name, size, COLOUR_FORMAT);
+        let colour = |name, size| stage_texture(device, name, size, COLOUR_FORMAT);
+        let record = history::requested();
         let quarter = size / 4;
         let eighth = size / 8;
         Self {
             view,
             size,
             initialized: false,
-            bounded_frame: None,
+            prepared_frame: None,
             current: 0,
             scene: colour("Type2 scene x4", quarter),
             meter_ds: colour("Type2 reduced luminance source", quarter / 4),
             meter_32: colour("Type2 meter 32x32", UVec2::splat(32)),
             meter_8: colour("Type2 meter 8x8", UVec2::splat(8)),
-            meter_1: colour("Type2 meter 1x1", UVec2::ONE),
+            meter_1: HistoryTexture::new(device, "Type2 meter 1x1", COLOUR_FORMAT, record),
             luminance: std::array::from_fn(|_| {
-                texture("Type2 adapted luminance", UVec2::ONE, LUMINANCE_FORMAT)
+                HistoryTexture::new(device, "Type2 adapted luminance", LUMINANCE_FORMAT, record)
             }),
             bright: colour("Type2 bright x8", eighth),
             medium_h: colour("Type2 horizontal medium bloom", eighth),
@@ -514,6 +658,7 @@ impl Images {
             softened: colour("Type2 exposed softening", quarter),
             soft_h: colour("Type2 horizontal softening", quarter),
             soft: colour("Type2 softening", quarter),
+            swig: None,
         }
     }
 }
@@ -573,10 +718,12 @@ impl StageBindings<'_> {
     }
 }
 
-/// Match the normalized range of the original MainColourTarget before
-/// any filtering. Swig also needs its quarter scene before motion blur.
+/// Preserve the NoBlur input range and the pre-Type2 scene witness.
+/// Swig bounds the composed scene in its shared RGB10 store instead.
+#[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn prepare_scene(
-    view: ViewQuery<RenderView>,
+    view: ViewQuery<(RenderView, &ExtractedView)>,
+    stage_a: crate::ornament_phase_witness::StageA,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
@@ -584,14 +731,12 @@ fn prepare_scene(
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
-    let (view, target, effect, index) = view.into_inner();
+    let entity = view.entity();
+    let ((view, target, effect, index), extracted) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
     let Some(bound) = cache.get_render_pipeline(pipeline.ids[STAGES.len() - 1]) else {
-        return;
-    };
-    let Some(quarter) = cache.get_render_pipeline(pipeline.ids[0]) else {
         return;
     };
     let Some(binding) = uniforms.uniforms().binding() else {
@@ -604,24 +749,26 @@ fn prepare_scene(
         index: index.index(),
     };
     let images = scratch.images(ctx.render_device(), view, target);
-    let write = target.post_process_write();
-    bindings.draw(&mut ctx, bound, [write.source; 4], write.destination);
-    if effect.tone_threshold.w <= 0. {
-        bindings.draw(&mut ctx, quarter, [write.destination; 4], &images.scene);
+    stage_a.copy::<2>(entity, extracted, target, &mut ctx);
+    if effect.tone_threshold.w > 0. {
+        let write = target.post_process_write();
+        bindings.draw(&mut ctx, bound, [write.source; 4], write.destination);
     }
-    images.bounded_frame = Some(frame.0);
+    images.prepared_frame = Some(frame.0);
 }
 
+#[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn draw(
-    view: ViewQuery<RenderView>,
+    view: ViewQuery<(RenderView, Option<&ViewPrepassTextures>, &Msaa)>,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
+    history: history::Record,
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
-    let (view, target, effect, index) = view.into_inner();
+    let ((view, target, effect, index), prepass, msaa) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -640,19 +787,50 @@ fn draw(
         Some(bloom_large),
         Some(bloom_merge),
         Some(soften),
-        Some(final_merge),
-        Some(_),
+        final_merge,
+        encode,
+        main_ds,
+        swig_live,
+        swig_still,
+        cheap_final_merge,
+        _,
     ] = ids
     else {
         return;
     };
     let no_blur = effect.tone_threshold.w > 0.;
+    let motion = prepass
+        .filter(|_| effect.swig_accepts_live_vectors(msaa))
+        .and_then(ViewPrepassTextures::motion_vectors_view);
+    let swig = if no_blur {
+        None
+    } else {
+        let shader = if motion.is_some() { swig_live } else { swig_still };
+        let (Some(encode), Some(main_ds), Some(shader)) = (encode, main_ds, shader) else {
+            return;
+        };
+        Some((encode, main_ds, shader))
+    };
+    let Some(merge) = (if no_blur { final_merge } else { cheap_final_merge }) else {
+        return;
+    };
     let images = scratch.images(ctx.render_device(), view, target);
-    if images.bounded_frame != Some(frame.0) {
+    if images.prepared_frame != Some(frame.0) {
         return;
     }
     let cur = images.current;
     let prev = 1 - cur;
+    let swig = if let Some((encode, main_ds, shader)) = swig {
+        let device = ctx.render_device();
+        let size = images.size;
+        let codes = images.swig.get_or_insert_with(|| SwigImages {
+            unexposed: stage_texture(device, "Type2 unexposed scene RGB10", size, SCENE_CODE_FORMAT),
+            exposed: stage_texture(device, "Type2 exposed Swig RGB10", size, SCENE_CODE_FORMAT),
+        });
+        Some((encode, main_ds, shader, &*codes))
+    } else {
+        None
+    };
     if !images.initialized {
         let (merge, downsample) = if no_blur {
             ("FinalMergeNoBlur", "main")
@@ -663,6 +841,18 @@ fn draw(
             "graphics_source_postprocess active=Type2 size={}x{} domain=display merge={merge} downsample={downsample} main_colour_range=unorm",
             images.size.x, images.size.y
         );
+        if swig.is_some() {
+            let vectors = if motion.is_some() {
+                "live"
+            } else if effect.motion.z == 0. {
+                "zero"
+            } else {
+                "unavailable"
+            };
+            println!(
+                "graphics_source_postprocess shared_input=display-rgb10 consumers=MainDS,Swig swig_vectors={vectors} swig_store=rgb10-before-final"
+            );
+        }
         // 605CB0 seeds the source luminance history with 0.5 in the
         // RGB lanes. FastLumAdapt reads rate in R and exposure in G.
         ctx.command_encoder()
@@ -698,7 +888,10 @@ fn draw(
     let mut from = |stage: &RenderPipeline, source: &TextureView, output: &TextureView| {
         pass(stage, source, source, source, source, output);
     };
-    if no_blur {
+    if let Some((encode, main_ds, _, codes)) = &swig {
+        from(encode, write.source, &codes.unexposed);
+        from(main_ds, &codes.unexposed, &images.scene);
+    } else {
         from(display_x4, write.source, &images.scene);
     }
     from(down_x4, &images.scene, &images.meter_ds);
@@ -751,16 +944,193 @@ fn draw(
             &images.soft,
         );
     }
+    let final_scene = if let Some((_, _, shader, codes)) = swig {
+        pass(
+            shader,
+            &codes.unexposed,
+            motion.unwrap_or(&codes.unexposed),
+            &codes.unexposed,
+            &images.luminance[cur],
+            &codes.exposed,
+        );
+        &codes.exposed
+    } else {
+        write.source
+    };
     pass(
-        final_merge,
-        write.source,
+        merge,
+        final_scene,
         &images.soft,
         &images.bloom[cur],
         &images.luminance[cur],
         write.destination,
     );
+    history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);
     images.current = prev;
     images.initialized = true;
+}
+
+#[cfg(test)]
+mod motion_mode_tests {
+    use super::*;
+    use crate::graphics::{self, Preset, Settings};
+
+    fn race_effects() -> RaceEffects {
+        let exterior = RaceEffect {
+            balance: grid_formats::graphics_grade::Balance::NEUTRAL,
+            bloom_lower: 0.1,
+            bloom_upper: 0.9,
+            bloom_gain: 1.,
+            bloom_medium: 0.4,
+            bloom_large: 0.6,
+            bloom_history: 0.5,
+            scene_amount: 1.,
+            bloom_amount: 1.,
+            softening_amount: 0.,
+            luminance_min: 0.2,
+            luminance_max: 0.8,
+            adapt_max: 0.05,
+            luminance_threshold: 0.25,
+            threshold_enabled: false,
+            motion_partition: 0.75,
+            motion_blur_length: 13.,
+        };
+        RaceEffects {
+            exterior,
+            interior: exterior,
+            pause: None,
+        }
+    }
+
+    fn configure_and_prepare_uniform(settings: Settings, app: &mut App) -> Entity {
+        let world = app.world_mut();
+        let camera = world.spawn(Camera3d::default()).id();
+        let mut media = Assets::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        graphics::configure(
+            &mut Commands::new(&mut queue, world),
+            camera,
+            &settings,
+            &mut media,
+        );
+        queue.apply(world);
+        app.insert_resource(Time::<Real>::default())
+            .add_systems(Last, set_effect);
+        app.update();
+        camera
+    }
+
+    #[test]
+    fn type2_loads_the_installed_blur_setting_with_missing_default_on() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "grid-type2-hardware-{}-{unique}",
+            std::process::id()
+        ));
+        let path = root.join(HARDWARE_SETTINGS);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let missing_file = load_motion_blur(&root);
+        let cases = [
+            ("", true),
+            (r#"<postprocess enabled="true"/>"#, true),
+            (r#"<postprocess enabled="false" blur="TrUe"/>"#, true),
+            (r#"<postprocess enabled="true" blur="false"/>"#, false),
+            (r#"<other blur="false"/>"#, true),
+        ];
+        let observed = cases.map(|(entry, _)| {
+            std::fs::write(
+                &path,
+                format!("<hardware_settings_config>{entry}</hardware_settings_config>"),
+            )
+            .unwrap();
+            load_motion_blur(&root)
+        });
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root.join("system")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+        assert!(missing_file.unwrap());
+        for ((entry, expected), observed) in cases.into_iter().zip(observed) {
+            assert_eq!(observed.unwrap(), expected, "{entry}");
+        }
+    }
+
+    #[test]
+    fn type2_camera_publishes_the_same_default_for_fixed_and_driving_modes() {
+        let cases = [
+            // Installed default, hardware off, CLI off, and developer zero.
+            (true, None, false, Some(0.05)),
+            (false, None, false, None),
+            (true, Some(0.), false, None),
+            (true, None, true, Some(0.)),
+            // A positive CLI value still overrides the installed setting.
+            (false, Some(0.25), false, Some(0.25)),
+        ];
+        for drive in [false, true] {
+            for (installed, shutter, diagnostic_zero, scale) in cases {
+                if drive && diagnostic_zero {
+                    continue; // This diagnostic is admitted only by the fixed capture CLI guard.
+                }
+                let settings = Settings {
+                    preset: Preset::Enhanced,
+                    track_grade: true,
+                    saved_grade: Some(race_effects()),
+                    type2_motion_blur: installed,
+                    type2_zero_motion: diagnostic_zero,
+                    motion_shutter: shutter,
+                    ..default()
+                };
+                let admitted = settings.validate_motion_shutter(drive, false);
+                if !drive && shutter == Some(0.25) {
+                    assert!(admitted.is_err());
+                    continue;
+                }
+                admitted.unwrap();
+
+                let mut app = App::new();
+                let camera = configure_and_prepare_uniform(settings, &mut app);
+                let view = app.world().entity(camera);
+                let uniform = view.get::<EffectUniform>().unwrap();
+                assert_eq!(uniform.tone_threshold.w, f32::from(scale.is_none()));
+                assert_eq!(
+                    uniform.motion,
+                    Vec4::new(0.75, 13., scale.unwrap_or(0.), 0.),
+                );
+                assert_eq!(
+                    uniform.swig_accepts_live_vectors(&Msaa::Off),
+                    scale.is_some_and(|value| value > 0.),
+                );
+                assert!(!uniform.swig_accepts_live_vectors(&Msaa::Sample4));
+                assert_eq!(*view.get::<Msaa>().unwrap(), Msaa::Off);
+                assert!(!view.contains::<bevy::post_process::motion_blur::MotionBlur>());
+            }
+        }
+    }
+
+    #[test]
+    fn authored_camera_still_uses_only_the_explicit_bevy_motion_shutter() {
+        use bevy::post_process::motion_blur::MotionBlur;
+        for shutter in [None, Some(0.), Some(0.25)] {
+            let settings = Settings {
+                preset: Preset::Enhanced,
+                motion_shutter: shutter,
+                ..default()
+            };
+            let mut app = App::new();
+            let camera = configure_and_prepare_uniform(settings, &mut app);
+            let view = app.world().entity(camera);
+            assert!(!view.contains::<TrackGrade>());
+            let motion = view
+                .get::<MotionBlur>()
+                .map(|blur| (blur.shutter_angle, blur.samples));
+            assert_eq!(
+                motion,
+                shutter.filter(|value| *value > 0.).map(|value| (value, 8)),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -810,7 +1180,7 @@ mod timeline_tests {
                     Options::default(),
                 ))
                 .add_systems(Last, set_effect);
-            let camera = app.world_mut().spawn(TrackGrade::new(data, false)).id();
+            let camera = app.world_mut().spawn(TrackGrade::new(data, None)).id();
             let sample = |app: &mut App, millis| {
                 app.world_mut()
                     .resource_mut::<Time<Real>>()
@@ -886,14 +1256,23 @@ mod timeline_tests {
         let timeline = Timeline::load(&root, &route).unwrap().unwrap();
         let mut app = App::new();
         app.insert_resource(Time::<Real>::default())
-            .insert_resource(LeMansEvent::new(
-                None,
-                Mode::Timeline,
-                Vec::new(),
-                Some(timeline),
-            ))
+            .insert_resource(StaticTimeline {
+                timeline: timeline.clone(),
+                day_fraction: 15. / 24.,
+            })
             .add_systems(Last, set_effect);
-        let camera = app.world_mut().spawn(TrackGrade::new(data, true)).id();
+        let camera = app.world_mut().spawn(TrackGrade::new(data, Some(0.05))).id();
+
+        app.update();
+        let standalone = app.world().get::<EffectUniform>(camera).unwrap();
+        assert!((standalone.tone_threshold.x - 0.00798335).abs() < 1e-6);
+        assert!(standalone.tone_threshold.z > 0.);
+        app.insert_resource(LeMansEvent::new(
+            None,
+            Mode::Timeline,
+            Vec::new(),
+            Some(timeline),
+        ));
 
         let evaluate = |app: &mut App, hour: u32, minute: u32| {
             app.world_mut().resource_mut::<LeMansEvent>().time_of_day =

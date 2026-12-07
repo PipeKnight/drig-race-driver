@@ -6,7 +6,7 @@ use bevy_image::ToExtents;
 use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
-    render_phase::ViewSortedRenderPhases,
+    render_phase::{SortedRenderPhase, ViewSortedRenderPhases},
     render_resource::{RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthTexture, ViewTarget},
@@ -15,6 +15,24 @@ use core::ops::Range;
 use tracing::error;
 #[cfg(feature = "trace")]
 use tracing::info_span;
+
+/// An optional owner of the prepared transmission phase. Returning false leaves
+/// the render attachments and prepared draw list untouched.
+#[derive(Resource)]
+pub struct MainTransmissivePassDelegate(
+    pub for<'a, 'w, 's> fn(MainTransmissivePassInput<'a>, &mut RenderContext<'w, 's>) -> bool,
+);
+
+pub struct MainTransmissivePassInput<'a> {
+    pub world: &'a World,
+    pub view_entity: Entity,
+    pub camera: &'a ExtractedCamera,
+    pub target: &'a ViewTarget,
+    pub depth: &'a ViewDepthTexture,
+    pub transmission: Option<&'a ViewTransmissionTexture>,
+    pub settings: &'a ScreenSpaceTransmission,
+    pub phase: &'a SortedRenderPhase<Transmissive3d>,
+}
 
 pub fn main_transmissive_pass_3d(
     world: &World,
@@ -50,6 +68,24 @@ pub fn main_transmissive_pass_3d(
     let Some(physical_target_size) = camera.physical_target_size else {
         return;
     };
+
+    if !transmissive_phase.items.is_empty()
+        && resolution_override.is_none()
+        && camera.viewport.is_none()
+        && let Some(delegate) = world.get_resource::<MainTransmissivePassDelegate>()
+        && (delegate.0)(MainTransmissivePassInput {
+            world,
+            view_entity,
+            camera,
+            target,
+            depth,
+            transmission,
+            settings: transmission_settings,
+            phase: transmissive_phase,
+        }, &mut ctx)
+    {
+        return;
+    }
 
     #[cfg(feature = "trace")]
     let _main_transmissive_pass_3d_span = info_span!("main_transmissive_pass_3d").entered();

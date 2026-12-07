@@ -1,5 +1,9 @@
 # Graphics / engine integration
 
+The [ordinary graphics reference acceptance](ORDINARY_GRAPHICS_PARITY.md)
+records the December 2026 renderer, the owner's three accepted reference
+exceptions, and the draw-level evidence needed to address them later.
+
 Current (4 November 2026, G381): ordinary enhanced reference/driving scenes with layered car and track materials use shared capability admission for every selected model/route. Actual source readers still validate the chosen assets. This admits the renderer; it does not establish identical tuning or full visual parity on every route. Separate experimental optics, Donington grading and probe guards remain independent. Lamp signals remain default off: representative BMW and six-model LeMans rear-marker comparisons pass, while native optics and complete night illumination remain unverified. The sections below retain the original integration history; the old integration worktree has since been removed.
 
 16 October 2026. Owner requested periodic careful merges into main, preservation of the recovered F269 stash branch, and portable texture uploads through the engine's shared upload path. Work happens in a separate managed integration worktree, codex/grid-graphics-integration. Primary checkout's uncommitted PROJECT_LOG.md and untracked AI research document are preserved.

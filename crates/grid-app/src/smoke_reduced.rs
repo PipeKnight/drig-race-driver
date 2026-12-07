@@ -39,6 +39,10 @@ const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 /// divides the configured 1280x720 by four per axis (§7.2).
 const SCALE: u32 = 2;
 
+#[cfg(feature = "dlaa")]
+#[path = "native_thin_reduced.rs"]
+pub(crate) mod thin_coverage;
+
 /// pfx_half_smoke's colour ONE/ONE_MINUS_SRC_ALPHA and alpha
 /// ZERO/ONE_MINUS_SRC_ALPHA, for a fragment whose colour is not yet
 /// multiplied by its alpha.

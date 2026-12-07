@@ -1,0 +1,1025 @@
+//! Encoded replay at the one stock transparent owner.
+#[path = "encoded_lamp_owner/opaque_backing.rs"]
+mod opaque_backing;
+
+use super::{Draw, DrawKind};
+use crate::cockpit::windscreen;
+use crate::track_decals::source_light::{DecalMaterial, SHADER as DECAL_SHADER};
+use bevy::{
+    asset::{UntypedAssetId, uuid_handle},
+    camera::CompositingSpace,
+    core_pipeline::{
+        core_3d::{MainTransparentPassDelegate, MainTransparentPassInput, Transparent3d},
+        prepass::DeferredPrepass,
+    },
+    pbr::{
+        DrawMaterial, MainPassZeroAlphaMaterial, MaterialBindGroupAllocators, PreparedMaterial,
+        RenderMaterialInstances,
+    },
+    platform::collections::HashMap,
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, RenderApp, RenderStartup,
+        camera::TemporalJitter,
+        erased_render_asset::ErasedRenderAssets,
+        render_phase::{DrawFunctions, PhaseItem, SortedRenderPhase},
+        render_resource::{binding_types::texture_2d, *},
+        renderer::{RenderAdapter, RenderContext, RenderDevice},
+        sync_world::MainEntity,
+    },
+    shader::ShaderDefVal,
+};
+use std::{
+    ops::Range,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const SHADER: Handle<Shader> = uuid_handle!("3dd5cff1-9608-4ed1-a5b1-e1491c14e418");
+const MAIN: TextureFormat = TextureFormat::Rgba16Float;
+const CODE: TextureFormat = TextureFormat::Rgb10a2Unorm;
+const MASK: TextureFormat = TextureFormat::R8Unorm;
+const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+const USAGE: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Optics,
+    Decal,
+    Windscreen,
+}
+
+#[derive(Clone, Copy)]
+struct Cover {
+    asset: UntypedAssetId,
+    kind: Kind,
+    window: bool,
+}
+
+#[derive(Resource, Default)]
+struct Covers {
+    optics: bool,
+    decals: bool,
+    windscreens: bool,
+    viewer: Option<Entity>,
+    materials: HashMap<MainEntity, Cover>,
+}
+
+impl Covers {
+    fn enable(&mut self, kind: Kind) {
+        match kind {
+            Kind::Optics => self.optics = true,
+            Kind::Decal => self.decals = true,
+            Kind::Windscreen => self.windscreens = true,
+        }
+    }
+}
+
+#[derive(Resource)]
+struct Transfer {
+    seed_layout: BindGroupLayoutDescriptor,
+    merge_layout: BindGroupLayoutDescriptor,
+    seed: CachedRenderPipelineId,
+    merge: CachedRenderPipelineId,
+    samples: Option<SampleTransfer>,
+    state: Mutex<Cache>,
+    failed: AtomicBool,
+    reported: AtomicBool,
+    windows_reported: AtomicBool,
+    decals_reported: AtomicBool,
+    samples_reported: AtomicBool,
+    backing_reported: AtomicBool,
+    windscreens_reported: AtomicBool,
+}
+
+struct SampleTransfer {
+    seed_layout: BindGroupLayoutDescriptor,
+    merge_layout: BindGroupLayoutDescriptor,
+    seed: CachedRenderPipelineId,
+    merge: CachedRenderPipelineId,
+    backing: Option<opaque_backing::Pipelines>,
+}
+
+type Variants = HashMap<(CachedRenderPipelineId, Kind, u32), CachedRenderPipelineId>;
+
+#[derive(Default)]
+struct Cache {
+    variants: Variants,
+    scratch: Option<Scratch>,
+    backing: opaque_backing::State,
+}
+
+struct Scratch {
+    extent: Extent3d,
+    code: TextureView,
+    mask: TextureView,
+    samples: Option<SampleScratch>,
+}
+
+struct SampleScratch {
+    depth_copy: Texture,
+    depth_source: TextureView,
+    depth_lanes: TextureView,
+    code: TextureView,
+    mask: TextureView,
+}
+
+pub(super) fn install_optics(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    install(app, Kind::Optics)
+}
+
+pub(crate) fn install_decals(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    install(app, Kind::Decal)
+}
+
+pub(crate) fn install_windscreens(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    install(app, Kind::Windscreen)
+}
+
+fn install(app: &mut App, kind: Kind) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(render) = app.get_sub_app_mut(RenderApp) else {
+        println!("lamp_replay_trace install missing RenderApp");
+        return Ok(());
+    };
+    if let Some(mut covers) = render.world_mut().get_resource_mut::<Covers>() {
+        covers.enable(kind);
+        return Ok(());
+    }
+    if render
+        .world()
+        .contains_resource::<MainTransparentPassDelegate>()
+    {
+        return Err("main transparent pass already has a delegate".into());
+    }
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        SHADER.id(),
+        Shader::from_wgsl(
+            include_str!("encoded_lamp_attachments.wgsl"),
+            "grid_encoded_lamp_attachments.wgsl",
+        ),
+    )?;
+    let mut covers = Covers::default();
+    covers.enable(kind);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(MainTransparentPassDelegate(replay))
+        .insert_resource(covers)
+        .add_systems(ExtractSchedule, extract)
+        .add_systems(RenderStartup, initialize);
+    println!("lamp_replay_trace delegate installed");
+    Ok(())
+}
+
+fn extract(
+    camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
+    draws: Extract<Query<(Entity, &Draw)>>,
+    decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>)>>,
+    windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
+    mut covers: ResMut<Covers>,
+) {
+    covers.viewer = camera.single().ok();
+    covers.materials.clear();
+    if covers.optics {
+        covers.materials.extend(
+            draws
+                .iter()
+                .filter(|(_, draw)| matches!(draw.kind, DrawKind::Cover | DrawKind::Window))
+                .map(|(entity, draw)| {
+                    (
+                        entity.into(),
+                        Cover {
+                            asset: draw.asset_id(),
+                            kind: Kind::Optics,
+                            window: draw.kind == DrawKind::Window,
+                        },
+                    )
+                }),
+        );
+    }
+    if covers.decals {
+        covers.materials.extend(decals.iter().map(|(entity, material)| {
+            (
+                entity.into(),
+                Cover {
+                    asset: material.id().untyped(),
+                    kind: Kind::Decal,
+                    window: false,
+                },
+            )
+        }));
+    }
+    if covers.windscreens {
+        covers.materials.extend(windscreens.iter().map(|(entity, material)| {
+            (
+                entity.into(),
+                Cover {
+                    asset: material.id().untyped(),
+                    kind: Kind::Windscreen,
+                    window: false,
+                },
+            )
+        }));
+    }
+}
+
+fn initialize(
+    mut commands: Commands,
+    cache: Res<PipelineCache>,
+    device: Res<RenderDevice>,
+    adapter: Res<RenderAdapter>,
+) {
+    let limits = device.limits();
+    let usable = |format: TextureFormat| {
+        let caps = format.guaranteed_format_features(device.features());
+        caps.allowed_usages.contains(USAGE)
+            && caps.flags.contains(TextureFormatFeatureFlags::BLENDABLE)
+    };
+    if limits.max_color_attachments < 2
+        || limits.max_color_attachment_bytes_per_sample < 9
+        || ![MAIN, CODE, MASK].into_iter().all(usable)
+    {
+        warn!("encoded lamp owner: unsupported attachment limits; using linear");
+        return;
+    }
+    let image = || texture_2d(TextureSampleType::Float { filterable: false });
+    let seed_layout = BindGroupLayoutDescriptor::new(
+        "lamp seed",
+        &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (image(),)),
+    );
+    let merge_layout = BindGroupLayoutDescriptor::new(
+        "lamp merge",
+        &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (image(), image())),
+    );
+    let pipeline = |name: &'static str, format, layout: &BindGroupLayoutDescriptor, samples,
+                    shader_defs: Vec<ShaderDefVal>, depth_stencil| {
+        cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some(name.into()),
+            layout: vec![layout.clone()],
+            vertex: VertexState {
+                shader: SHADER,
+                entry_point: Some("fullscreen".into()),
+                ..default()
+            },
+            fragment: Some(FragmentState {
+                shader: SHADER,
+                entry_point: Some(name.into()),
+                shader_defs,
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multisample: MultisampleState { count: samples, ..default() },
+            depth_stencil,
+            ..default()
+        })
+    };
+    let samples = if device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES)
+        && [CODE, MASK, DEPTH].into_iter().all(|format| {
+            let caps = adapter.get_texture_format_features(format);
+            caps.allowed_usages.contains(USAGE) && caps.flags.contains(TextureFormatFeatureFlags::MULTISAMPLE_X2)
+        })
+    {
+        let seed_layout = BindGroupLayoutDescriptor::new(
+            "lamp sample seed",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (image(), texture_2d(TextureSampleType::Depth)),
+            ),
+        );
+        let sample_binding = |binding| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Texture {
+                sample_type: TextureSampleType::Float { filterable: false },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: true,
+            },
+            count: None,
+        };
+        let merge_layout = BindGroupLayoutDescriptor::new(
+            "lamp sample resolve",
+            &[sample_binding(0), sample_binding(1)],
+        );
+        let seed = pipeline(
+            "seed_samples",
+            CODE,
+            &seed_layout,
+            2,
+            vec!["GRID_LAMP_SEED_SAMPLES".into()],
+            Some(DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: default(),
+                bias: default(),
+            }),
+        );
+        let merge = pipeline(
+            "merge_samples",
+            MAIN,
+            &merge_layout,
+            1,
+            vec!["GRID_LAMP_RESOLVE_SAMPLES".into()],
+            None,
+        );
+        let backing = opaque_backing::Pipelines::new(&cache, &adapter, &device, &merge_layout);
+        Some(SampleTransfer { seed_layout, merge_layout, seed, merge, backing })
+    } else {
+        None
+    };
+    println!("lamp_replay_trace transfer initialized");
+    commands.insert_resource(Transfer {
+        seed: pipeline("seed", CODE, &seed_layout, 1, vec![], None),
+        merge: pipeline("merge", MAIN, &merge_layout, 1, vec![], None),
+        samples,
+        seed_layout,
+        merge_layout,
+        state: Mutex::default(),
+        failed: AtomicBool::new(false),
+        reported: AtomicBool::new(false),
+        windows_reported: AtomicBool::new(false),
+        decals_reported: AtomicBool::new(false),
+        samples_reported: AtomicBool::new(false),
+        backing_reported: AtomicBool::new(false),
+        windscreens_reported: AtomicBool::new(false),
+    });
+}
+
+fn encoded_descriptor(
+    mut descriptor: RenderPipelineDescriptor,
+    kind: Kind,
+    samples: u32,
+) -> Option<RenderPipelineDescriptor> {
+    let depth = descriptor.depth_stencil.as_mut()?;
+    if descriptor.multisample.count != 1
+        || descriptor.multisample.alpha_to_coverage_enabled
+        || depth.format != TextureFormat::Depth32Float
+        || depth.depth_compare != Some(CompareFunction::GreaterEqual)
+        || depth.depth_write_enabled != Some(kind == Kind::Optics)
+    {
+        return None;
+    }
+    let native = BlendComponent {
+        src_factor: BlendFactor::SrcAlpha,
+        dst_factor: BlendFactor::OneMinusSrcAlpha,
+        operation: BlendOperation::Add,
+    };
+    let fragment = descriptor.fragment.as_mut()?;
+    let has = |name| {
+        fragment
+            .shader_defs
+            .iter()
+            .any(|def| matches!(def, ShaderDefVal::Bool(key, true) if key == name))
+    };
+    let (alpha, definition, label) = match kind {
+        Kind::Optics
+            if fragment.shader.id() == super::SHADER.id() && has("GRID_LINEAR_LAMP_COVER") =>
+        {
+            (native, "GRID_ENCODED_LAMP_COVER", "grid_encoded_lamp_cover")
+        }
+        Kind::Decal
+            if fragment.shader.id() == DECAL_SHADER.id()
+                && has("GRID_DECAL_SOURCE_BASIS")
+                && matches!(fragment.entry_point.as_deref(), None | Some("fragment"))
+                && !descriptor.primitive.unclipped_depth
+                && ![
+                    "OIT_ENABLED",
+                    "MULTISAMPLED",
+                    "PREPASS_PIPELINE",
+                    "DEFERRED_PREPASS",
+                    "PREMULTIPLY_ALPHA",
+                    "ALPHA_TO_COVERAGE",
+                    "MESHLET_MESH_MATERIAL_PASS",
+                ]
+                .into_iter()
+                .any(has) =>
+        {
+            let zero = BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::Zero,
+                operation: BlendOperation::Add,
+            };
+            (zero, "GRID_ENCODED_DECAL", "grid_encoded_decal")
+        }
+        Kind::Windscreen if fragment.shader.id() == windscreen::SHADER.id() => {
+            (native, "GRID_ENCODED_WINDSCREEN", "grid_encoded_windscreen")
+        }
+        _ => return None,
+    };
+    let [Some(target)] = fragment.targets.as_mut_slice() else {
+        return None;
+    };
+    if target.format != MAIN || target.write_mask != ColorWrites::ALL {
+        return None;
+    }
+    let encoded_blend = BlendState { color: native, alpha };
+    if kind == Kind::Windscreen {
+        if target.blend?.color != native {
+            return None;
+        }
+        // D3D9 LESS on conventional depth becomes GREATER on Bevy's reverse-Z
+        // attachment. Both colour and alpha use the draw's straight opacity.
+        depth.depth_compare = Some(CompareFunction::Greater);
+        depth.depth_write_enabled = Some(true);
+        target.blend = Some(encoded_blend);
+    } else if target.blend != Some(encoded_blend) {
+        return None;
+    }
+    target.format = CODE;
+    fragment.targets.push(Some(ColorTargetState {
+        format: MASK,
+        blend: Some(BlendState {
+            color: BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Max,
+            },
+            alpha: BlendComponent::REPLACE,
+        }),
+        write_mask: ColorWrites::RED,
+    }));
+    fragment.shader_defs.push(definition.into());
+    if samples == 2 {
+        assert!(kind == Kind::Optics);
+        descriptor.vertex.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
+        fragment.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
+        fragment.shader_defs.push("GRID_LAMP_PAIR_WRITE_MASK".into());
+        descriptor.multisample.count = 2;
+    }
+    descriptor.label = Some(label.into());
+    Some(descriptor)
+}
+
+enum Span {
+    Stock(Range<usize>),
+    Cover {
+        centre: SortedRenderPhase<Transparent3d>,
+        lanes: Option<SortedRenderPhase<Transparent3d>>,
+    },
+}
+
+#[derive(Default)]
+struct Counts {
+    optics: usize,
+    windows: usize,
+    decals: usize,
+    windscreens: usize,
+}
+
+fn get_encoded_pipeline(
+    pipelines: &PipelineCache,
+    variants: &mut Variants,
+    original: CachedRenderPipelineId,
+    kind: Kind,
+    samples: u32,
+) -> Result<CachedRenderPipelineId, &'static str> {
+    let key = (original, kind, samples);
+    let id = if let Some(id) = variants.get(&key) {
+        *id
+    } else {
+        let descriptor = encoded_descriptor(
+            pipelines.get_render_pipeline_descriptor(original).clone(),
+            kind,
+            samples,
+        )
+        .ok_or("cover descriptor differs")?;
+        let id = pipelines.queue_render_pipeline(descriptor);
+        variants.insert(key, id);
+        id
+    };
+    pipelines.get_render_pipeline(id).ok_or("encoded pipeline pending or failed")?;
+    Ok(id)
+}
+
+fn plan(
+    input: &MainTransparentPassInput,
+    covers: &Covers,
+    pipelines: &PipelineCache,
+    variants: &mut Variants,
+    allow_decals: bool,
+    allow_samples: bool,
+) -> Result<(Vec<Span>, Counts), &'static str> {
+    let instances = input.world.get_resource::<RenderMaterialInstances>().ok_or("instances")?;
+    let prepared = input
+        .world
+        .get_resource::<ErasedRenderAssets<PreparedMaterial>>().ok_or("prepared assets")?;
+    let allocators = input.world.get_resource::<MaterialBindGroupAllocators>().ok_or("allocators")?;
+    let decal_draw = if allow_decals {
+        input
+            .world
+            .get_resource::<DrawFunctions<Transparent3d>>()
+            .and_then(|functions| functions.read().get_id::<DrawMaterial>())
+    } else {
+        None
+    };
+    let items = &input.phase.items;
+    let active = |item: &Transparent3d| {
+        covers
+            .materials
+            .get(&item.main_entity())
+            .copied()
+            .filter(|cover| cover.kind != Kind::Decal || allow_decals)
+    };
+    for (_, item) in items.iter() {
+        if let Some(cover) = active(item) {
+            if !instances
+                .instances
+                .get(&item.main_entity())
+                .is_some_and(|instance| instance.asset_id == cover.asset)
+            {
+                return Err("extracted material identity");
+            }
+            if cover.kind == Kind::Decal && decal_draw != Some(item.draw_function) {
+                return Err("decal draw function differs");
+            }
+        }
+    }
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut counts = Counts::default();
+    while start < items.len() {
+        let (_, leader) = items.get_index(start).ok_or("phase index")?;
+        let count = leader.batch_range.len();
+        let end = start + count.max(1);
+        let kind = active(leader).map(|cover| cover.kind);
+        if end > items.len() || (kind.is_some() && count == 0) {
+            return Err("invalid stock batch length");
+        }
+        let batch = items.get_range(start..end).ok_or("phase range")?;
+        // The CPU batcher can leave a one-instance range on followers.
+        // The stock renderer advances by the leader's count in both cases.
+        for (_, item) in batch.iter().skip(1) {
+            if active(item).map(|cover| cover.kind) != kind {
+                return Err("mixed batch membership");
+            }
+        }
+        if count > 0 {
+            pipelines.get_render_pipeline(leader.pipeline).ok_or("stock pipeline pending or failed")?;
+        }
+        if let Some(kind) = kind {
+            let id = get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 1)?;
+            let can_pair = allow_samples
+                && kind == Kind::Optics
+                && batch.iter().all(|(_, item)| active(item).is_some_and(|cover| !cover.window))
+                && pipelines.get_render_pipeline_descriptor(leader.pipeline)
+                    .vertex.shader_defs.iter().any(|def|
+                        matches!(def, ShaderDefVal::Bool(name, true) if name == "GRID_LAMP_SAVED_BASIS"));
+            let pair = if can_pair {
+                get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 2).ok()
+            } else {
+                None
+            };
+            if !matches!(spans.last(), Some(Span::Cover { lanes, .. }) if lanes.is_some() == pair.is_some()) {
+                spans.push(Span::Cover {
+                    centre: SortedRenderPhase::default(),
+                    lanes: pair.map(|_| SortedRenderPhase::default()),
+                });
+            }
+            let Some(Span::Cover { centre, lanes }) = spans.last_mut() else {
+                unreachable!()
+            };
+            for (_, item) in batch.iter() {
+                let Cover { asset, window, .. } = active(item).ok_or("cover not active")?;
+                counts.windows += usize::from(window);
+                match kind {
+                    Kind::Optics => counts.optics += 1,
+                    Kind::Decal => counts.decals += 1,
+                    Kind::Windscreen => counts.windscreens += 1,
+                }
+                let material = prepared.get(asset).ok_or("cover asset pending")?;
+                let allocator = allocators.get(&asset.type_id()).ok_or("cover allocator")?;
+                allocator.get(material.binding.group).and_then(|entry| entry.bind_group()).ok_or("cover bind group pending")?;
+                if item.pipeline != leader.pipeline {
+                    return Err("mixed cover pipelines");
+                }
+                let with_pipeline = |pipeline| Transparent3d {
+                    sorting_info: item.sorting_info,
+                    distance: item.distance,
+                    pipeline,
+                    entity: item.entity,
+                    draw_function: item.draw_function,
+                    batch_range: item.batch_range.clone(),
+                    extra_index: item.extra_index.clone(),
+                    indexed: item.indexed,
+                };
+                centre.add_retained(with_pipeline(id));
+                if let (Some(phase), Some(paired)) = (lanes.as_mut(), pair) {
+                    phase.add_retained(with_pipeline(paired));
+                }
+            }
+        } else if let Some(Span::Stock(range)) = spans.last_mut() {
+            range.end = end;
+        } else {
+            spans.push(Span::Stock(start..end));
+        }
+        start = end;
+    }
+    (counts.optics + counts.decals + counts.windscreens != 0)
+        .then_some((spans, counts))
+        .ok_or("no visible cover")
+}
+
+fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> {
+    RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Operations {
+            load: if clear {
+                LoadOp::Clear(LinearRgba::BLACK.into())
+            } else {
+                LoadOp::Load
+            },
+            store: StoreOp::Store,
+        },
+    }
+}
+
+fn transfer(
+    ctx: &mut RenderContext,
+    label: &'static str,
+    pipeline: &RenderPipeline,
+    bind_group: &BindGroup,
+    target: RenderPassColorAttachment<'_>,
+) {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(target)],
+        ..default()
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+fn scratch_texture(
+    device: &RenderDevice,
+    extent: Extent3d,
+    label: &'static str,
+    format: TextureFormat,
+    samples: u32,
+    usage: TextureUsages,
+) -> Texture {
+    device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+fn sample_scratch(device: &RenderDevice, extent: Extent3d) -> SampleScratch {
+    let depth_copy = scratch_texture(
+        device, extent, "lamp centre depth snapshot", DEPTH, 1,
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+    );
+    let view = |label, format| scratch_texture(device, extent, label, format, 2, USAGE)
+        .create_view(&TextureViewDescriptor::default());
+    SampleScratch {
+        depth_source: depth_copy.create_view(&TextureViewDescriptor::default()),
+        depth_copy,
+        depth_lanes: view("lamp depth lanes", DEPTH),
+        code: view("lamp RGB10A2 lanes", CODE),
+        mask: view("lamp touched lanes", MASK),
+    }
+}
+
+fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
+    fn report_once(reason: &'static str) {
+        static REASONS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+        if let Ok(mut seen) = REASONS.lock()
+            && !seen.contains(&reason)
+        {
+            seen.push(reason);
+            println!("lamp_replay_trace fallback={reason}");
+        }
+    }
+
+    let typed = || -> Option<_> {
+        let transfer = input.world.get_resource::<Transfer>().or_else(|| {
+            report_once("transfer missing");
+            None
+        })?;
+        let covers = input.world.get_resource::<Covers>()?;
+        let view = input.extracted_view.retained_view_entity;
+        let main = input.target.main_texture();
+        let extent = main.size();
+        if covers.viewer != Some(view.main_entity.id())
+            || view.subview_index != 0
+            || input.camera.viewport.is_some()
+            || transfer.failed.load(Ordering::Relaxed)
+            || !matches!(
+                input.camera.compositing_space,
+                None | Some(CompositingSpace::Linear)
+            )
+            || input.target.sampled_main_texture().is_some()
+            || main.sample_count() != 1
+            || main.format() != MAIN
+            || !main.usage().contains(USAGE)
+            || main.dimension() != TextureDimension::D2
+            || input.camera.physical_target_size != Some(UVec2::new(extent.width, extent.height))
+            || input.depth.texture.sample_count() != 1
+            || input.depth.texture.size() != extent
+            || input.depth.texture.format() != TextureFormat::Depth32Float
+            || !input
+                .depth
+                .texture
+                .usage()
+                .contains(TextureUsages::RENDER_ATTACHMENT)
+            || extent.depth_or_array_layers != 1
+            || extent.width == 0
+            || extent.height == 0
+        {
+            if extent.width > 512 {
+                report_once("view attachment requirements");
+                static DETAILS: std::sync::Once = std::sync::Once::new();
+                DETAILS.call_once(|| println!(
+                    "lamp_replay_trace view main={:?} current={:?} subview={} viewport={:?} extent={extent:?} target={:?} format={:?} usage={:?} compositing={:?} samples={} msaa_texture={} depth={:?}/{:?}/{}",
+                    covers.viewer, view.main_entity, view.subview_index, input.camera.viewport,
+                    input.camera.physical_target_size, main.format(), main.usage(),
+                    input.camera.compositing_space, main.sample_count(), input.target.sampled_main_texture().is_some(),
+                    input.depth.texture.size(), input.depth.texture.format(), input.depth.texture.sample_count(),
+                ));
+            }
+            return None;
+        }
+        Some((
+            transfer,
+            input.world.get_resource::<PipelineCache>()?,
+            covers,
+            extent,
+        ))
+    };
+    let Some((gpu, pipelines, covers, extent)) = typed() else {
+        return false;
+    };
+    let Some(seed) = pipelines.get_render_pipeline(gpu.seed) else {
+        report_once("seed pending or failed");
+        return false;
+    };
+    let Some(merge) = pipelines.get_render_pipeline(gpu.merge) else {
+        report_once("merge pending or failed");
+        return false;
+    };
+    let Ok(mut state) = gpu.state.lock() else {
+        return false;
+    };
+    let sample_passes = gpu.samples.as_ref().and_then(|sample| {
+        if !input.depth.texture.usage().contains(TextureUsages::COPY_SRC) {
+            return None;
+        }
+        Some((sample, pipelines.get_render_pipeline(sample.seed)?, pipelines.get_render_pipeline(sample.merge)?))
+    });
+    let allow_decals = covers.decals
+        && input
+            .world
+            .get::<MainPassZeroAlphaMaterial>(input.view_entity)
+            .is_some()
+        && input.world.get::<DeferredPrepass>(input.view_entity).is_none()
+        && input.world.get::<TemporalJitter>(input.view_entity).is_none();
+    if covers.decals && !allow_decals {
+        report_once("decals require non-jittered forward native main");
+    }
+    let planned = plan(&input, covers, pipelines, &mut state.variants, allow_decals, sample_passes.is_some())
+        .or_else(|reason| {
+            // Until the decal arm is ready, keep the existing optics replay
+            // where the same sorted phase is safe with stock decals.
+            if allow_decals && (covers.optics || covers.windscreens) {
+                report_once(reason);
+                plan(&input, covers, pipelines, &mut state.variants, false, sample_passes.is_some())
+            } else {
+                Err(reason)
+            }
+        });
+    let (spans, counts) = match planned {
+        Ok(spans) => spans,
+        Err(reason) => {
+            report_once(reason);
+            return false;
+        }
+    };
+    let has_lanes = spans.iter().any(|span| matches!(span, Span::Cover { lanes: Some(_), .. }));
+    if state
+        .scratch
+        .as_ref()
+        .is_none_or(|scratch| scratch.extent != extent || (has_lanes && scratch.samples.is_none()))
+    {
+        let device = ctx.render_device();
+        let texture = |label, format| scratch_texture(device, extent, label, format, 1, USAGE)
+            .create_view(&TextureViewDescriptor::default());
+        state.scratch = Some(Scratch {
+            extent,
+            code: texture("lamp RGB10A2", CODE),
+            mask: texture("lamp touch mask", MASK),
+            samples: has_lanes.then(|| sample_scratch(device, extent)),
+        });
+    }
+    let Cache { scratch, backing: backing_state, .. } = &mut *state;
+    let scratch = scratch.as_ref().expect("complete scratch allocation");
+    let seed_group = ctx.render_device().create_bind_group(
+        "lamp seed",
+        &pipelines.get_bind_group_layout(&gpu.seed_layout),
+        &BindGroupEntries::sequential((input.target.main_texture_view(),)),
+    );
+    let merge_group = ctx.render_device().create_bind_group(
+        "lamp merge",
+        &pipelines.get_bind_group_layout(&gpu.merge_layout),
+        &BindGroupEntries::sequential((&scratch.code, &scratch.mask)),
+    );
+    let sample_bindings = if has_lanes {
+        let (sample, seed, merge) = sample_passes.expect("prepared lane pipelines");
+        let target = scratch.samples.as_ref().expect("prepared lane targets");
+        let seed_group = ctx.render_device().create_bind_group(
+            "lamp sample seed",
+            &pipelines.get_bind_group_layout(&sample.seed_layout),
+            &BindGroupEntries::sequential((input.target.main_texture_view(), &target.depth_source)),
+        );
+        let merge_group = ctx.render_device().create_bind_group(
+            "lamp sample resolve",
+            &pipelines.get_bind_group_layout(&sample.merge_layout),
+            &BindGroupEntries::sequential((&target.code, &target.mask)),
+        );
+        Some((target, seed, merge, seed_group, merge_group))
+    } else {
+        None
+    };
+
+    let mut backing = sample_passes.zip(sample_bindings.as_ref())
+        .and_then(|((sample, _, _), (targets, ..))| {
+            if input.world.get::<DeferredPrepass>(input.view_entity).is_some()
+                || input.world.get::<TemporalJitter>(input.view_entity).is_some()
+            {
+                return None;
+            }
+            opaque_backing::prepare(backing_state, &input, sample.backing.as_ref()?, pipelines,
+                                    ctx.render_device(), extent, targets, &spans)
+        });
+    if let Some(prepared) = &backing
+        && let Err(error) = prepared.draw_opaque(&input, ctx)
+    {
+        warn!("lamp opaque backing replay failed: {error:?}");
+        backing = None;
+    }
+
+    // Commit point for the main attachments; the backing only writes scratch.
+    for span in spans {
+        let result = match span {
+            Span::Stock(range) => {
+                let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                    label: Some("lamp replay stock span"),
+                    color_attachments: &[Some(input.target.get_color_attachment())],
+                    depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
+                    ..default()
+                });
+                let result = input
+                    .phase
+                    .render_range(&mut pass, input.world, input.view_entity, range.clone());
+                drop(pass);
+                if let Some(prepared) = &backing
+                    && let Err(error) = prepared.draw_paint(&input, ctx, &range)
+                {
+                    warn!("lamp opaque vehicle finish replay failed: {error:?}");
+                    backing = None;
+                }
+                result
+            }
+            Span::Cover { centre, lanes } => {
+                let sampled = lanes.as_ref().zip(sample_bindings.as_ref());
+                if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
+                    let mut source = input.depth.texture.as_image_copy();
+                    source.aspect = TextureAspect::DepthOnly;
+                    let mut destination = targets.depth_copy.as_image_copy();
+                    destination.aspect = TextureAspect::DepthOnly;
+                    ctx.command_encoder().copy_texture_to_texture(source, destination, extent);
+                    {
+                        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                            label: Some(if backing.is_some() {
+                                "lamp seed from opaque colour and depth lanes"
+                            } else {
+                                "lamp seed RGB10 and depth lanes"
+                            }),
+                            color_attachments: &[Some(attachment(&targets.code, true))],
+                            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                                view: &targets.depth_lanes,
+                                depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }),
+                                stencil_ops: None,
+                            }),
+                            ..default()
+                        });
+                        if let Some(prepared) = &backing {
+                            pass.set_render_pipeline(prepared.seed);
+                            pass.set_bind_group(0, &prepared.seed_group, &[]);
+                            if !gpu.backing_reported.swap(true, Ordering::Relaxed) {
+                                println!("lamp_opaque_backing samples=2 independent_depth=true centre_verified_in_shader=true");
+                            }
+                        } else {
+                            pass.set_render_pipeline(seed);
+                            pass.set_bind_group(0, bindings, &[]);
+                        }
+                        pass.draw(0..3, 0..1);
+                    }
+                    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                        label: Some("lamp ordered cover lanes"),
+                        color_attachments: &[
+                            Some(attachment(&targets.code, false)),
+                            Some(attachment(&targets.mask, true)),
+                        ],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &targets.depth_lanes,
+                            depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                            stencil_ops: None,
+                        }),
+                        ..default()
+                    });
+                    if let Err(error) = phase.render(&mut pass, input.world, input.view_entity) {
+                        gpu.failed.store(true, Ordering::Relaxed);
+                        error!("lamp sample lane replay failed: {error:?}");
+                        return true;
+                    }
+                } else {
+                    transfer(
+                        ctx,
+                        "lamp seed RGB10A2",
+                        seed,
+                        &seed_group,
+                        attachment(&scratch.code, true),
+                    );
+                }
+                let result = {
+                    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                        label: Some("lamp encoded cover span"),
+                        color_attachments: &[
+                            Some(attachment(&scratch.code, sampled.is_some())),
+                            Some(attachment(&scratch.mask, true)),
+                        ],
+                        depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
+                        ..default()
+                    });
+                    // Keep the existing centre depth for subsequent stock spans.
+                    centre.render(&mut pass, input.world, input.view_entity)
+                };
+                if result.is_ok() {
+                    let (label, pipeline, bindings) =
+                        if let Some((_, (_, _, pipeline, _, bindings))) = sampled {
+                            if !gpu.samples_reported.swap(true, Ordering::Relaxed) {
+                                println!("lamp_cover_samples main_view=true samples=2 packed_resolve=true");
+                            }
+                            ("lamp resolve cover lanes", *pipeline, bindings)
+                        } else {
+                            ("lamp merge decoded", merge, &merge_group)
+                        };
+                    transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment());
+                    if let Some(prepared) = &backing
+                        && sampled.is_some()
+                    {
+                        prepared.record_lens_writes(ctx, bindings);
+                    }
+                }
+                result
+            }
+        };
+        if let Err(error) = result {
+            gpu.failed.store(true, Ordering::Relaxed);
+            error!(
+                "encoded lamp owner failed after recording began; frame invalid, subsequent frames linear: {error:?}"
+            );
+            return true;
+        }
+    }
+    if counts.optics != 0 && !gpu.reported.swap(true, Ordering::Relaxed) {
+        println!("lamp_encoded_replay main_view=true samples=1 exact_rgb10a2=true");
+    }
+    if counts.windows != 0 && !gpu.windows_reported.swap(true, Ordering::Relaxed) {
+        println!(
+            "vehicle_window_replay main_view=true samples=1 encoded_depth_writes=true panes={}",
+            counts.windows
+        );
+    }
+    if counts.decals != 0
+        && crate::dev::var("GRID_DIAGNOSTIC_TYPE2_STAGE_A").as_deref() == Ok("1")
+        && let Some(frame) = input.world.get_resource::<bevy::diagnostic::FrameCount>()
+    {
+        println!("decal_encoded_frame frame={} depth_writes=false draws={}", frame.0, counts.decals);
+    }
+    if counts.decals != 0 && !gpu.decals_reported.swap(true, Ordering::Relaxed) {
+        println!(
+            "decal_encoded_replay main_view=true samples=1 rgb10a2=true depth_writes=false draws={}",
+            counts.decals
+        );
+    }
+    if counts.windscreens != 0 && !gpu.windscreens_reported.swap(true, Ordering::Relaxed) {
+        println!(
+            "cockpit_windscreen main_view=true rgb10a2=true depth=greater depth_writes=true panes={}",
+            counts.windscreens
+        );
+    }
+    true
+}

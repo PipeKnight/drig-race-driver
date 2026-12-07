@@ -8,7 +8,7 @@
 #           rounds until -Hours; free practice profiles stop after -PracticeMinutes.
 #   soak:   then `grid-soak long` for -SoakHours (0 = skip).
 # Fails like the gate's smoke runs (ERROR, "driving paused", audio failure, panic, early exit,
-# memory cap, FPS floor); a race that ends with its results (exit 0) passes. Known problems:
+# memory cap, FPS floor); an event that ends with its results screen (exit 0) passes. Known problems:
 # tools/build_gate/expected.tsv. Evidence: -Out (default local/build-gate/nightly-<time>).
 param(
     [string]$Exe,
@@ -33,6 +33,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_gate\gate_lib.ps1')
+Enable-GateKeepAwake
 $repo = $script:GateRepo
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\grid-app.exe' }
 if (-not $Soak) { $Soak = Join-Path $repo 'target\release\grid-soak.exe' }

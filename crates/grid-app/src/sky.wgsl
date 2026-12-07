@@ -11,6 +11,7 @@ struct SkyOutput {
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> sky_tone: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var sky_second: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var sky_second_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> cube_radiance: vec2<f32>;
 
 @vertex
 fn vertex(input: Vertex) -> SkyOutput {
@@ -29,5 +30,25 @@ fn fragment(input: SkyOutput) -> @location(0) vec4<f32> {
     let first = textureSample(sky_texture, sky_sampler, input.uv).rgb;
     let second = textureSample(sky_second, sky_second_sampler, input.uv).rgb;
     let colour = mix(first, second, sky_tone.z);
-    return vec4(pow(max(colour * sky_tone.x, vec3(0.0)), vec3(sky_tone.y)), 1.0);
+    var toned = pow(max(colour * sky_tone.x, vec3(0.0)), vec3(sky_tone.y));
+#ifdef GRID_PACKED_VEHICLE_FAR_SKY
+    // Apply HDRRange to the encoded source sky curve and store the reciprocal peak in A.
+    let code = toned * cube_radiance.x;
+    return vec4(code, 1.0) / max(1.0, max(code.r, max(code.g, code.b)));
+#else
+    if cube_radiance.x > 0.0 {
+        toned *= cube_radiance.x;
+        if cube_radiance.y > 0.5 {
+            let peak = max(toned.r, max(toned.g, toned.b));
+            toned /= max(1.0, peak);
+        }
+    }
+    if sky_tone.w > 0.5 {
+        // The saved curve operates on encoded DDS samples.
+        let linear = select(pow((toned + 0.055) / 1.055, vec3(2.4)),
+            toned / 12.92, toned <= vec3(0.04045));
+        return vec4(linear, 1.0);
+    }
+    return vec4(toned, 1.0);
+#endif
 }

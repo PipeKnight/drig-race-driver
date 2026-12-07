@@ -1,6 +1,9 @@
 // Crowd tint and the route's encoded lighting for distant spectator cards.
 #import bevy_pbr::{forward_io::{VertexOutput,FragmentOutput},pbr_fragment::pbr_input_from_standard_material,pbr_functions::{apply_pbr_lighting,main_pass_post_lighting_processing,alpha_discard}}
 #import bevy_pbr::mesh_view_bindings::view
+#ifdef GRID_CROWD_STANDING_TAG
+#import bevy_pbr::mesh_bindings::mesh
+#endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var tint_map:texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var tint_sampler:sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> colour0:vec4<f32>;
@@ -15,6 +18,9 @@ struct BillboardLight {
     fog: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> billboard_light: BillboardLight;
+#ifdef GRID_CROWD_PALETTES
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var standing_palettes: texture_2d<f32>;
+#endif
 
 fn display_to_linear(display: vec3<f32>) -> vec3<f32> {
     let c = max(display, vec3(0.0));
@@ -50,18 +56,103 @@ fn card_output(colour: vec4<f32>) -> CardOutput {
 }
 #endif
 
+fn owner_output(colour: vec4f, owner: u32) -> CardOutput {
+    var output = card_output(colour);
+#ifdef GRID_CROWD_PAIR_OWNER
+    // Private opaque replay only. The main attachment's alpha remains unchanged.
+    output.color.a = 1.0;
+#endif
+#ifdef GRID_DEBUG_CARD_OWNER_MARKER
+    // The full-size fixed view is larger than every auxiliary cube face.
+    if owner != 0u && all(view.viewport.zw > vec2f(512.)) {
+        let code = (owner << 1u) | (countOneBits(owner) & 1u);
+        let lanes = vec3u(code & 63u, (code >> 6u) & 63u, code >> 12u);
+        let rgb = display_to_linear(vec3f(vec3u(2u) + 4u * lanes) / 255.);
+        output.color = vec4f(rgb, output.color.a);
+    }
+#endif
+    return output;
+}
+
 @fragment
 fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
-    var pbr=pbr_input_from_standard_material(in,front);
-    let mask=textureSample(tint_map,tint_sampler,in.uv).rgb;
-    let rest=clamp(1.0-mask.r-mask.g-mask.b,0.0,1.0);
-    let tint=clamp(colour0.rgb*mask.r+colour1.rgb*mask.g+colour2.rgb*mask.b+vec3<f32>(rest),vec3<f32>(0.0),vec3<f32>(1.0));
+    var surface_in = in;
+#ifdef GRID_CROWD_STANDING_TAG
+    let standing_tag = mesh[in.instance_index].tag;
+#endif
+#ifdef GRID_CROWD_STANDING_APPEARANCE
+    // Both installed colour samplers see the same shifted coordinates.
+    // Only the independent low-byte coverage reaches the alpha test.
+    surface_in.uv.x += f32((standing_tag >> 8u) & 3u) * 0.25;
+#endif
+    var pbr=pbr_input_from_standard_material(surface_in,front);
+#ifdef GRID_CROWD_DISTANCE_FADE
+    let card_tag = u32(round(in.uv_b.y));
+    pbr.material.base_color.a *= f32(card_tag & 255u) / 255.0;
+#endif
+#ifdef GRID_CROWD_STANDING_COVERAGE
+    pbr.material.base_color.a = f32(standing_tag & 255u) / 255.0;
+#endif
+    var owner = 0u;
 #ifdef VERTEX_UVS_B
+    var sun_visibility = in.uv_b.x;
+#ifdef GRID_DEBUG_CARD_OWNER_TRANSPORT
+    let carrier = u32(round(max(sun_visibility, 0.)));
+    owner = carrier >> 1u;
+    sun_visibility = f32(carrier & 1u);
+#endif
+#endif
+    var c0 = colour0.rgb;
+    var c1 = colour1.rgb;
+    var c2 = colour2.rgb;
+#ifdef GRID_CROWD_STANDING_APPEARANCE
+    let palette = i32((standing_tag >> 10u) & 4095u);
+#else
+#ifdef GRID_CROWD_CARD_PALETTE
+    let palette = i32(card_tag >> 8u);
+#endif
+#endif
+#ifdef GRID_CROWD_PALETTES
+    if palette != 0 {
+        c0 = textureLoad(standing_palettes, vec2i(0, palette), 0).rgb;
+        c1 = textureLoad(standing_palettes, vec2i(1, palette), 0).rgb;
+        c2 = textureLoad(standing_palettes, vec2i(2, palette), 0).rgb;
+    }
+#endif
+    let mask=textureSample(tint_map,tint_sampler,surface_in.uv).rgb;
+    let rest=clamp(1.0-mask.r-mask.g-mask.b,0.0,1.0);
+    let tint=clamp(c0*mask.r+c1*mask.g+c2*mask.b+vec3<f32>(rest),vec3<f32>(0.0),vec3<f32>(1.0));
+#ifdef GRID_CROWD_STANDING_COVERAGE
     if billboard_light.back.w > 0.5 {
         let base = alpha_discard(pbr.material, pbr.material.base_color);
+        let visibility = f32((standing_tag >> 22u) & 1u);
+        let sun_dot = dot(in.world_normal, billboard_light.direction.xyz);
+        let sun_weight = saturate(sun_dot) * mix(1.0, visibility, billboard_light.sun.w);
+        let illumination = billboard_light.sun.rgb * sun_weight
+            + billboard_light.back.rgb * (0.5 * (1.0 - sun_dot))
+            + billboard_light.ambient.rgb;
+        // Native fog is interpolated from the vertices. Use the same
+        // distance law at the fragment until the mesh carries that varying.
+        let range = distance(pbr.world_position.xyz, view.world_position);
+        let haze = saturate((range - 30.0) / max(billboard_light.ambient.w, 0.001))
+            * billboard_light.direction.w;
+        let display = mix(base.rgb * tint * illumination, billboard_light.fog.rgb, haze);
+        let code = round(saturate(display) * 1023.0) / 1023.0;
+        return owner_output(vec4f(display_to_linear(code), 0.0), 0u);
+    }
+#endif
+#ifdef VERTEX_UVS_B
+    if billboard_light.back.w > 0.5 {
+#ifdef GRID_CROWD_PAIR_CARD
+        // The 2× raster owns coverage from the original atlas/fade alpha.
+        // Its centre fallback must not discard the one-lane range.
+        let base = pbr.material.base_color;
+#else
+        let base = alpha_discard(pbr.material, pbr.material.base_color);
+#endif
         let horizontal = pbr.N.xz / max(length(pbr.N.xz), 0.0001);
         let sun_dot = dot(horizontal, billboard_light.direction.xz);
-        let sun_weight = saturate(sun_dot) * mix(1.0, in.uv_b.x, billboard_light.sun.w);
+        let sun_weight = saturate(sun_dot) * mix(1.0, sun_visibility, billboard_light.sun.w);
         let illumination = billboard_light.sun.rgb * sun_weight
             + billboard_light.back.rgb * (0.5 * (1.0 - sun_dot))
             + billboard_light.ambient.rgb;
@@ -69,11 +160,11 @@ fn fragment(in:VertexOutput,@builtin(front_facing) front:bool)->CardOutput{
         let haze = saturate((range - 30.0) / max(billboard_light.ambient.w, 0.001))
             * billboard_light.direction.w;
         let display = mix(base.rgb * tint * illumination, billboard_light.fog.rgb, haze);
-        return card_output(vec4(display_to_linear(display), base.a));
+        return owner_output(vec4(display_to_linear(display), base.a), owner);
     }
 #endif
     pbr.material.base_color=vec4<f32>(pbr.material.base_color.rgb*tint,pbr.material.base_color.a);
     pbr.material.base_color=alpha_discard(pbr.material,pbr.material.base_color);
     var out:FragmentOutput;out.color=apply_pbr_lighting(pbr);
-    return card_output(main_pass_post_lighting_processing(pbr,out.color));
+    return owner_output(main_pass_post_lighting_processing(pbr,out.color), owner);
 }
