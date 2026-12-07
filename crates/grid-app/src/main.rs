@@ -4360,12 +4360,15 @@ fn scene_app(
     foundation_front_audit::install(&mut app, foundation_front);
     mapped_ornament::register_cheap_module(&mut app)?;
     foundation_backing::install(&mut app, foundation_backing)?;
+    if exterior_drivers.is_some() || cockpit.as_ref().is_some_and(|c| c.driver.is_some()) {
+        exterior_driver::body::install(&mut app)?;
+    }
     if let Some(cockpit) = cockpit {
         app.insert_resource(cockpit);
     }
     if let Some(pending) = exterior_drivers {
         app.insert_resource(pending);
-        exterior_driver::install(&mut app)?;
+        exterior_driver::install(&mut app);
     }
     let has_moving_cloth = route_cloth.motion.is_some();
     if let Some(cloth) = route_cloth.motion {

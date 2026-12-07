@@ -99,6 +99,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - [Current graphics completion criteria](docs/GRAPHICS_ROADMAP_RU.md) cover DLAA detail, crowd, surface marks, delivery, original postprocessing and night lighting.
 - G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
+- The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -194,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
 | [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
 | [F1179](log/F1179.md) | 2026-12-07 | Neon and EGO: why the docs say Neon |
@@ -253,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
 | [F1123](log/F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
-| [F1122](log/F1122.md) | 2026-12-02 | Frame hitch counters for the shared main and render stall (F1111 step 1) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

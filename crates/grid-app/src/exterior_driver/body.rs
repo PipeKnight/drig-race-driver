@@ -50,10 +50,12 @@ pub(crate) struct Scene {
     current: Inputs,
     fixed_ao: f32,
     fixed_fog: Option<Fog>,
+    /// Also used by the exterior when that source rendering path is active.
+    pub(crate) exterior: bool,
 }
 
 impl Scene {
-    pub(crate) fn new(raw: &Lighting, light: SourceFinishLight, fog: Option<Fog>) -> Option<Self> {
+    pub(crate) fn new(raw: &Lighting, light: SourceFinishLight, fog: Option<Fog>, exterior: bool) -> Option<Self> {
         let packed = PackedLighting::from_static(raw).ok()?;
         let specular = SpecularColour::from_static(raw)
             .ok()?
@@ -63,6 +65,7 @@ impl Scene {
             current: Inputs::new(light, specular, fixed_ao, fog),
             fixed_ao,
             fixed_fog: fog,
+            exterior,
         })
     }
 
@@ -88,7 +91,7 @@ impl Scene {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
-pub(super) struct Body {
+pub(crate) struct Body {
     #[uniform(100)]
     inputs: Inputs,
     #[uniform(101)]
@@ -104,7 +107,7 @@ pub(super) struct Body {
     tint_mask: Handle<Image>,
 }
 
-pub(super) type Material = ExtendedMaterial<StandardMaterial, Body>;
+pub(crate) type Material = ExtendedMaterial<StandardMaterial, Body>;
 
 impl MaterialExtension for Body {
     fn vertex_shader() -> ShaderRef {
@@ -164,16 +167,15 @@ impl Draw {
     }
 }
 
-pub(super) fn prepare(
-    model: &crate::driver::Model,
-    instance: &crate::driver::Instance,
+pub(crate) fn prepare(
+    bank: &BTreeMap<String, Vec<u8>>,
+    names: &[String; 4],
     suit: Option<crate::suit::Tints>,
     scene: &Scene,
     images: &mut Assets<Image>,
     textures: &mut BTreeMap<String, Handle<Image>>,
     materials: &mut Assets<Material>,
-) -> Option<Draw> {
-    let names = instance.body_textures.as_ref()?;
+) -> Option<Handle<Material>> {
     let mut image = |name: &String| -> Option<Handle<Image>> {
         if let Some(handle) = textures.get(name) {
             return Some(handle.clone());
@@ -183,7 +185,7 @@ pub(super) fn prepare(
         // All four original samplers filter encoded texels, including the
         // diffuse map. Convert to the working colour space after lighting.
         let image = crate::texture_upload::image_linear(
-            model.textures.get(name)?,
+            bank.get(name)?,
             ImageSampler::Descriptor(sampler),
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         )
@@ -205,11 +207,7 @@ pub(super) fn prepare(
     let tints = suit
         .unwrap_or([[255; 3]; 3])
         .map(|rgb| Vec3::from_array(rgb.map(|value| f32::from(value) / 255.)).extend(0.));
-    println!(
-        "exterior_driver_body material=authored shader={}",
-        instance.shader
-    );
-    Some(Draw::Authored(materials.add(Material {
+    Some(materials.add(Material {
         base: StandardMaterial {
             opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
             ..default()
@@ -222,7 +220,7 @@ pub(super) fn prepare(
             specular,
             tint_mask,
         },
-    })))
+    }))
 }
 
 fn update(scene: Res<Scene>, mut current: ResMut<Assets<Material>>) {
@@ -239,7 +237,7 @@ fn update(scene: Res<Scene>, mut current: ResMut<Assets<Material>>) {
     }
 }
 
-pub(super) fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
+pub(crate) fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(include_str!("body.wgsl"), "grid_exterior_driver_body.wgsl"),

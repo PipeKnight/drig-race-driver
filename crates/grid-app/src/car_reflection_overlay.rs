@@ -420,6 +420,18 @@ impl SourceFinishLight {
             direction: Vec3::from_array(direction).extend(1.),
         }
     }
+
+    pub(crate) fn from_static(
+        raw: &grid_formats::track_environment::Lighting,
+        mode: grid_tools::time_of_day::Mode,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let (_, rgb) = crate::effective_lighting::PackedLighting::from_static(raw)?
+            .resolve(mode, None, 0.)?;
+        let [height_degrees, rotation_degrees] = raw.sun().ok_or("source vehicle light missing sun")?;
+        let sun = grid_formats::track_lighting::Sun { height_degrees, rotation_degrees };
+        let shadow = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
+        Ok(Self::new(rgb, sun.direction_to_light(), shadow, false))
+    }
 }
 
 /// Bindless (shared material bind group): consecutive overlay draws of
@@ -591,7 +603,7 @@ fn unlit_specular(part: &mut StandardMaterial) {
     }
 }
 
-fn finish_light_at(timeline: &crate::timeline_lighting::TimelineLighting, time: f64)
+pub(crate) fn finish_light_at(timeline: &crate::timeline_lighting::TimelineLighting, time: f64)
     -> Option<SourceFinishLight> {
     let (rgb, sample) = timeline.sample(time).ok()?;
     let direction = sample.sun_direction?.direction_to_light();
@@ -639,17 +651,12 @@ fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tool
         app.add_systems(Update, update_finish_light.after(crate::le_mans_event::tick));
         light
     } else {
-        let (_, rgb) = crate::effective_lighting::PackedLighting::from_static(raw)?
-            .resolve(mode, None, 0.)?;
-        let [height_degrees, rotation_degrees] = raw.sun().ok_or("source vehicle light missing sun")?;
-        let sun = grid_formats::track_lighting::Sun { height_degrees, rotation_degrees };
-        let shadow = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
-        SourceFinishLight::new(rgb, sun.direction_to_light(), shadow, false)
+        SourceFinishLight::from_static(raw, mode)?
     };
     println!("source_vehicle_light mode=authored scope=opaque-finish live={light:?}");
     app.insert_resource(light);
     let fog = grid_formats::track_lighting::Fog::from_lighting(raw).ok();
-    if let Some(mut driver) = crate::exterior_driver::body::Scene::new(raw, light, fog) {
+    if let Some(mut driver) = crate::exterior_driver::body::Scene::new(raw, light, fog, true) {
         if let Some(timeline) = app.world().get_resource::<crate::timeline_lighting::TimelineLighting>() {
             driver.follow(light, timeline, crate::sky::static_start());
         }

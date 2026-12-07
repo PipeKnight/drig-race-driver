@@ -1,6 +1,9 @@
 //! Forward colour for the normal-mapped opaque `interior.fx` variants.
 //! Other cockpit programs retain their own materials.
-use crate::{car_reflection_overlay::Tuning, effective_lighting, track_surface};
+use crate::{
+    car_reflection_overlay::{SourceFinishLight, Tuning, finish_light_at},
+    effective_lighting, exterior_driver::body, track_surface,
+};
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
@@ -416,6 +419,7 @@ fn update(
     mut scene: ResMut<Scene>,
     mut materials: ResMut<Assets<Material>>,
     mut previous: Local<Option<f64>>,
+    driver: Option<ResMut<body::Scene>>,
 ) {
     let t = event
         .as_ref()
@@ -425,6 +429,11 @@ fn update(
     }
     *previous = Some(t);
     scene.at(&timeline, t);
+    if let Some(mut driver) = driver.filter(|scene| !scene.exterior)
+        && let Some(light) = finish_light_at(&timeline, t)
+    {
+        driver.follow(light, &timeline, t);
+    }
     for (_, material) in materials.iter_mut() {
         material.extension.light = scene.current;
     }
@@ -432,22 +441,32 @@ fn update(
 
 pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn Error>> {
     let environment = Environment::for_route(root, route)?;
-    let mode = environment.mode();
-    let mut scene = Scene::new(
-        &environment.lighting,
-        if mode == Mode::Timeline {
-            Mode::None
-        } else {
-            mode
-        },
-    )
-    .ok_or("opaque cockpit lighting unavailable")?;
+    let mode = match environment.mode() {
+        Mode::Timeline => Mode::None,
+        mode => mode,
+    };
+    let raw = &environment.lighting;
+    let mut scene = Scene::new(raw, mode).ok_or("opaque cockpit lighting unavailable")?;
+    // The cockpit driver uses the source light even in the launcher profile
+    // without track grading or the exterior vehicle-reflection path.
+    let fog = grid_formats::track_lighting::Fog::from_lighting(raw).ok();
+    let mut driver = SourceFinishLight::from_static(raw, mode).ok()
+        .and_then(|light| body::Scene::new(raw, light, fog, false));
     if let Some(timeline) = app
         .world()
         .get_resource::<crate::timeline_lighting::TimelineLighting>()
     {
-        scene.at(timeline, crate::sky::static_start());
+        let time = crate::sky::static_start();
+        scene.at(timeline, time);
+        if let Some(driver) = &mut driver
+            && let Some(light) = finish_light_at(timeline, time)
+        {
+            driver.follow(light, timeline, time);
+        }
         app.add_systems(Update, update.after(crate::le_mans_event::tick));
+    }
+    if let Some(driver) = driver {
+        app.insert_resource(driver);
     }
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),

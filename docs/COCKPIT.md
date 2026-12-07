@@ -363,7 +363,8 @@ Not verified: the digit orientation against the original's screen (font strip or
 ### The port (`driver.rs`)
 
 - `grid_formats::scene::read_skin` reads the skin's joints, inverse bind matrices and instances. `mesh::read_object_meshes` now also keeps each vertex's four joints and weights (`Mesh::skin_weights`).
-- The `_x2` instance is drawn through the car's material path as `car0/interior/driver/body`, with its TDiffuseAlphaMap and the default interior material, as a Bevy `SkinnedMesh`. It is an interior part, so it shows in the head-cam only. NoFrustumCulling, because the bind-pose bounds do not follow the seated pose.
+- The `_x2` instance is drawn as `car0/interior/driver/body`, as a Bevy `SkinnedMesh`. It is an interior part, so it shows in the head-cam only. NoFrustumCulling, because the bind-pose bounds do not follow the seated pose.
+- Lighting follow-up (7 December): the installed `_body_x2` has 1,162 vertices and 1,738 triangles and references `character_body_rd4.fx`, with diffuse, normal, specular and tint mask textures. Two Jarama head-cam draws match those counts and use creation 710, `character.cg.fp_new_body`, with the screen light mask at S3 and independent suit tints. The head-cam binds the source body material already used by the exterior driver to the same skinned instance, initializing its light even with the launcher defaults that do not enable track grading. It uses the original unbaked maps; the baked tint remains the standard-material fallback. The matched Lacetti/Le Mans and Supra/Jarama port frames verify material admission and darker sleeves and gloves. All seven driver tests and the unchanged **56/59** regional gate pass (see [the verification entry](../log/F1182.md)).
 - Each frame, before `drive_present`:
   - `s` as for the wheel (`cockpit::steering`; the original: −(vehicle +0xE30));
   - the Neutral and steering poses are blended as above;

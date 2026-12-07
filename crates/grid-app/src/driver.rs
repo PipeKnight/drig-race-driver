@@ -6,6 +6,7 @@
 //! (DisableDriverHead), so the model draws its `_x2` instances: the body
 //! without helmet and visor (0x85D310).
 use super::{Car, Part, read};
+use crate::exterior_driver::body;
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
@@ -16,7 +17,7 @@ use bevy::{
     prelude::*,
 };
 use grid_formats::{material, mesh, neanim, pssg, scene, texture};
-use std::{error::Error, path::Path};
+use std::{collections::BTreeMap, error::Error, path::Path};
 
 /// The model's level-of-detail slot with the head hidden: the instances
 /// named `_x2` (0x84A9D0 reads the digit after `_x`, minus one; 0x85D310
@@ -50,6 +51,11 @@ pub struct Driver {
     /// the interior's D_Lhand_Dummy x (0x860100), 0 without it.
     lean: [Anim; 12],
     lean_anchor: f32,
+    /// Original encoded maps for the headless body, kept apart from the
+    /// baked-tint fallback used by the standard material.
+    body_parts: BTreeMap<String, [String; 4]>,
+    body_textures: BTreeMap<String, Vec<u8>>,
+    body_tints: Option<crate::suit::Tints>,
 }
 
 /// The car's gear and handbrake clips of its character set and the lever
@@ -147,24 +153,28 @@ pub fn append(
     }
     let model = Model::read(root)?;
     // The player's suit colours (0x861C50), baked into the diffuse.
-    let mut tinted = std::collections::BTreeMap::new();
+    let mut tinted = BTreeMap::new();
     for instance in model.instances.iter().filter(|i| i.slot == HEADLESS_SLOT) {
         if let (Some(texture), Some(dds)) = (&instance.texture, suit.and_then(|t| model.tinted(instance, t))) {
             tinted.insert(texture.clone(), dds);
         }
     }
     let Model { joints, skin: skin_joints, inverse_bind, instances, mut textures, .. } = model;
-    textures.extend(tinted);
+    let mut body_parts = BTreeMap::new();
     for instance in instances.into_iter().filter(|i| i.slot == HEADLESS_SLOT) {
         let material = format!("car0/interior/driver/{}", instance.shader);
+        let name = format!("interior/driver/{}", instance.id);
+        if let Some(maps) = instance.body_textures {
+            body_parts.insert(name.clone(), maps);
+        }
         if let Some(texture) = &instance.texture {
             car.bindings.insert(material.clone(), format!("car0/interior/driver/{texture}"));
-            if let Some(dds) = textures.get(texture) {
+            if let Some(dds) = tinted.get(texture).or_else(|| textures.get(texture)) {
                 car.textures.insert(format!("car0/interior/driver/{texture}"), dds.clone());
             }
         }
         car.parts.push(Part {
-            name: format!("interior/driver/{}", instance.id),
+            name,
             joint: format!("{}body_x4", crate::cockpit::JOINT),
             material,
             mesh: instance.mesh,
@@ -172,6 +182,7 @@ pub fn append(
             wheel: None,
         });
     }
+    textures.retain(|name, _| body_parts.values().any(|maps| maps.contains(name)));
     let sets = neanim::read_sets(&pssg::read_tree(&read(&anims)?)?)?;
     let Some(neutral) = sets.first().and_then(|s| s.clips.iter().find(|c| c.name == "Neutral")) else {
         return Ok(None);
@@ -262,6 +273,9 @@ pub fn append(
         skin: skin_joints,
         inverse_bind,
         limbs,
+        body_parts,
+        body_textures: textures,
+        body_tints: suit.copied(),
     };
     println!(
         "cockpit_driver joints={} skin={} parts={} limbs={}",
@@ -678,10 +692,14 @@ fn attach(
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
     parts: Query<(Entity, &Name), Added<crate::cockpit::InteriorPart>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    light: Option<Res<body::Scene>>,
+    mut body_materials: Option<ResMut<Assets<body::Material>>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let Some(driver) = cockpit.as_ref().and_then(|c| c.driver.as_ref()) else {
         return;
     };
+    let mut body_images = BTreeMap::new();
     for (entity, name) in &parts {
         if !name.as_str().starts_with("interior/driver/") {
             continue;
@@ -694,6 +712,17 @@ fn attach(
             SkinnedMesh { inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(driver.inverse_bind.clone())), joints },
             NoFrustumCulling,
         ));
+        if let (Some(light), Some(materials), Some(maps)) = (
+            &light, &mut body_materials, driver.body_parts.get(name.as_str()),
+        ) && let Some(material) = body::prepare(
+            &driver.body_textures, maps, driver.body_tints, light,
+            &mut images, &mut body_images, materials,
+        ) {
+            commands.entity(entity)
+                .remove::<MeshMaterial3d<StandardMaterial>>()
+                .insert(MeshMaterial3d(material));
+            println!("cockpit_driver_body material=authored part={name}");
+        }
     }
 }
 
@@ -845,6 +874,9 @@ mod tests {
         let drawn: Vec<_> = car.parts.iter().filter(|p| p.name.starts_with("interior/driver/")).collect();
         assert_eq!(drawn.len(), 1);
         assert!(drawn[0].name.ends_with("_body_x2"));
+        let maps = &driver.body_parts[&drawn[0].name];
+        assert!(maps.iter().all(|map| driver.body_textures[map].starts_with(b"DDS ")));
+        assert!(drawn[0].mesh.contains_attribute(crate::track_surface::SOURCE_BINORMAL));
         assert_eq!((driver.joints.len(), driver.skin.len()), (80, 75));
         let steering = clips.clip("steering").unwrap();
         let hands = [clips.node("D_Lhand_Dummy").unwrap(), clips.node("D_Rhand_Dummy").unwrap()];

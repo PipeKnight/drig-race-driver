@@ -194,10 +194,8 @@ pub struct Drivers {
     joints: Vec<(Entity, usize)>,
 }
 
-pub fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
-    body::install(app)?;
+pub fn install(app: &mut App) {
     app.add_systems(Update, (spawn, present).chain().after(crate::drive_present));
-    Ok(())
 }
 
 /// The pose of a skinned mesh baked into its vertices: each vertex by the
@@ -264,10 +262,13 @@ fn spawn(
         by_shader
             .entry((instance.shader.clone(), suit))
             .or_insert_with(|| {
-                if let Some(draw) = scene.as_ref().and_then(|scene| {
-                    body::prepare(model, instance, suit, scene, &mut images, &mut body_images, &mut body_materials)
-                }) {
-                    return draw;
+                if let (Some(scene), Some(maps)) = (scene.as_ref().filter(|scene| scene.exterior), &instance.body_textures)
+                    && let Some(material) = body::prepare(
+                        &model.textures, maps, suit, scene, &mut images, &mut body_images, &mut body_materials,
+                    )
+                {
+                    println!("exterior_driver_body material=authored shader={}", instance.shader);
+                    return body::Draw::Authored(material);
                 }
                 let tinted = suit.and_then(|t| model.tinted(instance, &t));
                 let texture = (tinted.as_ref())
