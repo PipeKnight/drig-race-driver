@@ -715,8 +715,10 @@ memory are free (`-MinFreeGB`), so a loaded PC stretches the phase; `-Only REGEX
 scripted ticks, `-ReproRepeats` 2), `events` runs every launcher profile at full length (its
 laps or time limit; the Le Mans 24 Hours' 720 s first) in rounds with
 `GRID_SERIES_SEED = -SeedBase + round` until the deadline, and `soak` runs `grid-soak long`
-for `-SoakHours` (0 skips it). It fails like the smoke runs; a race that ends with its results
-passes. Timeouts allow 20 ticks/s plus 150 s, since a 500-body pile-up runs at about 21.
+for `-SoakHours` (0 skips it). It fails like the smoke runs; an event that ends with its results
+passes (a race's `drive_race_result`, or for a solo event such as drift the `drive_post_race`
+line with `stage=Results`; F1146). Both gate scripts hold a SystemRequired execution state
+while they run, since automatic idle sleep froze two night runs for 2.6 h (F1146). Timeouts allow 20 ticks/s plus 150 s, since a 500-body pile-up runs at about 21.
 `summary.md` is rewritten after each run; the logs of passing runs are trimmed. nightly-repro-1
 (19 min) reproduced the F514 manifold pause from `lemans-angular-13445` at tick 27782; F512
 had removed the angular pauses, and the other two repros ran into 514-body pile-ups.

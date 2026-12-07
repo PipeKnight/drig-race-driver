@@ -46,6 +46,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_gate\gate_lib.ps1')
+Enable-GateKeepAwake
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
 $repo = $script:GateRepo
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\grid-app.exe' }
