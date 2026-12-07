@@ -4842,6 +4842,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D13C64		vtable	not ported	docs/TRACK_LOD.md:310		[O]		3.4 SURFACELOD weights 0x952CB0 (OrnamentSystem vtable 0xD13C64 slot 1) [O]
 0x00D14B10	car_material_texture_table	global	not ported	docs/TEAM_LIVERY.md:73		[V]		0xD14B10 maps `Car Body Paint`, `Matt`, `Shiny Metal`, `Bare Metal` and
 0x00D14C28		global	crates/grid-app/src/car_reflection_overlay/paint_normal.rs:23 grid-app::car_reflection_overlay::paint_normal (in body_atlas_role)					General-bank _main_nm. -> TNormalMap rows at 0xd14c28.
+0x00D14E20	tyre_wheel_texture_bindings	global	partly ported	docs/TREAD_NORMAL_DETAIL.md		[V]		Tread diffuse, normal and packed rows, then Wheel and Tyre Wall rows for the shared wheel packed map.
 0x00D15028	CURVE_SCALE	global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.
 0x00D1502C		global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.
 0x00D15438		global	not ported	docs/VEHICLE_UPDATE.md:9				The registered car-job method `0x00a0a290` reads body pointer at job `+4` and f32 delta at job `+8`, invokes synchronization, calls `0x00a06a90` with that de...

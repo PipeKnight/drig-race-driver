@@ -62,14 +62,17 @@ admission varies by model and LOD; a missing map cannot by itself
 explain a report about every car, and supplying it does not restore
 the occlusion and light terms.
 
-The Lacetti and Supra high general banks both ship `*_tread_tm_m1`
-and `*_wheel_tm_m1`. Independently decoded mip-zero green ranges for
-the tread maps are 16–24/255, giving a lit-diffuse multiplier of
-0.541–0.556 **if** the original draw samples those texels at the
-measured coefficient. This is the size of one missing shader term,
-not a prediction of the brightness ratio after the original finish
-passes. The wheel atlas spans rim and sidewall UV islands; a global
-median over it is not a measurement of rubber.
+The installed executable's texture-binding table at `0x00D14E20`
+maps the tread's diffuse, normal and packed inputs to `_tread_tm`,
+`_tread_tm_nm` and `_tread_tm_m1`. Its `TDustMap` rows for `Wheel`
+and `Tyre Wall` both map to `_wheel_tm_m1`. Lacetti and Supra high
+general banks supply these maps. Independently decoded mip-zero tread
+green values are 16–24/255, giving a lit-diffuse multiplier of
+0.541–0.556 at the measured coefficient **for samples in that range**.
+That is the size of one missing shader term; final brightness also
+depends on the sampled mip, the other lighting terms and postprocess.
+The wheel atlas spans rim and sidewall UV islands, so a global median
+over it is not a measurement of rubber.
 
 #### Rims and brake discs
 
@@ -88,7 +91,10 @@ magnitude in the owner's view depend on the sampled UVs and lighting.
 The Jarama `Discs` draw (61295003, `x1_RDS336`, 48 vertices / 40
 triangles) has its own program `fp_dustSpecmapOcclusionReflectiveNormalEmisive`.
 It samples a normal map at S1, the packed map at S3 and the screen
-shadow/light mask at S6. It also reads the reflection, emissive and crack
+shadow/light mask at S6. The general binding table at `0x00D14C28`
+names `_lights`, `_lights_nm`, `_lights_m1` and `_lights_on` for the
+disc's diffuse, normal, packed and emissive slots. The program also
+reads the reflection, emissive and crack
 slots of the shared lamp-family program; the existence of those slots
 does not identify the brightness contribution on a disc. The port
 maps `Discs` to `lights` and uses a metallic Bevy material (layered:

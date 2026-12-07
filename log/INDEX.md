@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1166](F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |
 | [F1165](F1165.md) | 2026-12-07 | Audit wheel shading against the original renderer |
 | [F1164](F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
 | [F1163](F1163.md) | 2026-12-02 | Check installed GRID data in RecompLauncher setup |
