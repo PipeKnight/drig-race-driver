@@ -20,7 +20,7 @@ Read-only checks on this PC found registry `ACP`, `OEMCP`, `MACCP` all `65001`, 
 
 ## Controlled experiments
 
-In progress: original Steam installation is preserved. Full research copy at `C:\Users\debros\Tools\grid-research\grid-compat` avoids introducing a Cyrillic executable path and supports a direct-launch control. User settings will be snapshotted/restored. Tool downloads/provenance are in `local/tools/memory-fixes/sources.json`; old GitHub assets do not provide upstream digests, so downloaded hashes are recorded without claiming an independently verified publisher hash.
+In progress: original Steam installation is preserved. Full research copy at `C:\Users\debros\Tools\grid-research\grid-compat` avoids introducing a Cyrillic executable path and supports a direct-launch control. (Since 7 December 2026 the copy is archived in the HSE cloud; restore it to the same path before use, docs/DISK_USAGE.md section 14.) User settings will be snapshotted/restored. Tool downloads/provenance are in `local/tools/memory-fixes/sources.json`; old GitHub assets do not provide upstream digests, so downloaded hashes are recorded without claiming an independently verified publisher hash.
 
 Results will be appended here after actual runs. A surviving process is not proof that the menu or a race works; a crash must be matched to the launched executable path/PID and event or dump.
 

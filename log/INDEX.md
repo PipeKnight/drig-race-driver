@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1161](F1161.md) | 2026-12-07 | Archive the grid-compat research copy to HSE |
 | [F1160](F1160.md) | 2026-12-07 | Recomp provenance correction |
 | [F1159](F1159.md) | 2026-12-07 | Decomp listing submissions |
 | [F1158](F1158.md) | 2026-12-07 | decmp.dev upload as pinned script |

@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1161](log/F1161.md) | 2026-12-07 | Archive the grid-compat research copy to HSE |
 | [F1160](log/F1160.md) | 2026-12-07 | Recomp provenance correction |
 | [F1159](log/F1159.md) | 2026-12-07 | Decomp listing submissions |
 | [F1158](log/F1158.md) | 2026-12-07 | decmp.dev upload as pinned script |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1104](log/F1104.md) | 2026-12-02 | Main menu opens GRID World without --career |
 | [F1103](log/F1103.md) | 2026-12-02 | GOG GRID: packed exe defeats the UTF-8 fix; GetProcAddress wrap |
 | [F1102](log/F1102.md) | 2026-12-02 | Load the next Career round directly from Results |
-| [F1101](log/F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
