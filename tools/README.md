@@ -170,6 +170,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [re/grid_re.py](re/grid_re.py) | Address helpers for the unpacked GRID executable (local/compatibility/grid-unpacked.exe). | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [re/harvest_projects.py](re/harvest_projects.py) | Export user names/comments from every Ghidra project under local/ (main checkout and worktrees). | [re/README](../docs/re/README.md) |
 | [re/master.py](re/master.py) | Manage the shared master Ghidra project in <main checkout>/local/ghidra-master. | [re/README](../docs/re/README.md) |
+| [re/match_trial.py](re/match_trial.py) | Matching-rate trial helpers for the objdiff track: seeded sample draw and a one-unit diff loop. | [re/OBJDIFF_PILOT](../docs/re/OBJDIFF_PILOT.md) |
 | [re/merge_symbols.py](re/merge_symbols.py) | Merge names/comments exported by tools/ghidra/ExportSymbols.java into docs/re/symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/mine_symbols.py](re/mine_symbols.py) | Mine original-executable addresses from docs, the project log and Rust comments into symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/objdiff_pilot.py](re/objdiff_pilot.py) | Delink original grid.exe functions into x86 COFF objects and run an objdiff report on them. | [re/OBJDIFF_PILOT](../docs/re/OBJDIFF_PILOT.md) |

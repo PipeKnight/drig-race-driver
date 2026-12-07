@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1162](F1162.md) | 2026-12-07 | objdiff matching-rate trial: 36 Neon functions, 22 exact, rate and 5% forecast |
 | [F1161](F1161.md) | 2026-12-07 | Archive the grid-compat research copy to HSE |
 | [F1160](F1160.md) | 2026-12-07 | Recomp provenance correction |
 | [F1159](F1159.md) | 2026-12-07 | Decomp listing submissions |

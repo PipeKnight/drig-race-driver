@@ -304,15 +304,494 @@
           "symbol": "?alloc_contacts@@YAPAUContact@@IAAUContactHeap@@@Z"
         }
       ]
+    },
+    {
+      "name": "n01_byte_slot",
+      "source": "neon/n01_byte_slot.cpp",
+      "functions": [
+        {
+          "address": "0x00A6A310",
+          "symbol": "?slot@ByteSlotOwner@@QBEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "n02_xml_custom_text",
+      "source": "neon/n02_xml_custom_text.cpp",
+      "functions": [
+        {
+          "address": "0x00A69100",
+          "symbol": "?custom_text@XmlWriter@@QAEHPBD_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n03_schedule_sweeps",
+      "source": "neon/n03_schedule_sweeps.cpp",
+      "functions": [
+        {
+          "address": "0x00B15B70",
+          "symbol": "?schedule_sweeps@PhysWorld@@QAEXPAUPhysBody@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n04_com_stop",
+      "source": "neon/n04_com_stop.cpp",
+      "functions": [
+        {
+          "address": "0x00B5A8E0",
+          "symbol": "?stop@ComHolder@@QAEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "n05_dispatch_value",
+      "source": "neon/n05_dispatch_value.cpp",
+      "functions": [
+        {
+          "address": "0x00B27850",
+          "symbol": "?dispatch_value@Dispatcher@@QAEHHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n06_object_tables_clear",
+      "source": "neon/n06_object_tables_clear.cpp",
+      "functions": [
+        {
+          "address": "0x00A6C120",
+          "symbol": "?clear@ObjectTables@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n07_arena_free_space",
+      "source": "neon/n07_arena_free_space.cpp",
+      "functions": [
+        {
+          "address": "0x00AB57E0",
+          "symbol": "?free_space@LinearArena@@UAEII@Z"
+        }
+      ]
+    },
+    {
+      "name": "n08_node_factory",
+      "source": "neon/n08_node_factory.cpp",
+      "functions": [
+        {
+          "address": "0x00A850C0",
+          "symbol": "?create@FactoryNode@@UAEPAUPoolNode@@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n09_bigint_divide",
+      "source": "neon/n09_bigint_divide.cpp",
+      "functions": [
+        {
+          "address": "0x00A93B20",
+          "symbol": "?divide@BigInt@@QAEHABU1@0AAU1@1@Z"
+        }
+      ]
+    },
+    {
+      "name": "n10_body_query",
+      "source": "neon/n10_body_query.cpp",
+      "functions": [
+        {
+          "address": "0x00A693D0",
+          "symbol": "?query@PhysFlagProxy@@QAE_NXZ"
+        }
+      ]
+    },
+    {
+      "name": "n11_post_value",
+      "source": "neon/n11_post_value.cpp",
+      "functions": [
+        {
+          "address": "0x00B26A10",
+          "symbol": "?post_value@@YAHHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n12_derive_matrices",
+      "source": "neon/n12_derive_matrices.cpp",
+      "functions": [
+        {
+          "address": "0x00B100F0",
+          "symbol": "?derive_matrices@RigidBody@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n13_shape_set_delete",
+      "source": "neon/n13_shape_set_delete.cpp",
+      "functions": [
+        {
+          "address": "0x00B36760",
+          "symbol": "??_GHeapShapeSet@@UAEPAXI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n14_plane_contact",
+      "source": "neon/n14_plane_contact.cpp",
+      "functions": [
+        {
+          "address": "0x00B3C4A0",
+          "symbol": "?plane_contact@@YA_NPAUCollisionPlane@@PBT__m128@@PAT2@2PAM@Z"
+        }
+      ]
+    },
+    {
+      "name": "n15_box_support",
+      "source": "neon/n15_box_support.cpp",
+      "functions": [
+        {
+          "address": "0x00B41910",
+          "symbol": "?box_support@@YAXPAMPBUSimdVector@@IHPBUSupportBox@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n16",
+      "source": "neon/n16_forward_defaults.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA030",
+          "symbol": "?parse_default@@YAXHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n17",
+      "source": "neon/n17_contact_list_push.cpp",
+      "functions": [
+        {
+          "address": "0x00B07CA0",
+          "symbol": "?push_back@?$vector@UContactPair@@V?$allocator@UContactPair@@@std@@@std@@QAEXABUContactPair@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n18",
+      "source": "neon/n18_tree_read.cpp",
+      "functions": [
+        {
+          "address": "0x00B72A00",
+          "symbol": "?read@TreeReader@@QAEPAVTreeNode@@PAPBHPAHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n19",
+      "source": "neon/n19_body_owner_data.cpp",
+      "functions": [
+        {
+          "address": "0x00A6A1F0",
+          "symbol": "?owner_data@BodyHandle@@QAEPAXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n21",
+      "source": "neon/n21_cylinder_support.cpp",
+      "functions": [
+        {
+          "address": "0x00B466A0",
+          "symbol": "?cylinder_support@@YAXPBUSupportCylinder@@PAT__m128@@PBT2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n22",
+      "source": "neon/n22_body_handle_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00A6A1C0",
+          "symbol": "??1PhysBodyHandle@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n23",
+      "source": "neon/n23_load_child_node.cpp",
+      "functions": [
+        {
+          "address": "0x00B83C40",
+          "symbol": "?load_child@ModelLoader@@QAEPAVLoadedNode@@PAVSceneNode@@PBD@Z"
+        }
+      ]
+    },
+    {
+      "name": "n24",
+      "source": "neon/n24_cylinder_cut.cpp",
+      "functions": [
+        {
+          "address": "0x00AE0CF0",
+          "symbol": "?cylinder_cut@@YA_NPBUVec4@@00PBUFrame@@MMPAM2PAH3@Z"
+        }
+      ]
+    },
+    {
+      "name": "n25",
+      "source": "neon/n25_channel_slot.cpp",
+      "functions": [
+        {
+          "address": "0x00AB48B0",
+          "symbol": "?channel@ChannelSet@@QAEPAUChannelRecord@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n26",
+      "source": "neon/n26_slot_pool_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00AB7E50",
+          "symbol": "??0SlotPool@@QAE@ABUAllocRef@@PAV0@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n27",
+      "source": "neon/n27_pssg_load.cpp",
+      "functions": [
+        {
+          "address": "0x00ABACA0",
+          "symbol": "?load@PssgLoader@@QAEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "n28",
+      "source": "neon/n28_joint_set_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B30130",
+          "symbol": "??1JointSet@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n29",
+      "source": "neon/n29_collision_node_create.cpp",
+      "functions": [
+        {
+          "address": "0x00B2B4D0",
+          "symbol": "?create_collision_node@@YAPAVSceneNodeBase@@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n30",
+      "source": "neon/n30_gravity_drag.cpp",
+      "functions": [
+        {
+          "address": "0x00B12F80",
+          "symbol": "?apply_gravity_and_drag@RigidBody@@QAEXMABUVec4@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n31",
+      "source": "neon/n31_island_add_body.cpp",
+      "functions": [
+        {
+          "address": "0x00A7D800",
+          "symbol": "?add@PhysIsland@@QAEXPAVIslandBody@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n32",
+      "source": "neon/n32_chunk_reader_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B848E0",
+          "symbol": "??0ChunkCursor@@QAE@PAUDataSource@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n33",
+      "source": "neon/n33_set_transform.cpp",
+      "functions": [
+        {
+          "address": "0x00B12710",
+          "symbol": "?set_transform@RigidBody@@QAEXPBUMatrix44@@_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n34",
+      "source": "neon/n34_path_fill.cpp",
+      "functions": [
+        {
+          "address": "0x00A97E90",
+          "symbol": "?fill_entries@@YAXPAUPathEntry@@0ABU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n35",
+      "source": "neon/n35_resource_create.cpp",
+      "functions": [
+        {
+          "address": "0x00B764B0",
+          "symbol": "?create_resource@@YGPAVResource@@HHPAUContext@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n36",
+      "source": "neon/n36_movement_schema.cpp",
+      "functions": [
+        {
+          "address": "0x00B73910",
+          "symbol": "?build_movement_state@ElementBuilder@@QAEHHHUHeapAlloc@@@Z"
+        }
+      ]
     }
   ],
   "symbols": {
+    "0x00D42588": "@string",
+    "0x00D42578": "@string",
+    "0x00D423EC": "@string",
+    "0x00D423D4": "@string",
+    "0x00CDCCD8": "@string",
+    "0x00CB9EF8": "@string",
+    "0x00CB3BB0": "@string",
+    "0x00CAF2AC": "@string",
+    "0x00CE7724": "??_7ElementType@@6B@",
+    "0x00D424C8": "??_7StateType@@6B@",
+    "0x00D424C0": "??_7RangeType@@6B@",
+    "0x00B70870": "?build@ElementBuilder@@QAEHHHPAUElementTree@@@Z",
+    "0x00ACF490": "?erase@ElementTree@@QAE?AUTreeIter@@PAUTreeNode@@0@Z",
+    "0x00ACF300": "?insert@ElementTree@@QAE?AUInsertResult@@ABUElementEntry@@@Z",
+    "0x00ACEA50": "?buy_node@ElementTree@@QAEPAUTreeNode@@XZ",
+    "0x00B76800": "?add@FieldList@@QAEXABUField@@@Z",
+    "0x00B767B0": "??1FieldList@@QAE@XZ",
+    "0x00B767C0": "??0FieldList@@QAE@ABUHeapAlloc@@@Z",
+    "0x00B76710": "??1Field@@QAE@XZ",
+    "0x00B766F0": "??0Field@@QAE@PBDH@Z",
+    "0x0046A760": "?copy@HeapAlloc@@QBE?AU1@XZ",
+    "0x00C69F97": "__ehhandler$?build_movement_state@ElementBuilder@@QAEHHHUHeapAlloc@@@Z",
+    "0x00A66E50": "??3@YAXPAXPAUContext@@H@Z",
+    "0x00B74B20": "??0Resource@@QAE@HHPAUContext@@@Z",
+    "0x00C6A023": "__ehhandler$?create_resource@@YGPAVResource@@HHPAUContext@@@Z",
+    "0x00B100F0": "?derive_matrices@RigidBody@@QAEXXZ",
+    "0x00ABC7B0": "?sync@Attachment@@QAEXXZ",
+    "0x00B24E70": "?wake_island@PhysIslandRef@@QAEXH@Z",
+    "0x00B0F730": "?update_inverse@RigidBody@@QAEXXZ",
+    "0x00BF3BF0": "_memcpy",
+    "0x00C6A28B": "__ehhandler$??0ChunkCursor@@QAE@PAUDataSource@@@Z",
+    "0x00B82FC0": "?read@StreamReader@@QAEXPAH@Z",
+    "0x00B82E50": "??0StreamReader@@QAE@PAVDataStream@@@Z",
+    "0x00A96F60": "??0DataStream@@QAE@PAUDataSource@@@Z",
+    "0x00B259B0": "?insert@BodySet@@QAE?AU?$pair@PAUSetNode@@_N@std@@ABQAVIslandBody@@@Z",
+    "0x00B25250": "?can_join@IslandBody@@QAE_NPAVPhysIsland@@@Z",
+    "0x00B0FB10": "?add_force@RigidBody@@QAEXPBUVec4@@@Z",
+    "0x00C6963B": "__ehhandler$?create_collision_node@@YAPAVSceneNodeBase@@HH@Z",
+    "0x00D3DBB4": "??_7CollisionNode@@6B@",
+    "0x00BA0200": "??0SceneNodeBase@@QAE@HH@Z",
+    "0x005BFF70": "??2@YAPAXI@Z",
+    "0x00C66EB5": "__ehhandler$?load@PssgLoader@@QAEHXZ",
+    "0x00C68CB8": "__ehhandler$??1JointSet@@UAE@XZ",
+    "0x00D3E1E8": "??_7JointSet@@6B@",
+    "0x00B36190": "??1PhysComponent@@UAE@XZ",
+    "0x00B2F8E0": "?remove@EntryList@@QAEXHH@Z",
+    "0x00D367C8": "@string",
+    "0x00ABA7E0": "?load_fallback@PssgLoader@@QAEHXZ",
+    "0x005E17E0": "?assign@NameString@@QAEXABU1@@Z",
+    "0x00F5ED0C": "?g_pssg_pending_flag@@3_NA",
+    "0x00F5ED08": "?g_pssg_pending_b@@3HA",
+    "0x00F60A04": "?g_pssg_pending_a@@3HA",
+    "0x00F60EB0": "?g_current_shader_context@@3PAUShaderContext@@A",
+    "0x00B96320": "?shader_context_release@@YAXPAUShaderContext@@@Z",
+    "0x00B99140": "?shader_context_open@@YAPAUShaderContext@@PAXH@Z",
+    "0x00CF4780": "?path_separator@@3QBDB",
+    "0x00A668D0": "?str_append@@YGXPADPBDH@Z",
+    "0x00A66940": "?str_copy@@YGXPADPBDH@Z",
+    "0x00B99DB0": "?pssg_load@@YAHPAXPBDHH@Z",
+    "0x00AB7100": "?finish_setup@SlotPool@@QAEXXZ",
+    "0x00AB7340": "?size_slots@SlotPool@@QAEXXZ",
+    "0x00A7D700": "?level_of@SlotPool@@QAEHXZ",
+    "0x00CB0F28": "__real@40800000",
+    "0x00CB8DA4": "__real@40000000",
+    "0x00CAFE40": "__mask@@AbsFloat@",
+    "0x00770AB0": "?local@@YA?AUVec4@@ABU1@ABUFrame@@@Z",
+    "0x00ADBAC0": "?round_contacts_add@@YAXMHPAM0PAH1PA_N@Z",
+    "0x00B83A30": "?ensure_loaded@ModelLoader@@QAEXXZ",
+    "0x00F45AD0": "?g_scene_node_type@@3HB",
+    "0x00B0AD00": "?bind_loader@LoadedNode@@QAEXPAVModelLoader@@@Z",
+    "0x00B0B370": "?set_lod_group@LoadedNode@@QAEXH@Z",
+    "0x00BA1280": "?attach_child@SceneNode@@QAEXPAVLoadedNode@@@Z",
+    "0x00BA5950": "?node_link_by_name@@YA?AVNodeLink@@PAVNodeFactory@@PBD@Z",
+    "0x00BA5AF0": "?finish@NodeFactory@@QAEHPAVLoadedNode@@@Z",
+    "0x00BA5070": "?create@NodeFactory@@QAEPAVLoadedNode@@PBHHPAH@Z",
+    "0x00BA5A20": "??1NodeLink@@QAE@XZ",
+    "0x00A7E1A0": "??1PhysObject@@UAE@XZ",
+    "0x00D3A758": "??_7PhysBodyHandle@@6B@",
+    "0x00B41BC0": "?add_margin@@YAXPAT__m128@@PBT1@M@Z",
+    "0x00CB22E4": "?RAY_TOLERANCE@@3MB",
+    "0x00CAF460": "?neon_all_bits@@3T__m128@@B",
+    "0x00CAF430": "?neon_lane_w@@3T__m128@@B",
+    "0x00CAF420": "?neon_lane_z@@3T__m128@@B",
+    "0x00CAF410": "?neon_lane_y@@3T__m128@@B",
+    "0x00CAF400": "?neon_lane_x@@3T__m128@@B",
+    "0x00D42374": "??_7TreeLeaf@@6B@",
+    "0x00B73130": "??0TreeBranch@@QAE@VAllocRef@@IPBHPBD@Z",
+    "0x00AD5150": "??0TreeNode@@QAE@VAllocRef@@H@Z",
+    "0x00F5E178": "?g_leaf_listener@@3PAVTreeListener@@A",
+    "0x00F5E174": "?g_branch_listener@@3PAVTreeListener@@A",
+    "0x00B075E0": "?_Insert_n@?$vector@UContactPair@@V?$allocator@UContactPair@@@std@@@std@@IAEXV?$_Vector_iterator@UContactPair@@V?$allocator@UContactPair@@@std@@@2@IABUContactPair@@@Z",
+    "0x00B07490": "??$_Uninit_fill_n@PAUContactPair@@IU1@V?$allocator@UContactPair@@@std@@@std@@YAXPAUContactPair@@IABU1@AAV?$allocator@UContactPair@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00AA9530": "?parse_full@@YAXHHHUNoPolicy@@00@Z",
+    "0x00CAFE50": "__real@80000000",
+    "0x00BF35C4": "_free",
+    "0x00B366D0": "??1HeapShapeSet@@UAE@XZ",
+    "0x00CAF888": "@real4",
+    "0x00D3D684": "??_7PostedValue@@6B@",
+    "0x00B9A1B0": "?neon_dispatch@@YAHHHPAUCallback@@@Z",
+    "0x00B0F700": "?query@PhysFlagSource@@QAE_NXZ",
+    "0x00BF3B70": "_memset",
+    "0x00BF6490": "__alloca_probe_16",
+    "0x00D33AD4": "@string",
+    "0x00D33B18": "@string",
+    "0x00A929B0": "?leading_zeros@BigInt@@SGHG@Z",
+    "0x00A926E0": "?trim@BigInt@@QAEXXZ",
+    "0x00A933D0": "?equals@BigInt@@QBE_NABU1@@Z",
+    "0x00C6AF4B": "__ehhandler$?create@FactoryNode@@UAEPAUPoolNode@@HH@Z",
+    "0x00D32C84": "??_7FactoryNode@@6BNodeSource@@@",
+    "0x00D39C10": "??_7FactoryNode@@6BPoolNode@@@",
+    "0x004B7CE0": "??3PoolNode@@SAXPAX@Z",
+    "0x00BAE700": "??0PoolNode@@QAE@HH@Z",
+    "0x00F60C6C": "?node_pool@@3PAUFixedPool@@A",
+    "0x00BB07B0": "?allocate@FixedPool@@QAEPAXXZ",
+    "0x008BA0E0": "?_Erase@?$_Tree@V?$_Tset_traits@PAUNeonObject@@U?$less@PAUNeonObject@@@std@@U?$NeonAllocator@PAUNeonObject@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tset_traits@PAUNeonObject@@U?$less@PAUNeonObject@@@std@@U?$NeonAllocator@PAUNeonObject@@@@$0A@@std@@@2@@Z",
+    "0x007A5170": "?_Erase@?$_Tree@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@U?$less@PAUSmallString@@@std@@U?$NeonAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@U?$less@PAUSmallString@@@std@@U?$NeonAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@2@@Z",
+    "0x00C64A08": "__ehhandler$?dispatch_value@Dispatcher@@QAEHHHH@Z",
+    "0x00D3D754": "??_7IntCallback@@6B@",
+    "0x00BAE590": "??1Callback@@QAE@XZ",
+    "0x00A67290": "?neon_fail@@YGHH@Z",
+    "0x00CAFE64": "?sweep_radius_factor@@3MB",
+    "0x00B15400": "?sweep_parallel@PhysWorld@@QAEXH@Z",
+    "0x00B3A700": "?continuous@SweepSolver@@QAEXPAUPhysWorld@@@Z",
+    "0x00B38EF0": "?reset@SweepSolver@@QAEXXZ",
+    "0x00D3149C": "@string",
+    "0x00D312DC": "@string",
+    "0x00A686B0": "?new_line@XmlWriter@@QAEXH@Z",
+    "0x00A66860": "?neon_strlen@@YGIPBD@Z",
+    "0x00A67190": "?neon_error@@YAHHPBDZZ",
     "0x00DB4C4C": "?g_career_region_keys@@3QBQBDB",
     "0x00E85FC8": "?g_additional_ground_clearance@@3MA",
     "0x00D324C4": "@real4",
     "0x00D324B0": "@real4",
     "0x00D32508": "@real4",
-    "0x00CB0948": "@real4",
+    "0x00CB0948": "@real4", "0x00CAF470": "?neon_sign_bits@@3T__m128@@B", "0x00E58C30": "??_B?1??sign_mask@@YA?AT__m128@@XZ@51", "0x00E58C20": "?mask@?1??sign_mask@@YA?AT__m128@@XZ@4T2@B",
     "0x00D85A44": "@real4",
     "0x00D3115C": "@real4",
     "0x00A682A0": "?next@Mt@@QAEIXZ",

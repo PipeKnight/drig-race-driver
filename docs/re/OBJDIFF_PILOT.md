@@ -26,6 +26,9 @@ against it. The remaining gaps are source shape (see "Units"). The owner decided
 2026) not to chase full matches now: the goal of the pilot is an objdiff report for a limited
 set of functions, published in the repository (see "Published report").
 
+A later matching-rate trial added 36 Neon functions (`neon/n01`-`n36`), 22 of them exact. It
+measured about 2,900 exact bytes per agent-hour; see "Matching rate".
+
 objdiff's fuzzy score is penalty-based and clamps at 0. A 0% therefore means "too
 different", not "unpaired". The JSON report omits the per-function
 `fuzzy_match_percent` field when it is 0.
@@ -181,6 +184,186 @@ The remaining VC8 differences, from the private objdiff instruction diffs:
 All of these come from the source's shape (types, statement order, loop form), not from the
 compiler. Fixing them is the next round of candidate tuning.
 
+## Matching rate
+
+A bounded trial on 7 December 2026 (MSVC 8.0 SP1 `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`,
+objdiff-cli 3.8.3) measured how fast hand-written C++ reaches byte-exact matches inside the
+report's scope. The question was how long 5% of the scope takes. The sources are in
+[objdiff_pilot/neon/](objdiff_pilot/neon/). Raw diffs, disassembly and the per-function clock
+(`clock.tsv`) are under ignored `local/match-trial/`.
+
+**Sample.** `py -I tools/re/match_trial.py sample docs/re/objdiff_pilot/units.json --seed
+20261207` takes every in-scope function of the master function table that is not already a
+unit. It sorts them into three size bins: small (under 100 B), medium (100-399 B) and large
+(400-1,500 B). Within each bin it draws a fixed quota per category with
+`random.Random(20261207)` (`--quota 8 2 2`): 8 physics, 2 platform and 2 data_io. That makes 12
+functions per bin, 36 in all and 12,118 bytes. The draw favours physics, as the brief asked.
+Functions over 1,500 B (101 functions, 282,162 B, 28% of the scope) were left out on purpose.
+The functions were worked in a fixed order (small, medium, large, rotating).
+
+**Rules.** For each function, the work was: look it up with `grid_re.py lookup`, decompile
+it, write the C++ by hand, and loop with `match_trial.py one`. No fakematches: no inline asm,
+no byte emission. A function stopped at an exact match. It also stopped when several source
+variants no longer moved the score and the residue was a compiler decision the source does
+not control. That gave a wall with a reason. The 45-minute cap was never reached. The longest
+function took 4.6 minutes, because every compile-and-diff round takes seconds. The minutes
+are the agent's wall-clock time from `match_trial.py clock`.
+
+**Setup cost**, counted apart from the per-function times, was about 20 minutes, estimated
+rather than clocked. It covered the trial tool, the seeded draw, and `@string` naming of
+string literals in `objdiff_pilot.py`. It was done before the clock started. The clock note
+for n02 says it includes about 15 minutes of that tooling, but n02's clocked window is only
+3.4 minutes. The window is counted as measured.
+
+| Unit | Address | Bytes | Bin | Category | Name | Result | Min | Wall reason |
+|---|---|---|---|---|---|---|---|---|
+| n01 | 0x00A6A310 | 20 | small | physics | `byte_slot` | exact [V] | 0.7 | |
+| n02 | 0x00A69100 | 125 | medium | physics | `xml_custom_text` | exact [V] | 3.4 | |
+| n03 | 0x00B15B70 | 758 | large | physics | `schedule_sweeps` | 87.80% [I] | 4.4 | register allocation (SSE helper form, loop entry) |
+| n04 | 0x00B5A8E0 | 47 | small | physics | `com_stop` | exact [V] | 0.5 | |
+| n05 | 0x00B27850 | 110 | medium | physics | `dispatch_value` | exact [V] | 0.7 | |
+| n06 | 0x00A6C120 | 673 | large | physics | `object_tables_clear` | exact [V] | 1.8 | |
+| n07 | 0x00AB57E0 | 38 | small | platform | `arena_free_space` | exact [V] | 1.7 | |
+| n08 | 0x00A850C0 | 110 | medium | platform | `node_factory` | exact [V] | 1.9 | |
+| n09 | 0x00A93B20 | 1,068 | large | platform | `bigint_divide` | 81.84% [I] | 4.5 | register allocation (strength reduction, 16-bit spills) |
+| n10 | 0x00A693D0 | 14 | small | physics | `body_query` | exact [V] | 0.9 | |
+| n11 | 0x00B26A10 | 109 | medium | physics | `post_value` | exact [V] | 0.5 | |
+| n12 | 0x00B100F0 | 1,381 | large | physics | `derive_matrices` | 61.48% [I] | 4.0 | register allocation (SSE scheduling, stack layout) |
+| n13 | 0x00B36760 | 30 | small | physics | `shape_set_delete` | exact [V] | 0.6 | |
+| n14 | 0x00B3C4A0 | 320 | medium | physics | `plane_contact` | 81.12% [I] | 2.3 | register allocation (SSE; no CSE of rotate halves) |
+| n15 | 0x00B41910 | 630 | large | physics | `box_support` | 72.82% [I] | 2.1 | register allocation (SSE, hoisted loop invariant) |
+| n16 | 0x00AAA030 | 41 | small | data_io | `forward_defaults` | 77.59% [I] | 2.6 | other (a byte temporary reloaded per copy) |
+| n17 | 0x00B07CA0 | 110 | medium | data_io | `contact_list_push` | exact [V] | 1.0 | |
+| n18 | 0x00B72A00 | 421 | large | data_io | `tree_read` | 94.64% [I] | 2.4 | register allocation (esi/edi swap, spill order) |
+| n19 | 0x00A6A1F0 | 20 | small | physics | `body_owner_data` | exact [V] | 0.6 | |
+| n20 | 0x00AD9FC0 | 377 | medium | physics | (no source) | wall | 1.1 | unknown layout (list and vector over an engine allocator) |
+| n21 | 0x00B466A0 | 617 | large | physics | `cylinder_support` | 49.86% [I] | 2.2 | register allocation (SSE scheduling, stack slots) |
+| n22 | 0x00A6A1C0 | 11 | small | physics | `body_handle_dtor` | exact [V] | 1.2 | |
+| n23 | 0x00B83C40 | 281 | medium | physics | `load_child_node` | 97.46% [I] | 2.1 | register allocation |
+| n24 | 0x00AE0CF0 | 1,189 | large | physics | `cylinder_cut` | 65.51% [I] | 3.5 | register allocation (SSE common subexpressions) |
+| n25 | 0x00AB48B0 | 37 | small | platform | `channel_slot` | exact [V] | 0.4 | |
+| n26 | 0x00AB7E50 | 182 | medium | platform | `slot_pool_ctor` | 88.69% [I] | 1.8 | other (store forwarding, loop alignment) |
+| n27 | 0x00ABACA0 | 549 | large | platform | `pssg_load` | 86.39% [I] | 4.2 | other (basic-block layout) |
+| n28 | 0x00B30130 | 86 | small | physics | `joint_set_dtor` | exact [V] | 0.6 | |
+| n29 | 0x00B2B4D0 | 120 | medium | physics | `collision_node_create` | exact [V] | 0.5 | |
+| n30 | 0x00B12F80 | 724 | large | physics | `gravity_drag` | exact [V] | 2.1 | |
+| n31 | 0x00A7D800 | 53 | small | physics | `island_add_body` | exact [V] | 0.8 | |
+| n32 | 0x00B848E0 | 156 | medium | physics | `chunk_reader_ctor` | exact [V] | 0.9 | |
+| n33 | 0x00B12710 | 507 | large | physics | `set_transform` | exact [V] | 3.4 | |
+| n34 | 0x00A97E90 | 94 | small | data_io | `path_fill` | exact [V] | 1.4 | |
+| n35 | 0x00B764B0 | 112 | medium | data_io | `resource_create` | exact [V] | 0.8 | |
+| n36 | 0x00B73910 | 998 | large | data_io | `movement_schema` | 92.24% [I] | 4.6 | register allocation (stack slots shared by temporaries) |
+
+The table's percentages are those of the published report. `match_trial.py one` diffs a unit
+alone. It shows n06 at 99.98% and n11 at 99.83%, because without the other units' symbol map
+one call or handler relocation names a linker-folded (ICF) target differently. The full
+`run` maps those relocations, so both count as exact. Callees named along the way:
+`str_copy` (0x00A66940) and `str_append` (0x00A668D0), both `__stdcall`; the tree helpers
+`buy_node` (0x00ACEA50), `insert` (0x00ACF300) and `erase` (0x00ACF490); the allocator copy
+(0x0046A760); the `Resource` constructor (0x00B74B20); and the matching placement
+`operator delete` (0x00A66E50).
+
+**Results.** 22 of 36 functions are exact (3,306 of 12,118 bytes). The other 14 are walls
+(13 fuzzy, mean 79.8%, and n20 without source). The report rose from 75 to 3,381 matched
+bytes (0.0074% to 0.3322%), fuzzy 0.9967%. Total clocked time was 68.1 minutes.
+
+| Slice | Functions | Minutes | Exact bytes / attempted | Walls | Exact bytes per hour |
+|---|---|---|---|---|---|
+| small (< 100 B) | 12 | 11.9 | 450 / 491 | 1 (8%) | 2,270 |
+| medium (100-399 B) | 12 | 17.0 | 952 / 2,112 | 4 (33%) | 3,360 |
+| large (400-1,500 B) | 12 | 39.1 | 1,904 / 9,515 | 9 (75%) | 2,920 |
+| physics | 24 | 40.7 | 2,805 / 8,358 | 8 | 4,140 |
+| platform | 6 | 14.4 | 185 / 1,984 | 3 | 770 |
+| data_io | 6 | 12.9 | 316 / 1,776 | 3 | 1,470 |
+| first half (n01-n18) | 18 | 36.0 | 1,386 / 6,005 | 7 | 2,310 |
+| second half (n19-n36) | 18 | 32.2 | 1,920 / 6,113 | 7 | 3,580 |
+| **all** | **36** | **68.1** | **3,306 / 12,118** | **14 (39%)** | **2,910** |
+
+Within physics, the rates were 2,860 B/h small, 3,240 B/h medium and 4,860 B/h large. The
+large physics figure comes from the two rigid-body functions n30 and n33, which used headers
+written for earlier units.
+
+**Walls by reason** (task categories):
+
+| Reason | Walls | Units |
+|---|---|---|
+| Register allocation | 10 | n03, n09, n12, n14, n15, n18, n21, n23, n24, n36 |
+| Other | 3 | n16, n26, n27 |
+| Unknown layout | 1 | n20 |
+| Inlining | 0 | n36 was an inlining gap until the tree's base constructors were made `__forceinline` |
+| Flags | 0 | |
+
+SSE-intrinsic math accounts for 6 of the 10 register-allocation walls: n03, n12, n14, n15,
+n21 and n24. Only two of the eight SSE-heavy physics functions matched (n30, n33).
+
+**Shared headers paid off.** Both halves of the order have the same bin mix. The second half
+ran 1.5 times faster in bytes per hour, with the same number of walls (7 each). The reuse was
+concrete:
+
+- the vector and rotation helpers of n24 carried into n30;
+- the lane-select masks of n21 carried into n33;
+- n30's `to_world` carried into n33;
+- learning from n34 that `str_copy` is `__stdcall` lifted n27 by about one point.
+
+Mapping EH handlers (`__ehhandler$...`) and string literals (`@string`) became routine. Once
+a family's types existed, the next function of that family took 1-3 minutes. Early names
+cost a little later: n12's type was renamed from `PhysPose` to `RigidBody` when n33 needed
+the same class.
+
+### Extrapolation to 5%
+
+5% of the scope is 50,881 B. That was 50,806 B more than the 75 bytes matched before the
+trial. The trial matched 3,306 B, which leaves **47,500 B**. The rates below are measured
+clock rates (exact bytes per agent-hour). The forecast adds 15% for overhead: log entries,
+the report run and publish check, the push gate, and tidying shared headers as they grow. An
+agent-day here is 8 hours of matching work. The calendar figures assume each session gets
+about 8 such hours a day. Parallel sessions are assumed to run at about 85% efficiency,
+because they share `units.json` and the report and their pushes go one at a time. The
+VC8 compile and objdiff loop does not take the cargo build lock, so the machine is not the
+bottleneck.
+
+| Case | Rate | Agent-hours | Agent-days | Calendar days: 1 / 2 / 3 sessions |
+|---|---|---|---|---|
+| Optimistic: second-half rate, family-ordered work | 3,600 B/h | 15 | 2 | 2 / 1 / 1 |
+| Central: whole-trial rate | 2,900 B/h | 19 | 2.4 | 2.5 / 1.5 / 1 |
+| Pessimistic: harder families, platform/data_io, relearning | 1,500 B/h | 36 | 4.5 | 4.5 / 2.7 / 1.8 |
+
+So the range is **15-36 agent-hours (2-4.5 agent-days)**. In calendar time that is 2-5 days
+for one session, 1-3 days for two and 1-2 days for three.
+
+Main uncertainties:
+
+- **Small sample.** There were 12 functions per bin and 2 per bin for platform and data_io.
+  The large-bin exact share of 3 in 12 has a 95% interval of roughly 5-57%.
+- **Family effects cut both ways.** The second-half speed-up came from staying within known
+  families. A campaign that moves into new families pays the first-function cost again
+  (n12 and n03 each took about 4 minutes and still walled).
+- **Pool depletion.** The trial drew at random. A campaign picks the easiest functions first,
+  which is faster at the start and slower later.
+- **Daily throughput.** Calendar days depend on how many effective hours a session gets each
+  day, which the coordinator's scheduling and limits set, not on the CPU.
+- **Early stopping.** Walls were called after 4-10 variants, not at 45 minutes. A longer cap
+  could turn the near misses into exact matches (n23 at 97.5%, n18 at 94.6%, n36 at 92.2%),
+  but the trial did not measure that.
+- **Report accounting.** ICF-folded callees, `@string` literal names and `#pragma
+  function(memcpy)` each needed tooling or source tricks the first time. A new kind of
+  relocation may again cost setup time.
+
+### Cheapest path to 5%
+
+- **Physics, medium and large, family by family.** At 3,200-4,900 B/h this is the best rate.
+  Medium physics is 98,713 B and large physics is 232,132 B. At the trial's exact shares
+  (39% and 29% of the bytes), that pool holds about 105 KB of matchable code, more than twice
+  the remaining gap. Good families to work through: rigid-body and matrix code
+  (n30, n33), containers over the engine allocator (n06, n17, n31) and EH-framed factories
+  and destructors (n29, n35, n22, n28).
+- **Small functions are reliable but slow per byte.** 11 of 12 matched, at 2,270 B/h. The
+  whole small physics pool is only 41,578 B. Use them to fill gaps, not as the main route.
+- **Avoid** SSE-intrinsic-heavy math (6 of 8 walled), platform code (770 B/h) and functions
+  over 1,500 B (not sampled, and dominated by the same SSE and EH patterns).
+- Prefer callers whose callees already have names. Every named callee removes one relocation
+  mismatch from all of its callers.
+
 ## Publication
 
 The owner approved publishing the candidate C++ sources (December 2026). They are in
@@ -272,11 +455,12 @@ left out of them, so the total is exactly the scope's 1,017,628 bytes.
 
 | Report measure (Neon engine library) | Value |
 |---|---|
-| Code bytes matched exactly / total (`matched_code_percent`) | 75 / 1,017,628 (**0.0074%**) |
-| `fuzzy_match_percent` (size-weighted) | **0.0375%** |
-| Functions matched / total | 2 / 3,959 (0.051%) |
-| Category `physics` | 75 / 591,698 bytes (0.0127%), fuzzy 0.0646%, 2 / 1,792 functions |
-| Categories `platform`, `data_io` | 0% |
+| Code bytes matched exactly / total (`matched_code_percent`) | 3,381 / 1,017,628 (**0.3322%**) |
+| `fuzzy_match_percent` (size-weighted) | **0.9967%** |
+| Functions matched / total | 24 / 3,959 (0.606%) |
+| Category `physics` | 2,880 / 591,698 bytes (0.487%), fuzzy 1.146%, 18 / 1,792 functions |
+| Category `platform` | 185 / 169,274 bytes (0.109%), fuzzy 1.001%, 3 / 1,001 functions |
+| Category `data_io` | 316 / 256,656 bytes (0.123%), fuzzy 0.649%, 3 / 1,166 functions |
 
 For reference only (not published in the report): over the **whole executable** the same
 pilot is 249 of 7,372,082 code bytes (0.0034%), fuzzy 0.0095%, 9 of 31,893 functions; over
@@ -335,7 +519,7 @@ total must be the whole executable.
 | Site | What a listing needs (site's own pages) | DRIG status | Gap | Owner action |
 |---|---|---|---|---|
 | [ByteMatch](https://bytematch.dev) ([getting started](https://bytematch.dev/docs/getting-started)) | GitHub sign-in as an admin of the repo, then Manage → Add project. The report arrives as an artifact named `<VERSION>_report` (pattern changeable per project) from successful push runs on the default branch, or through an upload-token API or an optional GitHub App. No percentage threshold. The version is only the artifact's label; nothing checks the original's version, which report-info.json records instead. Scoped report: yes (shows the report). | Ready once this workflow has run on main. | None | Sign in, add the project, keep the default artifact pattern. |
-| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 0.0074%. The source rule holds (all 7 in-scope pilot units have their `.cpp` in the repo). | 50,806 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
+| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 0.3322%. The source rule holds (all 7 in-scope pilot units have their `.cpp` in the repo). | 50,806 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
 | [decompilati.onl](https://decompilati.onl/docs/getting-started) | Register the project first: GitHub login with push access and **a cover image (required)**. Then either its GitHub App (artifact `<version>_report`, successful default-branch runs) or an API key (`POST /api/v1/progress`, key shown once) taking objdiff `report.json` as JSON (no protobuf). No threshold. Scoped report: yes. | Report and artifact ready. | Cover image; App or key | Register with a cover image of the owner's choosing (not game art), install the GitHub App (no secret needed). |
 | [decmp.dev](https://decmp.dev) ([org](https://github.com/decmp)) | Sign in with GitHub and add the project (push, maintain or admin access, public repo), or let the first upload create it. Uploads use `decmp/upload-action@v1` with GitHub OIDC (`id-token: write`), objdiff JSON, one run per version. No threshold, no issue needed (the "open an issue" text belongs to its guide site). It labels projects "AI-assisted" from signals such as an `AGENTS.md`. Scoped report: yes. | Upload step added (see "CI artifact"); the first upload creates the project. | None | None; expect the AI-assisted label. |
 | suivi-decomp (github.com/adrbn/suivi-decomp) | Repository returns 404 (API, raw and HTML) on 7 December 2026, no archive copy. A search-index copy of its README: reads `report.json` from main-branch CI artifacts (first `*_report` artifact), projects added through its `projects.json`, refreshed every 6 hours. | Artifact ready. | Site unavailable | None now; recheck later. |
@@ -370,7 +554,9 @@ decompilati.onl's "mainly AI-generated" box stays unticked.
 
 ### Gaps
 
-- **decomp.fun 5%.** 5% of the scope is 50,881 bytes, 50,806 more than the 75 matched now.
+- **decomp.fun 5%.** 5% of the scope is 50,881 bytes, 47,500 more than the 3,381 matched now
+  (50,806 before the trial; its measured rate and forecast are in "Matching rate").
+  The paragraph below was written before the trial.
   The scope's functions average 257 bytes (median 101): at the mean that is about 198 more
   exact functions; taking the smallest first, 1,466; the 6 largest functions of the scope
   alone would cover it, but large functions are the hardest to match. Functions no larger than

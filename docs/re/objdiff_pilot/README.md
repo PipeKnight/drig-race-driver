@@ -10,6 +10,10 @@ with the owner's approval in December 2026; GPL-3.0 like the rest of the reposit
 - `u01_*.cpp` … `u21_*.cpp`: one unit per original function (u04 was dropped, see the
   pilot doc). Each file starts with what the function does, its original address, the Rust
   port it was checked against and its match under MSVC 8.0 SP1.
+- `neon/n01_*.cpp` … `neon/n36_*.cpp` and `neon/neon.h`: the 35 Neon engine units of the
+  matching-rate trial (n20 has no source), written by hand and tuned against MSVC 8.0 SP1.
+  Each file's header gives the original address, what the function does and its match;
+  rates and walls are in OBJDIFF_PILOT.md, "Matching rate".
 - `pilot.h`: the shared layouts and signatures. Padding stands for fields the pilot does not
   touch; field offsets follow the docs and the Rust ports.
 - `units.json`: the units file for

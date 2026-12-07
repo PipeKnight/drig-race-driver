@@ -54,6 +54,7 @@ import re
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -150,9 +151,42 @@ class Namer:
             return f"__real@{struct.unpack('<I', self.pe.read(addr, 4))[0]:08x}"
         if v == "@real8":
             return f"__real@{struct.unpack('<Q', self.pe.read(addr, 8))[0]:016x}"
+        if v == "@string":
+            return msvc_string_name(self.pe.read(addr, 4096).split(b"\0", 1)[0] + b"\0")
         if v:
             return v
         return f"{'sub' if code else 'ref'}_{addr:08X}"
+
+
+def msvc_number(n: int) -> str:
+    """MSVC's mangled unsigned number: 1-10 as one digit, else hex in A-P ended by @."""
+    if 1 <= n <= 10:
+        return str(n - 1)
+    out = ""
+    while n:
+        out = "ABCDEFGHIJKLMNOP"[n & 15] + out
+        n >>= 4
+    return (out or "A") + "@"
+
+
+def msvc_string_name(data: bytes) -> str:
+    """MSVC 8.0's symbol for a narrow string literal (data with its terminating NUL): length,
+    CRC-32 without the final inversion, and the first 32 bytes, so a candidate's literal pairs
+    with the original's (`@string` in a units file's symbols)."""
+    special = {ord(c): f"?{i}" for i, c in enumerate(",/\\:. \n\t'-")}
+    chars = ""
+    for b in data[:32]:
+        ch = chr(b)
+        if ch.isascii() and (ch.isalnum() or ch in "_$"):
+            chars += ch
+        elif b in special:
+            chars += special[b]
+        elif 0xE1 <= b <= 0xFA or 0xC1 <= b <= 0xDA:
+            chars += "?" + chr(b - 0x80)
+        else:
+            chars += "?$" + "ABCDEFGHIJKLMNOP"[b >> 4] + "ABCDEFGHIJKLMNOP"[b & 15]
+    crc = zlib.crc32(data) ^ 0xFFFFFFFF
+    return f"??_C@_0{msvc_number(len(data))}{msvc_number(crc)}{chars}@"
 
 
 def delink(pe: rc.PE, cs, fixups: set[int], namer: Namer, start: int, size: int):
@@ -401,7 +435,7 @@ def check_report(rep: dict, cfg: dict) -> list[str]:
     cats = categories(cfg)
     units = {u["name"] for u in scoped_units(cfg)} | {f"unmatched/{c}" for c in cats}
     symbols = {f["symbol"] for u in scoped_units(cfg) for f in u["functions"]}
-    sources = {u["source"] for u in scoped_units(cfg)}
+    sources = {Path(u["source"]).name for u in scoped_units(cfg)}
     bad: list[str] = []
 
     def walk(o, path: str) -> None:

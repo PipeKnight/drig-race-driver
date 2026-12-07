@@ -1,15 +1,15 @@
 {
   "measures": {
-    "fuzzy_match_percent": 0.03754109,
+    "fuzzy_match_percent": 0.99667645,
     "total_code": "1017628",
-    "matched_code": "75",
-    "matched_code_percent": 0.0073700803,
+    "matched_code": "3381",
+    "matched_code_percent": 0.3322432,
     "matched_data_percent": 100.0,
     "total_functions": 3959,
-    "matched_functions": 2,
-    "matched_functions_percent": 0.050517805,
+    "matched_functions": 24,
+    "matched_functions_percent": 0.6062137,
     "complete_data_percent": 100.0,
-    "total_units": 10
+    "total_units": 45
   },
   "units": [
     {
@@ -280,11 +280,1394 @@
       }
     },
     {
+      "name": "n01_byte_slot",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "20",
+        "matched_code": "20",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "20",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?slot@ByteSlotOwner@@QBEHXZ",
+          "size": "20",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: int __thiscall ByteSlotOwner::slot(void) const"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n01_byte_slot.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n02_xml_custom_text",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "125",
+        "matched_code": "125",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "125",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?custom_text@XmlWriter@@QAEHPBD_N@Z",
+          "size": "125",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: int __thiscall XmlWriter::custom_text(char const *, bool)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n02_xml_custom_text.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n03_schedule_sweeps",
+      "measures": {
+        "fuzzy_match_percent": 87.804886,
+        "total_code": "758",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "758",
+          "fuzzy_match_percent": 87.804886,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?schedule_sweeps@PhysWorld@@QAEXPAUPhysBody@@@Z",
+          "size": "758",
+          "fuzzy_match_percent": 87.80488,
+          "metadata": {
+            "demangled_name": "public: void __thiscall PhysWorld::schedule_sweeps(struct PhysBody *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n03_schedule_sweeps.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n04_com_stop",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "47",
+        "matched_code": "47",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "47",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?stop@ComHolder@@QAEHXZ",
+          "size": "47",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: int __thiscall ComHolder::stop(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n04_com_stop.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n05_dispatch_value",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "110",
+        "matched_code": "110",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?dispatch_value@Dispatcher@@QAEHHHH@Z",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: int __thiscall Dispatcher::dispatch_value(int, int, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n05_dispatch_value.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n06_object_tables_clear",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "673",
+        "matched_code": "673",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "673",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?clear@ObjectTables@@QAEXXZ",
+          "size": "673",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void __thiscall ObjectTables::clear(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n06_object_tables_clear.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n07_arena_free_space",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "38",
+        "matched_code": "38",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "38",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?free_space@LinearArena@@UAEII@Z",
+          "size": "38",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: virtual unsigned int __thiscall LinearArena::free_space(unsigned int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n07_arena_free_space.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n08_node_factory",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "110",
+        "matched_code": "110",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?create@FactoryNode@@UAEPAUPoolNode@@HH@Z",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: virtual struct PoolNode * __thiscall FactoryNode::create(int, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n08_node_factory.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n09_bigint_divide",
+      "measures": {
+        "fuzzy_match_percent": 81.83914,
+        "total_code": "1068",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "1068",
+          "fuzzy_match_percent": 81.83914,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?divide@BigInt@@QAEHABU1@0AAU1@1@Z",
+          "size": "1068",
+          "fuzzy_match_percent": 81.83914,
+          "metadata": {
+            "demangled_name": "public: int __thiscall BigInt::divide(struct BigInt const &, struct BigInt const &, struct BigInt &, struct BigInt &)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n09_bigint_divide.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n10_body_query",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "14",
+        "matched_code": "14",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "14",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?query@PhysFlagProxy@@QAE_NXZ",
+          "size": "14",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: bool __thiscall PhysFlagProxy::query(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n10_body_query.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n11_post_value",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "109",
+        "matched_code": "109",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "109",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?post_value@@YAHHHH@Z",
+          "size": "109",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "int __cdecl post_value(int, int, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n11_post_value.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n12_derive_matrices",
+      "measures": {
+        "fuzzy_match_percent": 61.47826,
+        "total_code": "1381",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "1381",
+          "fuzzy_match_percent": 61.47826,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?derive_matrices@RigidBody@@QAEXXZ",
+          "size": "1381",
+          "fuzzy_match_percent": 61.47826,
+          "metadata": {
+            "demangled_name": "public: void __thiscall RigidBody::derive_matrices(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n12_derive_matrices.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n13_shape_set_delete",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "30",
+        "matched_code": "30",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "30",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "??_GHeapShapeSet@@UAEPAXI@Z",
+          "size": "30",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: virtual void * __thiscall HeapShapeSet::`scalar deleting destructor'(unsigned int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n13_shape_set_delete.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n14_plane_contact",
+      "measures": {
+        "fuzzy_match_percent": 81.1236,
+        "total_code": "320",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "320",
+          "fuzzy_match_percent": 81.1236,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?plane_contact@@YA_NPAUCollisionPlane@@PBT__m128@@PAT2@2PAM@Z",
+          "size": "320",
+          "fuzzy_match_percent": 81.1236,
+          "metadata": {
+            "demangled_name": "bool __cdecl plane_contact(struct CollisionPlane *, union __m128const *, union __m128*, union __m128*, float *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n14_plane_contact.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n15_box_support",
+      "measures": {
+        "fuzzy_match_percent": 72.821915,
+        "total_code": "630",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "630",
+          "fuzzy_match_percent": 72.821915,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?box_support@@YAXPAMPBUSimdVector@@IHPBUSupportBox@@@Z",
+          "size": "630",
+          "fuzzy_match_percent": 72.821915,
+          "metadata": {
+            "demangled_name": "void __cdecl box_support(float *, struct SimdVector const *, unsigned int, int, struct SupportBox const *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n15_box_support.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n16",
+      "measures": {
+        "fuzzy_match_percent": 77.588234,
+        "total_code": "41",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "41",
+          "fuzzy_match_percent": 77.588234,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?parse_default@@YAXHHH@Z",
+          "size": "41",
+          "fuzzy_match_percent": 77.588234,
+          "metadata": {
+            "demangled_name": "void __cdecl parse_default(int, int, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n16_forward_defaults.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
+      "name": "n17",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "110",
+        "matched_code": "110",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?push_back@?$vector@UContactPair@@V?$allocator@UContactPair@@@std@@@std@@QAEXABUContactPair@@@Z",
+          "size": "110",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void __thiscall std::vector<struct ContactPair, class std::allocator<struct ContactPair> >::push_back(struct ContactPair const &)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n17_contact_list_push.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
+      "name": "n18",
+      "measures": {
+        "fuzzy_match_percent": 94.67105,
+        "total_code": "421",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "421",
+          "fuzzy_match_percent": 94.67105,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?read@TreeReader@@QAEPAVTreeNode@@PAPBHPAHH@Z",
+          "size": "421",
+          "fuzzy_match_percent": 94.67105,
+          "metadata": {
+            "demangled_name": "public: class TreeNode * __thiscall TreeReader::read(int const **, int *, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n18_tree_read.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
+      "name": "n19",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "20",
+        "matched_code": "20",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "20",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?owner_data@BodyHandle@@QAEPAXXZ",
+          "size": "20",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void * __thiscall BodyHandle::owner_data(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n19_body_owner_data.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n21",
+      "measures": {
+        "fuzzy_match_percent": 49.891155,
+        "total_code": "617",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "617",
+          "fuzzy_match_percent": 49.891155,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?cylinder_support@@YAXPBUSupportCylinder@@PAT__m128@@PBT2@@Z",
+          "size": "617",
+          "fuzzy_match_percent": 49.891155,
+          "metadata": {
+            "demangled_name": "void __cdecl cylinder_support(struct SupportCylinder const *, union __m128*, union __m128const *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n21_cylinder_support.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n22",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "11",
+        "matched_code": "11",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "11",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "??1PhysBodyHandle@@UAE@XZ",
+          "size": "11",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: virtual __thiscall PhysBodyHandle::~PhysBodyHandle(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n22_body_handle_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n23",
+      "measures": {
+        "fuzzy_match_percent": 97.518074,
+        "total_code": "281",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "281",
+          "fuzzy_match_percent": 97.518074,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?load_child@ModelLoader@@QAEPAVLoadedNode@@PAVSceneNode@@PBD@Z",
+          "size": "281",
+          "fuzzy_match_percent": 97.518074,
+          "metadata": {
+            "demangled_name": "public: class LoadedNode * __thiscall ModelLoader::load_child(class SceneNode *, char const *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n23_load_child_node.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n24",
+      "measures": {
+        "fuzzy_match_percent": 65.51125,
+        "total_code": "1189",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "1189",
+          "fuzzy_match_percent": 65.51125,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?cylinder_cut@@YA_NPBUVec4@@00PBUFrame@@MMPAM2PAH3@Z",
+          "size": "1189",
+          "fuzzy_match_percent": 65.51125,
+          "metadata": {
+            "demangled_name": "bool __cdecl cylinder_cut(struct Vec4const *, struct Vec4const *, struct Vec4const *, struct Frame const *, float, float, float *, float *, int *, int *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n24_cylinder_cut.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n25",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "37",
+        "matched_code": "37",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "37",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?channel@ChannelSet@@QAEPAUChannelRecord@@H@Z",
+          "size": "37",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: struct ChannelRecord * __thiscall ChannelSet::channel(int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n25_channel_slot.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n26",
+      "measures": {
+        "fuzzy_match_percent": 88.68852,
+        "total_code": "182",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "182",
+          "fuzzy_match_percent": 88.68852,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "??0SlotPool@@QAE@ABUAllocRef@@PAV0@H@Z",
+          "size": "182",
+          "fuzzy_match_percent": 88.68852,
+          "metadata": {
+            "demangled_name": "public: __thiscall SlotPool::SlotPool(struct AllocRef const &, class SlotPool *, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n26_slot_pool_ctor.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n27",
+      "measures": {
+        "fuzzy_match_percent": 86.388535,
+        "total_code": "549",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "549",
+          "fuzzy_match_percent": 86.388535,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?load@PssgLoader@@QAEHXZ",
+          "size": "549",
+          "fuzzy_match_percent": 86.388535,
+          "metadata": {
+            "demangled_name": "public: int __thiscall PssgLoader::load(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n27_pssg_load.cpp",
+        "progress_categories": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "name": "n28",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "86",
+        "matched_code": "86",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "86",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "??1JointSet@@UAE@XZ",
+          "size": "86",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: virtual __thiscall JointSet::~JointSet(void)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n28_joint_set_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n29",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "120",
+        "matched_code": "120",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "120",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?create_collision_node@@YAPAVSceneNodeBase@@HH@Z",
+          "size": "120",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "class SceneNodeBase * __cdecl create_collision_node(int, int)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n29_collision_node_create.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n30",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "724",
+        "matched_code": "724",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "724",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?apply_gravity_and_drag@RigidBody@@QAEXMABUVec4@@@Z",
+          "size": "724",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void __thiscall RigidBody::apply_gravity_and_drag(float, struct Vec4const &)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n30_gravity_drag.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n31",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "53",
+        "matched_code": "53",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "53",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?add@PhysIsland@@QAEXPAVIslandBody@@@Z",
+          "size": "53",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void __thiscall PhysIsland::add(class IslandBody *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n31_island_add_body.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n32",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "156",
+        "matched_code": "156",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "156",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "??0ChunkCursor@@QAE@PAUDataSource@@@Z",
+          "size": "156",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: __thiscall ChunkCursor::ChunkCursor(struct DataSource *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n32_chunk_reader_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n33",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "507",
+        "matched_code": "507",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "507",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?set_transform@RigidBody@@QAEXPBUMatrix44@@_N@Z",
+          "size": "507",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "public: void __thiscall RigidBody::set_transform(struct Matrix44const *, bool)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n33_set_transform.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n34",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "94",
+        "matched_code": "94",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "94",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?fill_entries@@YAXPAUPathEntry@@0ABU1@@Z",
+          "size": "94",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "void __cdecl fill_entries(struct PathEntry *, struct PathEntry *, struct PathEntry const &)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n34_path_fill.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
+      "name": "n35",
+      "measures": {
+        "fuzzy_match_percent": 100.0,
+        "total_code": "112",
+        "matched_code": "112",
+        "matched_code_percent": 100.0,
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "matched_functions": 1,
+        "matched_functions_percent": 100.0,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "112",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?create_resource@@YGPAVResource@@HHPAUContext@@@Z",
+          "size": "112",
+          "fuzzy_match_percent": 100.0,
+          "metadata": {
+            "demangled_name": "class Resource * __stdcall create_resource(int, int, struct Context *)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n35_resource_create.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
+      "name": "n36",
+      "measures": {
+        "fuzzy_match_percent": 92.243805,
+        "total_code": "998",
+        "matched_data_percent": 100.0,
+        "total_functions": 1,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "sections": [
+        {
+          "name": ".text",
+          "size": "998",
+          "fuzzy_match_percent": 92.243805,
+          "metadata": {}
+        }
+      ],
+      "functions": [
+        {
+          "name": "?build_movement_state@ElementBuilder@@QAEHHHUHeapAlloc@@@Z",
+          "size": "998",
+          "fuzzy_match_percent": 92.243805,
+          "metadata": {
+            "demangled_name": "public: int __thiscall ElementBuilder::build_movement_state(int, int, struct HeapAlloc)"
+          },
+          "address": "0"
+        }
+      ],
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n36_movement_schema.cpp",
+        "progress_categories": [
+          "data_io"
+        ]
+      }
+    },
+    {
       "name": "unmatched/physics",
       "measures": {
-        "total_code": "591221",
+        "total_code": "583240",
         "matched_data_percent": 100.0,
-        "total_functions": 1785,
+        "total_functions": 1762,
         "complete_data_percent": 100.0,
         "total_units": 1
       },
@@ -299,9 +1682,9 @@
     {
       "name": "unmatched/platform",
       "measures": {
-        "total_code": "169274",
+        "total_code": "167290",
         "matched_data_percent": 100.0,
-        "total_functions": 1001,
+        "total_functions": 995,
         "complete_data_percent": 100.0,
         "total_units": 1
       },
@@ -316,9 +1699,9 @@
     {
       "name": "unmatched/data_io",
       "measures": {
-        "total_code": "256656",
+        "total_code": "254880",
         "matched_data_percent": 100.0,
-        "total_functions": 1166,
+        "total_functions": 1160,
         "complete_data_percent": 100.0,
         "total_units": 1
       },
@@ -337,38 +1720,48 @@
       "id": "physics",
       "name": "Neon simulation code (physics, collision, maths)",
       "measures": {
-        "fuzzy_match_percent": 0.06456481,
+        "fuzzy_match_percent": 1.1459835,
         "total_code": "591698",
-        "matched_code": "75",
-        "matched_code_percent": 0.012675385,
+        "matched_code": "2880",
+        "matched_code_percent": 0.48673478,
         "matched_data_percent": 100.0,
         "total_functions": 1792,
-        "matched_functions": 2,
-        "matched_functions_percent": 0.11160715,
+        "matched_functions": 18,
+        "matched_functions_percent": 1.0044643,
         "complete_data_percent": 100.0,
-        "total_units": 8
+        "total_units": 31
       }
     },
     {
       "id": "platform",
       "name": "Neon platform layer (memory, threads, input, video)",
       "measures": {
+        "fuzzy_match_percent": 1.0011744,
         "total_code": "169274",
+        "matched_code": "185",
+        "matched_code_percent": 0.109290265,
         "matched_data_percent": 100.0,
         "total_functions": 1001,
+        "matched_functions": 3,
+        "matched_functions_percent": 0.2997003,
         "complete_data_percent": 100.0,
-        "total_units": 1
+        "total_units": 7
       }
     },
     {
       "id": "data_io",
       "name": "Neon data I/O (files, archives, database runtime)",
       "measures": {
+        "fuzzy_match_percent": 0.6494956,
         "total_code": "256656",
+        "matched_code": "316",
+        "matched_code_percent": 0.123122,
         "matched_data_percent": 100.0,
         "total_functions": 1166,
+        "matched_functions": 3,
+        "matched_functions_percent": 0.2572899,
         "complete_data_percent": 100.0,
-        "total_units": 1
+        "total_units": 7
       }
     }
   ]
