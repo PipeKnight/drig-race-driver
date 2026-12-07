@@ -358,3 +358,18 @@ Fix: `td` is now `test --release --tests` (.cargo/config.toml), so it reuses the
 The task prompt lives outside the repository (`~/.claude/scheduled-tasks/reassembly-daily-disk-cleanup/SKILL.md`), and only the coordinator or the owner can change it. The drafted prompt for this rule is in `local/bundle-t/cleanup_prompt.md` in the bundle T worktree.
 
 **L10: junction safety.** Since 2 December, `prune_build_dirs.ps1` refuses to walk or delete any build dir that is a reparse point or contains one. It also deletes only `C:\cargo-build\<2 hex>\<14 hex>` folders whose parent is the build root, and prints `refuse <dir> <reason>` for anything else. The check was ported from Codex's commit 4621f80b (the G278 junction incident, section 10).
+
+## 14. Cold evidence in the HSE cloud archive (7 December 2026)
+
+**`local/behavior` is no longer on this PC.** `E:\DRIG-local` (about 57 GiB logical, all of it cited `local/behavior` evidence, section 4) no longer exists. It was packed on 5 and 6 December into 17 ZIPs, 23,356,562,436 bytes in all, one per folder `R:\HSE\Projects\drig\archives\2026\e-drig-import-<12 hex>\e-drig-import-<12 hex>.zip`. The `local/behavior` junction in the main checkout and the junctions `clever-shaw-adfaed`, `phone-proxy-9a74e5` and `strange-chatelet-50e865` in `local/worktree-evidence` still point there and now dangle. Do not delete through them or recurse into them; a tool that walks `local/` must skip reparse points.
+
+Member names start at `behavior/...`, which is `local/behavior/...` without the `local/` prefix. Each ZIP embeds `__hse_e_import_manifest.jsonl` with one JSON line per member: `Relative`, `Bytes`, `Ticks` (the original modification time) and `Sha256`. Checked on `e-drig-import-623392f59e2b`: 3,279 `behavior/` members, 3,879,930,419 logical bytes in a 352,640,200-byte ZIP.
+
+To restore one cited run:
+1. Find the ZIP. Read the member list or the manifest of each ZIP (Python `zipfile.ZipFile(path).namelist()` reads only the central directory) and look for `behavior/<run>/`.
+2. Extract only those members to a new folder outside the junction, for example `local/behavior-restore/<run>/`.
+3. Check each file's SHA-256 against its manifest line before you use it.
+
+Never recreate `E:\DRIG-local` or the junction targets by hand.
+
+Claude's October evidence in `local/`, two cold folders of the `mac-perf` worktree and most of `local/worktree-evidence` followed on 7 December into `R:\HSE\Projects\grid\evidence\2026\2026-12-07-*`. The log entry "Archive cold Claude local evidence to HSE" lists the batches and what stayed local. Those ZIPs use `local/...` member names and embed `_archive_inventory.json` (path, bytes, SHA-256); restore works the same way.

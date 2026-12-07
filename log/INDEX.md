@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1152](F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
 | [F1151](F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
 | [F1150](F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
 | [F1149](F1149.md) | 2026-12-02 | Voice pool and impact measurements |
