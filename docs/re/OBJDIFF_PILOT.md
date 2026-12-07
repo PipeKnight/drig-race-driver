@@ -325,8 +325,9 @@ to the tag's `dist/index.js`) and runs it with Node, with `DECMP_*` variables as
 
 ### Listing sites (researched 7 December 2026)
 
-Read from each site's own pages on 7 December 2026; nothing was submitted, registered or
-installed. "Scoped report" says whether the site's rules accept a report whose total is a
+Read from each site's own pages on 7 December 2026, before any submission; the "DRIG status"
+column below is that research state, and "Submissions" after the table records what was then
+done. "Scoped report" says whether the site's rules accept a report whose total is a
 subset: none of the sites below recomputes the denominator from the binary; each takes the
 report's own totals, so it shows the Neon engine figures, and no page states a rule that the
 total must be the whole executable.
@@ -344,6 +345,27 @@ total must be the whole executable.
 
 decomp.dev itself ("Sunsetting decomp.dev", read the same day) keeps existing projects but has
 disabled its index and new projects; its notice does not ban AI-assisted projects.
+
+### Submissions (7 December 2026)
+
+Done on the owner's behalf in the owner's GitHub sessions, after the owner authorised it; no
+password, code, e-mail address or other personal detail was entered anywhere. Both project
+descriptions state the scope: a Rust reimplementation, with the objdiff report covering the
+Neon engine library only.
+
+| Site | Result | Page | GitHub access granted |
+|---|---|---|---|
+| ByteMatch | Listed. Project added from Manage (display name "Race Driver: GRID (DRIG)", short name GRID, platform pc, branch main, IGDB "Race Driver: Grid", year 2008, default artifact pattern, PR comments off, cover `docs/assets/screenshots/spa.jpg`). It shows the GRID_PC report of 47fa93c: 0.01% (75 of 1,017,628 bytes). | [bytematch.dev/PipeKnight/drig-race-driver](https://bytematch.dev/PipeKnight/drig-race-driver) | Sign-in only ("ByteMatchDev" GitHub App user authorisation); its App is not installed. |
+| decmp.dev | Listed. The first upload from CI (run of 47fa93c: "Uploaded GRID_PC: 0.01% code matched, 10 units") created the project, with the three Neon categories. | [decmp.dev/PipeKnight/drig-race-driver](https://decmp.dev/PipeKnight/drig-race-driver) | None (GitHub OIDC from the workflow; no secret). |
+| decompilati.onl | Project registered (platform Windows, GitHub repository, cover a 400×225 downscale of `docs/assets/screenshots/spa.jpg`). Its GitHub App imports every `<version>_report` artifact; a history import of the earlier runs was started. AI-contributions field left "Not stated"; the "mainly AI-generated" box left unticked (owner's choice, see below). | [decompilati.onl/projects/race-driver-grid-drig](https://decompilati.onl/projects/race-driver-grid-drig) | OAuth sign-in: public information, read-only. App installation 190041608: read access to Actions and metadata, on PipeKnight/drig-race-driver only. |
+| Recomp | Not filed: DRIG was already listed (from andrewnakas/recompsoftware#59) as a Rewrite labelled AI-generated, quoting the README Disclaimer. Recomp takes progress from ByteMatch first, by repository, so no issue is needed for the figure. A correction draft (progress source; optional label change) waits for the owner. | [recompsoftware.com/p/drig-race-driver](https://recompsoftware.com/p/drig-race-driver/) | None. |
+| AllRecomps | Not sent: suggestions go by e-mail from the owner's own mail; the text is drafted. | — | None. |
+| Frogress | Not sent: needs the admin (ethteck) on GitHub or Discord, and its API key would need a repository secret (owner decision); the text is drafted. | — | None. |
+| decomp.fun, suivi-decomp, decomp.dev (old) | Skipped: below 5%; repository 404; closed to new projects. | — | None. |
+
+Provenance wording: the descriptions say DRIG is "built with AI agents". The README Disclaimer,
+in the owner's words, calls the project entirely AI-made; Recomp's label follows it, and
+decompilati.onl's "mainly AI-generated" box and Recomp's label are left as the owner decides.
 
 ### Gaps
 

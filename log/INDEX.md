@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1159](F1159.md) | 2026-12-07 | Decomp listing submissions |
 | [F1158](F1158.md) | 2026-12-07 | decmp.dev upload as pinned script |
 | [F1157](F1157.md) | 2026-12-07 | objdiff report upload to decmp.dev |
 | [F1156](F1156.md) | 2026-12-07 | Choose the texture upload path in every app for devices without BC |
