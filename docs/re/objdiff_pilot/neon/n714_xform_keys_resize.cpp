@@ -1,6 +1,5 @@
 // 0x00B2E330: resizes a transform-key array, dropping the tail or appending copies of a fill key.
 // Hand-written for the objdiff 5% push (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (95.44%): the loop counter copy is scheduled after the je in the original.
 #include "b2C.h"
 
 template<class T> void NeonVector<T>::destroy(T* from, T* to)
@@ -22,7 +21,7 @@ template<class T> int NeonVector<T>::resize(unsigned count, const T& fill)
             if (result)
                 return result;
         }
-        for (unsigned i = count - n; i != 0; --i) {
+        for (unsigned i = 0; i < count - n; ++i) {
             new ((void*)last) T(fill);
             ++last;
         }

@@ -1,7 +1,6 @@
 // 0x00B2E460: removes a range of transform tracks and moves the following tracks down;
 // an out-of-range or empty range reports error 0x21.
 // Hand-written for the objdiff 5% push (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (97.36%): scheduling of the EH state stores around the placement-new copies.
 #include "b2C.h"
 
 template<class T> int NeonVector<T>::erase(T* from, T* to)
@@ -12,7 +11,8 @@ template<class T> int NeonVector<T>::erase(T* from, T* to)
     T* end = last;
     last = end - (to - from);
     for (; to != end; ++to, ++from) {
-        new ((void*)from) T(*to);
+        T* track = from;
+        new ((void*)track) T(*to);
         to->~T();
     }
     return 0;

@@ -2,13 +2,16 @@
 // table offset, then per channel its name, semantic name, key count, array offsets and keys
 // (the same layout as 0x00B2D0A0 with five-float keys).
 // Hand-written for the objdiff 5% push (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (87%): the original loads the write slot as [vptr+0x38] after the helper call
-// instead of precomputing vptr+0x38; ebx and ebp are swapped.
+// Fuzzy (90%): inside the loops ours precomputes the write slot address (vptr+0x38) before the
+// argument calls where the original loads [vptr+0x38] after them; ebx and ebp are swapped.
 #include "b2C.h"
 
 void VecAnimation::write(DataStream* s)
 {
-    if (Animation::write(s) == 0 && s->begin_block(&g_vec_block_end) == 0) {
+    int result = Animation::write(s);
+    if (result == 0)
+        result = s->begin_block(&g_vec_block_end);
+    if (result == 0) {
         ChannelBlock<VecChannel>* b = block();
         s->write(&g_type_word, b, 1);
         int off = (char*)b->channels - (char*)b;

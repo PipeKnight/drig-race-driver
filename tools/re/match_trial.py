@@ -180,7 +180,7 @@ def cmd_one(cfg: dict, a) -> int:
     funcs = []
     for f in unit["functions"]:
         addr = rc.parse_addr(f["address"])
-        code, relocs = op.delink(pe, cs, fixups, namer, addr, sizes[addr])
+        code, relocs = op.delink(pe, cs, fixups, namer, addr, op.ref_size(sizes, f))
         funcs.append((f["symbol"], code, relocs))
     work = LOCAL / "one"
     work.mkdir(parents=True, exist_ok=True)

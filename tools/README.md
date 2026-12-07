@@ -625,7 +625,7 @@ description is the first header found. Rows with a single file are validators wi
 | push_main_test | Self-test of tools\push_main.ps1: push lock, log numbering at push and the merge queue. | [push_main_test.ps1](push_main_test.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | py_imports | Parse Python tool scripts and check that sibling imports work under `py -I`. | [check_py_imports.py](check_py_imports.py) |  |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
-| restore_archive_zip | Restore files from HSE archive ZIPs and check every file against the ZIP's embedded inventory. | [restore_archive_zip.py](restore_archive_zip.py) |  |
+| restore_archive_zip | Restore files from HSE archive ZIPs and check every file against the ZIP's embedded inventory. | [restore_archive_zip.py](restore_archive_zip.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |
 | shadow_dropouts | Classify one-frame sun shadow caster dropouts (`GRID_SHADOW_TRACE=1`, shadow_cull.rs) by cause and match them with blink_detect events (row 115). | [shadow_dropouts.py](shadow_dropouts.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |

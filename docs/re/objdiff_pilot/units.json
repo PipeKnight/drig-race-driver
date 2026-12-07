@@ -1125,6 +1125,7 @@
       "functions": [
         {
           "address": "0x00A67020",
+          "extent": "0x00A67190",
           "symbol": "?neon_errno_from_os@@YAHH@Z"
         }
       ]
@@ -1209,6 +1210,7 @@
       "functions": [
         {
           "address": "0x00AD8A40",
+          "extent": "0x00AD8B1C",
           "symbol": "?step_stage@SimWorld@@QAEXXZ"
         }
       ]
@@ -1759,6 +1761,7 @@
       "functions": [
         {
           "address": "0x00B25670",
+          "extent": "0x00B25718",
           "symbol": "?copy@BodySet@@QAEPAUSetNode@@PAU2@0@Z"
         }
       ]
@@ -2479,6 +2482,7 @@
       "functions": [
         {
           "address": "0x00A6D650",
+          "extent": "0x00A6D71C",
           "symbol": "??0?$_Tree@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@UNameLess@@U?$HeapAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@std@@QAE@ABV01@@Z"
         }
       ]
@@ -2779,6 +2783,7 @@
       "functions": [
         {
           "address": "0x00A6B210",
+          "extent": "0x00A6B293",
           "symbol": "?_Construct_n@?$vector@V?$_Iterator@$0A@@?$list@U?$pair@QBDPAUMessageHandler@@@std@@U?$HeapAllocator@U?$pair@QBDPAUMessageHandler@@@std@@@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@U?$pair@QBDPAUMessageHandler@@@std@@U?$HeapAllocator@U?$pair@QBDPAUMessageHandler@@@std@@@@@std@@@@@std@@QAEXIABV?$_Iterator@$0A@@?$list@U?$pair@QBDPAUMessageHandler@@@std@@U?$HeapAllocator@U?$pair@QBDPAUMessageHandler@@@std@@@@@2@@Z"
         }
       ]
@@ -2939,6 +2944,7 @@
       "functions": [
         {
           "address": "0x00A6BEA0",
+          "extent": "0x00A6BF48",
           "symbol": "?_Copy@?$_Tree@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@UNameLess@@U?$HeapAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@UNameLess@@U?$HeapAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@2@PAU342@0@Z"
         }
       ]
@@ -3002,9 +3008,2085 @@
           "symbol": "??1BodyWrapper@@UAE@XZ"
         }
       ]
+    },
+    {
+      "name": "n901",
+      "source": "neon/n901_vec_track_set_count.cpp",
+      "functions": [
+        {
+          "address": "0x00B30090",
+          "symbol": "?set_count@VecTrackSet@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n902",
+      "source": "neon/n902_pose_anim_write.cpp",
+      "functions": [
+        {
+          "address": "0x00B305C0",
+          "symbol": "?write@PoseAnimation@@QAEXPAVDataStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n903",
+      "source": "neon/n903_pose_anim_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B30D40",
+          "symbol": "??1PoseAnimation@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n904",
+      "source": "neon/n904_quat_track_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00B31010",
+          "symbol": "??0QuatTrack@@QAE@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n905",
+      "source": "neon/n905_quat_track_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B31070",
+          "symbol": "??1QuatTrack@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n906",
+      "source": "neon/n906_quat_tracks_destroy.cpp",
+      "functions": [
+        {
+          "address": "0x00B310C0",
+          "symbol": "?destroy@?$NeonVector@UQuatTrack@@@@QAEXPAUQuatTrack@@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n907",
+      "source": "neon/n907_quat_tracks_set_capacity.cpp",
+      "functions": [
+        {
+          "address": "0x00B31140",
+          "symbol": "?set_capacity@?$NeonVector@UQuatTrack@@@@QAEHII@Z"
+        }
+      ]
+    },
+    {
+      "name": "n908",
+      "source": "neon/n908_quat_track_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B31560",
+          "symbol": "??0QuatTrack@@QAE@ABUHeapAlloc@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n909",
+      "source": "neon/n909_quat_tracks_erase.cpp",
+      "functions": [
+        {
+          "address": "0x00B315C0",
+          "symbol": "?erase@?$NeonVector@UQuatTrack@@@@QAEHPAUQuatTrack@@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n910",
+      "source": "neon/n910_quat_tracks_grow.cpp",
+      "functions": [
+        {
+          "address": "0x00B316A0",
+          "symbol": "?grow@?$NeonVector@UQuatTrack@@@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n911",
+      "source": "neon/n911_quat_tracks_resize.cpp",
+      "functions": [
+        {
+          "address": "0x00B31710",
+          "symbol": "?resize@?$NeonVector@UQuatTrack@@@@QAEHIABUQuatTrack@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n912",
+      "source": "neon/n912_quat_track_set_count.cpp",
+      "functions": [
+        {
+          "address": "0x00B317D0",
+          "symbol": "?set_count@QuatTrackSet@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n913",
+      "source": "neon/n913_quat_track_set_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B31870",
+          "symbol": "??1QuatTrackSet@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n914",
+      "source": "neon/n914_time_set_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00B32100",
+          "symbol": "?_Insert@?$_Tree@V?$_Tset_traits@MU?$less@M@std@@U?$HeapAllocator@M@@$0A@@std@@@std@@IAE?AViterator@12@_NPAU_Node@?$_Tree_nod@V?$_Tset_traits@MU?$less@M@std@@U?$HeapAllocator@M@@$0A@@std@@@2@ABM@Z"
+        }
+      ]
+    },
+    {
+      "name": "n915",
+      "source": "neon/n915_pose_block_size.cpp",
+      "functions": [
+        {
+          "address": "0x00B32800",
+          "symbol": "?pose_block_size@KeySource@@QAEIXZ"
+        }
+      ]
+    },
+    {
+      "name": "n916",
+      "source": "neon/n916_quat_anim_write.cpp",
+      "functions": [
+        {
+          "address": "0x00B32990",
+          "symbol": "?write@QuatAnimation@@QAEXPAVDataStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n917",
+      "source": "neon/n917_quat_anim_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B33070",
+          "symbol": "??1QuatAnimation@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n918",
+      "source": "neon/n918_pose2_anim_write.cpp",
+      "functions": [
+        {
+          "address": "0x00B33680",
+          "symbol": "?write@PoseAnimation2@@QAEXPAVDataStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n919",
+      "source": "neon/n919_pose2_anim_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B33C60",
+          "symbol": "??1PoseAnimation2@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n920",
+      "source": "neon/n920_vec_anim_size.cpp",
+      "functions": [
+        {
+          "address": "0x00B302A0",
+          "symbol": "?data_size@VecAnimation@@UAEIXZ"
+        }
+      ]
+    },
+    {
+      "name": "n921",
+      "source": "neon/n921_pose_anim_create.cpp",
+      "functions": [
+        {
+          "address": "0x00B30ED0",
+          "symbol": "?create_pose_animation@@YAPAVAnimation@@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n922",
+      "source": "neon/n922_quat_anim_create.cpp",
+      "functions": [
+        {
+          "address": "0x00B33190",
+          "symbol": "?create_quat_animation@@YAPAVAnimation@@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n923",
+      "source": "neon/n923_pose2_anim_create.cpp",
+      "functions": [
+        {
+          "address": "0x00B33D80",
+          "symbol": "?create_pose2_animation@@YAPAVAnimation@@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n801",
+      "source": "neon/n801_physics_system_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00A74DC0",
+          "symbol": "??1PhysicsSystem@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n802",
+      "source": "neon/n802_create_world.cpp",
+      "functions": [
+        {
+          "address": "0x00A75530",
+          "symbol": "??$create_subsystem@USimWorld@@@@YAPAUSimWorld@@ABQBUSimDesc@@PAUContext@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n803",
+      "source": "neon/n803_place_spring_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A755A0",
+          "symbol": "??$construct_at@USpringJoint@@PBUSpringJointDesc@@@@YAPAUSpringJoint@@ABQBUSpringJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n804",
+      "source": "neon/n804_place_spring_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75600",
+          "symbol": "??$construct_at@VSpringJointHandle@@PAUSpringJoint@@PAUPhysScene@@@@YAPAVSpringJointHandle@@ABQAUSpringJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n805",
+      "source": "neon/n805_place_joint0.cpp",
+      "functions": [
+        {
+          "address": "0x00A75660",
+          "symbol": "??$construct_at@UJoint0@@PBUJoint0Desc@@@@YAPAUJoint0@@ABQBUJoint0Desc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n806",
+      "source": "neon/n806_place_joint0_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A756C0",
+          "symbol": "??$construct_at@V?$JointHandle@$0A@@@PAUJoint0@@PAUPhysScene@@@@YAPAV?$JointHandle@$0A@@@ABQAUJoint0@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n807",
+      "source": "neon/n807_place_mesh_shape.cpp",
+      "functions": [
+        {
+          "address": "0x00A75720",
+          "symbol": "??$construct_at@UMeshShape@@PBUMeshShapeDesc@@@@YAPAUMeshShape@@ABQBUMeshShapeDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n808",
+      "source": "neon/n808_place_mesh_shape_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75780",
+          "symbol": "??$construct_at@VMeshShapeHandle@@PAUMeshShape@@PAUPhysScene@@@@YAPAVMeshShapeHandle@@ABQAUMeshShape@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n809",
+      "source": "neon/n809_place_capsule_shape.cpp",
+      "functions": [
+        {
+          "address": "0x00A757E0",
+          "symbol": "??$construct_at@UCapsuleShape@@PBUCapsuleShapeDesc@@@@YAPAUCapsuleShape@@ABQBUCapsuleShapeDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n810",
+      "source": "neon/n810_place_capsule_shape_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75840",
+          "symbol": "??$construct_at@VHeapShapeSet@@PAUCapsuleShape@@PAUPhysScene@@@@YAPAVHeapShapeSet@@ABQAUCapsuleShape@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n811",
+      "source": "neon/n811_place_universal_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A758A0",
+          "symbol": "??$construct_at@UUniversalJoint@@PBUUniversalJointDesc@@@@YAPAUUniversalJoint@@ABQBUUniversalJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n812",
+      "source": "neon/n812_place_universal_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75900",
+          "symbol": "??$construct_at@VUniversalJointHandle@@PAUUniversalJoint@@PAUPhysScene@@@@YAPAVUniversalJointHandle@@ABQAUUniversalJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n813",
+      "source": "neon/n813_place_fixed_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A75960",
+          "symbol": "??$construct_at@UFixedJoint@@PBUFixedJointDesc@@@@YAPAUFixedJoint@@ABQBUFixedJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n814",
+      "source": "neon/n814_place_fixed_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A759C0",
+          "symbol": "??$construct_at@VFixedJointHandle@@PAUFixedJoint@@PAUPhysScene@@@@YAPAVFixedJointHandle@@ABQAUFixedJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n815",
+      "source": "neon/n815_place_slider_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A75A20",
+          "symbol": "??$construct_at@USliderJoint@@PBUSliderJointDesc@@@@YAPAUSliderJoint@@ABQBUSliderJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n816",
+      "source": "neon/n816_place_slider_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75A80",
+          "symbol": "??$construct_at@VSliderJointHandle@@PAUSliderJoint@@PAUPhysScene@@@@YAPAVSliderJointHandle@@ABQAUSliderJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n817",
+      "source": "neon/n817_place_ball_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A75AE0",
+          "symbol": "??$construct_at@UBallJoint@@PBUBallJointDesc@@@@YAPAUBallJoint@@ABQBUBallJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n818",
+      "source": "neon/n818_place_ball_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75B40",
+          "symbol": "??$construct_at@VBallJointHandle@@PAUBallJoint@@PAUPhysScene@@@@YAPAVBallJointHandle@@ABQAUBallJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n819",
+      "source": "neon/n819_place_hinge_joint.cpp",
+      "functions": [
+        {
+          "address": "0x00A75BA0",
+          "symbol": "??$construct_at@UHingeJoint@@PBUHingeJointDesc@@@@YAPAUHingeJoint@@ABQBUHingeJointDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n820",
+      "source": "neon/n820_place_hinge_joint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75C00",
+          "symbol": "??$construct_at@VHingeJointHandle@@PAUHingeJoint@@PAUPhysScene@@@@YAPAVHingeJointHandle@@ABQAUHingeJoint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n821",
+      "source": "neon/n821_place_joint2.cpp",
+      "functions": [
+        {
+          "address": "0x00A75C60",
+          "symbol": "??$construct_at@UJoint2@@PBUJoint2Desc@@@@YAPAUJoint2@@ABQBUJoint2Desc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n822",
+      "source": "neon/n822_place_joint2_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75CC0",
+          "symbol": "??$construct_at@V?$JointHandle@$01@@PAUJoint2@@PAUPhysScene@@@@YAPAV?$JointHandle@$01@@ABQAUJoint2@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n823",
+      "source": "neon/n823_place_joint10.cpp",
+      "functions": [
+        {
+          "address": "0x00A75D20",
+          "symbol": "??$construct_at@UJoint10@@PBUJoint10Desc@@@@YAPAUJoint10@@ABQBUJoint10Desc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n824",
+      "source": "neon/n824_place_joint10_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75D80",
+          "symbol": "??$construct_at@V?$JointHandle@$09@@PAUJoint10@@PAUPhysScene@@@@YAPAV?$JointHandle@$09@@ABQAUJoint10@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n825",
+      "source": "neon/n825_place_packed_shape.cpp",
+      "functions": [
+        {
+          "address": "0x00A75DE0",
+          "symbol": "??$construct_at@UPackedShape@@PBUPackedShapeDesc@@@@YAPAUPackedShape@@ABQBUPackedShapeDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n826",
+      "source": "neon/n826_place_packed_shape_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75E40",
+          "symbol": "??$construct_at@V?$JointHandle@$0L@@@PAUPackedShape@@PAUPhysScene@@@@YAPAV?$JointHandle@$0L@@@ABQAUPackedShape@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n827",
+      "source": "neon/n827_place_constraint.cpp",
+      "functions": [
+        {
+          "address": "0x00A75EA0",
+          "symbol": "??$construct_at@UConstraint@@PBUConstraintDesc@@@@YAPAUConstraint@@ABQBUConstraintDesc@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n828",
+      "source": "neon/n828_place_constraint_handle.cpp",
+      "functions": [
+        {
+          "address": "0x00A75F00",
+          "symbol": "??$construct_at@VConstraintHandle@@PAUConstraint@@PAUPhysScene@@@@YAPAVConstraintHandle@@ABQAUConstraint@@ABQAUPhysScene@@AAPAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n829",
+      "source": "neon/n829_is_valid_path.cpp",
+      "functions": [
+        {
+          "address": "0x00A75F60",
+          "symbol": "?is_valid_path@@YG_NPBD_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n830",
+      "source": "neon/n830_file_system_cancel_all.cpp",
+      "functions": [
+        {
+          "address": "0x00A76000",
+          "symbol": "?cancel_all@FileSystem@@QAEHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n831",
+      "source": "neon/n831_find_device.cpp",
+      "functions": [
+        {
+          "address": "0x00A760A0",
+          "symbol": "?find_device@@YGPAUFileDevice@@PAU1@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n832",
+      "source": "neon/n832_file_system_start.cpp",
+      "functions": [
+        {
+          "address": "0x00A76100",
+          "symbol": "?start@FileSystem@@QAEHPAUFileRequest@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n833",
+      "source": "neon/n833_file_system_start_storage.cpp",
+      "functions": [
+        {
+          "address": "0x00A76190",
+          "symbol": "?start_storage@FileSystem@@QAEHPAUFileRequest@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n834",
+      "source": "neon/n834_file_system_normalize.cpp",
+      "functions": [
+        {
+          "address": "0x00A76220",
+          "symbol": "?normalize@FileSystem@@QAEHPBDPAUNameString@@_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n835",
+      "source": "neon/n835_file_system_find_mount.cpp",
+      "functions": [
+        {
+          "address": "0x00A76500",
+          "symbol": "?find_mount@FileSystem@@QAEPAUFileMount@@PAU2@PBDPAUNameString@@_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n836",
+      "source": "neon/n836_file_system_change_dir.cpp",
+      "functions": [
+        {
+          "address": "0x00A765F0",
+          "symbol": "?change_dir@FileSystem@@QAEHPBDH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n837",
+      "source": "neon/n837_file_system_close.cpp",
+      "functions": [
+        {
+          "address": "0x00A76CE0",
+          "symbol": "?close@FileSystem@@QAE?AUOpRef@@U2@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n838",
+      "source": "neon/n838_file_system_read.cpp",
+      "functions": [
+        {
+          "address": "0x00A776A0",
+          "symbol": "?read@FileSystem@@QAE?AUOpRef@@U2@HHHHHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n839",
+      "source": "neon/n839_file_system_write.cpp",
+      "functions": [
+        {
+          "address": "0x00A77F00",
+          "symbol": "?write@FileSystem@@QAE?AUOpRef@@PBDPAHHHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1101",
+      "source": "neon/n1101_shared_ref_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00AA2AA0",
+          "symbol": "??4SharedRef@@QAEAAU0@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1102",
+      "source": "neon/n1102_shared_ref_assign_raw.cpp",
+      "functions": [
+        {
+          "address": "0x00AA2B40",
+          "symbol": "??4SharedRef@@QAEAAU0@PAUSharedObject@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1103",
+      "source": "neon/n1103_shared_set_buynode.cpp",
+      "functions": [
+        {
+          "address": "0x00AA3030",
+          "extent": "0x00AA30D5",
+          "symbol": "?_Buynode@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@2@PAU342@00ABUSharedRef@@D@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1104",
+      "source": "neon/n1104_shared_ref_uninit_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00AA3140",
+          "symbol": "??$_Uninit_copy@PAUSharedRef@@PAU1@V?$allocator@USharedRef@@@std@@@std@@YAPAUSharedRef@@PAU1@00AAV?$allocator@USharedRef@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1105",
+      "source": "neon/n1105_shared_ref_uninit_fill.cpp",
+      "functions": [
+        {
+          "address": "0x00AA32A0",
+          "symbol": "??$_Uninit_fill_n@PAUSharedRef@@IU1@V?$allocator@USharedRef@@@std@@@std@@YAXPAUSharedRef@@IABU1@AAV?$allocator@USharedRef@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1106",
+      "source": "neon/n1106_shared_set_erase_range.cpp",
+      "functions": [
+        {
+          "address": "0x00AA3790",
+          "symbol": "?erase@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1107",
+      "source": "neon/n1107_shared_set_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00AA3E40",
+          "symbol": "?insert@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@QAE?AU?$pair@Viterator@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@_N@2@ABUSharedRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1108",
+      "source": "neon/n1108_colour_add.cpp",
+      "functions": [
+        {
+          "address": "0x00AA4D20",
+          "symbol": "?add@Colour32@@QAEXHHHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1109",
+      "source": "neon/n1109_worker_wait_for.cpp",
+      "functions": [
+        {
+          "address": "0x00AA5740",
+          "symbol": "?wait_for@ThreadedWorker@@QAE_NH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1110",
+      "source": "neon/n1110_op_binding_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00AA5AB0",
+          "symbol": "??0OpBinding@@QAE@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1111",
+      "source": "neon/n1111_op_binding_uninit_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00AA5BA0",
+          "symbol": "??$_Uninit_copy@PAUOpBinding@@PAU1@V?$allocator@UOpBinding@@@std@@@std@@YAPAUOpBinding@@PAU1@00AAV?$allocator@UOpBinding@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1112",
+      "source": "neon/n1112_named_shared_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00AA6090",
+          "symbol": "??0NamedShared@@QAE@USharedRef@@ABUStrBase@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1113",
+      "source": "neon/n1113_op_binding_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00AA6690",
+          "symbol": "??0OpBinding@@QAE@UOpRef@@USharedRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1114",
+      "source": "neon/n1114_op_binding_uninit_fill.cpp",
+      "functions": [
+        {
+          "address": "0x00AA6800",
+          "symbol": "??$_Uninit_fill_n@PAUOpBinding@@IU1@V?$allocator@UOpBinding@@@std@@@std@@YAXPAUOpBinding@@IABU1@AAV?$allocator@UOpBinding@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1115",
+      "source": "neon/n1115_op_map_erase_range.cpp",
+      "functions": [
+        {
+          "address": "0x00AA9140",
+          "symbol": "?erase@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1116",
+      "source": "neon/n1116_fixed_str_uninit_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA060",
+          "symbol": "??$_Uninit_copy@PAU?$FixedStr@$0BAE@@@PAU1@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@YAPAU?$FixedStr@$0BAE@@@PAU1@00AAV?$allocator@U?$FixedStr@$0BAE@@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1117",
+      "source": "neon/n1117_op_map_buynode.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA0F0",
+          "extent": "0x00AAA195",
+          "symbol": "?_Buynode@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBUOpRef@@PAX@2@D@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1118",
+      "source": "neon/n1118_fixed_str_uninit_fill.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA1A0",
+          "symbol": "??$_Uninit_fill_n@PAU?$FixedStr@$0BAE@@@IU1@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@YAXPAU?$FixedStr@$0BAE@@@IABU1@AAV?$allocator@U?$FixedStr@$0BAE@@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1119",
+      "source": "neon/n1119_op_tracker_close.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA620",
+          "symbol": "?close@OpTracker@@QAEHABUOpRef@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1120",
+      "source": "neon/n1120_op_map_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00AAA760",
+          "symbol": "?insert@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE?AU?$pair@Viterator@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@_N@2@ABU?$pair@$$CBUOpRef@@PAX@2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1121",
+      "source": "neon/n1121_path_vector_push_back.cpp",
+      "functions": [
+        {
+          "address": "0x00AAB9F0",
+          "symbol": "?push_back@?$vector@U?$FixedStr@$0BAE@@@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@QAEXABU?$FixedStr@$0BAE@@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1122",
+      "source": "neon/n1122_owned_worker_create.cpp",
+      "functions": [
+        {
+          "address": "0x00AAC310",
+          "symbol": "?create@OwnedWorkerFactory@@QAEPAUOwnedWorker@@PAUHeapOwner@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1123",
+      "source": "neon/n1123_request_queue_tidy.cpp",
+      "functions": [
+        {
+          "address": "0x00AAC3E0",
+          "symbol": "?_Tidy@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@IAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1124",
+      "source": "neon/n1124_queued_request_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00AAC970",
+          "symbol": "??0QueuedRequest@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1125",
+      "source": "neon/n1125_queued_request_set_kind0.cpp",
+      "functions": [
+        {
+          "address": "0x00AACA40",
+          "symbol": "?set_kind0@QueuedRequest@@QAEXPBDHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1126",
+      "source": "neon/n1126_queued_request_set_kind1.cpp",
+      "functions": [
+        {
+          "address": "0x00AACB30",
+          "symbol": "?set_kind1@QueuedRequest@@QAEXPBDABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1127",
+      "source": "neon/n1127_queued_request_set_kind2.cpp",
+      "functions": [
+        {
+          "address": "0x00AACBB0",
+          "symbol": "?set_kind2@QueuedRequest@@QAEXPBDHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1128",
+      "source": "neon/n1128_queued_request_set_kind3.cpp",
+      "functions": [
+        {
+          "address": "0x00AACCA0",
+          "symbol": "?set_kind3@QueuedRequest@@QAEXPBDABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1129",
+      "source": "neon/n1129_queued_request_set_kind4.cpp",
+      "functions": [
+        {
+          "address": "0x00AACD20",
+          "symbol": "?set_kind4@QueuedRequest@@QAEXPBDAB_J_JH_NABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1130",
+      "source": "neon/n1130_queued_request_get_kind4.cpp",
+      "functions": [
+        {
+          "address": "0x00AACDF0",
+          "symbol": "?get_kind4@QueuedRequest@@QAEXAAU?$FixedStr@$0BAE@@@PA_J1PAHPA_NAAUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1131",
+      "source": "neon/n1131_queued_request_get_kind_status.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD030",
+          "symbol": "?get_kind_status@QueuedRequest@@QAEXAAU?$FixedStr@$0BAE@@@PAH111PA_J11AAUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1132",
+      "source": "neon/n1132_queued_request_set_kind7.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD0E0",
+          "symbol": "?set_kind7@QueuedRequest@@QAEXPBDAB_JH_NABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1133",
+      "source": "neon/n1133_queued_request_get_kind7.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD190",
+          "symbol": "?get_kind7@QueuedRequest@@QAEXAAU?$FixedStr@$0BAE@@@PA_JPAHPA_NAAUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1134",
+      "source": "neon/n1134_queued_request_set_kind9.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD270",
+          "symbol": "?set_kind9@QueuedRequest@@QAEXPBDHHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1135",
+      "source": "neon/n1135_queued_request_set_kind10.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD360",
+          "symbol": "?set_kind10@QueuedRequest@@QAEXPBDABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1136",
+      "source": "neon/n1136_queued_request_set_kind11.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD430",
+          "symbol": "?set_kind11@QueuedRequest@@QAEXPBDHHHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1137",
+      "source": "neon/n1137_queued_request_set_kind12.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD540",
+          "symbol": "?set_kind12@QueuedRequest@@QAEXPBDHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1138",
+      "source": "neon/n1138_queued_request_set_kind13.cpp",
+      "functions": [
+        {
+          "address": "0x00AAD630",
+          "symbol": "?set_kind13@QueuedRequest@@QAEXPBDHABUOpRef@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1139",
+      "source": "neon/n1139_request_queue_push_back.cpp",
+      "functions": [
+        {
+          "address": "0x00AADE30",
+          "symbol": "?push_back@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@QAEXABUQueuedRequest@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1140",
+      "source": "neon/n1140_request_client_post_kind10.cpp",
+      "functions": [
+        {
+          "address": "0x00AAECE0",
+          "symbol": "?post_kind10@RequestClient@@QAEXPBDABUOpRef@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1001",
+      "source": "neon/n1001_simplex_keep.cpp",
+      "functions": [
+        {
+          "address": "0x00B818F0",
+          "symbol": "?keep@Simplex@@QAEXPB_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1002",
+      "source": "neon/n1002_world_joint_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B825E0",
+          "symbol": "??0WorldJoint@@QAE@PBUJointDesc@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1003",
+      "source": "neon/n1003_world_joint_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B82750",
+          "symbol": "??1WorldJoint@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1004",
+      "source": "neon/n1004_contact_base_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B827F0",
+          "symbol": "??0ContactBase@@QAE@PBUJointBodies@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1005",
+      "source": "neon/n1005_stream_write_word.cpp",
+      "functions": [
+        {
+          "address": "0x00B82BC0",
+          "symbol": "?write@StreamReader@@QAEXH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1006",
+      "source": "neon/n1006_stream_read_word.cpp",
+      "functions": [
+        {
+          "address": "0x00B82FC0",
+          "symbol": "?read@StreamReader@@QAEXPAH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1007",
+      "source": "neon/n1007_type_key_find.cpp",
+      "functions": [
+        {
+          "address": "0x00B830F0",
+          "symbol": "?find@TypeRegistry@@QAE?AVTypeKey@@PBD@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1008",
+      "source": "neon/n1008_type_name_remove.cpp",
+      "functions": [
+        {
+          "address": "0x00B83150",
+          "symbol": "?remove@TypeRegistry@@QAEXPBD@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1010",
+      "source": "neon/n1010_type_name_intern.cpp",
+      "functions": [
+        {
+          "address": "0x00B83210",
+          "symbol": "?intern@TypeRegistry@@QAE?AVTypeKey@@PBD@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1009",
+      "source": "neon/n1009_type_name_add.cpp",
+      "functions": [
+        {
+          "address": "0x00B831B0",
+          "symbol": "?add@TypeRegistry@@QAE?AV?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@PBDI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1011",
+      "source": "neon/n1011_type_registry_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B832B0",
+          "symbol": "??0TypeRegistry@@QAE@ABUArenaHandle@@II@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1012",
+      "source": "neon/n1012_type_registry_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B83390",
+          "symbol": "??1TypeRegistry@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1013",
+      "source": "neon/n1013_name_list_insert_range.cpp",
+      "functions": [
+        {
+          "address": "0x00B83440",
+          "symbol": "??$_Insert@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXV?$_Iterator@$0A@@01@00Uforward_iterator_tag@1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1015",
+      "source": "neon/n1015_name_list_splice.cpp",
+      "functions": [
+        {
+          "address": "0x00B83540",
+          "symbol": "?_Splice@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXV?$_Iterator@$0A@@12@AAV12@00I_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1014",
+      "source": "neon/n1014_name_buckets_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00B834F0",
+          "symbol": "?_Assign_n@?$vector@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@@@std@@IAEXIABV?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1016",
+      "source": "neon/n1016_name_set_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B835F0",
+          "symbol": "??0?$_Hash@V?$_Hset_traits@PBDV?$hash_compare@PBDUTypeNameLess@@@stdext@@U?$HeapAllocator@PBD@@$0A@@stdext@@@stdext@@QAE@ABV?$hash_compare@PBDUTypeNameLess@@@1@ABU?$HeapAllocator@PBD@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1017",
+      "source": "neon/n1017_name_set_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00B836B0",
+          "symbol": "?insert@?$_Hash@V?$_Hset_traits@PBDV?$hash_compare@PBDUTypeNameLess@@@stdext@@U?$HeapAllocator@PBD@@$0A@@stdext@@@stdext@@QAE?AU?$pair@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@_N@std@@ABQBD@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1018",
+      "source": "neon/n1018_glyph_table_find.cpp",
+      "functions": [
+        {
+          "address": "0x00B83990",
+          "symbol": "?find@GlyphTable@@QAEPAUGlyphSet@@AAUUtf8Char@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1020",
+      "source": "neon/n1020_glyph_map_dec.cpp",
+      "functions": [
+        {
+          "address": "0x00B83EE0",
+          "symbol": "?_Dec@const_iterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1021",
+      "source": "neon/n1021_glyph_map_buynode.cpp",
+      "functions": [
+        {
+          "address": "0x00B83F40",
+          "extent": "0x00B83FF8",
+          "symbol": "?_Buynode@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@D@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1022",
+      "source": "neon/n1022_glyph_map_buyhead.cpp",
+      "functions": [
+        {
+          "address": "0x00B84000",
+          "symbol": "?_Buynode@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1023",
+      "source": "neon/n1023_glyph_map_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00B84510",
+          "symbol": "?insert@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAE?AU?$pair@Viterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@_N@2@ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1024",
+      "source": "neon/n1024_glyph_map_insert_at.cpp",
+      "functions": [
+        {
+          "address": "0x00B84050",
+          "symbol": "?_Insert@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAE?AViterator@12@_NPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1025",
+      "source": "neon/n1025_glyph_map_inc.cpp",
+      "functions": [
+        {
+          "address": "0x00B83E50",
+          "symbol": "?_Inc@const_iterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1026",
+      "source": "neon/n1026_glyph_map_erase_range.cpp",
+      "functions": [
+        {
+          "address": "0x00B845D0",
+          "symbol": "?erase@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1027",
+      "source": "neon/n1027_glyph_map_erase.cpp",
+      "functions": [
+        {
+          "address": "0x00B84240",
+          "symbol": "?erase@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1019",
+      "source": "neon/n1019_glyph_table_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B83DA0",
+          "symbol": "??0GlyphTable@@QAE@PAVHeap@@PAUFontOwner@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1028",
+      "source": "neon/n1028_glyph_set_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00B84690",
+          "symbol": "??_GGlyphSet@@UAEPAXI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1029",
+      "source": "neon/n1029_glyph_table_load.cpp",
+      "functions": [
+        {
+          "address": "0x00B83A30",
+          "symbol": "?ensure_loaded@ModelLoader@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1030",
+      "source": "neon/n1030_string_table_load.cpp",
+      "functions": [
+        {
+          "address": "0x00B84780",
+          "symbol": "?load@StringTable@@QAEXVChunkCursor@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1031",
+      "source": "neon/n1031_chunk_cursor_next.cpp",
+      "functions": [
+        {
+          "address": "0x00B84800",
+          "symbol": "?next@ChunkCursor@@QAE_NXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1032",
+      "source": "neon/n1032_swap_bytes64.cpp",
+      "functions": [
+        {
+          "address": "0x00B82C90",
+          "symbol": "?swap_bytes64@@YA_J_J@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1201",
+      "source": "neon/n1201_locked_buffer_release.cpp",
+      "functions": [
+        {
+          "address": "0x00A91150",
+          "symbol": "?release@LockedBuffer@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1202",
+      "source": "neon/n1202_node_factory_load.cpp",
+      "functions": [
+        {
+          "address": "0x00A91D10",
+          "symbol": "?load@NodeFactory@@QAEPAVLoadedNode@@HPAH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1203",
+      "source": "neon/n1203_bigint_xor_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00A924B0",
+          "symbol": "??_6BigInt@@QAEAAU0@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1204",
+      "source": "neon/n1204_bigint_shl_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00A92550",
+          "symbol": "??_3BigInt@@QAEAAU0@I@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1205",
+      "source": "neon/n1205_bigint_write.cpp",
+      "functions": [
+        {
+          "address": "0x00A92620",
+          "symbol": "?write@BigInt@@QBEHPAUByteStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1206",
+      "source": "neon/n1206_bigint_shift_left.cpp",
+      "functions": [
+        {
+          "address": "0x00A92C40",
+          "symbol": "?shift_left@BigInt@@QBEHIAAU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1207",
+      "source": "neon/n1207_bigint_shift_right.cpp",
+      "functions": [
+        {
+          "address": "0x00A92CF0",
+          "symbol": "?shift_right@BigInt@@QBEHIAAU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1208",
+      "source": "neon/n1208_bigint_ctor_data.cpp",
+      "functions": [
+        {
+          "address": "0x00A92DF0",
+          "symbol": "??0BigInt@@QAE@PAXI_NPBXI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1209",
+      "source": "neon/n1209_bigint_set.cpp",
+      "functions": [
+        {
+          "address": "0x00A93010",
+          "symbol": "?set@BigInt@@QAEHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1210",
+      "source": "neon/n1210_bigint_add.cpp",
+      "functions": [
+        {
+          "address": "0x00A93240",
+          "symbol": "?add@BigInt@@QAEXABU1@0AAU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1211",
+      "source": "neon/n1211_bigint_subtract.cpp",
+      "functions": [
+        {
+          "address": "0x00A932E0",
+          "symbol": "?subtract@BigInt@@QAEXABU1@0AAU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1212",
+      "source": "neon/n1212_bigint_multiply.cpp",
+      "functions": [
+        {
+          "address": "0x00A93F50",
+          "symbol": "?multiply@BigInt@@QAEHABU1@AAU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1213",
+      "source": "neon/n1213_public_key_write.cpp",
+      "functions": [
+        {
+          "address": "0x00A94970",
+          "symbol": "?write@PublicKey@@QBEHPAUByteStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1214",
+      "source": "neon/n1214_private_key_write.cpp",
+      "functions": [
+        {
+          "address": "0x00A94A10",
+          "symbol": "?write@PrivateKey@@QBEHPAUByteStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1215",
+      "source": "neon/n1215_private_key_read.cpp",
+      "functions": [
+        {
+          "address": "0x00A94E00",
+          "symbol": "?read@PrivateKey@@QAEHPAUByteStream@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1216",
+      "source": "neon/n1216_private_key_load.cpp",
+      "functions": [
+        {
+          "address": "0x00A94E90",
+          "symbol": "?load@PrivateKey@@QAEHPBX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1217",
+      "source": "neon/n1217_bigint_shr_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00A96400",
+          "symbol": "??_2BigInt@@QAEAAU0@I@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1218",
+      "source": "neon/n1218_bigint_equals_int.cpp",
+      "functions": [
+        {
+          "address": "0x00A964A0",
+          "symbol": "??8BigInt@@QBE_NH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1219",
+      "source": "neon/n1219_bigint_greater_int.cpp",
+      "functions": [
+        {
+          "address": "0x00A96540",
+          "symbol": "??OBigInt@@QBE_NH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1220",
+      "source": "neon/n1220_bigint_copy_value.cpp",
+      "functions": [
+        {
+          "address": "0x00A965E0",
+          "symbol": "?copy_value@BigInt@@QAE?AU?$FixedBigInt@$0IAA@@@ABU1@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1221",
+      "source": "neon/n1221_public_key_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00A966B0",
+          "symbol": "??0PublicKey@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1222",
+      "source": "neon/n1222_bigint_multiply_op.cpp",
+      "functions": [
+        {
+          "address": "0x00A96940",
+          "symbol": "??DBigInt@@QAE?AU?$FixedBigInt@$0IAA@@@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1223",
+      "source": "neon/n1223_content_manager_wait.cpp",
+      "functions": [
+        {
+          "address": "0x00A971F0",
+          "symbol": "?wait@ContentManager@@QAEHPAHH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1224",
+      "source": "neon/n1224_content_manager_get_entry.cpp",
+      "functions": [
+        {
+          "address": "0x00A97490",
+          "symbol": "?get_entry@ContentManager@@QAEHIPAUContentEntry@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1225",
+      "source": "neon/n1225_content_manager_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00A97910",
+          "symbol": "??1ContentManager@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1226",
+      "source": "neon/n1226_content_entry_copy_backward.cpp",
+      "functions": [
+        {
+          "address": "0x00A97EF0",
+          "symbol": "??$_Copy_backward_opt@PAUContentEntry@@PAU1@Urandom_access_iterator_tag@std@@@std@@YAPAUContentEntry@@PAU1@00Urandom_access_iterator_tag@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1227",
+      "source": "neon/n1227_content_list_push_back.cpp",
+      "functions": [
+        {
+          "address": "0x00A98600",
+          "symbol": "?push_back@?$vector@UContentEntry@@U?$HeapAllocator@UContentEntry@@@@@std@@QAEXABUContentEntry@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1228",
+      "source": "neon/n1228_clip_to_region.cpp",
+      "functions": [
+        {
+          "address": "0x00A987E0",
+          "symbol": "?clip_to_region@@YGHH_K0PBUContentRegion@@PAI22@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1229",
+      "source": "neon/n1229_counted_ref_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00A9BBB0",
+          "symbol": "??1CountedRef@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1230",
+      "source": "neon/n1230_counted_ref_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00A9BC30",
+          "symbol": "??4CountedRef@@QAEAAU0@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1231",
+      "source": "neon/n1231_counted_ref_assign_raw.cpp",
+      "functions": [
+        {
+          "address": "0x00A9BCD0",
+          "symbol": "??4CountedRef@@QAEAAU0@PAUCountedObject@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1232",
+      "source": "neon/n1232_counted_map_insert.cpp",
+      "functions": [
+        {
+          "address": "0x00A9BF60",
+          "symbol": "?insert@?$_Tree@V?$_Tmap_traits@IPAUCountedObject@@U?$less@I@std@@U?$HeapAllocator@U?$pair@$$CBIPAUCountedObject@@@std@@@@$0A@@std@@@std@@QAE?AU?$pair@Viterator@?$_Tree@V?$_Tmap_traits@IPAUCountedObject@@U?$less@I@std@@U?$HeapAllocator@U?$pair@$$CBIPAUCountedObject@@@std@@@@$0A@@std@@@std@@_N@2@ABU?$pair@$$CBIPAUCountedObject@@@2@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1233",
+      "source": "neon/n1233_page_space_count_used.cpp",
+      "functions": [
+        {
+          "address": "0x00A9C540",
+          "symbol": "?count_used_groups@PageSpace@@QBEIII@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1234",
+      "source": "neon/n1234_display_device_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00A9C690",
+          "symbol": "??0DisplayDevice@@QAE@PAX@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1235",
+      "source": "neon/n1235_path_request_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00A9E060",
+          "symbol": "??0PathRequest@@QAE@ABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1236",
+      "source": "neon/n1236_stream_worker_shutdown.cpp",
+      "functions": [
+        {
+          "address": "0x00A9E9C0",
+          "symbol": "?shutdown@StreamWorker@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1237",
+      "source": "neon/n1237_stream_device_get_path.cpp",
+      "functions": [
+        {
+          "address": "0x00A9EAA0",
+          "symbol": "?get_path@StreamDevice@@QAEHUSharedRef@@PAUNameString@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1238",
+      "source": "neon/n1238_stream_worker_start.cpp",
+      "functions": [
+        {
+          "address": "0x00A9F230",
+          "symbol": "?start_current@StreamWorker@@QAEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1239",
+      "source": "neon/n1239_stream_worker_open.cpp",
+      "functions": [
+        {
+          "address": "0x00A9F2D0",
+          "symbol": "?open_current@StreamWorker@@QAEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1240",
+      "source": "neon/n1240_stream_worker_finish.cpp",
+      "functions": [
+        {
+          "address": "0x00A9FF10",
+          "symbol": "?finish_current@StreamWorker@@QAE_NXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1401",
+      "source": "neon/n1401_request_client_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00AB1170",
+          "symbol": "??1RequestClient@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1402",
+      "source": "neon/n1402_blob_cache_dtor.cpp",
+      "functions": [
+        {
+          "address": "0x00AB1C80",
+          "symbol": "??1BlobCache@@UAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "n1403",
+      "source": "neon/n1403_blob_map_buynode.cpp",
+      "functions": [
+        {
+          "address": "0x00AB1FE0",
+          "extent": "0x00AB2088",
+          "symbol": "?_Buynode@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@2@D@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1404",
+      "source": "neon/n1404_blob_map_erase_range.cpp",
+      "functions": [
+        {
+          "address": "0x00AB2650",
+          "symbol": "?erase@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1405",
+      "source": "neon/n1405_handler_registry_reset.cpp",
+      "functions": [
+        {
+          "address": "0x00AB2AC0",
+          "symbol": "?reset@HandlerRegistry@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "n1406",
+      "source": "neon/n1406_named_hash_erase.cpp",
+      "functions": [
+        {
+          "address": "0x00AB2E90",
+          "symbol": "?erase@?$_Hash@V?$_Hmap_traits@U?$FixedStr@$0BAE@@@PAUNamedEntry@@UNameHashCompare@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@PAUNamedEntry@@@std@@@@$0A@@stdext@@@stdext@@QAE?AV?$_Iterator@$0A@@?$list@U?$pair@$$CBU?$FixedStr@$0BAE@@@PAUNamedEntry@@@std@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@PAUNamedEntry@@@std@@@@@std@@V345@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1301",
+      "source": "neon/n1301_resolve_ref_a.cpp",
+      "functions": [
+        {
+          "address": "0x00AC4400",
+          "symbol": "??$resolve_ref@VRefKindA@@@@YAHHHPAPAVRefKindA@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1302",
+      "source": "neon/n1302_resolve_a.cpp",
+      "functions": [
+        {
+          "address": "0x00AC4570",
+          "symbol": "??$resolve@VRefKindA@@@CopyContext@@QAEHHHPAPAVRefKindA@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1304",
+      "source": "neon/n1304_resolve_ref_b.cpp",
+      "functions": [
+        {
+          "address": "0x00AC52B0",
+          "symbol": "??$resolve_ref@VRefKindB@@@@YAHHHPAPAVRefKindB@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1305",
+      "source": "neon/n1305_post_ref_b.cpp",
+      "functions": [
+        {
+          "address": "0x00AC5390",
+          "symbol": "??$post_ref@VRefKindB@@@@YAHHPAPAVRefKindB@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1306",
+      "source": "neon/n1306_resolve_b.cpp",
+      "functions": [
+        {
+          "address": "0x00AC5400",
+          "symbol": "??$resolve@VRefKindB@@@CopyContext@@QAEHHHPAPAVRefKindB@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1318",
+      "source": "neon/n1318_resolve_ref_c.cpp",
+      "functions": [
+        {
+          "address": "0x00AC7E20",
+          "symbol": "??$resolve_ref@VRefKindC@@@@YAHHHPAPAVRefKindC@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1319",
+      "source": "neon/n1319_resolve_c.cpp",
+      "functions": [
+        {
+          "address": "0x00AC7F00",
+          "symbol": "??$resolve@VRefKindC@@@CopyContext@@QAEHHHPAPAVRefKindC@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1320",
+      "source": "neon/n1320_post_ref_c.cpp",
+      "functions": [
+        {
+          "address": "0x00AC7F70",
+          "symbol": "??$post_ref@VRefKindC@@@@YAHHPAPAVRefKindC@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1321",
+      "source": "neon/n1321_resolve_ref_d.cpp",
+      "functions": [
+        {
+          "address": "0x00AC7FE0",
+          "symbol": "??$resolve_ref@VRefKindD@@@@YAHHHPAPAVRefKindD@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1322",
+      "source": "neon/n1322_resolve_d.cpp",
+      "functions": [
+        {
+          "address": "0x00AC80C0",
+          "symbol": "??$resolve@VRefKindD@@@CopyContext@@QAEHHHPAPAVRefKindD@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1323",
+      "source": "neon/n1323_post_ref_d.cpp",
+      "functions": [
+        {
+          "address": "0x00AC8130",
+          "symbol": "??$post_ref@VRefKindD@@@@YAHHPAPAVRefKindD@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1328",
+      "source": "neon/n1328_resolve_ref_e.cpp",
+      "functions": [
+        {
+          "address": "0x00AC98F0",
+          "symbol": "??$resolve_ref@VRefKindE@@@@YAHHHPAPAVRefKindE@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1334",
+      "source": "neon/n1334_resolve_ref_f.cpp",
+      "functions": [
+        {
+          "address": "0x00ACCC40",
+          "symbol": "??$resolve_ref@VRefKindF@@@@YAHHHPAPAVRefKindF@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1335",
+      "source": "neon/n1335_resolve_ref_g.cpp",
+      "functions": [
+        {
+          "address": "0x00ACCE20",
+          "symbol": "??$resolve_ref@VRefKindG@@@@YAHHHPAPAVRefKindG@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1303",
+      "source": "neon/n1303_ref_pool_node_delete.cpp",
+      "functions": [
+        {
+          "address": "0x00AC45E0",
+          "symbol": "??_G?$RefPoolNode@VRefKindA@@@@UAEPAXI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1336",
+      "source": "neon/n1336_ref_named_node_delete.cpp",
+      "functions": [
+        {
+          "address": "0x00ACD000",
+          "symbol": "??_G?$RefNamedNode@VRefKindG@@@@UAEPAXI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1308",
+      "source": "neon/n1308_int_vector_grow.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6CD0",
+          "symbol": "?grow@?$PodVector@H@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1309",
+      "source": "neon/n1309_byte_vector_grow.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6D40",
+          "symbol": "?grow@?$PodVector@E@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1310",
+      "source": "neon/n1310_int_vector_resize.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6DB0",
+          "symbol": "?resize@?$PodVector@H@@QAEHIABH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1311",
+      "source": "neon/n1311_byte_vector_resize.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6E20",
+          "symbol": "?resize@?$PodVector@E@@QAEHIABE@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1324",
+      "source": "neon/n1324_object_vector_resize.cpp",
+      "functions": [
+        {
+          "address": "0x00AC81A0",
+          "symbol": "?resize@?$NeonVector@PAVEngineObject@@@@QAEHIABQAVEngineObject@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1329",
+      "source": "neon/n1329_name_vector_grow.cpp",
+      "functions": [
+        {
+          "address": "0x00AC9C20",
+          "symbol": "?grow@?$NeonVector@UAnimName@@@@QAEHI@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1330",
+      "source": "neon/n1330_name_vector_push_back.cpp",
+      "functions": [
+        {
+          "address": "0x00AC9D70",
+          "symbol": "?push_back@?$NeonVector@UAnimName@@@@QAEHABUAnimName@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1331",
+      "source": "neon/n1331_name_vector_assign.cpp",
+      "functions": [
+        {
+          "address": "0x00AC9EC0",
+          "symbol": "??4?$NeonVector@UAnimName@@@@QAEXABU0@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1307",
+      "source": "neon/n1307_channel_node_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6330",
+          "symbol": "??0ChannelNode@@QAE@HH@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1312",
+      "source": "neon/n1312_channel_node_copy.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6F40",
+          "symbol": "?copy_to@ChannelNode@@QAEHPAV1@PAUCopyContext@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "n1313",
+      "source": "neon/n1313_create_channel_node.cpp",
+      "functions": [
+        {
+          "address": "0x00AC6FB0",
+          "symbol": "?create_channel_node@@YAPAVSceneNodeBase@@HH@Z"
+        }
+      ]
     }
   ],
   "symbols": {
+    "0x00A8AB10": "?_Tidy@?$vector@V?$_Iterator@$0A@@?$list@U?$pair@QBDPAUMessageHandler@@@std@@U?$HeapAllocator@U?$pair@QBDPAUMessageHandler@@@std@@@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@U?$pair@QBDPAUMessageHandler@@@std@@U?$HeapAllocator@U?$pair@QBDPAUMessageHandler@@@std@@@@@std@@@@@std@@IAEXXZ",
+    "0x00A6D720": "?_Tidy@?$_Tree@V?$_Tmap_traits@PAUSmallString@@PAUNeonObject@@UNameLess@@U?$HeapAllocator@U?$pair@QAUSmallString@@PAUNeonObject@@@std@@@@$0A@@std@@@std@@IAEXXZ",
     "0x00D42588": "@string",
     "0x00D42578": "@string",
     "0x00D423EC": "@string",
@@ -3657,6 +5739,289 @@
     "0x00C63709": "__ehhandler$??0MessageHub@@QAE@ABUArenaHandle@@PBDII@Z",
     "0x00D314E4": "??_7BodyWrapper@@6B@",
     "0x00C635E8": "__ehhandler$??1BodyWrapper@@UAE@XZ",
-    "0x00C636C2": "__ehhandler$??0MessageHub@@QAE@ABUArenaHandle@@PBDIII@Z"
+    "0x00C636C2": "__ehhandler$??0MessageHub@@QAE@ABUArenaHandle@@PBDIII@Z",
+    "0x00C68DC8": "__ehhandler$?set_count@VecTrackSet@@QAEHI@Z",
+    "0x00C68E3C": "__ehhandler$??1PoseAnimation@@UAE@XZ",
+    "0x00D3E2C8": "??_7PoseAnimation@@6B@",
+    "0x00C68E58": "__ehhandler$??0QuatTrack@@QAE@ABU0@@Z",
+    "0x00C68E78": "__ehhandler$?destroy@?$NeonVector@UQuatTrack@@@@QAEXPAUQuatTrack@@0@Z",
+    "0x00C68E98": "__ehhandler$?set_count@QuatTrackSet@@QAEHI@Z",
+    "0x00B30F30": "??0?$NeonVector@UQuatKey@@@@QAE@ABU0@@Z",
+    "0x00A899B0": "?set_capacity@?$NeonVector@UQuatKey@@@@QAEHII@Z",
+    "0x00D3E308": "??_7QuatTrackSet@@6B@",
+    "0x00C68F3C": "__ehhandler$??1QuatAnimation@@UAE@XZ",
+    "0x00D3E3F0": "??_7QuatAnimation@@6B@",
+    "0x00C68FAC": "__ehhandler$??1PoseAnimation2@@UAE@XZ",
+    "0x00D3E458": "??_7PoseAnimation2@@6B@",
+    "0x00B31010": "??0QuatTrack@@QAE@ABU0@@Z",
+    "0x00B31070": "??1QuatTrack@@QAE@XZ",
+    "0x00B310C0": "?destroy@?$NeonVector@UQuatTrack@@@@QAEXPAUQuatTrack@@0@Z",
+    "0x00B31140": "?set_capacity@?$NeonVector@UQuatTrack@@@@QAEHII@Z",
+    "0x00B31560": "??0QuatTrack@@QAE@ABUHeapAlloc@@@Z",
+    "0x00B316A0": "?grow@?$NeonVector@UQuatTrack@@@@QAEHI@Z",
+    "0x00B31710": "?resize@?$NeonVector@UQuatTrack@@@@QAEHIABUQuatTrack@@@Z",
+    "0x00F59D38": "?g_pose_block_end@@3DA",
+    "0x00F59E38": "?g_pose2_block_end@@3DA",
+    "0x00F59DB8": "?g_quat_block_end@@3DA",
+    "0x00B31920": "?_Buynode@?$_Tree@V?$_Tset_traits@MU?$less@M@std@@U?$HeapAllocator@M@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tset_traits@MU?$less@M@std@@U?$HeapAllocator@M@@$0A@@std@@@2@PAU342@00ABMD@Z",
+    "0x00EC0A6C": "?g_anim_heap@@3PAVHeap@@A",
+    "0x00B34060": "?collect_key_times@KeySource@@QAEXAAV?$set@MU?$less@M@std@@U?$HeapAllocator@M@@@std@@@Z",
+    "0x00C68EF8": "__ehhandler$?pose_block_size@KeySource@@QAEIXZ",
+    "0x00AD8240": "?shutdown@SimWorld@@QAEXXZ",
+    "0x00AD92A0": "??1JointPool@@QAE@XZ",
+    "0x00B3BF30": "??0SpringJoint@@QAE@PBUSpringJointDesc@@@Z",
+    "0x00B36970": "??0SpringJointHandle@@QAE@PAUSpringJoint@@PAUPhysScene@@@Z",
+    "0x00C63A93": "__ehhandler$??$construct_at@USpringJoint@@PBUSpringJointDesc@@@@YAPAUSpringJoint@@ABQBUSpringJointDesc@@AAPAX@Z",
+    "0x00C63A73": "__ehhandler$??$construct_at@VSpringJointHandle@@PAUSpringJoint@@PAUPhysScene@@@@YAPAVSpringJointHandle@@ABQAUSpringJoint@@ABQAUPhysScene@@AAPAX@Z",
+    "0x00AD8BA0": "??0SimWorld@@QAE@PBUSimDesc@@@Z",
+    "0x00B3D450": "??0Joint0@@QAE@PBUJoint0Desc@@@Z",
+    "0x00AD93E0": "??0?$JointHandle@$0A@@@QAE@PAUSimObject@@PAUPhysScene@@@Z",
+    "0x00B460F0": "??0MeshShape@@QAE@PBUMeshShapeDesc@@@Z",
+    "0x00B23D70": "??0MeshShapeHandle@@QAE@PAUMeshShape@@PAUPhysScene@@@Z",
+    "0x00B46180": "??0CapsuleShape@@QAE@PBUCapsuleShapeDesc@@@Z",
+    "0x00B36680": "??0HeapShapeSet@@QAE@PAUCapsuleShape@@PAUPhysScene@@@Z",
+    "0x00B48AA0": "??0UniversalJoint@@QAE@PBUUniversalJointDesc@@@Z",
+    "0x00B36780": "??0UniversalJointHandle@@QAE@PAUUniversalJoint@@PAUPhysScene@@@Z",
+    "0x00B4A560": "??0FixedJoint@@QAE@PBUFixedJointDesc@@@Z",
+    "0x00B36870": "??0FixedJointHandle@@QAE@PAUFixedJoint@@PAUPhysScene@@@Z",
+    "0x00B4B470": "??0SliderJoint@@QAE@PBUSliderJointDesc@@@Z",
+    "0x00B36580": "??0SliderJointHandle@@QAE@PAUSliderJoint@@PAUPhysScene@@@Z",
+    "0x00B53580": "??0BallJoint@@QAE@PBUBallJointDesc@@@Z",
+    "0x00B36240": "??0BallJointHandle@@QAE@PAUBallJoint@@PAUPhysScene@@@Z",
+    "0x00B55D10": "??0HingeJoint@@QAE@PBUHingeJointDesc@@@Z",
+    "0x00B36480": "??0HingeJointHandle@@QAE@PAUHingeJoint@@PAUPhysScene@@@Z",
+    "0x00B578E0": "??0Joint2@@QAE@PBUJoint2Desc@@@Z",
+    "0x00AD9520": "??0?$JointHandle@$01@@QAE@PAUSimObject@@PAUPhysScene@@@Z",
+    "0x00B1B0C0": "??0Joint10@@QAE@PBUJoint10Desc@@@Z",
+    "0x00AD9690": "??0?$JointHandle@$09@@QAE@PAUSimObject@@PAUPhysScene@@@Z",
+    "0x00B1F900": "??0PackedShape@@QAE@PBUPackedShapeDesc@@@Z",
+    "0x00AD9720": "??0?$JointHandle@$0L@@@QAE@PAUSimObject@@PAUPhysScene@@@Z",
+    "0x00AEFEB0": "??0Constraint@@QAE@PBUConstraintDesc@@@Z",
+    "0x00A7E1C0": "??0ConstraintHandle@@QAE@PAUConstraint@@PAUPhysScene@@@Z",
+    "0x00BF6D00": "_strpbrk",
+    "0x00BF4A50": "_strchr",
+    "0x00D31F20": "@string",
+    "0x00D31F28": "@string",
+    "0x00D31F34": "@string",
+    "0x00D31F3C": "@string",
+    "0x00C63BA8": "__ehhandler$?cancel_all@FileSystem@@QAEHH@Z",
+    "0x00D31FB8": "@string",
+    "0x00D31FE0": "@string",
+    "0x00C63BBA": "__ehhandler$?start@FileSystem@@QAEHPAUFileRequest@@H@Z",
+    "0x00C63BCC": "__ehhandler$?start_storage@FileSystem@@QAEHPAUFileRequest@@H@Z",
+    "0x00A67550": "?trim_front@TextBuf@@QAEHI@Z",
+    "0x00BF964B": "_strtok",
+    "0x00D084A8": "@string",
+    "0x00CBACF4": "@string",
+    "0x00D32090": "@string",
+    "0x00D32074": "@string",
+    "0x00D32060": "@string",
+    "0x00C63BDE": "__ehhandler$?change_dir@FileSystem@@QAEHPBDH@Z",
+    "0x00A75F60": "?is_valid_path@@YG_NPBD_N@Z",
+    "0x00A76220": "?normalize@FileSystem@@QAEHPBDPAUNameString@@_N@Z",
+    "0x00468EA0": "??1OpRef@@QAE@XZ",
+    "0x00E5911C": "?g_ref_lock@@3UCritSec@@A",
+    "0x00C89114": "__imp__InterlockedIncrement@4",
+    "0x00A7C4E0": "??0FileOperation@@QAE@PAUDeviceDriver@@ABQAUHeap@@HUOpRef@@@Z",
+    "0x008BA780": "?finish@FileOperation@@QAEXHHH@Z",
+    "0x00D320E4": "@string",
+    "0x00D320AC": "@string",
+    "0x00C63CE8": "__ehhandler$?close@FileSystem@@QAE?AUOpRef@@U2@H@Z",
+    "0x00C63E16": "__ehhandler$?read@FileSystem@@QAE?AUOpRef@@U2@HHHHHHH@Z",
+    "0x00C63F32": "__ehhandler$?write@FileSystem@@QAE?AUOpRef@@PBDPAHHHHH@Z",
+    "0x00D32108": "@string",
+    "0x0046A480": "??0OpRef@@QAE@ABU0@@Z",
+    "0x00A76500": "?find_mount@FileSystem@@QAEPAUFileMount@@PAU2@PBDPAUNameString@@_N@Z",
+    "0x00E58C3C": "?g_shared_lock@@3UCritSec@@A",
+    "0x00C89118": "__imp__InterlockedDecrement@4",
+    "0x0067CF70": "??1SharedRef@@QAE@XZ",
+    "0x00C8909C": "__imp__GetCurrentThreadId@0",
+    "0x00C89174": "__imp__CloseHandle@4",
+    "0x00C64658": "__ehhandler$??4SharedRef@@QAEAAU0@ABU0@@Z",
+    "0x00AA2BE0": "??0_Node@?$_Tree_nod@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@QAE@PAU012@00ABUSharedRef@@D@Z",
+    "0x00AA3320": "?_Erase@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@2@@Z",
+    "0x00AA34D0": "?erase@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@@Z",
+    "0x00AA3850": "?_Insert@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@IAE?AViterator@12@_NPAU_Node@?$_Tree_nod@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@2@ABUSharedRef@@@Z",
+    "0x00AA2C40": "??$_Construct@USharedRef@@U1@@std@@YAXPAUSharedRef@@ABU1@@Z",
+    "0x00C65FF0": "__ehhandler$??$_Uninit_copy@PAUSharedRef@@PAU1@V?$allocator@USharedRef@@@std@@@std@@YAPAUSharedRef@@PAU1@00AAV?$allocator@USharedRef@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00C66000": "__ehhandler$??$_Uninit_fill_n@PAUSharedRef@@IU1@V?$allocator@USharedRef@@@std@@@std@@YAXPAUSharedRef@@IABU1@AAV?$allocator@USharedRef@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00C65FE1": "__ehhandler$?_Buynode@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@2@PAU342@00ABUSharedRef@@D@Z",
+    "0x00C682D8": "__ehhandler$??0OpBinding@@QAE@ABU0@@Z",
+    "0x00AA5AB0": "??0OpBinding@@QAE@ABU0@@Z",
+    "0x00C660D1": "__ehhandler$??$_Uninit_copy@PAUOpBinding@@PAU1@V?$allocator@UOpBinding@@@std@@@std@@YAPAUOpBinding@@PAU1@00AAV?$allocator@UOpBinding@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00AA5B50": "?destroy@?$allocator@UOpBinding@@@std@@QAEXPAUOpBinding@@@Z",
+    "0x00D35564": "??_7NamedShared@@6B@",
+    "0x00C6618B": "__ehhandler$??0NamedShared@@QAE@USharedRef@@ABUStrBase@@@Z",
+    "0x00C661F8": "__ehhandler$??0OpBinding@@QAE@UOpRef@@USharedRef@@@Z",
+    "0x00C66221": "__ehhandler$??$_Uninit_fill_n@PAUOpBinding@@IU1@V?$allocator@UOpBinding@@@std@@@std@@YAXPAUOpBinding@@IABU1@AAV?$allocator@UOpBinding@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00AA8E30": "?_Erase@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@2@@Z",
+    "0x00AA8E80": "?erase@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@@Z",
+    "0x00C66521": "__ehhandler$??$_Uninit_copy@PAU?$FixedStr@$0BAE@@@PAU1@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@YAPAU?$FixedStr@$0BAE@@@PAU1@00AAV?$allocator@U?$FixedStr@$0BAE@@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00AA9FC0": "??0_Node@?$_Tree_nod@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE@PAU012@00ABU?$pair@$$CBUOpRef@@PAX@2@D@Z",
+    "0x00C66541": "__ehhandler$?_Buynode@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBUOpRef@@PAX@2@D@Z",
+    "0x00C66561": "__ehhandler$??$_Uninit_fill_n@PAU?$FixedStr@$0BAE@@@IU1@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@YAXPAU?$FixedStr@$0BAE@@@IABU1@AAV?$allocator@U?$FixedStr@$0BAE@@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x007B0CF0": "?find@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE?AViterator@12@ABUOpRef@@@Z",
+    "0x00C68418": "__ehhandler$?close@OpTracker@@QAEHABUOpRef@@H@Z",
+    "0x00AAA430": "?_Insert@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@IAE?AViterator@12@_NPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@2@ABU?$pair@$$CBUOpRef@@PAX@2@@Z",
+    "0x00AAB950": "?insert@?$vector@U?$FixedStr@$0BAE@@@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@QAE?AV?$_Vector_iterator@U?$FixedStr@$0BAE@@@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@2@V32@ABU?$FixedStr@$0BAE@@@@Z",
+    "0x00AAA1A0": "??$_Uninit_fill_n@PAU?$FixedStr@$0BAE@@@IU1@V?$allocator@U?$FixedStr@$0BAE@@@@std@@@std@@YAXPAU?$FixedStr@$0BAE@@@IABU1@AAV?$allocator@U?$FixedStr@$0BAE@@@@0@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00AA9240": "??0OwnedWorker@@QAE@PAUHeapOwner@@@Z",
+    "0x00C685A3": "__ehhandler$?create@OwnedWorkerFactory@@QAEPAUOwnedWorker@@PAUHeapOwner@@@Z",
+    "0x00C6666B": "__ehhandler$?_Tidy@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@IAEXXZ",
+    "0x0046A500": "??4OpRef@@QAEAAU0@ABU0@@Z",
+    "0x00AADCB0": "?_Growmap@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@IAEXI@Z",
+    "0x00AAD740": "??0QueuedRequest@@QAE@ABU0@@Z",
+    "0x00A7D710": "?dispatch@TaskManager@@QAEXPAUJob@@@Z",
+    "0x00AAC390": "??1QueuedRequest@@QAE@XZ",
+    "0x00AAC970": "??0QueuedRequest@@QAE@XZ",
+    "0x00AAD360": "?set_kind10@QueuedRequest@@QAEXPBDABUOpRef@@@Z",
+    "0x00AADE30": "?push_back@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@QAEXABUQueuedRequest@@@Z",
+    "0x00C667D6": "__ehhandler$?post_kind10@RequestClient@@QAEXPBDABUOpRef@@H@Z",
+    "0x00B81870": "?remove@Simplex@@QAEXE@Z",
+    "0x00B827F0": "??0ContactBase@@QAE@PBUJointBodies@@@Z",
+    "0x00D42784": "??_7WorldJoint@@6B@",
+    "0x00C6A178": "__ehhandler$??0WorldJoint@@QAE@PBUJointDesc@@@Z",
+    "0x00B82430": "?remove@WorldJoint@@QAEXXZ",
+    "0x00B82840": "??1ContactBase@@UAE@XZ",
+    "0x00C6A18A": "__ehhandler$??1WorldJoint@@UAE@XZ",
+    "0x00D42794": "??_7ContactBase@@6B@",
+    "0x00A8FE10": "??0TypeKey@@QAE@XZ",
+    "0x00A8FE20": "??0TypeKey@@QAE@PBD@Z",
+    "0x00B831B0": "?add@TypeRegistry@@QAE?AV?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@PBDI@Z",
+    "0x00B836B0": "?insert@?$_Hash@V?$_Hset_traits@PBDV?$hash_compare@PBDUTypeNameLess@@@stdext@@U?$HeapAllocator@PBD@@$0A@@stdext@@@stdext@@QAE?AU?$pair@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@_N@std@@ABQBD@Z",
+    "0x00B835F0": "??0?$_Hash@V?$_Hset_traits@PBDV?$hash_compare@PBDUTypeNameLess@@@stdext@@U?$HeapAllocator@PBD@@$0A@@stdext@@@stdext@@QAE@ABV?$hash_compare@PBDUTypeNameLess@@@1@ABU?$HeapAllocator@PBD@@@Z",
+    "0x00C6A1C6": "__ehhandler$??0TypeRegistry@@QAE@ABUArenaHandle@@II@Z",
+    "0x00C6A1F4": "__ehhandler$??1TypeRegistry@@QAE@XZ",
+    "0x00745640": "?clear@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXXZ",
+    "0x00B834F0": "?_Assign_n@?$vector@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@@@std@@IAEXIABV?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@2@@Z",
+    "0x00B83440": "??$_Insert@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXV?$_Iterator@$0A@@01@00Uforward_iterator_tag@1@@Z",
+    "0x00C6A1A0": "__ehhandler$??$_Insert@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXV?$_Iterator@$0A@@01@00Uforward_iterator_tag@1@@Z",
+    "0x00B062F0": "?_Insert_n@?$vector@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@@@std@@IAEXV?$_Vector_iterator@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@U?$HeapAllocator@V?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@std@@@@@2@IABV?$_Iterator@$0A@@?$list@PBDU?$HeapAllocator@PBD@@@2@@Z",
+    "0x00B830C0": "?_Buynode@?$list@PBDU?$HeapAllocator@PBD@@@std@@IAEPAU_Node@?$_List_nod@PBDU?$HeapAllocator@PBD@@@2@XZ",
+    "0x00B83540": "?_Splice@?$list@PBDU?$HeapAllocator@PBD@@@std@@QAEXV?$_Iterator@$0A@@12@AAV12@00I_N@Z",
+    "0x00A80450": "??0Utf8Char@@QAE@PBD@Z",
+    "0x00A80130": "??MUtf8Char@@QBE_NABU0@@Z",
+    "0x00A800B0": "??9Utf8Char@@QBE_NABU0@@Z",
+    "0x00B83EA0": "?_Lbound@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IBEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@ABUUtf8Char@@@Z",
+    "0x00D427A8": "??_7GlyphTable@@6B@",
+    "0x00B84000": "?_Buynode@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@XZ",
+    "0x00B83F40": "?_Buynode@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@D@Z",
+    "0x00B83EE0": "?_Dec@const_iterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAEXXZ",
+    "0x00C6A211": "__ehhandler$?_Buynode@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@D@Z",
+    "0x00A80290": "??0Utf8Char@@QAE@ABU0@@Z",
+    "0x0061C950": "?_Lrotate@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@@Z",
+    "0x00715F00": "?_Rrotate@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@@Z",
+    "0x00B84050": "?_Insert@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAE?AViterator@12@_NPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@@Z",
+    "0x004B7190": "?_Erase@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@@Z",
+    "0x00B83E50": "?_Inc@const_iterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAEXXZ",
+    "0x00B84240": "?erase@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@@Z",
+    "0x00618530": "?_Min@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@KAPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@PAU342@@Z",
+    "0x00618510": "?_Max@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@KAPAU_Node@?$_Tree_nod@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@2@PAU342@@Z",
+    "0x00B84510": "?insert@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@QAE?AU?$pair@Viterator@?$_Tree@V?$_Tmap_traits@UUtf8Char@@PAUGlyphSet@@U?$less@UUtf8Char@@@std@@U?$HeapAllocator@U?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@std@@@@$0A@@std@@@std@@_N@2@ABU?$pair@$$CBUUtf8Char@@PAUGlyphSet@@@2@@Z",
+    "0x00A802D0": "??0Utf8Char@@QAE@I@Z",
+    "0x00A80010": "??8Utf8Char@@QBE_NABU0@@Z",
+    "0x00A6D900": "?fallback_glyph_char@@YAABUUtf8Char@@XZ",
+    "0x00A8EC40": "?get@FontArray@@QAEPAUFontEntry@@H@Z",
+    "0x00B5B0F0": "?prepare@FontSource@@QAEXXZ",
+    "0x00F5F3C8": "?font_model_type@@3QBDB",
+    "0x00F5F6C8": "?glyph_node_type@@3QBDB",
+    "0x00D427A4": "??_7GlyphSet@@6B@",
+    "0x00B84690": "??_GGlyphSet@@UAEPAXI@Z",
+    "0x00C6A268": "__ehhandler$?load@StringTable@@QAEXVChunkCursor@@@Z",
+    "0x00BFC010": "__allshr",
+    "0x00F5E0F0": "?g_loaded_node_type@@3HB",
+    "0x00C65080": "__ehhandler$?release@LockedBuffer@@QAEXXZ",
+    "0x00D33BCC": "@string",
+    "0x00D33BF0": "@string",
+    "0x00A92610": "??1BigInt@@UAE@XZ",
+    "0x00A92DB0": "??0BigInt@@QAE@PAXI@Z",
+    "0x00A93380": "?assign@BigInt@@QAEAAU1@ABU1@@Z",
+    "0x00A92BF0": "?exclusive_or@BigInt@@QBEHABU1@AAU1@@Z",
+    "0x00A92C40": "?shift_left@BigInt@@QBEHIAAU1@@Z",
+    "0x00CC0F58": "??_7?$FixedBigInt@$0IAA@@@6B@",
+    "0x00D0BD54": "??_7BigInt@@6B@",
+    "0x00C6511B": "__ehhandler$??_6BigInt@@QAEAAU0@ABU0@@Z",
+    "0x00C651F8": "__ehhandler$?write@BigInt@@QBEHPAUByteStream@@@Z",
+    "0x00D33FFC": "@string",
+    "0x00A93610": "?multiply_words@BigInt@@QAEHABU1@0AAU1@@Z",
+    "0x00A92620": "?write@BigInt@@QBEHPAUByteStream@@@Z",
+    "0x00A92F30": "?read@BigInt@@QAEHPAUByteStream@@_N@Z",
+    "0x00A928D0": "?serialized_size@BigInt@@QBEIXZ",
+    "0x00A97060": "??0MemoryStream@@QAE@PBXI@Z",
+    "0x00A94E00": "?read@PrivateKey@@QAEHPAUByteStream@@@Z",
+    "0x00C65218": "__ehhandler$?write@PublicKey@@QBEHPAUByteStream@@@Z",
+    "0x00C6522A": "__ehhandler$?write@PrivateKey@@QBEHPAUByteStream@@@Z",
+    "0x00C65284": "__ehhandler$?load@PrivateKey@@QAEHPBX@Z",
+    "0x00A92CF0": "?shift_right@BigInt@@QBEHIAAU1@@Z",
+    "0x00A935C0": "??0BigInt@@QAE@PAXIH@Z",
+    "0x00A92B00": "?greater@BigInt@@QBE_NABU1@@Z",
+    "0x00A93470": "?signed_add@BigInt@@QAEXABU1@0AAU1@@Z",
+    "0x00A93F50": "?multiply@BigInt@@QAEHABU1@AAU1@@Z",
+    "0x00C655AA": "__ehhandler$?copy_value@BigInt@@QAE?AU?$FixedBigInt@$0IAA@@@ABU1@@Z",
+    "0x00C654BB": "__ehhandler$??0PublicKey@@QAE@XZ",
+    "0x00C65569": "__ehhandler$??DBigInt@@QAE?AU?$FixedBigInt@$0IAA@@@ABU0@@Z",
+    "0x00D34338": "??_7ContentManager@@6B@",
+    "0x00A97D90": "??4ContentEntry@@QAEAAU0@ABU0@@Z",
+    "0x00A97100": "?post@ContentManager@@QAEXH@Z",
+    "0x00A971F0": "?wait@ContentManager@@QAEHPAHH@Z",
+    "0x00D342D8": "@string",
+    "0x00C6560A": "__ehhandler$?wait@ContentManager@@QAEHPAHH@Z",
+    "0x00C65631": "__ehhandler$?get_entry@ContentManager@@QAEHIPAUContentEntry@@@Z",
+    "0x00C656A0": "__ehhandler$??1ContentManager@@UAE@XZ",
+    "0x00A98010": "??$_Uninit_fill_n@PAUContentEntry@@IU1@U?$HeapAllocator@UContentEntry@@@@@std@@YAXPAUContentEntry@@IABU1@AAU?$HeapAllocator@UContentEntry@@@@U_Nonscalar_ptr_iterator_tag@0@U_Range_checked_iterator_tag@0@@Z",
+    "0x00A98590": "?insert@?$vector@UContentEntry@@U?$HeapAllocator@UContentEntry@@@@@std@@QAE?AV?$_Vector_iterator@UContentEntry@@U?$HeapAllocator@UContentEntry@@@@@2@V32@ABUContentEntry@@@Z",
+    "0x00EC1D2C": "?g_counted_lock@@3UCritSec@@A",
+    "0x00AA5910": "??0DeviceBase@@QAE@PAX@Z",
+    "0x00D34B78": "??_7DisplayDevice@@6B@",
+    "0x00D04BDC": "??_7PathRequest@@6B@",
+    "0x00BA6D20": "??1StreamRequest@@UAE@XZ",
+    "0x00C6A8C8": "__ehhandler$??0PathRequest@@QAE@ABU0@@Z",
+    "0x00D35150": "@string",
+    "0x00AA3F00": "?erase@?$_Tree@V?$_Tset_traits@USharedRef@@U?$less@USharedRef@@@std@@U?$HeapAllocator@USharedRef@@@@$0A@@std@@@std@@QAEIABUSharedRef@@@Z",
+    "0x00C65AD8": "__ehhandler$?get_path@StreamDevice@@QAEHUSharedRef@@PAUNameString@@@Z",
+    "0x00C65B42": "__ehhandler$?start_current@StreamWorker@@QAEHXZ",
+    "0x00C65B54": "__ehhandler$?open_current@StreamWorker@@QAEHXZ",
+    "0x00C65BC0": "__ehhandler$?finish_current@StreamWorker@@QAE_NXZ",
+    "0x00AAE1F0": "?flush@RequestClient@@QAEXH@Z",
+    "0x00AA9140": "?erase@?$_Tree@V?$_Tmap_traits@UOpRef@@PAXU?$less@UOpRef@@@std@@U?$HeapAllocator@U?$pair@$$CBUOpRef@@PAX@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z",
+    "0x00AAC3E0": "?_Tidy@?$deque@UQueuedRequest@@U?$HeapAllocator@UQueuedRequest@@@@@std@@IAEXXZ",
+    "0x00D35B68": "??_7RequestClient@@6BObjectBase@@@",
+    "0x00D35B58": "??_7RequestClient@@6BTaskBase@@@",
+    "0x00D03830": "??_7ObjectBase@@6B@",
+    "0x00C668D7": "__ehhandler$??1RequestClient@@UAE@XZ",
+    "0x00D36110": "??_7BlobCache@@6B@",
+    "0x00C66994": "__ehhandler$??1BlobCache@@UAE@XZ",
+    "0x00AB20F0": "?erase@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@@Z",
+    "0x00AB2650": "?erase@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@QAE?AViterator@12@V312@0@Z",
+    "0x006C0BB0": "??0_Node@?$_Tree_nod@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@QAE@PAU012@00ABU?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@2@D@Z",
+    "0x00C66901": "__ehhandler$?_Buynode@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@IAEPAU_Node@?$_Tree_nod@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@2@PAU342@00ABU?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@2@D@Z",
+    "0x006C0B10": "?_Erase@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@IAEXPAU_Node@?$_Tree_nod@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@2@@Z",
+    "0x006BFBA0": "?_Inc@const_iterator@?$_Tree@V?$_Tmap_traits@U?$FixedStr@$0BAE@@@UBlob@@UStrLess@@U?$HeapAllocator@U?$pair@$$CBU?$FixedStr@$0BAE@@@UBlob@@@std@@@@$0A@@std@@@std@@QAEXXZ",
+    "0x00C66A02": "__ehhandler$?reset@HandlerRegistry@@QAEXXZ",
+    "0x0091BED0": "??RNameHashCompare@@QBEIABUStrBase@@@Z",
+    "0x00D396A8": "??_7?$RefCallback@VRefKindA@@@@6B@",
+    "0x00D39718": "??_7?$RefCallback@VRefKindB@@@@6B@",
+    "0x00D39858": "??_7?$RefCallback@VRefKindC@@@@6B@",
+    "0x00D39874": "??_7?$RefCallback@VRefKindD@@@@6B@",
+    "0x00D3992C": "??_7?$RefCallback@VRefKindE@@@@6B@",
+    "0x00D39BD8": "??_7?$RefCallback@VRefKindF@@@@6B@",
+    "0x00D39BF4": "??_7?$RefCallback@VRefKindG@@@@6B@",
+    "0x00BAE5D0": "??1PoolNodeBase@@UAE@XZ",
+    "0x00BAE670": "??1NamedNode@@UAE@XZ",
+    "0x00BB04E0": "?release@FixedPool@@QAEXPAX@Z",
+    "0x00BB0920": "?release@NodePool@@QAEXPAX@Z",
+    "0x00C67128": "__ehhandler$??_G?$RefPoolNode@VRefKindA@@@@UAEPAXI@Z",
+    "0x00C67478": "__ehhandler$??_G?$RefNamedNode@VRefKindG@@@@UAEPAXI@Z",
+    "0x00AC6B00": "?set_capacity@?$PodVector@H@@QAEHII@Z",
+    "0x00AC6C00": "?set_capacity@?$PodVector@E@@QAEHII@Z",
+    "0x00AC9AD0": "?set_capacity@?$NeonVector@UAnimName@@@@QAEHII@Z",
+    "0x00AC6CD0": "?grow@?$PodVector@H@@QAEHI@Z",
+    "0x00AC6D40": "?grow@?$PodVector@E@@QAEHI@Z",
+    "0x00A6E8E0": "?grow@?$NeonVector@PAVEngineObject@@@@QAEHI@Z",
+    "0x00AC9C20": "?grow@?$NeonVector@UAnimName@@@@QAEHI@Z",
+    "0x00AC9D70": "?push_back@?$NeonVector@UAnimName@@@@QAEHABUAnimName@@@Z",
+    "0x00D397E8": "??_7ChannelNode@@6B@",
+    "0x00AC6330": "??0ChannelNode@@QAE@HH@Z",
+    "0x00773B70": "??$resolve@VRefKindH@@@CopyContext@@QAEHHHPAPAVRefKindH@@@Z"
   }
 }

@@ -104,6 +104,9 @@ public:
 };
 struct HeapAlloc {
     Heap* heap;
+    void* allocate(size_t size, int align) const { return heap->alloc(size, align); }
+    void* shrink(void* p, size_t size) const { return heap->resize(p, size); }
+    void release(void* p) const { heap->free(p); }
 };
 int neon_error(int code, const char* format, ...);  // 0xA67190
 

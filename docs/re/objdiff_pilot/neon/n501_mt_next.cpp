@@ -1,9 +1,19 @@
 // 0x00A682A0: draw the next tempered 32-bit value, refilling the state every 624 draws.
 // Hand-written for the objdiff 5% push (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (83%): the original keeps this in ecx across the inlined reseed; the build reloads it.
+// seed() is defined first in this file, as in the original module: the caller then knows it
+// leaves ecx alone and keeps this in ecx across the reseed call.
 #include "b2A.h"
 
 enum { MT_N = 624, MT_M = 397 };
+
+// Seeds the generator with the classic linear congruential fill (odd first word).
+void Mt::seed(unsigned value)
+{
+    state[0] = value | 1;
+    for (int i = 1; i < MT_N; i++)
+        state[i] = state[i - 1] * 69069;
+    index = MT_N;
+}
 
 unsigned Mt::next()
 {

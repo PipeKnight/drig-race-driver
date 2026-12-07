@@ -269,14 +269,17 @@ struct ArenaSource {
 };
 struct ArenaHandle {
     ArenaSource* heap;
+    // The hub hands its queue a handle over one of its own heaps: Heap and ArenaSource
+    // look like one engine interface (reserve at slot 2, free at slot 4); modelled as a cast.
+    explicit ArenaHandle(Heap* h) : heap((ArenaSource*)h) {}
 };
 struct MessageHeapBase : Heap {
     explicit MessageHeapBase(void* memory); // 0x8B3F70
     char pad04[0x74];
 };
 struct MessageHeap : MessageHeapBase {   // vtable 0xD30FD0
-    MessageHeap(const ArenaHandle& arena, unsigned size)
-        : MessageHeapBase(arena.heap->reserve(size, 1, size, &HeapTag()))
+    MessageHeap(const ArenaHandle& arena, unsigned size, const HeapTag& tag = HeapTag())
+        : MessageHeapBase(arena.heap->reserve(size, 1, size, &tag))
     {
         owner = arena.heap;
     }
@@ -293,8 +296,8 @@ struct BlockHeapBase : Heap {
 };
 // A heap over one block, freeing the block when destroyed (vtable 0xCDFE80).
 struct BlockHeap : BlockHeapBase {
-    BlockHeap(const ArenaHandle& arena, unsigned size)
-        : BlockHeapBase(arena.heap->reserve(size, 1, size, &AlignedHeapTag(0x20)))
+    BlockHeap(const ArenaHandle& arena, unsigned size, const HeapTag& tag = AlignedHeapTag(0x20))
+        : BlockHeapBase(arena.heap->reserve(size, 1, size, &tag))
     {
         owner = arena.heap;
     }

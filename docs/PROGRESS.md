@@ -6,7 +6,9 @@ original **game code** is documented, ported and verified; how much of the origi
 numbers live in [progress/progress.json](progress/progress.json), the README badges read
 `progress/badge-*.json`, and [progress/history.tsv](progress/history.tsv) with
 [progress/history.svg](progress/history.svg) keeps one row per measurement day, reconstructed back to
-the start of the project on 2026-10-06 for the code (section 8).
+the start of the project on 2026-10-06 for the code (section 8). The chart also draws the share of
+the Neon engine library's code that hand-written C++ reproduces byte for byte (objdiff), from
+[progress/matching.tsv](progress/matching.tsv) (section 8).
 
 ![DRIG progress history](progress/history.svg)
 
@@ -96,8 +98,8 @@ ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
 - The objdiff project and its report (no original bytes, only names, sizes and match
   figures) are committed as [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json)
   and [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json). The report measures the
-  Neon engine library (3,959 functions, 994 KiB of code), not the whole executable: 29,066 of
-  1,017,628 code bytes match exactly (2.8563%, 209 functions), fuzzy 4.8242%, in the 5% push
+  Neon engine library (3,959 functions, 994 KiB of code), not the whole executable: 57,592 of
+  1,018,108 code bytes match exactly (5.6568%, 408 functions), fuzzy 8.0157%, in the 5% push
   that followed the matching-rate trial (OBJDIFF_PILOT.md, "Matching rate" and "5% push"). CI uploads it as the `GRID_PC_report` artifact on every push to main;
   see OBJDIFF_PILOT.md, "Published report".
 - Per function: u01 total_reputation, u02 wheels_in_contact, u05 additional_ground_clearance,
@@ -316,6 +318,13 @@ to 0 for the game code series.
   commit). Re-mined, 2026-11-30 gives documented 32.09%, ported 19.01%, verified 5.63%; measured,
   32.27%, 18.92%, 5.65%. The step between the last reconstructed and the first measured row is
   this method difference (at most 0.18 points), not progress.
+- **Engine code byte-matched (objdiff, Neon library):** one row per push of the objdiff matching
+  work ([re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md)) in [progress/matching.tsv](progress/matching.tsv):
+  the exact code bytes of the published report and its scope (about 1.02 MB of the Neon engine
+  library, not the game code above). The series starts on 2026-12-07 with F1155 (0.0074%) and
+  F1162 (0.3322%); several pushes on one day share that day's position, so the line climbs straight
+  up there. Each push adds a row in the same commit as the report; `--check` fails when the last
+  row differs from `docs/re/objdiff_pilot/report.json`.
 - **Assumption:** the 2026-10-21 history rewrite changed commit authorship, not file contents or
   committer dates, so the rewritten commits stand for the state of each day. Observation: 25
   first-parent commits have an author date different from the committer date; the backfill uses the

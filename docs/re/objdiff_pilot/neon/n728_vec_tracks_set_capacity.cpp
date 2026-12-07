@@ -1,7 +1,6 @@
 // 0x00B2F8E0: changes the capacity of a six-word-track array: growing moves the tracks into new
 // heap storage, shrinking destroys the tracks past the new end and trims the block in place.
 // Hand-written for the objdiff 5% push (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (90%): the original keeps the new storage on the stack and uses ebx only in the move loop.
 #include "b2C.h"
 
 template<class T> int NeonVector<T>::set_capacity(unsigned count, unsigned new_limit)
@@ -14,14 +13,14 @@ template<class T> int NeonVector<T>::set_capacity(unsigned count, unsigned new_l
             T* end = last;
             T* out = storage;
             for (T* p = first; p != end; ++p, ++out) {
-                new ((void*)out) T(*p);
+                T* track = out;
+                new ((void*)track) T(*p);
                 p->~T();
             }
             alloc.release(first);
         }
-        unsigned n = size();
+        last = storage + size();
         first = storage;
-        last = storage + n;
     } else if (count < capacity) {
         if (count < size()) {
             T* new_last = first + count;

@@ -84,6 +84,22 @@ def function_table() -> dict[int, int]:
     return sizes
 
 
+def ref_size(sizes: dict[int, int], f: dict) -> int:
+    """Bytes of a pilot function's reference. The function table ends a function at its last
+    instruction in Ghidra's body, which leaves out what MSVC emits after it in the same COMDAT:
+    a catch funclet (_Buynode) or a switch's jump table. A unit function names that end with
+    "extent" (exclusive); it may not reach the next table entry."""
+    addr = rc.parse_addr(f["address"])
+    if "extent" not in f:
+        return sizes[addr]
+    end = rc.parse_addr(f["extent"])
+    nxt = min((a for a in sizes if a > addr), default=end)
+    if not addr + sizes[addr] < end <= nxt:
+        raise SystemExit(f"{f['address']}: extent {f['extent']} must lie after the table end "
+                         f"{rc.fmt(addr + sizes[addr])} and not past the next entry {rc.fmt(nxt)}")
+    return end - addr
+
+
 REGIONS = Path(__file__).resolve().parents[2] / "docs" / "re" / "code_regions.tsv"
 
 
@@ -191,6 +207,9 @@ def msvc_string_name(data: bytes) -> str:
     return f"??_C@_0{msvc_number(len(data))}{msvc_number(crc)}{chars}@"
 
 
+SELF = "$self"  # relocation target: the function's own section, the offset kept as the addend
+
+
 def delink(pe: rc.PE, cs, fixups: set[int], namer: Namer, start: int, size: int):
     """Bytes of one function plus its relocations [(offset, type, target name)]."""
     code = bytearray(pe.read(start, size))
@@ -198,6 +217,10 @@ def delink(pe: rc.PE, cs, fixups: set[int], namer: Namer, start: int, size: int)
     for off in range(size - 3):
         if start + off in fixups:
             value = struct.unpack_from("<I", code, off)[0]
+            if start <= value < start + size:  # jump table entry or table address: own section
+                relocs.append((off, REL_I386_DIR32, SELF))
+                struct.pack_into("<I", code, off, value - start)
+                continue
             relocs.append((off, REL_I386_DIR32, namer.name(value, False)))
             struct.pack_into("<I", code, off, 0)  # MSVC objects carry a zero addend
     for ins in cs.disasm(bytes(pe.read(start, size)), start):
@@ -228,7 +251,7 @@ def write_coff(path: Path, functions: list[tuple[str, bytes, list]]) -> None:
         idx += 1
     for _, _, relocs in functions:
         for _, _, target in relocs:
-            if target not in sym_index and target not in undefined:
+            if target != SELF and target not in sym_index and target not in undefined:
                 undefined[target] = idx
                 idx += 1
     nsyms = idx
@@ -240,7 +263,8 @@ def write_coff(path: Path, functions: list[tuple[str, bytes, list]]) -> None:
         body += code
         rel_off = header_size + len(body)
         for off, typ, target in relocs:
-            body += struct.pack("<IIH", off, sym_index.get(target, undefined.get(target)), typ)
+            sym = sym_index[fname] - 2 if target == SELF else sym_index.get(target, undefined.get(target))
+            body += struct.pack("<IIH", off, sym, typ)
         sections.append((len(code), raw_off, rel_off if relocs else 0, len(relocs)))
     symtab_off = header_size + len(body)
     strtab = bytearray(b"\0\0\0\0")
@@ -286,13 +310,16 @@ def cmd_extract(cfg: dict, root: Path, _comp: str | None = None) -> int:
             if addr not in sizes:
                 print(f"FAIL {unit['name']}: {rc.fmt(addr)} is not a function entry")
                 return 1
-            code, relocs = delink(pe, cs, fixups, namer, addr, sizes[addr])
+            code, relocs = delink(pe, cs, fixups, namer, addr, ref_size(sizes, f))
             funcs.append((f["symbol"], code, relocs))
             unmapped = [t for _, _, t in relocs if t.startswith(("ref_", "sub_"))]
             lines.append(f"{unit['name']}\t{rc.fmt(addr)}\t{len(code)}\t{len(relocs)}\t{','.join(unmapped)}")
         write_coff(root / "ref" / f"{unit['name']}.obj", funcs)
     (root / "ref" / "extract.tsv").write_text("unit\taddress\tbytes\trelocs\tunmapped\n" + "\n".join(lines) + "\n")
-    print(f"extract: {len(lines)} functions in {len(cfg['units'])} units -> {root / 'ref'}")
+    ext = [ref_size(sizes, f) - sizes[rc.parse_addr(f["address"])] for u in cfg["units"]
+           for f in u["functions"] if "extent" in f]
+    print(f"extract: {len(lines)} functions in {len(cfg['units'])} units -> {root / 'ref'}; "
+          f"{len(ext)} extended past the table end (extent) by {sum(ext)} B")
     return write_unmatched(cfg, root, sizes)
 
 
@@ -348,8 +375,12 @@ def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
     for u in cfg["units"]:
         groups.setdefault(tuple(unit_flags(comp, u)), []).append(f'"{cfg["_src"] / u["source"]}"')
     # /Fo"dir\\" (no colon): MSVC 8.0 does not accept the later /Fo: spelling.
-    cls = [f'{comp["cl"]} /nologo /c {" ".join(flags)} /Fo"{out}\\\\" {" ".join(srcs)} || exit /b 1'
-           for flags, srcs in groups.items()]
+    # At most 40 sources per cl call: cmd refuses a line over 8,191 characters with "cannot
+    # execute the specified program" and an exit code of 0.
+    cls = [f'{comp["cl"]} /nologo /c {" ".join(flags)} /Fo"{out}\\\\" {" ".join(srcs[i:i + 40])} || set FAIL=1'
+           for flags, srcs in groups.items() for i in range(0, len(srcs), 40)]
+    # A failing source must not skip the other batches: every batch runs, the exit code says one failed.
+    cls = ["set FAIL=0"] + cls + ["exit /b %FAIL%"]
     lines = ["@echo off"]
     if comp.get("vcvars"):
         lines.append(f'call "{expand(comp["vcvars"])}" {comp.get("vcvars_arch", "")} >nul || exit /b 1')
@@ -361,11 +392,18 @@ def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
     # A batch file keeps cmd's quoting intact (subprocess would escape the inner quotes).
     bat = out / "build.bat"
     bat.write_text("\r\n".join(lines) + "\r\n")
+    for old in out.glob("*.obj"):  # a stale object would hide a unit the build skipped
+        old.unlink()
     res = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, cwd=root)
     (out / "build.log").write_text(res.stdout + res.stderr)
-    status = "pass" if res.returncode == 0 else "FAIL"
+    missing = [u["name"] for u in cfg["units"] if not (out / f'{Path(u["source"]).stem}.obj').exists()]
+    rc = res.returncode or (1 if missing else 0)
+    if missing:
+        with open(out / "build.log", "a") as log:
+            log.write(f"missing objects: {missing}\n")
+    status = "pass" if rc == 0 else f"FAIL ({len(missing)} objects missing)" if missing else "FAIL"
     print(f"build {status}: {comp['name']}; log {out / 'build.log'}")
-    return res.returncode
+    return rc
 
 
 def project_dir(cfg: dict, root: Path, key: str) -> Path:

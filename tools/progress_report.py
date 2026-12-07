@@ -10,6 +10,10 @@ single functions, names, strings or code. docs/PROGRESS.md defines every number.
   py -I tools/progress_report.py --summary     # Markdown summary of the committed numbers (CI)
   py -I tools/progress_report.py --check       # badges and chart match the committed JSON (CI)
 
+docs/progress/matching.tsv holds one row per objdiff push (docs/re/OBJDIFF_PILOT.md): exact code
+bytes of the published Neon-library report and its scope. The chart draws it as a percentage; --check
+also requires its last row to equal docs/re/objdiff_pilot/report.json. Add the row with each push.
+
 Status of a function (highest that holds), from the symbols.tsv func/label rows inside it:
   verified    a row with a Rust port (not grid-probes) and confidence [V]
   ported      a row with a Rust port (not grid-probes)
@@ -37,6 +41,10 @@ import subsystems  # noqa: E402
 OUT = ROOT / "docs" / "progress"
 REGIONS = ROOT / "docs" / "re" / "code_regions.tsv"
 CONTENT = OUT / "content.tsv"
+MATCHING = OUT / "matching.tsv"
+MATCH_REPORT = ROOT / "docs" / "re" / "objdiff_pilot" / "report.json"
+MATCHING_COLUMNS = ["date", "entry", "matched_code", "total_code"]
+MATCHING_LABEL = "Engine code byte-matched (objdiff, Neon library)"
 PROGRESS_DOC = ROOT / "docs" / "PROGRESS.md"
 SCENARIO_RUNS = "https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml"
 STATUSES = ("unknown", "documented", "ported", "verified")
@@ -272,15 +280,40 @@ def write_history(rows: list[dict]) -> None:
     (OUT / "history.tsv").write_text(text, encoding="utf-8", newline="\n")
 
 
-def chart(rows: list[dict]) -> str:
+def read_matching() -> list[dict]:
+    if not MATCHING.exists():
+        return []
+    with MATCHING.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter="	"))
+
+
+def matching_check(rows: list[dict]) -> str | None:
+    """The last matching row must be the published objdiff report, so the chart shows what main holds."""
+    if not rows or not MATCH_REPORT.exists():
+        return None
+    m = json.loads(MATCH_REPORT.read_text(encoding="utf-8"))["measures"]
+    last = rows[-1]
+    if (int(last["matched_code"]), int(last["total_code"])) != (int(m.get("matched_code", 0)), int(m["total_code"])):
+        return (f"{MATCHING.name} last row {last['matched_code']}/{last['total_code']} differs from "
+                f"{MATCH_REPORT.name} {m.get('matched_code', 0)}/{m['total_code']}")
+    return None
+
+
+def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
     """A small dependency-free SVG line chart of the history; light and dark friendly."""
     w, h, l, r, t, b = 640, 260, 44, 150, 16, 34
     series = [("documented_pct", "Game code documented", "#3b82f6"), ("ported_pct", "Game code ported", "#16a34a"),
               ("verified_pct", "Game code verified", "#a855f7"), ("content_pct", "Content working", "#f59e0b")]
-    days = [dt.date.fromisoformat(x["date"]).toordinal() for x in rows] or [0]
+    points = {key: [(dt.date.fromisoformat(x["date"]).toordinal(), float(x[key])) for x in rows if x[key] != ""]
+              for key, _, _ in series}
+    if matching:  # several pushes on one day share its x position; the line climbs straight up there
+        series.append(("matched_pct", MATCHING_LABEL, "#e11d48"))
+        points["matched_pct"] = [(dt.date.fromisoformat(x["date"]).toordinal(),
+                                  100 * int(x["matched_code"]) / int(x["total_code"])) for x in matching]
+    days = [d for pts in points.values() for d, _ in pts] or [0]
     d0, d1 = min(days), max(days)
     span = max(1, d1 - d0)
-    ymax = max([25.0] + [float(x[k]) for x in rows for k, _, _ in series if x[k] != ""])
+    ymax = max([25.0] + [v for pts in points.values() for _, v in pts])
     ymax = min(100.0, 25.0 * -(-ymax // 25))
 
     def px(day):
@@ -314,13 +347,11 @@ def chart(rows: list[dict]) -> str:
         # a line joins only measurements at most MAX_GAP_DAYS apart; a longer gap was not
         # reconstructed, so its ends stay separate dots instead of an interpolated line
         runs: list[list[tuple[int, float]]] = []
-        for d, x in zip(days, rows):
-            if x[key] == "":
-                continue
+        for d, v in points[key]:
             if runs and d - runs[-1][-1][0] <= MAX_GAP_DAYS:
-                runs[-1].append((d, float(x[key])))
+                runs[-1].append((d, v))
             else:
-                runs.append([(d, float(x[key]))])
+                runs.append([(d, v)])
         for run in runs:
             if len(run) > 1:
                 out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'
@@ -331,8 +362,17 @@ def chart(rows: list[dict]) -> str:
                 out.append(f'<circle cx="{px(d):.1f}" cy="{py_(v):.1f}" r="4" fill="{col}"/>'
                            f'<text x="{px(d) - 7:.1f}" y="{py_(v) + 4:.1f}" text-anchor="end" '
                            f'style="fill:{col};font-weight:600">{v:g}%</text>')
+        lines = [""]  # a label wider than the legend column wraps at words; the rest is set smaller
+        for word in label.split():
+            if lines[-1] and len(lines[-1]) + 1 + len(word) > (20 if len(lines) == 1 else 22):
+                lines.append(word)
+            else:
+                lines[-1] = f"{lines[-1]} {word}".strip()
         out.append(f'<rect x="{w - r + 12}" y="{ly - 8}" width="10" height="10" fill="{col}"/>'
-                   f'<text x="{w - r + 27}" y="{ly + 1}">{label}</text>')
+                   f'<text x="{w - r + 27}" y="{ly + 1}">{lines[0]}</text>')
+        for extra in lines[1:]:
+            ly += 13
+            out.append(f'<text x="{w - r + 27}" y="{ly + 1}" font-size="10">{extra}</text>')
         if runs and runs[0][0][0] > d0:  # a series measured only from a later day says so
             ly += 13
             out.append(f'<text x="{w - r + 12}" y="{ly + 1}" font-size="10">measured since '
@@ -468,7 +508,7 @@ def apply_blocks(text: str, blocks: dict[str, str]) -> str:
 
 def derived_files(p: dict, history: list[dict]) -> dict[str, str]:
     files = {name: json.dumps(b, indent=2) + "\n" for name, b in badges(p).items()}
-    files["history.svg"] = chart(history)
+    files["history.svg"] = chart(history, read_matching())
     return files
 
 
@@ -496,6 +536,9 @@ def main() -> int:
             doc = PROGRESS_DOC.read_text(encoding="utf-8")
             if apply_blocks(doc, doc_blocks(previous)) != doc:
                 bad.append(PROGRESS_DOC.name)
+            stale = matching_check(read_matching())
+            if stale:
+                bad.append(stale)
             print(("DIFFERS: " + ", ".join(bad)) if bad else "OK: badges, chart and PROGRESS.md figures match progress.json")
             return 1 if bad else 0
         return 0
