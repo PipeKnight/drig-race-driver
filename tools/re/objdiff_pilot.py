@@ -1,9 +1,9 @@
 """Delink original grid.exe functions into x86 COFF objects and run an objdiff report on them.
 
 The machine-code matching track of docs/PROGRESS.md ("Measuring machine-code matches
-separately"). A units file (JSON, kept under local/ with the candidate sources) lists the
-functions, the C++ symbol each one is compared with and the names of the addresses they
-reference. Subcommands:
+separately"). A units file (JSON) lists the functions, the C++ source and symbol each one is
+compared with and the names of the addresses they reference; the pilot's units file and
+sources are docs/re/objdiff_pilot/. Subcommands:
 
   extract  write one relocatable COFF object per unit from the unpacked executable: the
            function bytes from the master function table, a DIR32 relocation for every
@@ -18,20 +18,26 @@ reference. Subcommands:
 A referenced address is named by the units file's `symbols` map; `@real4`/`@real8` name a
 constant the way MSVC does (`__real@3f800000`). Unmapped addresses become `ref_XXXXXXXX`
 (data) or `sub_XXXXXXXX` (code), which never match a candidate symbol, so a missing mapping
-shows up as a relocation difference instead of a silent match. Every output (objects,
-objdiff.json, report-NAME.json) stays in the units file's folder under ignored local/.
+shows up as a relocation difference instead of a silent match. Sources are relative to the
+units file. Every output (reference objects, cand-NAME/, objdiff.json, report-NAME.json) goes
+to `--out` under ignored local/ (default local/objdiff-pilot, or the units file's folder when
+that is already under local/).
 
 The units file's `compilers` map names each compiler: `cl`, `flags`, and either `vcvars`
 (+ `vcvars_arch`) or `path`/`include` lists for an extracted toolchain without vcvars;
 `--compiler NAME` picks one (default: the first). Label any compiler that is not the
 game's own (MSVC 8.0) as a stand-in in its `name`: only the real one gives exact results.
+Machine-local paths are `%VAR%` references (`DRIG_VC8SP1`, `DRIG_VC14_VCVARSALL`,
+`DRIG_OBJDIFF_CLI`), expanded from the environment; an unset one stops the run.
 
-  py -I tools/re/objdiff_pilot.py run local/objdiff-pilot/units.json --compiler vc8sp1
+  py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import struct
 import subprocess
 import sys
@@ -202,6 +208,15 @@ def cmd_extract(cfg: dict, root: Path, _comp: str | None = None) -> int:
 
 # ---- candidate side, project and report --------------------------------------------------
 
+def expand(value: str) -> str:
+    """Expand %VAR% from the environment; an unset variable is an error, not a literal path."""
+    def one(m: re.Match) -> str:
+        if m.group(1) not in os.environ:
+            raise SystemExit(f"set {m.group(1)} (machine-local path, docs/re/objdiff_pilot/README.md)")
+        return os.environ[m.group(1)]
+    return re.sub(r"%([A-Za-z_][A-Za-z0-9_]*)%", one, value)
+
+
 def compiler(cfg: dict, name: str | None) -> tuple[str, dict]:
     comps = cfg.get("compilers") or {"default": cfg["compiler"]}
     key = name or next(iter(comps))
@@ -214,16 +229,16 @@ def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, comp = compiler(cfg, comp_name)
     out = root / f"cand-{key}"
     out.mkdir(exist_ok=True)
-    sources = " ".join(f'"{root / u["source"]}"' for u in cfg["units"])
+    sources = " ".join(f'"{cfg["_src"] / u["source"]}"' for u in cfg["units"])
     # /Fo"dir\\" (no colon): MSVC 8.0 does not accept the later /Fo: spelling.
     cl = f'{comp["cl"]} /nologo /c {" ".join(comp["flags"])} /Fo"{out}\\\\" {sources}'
     lines = ["@echo off"]
     if comp.get("vcvars"):
-        lines.append(f'call "{comp["vcvars"]}" {comp.get("vcvars_arch", "")} >nul || exit /b 1')
+        lines.append(f'call "{expand(comp["vcvars"])}" {comp.get("vcvars_arch", "")} >nul || exit /b 1')
     if comp.get("path"):
-        lines.append(f'set "PATH={";".join(comp["path"])};%PATH%"')
+        lines.append(f'set "PATH={";".join(map(expand, comp["path"]))};%PATH%"')
     if comp.get("include") is not None:
-        lines.append(f'set "INCLUDE={";".join(comp["include"])}"')
+        lines.append(f'set "INCLUDE={";".join(map(expand, comp["include"]))}"')
     lines.append(cl)
     # A batch file keeps cmd's quoting intact (subprocess would escape the inner quotes).
     bat = out / "build.bat"
@@ -248,7 +263,7 @@ def cmd_project(cfg: dict, root: Path, comp_name: str | None) -> int:
 
 def cmd_report(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, comp = compiler(cfg, comp_name)
-    exe = cfg.get("objdiff_cli", "objdiff-cli")
+    exe = expand(cfg.get("objdiff_cli", "objdiff-cli"))
     out = root / f"report-{key}.json"
     res = subprocess.run([exe, "report", "generate", "-p", str(root), "-o", str(out),
                           "-f", "json"], capture_output=True, text=True)
@@ -281,13 +296,19 @@ def summary(path: Path, cfg: dict | None = None) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("cmd", choices=["extract", "build", "project", "report", "run", "summary"])
-    ap.add_argument("units", type=Path, help="units JSON (local/), or report.json for summary")
+    ap.add_argument("units", type=Path, help="units JSON, or report.json for summary")
+    ap.add_argument("--out", type=Path, help="output folder under local/ (default: see above)")
     ap.add_argument("--compiler", help="key of the units file's compilers map (default: first)")
     a = ap.parse_args()
     if a.cmd == "summary":
         return summary(a.units)
     cfg = json.loads(a.units.read_text(encoding="utf-8"))
-    root = a.units.resolve().parent
+    cfg["_src"] = a.units.resolve().parent
+    local = (Path(__file__).resolve().parents[2] / "local").resolve()
+    root = (a.out or (cfg["_src"] if cfg["_src"].is_relative_to(local) else local / "objdiff-pilot")).resolve()
+    if not root.is_relative_to(local):
+        raise SystemExit(f"--out must be under {local} (outputs hold original bytes)")
+    root.mkdir(parents=True, exist_ok=True)
     steps = {"extract": [cmd_extract], "build": [cmd_build], "project": [cmd_project],
              "report": [cmd_report], "run": [cmd_extract, cmd_build, cmd_project, cmd_report]}[a.cmd]
     for step in steps:

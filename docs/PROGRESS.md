@@ -86,7 +86,8 @@ team's unpacked Ghidra project is hosted there.
 **First pilot (December 2026, [re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md)).** Twenty small
 `[V]` functions (15–158 bytes, mostly leaves with Rust ports) were delinked by
 [`tools/re/objdiff_pilot.py`](../tools/re/objdiff_pilot.py) and compared by objdiff-cli 3.8.3
-with private C++ candidates. The compiler was the real VC8 family: MSVC 8.0 SP1
+with C++ candidates ([re/objdiff_pilot/](re/objdiff_pilot/README.md), published with the
+owner's approval). The compiler was the real VC8 family: MSVC 8.0 SP1
 (`cl` 14.00.50727.762), extracted from Microsoft's Windows SDK for Vista (February 2007)
 ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
 
@@ -101,8 +102,7 @@ ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
   spills.
 - The MSVC 14.44 stand-in scored 1 exact and 45.31%. It is secondary and its exact count is
   not a result.
-- Open: whether the game used VC8 RTM or SP1. Also open: whether the candidate sources may
-  be published (owner decision).
+- Open: whether the game used VC8 RTM or SP1.
 
 ## 3. Code
 

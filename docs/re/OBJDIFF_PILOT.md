@@ -48,8 +48,8 @@ different", not "unpaired". The JSON report omits the per-function
    The Ghidra delinker gives the same code and relocations (see "Delinker evaluation").
 3. **Candidates.** C++ written from the verified behaviour of each function (the Rust port,
    its doc and the disassembly). `objdiff_pilot.py build --compiler NAME` compiles them to
-   x86 COFF in `cand-NAME/`. The sources and the units file stay private under
-   `local/objdiff-pilot/` (see "Publication" below).
+   x86 COFF in `cand-NAME/`. The sources and the units file are
+   [objdiff_pilot/](objdiff_pilot/README.md) (see "Publication" below).
 4. **Report.** `objdiff_pilot.py project` writes a local `objdiff.json` (`target_path` = the
    reference object, `base_path` = the candidate, both build switches off). `report` runs
    `objdiff-cli report generate -p local/objdiff-pilot -o report-NAME.json -f json` and
@@ -180,15 +180,22 @@ compiler. Fixing them is the next round of candidate tuning.
 
 ## Publication
 
-The candidate C++ sources stay private for now. Whether to publish matching sources is the
-owner's decision (asked through the coordinator). Never committed: the reference objects,
-extracted bytes, disassembly and the raw `report-*.json`.
+The owner approved publishing the candidate C++ sources (December 2026). They are in
+[objdiff_pilot/](objdiff_pilot/README.md) with the units file and a build guide; they were
+written from the verified behaviour and contain no decompiler output. The machine-local tool
+paths in the units file are `%VAR%` references. Never committed: the reference objects,
+extracted bytes, disassembly, decompiler output and the raw `report-*.json`, which stay
+under `local/objdiff-pilot/`.
 
 ## Reproduce
 
 ```
-py -I tools/re/objdiff_pilot.py run local/objdiff-pilot/units.json --compiler vc8sp1-sse2-fast
+py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json
 ```
+
+Set `DRIG_VC8SP1` and `DRIG_OBJDIFF_CLI` first ([objdiff_pilot/README.md](objdiff_pilot/README.md)).
+Rebuilt from the published sources, both the VC8 run and the stand-in run give the same
+per-function results as the private run before publication.
 
 `run` does extract, build, project and report. Without `--compiler` it uses the first
 compiler of the units file (`vc8sp1-sse2-fast`). `--compiler msvc1444` reruns the stand-in,

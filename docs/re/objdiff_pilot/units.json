@@ -1,0 +1,314 @@
+{
+  "compilers": {
+    "vc8sp1-sse2-fast": {
+      "name": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO) /arch:SSE2 /fp:fast",
+      "cl": "cl",
+      "path": [
+        "%DRIG_VC8SP1%\\VC\\Bin"
+      ],
+      "include": [
+        "%DRIG_VC8SP1%\\VC\\include"
+      ],
+      "flags": [
+        "/O2",
+        "/GS-",
+        "/EHsc",
+        "/GR",
+        "/fp:fast",
+        "/arch:SSE2"
+      ]
+    },
+    "vc8sp1-sse2": {
+      "name": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO) /arch:SSE2",
+      "cl": "cl",
+      "path": [
+        "%DRIG_VC8SP1%\\VC\\Bin"
+      ],
+      "include": [
+        "%DRIG_VC8SP1%\\VC\\include"
+      ],
+      "flags": [
+        "/O2",
+        "/GS-",
+        "/EHsc",
+        "/GR",
+        "/fp:precise",
+        "/arch:SSE2"
+      ]
+    },
+    "vc8sp1-sse": {
+      "name": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO) /arch:SSE",
+      "cl": "cl",
+      "path": [
+        "%DRIG_VC8SP1%\\VC\\Bin"
+      ],
+      "include": [
+        "%DRIG_VC8SP1%\\VC\\include"
+      ],
+      "flags": [
+        "/O2",
+        "/GS-",
+        "/EHsc",
+        "/GR",
+        "/fp:precise",
+        "/arch:SSE"
+      ]
+    },
+    "vc8sp1": {
+      "name": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO)",
+      "cl": "cl",
+      "path": [
+        "%DRIG_VC8SP1%\\VC\\Bin"
+      ],
+      "include": [
+        "%DRIG_VC8SP1%\\VC\\include"
+      ],
+      "flags": [
+        "/O2",
+        "/GS-",
+        "/EHsc",
+        "/GR",
+        "/fp:precise"
+      ]
+    },
+    "msvc1444": {
+      "name": "STAND-IN MSVC 14.44.35207 x86 (VS2022 Build Tools), not VC8",
+      "vcvars": "%DRIG_VC14_VCVARSALL%",
+      "vcvars_arch": "x64_x86",
+      "cl": "cl",
+      "flags": [
+        "/O2",
+        "/Oy",
+        "/GS-",
+        "/EHsc",
+        "/GR",
+        "/fp:precise",
+        "/arch:IA32"
+      ]
+    }
+  },
+  "objdiff_cli": "%DRIG_OBJDIFF_CLI%",
+  "units": [
+    {
+      "name": "u01_total_reputation",
+      "source": "u01_total_reputation.cpp",
+      "functions": [
+        {
+          "address": "0x0062C4A0",
+          "symbol": "?total_reputation@CareerReputation@@QBEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "u02_wheels_in_contact",
+      "source": "u02_wheels_in_contact.cpp",
+      "functions": [
+        {
+          "address": "0x00990FC0",
+          "symbol": "?wheels_in_contact@@YA_NPBUVehicleContacts@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "u03_career_region_key",
+      "source": "u03_career_region_key.cpp",
+      "functions": [
+        {
+          "address": "0x0062C1D0",
+          "symbol": "?career_region_key@@YAPBDI@Z"
+        }
+      ]
+    },
+    {
+      "name": "u05_additional_ground_clearance",
+      "source": "u05_additional_ground_clearance.cpp",
+      "functions": [
+        {
+          "address": "0x00997280",
+          "symbol": "?set_additional_ground_clearance@@YAXM@Z"
+        }
+      ]
+    },
+    {
+      "name": "u06_drift_mph",
+      "source": "u06_drift_mph.cpp",
+      "functions": [
+        {
+          "address": "0x00A7DE00",
+          "symbol": "?drift_mph@@YGMM@Z"
+        }
+      ]
+    },
+    {
+      "name": "u07_is_type_11",
+      "source": "u07_is_type_11.cpp",
+      "functions": [
+        {
+          "address": "0x00958310",
+          "symbol": "?is_type_11@@YA_NPAUTyped@@@Z"
+        }
+      ]
+    },
+    {
+      "name": "u08_award",
+      "source": "u08_award.cpp",
+      "functions": [
+        {
+          "address": "0x006A22A0",
+          "symbol": "?award@FlashbackAward@@QBEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "u09_set_gear_request",
+      "source": "u09_set_gear_request.cpp",
+      "functions": [
+        {
+          "address": "0x0098E190",
+          "symbol": "?set_gear_request@@YAXPAUAssistsCar@@H@Z"
+        }
+      ]
+    },
+    {
+      "name": "u10_sponsor_slot_from_index",
+      "source": "u10_sponsor_slot_from_index.cpp",
+      "functions": [
+        {
+          "address": "0x004CB690",
+          "symbol": "?sponsor_slot_from_index@@YGXPAUSponsorSlot@@I@Z"
+        }
+      ]
+    },
+    {
+      "name": "u11_set_target",
+      "source": "u11_set_target.cpp",
+      "functions": [
+        {
+          "address": "0x00996240",
+          "symbol": "?set_target@AiTargets@@QAEXHM@Z"
+        }
+      ]
+    },
+    {
+      "name": "u12_touge_contact",
+      "source": "u12_touge_contact.cpp",
+      "functions": [
+        {
+          "address": "0x00631210",
+          "symbol": "?contact@TougeContact@@QAEXXZ"
+        }
+      ]
+    },
+    {
+      "name": "u13_mt_range",
+      "source": "u13_mt_range.cpp",
+      "functions": [
+        {
+          "address": "0x00A683E0",
+          "symbol": "?range@Mt@@QAEIII@Z"
+        }
+      ]
+    },
+    {
+      "name": "u14_garages",
+      "source": "u14_garages.cpp",
+      "functions": [
+        {
+          "address": "0x004DA640",
+          "symbol": "?garages@CareerGarages@@QBEHXZ"
+        }
+      ]
+    },
+    {
+      "name": "u15_mt_uniform",
+      "source": "u15_mt_uniform.cpp",
+      "functions": [
+        {
+          "address": "0x00A683B0",
+          "symbol": "?uniform@Mt@@QAEMMM@Z"
+        }
+      ]
+    },
+    {
+      "name": "u16_value_or_zero",
+      "source": "u16_value_or_zero.cpp",
+      "functions": [
+        {
+          "address": "0x00826700",
+          "symbol": "?value_or_zero@DbColumn@@QBENI@Z"
+        }
+      ]
+    },
+    {
+      "name": "u17_mt_ctor",
+      "source": "u17_mt_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00A68440",
+          "symbol": "??0Mt@@QAE@I@Z"
+        }
+      ]
+    },
+    {
+      "name": "u18_final_boundary_ctor",
+      "source": "u18_final_boundary_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x007E1110",
+          "symbol": "??0FinalBoundaryReset@@QAE@H_N@Z"
+        }
+      ]
+    },
+    {
+      "name": "u19_find_substring",
+      "source": "u19_find_substring.cpp",
+      "functions": [
+        {
+          "address": "0x00A66880",
+          "symbol": "?find_substring@@YGPBDPBD0@Z"
+        }
+      ]
+    },
+    {
+      "name": "u20_contact_ctor",
+      "source": "u20_contact_ctor.cpp",
+      "functions": [
+        {
+          "address": "0x00B0ECE0",
+          "symbol": "??0Contact@@QAE@XZ"
+        }
+      ]
+    },
+    {
+      "name": "u21_alloc_contacts",
+      "source": "u21_alloc_contacts.cpp",
+      "functions": [
+        {
+          "address": "0x00B19E20",
+          "symbol": "?alloc_contacts@@YAPAUContact@@IAAUContactHeap@@@Z"
+        }
+      ]
+    }
+  ],
+  "symbols": {
+    "0x00DB4C4C": "?g_career_region_keys@@3QBQBDB",
+    "0x00E85FC8": "?g_additional_ground_clearance@@3MA",
+    "0x00D324C4": "@real4",
+    "0x00D324B0": "@real4",
+    "0x00D32508": "@real4",
+    "0x00CB0948": "@real4",
+    "0x00D85A44": "@real4",
+    "0x00D3115C": "@real4",
+    "0x00A682A0": "?next@Mt@@QAEIXZ",
+    "0x004DA510": "?has_third_garage_licences@CareerGarages@@QBE_NXZ",
+    "0x004DA4B0": "?has_second_garage_licence@CareerGarages@@QBE_NXZ",
+    "0x00CE438C": "??_7FinalBoundaryReset@@6B@",
+    "0x00BF8380": "_strstr",
+    "0x00B82880": "??0ContactBase@@QAE@XZ",
+    "0x00B827C0": "?set_active@ContactBase@@QAEXH@Z",
+    "0x00D3D434": "??_7Contact@@6B@",
+    "0x00C688A8": "__ehhandler$??0Contact@@QAE@XZ",
+    "0x00B0ECE0": "??0Contact@@QAE@XZ",
+    "0x00C68981": "__ehhandler$?alloc_contacts@@YAPAUContact@@IAAUContactHeap@@@Z"
+  }
+}
