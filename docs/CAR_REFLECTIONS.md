@@ -245,7 +245,7 @@ Approved by the coordinator on 31 October 2026; step 4 waits for the owner. One 
 
 ## 4. The port (F670)
 
-Common build. Until F801 the cars reflected nothing by default (`off`). Since F801 the default is the original's low setting, the track's static map (4.4); `--car-reflections original|high|ultra` or `GRID_CAR_REFLECTIONS` picks a dynamic level, `off` none. Step 4 (the owner's comparison) decides whether the default becomes the shipped `original`.
+Common build. Until F801 the cars reflected nothing by default (`off`). Since F801 the default is the original's low setting, the track's static map (4.4); `--car-reflections original|high|ultra` or `GRID_CAR_REFLECTIONS` picks a dynamic level, `off` none. Step 4 (the owner's comparison) decides whether the default becomes the shipped `original`; the owner's rule of 7 December 2026 (dynamic on a discrete GPU) is measured in 4.5 and not switched yet.
 
 ### 4.1 The cube (`car_reflections.rs`)
 
@@ -417,3 +417,27 @@ Backlog row 100's complaint (matte paint that reflects nothing) was the port's d
 - Cost: one cube drawn once at load (six more views for the warm-up's frames) and the overlay draws of the reflecting parts each frame.
 
 AUTHORED: the cars on the grid are in the static map (they are in the scene while the probes draw); the frontend garages keep no environment (the menu scenes are not track scenes).
+
+### 4.5 Owner's rule: dynamic on a discrete GPU (7 December 2026), measured and held
+
+**The decision.** The owner, 7 December 2026: on a powerful computer with a dedicated graphics card, dynamic reflections should be on by default. The coordinator's rule: a race that names no level takes `original` (6×256) when the render adapter is a discrete GPU (wgpu `DeviceType::DiscreteGpu`), `static` on any other adapter, on Android and on macOS; `--car-reflections` and `GRID_CAR_REFLECTIONS` always win. Before the switch, the FPS question: is `original` affordable on a discrete GPU at 1280x800 and 2560x1440 against the 100–120+ FPS goal; if not, report the numbers and a fallback first.
+
+**Implementation (written, tested, not merged).** `car_reflections::Level::automatic` knows the adapter before the race app is built from the cached Vulkan enumeration that `texture_upload` already makes and wgpu's own ranking (`texture_upload::certain_vulkan_choice`: with the default high-performance preference a Vulkan discrete GPU always wins). Uncertain cases (a WGPU_* adapter override, no Vulkan discrete adapter) take `static`. A startup system logs the real `RenderAdapterInfo` and whether the assumption fits. Headless runs keep the static map, scenes without the source land keep none. Unit test `a_discrete_gpu_takes_the_original_cube`; on this PC it logged `default=original adapter_type=DiscreteGpu source=vulkan-probe` and `adapter="NVIDIA GeForce RTX 4070" ... fits=true`. Held unmerged because the measurement below fails the condition; the patch is private (`local/refl-ab/discrete-default.patch`).
+
+**FPS** (i7-12700, RTX 4070 driver 32.0.16.2147, release exe of d46fcc4a; windowed, `auto_no_vsync`, native render height, autopilot, 3000 ticks, two runs per level in alternating order, under the exclusive gpu lock; `tools/trace_compare.py`). Median race FPS and median render-schedule CPU per frame:
+
+| Track, size | static | original (6/frame) | original 3/frame | original 2/frame | original 1/frame | high (6/frame) | high 2/frame |
+|---|---|---|---|---|---|---|---|
+| Donington 1280x800 | 96–104 FPS, 8.9–9.1 ms | 28–30, 33–35 ms | 60–63, 15 ms | 72–73, 13 ms | 73 (one clean run), 13 ms | 46–49, 20–21 ms | 60–67, 14.5 ms |
+| Donington 2560x1440 | 98, 9.5 ms | 22–28, 35–44 ms | 59–60, 16 ms | | | 44, 22 ms | |
+| Washington 2560x1440 | 58, 16 ms | 11–21, 47–88 ms | 20–42, 23–48 ms | | | 22–32, 31–43 ms | |
+
+- Observation: the cost is CPU in the render schedule, per view, as in 4.3. Resolution barely changes it (Donington `original` 28 FPS at both sizes; GPU time 10–12 ms).
+- Observation: `original` costs more than `high` on forward tracks because `original` also runs the packed near and far probes (`packed_far`, `ordinary_packed`), so it draws more views than `high`.
+- Some second runs were slower for every level (Donington static 2560 run 2: 60 FPS; Washington run 2s) while another `grid-app.exe` ran outside the locks; the table gives the clean runs where the two differ.
+- Verdict: no dynamic level reaches 100 FPS on this PC. The cheapest, one or two faces per frame, costs about 30 FPS at 1280x800 (≈73 against ≈104). A resolution-dependent choice does not help, because the cost does not depend on resolution.
+
+**Look** (matched crops, same exe, seed and tick; private `local/refl-ab/sheets/`). Whole-frame mean absolute difference, static against original: Donington 0.8–1.4, Haruna 0.4–0.7, Washington 3.0–3.2 (0–255 scale). On car crops: 2.5–7.6. With `original`, the glass and the lower paint reflect the actual surroundings (trees, grandstands, the road); with `static`, paint and glass are lighter and uniform because the track's single map is far from the car. Washington tick 1500 differs across the whole frame (16–27): its building textures were in a different state at capture, not reflections.
+
+**Next.** The rule needs one of: (1) the per-view render cost cut first (4.3 open items: one encoder per view, indirect parameters built once), then `original` on a discrete GPU; (2) a cheaper dynamic default on a discrete GPU now, such as `original` at 1 or 2 faces per frame (≈73 FPS at 1280x800 on this PC); (3) `static` stays until (1).
+

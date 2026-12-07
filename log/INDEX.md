@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1180](F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
 | [F1179](F1179.md) | 2026-12-07 | Neon and EGO: why the docs say Neon |
 | [F1178](F1178.md) | 2026-12-07 | RecompLauncher achievements: owner instruction |
 | [F1177](F1177.md) | 2026-12-07 | Markdown files with NUL bytes render as plain text on GitHub |
