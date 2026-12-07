@@ -3,6 +3,7 @@
 use bevy::{
     app::AppExit,
     asset::{AssetId, uuid_handle},
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{ClusteredDecal, NotShadowCaster},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey},
@@ -20,6 +21,7 @@ use std::{
 pub(crate) const TARGET: &str = "objects/building_grandstand_01_j_01";
 pub(crate) const SHADER: Handle<Shader> = uuid_handle!("567492aa-d1c9-4f1f-b099-d577bb8012be");
 const AUX_SHADER: Handle<Shader> = uuid_handle!("2b79be9e-6d23-4b78-a9d5-15654a286c7b");
+const CUTOUT_SHADER: Handle<Shader> = uuid_handle!("d50dbfd0-18e1-4ae1-b6f8-64dfb2fe2385");
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
     #[default]
@@ -59,9 +61,31 @@ pub(crate) struct Fixture {
     pub stopping: Arc<AtomicBool>,
 }
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(bool)]
 pub(crate) struct RawPass {
     #[uniform(100)]
     marker: Vec4,
+    #[uniform(101, visibility(fragment))]
+    light: crate::mapped_ornament::Terms,
+    #[texture(102, visibility(fragment))]
+    #[sampler(103, visibility(fragment))]
+    specular: Option<Handle<Image>>,
+    authored: bool,
+    cheap: bool,
+    #[uniform(104, visibility(fragment))]
+    loading: crate::mapped_ornament::LoadingLight,
+    // AsBindGroup requires a texture paired with the image's sampler.
+    // The alpha shader uses the material's diffuse texture at binding 1.
+    #[sampler(105, visibility(fragment))]
+    #[texture(106, visibility(fragment))]
+    cutout_sampler: Option<Handle<Image>>,
+    ordered_samples: bool,
+}
+
+impl From<&RawPass> for bool {
+    fn from(material: &RawPass) -> Self {
+        material.cheap
+    }
 }
 pub(crate) type RawMaterial = ExtendedMaterial<StandardMaterial, RawPass>;
 impl MaterialExtension for RawPass {
@@ -71,12 +95,20 @@ impl MaterialExtension for RawPass {
     fn prepass_fragment_shader() -> ShaderRef { AUX_SHADER.into() }
     fn enable_prepass() -> bool { true }
     fn enable_shadows() -> bool { true }
+    fn reads_view_transmission_texture(&self) -> bool {
+        self.ordered_samples
+    }
     fn specialize(
         _: &MaterialExtensionPipeline,
         d: &mut RenderPipelineDescriptor,
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data && crate::mapped_ornament::specialize_cheap(
+            d, key.mesh_key, &SHADER, None, "GRID_SCENERY_CHEAP_MESH",
+        ) {
+            return Ok(());
+        }
         // Never panic in specialisation: a variant the source coverage does not know (an
         // unexpected pass or sample count) keeps Bevy's stock descriptor and logs once.
         if let Err(why) = specialize_source(d, key.mesh_key) {
@@ -232,8 +264,8 @@ fn specialize_main_one(d: &mut RenderPipelineDescriptor) -> Result<(), &'static 
         || remaps(&d.vertex.shader_defs) != 0 || remaps(&f.shader_defs) != 0 {
         return Err("source cheap coverage needs actual1x colour/no hardware A2C");
     }
-    const BAD: [&str; 6] = ["PREMULTIPLY_ALPHA", "OIT_ENABLED", "PREPASS_PIPELINE",
-        "FORWARD_DECAL", "MESHLET_MESH_MATERIAL_PASS", "READS_VIEW_TRANSMISSION_TEXTURE"];
+    const BAD: [&str; 5] = ["PREMULTIPLY_ALPHA", "OIT_ENABLED", "PREPASS_PIPELINE",
+        "FORWARD_DECAL", "MESHLET_MESH_MATERIAL_PASS"];
     if d.vertex.shader_defs.iter().chain(&f.shader_defs).any(|v| BAD.contains(&def_name(v))) {
         return Err("unsupported source cheap main variant");
     }
@@ -335,7 +367,9 @@ fn raw_material(base: &StandardMaterial) -> RawMaterial {
     base.alpha_mode = AlphaMode::AlphaToCoverage;
     RawMaterial {
         base,
-        extension: RawPass { marker: Vec4::ZERO },
+        extension: RawPass { marker: Vec4::ZERO, light: Default::default(),
+            specular: None, authored: false, cheap: false, loading: Default::default(),
+            cutout_sampler: None, ordered_samples: false },
     }
 }
 /// Permanent shared factory: caller selects exact source mesh-family members.
@@ -351,10 +385,53 @@ pub(crate) fn source_material(base: &StandardMaterial) -> Result<RawMaterial, &'
     Ok(raw_material(&base))
 }
 
+pub(crate) fn mesh_cutout_sampler(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut sampler = ImageSamplerDescriptor::linear();
+    sampler.set_address_mode(ImageAddressMode::Repeat);
+    sampler.anisotropy_clamp = 4;
+    // Shaders read only the sampler from this image.
+    images.add(Image {
+        sampler: ImageSampler::Descriptor(sampler),
+        ..default()
+    })
+}
+
+pub(crate) fn apply_rgb(
+    mut material: RawMaterial,
+    source: Option<(crate::mapped_ornament::Terms, Option<Handle<Image>>)>,
+    loading: Option<&crate::mapped_ornament::LoadingLight>,
+    cutout_sampler: Handle<Image>,
+    ordered_samples: bool,
+) -> RawMaterial {
+    material.extension.cutout_sampler = Some(cutout_sampler);
+    material.extension.ordered_samples = ordered_samples && loading.is_none();
+    if let Some(loading) = loading {
+        material.extension.cheap = true;
+        material.extension.loading = *loading;
+    }
+    if let Some((light, specular)) = source {
+        material.extension.light = light;
+        material.extension.specular = specular;
+        material.extension.authored = true;
+        println!("source_mesh_family_lighting material_bound=true");
+    }
+    material
+}
+
+pub(crate) fn apply_timeline(materials: &mut Assets<RawMaterial>, sample: super::track_surface::InfieldLight) {
+    let active: Vec<_> = materials.iter().filter_map(|(id, mat)| mat.extension.authored.then_some(id)).collect();
+    for id in active {
+        if let Some(mut mat) = materials.get_mut(id) {
+            mat.extension.light.apply_timeline(sample);
+        }
+    }
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct SourceAssets<'w, 's> {
     pub standard: ResMut<'w, Assets<StandardMaterial>>,
     pub raw: ResMut<'w, Assets<RawMaterial>>,
+    pub mesh_light: Option<Res<'w, crate::mapped_ornament::Bindings>>,
     pub decals: Query<'w, 's, (), With<ClusteredDecal>>,
 }
 
@@ -363,6 +440,7 @@ pub(crate) fn register_source_material(app: &mut App) -> Result<(), std::io::Err
     for (handle, text, path) in [
         (SHADER, include_str!("foundation_backing.wgsl"), "foundation_backing_raw.wgsl"),
         (AUX_SHADER, include_str!("object_coverage_aux.wgsl"), "object_coverage_aux.wgsl"),
+        (CUTOUT_SHADER, include_str!("object_cutout.wgsl"), "object_cutout.wgsl"),
     ] {
         app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), Shader::from_wgsl(text, path))
             .map_err(|e| std::io::Error::other(e.to_string()))?;

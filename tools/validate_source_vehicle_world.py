@@ -5,6 +5,8 @@ This verifies coefficient handoff, not the original live shape-to-resource map.
 """
 import argparse,json,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_world as v
 import validate_physical_material as m
 def main():

@@ -282,9 +282,11 @@ range, unchanged).
 **Port.** `standard_car::apply_default_downforce_setup` after construction in `Runtime::load`
 (asset test `default_setup_limits_prototype_downforce_like_the_original`). The other 29 setup values
 of 0x9C32F0 (suspension, dampers, gears, castor, anti-roll; wheel-record writes, ride-height loop,
-calls 0x9AE8F0 / 0x9AD6B0) are not applied: they are not verified against live words; the explicit
-ranges are wide, so they would mostly be identities, but f32 re-interpolation over ranges up to 5e6
-can change values, so they need their own capture.
+calls 0x9AE8F0 / 0x9AD6B0) were not applied at first. Since F447 they are: the car-level words they
+write already equalled live dumps of the original, and `standard_car::apply_default_wheel_setup` now
+makes every setup-written wheel word equal the dumps bit for bit. Only the Lacetti and the Courage
+LC70 were dumped. See "The default car setup's wheel records (F447)" below (L12 of
+[LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 
 **Results** [V]:
 - Port LC70 at Istanbul GP (grid-soak trace): wheel displacement −0.002 at rest, +0.014..+0.016 at

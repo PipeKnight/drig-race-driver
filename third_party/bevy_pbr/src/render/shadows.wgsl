@@ -172,7 +172,12 @@ fn world_to_directional_light_local(
     let flip_correction = vec2<f32>(0.5, -0.5);
     let light_local = offset_position_ndc.xy * flip_correction + vec2<f32>(0.5, 0.5);
 
-    let depth = offset_position_ndc.z;
+    // Admission used the original light box. Sample in the raster's depth domain.
+    var depth = offset_position_ndc.z;
+    let raster_depth = (*cascade).raster_depth;
+    if (any(raster_depth != vec2<f32>(1.0, 0.0))) {
+        depth = depth * raster_depth.x + raster_depth.y;
+    }
 
     return vec4(light_local, depth, 1.0);
 }

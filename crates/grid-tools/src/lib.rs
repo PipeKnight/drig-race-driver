@@ -3,6 +3,7 @@ pub mod ambience_audio;
 pub mod audio_bus;
 pub mod audio_mix;
 pub mod audio_pacing;
+pub mod binaural;
 pub mod ai_driver;
 pub mod ai_pacing;
 pub mod body_deformation;
@@ -78,11 +79,12 @@ pub mod virtual_race;
 /// The installation's NDBS database (`database/schema.bin` with
 /// `database/database.bin`). A missing file is named in the error: a bare
 /// `os error 2` was all a bundled APK without `database/` showed (F539).
+/// The names match in any letter case on case-sensitive storage.
 pub fn read_database(
     root: &std::path::Path,
 ) -> Result<grid_formats::database::Database, Box<dyn std::error::Error>> {
     let file = |name: &str| {
-        grid_formats::game_fs::read(root.join(name)).map_err(|e| format!("{name}: {e}"))
+        grid_formats::game_fs::read(install::resolve_case(root, name)).map_err(|e| format!("{name}: {e}"))
     };
     Ok(grid_formats::database::read(&file("database/schema.bin")?, &file("database/database.bin")?)?)
 }

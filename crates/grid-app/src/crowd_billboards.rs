@@ -3,7 +3,7 @@
 mod near;
 #[path = "crowd_near/flag_render.rs"]
 mod flag_render;
-use near::NEAR_FRAME_VERTEX_LIMIT;
+use near::{NEAR_FRAME_VERTEX_LIMIT, REGULAR_FRAME_VERTEX_LIMIT};
 use super::{
     crowd_population as population,
     crowd_preview::{self, Batch, BillboardLight, CrowdMaterial, Spec, Tint},
@@ -26,12 +26,26 @@ use grid_formats::{
 };
 use grid_formats::track_lighting::Sun;
 use grid_tools::{environment::Environment, route::Route, time_of_day::Mode};
+use population::standing_lod;
+#[path = "crowd_billboards/appearance.rs"]
+mod appearance;
+#[path = "crowd_billboards/standing.rs"]
+mod standing;
 use std::{
     collections::{BTreeMap, VecDeque},
     error::Error,
     path::Path,
 };
 type AnyResult<T> = Result<T, Box<dyn Error>>;
+
+pub(crate) fn owner_witness() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match crate::dev::var("GRID_DEBUG_CROWD_OWNER").as_deref() {
+        Ok("control") => 1,
+        Ok("cards") => 2,
+        _ => 0,
+    })
+}
 #[derive(Clone, Debug)]
 struct Row {
     position: Vec3,
@@ -42,6 +56,8 @@ struct Row {
     material: usize,
     has_camera: bool,
     sun_visibility: f32,
+    standing_appearance: u32,
+    standing_scale: Option<[f32; 2]>,
 }
 #[derive(Debug)]
 struct Omitted {
@@ -52,7 +68,19 @@ struct Omitted {
 }
 struct ActorModel {
     body: near::Baked,
+    other_lods: Vec<near::Baked>,
+    standing: Option<standing_lod::Profile>,
     colours: [Vec4; 3],
+}
+
+impl ActorModel {
+    fn single(body: near::Baked, colours: [Vec4; 3]) -> Self {
+        Self { body, other_lods: Vec::new(), standing: None, colours }
+    }
+
+    fn frame_vertices(&self) -> usize {
+        self.body.frame_vertices() + self.other_lods.iter().map(near::Baked::frame_vertices).sum::<usize>()
+    }
 }
 
 #[derive(Resource)]
@@ -67,6 +95,10 @@ pub(crate) struct Prepared {
     omitted: Vec<Omitted>,
     flash_dds: Option<Vec<u8>>,
     flash_cells: Vec<FlashCell>,
+    regular_cells: Vec<[f32; 6]>,
+    regular_rows: Vec<usize>,
+    standing_palettes: Vec<[u8; 4]>,
+    appearance_cards: Vec<Option<Spec>>,
     actors: Vec<Option<ActorModel>>,
     walkers: Vec<Walker>,
     skin_only: Vec<Row>,
@@ -139,8 +171,17 @@ fn shared_resource(
     Ok(population::resource_path(filename)?)
 }
 fn source_spec(template: &population::Template) -> AnyResult<Option<Spec>> {
-    // Authored SourceOrderFirst, not an attempt to replay native RNG/weights.
     let variant = template.variants.first().ok_or("source variants absent")?;
+    if variant.billboard_stance.is_none() {
+        return Ok(None);
+    }
+    variant_spec(variant, stance_scale_ranges(template)?)
+}
+
+fn variant_spec(
+    variant: &population::Variant,
+    [height_range, width_range]: [f32; 2],
+) -> AnyResult<Option<Spec>> {
     let Some(stance) = &variant.billboard_stance else {
         return Ok(None);
     };
@@ -158,25 +199,33 @@ fn source_spec(template: &population::Template) -> AnyResult<Option<Spec>> {
     {
         return Err("unsupported billboard rectangle/dimensions".into());
     }
-    let h = number(&template.stance_fields, "randomHeightScale")?;
-    let w = number(&template.stance_fields, "randomWidthScale")?;
-    if !(0. ..0.25).contains(&h) || !(0. ..0.25).contains(&w) {
-        return Err("billboard fixed scale-fixture domain exceeded".into());
-    }
     Ok(Some(Spec {
         uv,
         dimensions,
         colours: source_colours(variant)?,
-        instance_scale: crowd_preview::source_scale_fixture(h, w),
+        instance_scale: crowd_preview::source_scale_fixture(height_range, width_range),
     }))
 }
 
+fn stance_scale_ranges(template: &population::Template) -> AnyResult<[f32; 2]> {
+    let height = number(&template.stance_fields, "randomHeightScale")?;
+    let width = number(&template.stance_fields, "randomWidthScale")?;
+    if !(0. ..0.25).contains(&height) || !(0. ..0.25).contains(&width) {
+        return Err("spectator stance scale range outside supported domain".into());
+    }
+    Ok([height, width])
+}
+
 fn source_colours(variant: &population::Variant) -> AnyResult<[Vec4; 3]> {
-    let colours = &variant
+    let set = variant
         .colour_sets
         .first()
-        .ok_or("source colour sets absent")?
-        .colours;
+        .ok_or("source colour sets absent")?;
+    palette_colours(set)
+}
+
+fn palette_colours(set: &population::ColourSet) -> AnyResult<[Vec4; 3]> {
+    let colours = &set.colours;
     if colours.len() != 3 {
         return Err("crowd material needs three saved tint colours".into());
     }
@@ -232,6 +281,8 @@ fn append_group(
                 .iter()
                 .any(|(key, value)| key == "hasCamera" && value == "1"),
             sun_visibility: 1.,
+            standing_appearance: 0,
+            standing_scale: None,
         });
     }
     Ok(true)
@@ -389,7 +440,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             if near_vertex_count + body.frame_vertices() > NEAR_FRAME_VERTEX_LIMIT {
                 return Err("walking skin exceeds shared sample-vertex budget".into());
             }
-            Ok((ActorModel { body, colours }, rate))
+            Ok((ActorModel::single(body, colours), rate))
         })();
         match model {
             Ok((model, rate)) => {
@@ -411,8 +462,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             }),
         }
     }
-    // The same near-body budget covers the authored skins that have no
-    // fallback atlas entry. Prepare them before optional billboard upgrades.
+    // Keep room for authored skins without a fallback atlas entry and
+    // reserve the independent spectator bank for the regular crowd.
     let mut skin_only = Vec::new();
     let mut prepared_skin_groups = std::collections::BTreeSet::new();
     for (index, g) in metadata.groups.iter().enumerate() {
@@ -451,7 +502,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             if near_vertex_count + body.frame_vertices() > NEAR_FRAME_VERTEX_LIMIT {
                 return Err("standing skin exceeds shared sample-vertex budget".into());
             }
-            Ok(Some(ActorModel { body, colours }))
+            Ok(Some(ActorModel::single(body, colours)))
         })();
         match model {
             Ok(Some(model)) => {
@@ -467,6 +518,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                     material,
                     has_camera: false,
                     sun_visibility: 1.,
+                    standing_appearance: 0,
+                    standing_scale: None,
                 }));
                 prepared_skin_groups.insert(index);
             }
@@ -506,6 +559,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     } else {
         None
     };
+    let mut regular_vertex_count = 0usize;
+    let mut appearance = appearance::Bank::new();
     for (index, g) in metadata.groups.iter().enumerate() {
         if prepared_skin_groups.contains(&index) {
             continue;
@@ -524,14 +579,9 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                         animation_bank.as_ref(),
                         alternatives.as_slice(),
                     ) {
-                        match near::bake(
-                            root,
-                            template,
-                            &metadata,
-                            library,
-                            bank,
-                            near::Motion::Standing,
-                        ) {
+                        let colours = specs.last().expect("prepared card spec").colours;
+                        match standing_actor(root, template, &metadata, library, bank, colours,
+                                             REGULAR_FRAME_VERTEX_LIMIT - regular_vertex_count) {
                             Ok(actor) => actor,
                             Err(error) => {
                                 eprintln!("crowd source clip for {}: {error}", template.map_name);
@@ -541,18 +591,23 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
                     } else {
                         None
                     };
-                    let actor = actor.filter(|body| {
-                        let wanted = near_vertex_count + body.frame_vertices();
-                        if wanted > NEAR_FRAME_VERTEX_LIMIT {
+                    let actor = actor.filter(|model| {
+                        let wanted = regular_vertex_count + model.frame_vertices();
+                        if wanted > REGULAR_FRAME_VERTEX_LIMIT {
+                            eprintln!("crowd regular skin exceeds sample-vertex budget for group {index}");
                             return false;
                         }
-                        near_vertex_count = wanted;
+                        regular_vertex_count = wanted;
                         true
                     });
-                    actors.push(actor.map(|body| ActorModel {
-                        body,
-                        colours: specs[specs.len() - 1].colours,
-                    }));
+                    if actor.as_ref().is_some_and(|model| model.standing.is_some()) {
+                        let first = rows.len() - points.len();
+                        let template = &alternatives[0];
+                        if let Err(error) = appearance.assign(template, &mut rows[first..]) {
+                            eprintln!("crowd standing appearance for {}: {error}", template.map_name);
+                        }
+                    }
+                    actors.push(actor);
                     continue;
                 }
                 (false,"selected source variant has no declared billboard stance; skinned/other role remains undrawn".to_owned())
@@ -584,6 +639,9 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
     for row in &mut skin_only {
         row.material += actors.len();
     }
+    println!(
+        "crowd_pose_banks role_vertices={near_vertex_count} regular_vertices={regular_vertex_count}"
+    );
     actors.extend(uncarded_models.into_iter().map(Some));
     if rows.len() as u64
         + walkers.len() as u64
@@ -628,6 +686,10 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             }
         })
         .collect();
+    let mut regular_rows: Vec<_> = (0..rows.len()).filter(|&i| {
+        actors[rows[i].material].as_ref().is_some_and(|model| model.standing.is_some())
+    }).collect();
+    regular_rows.sort_by_key(|&i| rows[i].cell);
     Ok(Prepared {
         rows,
         specs,
@@ -639,15 +701,42 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         omitted,
         flash_dds,
         flash_cells,
+        regular_cells: source.cells.iter().map(|cell| cell.bounds).collect(),
+        regular_rows,
+        standing_palettes: appearance.texels,
+        appearance_cards: appearance.cards,
         actors,
         walkers,
         skin_only,
         flags,
     })
 }
+
+fn standing_actor(
+    root: &Path,
+    template: &population::Template,
+    metadata: &population::Prepared<'_, '_, '_, '_>,
+    library: &grid_tools::crowd_selection::Library<'_>,
+    bank: &pssg::Tree<'_>,
+    colours: [Vec4; 3],
+    budget: usize,
+) -> AnyResult<Option<ActorModel>> {
+    if let Some(profile) = metadata.standing_lod(template)? {
+        let bakes = near::bake_standing(root, template, metadata, library, bank, profile.slots)?;
+        let cost: usize = bakes.iter().map(near::Baked::frame_vertices).sum();
+        if bakes.len() == profile.slots && cost <= budget {
+            let mut bakes = bakes.into_iter();
+            return Ok(bakes.next().map(|body| ActorModel {
+                body, other_lods: bakes.collect(), standing: Some(profile), colours,
+            }));
+        }
+    }
+    Ok(near::bake(root, template, metadata, library, bank, near::Motion::Standing)?
+        .map(|body| ActorModel::single(body, colours)))
+}
 fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
     println!(
-        "crowd_population_static region={} atlas={} source={} billboards={} unsupported_static={} unsupported_moving={} choice=SourceOrderFirst(map,variant,colour) scale_fixture_draw=5000 orientation=camera-facing animation=upper-edge-sway native_rng=false native_lod=false",
+        "crowd_population_static region={} atlas={} source={} billboards={} unsupported_static={} unsupported_moving={} choice=shared-standing-appearance orientation=camera-facing animation=upper-edge-sway native_rng=false native_lod=false",
         prepared.region,
         prepared.atlas,
         prepared.total,
@@ -699,7 +788,10 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
         .init_resource::<NearRuntime>()
         .add_systems(
             Update,
-            (advance_clock, update_actors)
+            (
+                advance_clock.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<super::Driving>),
+                update_actors,
+            )
                 .chain()
                 .after(crate::drive_present)
                 .after(crate::replay::control)
@@ -718,7 +810,7 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
 fn spawn(
     mut commands: Commands,
     prepared: Res<Prepared>,
-    view: Query<(&Transform, &Msaa), With<super::ViewerCamera>>,
+    view: Query<(&Transform, &Projection, &Msaa), With<super::ViewerCamera>>,
     (mut meshes, mut images): (ResMut<Assets<Mesh>>, ResMut<Assets<Image>>),
     mut materials: ResMut<Assets<CrowdMaterial>>,
     (settings, source_light, adapter): (
@@ -731,7 +823,7 @@ fn spawn(
         Option<ResMut<Assets<StandardMaterial>>>,
     ),
 ) {
-    let Ok((camera, msaa)) = view.single() else {
+    let Ok((camera, projection, msaa)) = view.single() else {
         return;
     };
     let source_sample_coverage = source_light.is_some()
@@ -745,17 +837,36 @@ fn spawn(
     } else {
         super::texture_upload::image
     };
-    let d = images.add(diffuse_upload(
-        &prepared.diffuse, settings.sampler(false), RenderAssetUsages::default(),
-    ).expect("validated billboard diffuse"));
-    let m = images.add(
-        super::texture_upload::image_linear(
-            &prepared.tint,
-            settings.sampler(false),
-            RenderAssetUsages::default(),
-        )
-        .expect("validated billboard tint"),
-    );
+    let authored_atlas = source_light.is_some();
+    let legacy_sampler = crate::dev::var("GRID_ORDINARY_CROWD_ATLAS_FILTER")
+        .as_deref() == Ok("legacy");
+    let sampler = if authored_atlas && !legacy_sampler {
+        bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor::linear())
+    } else {
+        settings.sampler(false)
+    };
+    let diffuse = diffuse_upload(
+        &prepared.diffuse, sampler.clone(), RenderAssetUsages::default(),
+    ).expect("validated billboard diffuse");
+    let tint = super::texture_upload::image_linear(
+        &prepared.tint, sampler, RenderAssetUsages::default(),
+    ).expect("validated billboard tint");
+    for (role, atlas) in [("diffuse", &diffuse), ("tint", &tint)] {
+        let desc = &atlas.texture_descriptor;
+        if let bevy::image::ImageSampler::Descriptor(sampler) = &atlas.sampler {
+            println!(
+                "crowd_card_atlas role={role} size={}x{} mip_levels={} format={:?} anisotropy={} filter={:?}/{:?}/{:?} lod={}..{} authored={authored_atlas}",
+                desc.size.width, desc.size.height, desc.mip_level_count, desc.format,
+                sampler.anisotropy_clamp, sampler.min_filter, sampler.mag_filter,
+                sampler.mipmap_filter, sampler.lod_min_clamp, sampler.lod_max_clamp,
+            );
+        }
+    }
+    let d = images.add(diffuse);
+    let m = images.add(tint);
+    let palettes = (!prepared.standing_palettes.is_empty()).then(|| {
+        images.add(appearance::image(&prepared.standing_palettes))
+    });
     let handles: Vec<_> = prepared
         .specs
         .iter()
@@ -782,13 +893,13 @@ fn spawn(
                     billboard_light: source_light.as_deref()
                         .map_or(BillboardLight::default(), |light| light.initial),
                     source_sample_coverage,
+                    distance_fade: true,
+                    standing_coverage: false,
+                    standing_palettes: palettes.clone(),
                 },
             })
         })
         .collect();
-    if source_light.as_ref().is_some_and(|light| light.timeline) {
-        commands.insert_resource(TimelineCards { handles: handles.clone() });
-    }
     let mut batches: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
     for (index, row) in prepared.rows.iter().enumerate() {
         batches
@@ -796,6 +907,7 @@ fn spawn(
             .or_default()
             .push(index);
     }
+    let distance_scale = card_distance_scale(projection);
     let mut raw = 0u64;
     for row in &prepared.rows {
         raw ^= row.orientation[0].to_bits() as u64
@@ -806,21 +918,23 @@ fn spawn(
     }
     for ((material, cell), rows) in batches {
         let spec = &prepared.specs[material];
-        let Ok(batch) = make_batch(&prepared, &rows, spec, camera.translation, 0.0) else {
+        let Ok(mut batch) = make_batch(&prepared, &rows, spec, camera.translation, 0.0, distance_scale, &[]) else {
             eprintln!("crowd billboard geometry rejected for cell {cell}");
             continue;
         };
+        let visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+        pad_cards(&mut batch, rows.len());
         // Bounds account for every possible camera-facing width and sway.
-        let xz_radius = Vec3::new(
-            2.0 * spec.dimensions[0] * spec.instance_scale[0],
-            0.,
-            2.0 * spec.dimensions[0] * spec.instance_scale[0],
-        );
-        let height = Vec3::Y * spec.dimensions[1] * spec.instance_scale[1];
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
         for &index in &rows {
-            let p = prepared.rows[index].position;
+            let row = &prepared.rows[index];
+            let (spec, _) = card_appearance(&prepared, row, spec);
+            let scale = row.standing_scale.unwrap_or(spec.instance_scale);
+            let radius = 2. * spec.dimensions[0] * scale[0];
+            let xz_radius = Vec3::new(radius, 0., radius);
+            let height = Vec3::Y * spec.dimensions[1] * scale[1];
+            let p = row.position;
             min = min.min(p - xz_radius);
             max = max.max(p + xz_radius + height);
         }
@@ -843,6 +957,7 @@ fn spawn(
             // vertices never update the asset's own (F854).
             bevy::camera::visibility::NoAutoAabb,
             NotShadowCaster,
+            visibility,
             CardCell {
                 material,
                 rows,
@@ -850,7 +965,9 @@ fn spawn(
                 max,
                 last_frame: u64::MAX,
                 last_eye: camera.translation,
+                last_scale: distance_scale,
                 omitted: Vec::new(),
+                standing_coverage: Vec::new(),
             },
         ));
     }
@@ -858,44 +975,45 @@ fn spawn(
         .actors
         .iter()
         .map(|actor| {
-            let ActorModel { body, colours } = actor.as_ref()?;
-            let diffuse = super::texture_upload::image(
-                &body.diffuse,
-                settings.sampler(false),
-                RenderAssetUsages::default(),
-            )
-            .ok()?;
-            let tint = super::texture_upload::image_linear(
-                &body.tint,
-                settings.sampler(false),
-                RenderAssetUsages::default(),
-            )
-            .ok()?;
-            let material = materials.add(ExtendedMaterial {
-                base: StandardMaterial {
-                    base_color_texture: Some(images.add(diffuse)),
-                    perceptual_roughness: 1.,
-                    reflectance: 0.,
-                    cull_mode: None,
-                    double_sided: true,
-                    ..default()
-                },
-                extension: Tint {
-                    map: images.add(tint),
-                    colour0: colours[0],
-                    colour1: colours[1],
-                    colour2: colours[2],
-                    billboard_light: BillboardLight::default(),
-                    source_sample_coverage: false,
-                },
-            });
-            Some(NearModel {
-                frames: body.meshes(&mut meshes),
-                foot_offset: body.foot_offset,
-                material,
-            })
+            let actor = actor.as_ref()?;
+            let mut uploads = Vec::new();
+            let mut shared_materials = Vec::<(&[u8], &[u8], Handle<CrowdMaterial>)>::new();
+            for body in std::iter::once(&actor.body).chain(&actor.other_lods) {
+                let material = match shared_materials.iter().find(|(diffuse, tint, _)| {
+                    *diffuse == body.diffuse.as_slice() && *tint == body.tint.as_slice()
+                }) {
+                    Some((_, _, handle)) => handle.clone(),
+                    None => {
+                        let standing = actor.standing.is_some() && *msaa == Msaa::Off;
+                        let palettes = actor.standing.is_some().then(|| palettes.clone()).flatten();
+                        let light = source_light.as_deref().filter(|_| standing)
+                            .map(|source| source.standing);
+                        let handle = upload_near_material(
+                            body, actor.colours, standing, palettes, light, &settings,
+                            &mut images, &mut materials,
+                        )?;
+                        shared_materials.push((&body.diffuse, &body.tint, handle.clone()));
+                        handle
+                    }
+                };
+                uploads.push(NearLevel {
+                    frames: body.meshes(&mut meshes),
+                    foot_offset: body.foot_offset,
+                    material,
+                });
+            }
+            Some(uploads)
         })
         .collect::<Vec<_>>();
+    if source_light.as_ref().is_some_and(|light| light.timeline) {
+        let mut handles = handles;
+        handles.extend(models.iter().flatten().flatten().filter_map(|level| {
+            materials.get(&level.material)
+                .filter(|material| material.extension.standing_coverage)
+                .map(|_| level.material.clone())
+        }));
+        commands.insert_resource(TimelineCards { handles });
+    }
     println!(
         "crowd_animated_templates={}",
         models.iter().flatten().count()
@@ -913,10 +1031,88 @@ fn spawn(
             Err(error) => eprintln!("crowd flag asset installation failed: {error}"),
         }
     }
+    if owner_witness() != 0 {
+        let directory = crate::settings::data_dir().join("graphics");
+        let result = std::fs::create_dir_all(&directory)
+            .and_then(|_| write_owner_roster(&prepared, &directory.join("crowd-owner-roster.tsv")));
+        match result {
+            Ok(()) => println!("crowd_owner_witness mode={} roster_rows={}", owner_witness(), prepared.rows.len()),
+            Err(error) => eprintln!("crowd_owner_witness export failed: {error}"),
+        }
+    }
     println!(
         "crowd_population_spawn rows={} source_metadata_checksum={raw}",
         prepared.rows.len()
     );
+}
+
+#[expect(clippy::too_many_arguments)] // The upload uses separate image and material stores.
+fn upload_near_material(
+    body: &near::Baked,
+    colours: [Vec4; 3],
+    standing_coverage: bool,
+    standing_palettes: Option<Handle<Image>>,
+    standing_light: Option<BillboardLight>,
+    settings: &super::graphics::Settings,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<CrowdMaterial>,
+) -> Option<Handle<CrowdMaterial>> {
+    let sampler = if standing_palettes.is_some() || standing_light.is_some() {
+        let mut sampler = bevy::image::ImageSamplerDescriptor::linear();
+        sampler.set_address_mode(bevy::image::ImageAddressMode::Repeat);
+        bevy::image::ImageSampler::Descriptor(sampler)
+    } else {
+        settings.sampler(false)
+    };
+    let diffuse = if standing_light.is_some() {
+        super::texture_upload::image_linear(
+            &body.diffuse, sampler.clone(), RenderAssetUsages::default(),
+        )
+    } else {
+        super::texture_upload::image(
+            &body.diffuse, sampler.clone(), RenderAssetUsages::default(),
+        )
+    }.ok()?;
+    let tint = super::texture_upload::image_linear(
+        &body.tint, sampler, RenderAssetUsages::default(),
+    ).ok()?;
+    Some(materials.add(ExtendedMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(images.add(diffuse)),
+            alpha_mode: if standing_coverage { AlphaMode::Mask(128. / 255.) } else { AlphaMode::Opaque },
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        },
+        extension: Tint {
+            map: images.add(tint),
+            colour0: colours[0],
+            colour1: colours[1],
+            colour2: colours[2],
+            billboard_light: standing_light.unwrap_or_default(),
+            source_sample_coverage: false,
+            distance_fade: false,
+            standing_coverage,
+            standing_palettes,
+        },
+    }))
+}
+
+fn write_owner_roster(source: &Prepared, path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    writeln!(out, "id\tgroup\tordinal\tcell\tspec\tx_bits\ty_bits\tz_bits\tuv_bits\tdimensions_bits\tscale_bits\ttint_bits")?;
+    for (index, row) in source.rows.iter().enumerate() {
+        let spec = &source.specs[row.material];
+        let [x, y, z] = row.position.to_array().map(f32::to_bits);
+        writeln!(out, "{}\t{}\t{}\t{}\t{}\t{x:08x}\t{y:08x}\t{z:08x}\t{:?}\t{:?}\t{:?}\t{:?}",
+            index + 1, row.source[0], row.source[1], row.cell, row.material,
+            spec.uv.map(f32::to_bits), spec.dimensions.map(f32::to_bits),
+            spec.instance_scale.map(f32::to_bits), spec.colours.map(|rgba| rgba.to_array().map(f32::to_bits)))?;
+    }
+    out.flush()
 }
 
 #[derive(Component)]
@@ -927,7 +1123,9 @@ struct CardCell {
     max: Vec3,
     last_frame: u64,
     last_eye: Vec3,
+    last_scale: Option<f32>,
     omitted: Vec<usize>,
+    standing_coverage: Vec<Option<u8>>,
 }
 
 #[derive(Default, Resource)]
@@ -958,9 +1156,30 @@ fn advance_clock(
 // per-placement phase until the original sway clock and selection are known.
 const UPDATES_PER_SECOND: f64 = 15.;
 const ACTIVE_RANGE: f32 = 160.;
+const CARD_FADE_START: f32 = 210.;
+const CARD_FADE_END: f32 = 250.;
+
+fn card_distance_scale(projection: &Projection) -> Option<f32> {
+    let Projection::Perspective(perspective) = projection else { return None; };
+    let scale = perspective.fov.to_degrees() / 55.;
+    (scale.is_finite() && scale > 0.).then_some(scale)
+}
+
+/// Native card coverage uses the actor position and truncates to an alpha byte
+/// before the texture test (G462, G479).
+fn far_card_coverage(scaled_distance: f32) -> f32 {
+    let fraction = (CARD_FADE_END - scaled_distance) / (CARD_FADE_END - CARD_FADE_START);
+    (fraction.clamp(0., 1.) * 255.).floor() / 255.
+}
 
 fn phase(index: usize) -> f32 {
     (index as u32).wrapping_mul(2_654_435_761) as f32 * (std::f32::consts::TAU / 4_294_967_296.)
+}
+
+fn card_appearance<'a>(source: &'a Prepared, row: &Row, fallback: &'a Spec) -> (&'a Spec, u32) {
+    let palette = row.standing_appearance >> 10;
+    source.appearance_cards.get(palette as usize).and_then(Option::as_ref)
+        .map_or((fallback, 0), |card| (card, palette))
 }
 
 fn make_batch(
@@ -969,12 +1188,23 @@ fn make_batch(
     spec: &Spec,
     eye: Vec3,
     seconds: f32,
+    distance_scale: Option<f32>,
+    authored_coverage: &[Option<u8>],
 ) -> Result<Batch, &'static str> {
     let mut batch = Batch::default();
+    let witness = owner_witness() != 0;
     for &index in rows {
         let row = &source.rows[index];
         let position = row.position;
         let delta = eye - position;
+        let coverage = authored_coverage.get(index).copied().flatten().map_or_else(
+            || distance_scale.map_or(1., |scale| far_card_coverage(delta.length() * scale)),
+            |alpha| f32::from(alpha) / 255.,
+        );
+        if coverage == 0. {
+            continue;
+        }
+        let (spec, palette) = card_appearance(source, row, spec);
         let horizontal = Vec3::new(delta.x, 0., delta.z);
         let forward = horizontal.try_normalize().unwrap_or(Vec3::Z);
         let camera_point = if horizontal.length_squared() < 1e-8 {
@@ -983,13 +1213,25 @@ fn make_batch(
             eye
         };
         let first = batch.p.len();
-        crowd_preview::card_values(&mut batch, position, spec, camera_point)?;
-        batch.light_uv.extend([[row.sun_visibility, 0.]; 4]);
+        let scale = row.standing_scale.unwrap_or(spec.instance_scale);
+        crowd_preview::card_values(&mut batch, position, spec, camera_point, scale)?;
+        let shade = if witness {
+            if index >= 100_000 || !matches!(row.sun_visibility, 0. | 1.) {
+                return Err("unsupported crowd owner marker input");
+            }
+            (2 * (index + 1)) as f32 + row.sun_visibility
+        } else {
+            row.sun_visibility
+        };
+        let coverage_byte = (coverage * 255.).round() as u32;
+        // The entire integer is exact in f32 and identical on all four
+        // vertices, so coverage and palette survive interpolation separately.
+        batch.light_uv.extend([[shade, ((palette << 8) | coverage_byte) as f32]; 4]);
         let right = Vec3::new(-forward.z, 0., forward.x);
         let movement = (seconds * 2.2 + phase(index)).sin()
             * 0.10
             * spec.dimensions[0]
-            * spec.instance_scale[0];
+            * scale[0];
         for offset in [1, 3] {
             let vertex = &mut batch.p[first + offset];
             *vertex = (Vec3::from_array(*vertex) + right * movement).to_array();
@@ -1075,9 +1317,9 @@ fn path_span<T>(keys: &[T], seconds: f32, time: impl Fn(&T) -> f32) -> (&T, &T, 
 }
 
 #[derive(Resource)]
-struct NearModels(Vec<Option<NearModel>>);
+struct NearModels(Vec<Option<Vec<NearLevel>>>);
 
-struct NearModel {
+struct NearLevel {
     frames: near::PoseMeshes,
     foot_offset: Vec3,
     material: Handle<CrowdMaterial>,
@@ -1087,8 +1329,11 @@ struct NearModel {
 struct NearRuntime {
     bodies: BTreeMap<usize, Entity>,
     flags: BTreeMap<usize, flag_render::Live>,
+    standing: standing::Visibility,
+    previous_eye: Option<(Vec3, u64, bool)>,
 }
 
+#[expect(clippy::too_many_arguments, clippy::type_complexity)] // Disjoint scene inputs and actor components.
 fn update_actors(
     mut commands: Commands,
     (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
@@ -1099,13 +1344,51 @@ fn update_actors(
     ),
     mut live: ResMut<NearRuntime>,
     (view, cells): (
-        Single<&Transform, With<super::ViewerCamera>>,
+        Single<(&Transform, &Projection, &Msaa), With<super::ViewerCamera>>,
         Query<&CardCell>,
     ),
-    mut actors: Query<(&mut Mesh3d, &mut Transform), Without<super::ViewerCamera>>,
+    mut actors: Query<
+        (
+            &mut Mesh3d, &mut Transform, Option<&mut MeshMaterial3d<CrowdMaterial>>,
+            Option<&mut bevy::mesh::MeshTag>,
+        ),
+        Without<super::ViewerCamera>,
+    >,
+    time: Res<Time>,
+    mut reported_standing: Local<bool>,
 ) {
     let Some(models) = models else { return };
-    let eye = view.translation;
+    let (camera, projection, msaa) = *view;
+    let eye = camera.translation;
+    let dt = time.delta_secs();
+    let speed = live.previous_eye.filter(|&(_, segment, replaying)| {
+        segment == clock.segment && replaying == clock.replaying && dt > 0.
+    }).map_or(0., |(previous, _, _)| eye.distance(previous) / dt);
+    live.previous_eye = Some((eye, clock.segment, clock.replaying));
+    live.standing = if *msaa == Msaa::Off {
+        standing::select(&prepared, &models, camera, projection, speed)
+    } else {
+        standing::Visibility::default()
+    };
+    if !*reported_standing && !live.standing.meshes.is_empty() {
+        let overlap = live.standing.meshes.keys()
+            .filter(|&&id| live.standing.cards[id].is_some_and(|alpha| alpha > 0))
+            .count();
+        println!("crowd_standing published={} overlap={overlap} profiles={}", live.standing.meshes.len(),
+            prepared.actors.iter().flatten().filter(|model| model.standing.is_some()).count());
+        let mut pages = [0; 4];
+        let mut fallback = 0;
+        for &index in live.standing.meshes.keys() {
+            let appearance = prepared.rows[index].standing_appearance;
+            if appearance == 0 {
+                fallback += 1;
+            } else {
+                pages[((appearance >> 8) & 3) as usize] += 1;
+            }
+        }
+        println!("crowd_standing_appearance pages={pages:?} fallback={fallback} choice=placement");
+        *reported_standing = true;
+    }
     let range = NEAR_DISTANCE * NEAR_DISTANCE;
     let mut candidates = Vec::new();
     for cell in &cells {
@@ -1119,7 +1402,11 @@ fn update_actors(
             continue;
         }
         candidates.extend(cell.rows.iter().filter_map(|&row| {
-            let d = eye.distance_squared(prepared.rows[row].position);
+            let position = &prepared.rows[row];
+            if live.standing.cards.get(row).is_some_and(Option::is_some) {
+                return None;
+            }
+            let d = eye.distance_squared(position.position);
             (d <= range).then_some((d, row))
         }));
     }
@@ -1157,6 +1444,7 @@ fn update_actors(
     }
     candidates.sort_unstable_by(|(a, i), (b, j)| a.total_cmp(b).then(i.cmp(j)));
     candidates.truncate(NEAR_LIMIT);
+    candidates.extend(live.standing.meshes.keys().map(|&actor| (0., actor)));
     let selected = candidates
         .iter()
         .map(|(_, row)| *row)
@@ -1195,7 +1483,7 @@ fn update_actors(
                 continue;
             };
             if let Some(pair) = live.flags.get(&index) {
-                if let Ok([(mut body, _), (_, mut rod)]) = actors.get_many_mut([pair.body, pair.rod]) {
+                if let Ok([(mut body, _, _, _), (_, mut rod, _, _)]) = actors.get_many_mut([pair.body, pair.rod]) {
                     if body.id() != pose.mesh.id() {
                         body.0 = pose.mesh.clone();
                     }
@@ -1232,7 +1520,12 @@ fn update_actors(
                 Quat::from_rotation_y((-z).atan2(x)),
             )
         };
-        let Some(model) = &models.0[model] else {
+        let (slot, alpha) = live.standing.meshes.get(&index).copied().unwrap_or((0, 255));
+        let appearance = prepared.rows.get(index).map_or(0, |row| row.standing_appearance);
+        // Keep visibility above the coverage byte, page and 12-bit palette.
+        let sun_visible = prepared.rows.get(index).is_none_or(|row| row.sun_visibility > 0.);
+        let mesh_tag = u32::from(alpha) | appearance | (u32::from(sun_visible) << 22);
+        let Some(model) = models.0[model].as_ref().and_then(|levels| levels.get(slot)) else {
             continue;
         };
         let unit_phase = f64::from(phase(index) / std::f32::consts::TAU);
@@ -1246,15 +1539,26 @@ fn update_actors(
         } else {
             model.frames.frame(clock.seconds, unit_phase)
         };
-        let transform =
+        let mut transform =
             Transform::from_translation(position + yaw * model.foot_offset).with_rotation(yaw);
+        if walker.is_none() && skin.is_none()
+            && let Some([span, height]) = prepared.rows[index].standing_scale
+        {
+            transform.scale = Vec3::new(span, height, span);
+        }
         if let Some(&entity) = live.bodies.get(&index) {
-            if let Ok((mut mesh, mut current)) = actors.get_mut(entity) {
+            if let Ok((mut mesh, mut current, material, tag)) = actors.get_mut(entity) {
                 if mesh.id() != handle.id() {
                     mesh.0 = handle.clone();
                 }
                 if walker.is_some() && *current != transform {
                     *current = transform;
+                }
+                if let Some(mut material) = material && material.id() != model.material.id() {
+                    material.0 = model.material.clone();
+                }
+                if let Some(mut tag) = tag && tag.0 != mesh_tag {
+                    tag.0 = mesh_tag;
                 }
             }
         } else {
@@ -1275,6 +1579,7 @@ fn update_actors(
                     }),
                     Mesh3d(handle.clone()),
                     MeshMaterial3d(model.material.clone()),
+                    bevy::mesh::MeshTag(mesh_tag),
                     transform,
                     bevy::camera::visibility::NoFrustumCulling,
                     NotShadowCaster,
@@ -1289,31 +1594,50 @@ fn update_cards(
     prepared: Res<Prepared>,
     clock: Res<CrowdClock>,
     live: Res<NearRuntime>,
-    view: Single<&Transform, With<super::ViewerCamera>>,
+    view: Single<(&Transform, &Projection), With<super::ViewerCamera>>,
     mut cells: Query<(&Mesh3d, &mut CardCell, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
-    let eye = view.translation;
+    let (camera, projection) = *view;
+    let eye = camera.translation;
+    let distance_scale = card_distance_scale(projection);
+    let fade_end = distance_scale.map(|scale| CARD_FADE_END / scale);
     let frame = (clock.seconds * UPDATES_PER_SECOND) as u64;
     let seconds = (frame as f64 / UPDATES_PER_SECOND) as f32;
     for (mesh, mut cell, mut visibility) in &mut cells {
         let distance = eye.distance_squared(eye.clamp(cell.min, cell.max));
-        if distance > ACTIVE_RANGE * ACTIVE_RANGE && cell.omitted.is_empty() {
+        if fade_end.is_some_and(|end| distance >= end * end) {
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+                cell.last_frame = u64::MAX;
+            }
             continue;
         }
+        if fade_end.is_none()
+            && cell.last_scale == distance_scale
+            && cell.last_frame != u64::MAX
+            && distance > ACTIVE_RANGE * ACTIVE_RANGE
+            && cell.omitted.is_empty()
+        {
+            continue;
+        }
+        let coverage = |row: usize| live.standing.cards.get(row).copied().flatten();
+        let authored = cell.rows.iter().map(|&row| coverage(row));
+        let coverage_changed = authored.clone().ne(cell.standing_coverage.iter().copied());
         let omitted: Vec<_> =
             if distance <= NEAR_DISTANCE * NEAR_DISTANCE || !cell.omitted.is_empty() {
                 cell.rows
                     .iter()
                     .copied()
-                    .filter(|row| live.bodies.contains_key(row))
+                    .filter(|&row| coverage(row).is_none() && live.bodies.contains_key(&row))
                     .collect()
             } else {
                 Vec::new()
             };
         let topology_changed = omitted != cell.omitted;
-        if !topology_changed
+        if !topology_changed && !coverage_changed
+            && cell.last_scale == distance_scale
             && cell.last_frame == frame
             && eye.distance_squared(cell.last_eye) < 0.25
         {
@@ -1323,7 +1647,7 @@ fn update_cards(
             .rows
             .iter()
             .copied()
-            .filter(|row| !live.bodies.contains_key(row))
+            .filter(|&row| coverage(row).is_some() || !live.bodies.contains_key(&row))
             .collect();
         if visible.is_empty() {
             *visibility = Visibility::Hidden;
@@ -1334,6 +1658,8 @@ fn update_cards(
                 &prepared.specs[cell.material],
                 eye,
                 seconds,
+                distance_scale,
+                &live.standing.cards,
             ) else {
                 continue;
             };
@@ -1341,8 +1667,8 @@ fn update_cards(
             // asset keeps one card per row and its vertices are streamed:
             // a replaced or modified asset makes Bevy revisit every mesh
             // entity that frame (F854).
+            *visibility = if batch.p.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
             pad_cards(&mut batch, cell.rows.len());
-            *visibility = Visibility::Inherited;
             // The cards face the camera, so their corners change with every
             // move of the eye. Same cards: their bytes go over the mesh's GPU
             // allocation (mesh_stream), as replacing the asset would upload
@@ -1371,8 +1697,12 @@ fn update_cards(
             }
         }
         cell.omitted = omitted;
+        if coverage_changed {
+            cell.standing_coverage = cell.rows.iter().map(|&row| coverage(row)).collect();
+        }
         cell.last_frame = frame;
         cell.last_eye = eye;
+        cell.last_scale = distance_scale;
     }
 }
 
@@ -1681,6 +2011,7 @@ fn update_flash(
 #[derive(Resource)]
 struct CardLighting {
     initial: BillboardLight,
+    standing: BillboardLight,
     timeline: bool,
 }
 
@@ -1725,8 +2056,10 @@ fn install_card_lighting(
     let initial = if timeline {
         let source = app.world().get_resource::<TimelineLighting>()
             .ok_or("crowd lighting timeline unavailable")?;
-        let (rgb, lights) = source.sample(super::sky::static_start())?;
-        set_card_sun(defaults, rgb, lights.sun_direction.unwrap_or(angles))
+        let time = super::sky::static_start();
+        let (rgb, lights) = source.sample(time)?;
+        let light = set_card_sun(defaults, rgb, lights.sun_direction.unwrap_or(angles));
+        set_card_fog(light, source.fog(time))
     } else {
         set_card_sun(defaults, rgb, angles)
     };
@@ -1747,11 +2080,28 @@ fn install_card_lighting(
         "crowd_card_light source=route.clm shaded={shaded} cards={} timeline={timeline}",
         prepared.rows.len(),
     );
-    app.insert_resource(CardLighting { initial, timeline });
+    let mut standing = initial;
+    if timeline {
+        let source = app.world().resource::<TimelineLighting>();
+        standing.sun.w = source.decal_shadow_strength(super::sky::static_start(), initial.sun.w);
+    }
+    app.insert_resource(CardLighting { initial, standing, timeline });
     if timeline {
         app.add_systems(PostUpdate, follow_card_lighting);
     }
     Ok(())
+}
+
+fn set_card_fog(
+    mut light: BillboardLight,
+    fog: Option<grid_formats::track_lighting::Fog>,
+) -> BillboardLight {
+    if let Some(fog) = fog {
+        light.ambient.w = fog.distance;
+        light.direction.w = fog.density_cap;
+        light.fog = (Vec3::from_array(fog.colour) * fog.brightness).extend(0.);
+    }
+    light
 }
 
 fn follow_card_lighting(
@@ -1770,15 +2120,19 @@ fn follow_card_lighting(
     *last_time = Some(time);
     let Ok((rgb, lights)) = source.sample(time) else { return };
     let Some(angles) = lights.sun_direction else { return };
-    let mut light = set_card_sun(initial.initial, rgb, angles);
+    let mut light = set_card_fog(set_card_sun(initial.initial, rgb, angles), source.fog(time));
     if let Some(timeline) = event.as_deref().and_then(|event| event.timeline.as_ref()) {
         light.sun.w = timeline.value("shadow_strength", time).unwrap_or(light.sun.w);
     }
+    let mut standing = light;
+    standing.sun.w = source.decal_shadow_strength(time, initial.standing.sun.w);
     for handle in &cards.handles {
-        if materials.get(handle).is_some_and(|mat| mat.extension.billboard_light != light)
-            && let Some(mut mat) = materials.get_mut(handle)
+        let Some(material) = materials.get(handle) else { continue };
+        let next = if material.extension.standing_coverage { standing } else { light };
+        if material.extension.billboard_light != next
+            && let Some(mut material) = materials.get_mut(handle)
         {
-            mat.extension.billboard_light = light;
+            material.extension.billboard_light = next;
         }
     }
 }
@@ -1822,6 +2176,8 @@ mod tests {
                 material: 0,
                 has_camera: false,
                 sun_visibility: 0.,
+                standing_appearance: (3 << 8) | (1 << 10),
+                standing_scale: None,
             }],
             specs: vec![spec.clone()],
             diffuse: Vec::new(),
@@ -1832,16 +2188,28 @@ mod tests {
             omitted: Vec::new(),
             flash_dds: None,
             flash_cells: Vec::new(),
+            regular_cells: Vec::new(),
+            regular_rows: Vec::new(),
+            standing_palettes: Vec::new(),
+            appearance_cards: vec![None, Some(Spec { uv: [0.5, 0.25, 0.75, 0.5], ..spec.clone() })],
             actors: Vec::new(),
             walkers: Vec::new(),
             skin_only: Vec::new(),
             flags: None,
         };
         let eye = Vec3::new(3., 5., 10.);
-        let a = make_batch(&source, &[0], &spec, eye, 0.).unwrap();
-        let b = make_batch(&source, &[0], &spec, eye, 0.5).unwrap();
+        let a = make_batch(&source, &[0], &spec, eye, 0., Some(1.), &[]).unwrap();
+        let b = make_batch(&source, &[0], &spec, eye, 0.5, Some(1.), &[]).unwrap();
         assert_eq!(a.uv, b.uv);
-        assert_eq!(a.light_uv, vec![[0.; 2]; 4]);
+        assert_eq!(a.uv, [[0.75, 0.5], [0.75, 0.25], [0.5, 0.5], [0.5, 0.25]]);
+        assert_eq!(a.light_uv, vec![[0., 511.]; 4]);
+        let foot = source.rows[0].position;
+        let middle = make_batch(&source, &[0], &spec, foot + Vec3::Z * 230., 0., Some(1.), &[]).unwrap();
+        let outside = make_batch(&source, &[0], &spec, foot + Vec3::Y * 250., 0., Some(1.), &[]).unwrap();
+        assert_eq!(middle.light_uv, vec![[0., 383.]; 4]);
+        assert!(outside.p.is_empty());
+        let narrow = make_batch(&source, &[0], &spec, foot + Vec3::Z * 250., 0., Some(0.5), &[]).unwrap();
+        assert_eq!(narrow.light_uv, vec![[0., 511.]; 4]);
         assert_eq!(a.light_uv, b.light_uv);
         assert_eq!(a.indices, b.indices);
         assert_eq!(a.p[0], b.p[0]);
@@ -2090,12 +2458,14 @@ mod tests {
             assert_eq!(control.rows.len(), prepared.rows.len());
             assert_eq!(control.walkers.len(), prepared.walkers.len());
             assert_eq!(control.skin_only.len(), prepared.skin_only.len());
-            let actor_reserve: usize = prepared.actors.iter().flatten()
-                .map(|actor| actor.body.frame_vertices()).sum();
+            let (regular, role_models) = prepared.actors.split_at(prepared.specs.len());
+            let actor_reserve: usize = role_models.iter().flatten().map(ActorModel::frame_vertices).sum();
+            let regular_reserve: usize = regular.iter().flatten().map(ActorModel::frame_vertices).sum();
             let used: usize = bank.clips.values()
                 .map(|clip| clip.frames.len() * bank.uv.len()).sum();
             assert!(actor_reserve + used <= NEAR_FRAME_VERTEX_LIMIT);
-            assert!(bank.total_vertices <= actor_reserve + used);
+            assert_eq!(bank.total_vertices, actor_reserve + used);
+            assert!(regular_reserve <= REGULAR_FRAME_VERTEX_LIMIT);
             assert_eq!(bank.groups.len(), roles);
             assert_eq!(bank.clips.len(), 1 + roles * 3);
 

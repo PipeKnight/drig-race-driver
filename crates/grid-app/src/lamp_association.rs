@@ -6,6 +6,8 @@ use std::{
 };
 const SUFFIX: &str = "_lights_on.";
 const SAMPLER: &str = "TEmissiveMap";
+const NORMAL_SUFFIX: &str = "_lights_nm.";
+const NORMAL_SAMPLER: &[u8] = b"TNormalMap";
 const FILTERS: [&[u8]; 5] = [
     b"Head Lights Pod",
     b"Rear Lights Pod",
@@ -16,9 +18,20 @@ const FILTERS: [&[u8]; 5] = [
 
 // Original material filter is strnicmp(name,filter,strlen(filter)); no trimming/boundary.
 fn eligible(name: &str) -> bool {
-    FILTERS.iter().any(|filter| {
-        name.as_bytes()
-            .get(..filter.len())
+    has_prefix(name.as_bytes(), &FILTERS)
+}
+
+pub(crate) fn optical_material(name: &[u8]) -> Option<OpticalKind> {
+    if has_prefix(name, &FILTERS[..3]) {
+        Some(OpticalKind::Pod)
+    } else {
+        has_prefix(name, &FILTERS[3..]).then_some(OpticalKind::Cover)
+    }
+}
+
+fn has_prefix(name: &[u8], filters: &[&[u8]]) -> bool {
+    filters.iter().any(|filter| {
+        name.get(..filter.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(filter))
     })
 }
@@ -51,16 +64,20 @@ impl Bank {
         }
     }
     fn unique_texture(&self) -> Result<String, String> {
+        self.unique_suffix(SUFFIX)
+    }
+
+    fn unique_suffix(&self, suffix: &str) -> Result<String, String> {
         let matches: Vec<_> = self
             .ids
             .as_ref()
             .map_err(Clone::clone)?
             .iter()
-            .filter(|id| id.contains(SUFFIX))
+            .filter(|id| id.contains(suffix))
             .collect();
         match matches.as_slice() {
             [id] => Ok((*id).clone()),
-            [] => Err("general bank has no source-substring emissive resource".into()),
+            [] => Err(format!("general bank has no source-substring resource {suffix:?}")),
             _ => Err("ambiguous general-bank resources: original bucket ordering unproved".into()),
         }
     }
@@ -69,7 +86,34 @@ impl Bank {
 struct Binding {
     group: String,
     texture: Result<String, String>,
+    optical: Option<OpticalBinding>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpticalKind {
+    Pod,
+    Cover,
+}
+
+#[derive(Debug)]
+struct OpticalBinding {
+    kind: OpticalKind,
+    environment: [f32; 3],
+    normal_declared: bool,
+}
+
+pub(crate) struct OpticalReceipt {
+    pub(crate) kind: OpticalKind,
+    pub(crate) geometry: String,
+    pub(crate) material: String,
+    pub(crate) lod: u8,
+    pub(crate) palette: u32,
+    pub(crate) diffuse: BankKey,
+    pub(crate) packed: BankKey,
+    pub(crate) normal: Result<Option<BankKey>, String>,
+    pub(crate) environment: [f32; 3],
+}
+
 /// Actual bank identity; same-named high/low resources are distinct.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct BankKey {
@@ -108,11 +152,51 @@ impl Package {
     }
     fn section_key(&self, draw: &str, joint: &str, material: &str) -> Result<Option<&crate::lamp_sections::Section>, String> {
         let Some(raw_material) = material.strip_prefix(&self.namespace) else { return Ok(None) };
-        let matches: Vec<_> = self.sections.as_ref().map_err(Clone::clone)?.iter().filter(|s| s.draw == draw && s.joint == joint && s.material == raw_material).collect();
-        if matches.len() > 1 { return Err("ambiguous admitted lamp draw metadata".into()); }
-        let Some(section) = matches.first() else { return Ok(None) };
+        let Some(section) = self.raw_section(draw, joint, raw_material)? else { return Ok(None) };
         if self.texture_key(material)?.is_none() { return Ok(None) }
-        Ok(Some(*section))
+        Ok(Some(section))
+    }
+
+    fn raw_section(&self, draw: &str, joint: &str, raw_material: &str) -> Result<Option<&crate::lamp_sections::Section>, String> {
+        let matches: Vec<_> = self.sections.as_ref().map_err(Clone::clone)?.iter().filter(|s| s.draw == draw && s.joint == joint && s.material == raw_material).collect();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [section] => Ok(Some(*section)),
+            _ => Err("ambiguous admitted lamp draw metadata".into()),
+        }
+    }
+
+    pub(crate) fn optical_receipt(&self, part: &crate::Part) -> Result<Option<OpticalReceipt>, String> {
+        let Some(raw) = part.material.strip_prefix(&self.namespace).filter(|raw| eligible(raw)) else {
+            return Ok(None);
+        };
+        let Some(optical) = self.materials.as_ref().map_err(Clone::clone)?.get(raw)
+            .and_then(|binding| binding.optical.as_ref()) else {
+            return Ok(None);
+        };
+        let Some(section) = self.raw_section(&part.name, &part.joint, raw)? else {
+            return Ok(None);
+        };
+        let key = |suffix| self.bank.unique_suffix(suffix).map(|resource| BankKey {
+            source: self.bank.source.clone(),
+            resource,
+        });
+        let normal = if optical.normal_declared {
+            key(NORMAL_SUFFIX).map(Some)
+        } else {
+            Err("expected one exact TNormalMap texture declaration".into())
+        };
+        Ok(Some(OpticalReceipt {
+            kind: optical.kind,
+            geometry: self.source.clone(),
+            material: raw.to_owned(),
+            lod: section.lod,
+            palette: section.palette,
+            diffuse: key("_lights.")?,
+            packed: key("_lights_m1.")?,
+            normal,
+            environment: optical.environment,
+        }))
     }
     pub(crate) fn receipt(&self, part: &crate::Part) -> Result<Option<Receipt>, String> {
         self.receipt_key(&part.name, &part.joint, &part.material)
@@ -226,6 +310,24 @@ fn associations(tree: &pssg::Tree<'_>, bank: &Bank) -> Result<BTreeMap<String, B
         let declarations = groups
             .get(shader.group)
             .ok_or("source shader group unavailable")?;
+        let declares_texture = |name: &[u8]| {
+            let mut matching = declarations.iter().filter(|(candidate, _)| *candidate == name);
+            matching.next().is_some_and(|(_, kind)| *kind == b"texture") && matching.next().is_none()
+        };
+        let optical = match shader.group {
+            b"car_light_pod.fx" => Some(OpticalKind::Pod),
+            b"car_light_glass.fx" => Some(OpticalKind::Cover),
+            _ => None,
+        }
+        .filter(|_| declares_texture(b"TDiffuseAlphaMap") && declares_texture(b"TDustMap"))
+        .and_then(|kind| match shader.values.get(b"EnvironmentColour".as_slice()).map(Vec::as_slice) {
+            Some([red, green, blue, ..]) => Some(OpticalBinding {
+                kind,
+                environment: [*red, *green, *blue],
+                normal_declared: declares_texture(NORMAL_SAMPLER),
+            }),
+            _ => None,
+        });
         let matching: Vec<_> = declarations
             .iter()
             .filter(|(name, _)| *name == SAMPLER.as_bytes())
@@ -242,6 +344,7 @@ fn associations(tree: &pssg::Tree<'_>, bank: &Bank) -> Result<BTreeMap<String, B
                 Binding {
                     group: text(shader.group)?,
                     texture,
+                    optical,
                 },
             )
             .is_some()
@@ -459,6 +562,64 @@ mod tests {
         let absent = package("Head Lights Glass", None, &["source_lights_on.tga"]).with_sections(Ok(vec![section]));
         assert!(absent.section_key("actual_draw", "x0_light_glass_fl", "Head Lights Glass").is_err());
     }
+
+    #[test]
+    fn optical_pod_normal_uses_the_receipts_own_bank_and_exact_substring() {
+        let material = "Rear Lights Pod";
+        let part = crate::Part {
+            name: "draw".into(),
+            joint: "joint".into(),
+            material: format!("car3/{material}"),
+            mesh: bevy::prelude::Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            ),
+            matrices: vec![],
+            wheel: None,
+        };
+        let section = crate::lamp_sections::Section {
+            semantic: 108,
+            palette: 9,
+            role: crate::lamp_sections::Role::Front,
+            cluster: 0,
+            lod: 2,
+            node: 3,
+            bundle: "LOD2_".into(),
+            draw: part.name.clone(),
+            material: material.into(),
+            joint: part.joint.clone(),
+        };
+        let receipt = |kind, declared, normals: &[&str]| {
+            let mut resources = vec!["bank_lights.tga", "bank_lights_on.tga", "bank_lights_m1.tga"];
+            resources.extend_from_slice(normals);
+            let mut package = package(material, Some((SAMPLER, "texture")), &resources)
+                .with_sections(Ok(vec![section.clone()]))
+                .in_namespace("car3/");
+            package.source = "source_lowLOD.pssg".into();
+            package.bank.source = "source_gen_low.pssg".into();
+            let binding = package.materials.as_mut().unwrap().get_mut(material).unwrap();
+            binding.optical = Some(OpticalBinding {
+                kind,
+                environment: [1.; 3],
+                normal_declared: declared,
+            });
+            package.optical_receipt(&part).unwrap().unwrap()
+        };
+
+        let normal = "different_prefix_lights_nm.custom.extra";
+        let admitted = receipt(OpticalKind::Pod, true, &[normal]);
+        assert_eq!((admitted.lod, admitted.palette), (2, 9));
+        let key = admitted.normal.unwrap().unwrap();
+        assert_eq!(key.source, "source_gen_low.pssg");
+        assert_eq!(key.resource, normal);
+        assert!(receipt(OpticalKind::Pod, true, &[]).normal.is_err());
+        assert!(receipt(OpticalKind::Pod, true, &["bank_LIGHTS_NM.tga"]).normal.is_err());
+        assert!(receipt(OpticalKind::Pod, true, &[normal, normal]).normal.is_err());
+        assert!(receipt(OpticalKind::Pod, false, &[normal]).normal.is_err());
+        assert_eq!(receipt(OpticalKind::Cover, true, &[normal]).normal.unwrap().unwrap().resource, normal);
+        assert!(receipt(OpticalKind::Cover, false, &[normal]).normal.is_err());
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn purchased_packages_declare_and_uniquely_resolve_source_filtered_materials() {

@@ -1,6 +1,8 @@
 """Current binary, input, repeat, guard and source-coefficient handoff audit."""
 import argparse,ast,json
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_physical_material as m
 def main():
     p=argparse.ArgumentParser();p.add_argument('output',type=Path);p.add_argument('reports',type=Path,nargs='+');a=p.parse_args()

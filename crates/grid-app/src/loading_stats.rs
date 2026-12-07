@@ -7,7 +7,7 @@
 //!   the current mode's and its statistic gives a value. The valid ones are
 //!   shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
 //!   in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
-//!   object; it reads the three facts the career save counts ([`Stats`]) and
+//!   object; it reads the supported facts from the career save ([`Stats`]) and
 //!   leaves the other slots invalid [I]. Mode bit 2 (career) is taken as "a
 //!   career save exists" [I]; the drift, touge and Le Mans bits stay clear.
 //! - When [D 0x52B970, 0x5048D0, 0x504A30, 0x504AC0]: the cycle of [`Cycle`],
@@ -28,6 +28,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use grid_formats::{osd, osd_glyph, pssg, texture};
+use grid_tools::career::data::Catalogue;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -94,13 +95,15 @@ pub const SLOTS: [Slot; 38] = [
 ];
 
 /// What the port counts of the player's profile: the career save's numbers.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     /// A career save exists (mode bit 2 [I]).
     pub career: bool,
     pub wins: i32,
     pub cars: usize,
     pub offers: usize,
+    /// Localized name key and the number of licences held (including Rookie).
+    pub licence: Option<(String, i32)>,
 }
 
 impl Stats {
@@ -110,10 +113,19 @@ impl Stats {
     }
 
     /// Reads the career save in `dir`, if any.
-    pub fn read(dir: &Path) -> Stats {
-        match grid_tools::career::save::load(&dir.join(crate::career_screen::SAVE)) {
-            Ok(c) => Stats { career: true, wins: c.races_won, cars: c.cars.len(), offers: c.completed_offers.len() },
-            Err(_) => Stats::default(),
+    pub fn read(dir: &Path, root: &Path) -> Stats {
+        let Ok(career) = grid_tools::career::save::load(&dir.join(crate::career_screen::SAVE)) else {
+            return Stats::default();
+        };
+        let licence = career.team_founded.then(|| Catalogue::load(root).ok()).flatten().and_then(|cat| {
+            career.last_licence_key(&cat).map(|key| (key, career.licences_held(&cat)))
+        });
+        Stats {
+            career: true,
+            wins: career.races_won,
+            cars: career.cars.len(),
+            offers: career.completed_offers.len(),
+            licence,
         }
     }
 
@@ -127,6 +139,7 @@ impl Stats {
             "owned_cars" if self.career => Some([Some(self.cars.to_string()), None]),
             // The offers' earnings are not counted [I].
             "driver_offers" if self.career => Some([Some(self.offers.to_string()), None]),
+            "license" => self.licence.as_ref().map(|(key, held)| [Some(key.clone()), Some(held.to_string())]),
             _ => None,
         }
     }
@@ -136,6 +149,13 @@ impl Stats {
 pub fn texts(i: usize, stats: &Stats, label: &dyn Fn(&str) -> String) -> Option<[String; 3]> {
     let s = SLOTS[i];
     let [body, details] = stats.values(i)?;
+    if s.name == "license" {
+        return Some([
+            label("fact_license_header"),
+            label(body.as_deref()?),
+            label("fact_license_details").replace("[VALUE]", details.as_deref()?).replace("[TOTAL]", "10"),
+        ]);
+    }
     let fill = |suffix: &str, value: Option<String>| match value {
         Some(v) => label(&format!("fact_{}_{suffix}", s.name)).replace("[VALUE]", &v),
         None => String::new(),
@@ -485,7 +505,7 @@ pub fn install(
         by_name.insert(l.layout.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{path}: {e}"))?));
     }
     let fonts = lines.iter().map(|l| by_name[&l.layout.font].clone()).collect();
-    let stats = Stats::read(crate::settings::data_dir());
+    let stats = Stats::read(crate::settings::data_dir(), root);
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32);
     let mut rand = Rand(seed);
     let facts: Vec<[String; 3]> =
@@ -675,7 +695,7 @@ mod tests {
         assert_eq!(texts(5, &none, &label).unwrap(), ["Career History".to_owned(), "0 wins".into(), String::new()]);
         assert!(texts(6, &none, &label).is_none());
         // A save: the three counted facts, shuffled.
-        let save = Stats { career: true, wins: 4, cars: 2, offers: 7 };
+        let save = Stats { career: true, wins: 4, cars: 2, offers: 7, licence: None };
         assert_eq!(save.mask(), 3);
         let mut o = order(&save, &mut Rand(1));
         o.sort();
@@ -683,6 +703,19 @@ mod tests {
         assert_eq!(texts(6, &save, &label).unwrap()[1], "2 owned");
         // Mask 1 slots without a statistic stay out (top speed, biggest drift).
         assert!(save.values(1).is_none() && save.values(32).is_none());
+    }
+
+    #[test]
+    fn last_licence_uses_the_localized_name_and_fills_both_counts() {
+        let stats = Stats { career: true, licence: Some(("license_rookie".into(), 3)), ..Default::default() };
+        let label = |id: &str| match id {
+            "fact_license_header" => "Last Licence".to_owned(),
+            "license_rookie" => "Rookie".to_owned(),
+            "fact_license_details" => "Licences: [VALUE] / [TOTAL]".to_owned(),
+            _ => panic!("unexpected label {id}"),
+        };
+        assert!(order(&stats, &mut Rand(7)).contains(&29));
+        assert_eq!(texts(29, &stats, &label).unwrap(), ["Last Licence", "Rookie", "Licences: 3 / 10"]);
     }
 
     #[test]

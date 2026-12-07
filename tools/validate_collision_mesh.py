@@ -1,6 +1,8 @@
 """Whole original mesh construction, source topology and complete owned bytes."""
 import argparse,csv,hashlib,itertools,json,math,random,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_binxml import decode
 from validate_wheel_geometry import layout
 from validate_physical_constructor import fixture as physical_fixture

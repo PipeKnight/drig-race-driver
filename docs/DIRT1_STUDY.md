@@ -9,6 +9,8 @@ The rules (owner, 2026-11-24 and 2026-12-02):
 - `DiRT.exe` may be run, but only for this DLL check, and only from a mirror; the install stays untouched.
 - Evidence stays under ignored `local/dirt1/`.
 
+**Status (2026-12-02, after the study).** The owner removed the DiRT 1 install and the GOG GRID install on 2026-12-02. Their mirrors were deleted ([F1115](../log/F1115.md)), so a retest of either needs a reinstall. Last verified: the release v0.3.1 DLL on GOG GRID and Steam GRID ([F1110](../log/F1110.md)), and the `cpu_cores` fix on DiRT 1 with the tested local build (3.6). Neither release DLL, v0.3.0 or v0.3.1, was ever run on DiRT 1.
+
 Markers: **[O]** is an observation from the files or a run. **[I]** is an interpretation that they do not prove.
 
 ## 1. The install [O]
@@ -180,3 +182,9 @@ The owner asked whether the proxy works with the GOG version of GRID. Install `C
 A Windows Firewall prompt for the GOG mirror's exe (`PickerHost FirewallNotificationDialogServer`, from 11:29) kept the foreground during GOG2 and S1. The owner answered it, and GOG4 and S2 then covered menus and a race.
 
 **[I]** With the `gog-packed` DLL both versions run under code page 65001: GOG through the run-time lookup, Steam through the header import table as before. The CI-built v0.3.1 release DLL itself passed on both versions (GOG5, S3; [F1110](../log/F1110.md)).
+
+### 3.8 Installs removed (2026-12-02)
+
+After the v0.3.1 runs the owner deleted `C:\gog games` (GOG GRID) and removed DiRT 1 (`C:\Program Files (x86)\Codemasters\DiRT`); Dirt 3 stays. The mirrors `local/gog/mirror` and `local/dirt1/mirror` were removed: junctions first with `rmdir`, then the copies. Run folders, backups, DLL builds and the fork clone are kept. GOG support of the proxy was last verified with release v0.3.1 ([F1110](../log/F1110.md)). A GOG or DiRT 1 retest needs a reinstall and a new mirror (`mirror.py` in `local/gog/run` and `local/dirt1/run`).
+
+**[O]** The coordinator found that the owner's GRID save folder `Documents\Codemasters\GRID` vanished at 14:11:20, the second `C:\gog games` was deleted. It was restored from the 09:08 backup. The launchers used here no longer delete that folder or restore a fixed old backup. They snapshot the live folder at run start and put that same state back at the end, file by file ([F1115](../log/F1115.md)).

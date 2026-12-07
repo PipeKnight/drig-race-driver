@@ -265,6 +265,10 @@ pub(crate) fn automatic_selected(driving:bool,rendered:bool,ground:bool,groups:b
     driving&&rendered&&ground&&groups&&!explicit
 }
 pub(crate) fn install_automatic(app:&mut App)->std::io::Result<()> {live::install_automatic(app)}
+#[cfg(feature = "dlaa")]
+pub(crate) use live::current_optical_smoke;
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct OpticalSmokePrepared;
 
 /// Off does not install resources, hooks, files or render commands.
 pub(crate) fn install(

@@ -122,8 +122,14 @@ fn ai_cars(catalogue: &Catalogue, career: &Career, event_id: i32, rng: &mut Mt) 
 ///   car is taken over and the hired team mate does not race.
 ///
 /// The player's car is `player_livery` (an own-team event: the port's
-/// AUTHORED choice; an offer: `driver_offer.vehicle_livery_id`). Not
-/// ported: the Ravenwest guest cars and Le Mans fields (`lemans_restrictions`).
+/// AUTHORED choice; an offer: `driver_offer.vehicle_livery_id`).
+///
+/// Guest group (0x673F20 → 0x664310, 0x66D350 with `hero` set) [V]: in an
+/// own-team event that [`Career::guests_due_in`], the drivers of
+/// [`Catalogue::guest_group`] then take over a drawn non-key team's cars as
+/// the player's group did, counting only cars whose vehicle has a `_hero`
+/// livery, and race in that livery ([`Catalogue::hero_livery`]) for their
+/// own team. Not ported: Le Mans fields (`lemans_restrictions`).
 pub fn field(
     catalogue: &Catalogue,
     career: &Career,
@@ -171,26 +177,7 @@ pub fn field(
     }
     let targets: Vec<usize> = match offer.and_then(|o| teams.get(&o.team_id)) {
         Some(own) => own.iter().take(1).copied().collect(),
-        None => {
-            let cand: Vec<&Vec<usize>> = teams.values().filter(|v| v.len() >= group.len()).collect();
-            if cand.is_empty() {
-                // Each member takes a random eligible car.
-                let mut pool: Vec<usize> = teams.values().flatten().copied().collect();
-                pool.sort_unstable();
-                let mut out = Vec::new();
-                for _ in 0..group.len() {
-                    if pool.is_empty() {
-                        break;
-                    }
-                    let k = rng.range(0, pool.len() as u32) as usize % pool.len();
-                    out.push(pool.remove(k));
-                }
-                out
-            } else {
-                let k = rng.range(0, cand.len() as u32) as usize % cand.len();
-                cand[k].iter().take(group.len()).copied().collect()
-            }
-        }
+        None => team_draw(&teams, group.len(), rng),
     };
     for (member, &i) in group.into_iter().zip(&targets) {
         let team_id = cars[i].team_id;
@@ -201,6 +188,9 @@ pub fn field(
             ..member
         };
     }
+    if offer.is_none() && career.guests_due_in(catalogue, event_id) {
+        place_guests(catalogue, &mut cars, rng);
+    }
     if let Some(p) = cars.iter().position(|c| c.entrant == Entrant::Player) {
         let player = cars.remove(p);
         cars.insert(0, player);
@@ -208,6 +198,56 @@ pub fn field(
         cars.insert(0, player_car(player_livery));
     }
     cars
+}
+
+/// The 0x66D350 draw [V]: the lowest-index `n` cars of a team drawn among
+/// the teams with at least `n` eligible cars; without such a team each
+/// member takes a random eligible car.
+fn team_draw(teams: &BTreeMap<i32, Vec<usize>>, n: usize, rng: &mut Mt) -> Vec<usize> {
+    let cand: Vec<&Vec<usize>> = teams.values().filter(|v| v.len() >= n).collect();
+    if cand.is_empty() {
+        let mut pool: Vec<usize> = teams.values().flatten().copied().collect();
+        pool.sort_unstable();
+        let mut out = Vec::new();
+        for _ in 0..n {
+            if pool.is_empty() {
+                break;
+            }
+            let k = rng.range(0, pool.len() as u32) as usize % pool.len();
+            out.push(pool.remove(k));
+        }
+        out
+    } else {
+        let k = rng.range(0, cand.len() as u32) as usize % cand.len();
+        cand[k].iter().take(n).copied().collect()
+    }
+}
+
+/// The guest group's takeover (0x66D350, `include_key` clear, `hero` set)
+/// [V]: AI cars of normal teams whose vehicle has a `_hero` livery.
+fn place_guests(catalogue: &Catalogue, cars: &mut [FieldCar], rng: &mut Mt) {
+    let (team, drivers) = catalogue.guest_group();
+    if drivers.is_empty() {
+        return;
+    }
+    let mut teams: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+    for (i, c) in cars.iter().enumerate() {
+        let kind = catalogue.team_types.get(&c.team_id).copied().unwrap_or(1);
+        let hero = catalogue.liveries.get(&c.livery_id).and_then(|l| catalogue.hero_livery(l.0));
+        if matches!(c.entrant, Entrant::Ai { .. }) && !matches!(kind, 2 | 3) && hero.is_some() {
+            teams.entry(c.team_id).or_default().push(i);
+        }
+    }
+    for (driver, i) in drivers.iter().zip(team_draw(&teams, drivers.len(), rng)) {
+        let vehicle = catalogue.liveries.get(&cars[i].livery_id).map_or(0, |l| l.0);
+        cars[i] = FieldCar {
+            entrant: Entrant::Ai { driver: *driver, team },
+            driver_id: Some(*driver),
+            team_id: team,
+            livery_id: catalogue.hero_livery(vehicle).unwrap_or(cars[i].livery_id),
+            skill: catalogue.drivers.get(driver).map_or(0.5, |d| d.skill),
+        };
+    }
 }
 
 fn player_car(livery_id: i32) -> FieldCar {

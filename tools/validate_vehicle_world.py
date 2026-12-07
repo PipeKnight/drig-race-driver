@@ -5,6 +5,8 @@ physical, contact pool, group and solver state is retained without resets.
 """
 import argparse,json,random,re,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_wheel_physical_handoff as hand
 from validate_main_contact_response import uget,uput,fget,fput
 w=hand.w;b=w.b;PO=hand.PO;TAIL=w.RECORD;RECORD=TAIL+3500

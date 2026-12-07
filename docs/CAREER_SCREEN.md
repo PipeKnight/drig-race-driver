@@ -68,10 +68,11 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
    - bmw_si_tour on a first entry: Nürburgring Sprint (3 laps), then GP reverse (2 laps).
 2. **Field** (F474, [V 0x673F20, 0x663D40, 0x66D350], §12.2): `career::field::field`, built once when the event is entered.
    - One AI car per `event_driver` row (driver, team, livery); 20 cars in bmw_si_tour.
-   - The player and the hired team mate take over the two lowest-index cars of a team drawn among the non-key teams with enough cars. The team mate keeps that car's livery; the player drives the event's first raceable model in livery 0 (AUTHORED).
+   - The player and the hired team mate take over the two lowest-index cars of a team drawn among the non-key teams with enough cars. The team mate keeps that car's livery; the player drives the car chosen on Select Car in the team livery (F798), or in the mod livery chosen for that model on the Car page (F1134); [I] the original's entry (0x664030) sets neither and its setter was not traced.
    - A team mate who is one of the event's drivers gives that seat to an `event_legend` driver.
    - AUTHORED: an AI car whose model the port cannot race drives the player's model in livery 0.
-   - Not ported: the Ravenwest guest cars, Le Mans selection fields.
+   - Ravenwest guest cars (F1134, CAREER_RESEARCH §12.2): once a rank has a finished event, the drivers of the first `primary_key` team take over a team's cars in `_hero` liveries until an event with them in the field is finished.
+   - Not ported: Le Mans selection fields. In the original a Le Mans field (0x663860) gives every AI car its `lemans_restrictions.driver_id`, so the team-sum rule of F793 applies to it too [D static]; the port does not build these fields (`career::field`), so this has not been checked in a run (F1000; L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
    - The AI is the free race's: `difficulty 0.606` (Normal) and `catchup = on` (F439).
 3. **Grid** (F474, [V 0x5C7D40]): `career::field::grid` per race.
    - The player's slot from the race's pool row (`player_grid_position_base/range`).
@@ -199,6 +200,9 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 - Team Rankings: place, team, season earnings; table title `team_leaderboard_table_title` with `driver_leaderboard_table_title1` (After N Events, N = the season's counted entries [I]).
 - 12 rows on show (`IBLeaderboardList visible_items=12`); a page opens, and Find puts the found row, 7th from the top (`find_offset=6`) [D]. Previous and Next stand in for the list's scrolling (AUTHORED). The player's row starts with `>`.
 - After End Of Season the two pages come before `Career::end_season`, which returns the team earnings to 0 (the original's flow: `season_end_info`, `eos_driver_leaderboard`, `eos_team_leaderboard`, `season_start_info` [D]).
+- **Hire driver** (F1134, [V 0x546ED0]): the in-season Driver Rankings show a Hire driver row while the team has a free team mate slot; it lists the drivers on show (not the player or the team mate). Picking one is turned down (`leaderboards_driver_not_hireable` with one of three lines), fails for money, or hires him at once as the Team Mate page does (the original confirms on its team mate screen). Rules: CAREER_RESEARCH §7.
+- **Speech** (F1134, [V 0x59B3B0]): opening the in-season Driver Rankings picks the milestone or climbing line and saves the best place (`lb_best_driver`); the port logs `event=speech name=...` and plays nothing.
+- **Livery** (F1134): the Car page of a model a mod adds liveries for has a Livery row stepping through the team livery and each mod livery; the choice is saved per model (`mod_livery` lines) and the player's car in that model wears it (docs/MODS.md section 5).
 - Checks: the ignored test `a_seeded_season_walks_le_mans_and_the_season_screens` walks End Of Season → Driver Rankings → Team Rankings → EndSeason; `tools/career_loop_smoke.ps1 -Season` expects `page=rankings:drivers:` and `page=rankings:teams:`.
 
 ## International head-to-head unlock (F514)
@@ -281,6 +285,6 @@ A win also pays the rookie Team Win Bonus of 20,000 (§3.1), because each AI car
 
 ## Not done
 
-- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the Rankings pages' hire button (`driver_leaderboard_purchase_driver`) and leaderboard speech, and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
-- The Ravenwest guest cars, Le Mans selection fields (`lemans_restrictions`) and the original's player car and livery choice in an own-team field.
+- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
+- Le Mans selection fields (`lemans_restrictions`; the original gives each AI car its `driver_id`, F793, unverified in a run since F1000); where the original sets the player's car and livery in an own-team field (not traced).
 - Flashback limits per difficulty and pro mode's restart ban (§8).

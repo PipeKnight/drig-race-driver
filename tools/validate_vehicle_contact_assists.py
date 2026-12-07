@@ -1,6 +1,9 @@
 """Source vectors/contact/grip/forces through their actual following assist interval."""
 import math
 import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_contact_force as base
 import validate_vehicle_contact_update as vectors
 

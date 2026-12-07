@@ -1,0 +1,12 @@
+DRIG binaural headphone mode ("3D headphones (HRTF)", [sound] hrtf)
+
+The binaural renderer (crates/grid-tools/src/binaural.rs) uses no third-party HRIR
+data set, HRTF library or measured head-related impulse responses. Its head model is
+DRIG's own code under DRIG's licence (GPL-3.0-or-later), built from formulas published in
+the structural-model literature, with DRIG's own constants:
+- interaural time difference: Woodworth's spherical-head formula (1938);
+- head shadow: the one-pole/one-zero form of Brown and Duda, "A structural model for
+  binaural sound synthesis" (IEEE Trans. Speech and Audio Processing, 1998);
+- directional bands and the pinna notch: Blauert, "Spatial Hearing" (directional bands).
+No licence notice is required for these; this file records that none is used, so that a
+later change adding measured HRIR data adds its licence here.

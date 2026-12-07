@@ -5,6 +5,8 @@ import json
 import math
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_ground_queries import prepare, closest
 
 

@@ -6,6 +6,8 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_damage_region import record as region_record, expected as region_expected
 
 SOURCE=Path('local/behavior/damage-boxes-20261013-final-01/source.state.bin')

@@ -123,7 +123,27 @@ pub struct Leaderboards {
     pub teams: Vec<Entry>,
     /// The seed of the next update (+0x3D98) [V].
     pub counter: u32,
+    /// The player's best Driver Rankings place so far, 0-based: the
+    /// `best_driver_leaderboard_pos` data of the leaderboard speech
+    /// (99999 = none in the original) [V 0x59B3B0]. [I] Kept in the career
+    /// save; where the original stores it was not traced.
+    pub best_driver: Option<u32>,
 }
+
+/// The Driver Rankings speech (`StateDriverLeaderboardSpeech`
+/// `speech_driver_leaderboard`, states.xml) [D]: the line for a climb of at
+/// least [`MIN_GAIN_FOR_SPEECH`] places.
+pub const DRIVER_CLIMBING_SPEECH: &str = "Leaderboard_Driver_Climbing";
+/// `minimumGainForSpeech` [D].
+pub const MIN_GAIN_FOR_SPEECH: u32 = 6;
+/// The `Milestones` (`rank value` 1, 10, 20, 50; the loader 0x5A1970 stores
+/// value − 1, so 0-based places) [D].
+pub const DRIVER_MILESTONES: [(u32, &str); 4] = [
+    (0, "Leaderboard_Driver_Top"),
+    (9, "Leaderboard_Driver_Top_10"),
+    (19, "Leaderboard_Driver_Top_20"),
+    (49, "Leaderboard_Driver_Top_50"),
+];
 
 /// What one update adds (the arguments of 0x665560 / 0x665890).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -301,6 +321,38 @@ impl Leaderboards {
         if !u.drivers_only {
             sort_and_rank(&mut self.teams);
         }
+    }
+
+    /// The player's Driver Rankings place, 0-based (`None` before the team
+    /// is founded).
+    pub fn player_place(&self) -> Option<u32> {
+        self.drivers.iter().find(|e| e.id == PLAYER).map(|e| e.rank)
+    }
+
+    /// The leaderboard speech's choice on entering Driver Rankings
+    /// (0x59B3B0) [V]: with no best place yet it only records the current
+    /// one. After a climb it picks the first milestone at or below the
+    /// current place when the best place was below that milestone, else
+    /// the climbing line for a gain of at least [`MIN_GAIN_FOR_SPEECH`];
+    /// the best place then becomes the current one. Without a climb the
+    /// best place stays.
+    pub fn driver_speech(&mut self) -> Option<&'static str> {
+        let current = self.player_place()?;
+        let Some(best) = self.best_driver else {
+            self.best_driver = Some(current);
+            return None;
+        };
+        if current >= best {
+            return None;
+        }
+        self.best_driver = Some(current);
+        // The walk stops at the first milestone the current place reaches.
+        if let Some(&(place, speech)) = DRIVER_MILESTONES.iter().find(|(m, _)| current <= *m)
+            && place < best
+        {
+            return Some(speech);
+        }
+        (best - current >= MIN_GAIN_FOR_SPEECH).then_some(DRIVER_CLIMBING_SPEECH)
     }
 
     /// Season end (0x665BA0): every team's earnings, place and change return

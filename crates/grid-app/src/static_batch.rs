@@ -13,6 +13,7 @@
 //! again (a restart). Foliage that faces the camera, car parts and pieces keep
 //! their own entities. Common build; `GRID_STATIC_BATCH=0` keeps every part
 //! separate (comparisons).
+use crate::car_reflection_overlay::paint_normal::{HIGH_AXIS, LOW_AXIS};
 use crate::track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT, SourcePart, SurfaceMaterial};
 use bevy::{
     camera::{
@@ -55,9 +56,13 @@ pub fn install(app: &mut App) {
     }
     app.add_systems(
         PostStartup,
-        (merge::<StandardMaterial>, merge::<SurfaceMaterial>, merge::<crate::foundation_backing::RawMaterial>)
+        (merge::<StandardMaterial>, merge::<SurfaceMaterial>, merge::<crate::foundation_backing::RawMaterial>,
+            merge::<crate::mapped_ornament::MappedMaterial>,
+            merge::<crate::mapped_ornament::ambient_main::AmbientMaterial>)
             .chain()
-            .after(crate::track_surface::attach),
+            .after(crate::track_surface::attach)
+            .after(crate::mapped_ornament::attach)
+            .after(crate::mapped_ornament::ambient_main::attach),
     )
     .add_systems(
         PostUpdate,
@@ -86,7 +91,7 @@ type Plain = (
     Without<VisibilityRange>,
 );
 
-pub(crate) const ATTRIBUTES: [MeshVertexAttributeId; 8] = [
+pub(crate) const ATTRIBUTES: [MeshVertexAttributeId; 10] = [
     Mesh::ATTRIBUTE_POSITION.id,
     Mesh::ATTRIBUTE_NORMAL.id,
     Mesh::ATTRIBUTE_UV_0.id,
@@ -95,6 +100,8 @@ pub(crate) const ATTRIBUTES: [MeshVertexAttributeId; 8] = [
     Mesh::ATTRIBUTE_TANGENT.id,
     SOURCE_TANGENT.id,
     SOURCE_BINORMAL.id,
+    HIGH_AXIS.id,
+    LOW_AXIS.id,
 ];
 
 #[derive(Hash, PartialEq, Eq)]
@@ -126,6 +133,7 @@ fn merge<M: Material>(
         return;
     };
     let cell_m = cell_metres();
+    let mapped_ornament = std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::MappedMaterial>();
     let mut groups: HashMap<Key, Vec<Part<M>>> = HashMap::new();
     let (mut blended, mut unsupported) = (0, 0);
     for (entity, name, mesh, material, transform, visibility, tag) in &parts {
@@ -154,6 +162,8 @@ fn merge<M: Material>(
         if source.primitive_topology() != PrimitiveTopology::TriangleList
             || source.indices().is_none()
             || vertices >= MAX_VERTICES
+            // The normal-mapped extension still uses the original local basis.
+            || (mapped_ornament && source.attribute(SOURCE_TANGENT).is_some())
             || !layout.iter().all(|(a, f)| ATTRIBUTES.contains(a) && supported(*f))
         {
             unsupported += 1;
@@ -360,6 +370,7 @@ pub(crate) fn place(
     let m3 = Mat3::from_mat4(matrix);
     let normal = m3.inverse().transpose();
     let sign = m3.determinant().signum();
+    let paint_basis = source.attribute(HIGH_AXIS).is_some() || source.attribute(LOW_AXIS).is_some();
     layout
         .iter()
         .map(|(id, _)| {
@@ -391,13 +402,28 @@ pub(crate) fn place(
                             .collect(),
                     )
                 }
+                // Only paint's saved axes are still in joint space. The
+                // scenery SOURCE_* lanes were placed by their loader.
+                VertexAttributeValues::Float32x3(v)
+                    if paint_basis && (*id == SOURCE_TANGENT.id || *id == SOURCE_BINORMAL.id) =>
+                {
+                    VertexAttributeValues::Float32x3(
+                        v.iter().map(|&axis| (m3 * Vec3::from_array(axis)).to_array()).collect(),
+                    )
+                }
+                VertexAttributeValues::Float32x4(v) if *id == HIGH_AXIS.id || *id == LOW_AXIS.id => {
+                    VertexAttributeValues::Float32x4(v.iter().map(|&[x, y, z, valid]| {
+                        let placed = m3 * Vec3::new(x, y, z);
+                        [placed.x, placed.y, placed.z, valid]
+                    }).collect())
+                }
                 other => other.clone(),
             }
         })
         .collect()
 }
 
-const ATTRIBUTE_BY_ID: [bevy::mesh::MeshVertexAttribute; 8] = [
+const ATTRIBUTE_BY_ID: [bevy::mesh::MeshVertexAttribute; 10] = [
     Mesh::ATTRIBUTE_POSITION,
     Mesh::ATTRIBUTE_NORMAL,
     Mesh::ATTRIBUTE_UV_0,
@@ -406,6 +432,8 @@ const ATTRIBUTE_BY_ID: [bevy::mesh::MeshVertexAttribute; 8] = [
     Mesh::ATTRIBUTE_TANGENT,
     SOURCE_TANGENT,
     SOURCE_BINORMAL,
+    HIGH_AXIS,
+    LOW_AXIS,
 ];
 
 /// Intact batches follow their props: a hidden prop's triangles leave the

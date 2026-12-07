@@ -1,6 +1,8 @@
 """Whole AD6C40 -> B77310 -> B7B850 against independently composed Rust groups."""
 import argparse,copy,json,random,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import ANALYSIS,private
 from validate_contact_bias import compare,execute
 from validate_world_physical_tick import read_cases,INPUT_SHA

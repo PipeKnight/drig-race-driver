@@ -164,11 +164,12 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [DYNAMIC_PROPS_RESEARCH.md](DYNAMIC_PROPS_RESEARCH.md) Dynamic and breakable trackside props (research) — Static research only: purchased Donington data (`route_0/objects.ens`, `objecttypes.pssg`, …
 - [GRAPHICS_AUDIT.md](GRAPHICS_AUDIT.md) Graphics audit: black textures, voids and wrong materials on every route — Owner's request (2026-11-09): check that no track has black textures and that water, shadows and the rest are drawn …
 - [GRAPHICS_DEFECTS.md](GRAPHICS_DEFECTS.md) Graphics defects and acceptance checks — Owner observations are evidence of defects, not proof of their cause.
-- [GRAPHICS_INTEGRATION.md](GRAPHICS_INTEGRATION.md) Graphics / engine integration — Current (4 November 2026, G381): ordinary enhanced reference/driving scenes with layered car and track materials use …
+- [GRAPHICS_INTEGRATION.md](GRAPHICS_INTEGRATION.md) Graphics / engine integration — The [ordinary graphics reference acceptance](ORDINARY_GRAPHICS_PARITY.md) records the December 2026 renderer, the …
 - [GRAPHICS_QUALITY_CONTRACT.md](GRAPHICS_QUALITY_CONTRACT.md) Visual quality and future renderer interfaces — Owner direction, 15 October 2026: preserve GRID 2008 atmosphere while improving the actual scene substantially.
 - [GRAPHICS_REMASTER.md](GRAPHICS_REMASTER.md) Lacetti / Donington graphics workstream — Current owner priority (15 October 2026): **image quality first; optimize later**.
 - [GRAPHICS_ROADMAP_RU.md](GRAPHICS_ROADMAP_RU.md) План улучшения графики GRID — 1.
 - [GRAPHICS_ROUTE_AUDIT.md](GRAPHICS_ROUTE_AUDIT.md) Graphics route audit — A rerunnable check of the normal playable picture on every raceable route.
+- [GRAPHICS_STATE_HISTORY.md](GRAPHICS_STATE_HISTORY.md) Graphics state history, G310–G376 — The Graphics bullets of [PROJECT_LOG.md](../PROJECT_LOG.md) "Current state" from 27 October to 1 November 2026, moved …
 - [GRASS_RENDERING.md](GRASS_RENDERING.md) Grass cutout/shading diagnosis — 17 October2026, owner-reported black dots/strokes in native4K far-view crops.
 - [GRID_IMAGE_FORMATION.md](GRID_IMAGE_FORMATION.md) Original GRID image formation: Donington research — Purchased inputs are read-only.
 - [GROUND_EFFECTS_RESEARCH.md](GROUND_EFFECTS_RESEARCH.md) Ground effects: skid marks, wheel kick-up and ground cover — Recorded 15 October 2026 (F306).
@@ -176,6 +177,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [LACETTI_GRAPHICS_MATERIALS.md](LACETTI_GRAPHICS_MATERIALS.md) Lacetti material response — 19.1.
 - [LIVERY_CAROUSEL.md](LIVERY_CAROUSEL.md) The livery designer's 3D pill carousel — 10 November 2026, Claude Code (F816).
 - [LOCAL_REFLECTIONS.md](LOCAL_REFLECTIONS.md) Local reflection experiment — Existing source sky IBL remains the verified default.
+- [ORDINARY_GRAPHICS_PARITY.md](ORDINARY_GRAPHICS_PARITY.md) Ordinary graphics reference acceptance — The owner accepted the F1164 result on 7 December 2026 after examining the matched crops and per-region figures.
 - [SCENE_HDR_PROBE.md](SCENE_HDR_PROBE.md) Static HDR scene reflection probe — Static scene capture, HDR readback and recognizable offscreen reflection are verified below.
 - [SOURCE_VEGETATION.md](SOURCE_VEGETATION.md) Donington source vegetation — 17 October2026.
 - [TEAM_LIVERY.md](TEAM_LIVERY.md) Team livery on the race cars — The livery a player designs for their own team (the career's livery page, CAREER_SCREEN.md "Season end, Le Mans entry, …

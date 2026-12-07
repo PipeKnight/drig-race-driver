@@ -52,7 +52,11 @@ was tested").
 
 ## Building
 
-### Build host (WSL2 on the build PC)
+### Build host
+
+Use Ubuntu 22.04 for the public AppImage to keep the executable and bundled XKB
+libraries compatible with glibc 2.35. Install the distro packages
+`libxkbcommon-x11-0` and `libxcb-xkb1` in the build environment as well.
 
 Ubuntu 24.04 in WSL2. Build on the ext4 filesystem (`~/drig-build`), never on `/mnt/c`.
 

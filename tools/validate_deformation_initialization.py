@@ -5,6 +5,8 @@ import json
 import struct
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_deformation_layout as layout
 from prepare_deformation_initialization import configuration, SETTINGS
 from compare_source_deformation_layout import candidates, CAPTURES

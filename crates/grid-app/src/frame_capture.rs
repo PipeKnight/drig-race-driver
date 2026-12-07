@@ -15,14 +15,17 @@ pub(crate) struct Capture {
 pub(crate) type Sweeps<'w> = (Option<Res<'w, crowd_preview::Sweep>>, Option<Res<'w, graphics_audit::Sweep>>);
 
 // Separate ECS borrows for the bounded offscreen capture system.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn capture(
     mut commands: Commands,
     mut capture: ResMut<Capture>,
     mut exit: MessageWriter<AppExit>,
     driving: Option<Res<Driving>>,
     benchmark: Option<Res<graphics_benchmark::Benchmark>>,
-    (probe, warmup): (Option<Res<scene_probe::Cube>>, Option<Res<pipeline_warmup::Warmup>>),
+    (probe, warmup, ornament): (
+        Option<Res<scene_probe::Cube>>, Option<Res<pipeline_warmup::Warmup>>,
+        Option<Res<ornament_phase_witness::Witness>>,
+    ),
     graphics: Res<graphics::Settings>,
     (motion, (crowd_sweep, audit_sweep)): (Option<Res<motion_capture::Motion>>, Sweeps<'_>),
     motion_phase: Option<Res<skid_phase_ledger::Audit>>,
@@ -35,6 +38,10 @@ pub(crate) fn capture(
     replay: Option<Res<replay::Replay>>,
 ) {
     capture.frames += 1;
+    if ornament.as_ref().is_some_and(|audit| audit.failed()) {
+        exit.write(AppExit::error());
+        return;
+    }
     if crowd_sweep.as_ref().is_some_and(|s| s.failed()) { exit.write(AppExit::error()); return; }
     if audit_sweep.as_ref().is_some_and(|s| s.failed()) { exit.write(AppExit::error()); return; }
     if smoke_boundary.as_ref().is_some_and(|audit| audit.failed())
@@ -123,6 +130,7 @@ pub(crate) fn capture(
     }
     if capture.frames >= 180 && !capture.requested && motion.as_ref().is_none_or(|m| m.finished())
         && warmup.as_ref().is_none_or(|warm| warm.ready())
+        && ornament.as_ref().is_none_or(|audit| audit.ready())
         && crowd_sweep.as_ref().is_none_or(|s| s.finished())
         && audit_sweep.as_ref().is_none_or(|s| s.finished())
         && temporal.as_ref().is_none_or(|audit| audit.ready()) && colour_ready

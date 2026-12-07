@@ -191,8 +191,8 @@ final class ImportFlow {
         LinearLayout column = column(activity, "DRIG: your game files are needed");
         text(activity, column, "This app is an independent engine for Race Driver: GRID (2008) and "
                 + "carries no game data. It uses the files of your own copy of the game.\n\n"
-                + "1. On your PC, copy the GRID folder of your installation (Steam: "
-                + "steamapps\\common\\Grid) to this phone, for example over USB into "
+                + "1. On your PC, copy your installed Steam or GOG GRID folder "
+                + "to this phone, for example over USB into "
                 + "Documents/GRID. The whole folder works; the app reads only what it needs.\n"
                 + "2. Tap \"Choose GRID folder\" and pick that folder (the one with grid.exe, "
                 + "or the folder above it).\n"
@@ -208,8 +208,9 @@ final class ImportFlow {
     }
 
     private static void resumeScreen(LauncherActivity activity) {
-        long remaining = GridImporter.remainingBytes(dataDir, manifest);
-        long total = manifest.totalBytes();
+        GridImporter.Manifest selected = GridImporter.resumeManifest(dataDir, manifest);
+        long remaining = GridImporter.remainingBytes(dataDir, selected);
+        long total = selected.totalBytes();
         LinearLayout column = column(activity, "The last import did not finish");
         text(activity, column, "Copied " + megabytes(total - remaining) + " of "
                 + megabytes(total) + ". Continue from there with the same folder, or choose "
@@ -416,7 +417,8 @@ final class ImportFlow {
                                 + "Copy the whole GRID folder again and pick it.", items, false));
                 return;
             }
-            long remaining = GridImporter.remainingBytes(dataDir, manifest);
+            GridImporter.Manifest selected = check.manifest;
+            long remaining = GridImporter.remainingBytes(dataDir, selected);
             long free = dataDir.getUsableSpace();
             if (free < remaining + SPARE_BYTES) {
                 post(a -> problemList(a, "Not enough free space",
@@ -427,7 +429,7 @@ final class ImportFlow {
             }
             post(a -> progressScreen(a, "Copying the game data"));
             long[] lastShown = {0};
-            List<String> mismatches = GridImporter.copy(resolver, manifest, dataDir, acceptMismatches,
+            List<String> mismatches = GridImporter.copy(resolver, selected, dataDir, acceptMismatches,
                     (done, total, path) -> {
                         long now = System.nanoTime();
                         if (done == total || now - lastShown[0] > 100_000_000L) {
@@ -437,8 +439,8 @@ final class ImportFlow {
                     });
             if (!mismatches.isEmpty()) {
                 post(a -> problemList(a, "Some files differ from the expected version",
-                        "These files have the right size but other contents than the Steam version "
-                                + "this engine was made for. Copy them again from your installation, "
+                        "These files have the right size but differ from the supported installation. "
+                                + "Copy them again from your installation, "
                                 + "or use them anyway (the game may then fail to start):",
                         mismatches, true));
                 return;
@@ -450,7 +452,7 @@ final class ImportFlow {
                         + error, null, false));
                 return;
             }
-            GridImporter.finish(dataDir, manifest, settings);
+            GridImporter.finish(dataDir, selected, settings);
             Log.i(TAG, "import: done in " + (System.nanoTime() - started) / 1_000_000 + " ms"
                     + (acceptMismatches ? " (files with other contents accepted)" : ""));
             post(LauncherActivity::startGame);

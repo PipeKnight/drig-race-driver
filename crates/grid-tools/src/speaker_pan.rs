@@ -7,6 +7,9 @@
 //! is not in the game; this is the usual one]. The LFE channel stays silent, as OpenAL's
 //! 3D voices leave it. Every layout keeps a voice's total power at 2, the stereo centre's
 //! (1² + 1²), so switching layouts does not change the loudness.
+//!
+//! [`Layout::Binaural`] is not a device layout: the optional headphone mode (row 142 item 5,
+//! §43) pans the voices to `binaural`'s virtual speakers and renders those to two ears.
 
 /// The output's speaker arrangement, in the WAVEFORMATEXTENSIBLE channel order Windows
 /// and cpal use.
@@ -20,10 +23,13 @@ pub enum Layout {
     Surround51,
     /// FL FR FC LFE BL BR SL SR.
     Surround71,
+    /// The headphone mode's virtual speakers (`binaural::SPEAKERS`), rendered to stereo.
+    Binaural,
 }
 
-/// Channels at most (7.1).
-pub const MAX_CHANNELS: usize = 8;
+/// Channels at most (the binaural virtual speakers).
+pub const MAX_CHANNELS: usize = crate::binaural::CHANNELS;
+const _: () = assert!(MAX_CHANNELS >= 8);
 
 /// A voice's gain per output channel (the first `Layout::channels` are used).
 pub type Gains = [f32; MAX_CHANNELS];
@@ -55,6 +61,7 @@ impl Layout {
             Self::Quad => "quad",
             Self::Surround51 => "5.1",
             Self::Surround71 => "7.1",
+            Self::Binaural => "binaural",
         }
     }
     /// Each channel's speaker azimuth in degrees, clockwise from straight ahead (right
@@ -67,6 +74,7 @@ impl Layout {
             Self::Surround71 => {
                 &[Some(-30.), Some(30.), Some(0.), None, Some(-150.), Some(150.), Some(-90.), Some(90.)]
             }
+            Self::Binaural => &crate::binaural::AZIMUTHS,
         }
     }
     /// The channel gains of a voice at `listener` (listener space: x right, y up, z ahead;
@@ -78,6 +86,9 @@ impl Layout {
             let [l, r] = crate::audio_mix::pan_gains(listener);
             out[..2].copy_from_slice(&[l, r]);
             return out;
+        }
+        if self == Self::Binaural {
+            return crate::binaural::gains(listener);
         }
         let speakers = self.azimuths();
         let horizontal = listener[0].hypot(listener[2]);

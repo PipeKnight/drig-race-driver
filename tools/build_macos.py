@@ -182,6 +182,9 @@ def main():
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version,
             "CFBundleVersion": version,
+            "LSApplicationCategoryType": "public.app-category.games",
+            "GCSupportsGameMode": True,  # macOS 14 and 15
+            "LSSupportsGameMode": True,  # macOS 26 and later
             **({"CFBundleIconFile": "DRIG.icns"} if icon.is_file() else {}),
             "NSHighResolutionCapable": True,
         }, out)

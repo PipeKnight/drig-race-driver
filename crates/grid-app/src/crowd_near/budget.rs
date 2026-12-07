@@ -4,6 +4,9 @@ const FRAME_RATE: f32 = 20.0;
 const MAX_FRAMES: usize = 48;
 // About 10 MiB of mesh position/normal/UV attributes at the limit.
 pub(crate) const MAX_FRAME_VERTICES: usize = 320_000;
+// Regular spectators share their pose bank independently of race officials
+// and moving actors. Neither bank may exhaust the other's storage.
+pub(crate) const REGULAR_FRAME_VERTEX_LIMIT: usize = 320_000;
 
 pub(super) fn frame_count(duration: f32) -> Option<usize> {
     if !duration.is_finite() || duration <= 0.0 || duration > 60.0 {

@@ -11,7 +11,8 @@ pub mod state;
 pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
-    Career, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer, apply_event, apply_event_in_classes,
+    Career, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
+    apply_event, apply_event_in_classes, apply_retired_event,
 };
 
 #[cfg(test)]
@@ -345,6 +346,49 @@ mod tests {
     }
 
     #[test]
+    fn circuit_dnf_keeps_the_row_but_does_not_count_towards_payout() {
+        let cat = tiny();
+        let rival = ai(1);
+        let mut dnf = result(&[rival, P]);
+        dnf.order[1].finished = false;
+        let finish = result(&[P, rival]);
+        let event = cat.event(7).unwrap();
+        let points = &cat.points[&event.points_id];
+        for (races, expected_points, counted, expected_position) in [
+            ([dnf.clone(), dnf.clone()], 0, 0, None),
+            ([finish, dnf], 20, 1, Some(1)),
+        ] {
+            let rows = rules::event_standings(&cat, event.id, points, &races);
+            let player = rows.iter().find(|row| row.entrant == P).unwrap();
+            assert_eq!((player.points, player.races, player.wins), (expected_points, counted, counted));
+            let mut career = founded();
+            let payout = apply_event(&cat, &mut career, event.id, &races, &plain()).unwrap();
+            assert_eq!(payout.position, expected_position);
+            assert_eq!(career.event_results.get(&event.id).copied(), expected_position);
+            assert_eq!(payout.prize, expected_position.map_or(0, |pos| rules::prize(event, pos)));
+            if expected_position.is_none() {
+                assert_eq!((payout.money(), payout.reputation()), (0, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn retiring_the_event_keeps_earned_race_bonuses_without_a_placement() {
+        let cat = tiny();
+        let mut career = founded();
+        let mut race = result(&[P, ai(1)]);
+        race.flashbacks = Some(Flashbacks { used: 1, maximum: 3 });
+        let payout = apply_retired_event(&cat, &mut career, 7, &[race], &plain()).unwrap();
+
+        assert_eq!(payout.position, None);
+        assert_eq!(payout.prize, 0);
+        assert_eq!(payout.reputation(), 0);
+        assert_eq!(payout.team_win_bonus, 0);
+        assert_eq!(payout.flashback_bonus, 2000);
+        assert!(!career.event_results.contains_key(&7));
+    }
+
+    #[test]
     fn an_event_pays_prize_reputation_sponsors_and_drains_the_pot() {
         let cat = tiny();
         let mut c = founded();
@@ -492,6 +536,60 @@ mod tests {
     }
 
     #[test]
+    fn the_leaderboard_hire_button_follows_licence_rank_and_money() {
+        let cat = tiny();
+        let mut c = founded();
+        c.money = 5000;
+        // No team mate slot yet: greyed for everybody.
+        assert_eq!(c.leaderboard_hire(&cat, 8), LeaderboardHire::Unavailable);
+        c.reputation[Region::Europe as usize] = 80000;
+        assert_eq!(c.leaderboard_hire(&cat, leaderboard::PLAYER), LeaderboardHire::Unavailable);
+        // Not in the hireable pool.
+        assert_eq!(c.leaderboard_hire(&cat, 64), LeaderboardHire::Rejected);
+        assert_eq!(c.leaderboard_hire(&cat, 8), LeaderboardHire::InsufficientFunds);
+        c.money = 10000;
+        assert_eq!(c.leaderboard_hire(&cat, 8), LeaderboardHire::Hire);
+        // A driver above the player's rank in his region turns it down.
+        let mut pro = cat.clone();
+        pro.hireable[0].rank_id = 3;
+        assert_eq!(c.leaderboard_hire(&pro, 8), LeaderboardHire::Rejected);
+        c.reputation[Region::Europe as usize] = 250000;
+        assert_eq!(c.leaderboard_hire(&pro, 8), LeaderboardHire::Hire);
+        let mut lost = cat.clone();
+        lost.hireable[0].region_id = 9;
+        assert_eq!(c.leaderboard_hire(&lost, 8), LeaderboardHire::Rejected);
+        c.hire_driver(&cat, 8).unwrap();
+        assert_eq!(c.leaderboard_hire(&cat, 8), LeaderboardHire::Unavailable, "already the team mate");
+        // The popup line: drawn 1..3 until every licence is held, then 1.
+        assert_eq!(c.rejection_line(&cat, |_, hi| hi - 1), 3);
+        c.reputation[Region::UnitedStates as usize] = 1000000;
+        assert_eq!(c.licence_countdown(&cat), 0);
+        assert_eq!(c.rejection_line(&cat, |_, _| unreachable!()), 1);
+    }
+
+    #[test]
+    fn the_driver_leaderboard_speech_marks_milestones_and_big_climbs() {
+        let mut lb = leaderboard::Leaderboards::default();
+        let at = |lb: &mut leaderboard::Leaderboards, place: u32| {
+            lb.drivers = vec![leaderboard::Entry { id: leaderboard::PLAYER, value: 0, rank: place, change: 0 }];
+            lb.driver_speech()
+        };
+        assert_eq!(at(&mut lb, 120), None, "the first visit only stores the place");
+        assert_eq!(at(&mut lb, 116), None, "a gain of 4 is too small");
+        assert_eq!(at(&mut lb, 110), Some("Leaderboard_Driver_Climbing"));
+        assert_eq!(at(&mut lb, 112), None, "falling back keeps the best");
+        assert_eq!(lb.best_driver, Some(110));
+        assert_eq!(at(&mut lb, 49), Some("Leaderboard_Driver_Top_50"));
+        assert_eq!(at(&mut lb, 30), Some("Leaderboard_Driver_Climbing"), "inside the top 50 already");
+        assert_eq!(at(&mut lb, 26), None);
+        assert_eq!(at(&mut lb, 5), Some("Leaderboard_Driver_Top_10"), "the nearest milestone wins");
+        assert_eq!(at(&mut lb, 0), Some("Leaderboard_Driver_Top"));
+        assert_eq!(at(&mut lb, 0), None);
+        lb.drivers.clear();
+        assert_eq!(lb.driver_speech(), None, "no player entry yet");
+    }
+
+    #[test]
     fn races_are_drawn_by_order_then_by_layout_count_venues_first() {
         let cat = tiny();
         let pool = |tm: i32, order: i32| EventRace {
@@ -537,6 +635,74 @@ mod tests {
         let legend_or_overwritten = f.iter().any(|x| x.driver_id == Some(50)) || f[0].team_id == 102;
         assert!(legend_or_overwritten);
         assert!(f.iter().filter(|x| x.driver_id == Some(3)).count() == 1, "only as the team mate");
+    }
+
+    /// The guest group (Ravenwest in the shipped data): due after the first
+    /// finished event of a rank, then on `_hero` cars of one normal team in
+    /// the rank's own-team events until a field had the team's car.
+    #[test]
+    fn the_guest_group_races_hero_cars_until_its_team_has_raced() {
+        let mut cat = tiny();
+        cat.team_types.insert(1, 3);
+        for (id, skill) in [(20, 1.0), (21, 0.9)] {
+            cat.drivers.insert(
+                id,
+                Driver {
+                    id,
+                    first_name: format!("G{id}"),
+                    surname: String::new(),
+                    team_id: 1,
+                    skill,
+                },
+            );
+        }
+        // Livery 100 + d is vehicle d; vehicles 7 to 10 (teams 104 and 105)
+        // have a hero livery 900 + d after a plain one 800 + d.
+        for d in 1..=12 {
+            cat.liveries.insert(100 + d, (d, format!("car{d}_01")));
+        }
+        for d in 7..=10 {
+            cat.liveries.insert(800 + d, (d, format!("car{d}_02")));
+            cat.liveries.insert(900 + d, (d, format!("car{d}_hero")));
+        }
+        assert_eq!(cat.guest_group(), (1, vec![20, 21]));
+        assert_eq!(cat.hero_livery(8), Some(908));
+        assert_eq!(cat.hero_livery(3), None);
+        let mut c = founded();
+        let guests = |c: &Career, seed| {
+            let mut rng = crate::series::Mt::new(seed);
+            field::field(&cat, c, field::Entry::Event(7), 999, &mut rng)
+                .into_iter()
+                .filter(|x| x.team_id == 1)
+                .collect::<Vec<_>>()
+        };
+        assert!(!c.guests_due_in(&cat, 7));
+        assert!(guests(&c, 1).is_empty());
+        // The first finished rank 1 event makes the group due.
+        c.update_guests(&cat, 1, &[result(&[P, ai(3)])]);
+        assert_eq!(c.guests_due, [true, false, false, false]);
+        assert!(c.guests_due_in(&cat, 7));
+        assert!(!c.guests_due_in(&cat, 78), "rank 4 event");
+        for seed in 0..12 {
+            let g = guests(&c, seed);
+            assert_eq!(g.iter().map(|x| x.driver_id).collect::<Vec<_>>(), [Some(20), Some(21)], "seed {seed}");
+            for x in &g {
+                assert_eq!(x.entrant, Entrant::Ai { driver: x.driver_id.unwrap(), team: 1 });
+                assert!((907..=910).contains(&x.livery_id), "hero livery: {}", x.livery_id);
+            }
+            // Both took one team's cars: 104 (vehicles 7, 8) or 105 (9, 10).
+            let team_of = |l: i32| (l - 900 + 1) / 2 + 100;
+            assert_eq!(team_of(g[0].livery_id), team_of(g[1].livery_id), "seed {seed}");
+        }
+        // A finished rank 1 event without the team's car changes nothing;
+        // one with it ends the guest appearances of the rank.
+        c.update_guests(&cat, 1, &[result(&[P, ai(3)])]);
+        assert!(c.guests_due_in(&cat, 7));
+        let raven = Entrant::Ai { driver: 20, team: 1 };
+        c.update_guests(&cat, 1, &[result(&[P, raven])]);
+        assert_eq!(c.guests_raced, [true, false, false, false]);
+        assert!(!c.guests_due_in(&cat, 7));
+        assert!(guests(&c, 1).is_empty());
     }
 
     #[test]
@@ -620,6 +786,28 @@ mod tests {
     }
 
     #[test]
+    fn last_licence_follows_recent_promotions_and_round_trips() {
+        let cat = tiny();
+        let mut career = founded();
+        assert_eq!(career.licences_held(&cat), 3);
+        assert_eq!(career.last_licence_key(&cat).as_deref(), Some("license_rookie"));
+        career.reputation[Region::Japan as usize] = 250000;
+        career.reputation[Region::Europe as usize] = 79999;
+        assert_eq!(career.last_licence_key(&cat).as_deref(), Some("license_expert_japan"));
+
+        apply_event(&cat, &mut career, 7, &[result(&[P, T])], &plain()).unwrap();
+        let mut loaded = save::read(&save::write(&career).unwrap()).unwrap();
+        assert_eq!(loaded.licences_held(&cat), 6);
+        assert_eq!(loaded.last_licence_key(&cat).as_deref(), Some("license_pro_europe"));
+
+        loaded.last_licence_region = None;
+        assert_eq!(loaded.last_licence_key(&cat), None, "two promoted regions have no known order");
+        loaded.reputation[Region::LeMans as usize] = 1_000_000;
+        assert_eq!(loaded.licences_held(&cat), 10);
+        assert_eq!(loaded.last_licence_key(&cat).as_deref(), Some("license_international"));
+    }
+
+    #[test]
     fn a_season_is_four_events_and_le_mans() {
         let cat = tiny();
         let mut c = founded();
@@ -672,8 +860,11 @@ mod tests {
         let lost = [result(&[ai(1), P])];
         let p = apply_event(&cat, &mut c, 78, &lost, &plain()).unwrap();
         assert!(p.unlocked_cars.is_empty() && c.cars.is_empty());
+        // Ninja stays locked until the International head-to-head is won.
+        assert_eq!(c.unlocked_difficulties(&cat), 5);
         let p = apply_event(&cat, &mut c, 78, &win, &plain()).unwrap();
         assert!(c.game_completed);
+        assert_eq!(c.unlocked_difficulties(&cat), 6);
         // The International win puts every purchasable car in the garage.
         assert_eq!(p.unlocked_cars, [43]);
         assert_eq!(c.cars.iter().map(|c| c.vehicle_id).collect::<Vec<_>>(), [43]);
@@ -720,6 +911,10 @@ mod tests {
             reputation: 900,
         };
         c.leaderboards.counter = 3;
+        c.leaderboards.best_driver = Some(17);
+        assert_eq!(c.guests_due, [true, false, false, false], "event 7 is a rank 1 event");
+        c.guests_raced[2] = true;
+        c.mod_liveries.insert(9, 20);
         c.leaderboards.drivers.push(leaderboard::Entry { id: -2, value: 5, rank: 1, change: -1 });
         c.leaderboards.drivers.push(leaderboard::Entry { id: 64, value: 9, rank: 0, change: 1 });
         c.leaderboards.teams.push(leaderboard::Entry { id: 54, value: 70, rank: 0, change: 0 });
@@ -824,6 +1019,21 @@ mod tests {
             let g = field::grid(&cat, &f, Some(150), 14, 2, &mut rng);
             let slot = g.iter().position(|&i| i == 0).unwrap();
             assert!(slot == 13 || slot == 14, "player slot {slot}");
+        }
+        // The guest group: Ravenwest's McKane and Scott (drivers 489, 490)
+        // on the BMW (vehicle 9) cars of one team, in bmw_hero (livery 149).
+        assert_eq!(cat.guest_group(), (1, vec![489, 490]));
+        assert_eq!(cat.hero_livery(9), Some(149));
+        let mut g = c.clone();
+        g.guests_due = [true; 4];
+        assert!(g.guests_due_in(&cat, 7));
+        for seed in 0..20 {
+            let mut rng = crate::series::Mt::new(seed);
+            let f = field::field(&cat, &g, field::Entry::Event(7), 140, &mut rng);
+            assert_eq!(f.len(), 20);
+            let guests: Vec<(Option<i32>, i32)> =
+                f.iter().filter(|x| x.team_id == 1).map(|x| (x.driver_id, x.livery_id)).collect();
+            assert_eq!(guests, [(Some(489), 149), (Some(490), 149)], "seed {seed}");
         }
         // Race 2 (pool row 39): Fraga (driver 11) is named to slots 1-3.
         let mut rng = crate::series::Mt::new(5);
@@ -944,6 +1154,141 @@ mod tests {
         assert_eq!((p.reputation_base, p.reputation_bonus), (12_000, -1_200));
         assert_eq!(p.reputation(), 10_800);
         assert!(!c.reputation_pots.contains_key(&13));
+    }
+
+    /// L21 (F1093 left it open): a career from an empty bank, on the money
+    /// it earns, through the Le Mans 24 Hours with a hired team mate. Arc 1
+    /// takes the first shown driver offer (objective met) until the team is
+    /// founded; each season wins four own events (the open event with the
+    /// most reputation left in its pot that a car the team owns, or the
+    /// cheapest one it can buy, can enter),
+    /// hires the cheapest pool driver once a team mate can be hired and
+    /// puts them second in every race, then drives the Le Mans 24 Hours
+    /// when the team can field a car, else refuses it. Every payout must
+    /// add up in the bank, and the team mate's prize must be the team's
+    /// share (0x677D87) of the second place.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_career_from_an_empty_bank_reaches_le_mans_and_pays_the_teammate_share() {
+        let cat = catalogue();
+        let mut c = Career::new();
+        assert_eq!(c.money, 0);
+        let mut earned = 0;
+        let mut offers = Vec::new();
+        while !c.team_founded {
+            let id = *c.driver_offers_shown(&cat).first().expect("a driver offer");
+            earned += apply_driver_offer(&cat, &mut c, id, true, &[], &plain()).unwrap().money();
+            offers.push(id);
+            assert!(offers.len() < 40, "the team is never founded: {offers:?}");
+        }
+        assert_eq!(c.money, earned - cat.start_money);
+        assert!(c.cars.iter().any(|x| x.vehicle_id == cat.initial_vehicle_id));
+        eprintln!("arc 1: offers {offers:?} earned {earned}, opening money {}", c.money);
+        // The cheapest car of `event` the team owns (price 0) or can buy.
+        let car_for = |c: &Career, event: &Event| -> Option<(i32, i64)> {
+            event
+                .vehicles
+                .iter()
+                .filter_map(|v| {
+                    let owned = c.cars.iter().any(|x| x.vehicle_id == *v);
+                    let vehicle = cat.vehicles.get(v)?;
+                    if owned {
+                        Some((*v, 0))
+                    } else {
+                        (vehicle.purchasable && vehicle.purchase_price <= c.money).then_some((*v, vehicle.purchase_price))
+                    }
+                })
+                .min_by_key(|&(v, price)| (price, v))
+        };
+        let mut shares = 0;
+        let mut lemans_with_mate = false;
+        for season in 1..=6 {
+            let opening = c.money;
+            let mut trail = Vec::new();
+            while c.season_state() == SeasonState::Running {
+                let pick = cat
+                    .events
+                    .values()
+                    .filter(|e| {
+                        c.event_open(&cat, e.id)
+                            && !e.head_to_head
+                            && !e.use_lemans_selection
+                            && e.competition_format_id == 1
+                            && e.num_competitions >= 1
+                            && cat.tier(e.tier_id).is_some_and(|t| t.region != Region::LeMans)
+                    })
+                    .filter_map(|e| car_for(&c, e).map(|car| (e, car)))
+                    // As a player would: the event with the most reputation
+                    // left in its pot, the lowest id on a tie.
+                    .max_by_key(|(e, _)| (c.reputation_pots.get(&e.id).copied().unwrap_or(e.reputation_pot), -e.id));
+                let Some((event, (vehicle, price))) = pick else {
+                    panic!("season {season}: no open event the team can field with {}", c.money);
+                };
+                if price > 0 {
+                    c.buy_car(&cat, vehicle).unwrap();
+                }
+                if c.team_mate.is_none() && c.can_hire(&cat) {
+                    let cheapest = c.search(&cat, None, None).first().map(|h| (h.driver_id, h.signing_fee));
+                    if let Some((driver, fee)) = cheapest.filter(|&(_, fee)| fee <= c.money / 2) {
+                        c.hire_driver(&cat, driver).unwrap();
+                        trail.push(format!("hired {driver} for {fee}"));
+                    }
+                }
+                let order: Vec<Entrant> = if c.team_mate.is_some() { vec![P, T, ai(1)] } else { vec![P, ai(1)] };
+                let races = vec![result(&order); event.num_competitions as usize];
+                let before = c.money;
+                let p = apply_event(&cat, &mut c, event.id, &races, &plain()).unwrap();
+                assert_eq!(p.position, Some(0), "event {}", event.id);
+                assert_eq!(c.money, before + p.money(), "event {}: the bank adds the payout", event.id);
+                if let Some(tm) = &c.team_mate {
+                    assert_eq!(
+                        p.team_mate_prize,
+                        rules::teammate_share(rules::prize(event, 1), tm.winnings_percentage),
+                        "event {}",
+                        event.id
+                    );
+                    shares += 1;
+                }
+                trail.push(format!("event {} car {vehicle} (-{price}) +{} -> {}", event.id, p.money(), c.money));
+            }
+            assert_eq!(c.season_state(), SeasonState::LeMansPending);
+            let lemans = cat.event(13).unwrap();
+            match car_for(&c, lemans) {
+                Some((vehicle, price)) => {
+                    if price > 0 {
+                        c.buy_car(&cat, vehicle).unwrap();
+                    }
+                    let order: Vec<Entrant> = if c.team_mate.is_some() { vec![P, T, ai(1)] } else { vec![P, ai(1)] };
+                    let races = vec![result(&order); lemans.num_competitions.max(1) as usize];
+                    let before = c.money;
+                    // Routine B ranks by class: one class for the whole field.
+                    let p = apply_event_in_classes(&cat, &mut c, 13, &races, &plain(), &|_| Some(1)).unwrap();
+                    assert_eq!(p.position, Some(0), "Le Mans");
+                    assert_eq!(c.money, before + p.money(), "Le Mans: the bank adds the payout");
+                    assert!(!c.reputation_pots.contains_key(&13), "routine B keeps the pot");
+                    if let Some(tm) = &c.team_mate {
+                        assert_eq!(
+                            p.team_mate_prize,
+                            rules::teammate_share(rules::prize(lemans, 1), tm.winnings_percentage)
+                        );
+                        lemans_with_mate = true;
+                    }
+                    trail.push(format!("le mans car {vehicle} (-{price}) +{} -> {}", p.money(), c.money));
+                }
+                None => {
+                    c.refuse_lemans();
+                    trail.push(format!("le mans refused: no car within {}", c.money));
+                }
+            }
+            eprintln!("season {season}: opening {opening}; {}", trail.join("; "));
+            assert_eq!(c.season_state(), SeasonState::Ended);
+            assert!(c.end_season());
+            if lemans_with_mate {
+                break;
+            }
+        }
+        assert!(shares > 0, "a team mate was never hired");
+        assert!(lemans_with_mate, "Le Mans was never driven with a team mate");
     }
 
     /// The head-to-heads F520 made raceable pay as the original (0x6788D0,

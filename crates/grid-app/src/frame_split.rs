@@ -21,7 +21,14 @@
 //!   only, `-` elsewhere) of the window. A window whose stages all slow down
 //!   for the same work is told apart: more faults (memory pressure), more
 //!   involuntary switches (another process took the cores), or neither
-//!   (slower cores: power or thermal state).
+//!   (slower cores: power or thermal state). Voluntary switches (`vcsw`,
+//!   Unix) count waits: locks, the GPU, the disk.
+//! - Hitches: a `frame_hitch` line for each main frame of `HITCH_NS` or more
+//!   (at most `HITCH_LINES` per run) with that frame's split, the main and
+//!   render threads' CPU time beside their wall time, and the process
+//!   counters across the frame. A thread that waited or was descheduled
+//!   shows CPU time far below its wall time; the switch and fault counts
+//!   tell which (docs/PERFORMANCE.md "Frame hitches").
 //!
 //! CPU parts are always measured (a few `Instant::now` per frame); GPU markers
 //! run only while the counter is shown, and `GRID_FRAME_GPU=0` turns them
@@ -147,6 +154,8 @@ struct RenderFrame {
     uploads: [u64; 3],
     /// Main frames finished when this render frame started (the frame it draws).
     main: u64,
+    /// CPU time of the thread that ran the start probe.
+    cpu: Option<crate::fixed_ticks::ThreadCpu>,
 }
 /// Uploads of the last main frame (meshes prepared, their bytes, streamed
 /// vertex bytes), taken by the render frame that draws it.
@@ -157,6 +166,7 @@ static RENDER_FRAME: Mutex<RenderFrame> = Mutex::new(RenderFrame {
     points: [None; POINTS],
     uploads: [0; 3],
     main: 0,
+    cpu: None,
 });
 
 /// Main-world laps: wall time of named main-world work in one main frame
@@ -290,6 +300,7 @@ fn point<const I: usize>() {
         f.points = [None; POINTS];
         f.uploads = std::mem::take(&mut *FRAME_UPLOADS.lock().unwrap_or_else(|e| e.into_inner()));
         f.main = MAIN_LAPS.lock().unwrap_or_else(|e| e.into_inner()).0;
+        f.cpu = crate::fixed_ticks::ThreadCpu::now();
     }
     let Some(start) = f.start else {
         return;
@@ -304,10 +315,18 @@ fn point<const I: usize>() {
         let done = stages(&f.points);
         let uploads = f.uploads;
         let drawn = f.main;
+        // `None` when the end probe ran on another pool thread than the start.
+        let cpu = f.cpu.take().and_then(crate::fixed_ticks::ThreadCpu::since);
         f.start = None;
         drop(f);
         if let Some(done) = done {
             LAST_ACQUIRE_NS.store(done[2], Ordering::Relaxed);
+            {
+                let mut h = HITCH.lock().unwrap_or_else(|e| e.into_inner());
+                if h.render.is_none_or(|r| done[11] > r.stages[11]) {
+                    h.render = Some(RenderHitch { stages: done, cpu });
+                }
+            }
             let laps = laps_beside(drawn);
             with_acc(|a| {
                 a.render_frames += 1;
@@ -586,8 +605,11 @@ struct MainClock {
     frame_fixed: u64,
     frame_outside: u64,
     frame_ticks: u32,
+    /// Main-thread CPU time when the main schedule began.
+    begin_cpu: Option<crate::fixed_ticks::ThreadCpu>,
 }
 static MAIN_CLOCK: Mutex<MainClock> = Mutex::new(MainClock {
+    begin_cpu: None,
     begin: None,
     last_end: None,
     fixed_begin: None,
@@ -657,10 +679,14 @@ impl Slow {
     }
 }
 
-fn main_begin() {
+/// Pinned to the main thread (as is `main_end`), so `main_cpu` is the main
+/// thread's CPU time across the main schedule.
+fn main_begin(_main: bevy::ecs::system::NonSendMarker) {
     let now = Instant::now();
+    let cpu = crate::fixed_ticks::ThreadCpu::now();
     let mut c = MAIN_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
     c.begin = Some(now);
+    c.begin_cpu = cpu;
     c.frame_fixed = 0;
     c.frame_ticks = 0;
     c.frame_outside = 0;
@@ -692,7 +718,9 @@ fn fixed_end() {
 }
 
 /// Last system of the main frame: main time, uploads, visible meshes.
+#[allow(clippy::too_many_arguments)] // a Bevy system's parameters
 fn main_end(
+    _main: bevy::ecs::system::NonSendMarker,
     mut meshes: MessageReader<AssetEvent<Mesh>>,
     mut images: MessageReader<AssetEvent<Image>>,
     mesh_assets: Res<Assets<Mesh>>,
@@ -756,13 +784,40 @@ fn main_end(
         m.1[at] = laps;
     }
     let now = Instant::now();
+    let process = usage();
     *FRAME_UPLOADS.lock().unwrap_or_else(|e| e.into_inner()) = [mesh.0, mesh.1, streamed];
     let mut c = MAIN_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
     let main = c.begin.take().map_or(0, |b| ns(b, now));
+    let main_cpu = c.begin_cpu.take().and_then(crate::fixed_ticks::ThreadCpu::since);
     let frame = c.last_end.map(|end| ns(end, now));
     let (fixed, outside, ticks) = (c.frame_fixed, c.frame_outside, c.frame_ticks);
     c.last_end = Some(now);
     drop(c);
+    {
+        let mut h = HITCH.lock().unwrap_or_else(|e| e.into_inner());
+        let before = std::mem::replace(&mut h.process, process);
+        let render = h.render.take();
+        if let Some(frame) = frame
+            && frame >= HITCH_NS
+            && h.lines < HITCH_LINES
+        {
+            h.lines += 1;
+            let line = Hitch {
+                frame,
+                main,
+                main_cpu,
+                fixed,
+                ticks,
+                outside,
+                extract: LAST_EXTRACT_NS.load(Ordering::Relaxed),
+                render,
+                process: before.zip(process),
+                mesh_up: mesh.0,
+                image_bytes: image.1,
+            };
+            println!("frame_hitch{}", line.fields());
+        }
+    }
     with_acc(|a| {
         if let Some(frame) = frame {
             let t = [frame, main, fixed, outside, a.last_render];
@@ -1540,7 +1595,11 @@ impl Acc {
 struct Usage {
     cpu_ns: u64,
     faults: u64,
+    /// Major (hard, from disk) faults, Unix only.
+    major: Option<u64>,
     ivcsw: Option<u64>,
+    /// Voluntary context switches (waits), Unix only.
+    vcsw: Option<u64>,
 }
 
 #[cfg(unix)]
@@ -1552,7 +1611,9 @@ fn usage() -> Option<Usage> {
     ok.then(|| Usage {
         cpu_ns: ns(u.ru_utime) + ns(u.ru_stime),
         faults: (u.ru_minflt + u.ru_majflt) as u64,
+        major: Some(u.ru_majflt as u64),
         ivcsw: Some(u.ru_nivcsw as u64),
+        vcsw: Some(u.ru_nvcsw as u64),
     })
 }
 
@@ -1585,7 +1646,9 @@ fn usage() -> Option<Usage> {
     Some(Usage {
         cpu_ns: ns(&k) + ns(&u),
         faults: crate::fixed_ticks::page_faults()?,
+        major: None,
         ivcsw: None,
+        vcsw: None,
     })
 }
 
@@ -1594,8 +1657,9 @@ fn usage() -> Option<Usage> {
     None
 }
 
-/// `cpu_load`, `faults` and `ivcsw` since the previous call (the previous
-/// window); empty on the first call or where the counters are missing.
+/// `cpu_load`, `faults`, `ivcsw` and `vcsw` since the previous call (the
+/// previous window); empty on the first call or where the counters are
+/// missing.
 fn usage_fields() -> String {
     static LAST: Mutex<Option<(Instant, Usage)>> = Mutex::new(None);
     let now = (Instant::now(), usage());
@@ -1605,15 +1669,101 @@ fn usage_fields() -> String {
     *last = Some((now.0, current));
     let Some((at, before)) = previous else { return String::new() };
     let wall = now.0.duration_since(at).as_nanos().max(1) as f64;
-    let ivcsw = match (current.ivcsw, before.ivcsw) {
-        (Some(a), Some(b)) => a.saturating_sub(b).to_string(),
-        _ => "-".into(),
-    };
     format!(
-        " cpu_load={:.2} faults={} ivcsw={ivcsw}",
+        " cpu_load={:.2} faults={} ivcsw={} vcsw={}",
         current.cpu_ns.saturating_sub(before.cpu_ns) as f64 / wall,
         current.faults.saturating_sub(before.faults),
+        delta(current.ivcsw, before.ivcsw),
+        delta(current.vcsw, before.vcsw),
     )
+}
+
+/// `b - a` of an optional counter, `-` where it is missing.
+fn delta(b: Option<u64>, a: Option<u64>) -> String {
+    a.zip(b).map_or("-".into(), |(a, b)| b.saturating_sub(a).to_string())
+}
+
+/// A main frame this slow prints a `frame_hitch` line (F1111 step 1: the
+/// Mac's 50-80 ms frames stalled the main and render threads together).
+const HITCH_NS: u64 = 50_000_000;
+/// At most this many `frame_hitch` lines per run.
+const HITCH_LINES: u32 = 300;
+
+static LAST_EXTRACT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The slowest render frame since the last main frame ended.
+#[derive(Clone, Copy)]
+struct RenderHitch {
+    stages: [u64; 12],
+    /// Render-thread CPU time of that frame, ns.
+    cpu: Option<u64>,
+}
+
+struct HitchState {
+    /// Process counters at the end of the previous main frame.
+    process: Option<Usage>,
+    render: Option<RenderHitch>,
+    lines: u32,
+}
+static HITCH: Mutex<HitchState> = Mutex::new(HitchState {
+    process: None,
+    render: None,
+    lines: 0,
+});
+
+/// One slow main frame (`frame_hitch`). Times in ns.
+struct Hitch {
+    /// From the previous main frame's end to this one's.
+    frame: u64,
+    main: u64,
+    main_cpu: Option<u64>,
+    fixed: u64,
+    ticks: u32,
+    outside: u64,
+    extract: u64,
+    render: Option<RenderHitch>,
+    /// Process counters at the previous and this main frame's end.
+    process: Option<(Usage, Usage)>,
+    mesh_up: u64,
+    image_bytes: u64,
+}
+
+impl Hitch {
+    fn fields(&self) -> String {
+        let ms = |v: u64| format!("{:.2}", v as f64 / 1e6);
+        let opt = |v: Option<u64>| v.map_or("-".into(), ms);
+        let mut s = format!(
+            " ms={} main={} main_cpu={} fixed={} ticks={} outside={} extract={}",
+            ms(self.frame),
+            ms(self.main),
+            opt(self.main_cpu),
+            ms(self.fixed),
+            self.ticks,
+            ms(self.outside),
+            ms(self.extract),
+        );
+        match &self.render {
+            Some(r) => {
+                s += &format!(" r_ms={} r_cpu={} rstages={}", ms(r.stages[11]), opt(r.cpu), worst_field(&r.stages));
+            }
+            None => s += " r_ms=- r_cpu=- rstages=-",
+        }
+        match self.process {
+            Some((a, b)) => {
+                s += &format!(
+                    " cpu_load={:.2} faults={} major={} ivcsw={} vcsw={}",
+                    b.cpu_ns.saturating_sub(a.cpu_ns) as f64 / self.frame.max(1) as f64,
+                    b.faults.saturating_sub(a.faults),
+                    delta(b.major, a.major),
+                    delta(b.ivcsw, a.ivcsw),
+                    delta(b.vcsw, a.vcsw),
+                );
+            }
+            None => s += " cpu_load=- faults=- major=- ivcsw=- vcsw=-",
+        }
+        s += &format!(" mesh_up={} img_kb={:.0}", self.mesh_up, self.image_bytes as f64 / 1024.);
+        s
+    }
 }
 
 /// Fields appended to `frame_stats` for a window of `seconds`, plus the
@@ -1819,6 +1969,7 @@ pub fn install(app: &mut App) {
             let begin = Instant::now();
             extract(main, render);
             let took = ns(begin, Instant::now());
+            LAST_EXTRACT_NS.store(took, Ordering::Relaxed);
             with_acc(|a| a.extract += took);
         });
     }
@@ -1932,6 +2083,61 @@ mod tests {
             order,
             view: order as u32,
         }
+    }
+
+    #[test]
+    fn hitch_line_shows_thread_cpu_beside_wall_time() {
+        let u = |cpu_ns, faults, ivcsw, vcsw| Usage { cpu_ns, faults, major: Some(3), ivcsw: Some(ivcsw), vcsw: Some(vcsw) };
+        let mut stages = [0u64; 12];
+        stages[2] = 40_000_000;
+        stages[11] = 48_000_000;
+        let mut h = Hitch {
+            frame: 60_000_000,
+            main: 50_000_000,
+            main_cpu: Some(2_000_000),
+            fixed: 45_000_000,
+            ticks: 1,
+            outside: 10_000_000,
+            extract: 1_000_000,
+            render: Some(RenderHitch { stages, cpu: Some(3_000_000) }),
+            process: Some((u(0, 100, 10, 20), u(30_000_000, 130, 12, 70))),
+            mesh_up: 2,
+            image_bytes: 2048,
+        };
+        let s = h.fields();
+        assert!(s.starts_with(" ms=60.00 main=50.00 main_cpu=2.00 fixed=45.00 ticks=1 outside=10.00 extract=1.00 "), "{s}");
+        assert!(s.contains(" r_ms=48.00 r_cpu=3.00 rstages=48.0/0.0/0.0/40.0/"), "{s}");
+        assert!(s.ends_with(" cpu_load=0.50 faults=30 major=0 ivcsw=2 vcsw=50 mesh_up=2 img_kb=2"), "{s}");
+        h.main_cpu = None;
+        h.render = None;
+        h.process = None;
+        let s = h.fields();
+        assert!(s.contains(" main_cpu=- ") && s.contains(" r_ms=- r_cpu=- rstages=- "), "{s}");
+        assert!(s.contains(" cpu_load=- faults=- major=- ivcsw=- vcsw=- "), "{s}");
+    }
+
+    #[test]
+    fn thread_cpu_time_counts_work_not_sleep() {
+        let Some(a) = crate::fixed_ticks::thread_cpu_ns() else {
+            return;
+        };
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let b = crate::fixed_ticks::thread_cpu_ns().unwrap();
+        // Sleeping costs almost no CPU (Windows counts whole ticks of 15.6 ms).
+        assert!(b - a < 16_000_000, "{}", b - a);
+        let from = Instant::now();
+        let mut x = 0u64;
+        while from.elapsed().as_millis() < 60 {
+            x = std::hint::black_box(x.wrapping_add(1));
+        }
+        let c = crate::fixed_ticks::thread_cpu_ns().unwrap();
+        assert!(c - b >= 30_000_000, "{}", c - b);
+        // A sample is only compared on its own thread (the hitch line's
+        // probes may run on different pool threads).
+        let sample = crate::fixed_ticks::ThreadCpu::now().unwrap();
+        assert!(sample.since().is_some());
+        let other = std::thread::spawn(move || sample.since()).join().unwrap();
+        assert_eq!(other, None);
     }
 
     #[test]

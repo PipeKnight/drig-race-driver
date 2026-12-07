@@ -6,22 +6,45 @@ use bevy::{
 };
 use grid_formats::{binxml, entities, material, pssg, scene};
 use grid_tools::route::Route;
-use std::{collections::BTreeMap, error::Error, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    path::Path,
+};
+
+pub(crate) mod colour;
+mod prepared;
+pub(crate) use prepared::Prepared;
+use prepared::{Bounds, Placed, Rest};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 pub(crate) const MATERIAL_PREFIX: &str = "cloth/";
 
 #[derive(Default)]
+pub(crate) struct Loaded {
+    pub(crate) motion: Option<Prepared>,
+    pub(crate) colour_materials: ColourMaterials,
+}
+
+/// Exact route-cloth material names admitted by the authored shader group.
+#[derive(Default, Resource)]
+pub(crate) struct ColourMaterials(pub(crate) BTreeSet<String>);
+
+#[derive(Default)]
 struct ClothBatch {
     positions: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     indices: Vec<u32>,
+    members: Vec<(usize, usize)>,
+    static_bounds: Option<Bounds>,
 }
 
-struct Shape {
+struct Shape<'a> {
     uv: Vec<[[f32; 2]; 2]>,
     quads: Vec<[usize; 4]>,
+    links: Vec<[usize; 2]>,
+    rest: std::result::Result<Rest<'a>, &'static str>,
 }
 
 fn field<'a>(row: &binxml::Element<'a>, name: &str) -> Result<&'a str> {
@@ -31,7 +54,7 @@ fn field<'a>(row: &binxml::Element<'a>, name: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("cloth row {} lacks {name}", row.name).into())
 }
 
-fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape>> {
+fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape<'_>>> {
     let doc = binxml::read(bytes)?;
     let root = doc
         .elements
@@ -52,7 +75,8 @@ fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape>> {
                 .ok_or_else(|| format!("cloth section {name} absent"))?;
             Ok(&doc.elements[section.children.clone()])
         };
-        let links = rows("CLOTHLINKS")?
+        let link_rows = rows("CLOTHLINKS")?;
+        let links = link_rows
             .iter()
             .map(|r| -> Result<[usize; 2]> {
                 Ok([field(r, "vert0")?.parse()?, field(r, "vert1")?.parse()?])
@@ -88,7 +112,26 @@ fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape>> {
                 Ok(corners)
             })
             .collect::<Result<Vec<_>>>()?;
-        if out.insert(field(id, "ID")?, Shape { uv, quads }).is_some() {
+        let rest = Rest::read(
+            template,
+            &doc.elements,
+            link_rows,
+            &links,
+            uv.len(),
+            quads.len(),
+        );
+        if out
+            .insert(
+                field(id, "ID")?,
+                Shape {
+                    uv,
+                    quads,
+                    links,
+                    rest,
+                },
+            )
+            .is_some()
+        {
             return Err("duplicate cloth template ID".into());
         }
     }
@@ -96,6 +139,7 @@ fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape>> {
 }
 
 struct State {
+    slot: usize,
     origin: Vec3,
     positions: Vec<[f32; 3]>,
 }
@@ -123,7 +167,7 @@ fn states(mut bytes: &[u8]) -> Result<Vec<State>> {
         return Err("impossible cloth state count".into());
     }
     let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
+    for slot in 0..count {
         let header = take(&mut bytes, 28)?;
         let origin = xyz(header);
         let valid = word(&header[12..16]);
@@ -149,7 +193,11 @@ fn states(mut bytes: &[u8]) -> Result<Vec<State>> {
             .iter()
             .map(|&[x, y, z]| (offset + Vec3::new(x.into(), y.into(), z.into()) / scale).to_array())
             .collect();
-        out.push(State { origin, positions });
+        out.push(State {
+            slot,
+            origin,
+            positions,
+        });
     }
     if !bytes.is_empty() {
         return Err("trailing cloth cache bytes".into());
@@ -164,22 +212,23 @@ pub(crate) fn append(
     types: &pssg::Tree<'_>,
     objects: &pssg::Tree<'_>,
     entities: &[entities::Entity<'_>],
-) -> Result<()> {
+) -> Result<Loaded> {
     if crate::dev::var("GRID_ROUTE_CLOTH_CACHE").as_deref() == Ok("off")
         || entities.iter().all(|entity| entity.cloth.is_empty())
     {
-        return Ok(());
+        return Ok(Loaded::default());
     }
     let asset_path = root.join(route.track_file("cloth.xml"));
     let cache_path = root.join(route.file("clothFile.bin"));
-    if !grid_formats::game_fs::is_file(&asset_path) || !grid_formats::game_fs::is_file(&cache_path) {
-        return Ok(());
+    if !grid_formats::game_fs::is_file(&asset_path) || !grid_formats::game_fs::is_file(&cache_path)
+    {
+        return Ok(Loaded::default());
     }
     let xml = grid_formats::game_fs::read(asset_path)?;
     let shapes = shapes(&xml)?;
     let states = states(&grid_formats::game_fs::read(cache_path)?)?;
     if states.is_empty() {
-        return Ok(());
+        return Ok(Loaded::default());
     }
     let mut strings = BTreeMap::new();
     for (i, node) in objects
@@ -209,10 +258,30 @@ pub(crate) fn append(
         .filter(|&(i, _)| types.name(i) == b"TEMPLATECLOTH")
         .map(|(i, _)| Ok((types.string(i, b"id")?, i)))
         .collect::<Result<BTreeMap<_, _>>>()?;
+    let bodies = types
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| types.name(i) == b"TEMPLATERIGIDBODY")
+        .filter_map(|(i, _)| types.string(i, b"id").ok().map(|name| (name, i)))
+        .collect();
     let materials = material::read_texture_bindings(objects)?;
+    let mut native_uv_shaders = BTreeSet::new();
+    for i in 0..objects.nodes.len() {
+        if objects.name(i) == b"SHADERINSTANCE"
+            && objects
+                .string(i, b"shaderGroup")
+                .is_ok_and(|group| matches!(group, b"#cloth_front.fx" | b"#cloth_back.fx"))
+            && let Ok(id) = objects.string(i, b"id")
+        {
+            native_uv_shaders.insert(id);
+        }
+    }
     let mut batches = BTreeMap::<(&[u8], usize), ClothBatch>::new();
     let mut used = vec![false; states.len()];
     let mut unmatched = 0;
+    let mut prepared = Prepared::default();
+    let mut static_reasons = BTreeMap::<&'static str, usize>::new();
     for (entity, ordinal, component) in entities.iter().flat_map(|entity| {
         entity
             .cloth
@@ -264,6 +333,38 @@ pub(crate) fn append(
             continue;
         }
         used[index] = true;
+        let motion = shape
+            .rest
+            .as_ref()
+            .map_err(|&reason| reason)
+            .and_then(|rest| {
+                prepared.add_actor(
+                    rest,
+                    &shape.links,
+                    &shape.quads,
+                    types,
+                    &bodies,
+                    Placed {
+                        entity,
+                        component: id,
+                        ordinal,
+                        template: shape_name,
+                        matrix: &placed,
+                        state,
+                    },
+                )
+            });
+        let actor = match motion {
+            Ok(actor) => Some(actor),
+            Err(reason) => {
+                *static_reasons.entry(reason).or_default() += 1;
+                None
+            }
+        };
+        let rest_bounds = actor
+            .is_none()
+            .then(|| Bounds::of(state.positions.iter().copied().map(Vec3::from_array)))
+            .flatten();
         for (side, attribute) in [b"shaderfront".as_slice(), b"shaderback"]
             .into_iter()
             .enumerate()
@@ -274,8 +375,15 @@ pub(crate) fn append(
                 .or_else(|| link.strip_prefix(b"#"))
                 .unwrap_or(link);
             let batch = batches.entry((shader, side)).or_default();
-            let end = u32::try_from(batch.positions.len() + state.positions.len())?;
-            let base = end - state.positions.len() as u32;
+            let first = batch.positions.len();
+            u32::try_from(first + state.positions.len())?;
+            let base = first as u32;
+            if let Some(actor) = actor {
+                batch.members.push((actor, first));
+            } else if let Some(bounds) = rest_bounds {
+                batch.static_bounds =
+                    Some(batch.static_bounds.map_or(bounds, |old| old.union(bounds)));
+            }
             batch.positions.extend_from_slice(&state.positions);
             batch.uv.extend(shape.uv.iter().map(|uv| uv[side]));
             let corners = if side == 0 {
@@ -291,12 +399,15 @@ pub(crate) fn append(
         }
     }
     let mut parts = Vec::new();
+    let mut colour_materials = ColourMaterials::default();
     for (
         (shader, side),
         ClothBatch {
             positions,
-            uv,
+            mut uv,
             indices,
+            members,
+            static_bounds,
         },
     ) in batches
     {
@@ -322,6 +433,12 @@ pub(crate) fn append(
             return Err(format!("cloth diffuse texture missing {texture}").into());
         }
         let name = format!("{MATERIAL_PREFIX}{}-{side}", std::str::from_utf8(shader)?);
+        if native_uv_shaders.contains(shader) {
+            colour_materials.0.insert(name.clone());
+        }
+        if !members.is_empty() {
+            prepared.add_batch(name.clone(), side, members, static_bounds);
+        }
 
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -347,6 +464,13 @@ pub(crate) fn append(
         mesh.insert_indices(Indices::U32(indices));
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        if native_uv_shaders.contains(shader) {
+            // The native cloth stream packs each side's (-U, 1-V) into half2.
+            for [u, v] in &mut uv {
+                *u = truncate_authored_uv(-*u);
+                *v = truncate_authored_uv(1.0 - *v);
+            }
+        }
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
         parts.push((
             texture,
@@ -371,5 +495,28 @@ pub(crate) fn append(
         used.iter().filter(|&&v| v).count(),
         unmatched
     );
-    Ok(())
+    println!(
+        "cloth_prepared actors={} static_reasons={static_reasons:?}",
+        prepared.actors().len()
+    );
+    Ok(Loaded {
+        motion: (!prepared.actors().is_empty()).then_some(prepared),
+        colour_materials,
+    })
+}
+
+fn truncate_authored_uv(value: f32) -> f32 {
+    // Narrow the significand toward zero, including binary16 subnormals.
+    let bits = value.to_bits();
+    let sign = (bits >> 16) as u16 & 0x8000;
+    let exponent = (bits >> 23) & 0xff;
+    let fraction = bits & 0x7f_ffff;
+    let magnitude = match exponent {
+        0..=102 => 0,
+        103..=112 => ((0x80_0000 | fraction) >> (126 - exponent)) as u16,
+        113..=142 => (((exponent - 112) << 10) | (fraction >> 13)) as u16,
+        143..=254 => 0x7bff,
+        _ => return value,
+    };
+    grid_formats::mesh::half_to_f32(sign | magnitude)
 }

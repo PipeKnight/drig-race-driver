@@ -63,7 +63,9 @@ only counts towards the total.
   - Garages: 1 at first, 2 after the first licence, 3 after the fourth (0x4DA640).
   - The International tier is first shown after the fourth licence (`itl_presented_check`) and opens at
     overall rank 3 (`itl_unlocked_check`).
-  - [I] "Licences: [VALUE] / [TOTAL]" = 7 − countdown out of 7; the fact screen's producer was not found.
+  - [V] The Last Licence fact (`0x4E63E3–0x4E6468`) displays 10 − countdown out of 10,
+    counting the three rookie licences too. The career overview uses the same display count;
+    garage and tier progression still use the seven-promotion countdown.
 - Rookie licences in all three regions come with founding the team (0x66F640) [V].
 
 ### 1.3 Tiers [D]
@@ -266,6 +268,11 @@ F = 0.01 × ( 10 if locked to the head camera   (fixHeadCamera)
 ```
 
 - `difficulty` is the row for the tier's rank and the star level (Basic … Ninja = 0 … 5).
+- **Ninja unlock** (`unlockedDifficulty`; 0x52EAE0 shows Ninja when 0x657280 returns more than 5)
+  [V] (F1134): 6 levels once the head-to-head under key (3, 3) of the career's head-to-head map
+  (+0x74) was won (record +0x64), else 5. The key is (rank index, region index): the top rank's
+  International tier (0x4DD090 fills ranks 0..2 for the three regions). Every ScreenPreEventOptions
+  reads it, career and Race Day alike.
   `rep_bonus_factor` is −0.2, −0.1, 0, 0.1, 0.2, 0.3 by star level for every rank [D].
 - The point values come from `rewards.xml` [D], with the same defaults in the constructor (0x677718).
 - `realisticDamage` and `surfaceAssist` are loaded but **never read**. The menu says realistic damage
@@ -488,6 +495,21 @@ Interpretations and open points [I]:
   first update shows ordered places.
 - The player's team starts at rank = list length (the end of the list) until the next update.
 
+- **Hire driver** (`driver_leaderboard_purchase_driver`, the in-season Driver Rankings' button4,
+  0x546ED0) [V] (F1134): greyed for the player, the current team mate (0x4D6300) and before the
+  team takes a team mate (0x4DBE90). Otherwise `driver_cannot_be_hired` unless the driver's
+  `can_be_hired` is set, his rank and region rows exist and the player's rank in his region is at
+  least his (0x4E1BC0); the popup line `leaderboards_driver_not_hireable_subtitle%d` is 1 once every
+  licence is held (0x4DA670), else `range(1, 4)` on the career generator (0x547050). Then
+  Insufficient Funds below the `signing_fee` (0x4DA830), else the team mate screen with him chosen.
+- **Leaderboard speech** (`StateDriverLeaderboardSpeech`, 0x59B3B0) [V; data D]: on entering the
+  in-season Driver Rankings, with no best place yet only the current place is kept
+  (`best_driver_leaderboard_pos`, 99999 = none). After a climb: the first `Milestones` entry
+  (1, 10, 20, 50; stored 0-based by 0x5A1970) at or below the current place when the best place was
+  below it, else the climbing line for a gain of at least `minimumGainForSpeech`; the best place then
+  becomes the current one. [I] Where the original stores the best place was not traced; the port
+  keeps it in the save (`lb_best_driver`).
+
 Port: `grid_tools::career::leaderboard` (docs/CAREER_SCREEN.md, "Rankings"). With the shipped data,
 founding and one update of 2,000 reputation and $30,000 put the player 459th of 500 drivers and the
 team 221st.
@@ -667,9 +689,22 @@ Static research (agent pass, `local/career/notes/DRAW_FIELD.md` with every addre
   - The player overwrites that team's lowest-index car, and the team mate the next one.
 - **Legend substitution:** if an event driver is the player's hired team mate, a random `event_legend`
   driver of the event takes the seat and keeps the original driver's team.
-- **Ravenwest guest cars** [I meaning]: once a region has a finished event, Ravenwest's two drivers
-  (team 1, `primary_key`) take over a team's cars in `_hero` liveries. This lasts until an event with
-  them in the field is completed.
+- **Ravenwest guest cars** [V 0x638FA0, 0x649B70, 0x664310, 0x62BD60] (F1134):
+  - Two flags per career rank in the profile (+0x10 and +0x14 plus the rank index 0x62C280: the
+    rank's place among the `career_rank` rows): *due* and *raced*.
+  - After each finished career event (0x676C70 → 0x649B70, not after driver offers): the first
+    finished event of a rank sets *due*; a later one whose field had a car of a `primary_key` team
+    (0x647370) sets *raced*.
+  - An own-team event (no driver offer) of a rank that is *due* and not *raced* (0x638FA0) draws the
+    guest group: the drivers of the first `team` row (the list head of 0x664310; Ravenwest,
+    `primary_key`), in `driver` order. They take over a team's cars like the player's group (the
+    same candidate rule and draw), each in the car's first livery whose file string contains `_hero`
+    (0x62BD60).
+  - [I] The port takes the first `primary_key` team, the same row in the shipped data.
+- **The player's car and livery in an own-team field** [I]: the player entry (0x664030) sets neither
+  vehicle nor livery; the setter was not traced. The port gives the player the car chosen on Select
+  Car, in the team livery (F798), a driver offer's livery, or a mod livery chosen for the model
+  (docs/MODS.md section 5); the race profile carries it as `livery = N`.
 - **Race offers** (0x674020): the offer event's `event_driver` field. The player takes the offer's
   livery and overwrites the lowest-index car of `driver_offer.team_id` (key teams allowed). That
   team's other cars are the player's team mates, and the own hired team mate does not race.

@@ -1,5 +1,8 @@
 """Selected earlier driver joined to source contact/force/assist/chassis execution."""
 import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_contact_force as base
 import validate_vehicle_contact_chassis as source
 import validate_vehicle_driver_prepare as prepare

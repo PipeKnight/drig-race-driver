@@ -6,6 +6,8 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import private,REFERENCE,ANALYSIS
 from check_impact_producer_controls import controls as producer_controls
 from check_impact_generation_controls import floats

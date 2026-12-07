@@ -188,6 +188,13 @@ pub struct Dynamic {
     late_frames: u32,
     /// The last probe's gain and the gain of a pixel-bound frame, ms (log).
     pub gain: (f32, f32),
+    /// The last [`WINDOW`] frame times and busy times (without the
+    /// swap-chain wait), ms, for the late decision; `filled` of them are
+    /// set, the next goes at `at`.
+    frames: [f32; WINDOW],
+    busy: [f32; WINDOW],
+    filled: usize,
+    at: usize,
 }
 
 pub const TARGET_MS: f32 = 1000. / 60.;
@@ -236,6 +243,17 @@ const SMOOTHING: f32 = 0.1;
 /// still be settling (F573).
 const PROBE_SMOOTHING: f32 = 0.25;
 const WARM_SECONDS: f32 = 3.;
+/// The late and on-time decisions read the last this many frames: the mean
+/// frame time without its isolated hitches ([`crate::refresh_pace::robust_mean`])
+/// and the busy time's [`BUSY_PERCENTILE`]. Owner Mac traces of v0.1.1 (F1111): one
+/// 100-200 ms frame raised the smoothed time past [`LATE_MS`] for more than
+/// [`LATE_FRAMES`], so a single hitch stepped the height down (and a probe
+/// that could not gain then held the height for [`HOLD_SECONDS`]).
+const WINDOW: usize = 30;
+/// The busy time's percentile for the late decision: up to six slow frames
+/// of the [`WINDOW`] are left out, while a load that runs late every third
+/// frame (a median would miss it) still counts.
+const BUSY_PERCENTILE: f32 = 0.8;
 
 impl Dynamic {
     pub fn new(floor: u32, ceiling: u32) -> Self {
@@ -257,6 +275,10 @@ impl Dynamic {
             verify: None,
             late_frames: 0,
             gain: (0., 0.),
+            frames: [0.; WINDOW],
+            busy: [0.; WINDOW],
+            filled: 0,
+            at: 0,
         }
     }
 
@@ -270,9 +292,26 @@ impl Dynamic {
             warm: self.warm,
             frame_ms: self.frame_ms,
             recent_ms: self.recent_ms,
+            frames: self.frames,
+            busy: self.busy,
+            filled: self.filled,
+            at: self.at,
             ..Self::new(floor, ceiling)
         };
         true
+    }
+
+    /// The window's frame time without isolated hitches and its busy-time
+    /// percentile, ms ([`WINDOW`]); the smoothed times before any frame.
+    fn window_ms(&self) -> (f32, f32) {
+        if self.filled == 0 {
+            return (self.frame_ms, self.busy_ms);
+        }
+        let frame = crate::refresh_pace::robust_mean(&self.frames[..self.filled]);
+        let mut busy = self.busy;
+        let busy = &mut busy[..self.filled];
+        busy.sort_unstable_by(f32::total_cmp);
+        (frame, busy[((self.filled - 1) as f32 * BUSY_PERCENTILE).round() as usize])
     }
 
     /// The height for the next step down: where a pixel-bound frame would
@@ -305,6 +344,10 @@ impl Dynamic {
         self.recent_ms += (frame_ms - self.recent_ms) * PROBE_SMOOTHING;
         self.work_ms += (work_ms - self.work_ms) * SMOOTHING;
         self.busy_ms += ((frame_ms - wait_ms).max(0.) - self.busy_ms) * SMOOTHING;
+        self.frames[self.at] = frame_ms;
+        self.busy[self.at] = (frame_ms - wait_ms).max(0.);
+        self.at = (self.at + 1) % WINDOW;
+        self.filled = (self.filled + 1).min(WINDOW);
         self.warm += dt;
         self.since_change += dt;
         if let Some((_, left)) = &mut self.blocked {
@@ -369,11 +412,13 @@ impl Dynamic {
         }
         // Within a missed refresh of the target and on time without the
         // swap-chain wait: the frames waited for the display, not late.
-        let display_bound = self.frame_ms <= NEAR_MS && self.busy_ms <= ON_TIME_MS;
-        let late = self.frame_ms > LATE_MS && !display_bound;
+        // Read over the last frames without their isolated hitches.
+        let (frame, busy) = self.window_ms();
+        let display_bound = frame <= NEAR_MS && busy <= ON_TIME_MS;
+        let late = frame > LATE_MS && !display_bound;
         self.late_frames = if late { self.late_frames + 1 } else { 0 };
         let cpu_bound = self.work_ms > CPU_SHARE * self.frame_ms || self.work_ms > CPU_MS;
-        self.good_for = if self.frame_ms < ON_TIME_MS { self.good_for + dt } else { 0. };
+        self.good_for = if frame < ON_TIME_MS { self.good_for + dt } else { 0. };
         if self.late_frames >= LATE_FRAMES
             && !cpu_bound
             && self.held == 0.
@@ -1119,6 +1164,30 @@ mod tests {
         assert!(reason == "late" && rows <= 1104 && t < WARM_SECONDS + 1.5, "{seen:?}");
         assert!(seen.iter().all(|(_, r, _)| *r != "ineffective"), "{seen:?}");
         assert!((1080..=1104).contains(&d.rows), "{seen:?}");
+    }
+
+    /// Owner Mac traces of v0.1.1 (F1111): frames paced to 60 on 120 Hz
+    /// (the pacing sleep counts as busy time, the drawable wait is near 0)
+    /// with a single 100-200 ms frame every few seconds. Smoothed, a hitch
+    /// held the frame time late for more than [`LATE_FRAMES`] and stepped
+    /// down; read over the window, the height stays. Steady late frames
+    /// still step down.
+    #[test]
+    fn dynamic_height_ignores_isolated_hitches() {
+        let paced = |hitch: f32, every: u32, run: u32| {
+            move |_: u32, n: u32| if n % every >= every - run { (hitch, 0.) } else { (TARGET_MS, 0.) }
+        };
+        let mut d = mac_range();
+        let seen = run_waits(&mut d, 60., paced(150., 180, 1));
+        assert!(seen.is_empty() && d.rows == 1440, "{seen:?}");
+        // Two hitches in a row, too.
+        let mut d = mac_range();
+        let seen = run_waits(&mut d, 60., paced(120., 180, 2));
+        assert!(seen.is_empty() && d.rows == 1440, "{seen:?}");
+        // Steady 20 ms frames: late.
+        let mut d = mac_range();
+        let seen = run_waits(&mut d, 10., |_, _| (20., 0.));
+        assert_eq!(seen.first().map(|c| c.1), Some("late"), "{seen:?}");
     }
 
     #[test]

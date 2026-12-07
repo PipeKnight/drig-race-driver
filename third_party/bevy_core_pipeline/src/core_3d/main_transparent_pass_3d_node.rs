@@ -10,11 +10,29 @@ use bevy_log::info_span;
 use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
-    render_phase::ViewSortedRenderPhases,
+    render_phase::{SortedRenderPhase, ViewSortedRenderPhases},
     render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthTexture, ViewTarget},
 };
+
+
+/// Optional owner of one invocation. False must leave the existing target,
+/// depth and retained phase untouched. True suppresses stock replay.
+#[derive(Resource)]
+pub struct MainTransparentPassDelegate(
+    pub for<'a, 'w, 's> fn(MainTransparentPassInput<'a>, &mut RenderContext<'w, 's>) -> bool,
+);
+
+pub struct MainTransparentPassInput<'a> {
+    pub world: &'a World,
+    pub view_entity: Entity,
+    pub camera: &'a ExtractedCamera,
+    pub extracted_view: &'a ExtractedView,
+    pub target: &'a ViewTarget,
+    pub depth: &'a ViewDepthTexture,
+    pub phase: &'a SortedRenderPhase<Transparent3d>,
+}
 
 pub fn main_transparent_pass_3d(
     world: &World,
@@ -48,6 +66,25 @@ pub fn main_transparent_pass_3d(
     };
 
     if !transparent_phase.items.is_empty() {
+        if world.contains_resource::<MainTransparentPassDelegate>()
+            && camera.physical_target_size.is_some_and(|size| size.x > 512)
+            && (has_oit || resolution_override.is_some() || camera.viewport.is_some())
+        {
+            static DETAIL: std::sync::Once = std::sync::Once::new();
+            DETAIL.call_once(|| println!(
+                "lamp_replay_trace node guard oit={has_oit} override={} viewport={:?}",
+                resolution_override.is_some(), camera.viewport,
+            ));
+        }
+        if !has_oit && resolution_override.is_none() && camera.viewport.is_none()
+            && let Some(delegate) = world.get_resource::<MainTransparentPassDelegate>()
+            && (delegate.0)(MainTransparentPassInput {
+                world, view_entity, camera, extracted_view, target, depth,
+                phase: transparent_phase,
+            }, &mut ctx)
+        {
+            return;
+        }
         #[cfg(feature = "trace")]
         let _main_transparent_pass_3d_span = info_span!("main_transparent_pass_3d").entered();
 

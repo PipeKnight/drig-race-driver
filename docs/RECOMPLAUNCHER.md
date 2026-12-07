@@ -22,16 +22,19 @@ Written to the launcher's agent guide and manifest schema `https://recomplaunche
 same as a plain double-click. The caches (`texture-cache`, `graphics`, `replay-cache`) live in the
 data folder too but are not saves: they rebuild from the game files.
 
-The file picker looks for `raceload.jpk`. On Set Up, DRIG checks the car and track
+The file picker looks for `raceload.jpk`, spelled the same in the Steam and GOG copies (F1085:
+the GOG executable is `GRID.exe`, which a case-sensitive Linux check of `grid.exe` would miss). On Set Up, DRIG checks the car and track
 directories, reads the installed race and vehicle database, and validates the race-load
 archive's table. It reports a rejected folder directly to the launcher's input row.
 The check reads the installation in place and needs no executable fingerprint.
 It is a compatibility check on core data. RecompLauncher's Verified badge currently
 uses known file CRCs or console IDs, neither of which identifies a GRID PC directory.
 
-The Linux AppImage is unpacked by RecompLauncher, so its preparation program is
-`AppRun`. The tarball supplies `drig` and the Windows ZIP supplies the release EXE.
-Keep the versioned Windows name in both manifest program lists.
+The check finds `cars`, `tracks`, `raceload.jpk` and the database files in any letter case, as
+the game does on Linux (`install::resolve_case`). `prepare.program` is the same list as
+`start.program`: the launcher finds an `.AppImage` entry under any name and, on Linux, starts its
+`AppRun` (manifest schema, `programs`). The tarball supplies `drig` and the Windows ZIP the
+release EXE. The `player::tests` launcher test fails when the two lists differ or name another version.
 
 ## 2. Data folder under the launcher
 

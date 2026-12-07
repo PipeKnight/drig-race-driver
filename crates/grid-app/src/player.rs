@@ -627,9 +627,9 @@ mod tests {
         // The Windows release exe is named by the version (tools/package_desktop.ps1).
         let exe = format!("\"DRIG-v{}-windows-x86_64.exe\"", env!("CARGO_PKG_VERSION"));
         assert!(text.contains(&exe), "recomplauncher.json start.program needs {exe}");
-        assert_eq!(prepare["program"][0].to_string(), exe);
-        assert_eq!(prepare["program"][1], "AppRun");
-        assert_eq!(prepare["program"][2], "drig");
+        // Set Up runs the program Play runs: the launcher finds an .AppImage entry
+        // under any name and starts its AppRun (manifest schema, `programs`).
+        assert_eq!(prepare["program"], manifest["start"]["program"]);
         // Every value a launcher setting writes into settings.ini is one the
         // settings file accepts.
         let keys: Vec<_> = launcher_manifest_pairs().into_iter().filter(|(k, _)| k.contains('/')).collect();

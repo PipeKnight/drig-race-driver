@@ -402,12 +402,16 @@ mod host {
         /// Flags every screen gets (`event_menu::passed_on`).
         flags: Vec<String>,
         dir: PathBuf,
+        /// The screen Back returns to from the menu (desktop: the career screen's
+        /// Back arm is the only reader; L11).
+        #[cfg(not(target_os = "android"))]
         home: Screen,
         race_return: Screen,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
         ready: Vec<(Screen, App)>,
+        cloth_wind: Option<crate::route_cloth_live::SceneWind>,
         /// When the loading screen was attached.
         loading_since: Option<Instant>,
         /// The logical size the host last gave the window.
@@ -606,11 +610,13 @@ mod host {
         let mut host = Host {
             flags,
             dir,
+            #[cfg(not(target_os = "android"))]
             home,
             race_return: first,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
+            cloth_wind: None,
             loading_since: None,
             adopted: size,
             fixed,
@@ -669,10 +675,14 @@ mod host {
 
     impl Host {
         #[cfg(not(target_os = "android"))]
-        fn start_career_race(&mut self) {
+        fn start_career_race(&mut self, direct_next_round: bool) {
             self.race_return = Screen::Career;
             let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
-            let standings = crate::career_screen::LoadingStandings::capture(&self.dir, false);
+            // Only Results → next round keeps the race-to-race loading phase.
+            // Garage entry, including Resume, uses the facts page.
+            let standings = direct_next_round
+                .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, false))
+                .flatten();
             self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
         }
 
@@ -855,7 +865,7 @@ mod host {
                     self.start(Screen::Race)
                 }
                 #[cfg(not(target_os = "android"))]
-                (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(),
+                (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(false),
                 #[cfg(not(target_os = "android"))]
                 (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND) if self.race_return == Screen::Career => {
                     if let Err(error) = crate::career_screen::prepare_next_round(&self.dir, &self.flags) {
@@ -864,13 +874,13 @@ mod host {
                     }
                     self.shown = None;
                     super::reclaim_devices();
-                    self.start_career_race();
+                    self.start_career_race(true);
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),
                 #[cfg(not(target_os = "android"))]
                 (Screen::Menu, 0) if self.home == Screen::Career => self.start(Screen::Career),
-                (Screen::Race, event_menu::BACK_TO_MENU | crate::career_screen::CAREER_SAVE_EXIT) => {
+                (Screen::Race, event_menu::BACK_TO_MENU | crate::career_screen::CAREER_SAVE_EXIT | crate::career_screen::CAREER_RETIRE_EVENT) => {
                     // Free the race before the menu is built.
                     self.shown = None;
                     super::reclaim_devices();
@@ -878,8 +888,9 @@ mod host {
                         loops.done += 1;
                     }
                     #[cfg(not(target_os = "android"))]
-                    if self.race_return == Screen::Career && code == event_menu::BACK_TO_MENU {
-                        let standings = crate::career_screen::LoadingStandings::capture(&self.dir, true);
+                    if self.race_return == Screen::Career && code != crate::career_screen::CAREER_SAVE_EXIT {
+                        let standings = (code == event_menu::BACK_TO_MENU)
+                            .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, true)).flatten();
                         self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
                     } else {
                         self.start(self.race_return);
@@ -956,6 +967,7 @@ mod host {
             if app.world().contains_resource::<MainThreadExecutor>() {
                 app.insert_resource(MainThreadExecutor::new());
             }
+            crate::route_cloth_live::attach(&mut app, &mut self.cloth_wind);
             app.cleanup();
             let inner_world = app.world_mut();
             if let Some(holder) = inner_world.get::<RawHandleWrapperHolder>(inner) {

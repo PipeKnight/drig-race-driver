@@ -4,11 +4,14 @@
 # binary's tests. Add `-- --include-ignored` for the asset tests. The research
 # probes live in crates/grid-probes (no test harnesses, not a default member).
 t = ["test", "--workspace", "--release", "--lib", "--test", "*", "--bin", "grid-app"]
-# Dev-profile tests of one package for quick iteration: `cargo td -p grid-world`.
+# Tests of one package for quick iteration: `cargo td -p grid-world`.
 # `--tests` takes every target with a test harness (library, binaries,
 # integration tests) and, unlike `--test "*"`, accepts a package without
-# integration tests (grid-app's tests are in its binary).
-td = ["test", "--tests"]
+# integration tests (grid-app's tests are in its binary). Release profile since
+# L06 (F1118): the seed holds only release dependencies, and the
+# dev-profile variant compiled all of Bevy again in debug in every worktree
+# (5 to 13 GiB of `debug/` per build dir; docs/DISK_USAGE.md section 13).
+td = ["test", "--release", "--tests"]
 
 # The LLVM linker shipped with the toolchain (rustlib\x86_64-pc-windows-msvc\bin):
 # links grid-app in about 2.5 s instead of 25 s with MSVC link.exe, with equal

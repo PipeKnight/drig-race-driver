@@ -1,5 +1,8 @@
 """Actual force-vector boundary through source suspension/grip and wheel forces."""
 import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_contact_force as base
 
 original_cases=base.cases

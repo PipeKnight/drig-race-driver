@@ -10,7 +10,9 @@ pub(crate) struct Car {
     pub(crate) decal_materials: std::collections::BTreeSet<String>,
     pub(crate) object_glass_materials: std::collections::BTreeSet<String>,
     pub(crate) object_two_sided_materials: std::collections::BTreeSet<String>,
+    pub(crate) object_reversed_csm_materials: std::collections::BTreeSet<String>,
     pub(crate) object_opaque_csm_materials: std::collections::BTreeSet<String>,
+    pub(crate) mapped_ornaments: BTreeMap<String, mapped_ornament::Maps>,
     /// Object materials whose original adds an emissive map (object_materials::emissive_materials).
     pub(crate) object_emissive_materials: BTreeMap<String, object_materials::Emissive>,
     /// `EmissiveTime` when the route loads (object_materials::emissive_time).
@@ -36,6 +38,8 @@ pub(crate) struct Car {
 /// A model's `_lowLOD.pssg` for its opponents.
 #[derive(Default)]
 pub(crate) struct LowLod {
+    /// Bounds of every authored node in this package, in model coordinates.
+    pub(crate) shadow_bounds: Option<scene::AuthoredBounds>,
     /// Own low geometry/general-bank provenance; never substituted from high.
     pub(crate) lamp_association: Option<lamp_association::Package>,
     /// The shadow mesh: the coarsest level merged in the parts' rest frame
@@ -65,10 +69,13 @@ pub(crate) struct Field {
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    read_limit(path, 256 * 1024 * 1024)
+}
+
+pub(crate) fn read_limit(path: &Path, limit: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use std::io::Read;
     // The path in the error: on a phone a missing pushed file must be named.
     let file = grid_formats::game_fs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let limit = 256 * 1024 * 1024;
     if file.metadata()?.len() > limit {
         return Err("resource exceeds viewer limit".into());
     }
@@ -102,31 +109,65 @@ pub(crate) fn load(
     lod: &str,
     track: bool,
     include_batches: bool,
-) -> Result<Car, Box<dyn std::error::Error>> {
+) -> Result<(Car, route_cloth_cache::Loaded), Box<dyn std::error::Error>> {
     let mesh_path = if track {
         route.track_file("tracksplit.pssg")
     } else {
         model.file("_highLOD.pssg")
     };
-    load_package(
-        root,
-        (route, model, livery),
-        lod,
-        track,
-        include_batches,
-        &mesh_path,
-        track,
-    )
+    let mut car = load_package(root, (model, livery), lod, track, include_batches, &mesh_path)?;
+    let cloth = if track {
+        match append_objects(root, route, &mut car) {
+            Ok(cloth) => cloth,
+            Err(error) => {
+                // Later EGO mod placements may use unsupported layouts. The
+                // optional layer can be skipped for mods; installed files stay strict.
+                if !mod_supplied(root, &[route.file("ornaments.bin"), route.file("objects.ens")]) {
+                    return Err(error);
+                }
+                println!("route_objects skipped=mod_placements error={error}");
+                route_cloth_cache::Loaded::default()
+            }
+        }
+    } else {
+        route_cloth_cache::Loaded::default()
+    };
+    Ok((car, cloth))
 }
 
 pub(crate) fn load_package(
     root: &Path,
-    (route, model, livery): (&Route, &CarModel, usize),
+    (model, livery): (&CarModel, usize),
     lod: &str,
     track: bool,
     include_batches: bool,
     mesh_path: &str,
-    objects: bool,
+) -> Result<Car, Box<dyn std::error::Error>> {
+    read_package(root, (model, livery), lod, track, include_batches, mesh_path, None)
+}
+
+/// A model joining the reference field retains its high-package metadata
+/// from the same parsed tree as the render geometry.
+pub(crate) fn load_field_car(
+    root: &Path,
+    model: &CarModel,
+    lod: &str,
+) -> Result<(Car, shadow_layout::ExteriorBounds), Box<dyn std::error::Error>> {
+    let mut bounds = shadow_layout::ExteriorBounds::default();
+    let car = read_package(
+        root, (model, 0), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut bounds),
+    )?;
+    Ok((car, bounds))
+}
+
+fn read_package(
+    root: &Path,
+    (model, livery): (&CarModel, usize),
+    lod: &str,
+    track: bool,
+    include_batches: bool,
+    mesh_path: &str,
+    shadow_bounds: Option<&mut shadow_layout::ExteriorBounds>,
 ) -> Result<Car, Box<dyn std::error::Error>> {
     let bytes = read(&root.join(mesh_path))?;
     let tree = pssg::read_tree(&bytes)?;
@@ -182,6 +223,11 @@ pub(crate) fn load_package(
         }
     }
     let decal_materials = if track { track_decals::materials(&tree)? } else { Default::default() };
+    let paint_normal_materials = if !track && mesh_path == model.file("_highLOD.pssg") {
+        car_reflection_overlay::paint_normal::materials(&tree)
+    } else {
+        Default::default()
+    };
     let mut parts = Vec::new();
     let mut bounds = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
     let mut triangle_count = 0;
@@ -243,6 +289,9 @@ pub(crate) fn load_package(
         {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR,
                 track_decals::colours(&source.colors_argb[draw.vertices.clone()]));
+            track_decals::source_light::add_basis(
+                &mut mesh, source, draw.vertices.clone(), &draw.transform,
+            );
         }
         triangle_count += draw.indices.len() / 3;
         mesh.insert_indices(Indices::U16(draw.indices));
@@ -256,6 +305,16 @@ pub(crate) fn load_package(
             && let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone())
         {
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, controls);
+        }
+        if !track {
+            crate::car_reflection_overlay::lamp_linear_trial::retain_lamp_basis(
+                &mut mesh, source, draw.vertices.clone(), draw.material,
+            );
+        }
+        if paint_normal_materials.contains(draw.material) {
+            car_reflection_overlay::paint_normal::retain(
+                &mut mesh, source, draw.vertices.clone(), car_reflection_overlay::paint_normal::HIGH_AXIS,
+            );
         }
         if !track
             && lod == "LOD0_"
@@ -334,7 +393,9 @@ pub(crate) fn load_package(
         decal_materials,
         object_glass_materials: Default::default(),
         object_two_sided_materials: Default::default(),
+        object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        mapped_ornaments: Default::default(),
         object_emissive_materials: Default::default(),
         emissive_time: 0.,
         center: (bounds.0 + bounds.1) * 0.5,
@@ -377,15 +438,8 @@ pub(crate) fn load_package(
             }
         }
     }
-    if objects && let Err(error) = append_objects(root, route, &mut car) {
-        // A mod's route placements may use layouts the readers do not
-        // take (Dirt 3's XML `objects.ens` and chunked `ornaments.bin`,
-        // docs/DIRT3_TRACK_IMPORT.md): its track still draws, without
-        // route objects. The install's own files stay strict.
-        if !mod_supplied(root, &[route.file("ornaments.bin"), route.file("objects.ens")]) {
-            return Err(error);
-        }
-        println!("route_objects skipped=mod_placements error={error}");
+    if let Some(bounds) = shadow_bounds {
+        *bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
     }
     Ok(car)
 }
@@ -403,7 +457,7 @@ pub(crate) fn append_land(
         println!("source_land appended=false draws=0 source={file} reason=valid-empty-optional-package physics=unchanged");
         return Ok(());
     }
-    let land = load_package(root, (route, model, 0), "LOD0_", true, false, &file, false)?;
+    let land = load_package(root, (model, 0), "LOD0_", true, false, &file)?;
     let draws = land.parts.len();
     for mut part in land.parts {
         part.name = format!("land/{}", part.name);
@@ -440,13 +494,16 @@ pub(crate) fn append_route_split(
     if !grid_formats::game_fs::is_file(root.join(&file)) {
         return Ok(());
     }
-    let split = load_package(root, (route, model, 0), "LOD0_", true, false, &file, false)?;
+    let split = load_package(root, (model, 0), "LOD0_", true, false, &file)?;
     let draws = split.parts.len();
     for mut part in split.parts {
         part.name = format!("route/{}", part.name);
         part.material = format!("route/{}", part.material);
         car.parts.push(part);
     }
+    car.decal_materials.extend(
+        split.decal_materials.into_iter().map(|name| format!("route/{name}")),
+    );
     for (name, texture) in split.bindings {
         let texture = if split.textures.contains_key(&texture) {
             format!("route/{texture}")
@@ -487,7 +544,7 @@ pub(crate) fn ornament_types(
     placements: &ornaments::Ornaments,
     draws: &[(u8, scene::Draw)],
 ) -> Result<ornament_lod::Levels, Box<dyn std::error::Error>> {
-    let mut distances: BTreeMap<String, [f32; 3]> = BTreeMap::new();
+    let mut attributes = BTreeMap::<String, ([f32; 3], bool)>::new();
     let path = root.join(route.file("ornament_attributes.xml"));
     if grid_formats::game_fs::is_file(&path) {
         let bytes = read(&path)?;
@@ -501,7 +558,12 @@ pub(crate) fn ornament_types(
                     *value = v;
                 }
             }
-            distances.insert(name.to_owned(), d);
+            let keyed = field("key_feature").is_some_and(|text| {
+                let value = text.trim_start();
+                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+                digits.bytes().take_while(u8::is_ascii_digit).any(|byte| byte != b'0')
+            });
+            attributes.insert(name.to_owned(), (d, keyed));
         }
     }
     let mut levels: BTreeMap<&[u8], u8> = BTreeMap::new();
@@ -511,7 +573,10 @@ pub(crate) fn ornament_types(
             *n = (*n).max(level + 1);
         }
     }
-    let mut result = ornament_lod::Levels::default();
+    let mut result = ornament_lod::Levels {
+        authored_count: placements.total_instances,
+        ..Default::default()
+    };
     let mut missing = 0;
     for p in &placements.prototypes {
         let root_name = [p.name, b" Root".as_slice()].concat();
@@ -520,9 +585,9 @@ pub(crate) fn ornament_types(
             .get(p.opaque_words[0] as usize..)
             .and_then(|b| b.split(|&c| c == 0).next());
         let name = String::from_utf8_lossy(p.name);
-        let d = distances.get(name.as_ref()).copied().unwrap_or_else(|| {
+        let (d, keyed) = attributes.get(name.as_ref()).copied().unwrap_or_else(|| {
             missing += 1;
-            ornament_lod::DEFAULT_DISTANCES
+            (ornament_lod::DEFAULT_DISTANCES, false)
         });
         let kind = result.types.len() as u32;
         result.types.push(ornament_lod::Type {
@@ -530,11 +595,13 @@ pub(crate) fn ornament_types(
             levels: levels.get(root_name.as_slice()).copied().unwrap_or(1),
             scenery: category == Some(b"scenery".as_slice()),
             impostor: false,
+            route_probe_key: Some(keyed),
+            reflection_group: p.opaque_words[1] != 0,
         });
         let [x0, y0, z0, x1, y1, z1] = p.bounds;
         let (a, b) = (Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
         let (lo, hi) = (a.min(b), a.max(b));
-        for placement in &p.transforms {
+        for (ordinal, placement) in p.transforms.iter().enumerate() {
             let m = Mat4::from_cols_array(placement);
             let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
             for c in 0..8 {
@@ -543,7 +610,12 @@ pub(crate) fn ornament_types(
                 min = min.min(w);
                 max = max.max(w);
             }
-            result.instances.push(ornament_lod::Instance { kind, min, max });
+            result.instances.push(ornament_lod::Instance {
+                kind,
+                min,
+                max,
+                authored_id: Some(p.first_instance + ordinal as u32),
+            });
         }
     }
     println!(
@@ -568,7 +640,7 @@ pub(crate) fn append_objects(
     root: &Path,
     route: &Route,
     car: &mut Car,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<route_cloth_cache::Loaded, Box<dyn std::error::Error>> {
     let bytes = read(&root.join(route.track_file("objects.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
     // Static meshes plus the skinned damage meshes broken pieces draw (F566).
@@ -584,7 +656,25 @@ pub(crate) fn append_objects(
     };
     car.object_glass_materials.extend(object_materials::glass_materials(&tree)?);
     car.object_two_sided_materials.extend(object_materials::two_sided_materials(&tree)?);
+    let shaderpack = match crate::dev::var("GRID_DIAGNOSTIC_DIRECTIONAL_WINDING").as_deref() {
+        Ok("known-families" | "legacy") => None,
+        _ => match read(&root.join("shaderpack/shaderpack.pssg")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) => {
+                eprintln!("object_csm shaderpack fallback: {error}");
+                None
+            }
+        },
+    };
+    car.object_reversed_csm_materials.extend(object_materials::reversed_csm_materials(
+        &tree,
+        shaderpack.as_deref(),
+    )?);
     car.object_opaque_csm_materials.extend(object_materials::opaque_csm_materials(&tree)?);
+    match mapped_ornament::read_maps(&tree) {
+        Ok(maps) => car.mapped_ornaments.extend(maps),
+        Err(error) => eprintln!("mapped_ornament bindings error={error}"),
+    }
     // A shader table the constants reader rejects keeps the objects drawn
     // without their maps, and says so.
     match object_materials::emissive_materials(&tree) {
@@ -695,16 +785,18 @@ pub(crate) fn append_objects(
             };
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, alpha);
         }
+        if let Some(maps) = car.mapped_ornaments.get(&name) {
+            maps.prepare_mesh(source, &mut mesh);
+        }
         mesh.insert_indices(Indices::U16(draw.indices));
         if source.normals.is_empty() || source.nonfinite_normals != 0 {
             mesh.compute_smooth_normals();
         } else {
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
         }
-        let matrices = placements
-            .iter()
-            .map(|placement| Mat4::from_cols_array(&scene::compose(&draw.transform, placement)))
-            .collect::<Vec<_>>();
+        // The ornament batch submits prototype vertices in placement space.
+        // Its instance basis is already supplied by ornaments.bin (F1164).
+        let matrices = placements.iter().map(Mat4::from_cols_array).collect::<Vec<_>>();
         draw_count += matrices.len();
         triangles += mesh.count_vertices();
         let part_name = if lod {
@@ -790,8 +882,7 @@ pub(crate) fn append_objects(
         car.textures.len()
     );
     println!("unplaced library prototypes={unplaced:?}");
-    append_entities(root, route, car, &tree, &sources)?;
-    Ok(())
+    append_entities(root, route, car, &tree, &sources)
 }
 
 pub(crate) fn append_entities(
@@ -800,21 +891,21 @@ pub(crate) fn append_entities(
     car: &mut Car,
     objects: &pssg::Tree<'_>,
     sources: &[mesh::Mesh<'_>],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<route_cloth_cache::Loaded, Box<dyn std::error::Error>> {
     let placement_bytes = read(&root.join(route.file("objects.ens")))?;
     let placement_tree = pssg::read_tree(&placement_bytes)?;
     // The schema alone lists these types even on layouts without instances.
     // Do not open the template bank if this placement set never uses it;
     // some shipped static scenes pair it with an empty XML exported bank.
     if !(0..placement_tree.nodes.len()).any(|i| placement_tree.name(i) == b"TEMPLATEENTITYINSTANCE") {
-        return Ok(());
+        return Ok(route_cloth_cache::Loaded::default());
     }
     let type_bytes = read(&root.join(route.track_file("objecttypes.pssg")))?;
     let type_tree = pssg::read_tree(&type_bytes)?;
     let entities = entities::read(&placement_tree, &type_tree)?;
-    if let Err(error) = route_cloth_cache::append(root, route, car, &type_tree, objects, &entities) {
-        eprintln!("route cloth unavailable: {error}");
-    }
+    let route_cloth = route_cloth_cache::append(root, route, car, &type_tree, objects, &entities)
+        .inspect_err(|error| eprintln!("route cloth unavailable: {error}"))
+        .unwrap_or_default();
     // Breakable entities draw their intact state as their own parts.
     let catalog = dynamic_props::catalog(root, route);
     let breakables = catalog
@@ -920,6 +1011,9 @@ pub(crate) fn append_entities(
             } else {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
             }
+            if let Some(maps) = car.mapped_ornaments.get(&material) {
+                maps.prepare_mesh(source, &mut mesh);
+            }
             for (placement, breakable) in placements {
                 if let Some(b) = breakable {
                     draw_count += 1;
@@ -980,7 +1074,7 @@ pub(crate) fn append_entities(
     if let Some(catalog) = &catalog {
         dynamic_props::append_pieces(car, catalog, objects, sources)?;
     }
-    Ok(())
+    Ok(route_cloth)
 }
 
 pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn std::error::Error>> {
@@ -1051,7 +1145,9 @@ pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn 
         decal_materials: Default::default(),
         object_glass_materials: Default::default(),
         object_two_sided_materials: Default::default(),
+        object_reversed_csm_materials: Default::default(),
         object_opaque_csm_materials: Default::default(),
+        mapped_ornaments: Default::default(),
         object_emissive_materials: Default::default(),
         emissive_time: 0.,
         center: (bounds.0 + bounds.1) * 0.5,

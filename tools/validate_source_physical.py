@@ -1,6 +1,8 @@
 """Whole source factory on verified source-configured owners and owned cold controls."""
 import argparse,json,random,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_physical_constructor as pc
 v=pc.v;CAR=0x370a0;OUTPUT=226828
 NATIVE=v.ROOT/'local/behavior/source-physical-probe.exe'

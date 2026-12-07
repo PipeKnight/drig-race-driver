@@ -4,6 +4,8 @@ import collections
 import json
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_query_car_job as job
 b=job.b
 RECORD=job.RECORD

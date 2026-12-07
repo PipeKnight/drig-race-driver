@@ -1,0 +1,477 @@
+//! Advance prepared route cloth on the scene clock before mesh extraction.
+
+use crate::{
+    Driving, ViewerCamera,
+    route_cloth_cache::Prepared,
+    route_cloth_motion::{Clock, Particles, Scratch, View, wind},
+};
+use bevy::prelude::*;
+use grid_tools::route::Route;
+use std::{
+    error::Error,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+pub(crate) fn inspection_enabled() -> bool {
+    crate::dev::var("GRID_ROUTE_CLOTH_LIVE").as_deref() == Ok("on")
+}
+
+#[derive(Resource)]
+struct Pending {
+    config: wind::Config,
+    noise: wind::Noise,
+    inspection: Option<Transform>,
+    fixed_view_delta: Option<f64>,
+}
+
+impl Pending {
+    fn read(
+        root: &Path,
+        route: &Route,
+        inspection: Option<Transform>,
+        fixed_view_delta: Option<f64>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let xml =
+            crate::scene_load::read_limit(&root.join(route.track_file("basewind.xml")), 65_536)?;
+        let doc = grid_formats::binxml::read(&xml)?;
+        let get = |name| -> Result<f32, Box<dyn Error>> {
+            let mut values = doc
+                .elements
+                .iter()
+                .flat_map(|row| row.attributes.iter())
+                .filter(|&&(key, _)| key == name);
+            let &(_, value) = values
+                .next()
+                .ok_or_else(|| format!("missing wind field {name}"))?;
+            if values.next().is_some() {
+                return Err(format!("duplicate wind field {name}").into());
+            }
+            Ok(value.parse()?)
+        };
+        let side = get("vortexNumGridElements")?;
+        if !side.is_finite() || side < 1. || side.fract() != 0. {
+            return Err("invalid vortex grid side".into());
+        }
+        let config = wind::Config {
+            direction: Vec3::new(
+                get("windDirectionX")?,
+                get("windDirectionY")?,
+                get("windDirectionZ")?,
+            ),
+            speed: [get("minWindSpeed")?, get("maxWindSpeed")?],
+            noise_period: get("perlinNoiseSize")?,
+            noise_move_with_wind: get("perlinNoiseMoveWithWind")?,
+            vortex_side: side as usize,
+            vortex_cell_size: get("vortexGridElementSize")?,
+            vortex_move_with_wind: get("vortexMoveWithWind")?,
+            vortex_speed: [
+                get("vortexMinRotationSpeed")?,
+                get("vortexMaxRotationSpeed")?,
+            ],
+            turbulence: get("turbulence")?,
+        };
+        let noise =
+            crate::scene_load::read_limit(&root.join("tracks/windNoise.per"), 20 + 1024 * 1024)?;
+        Ok(Self {
+            config,
+            noise: wind::Noise::decode(&noise)?,
+            inspection,
+            fixed_view_delta,
+        })
+    }
+}
+
+#[derive(Default)]
+struct WindSession {
+    sequence: wind::Sequence,
+    generation: u64,
+}
+
+/// One stream for real activated scenes in the host, or one for a direct start.
+#[derive(Clone, Default, Resource)]
+pub(crate) struct SceneWind(Arc<Mutex<WindSession>>);
+
+impl SceneWind {
+    fn initialize(&self, pending: Pending) -> Result<(wind::Field, u64), &'static str> {
+        let mut session = self.0.lock().map_err(|_| "wind scene stream unavailable")?;
+        let field = session.sequence.initialize(pending.config, pending.noise)?;
+        session.generation += 1;
+        Ok((field, session.generation))
+    }
+}
+
+/// Share the stream only with a world about to be attached. Startup consumes it;
+/// a cancelled background build cannot advance it.
+pub(crate) fn attach(app: &mut App, owner: &mut Option<SceneWind>) {
+    if app.world().contains_resource::<Pending>() {
+        app.insert_resource(owner.get_or_insert_with(SceneWind::default).clone());
+    }
+}
+
+pub(crate) fn install(
+    app: &mut App,
+    root: &Path,
+    route: &Route,
+    inspection: Option<Transform>,
+    fixed_view_delta: Option<f64>,
+) {
+    let pending = match Pending::read(root, route, inspection, fixed_view_delta) {
+        Ok(pending) => pending,
+        Err(error) => {
+            println!("cloth_live event=cached reason=wind_assets detail={error}");
+            return;
+        }
+    };
+    app.insert_resource(pending)
+        .add_systems(Startup, activate.after(crate::scene_setup::setup))
+        .add_systems(
+            PostUpdate,
+            present
+                .after(crate::replay::present)
+                .before(bevy::camera::CameraUpdateSystems)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
+}
+
+#[derive(Clone, Copy)]
+struct Drive {
+    segment: u64,
+    tick: u64,
+    focus: Vec3,
+    paused: bool,
+    failed: bool,
+    replay: bool,
+}
+
+impl Drive {
+    fn read(driving: &Driving, replay: Option<&crate::replay::Replay>) -> Self {
+        Self {
+            segment: driving.segment,
+            tick: driving.runtime.ticks,
+            focus: Vec3::from_slice(&driving.runtime.pose()[12..15]),
+            paused: driving.paused,
+            failed: driving.failure.is_some(),
+            replay: replay.is_some_and(|replay| replay.session.is_some()),
+        }
+    }
+}
+
+fn viewer(world: &mut World) -> Option<(Entity, Transform)> {
+    let mut query = world.query_filtered::<(Entity, &Camera, &Transform), With<ViewerCamera>>();
+    let mut cameras = query.iter(world).filter(|(_, camera, _)| camera.is_active);
+    let (entity, _, transform) = cameras.next()?;
+    cameras.next().is_none().then_some((entity, *transform))
+}
+
+fn view(focus: Vec3, camera: Transform) -> Option<View> {
+    let back = *camera.back();
+    (focus.is_finite() && back.is_finite() && back.is_normalized()).then_some(View { focus, back })
+}
+
+fn focus(world: &World, drive: Option<Drive>) -> Vec3 {
+    drive.map_or_else(|| world.resource::<crate::Orbit>().target, |drive| drive.focus)
+}
+
+fn activate(world: &mut World) {
+    let Some(pending) = world.remove_resource::<Pending>() else {
+        return;
+    };
+    let inspect = pending.inspection;
+    let fixed_view_delta = pending.fixed_view_delta;
+    let owner = world
+        .get_resource::<SceneWind>()
+        .cloned()
+        .unwrap_or_default();
+    let (field, generation) = match owner.initialize(pending) {
+        Ok(field) => field,
+        Err(reason) => {
+            println!("cloth_live event=cached reason={reason:?}");
+            return;
+        }
+    };
+    let drive = world.get_resource::<Driving>().map(|driving| Drive::read(driving, None));
+    let Some((entity, transform)) = viewer(world) else {
+        println!("cloth_live event=cached generation={generation} reason=no_unique_live_camera");
+        return;
+    };
+    let inspection = inspect.and_then(|transform| {
+        world
+            .get::<Projection>(entity)
+            .cloned()
+            .map(|projection| (transform, projection))
+    });
+    if inspect.is_some() && inspection.is_none() {
+        println!("cloth_live event=cached generation={generation} reason=no_inspection_projection");
+        return;
+    }
+    let Some(initial) = view(focus(world, drive), inspect.unwrap_or(transform)) else {
+        println!("cloth_live event=cached generation={generation} reason=invalid_live_camera");
+        return;
+    };
+    let Some(prepared) = world.get_resource::<Prepared>() else {
+        println!("cloth_live event=cached generation={generation} reason=no_stationary_actors");
+        return;
+    };
+    let segment = drive.map_or(0, |drive| drive.segment);
+    let live = Live::new(prepared, field, segment, initial, inspection, fixed_view_delta);
+    println!(
+        "cloth_live event=activate generation={generation} segment={segment} actors={} fixed_camera={} fixed_view_delta={fixed_view_delta:?}",
+        live.actors.len(),
+        inspect.is_some()
+    );
+    world.insert_resource(live);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dirty {
+    None,
+    Pose,
+    Rest,
+}
+
+struct Actor {
+    pose: Particles,
+    render_normals: Vec<Vec3>,
+    dirty: Dirty,
+    drawn: bool,
+    usable: bool,
+}
+
+#[derive(Resource)]
+struct Live {
+    field: wind::Field,
+    clock: Clock,
+    initial_back: Vec3,
+    inspection: Option<(Transform, Projection)>,
+    fixed_view_delta: Option<f64>,
+    segment: u64,
+    last_tick: u64,
+    scene_step: u64,
+    first_frame: bool,
+    cached_only: bool,
+    published: bool,
+    actors: Vec<Actor>,
+    scratch: Scratch,
+}
+
+impl Live {
+    fn new(
+        prepared: &Prepared,
+        field: wind::Field,
+        segment: u64,
+        initial: View,
+        inspection: Option<(Transform, Projection)>,
+        fixed_view_delta: Option<f64>,
+    ) -> Self {
+        let actors = prepared.actors();
+        let vertices = actors.iter().map(|a| a.startup.len()).max().unwrap_or(0);
+        let links = actors
+            .iter()
+            .map(|a| a.shape.links.len())
+            .max()
+            .unwrap_or(0);
+        Self {
+            field,
+            clock: Clock::new(initial),
+            initial_back: initial.back,
+            inspection,
+            fixed_view_delta,
+            segment,
+            last_tick: 0,
+            scene_step: 0,
+            first_frame: true,
+            cached_only: false,
+            published: false,
+            actors: actors
+                .iter()
+                .map(|a| Actor {
+                    pose: Particles::from_cache(a.startup.to_vec()),
+                    render_normals: vec![Vec3::ZERO; a.startup.len()],
+                    dirty: Dirty::None,
+                    drawn: false,
+                    usable: true,
+                })
+                .collect(),
+            scratch: Scratch::new(vertices, links),
+        }
+    }
+
+    fn rewind_to_rest(&mut self, prepared: &Prepared) {
+        for (actor, source) in self.actors.iter_mut().zip(prepared.actors()) {
+            actor.pose.position.copy_from_slice(&source.startup);
+            actor.pose.velocity.fill(Vec3::ZERO);
+            actor.dirty = if actor.drawn && actor.usable {
+                Dirty::Rest
+            } else {
+                Dirty::None
+            };
+        }
+    }
+
+    /// A new segment can precede its first freshly framed camera. Use the same
+    /// validated bootstrap basis as startup, with the restarted player's focus.
+    fn sync_segment(&mut self, prepared: &Prepared, drive: Drive) -> bool {
+        if self.segment == drive.segment {
+            return false;
+        }
+        self.segment = drive.segment;
+        self.last_tick = 0;
+        self.scene_step = 0;
+        self.cached_only = false;
+        self.published = false;
+        self.clock = Clock::new(View {
+            focus: drive.focus,
+            back: self.initial_back,
+        });
+        self.rewind_to_rest(prepared);
+        println!(
+            "cloth_live event=restart segment={} tick={} wind_table=reused",
+            drive.segment, drive.tick
+        );
+        true
+    }
+
+    fn cache_for_segment(&mut self, prepared: &Prepared, drive: Drive, reason: &str) {
+        if !self.cached_only {
+            self.cached_only = true;
+            self.rewind_to_rest(prepared);
+            println!(
+                "cloth_live event=cached segment={} tick={} reason={reason} until=restart",
+                drive.segment, drive.tick
+            );
+        }
+    }
+
+    fn step(&mut self, prepared: &Prepared, delta: f64) -> Option<(usize, f64)> {
+        if self.cached_only || !delta.is_finite() || delta <= 0. {
+            return None;
+        }
+        let step = self.clock.advance(delta);
+        self.scene_step += 1;
+        let mut active = 0;
+        for (actor, source) in self.actors.iter_mut().zip(prepared.actors()) {
+            if !actor.usable {
+                continue;
+            }
+            let head = actor.pose.position[0];
+            let Some(wind) = source.reach.wind_enabled(head, step.previous_view) else {
+                continue;
+            };
+            let airflow = if wind {
+                self.field.sample(head, step.wind_elapsed)
+            } else {
+                Vec3::ZERO
+            };
+            if self
+                .scratch
+                .advance(&source.shape, &mut actor.pose, step.cloth_delta, airflow)
+            {
+                self.scratch.copy_pre_step_normals(&mut actor.render_normals);
+                actor.dirty = Dirty::Pose;
+                active += 1;
+            }
+        }
+        Some((active, step.wind_elapsed))
+    }
+
+    fn flush(&mut self, prepared: &mut Prepared, world: &mut World) -> usize {
+        let mut written = 0;
+        for (index, actor) in self.actors.iter_mut().enumerate() {
+            let result = match actor.dirty {
+                Dirty::None => continue,
+                Dirty::Pose => {
+                    prepared.publish(index, &actor.pose.position, &actor.render_normals, world)
+                }
+                Dirty::Rest => prepared.restore(index, world),
+            };
+            match result {
+                Ok(()) => {
+                    actor.drawn = actor.dirty == Dirty::Pose;
+                    written += 1;
+                }
+                Err(reason) => {
+                    actor.usable = false;
+                    let source = &prepared.actors()[index];
+                    println!(
+                        "cloth_live event=publication_refused actor={index} entity={:?} component={:?} ordinal={} cache_slot={} template={:?} reason={reason:?}",
+                        String::from_utf8_lossy(&source.entity),
+                        String::from_utf8_lossy(&source.component),
+                        source.ordinal,
+                        source.cache_slot,
+                        source.template,
+                    );
+                }
+            }
+            actor.dirty = Dirty::None;
+        }
+        written
+    }
+}
+
+fn present(world: &mut World) {
+    if !world.contains_resource::<Live>() || !world.contains_resource::<Prepared>() {
+        return;
+    }
+    let drive = world.get_resource::<Driving>().map(|driving| {
+        Drive::read(driving, world.get_resource::<crate::replay::Replay>())
+    });
+    let focus = focus(world, drive);
+    let delta = world.resource::<Time>().delta_secs_f64();
+    let tick = drive.map_or(0, |drive| drive.tick);
+    let paused = drive.is_some_and(|drive| drive.paused || drive.failed || drive.replay);
+    world.resource_scope(|world, mut live: Mut<Live>| {
+        world.resource_scope(|world, mut prepared: Mut<Prepared>| {
+            let restarted = drive.is_some_and(|drive| live.sync_segment(&prepared, drive));
+            let hold_rest = std::mem::take(&mut live.first_frame) || restarted;
+            if let Some(drive) = drive {
+                if drive.replay || drive.tick < live.last_tick {
+                    // Recorded car replay has no corresponding cloth state.
+                    live.cache_for_segment(&prepared, drive, "replay_or_flashback");
+                }
+                live.last_tick = drive.tick;
+            }
+            // Flush the reset before advancing a new segment. Otherwise the
+            // freshly solved pose could overwrite the pending rest upload.
+            if !paused
+                && let Some((entity, mut transform)) = viewer(world)
+            {
+                if let Some((fixed, projection)) = &live.inspection
+                    && let Some(mut current) = world.get_mut::<Projection>(entity)
+                {
+                    *current = projection.clone();
+                    *world
+                        .get_mut::<Transform>(entity)
+                        .expect("live viewer transform") = *fixed;
+                    transform = *fixed;
+                }
+                let delta = live.fixed_view_delta.unwrap_or(delta);
+                // Consume the last valid view independently of the wind age.
+                // Publish this view for the next scene update.
+                if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, delta)
+                    && (live.scene_step == 1 || live.scene_step.is_multiple_of(120))
+                {
+                    let countdown = world.get_resource::<crate::time_trial::Trial>()
+                        .is_some_and(|trial| !trial.driving() && !trial.finished());
+                    println!(
+                        "cloth_live event=step segment={} tick={tick} scene_step={} delta={delta:.6} active={active} wind_elapsed={elapsed:.6} countdown={countdown}",
+                        live.segment, live.scene_step,
+                    );
+                }
+                if let Some(view) = view(focus, transform) {
+                    live.clock.publish_view(view);
+                }
+            }
+            let written = live.flush(&mut prepared, world);
+            if written != 0 && (live.cached_only || restarted || !live.published) {
+                println!(
+                    "cloth_live event=publish segment={} tick={tick} scene_step={} actors={written} cached={}",
+                    live.segment,
+                    live.scene_step,
+                    live.cached_only || restarted
+                );
+                live.published = !live.cached_only && !restarted;
+            }
+        });
+    });
+}

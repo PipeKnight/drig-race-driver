@@ -5,6 +5,7 @@
 //!
 //! Database rows are referred to by their database ids, as the original
 //! does.
+use super::data::Region;
 use super::state::{Career, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
 pub const MAGIC: &str = "grid-career";
@@ -49,6 +50,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
         "reputation {}",
         c.reputation.map(|r| r.to_string()).join(" ")
     ));
+    if let Some(region) = c.last_licence_region {
+        put(format!("last_licence_region {}", region.key()));
+    }
     put(format!("season_number {}", c.season_number));
     put(format!("team_founded {}", c.team_founded as u8));
     put(format!("team_name {}", c.team_name));
@@ -98,6 +102,14 @@ pub fn write(c: &Career) -> Result<String, Error> {
         put(format!("previous_season {}", entry_text(e)));
     }
     put(format!("lemans_refused {}", c.lemans_refused as u8));
+    for r in 0..4 {
+        if c.guests_due[r] || c.guests_raced[r] {
+            put(format!("guests {r} {} {}", c.guests_due[r] as u8, c.guests_raced[r] as u8));
+        }
+    }
+    for (vehicle, livery) in &c.mod_liveries {
+        put(format!("mod_livery {vehicle} {livery}"));
+    }
     for e in &c.head_to_heads {
         put(format!("head_to_head {e}"));
     }
@@ -110,6 +122,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     // The leaderboards in full, as the original's save (0x64A660) [V].
     let lb = &c.leaderboards;
     put(format!("lb_counter {}", lb.counter));
+    if let Some(best) = lb.best_driver {
+        put(format!("lb_best_driver {best}"));
+    }
     for (key, list) in [("lb_driver", &lb.drivers), ("lb_team", &lb.teams)] {
         for e in list {
             put(format!("{key} {} {} {} {}", e.id, e.value, e.rank, e.change));
@@ -177,6 +192,11 @@ pub fn read(text: &str) -> Result<Career, Error> {
                     *r = num(f.next(), key)?;
                 }
             }
+            "last_licence_region" => {
+                c.last_licence_region = Some(Region::from_key(rest)
+                    .filter(|region| matches!(region, Region::Europe | Region::UnitedStates | Region::Japan))
+                    .ok_or_else(|| Error(format!("{key}: invalid promotion region")))?);
+            }
             "season_number" => c.season_number = num(f.next(), key)?,
             "team_founded" => c.team_founded = flag(f.next(), key)?,
             "team_name" => c.team_name = rest.to_owned(),
@@ -238,6 +258,18 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 .previous_season
                 .push(season_entry(f.next(), f.next(), key)?),
             "lemans_refused" => c.lemans_refused = flag(f.next(), key)?,
+            "mod_livery" => {
+                let vehicle = num(f.next(), key)?;
+                c.mod_liveries.insert(vehicle, num(f.next(), key)?);
+            }
+            "guests" => {
+                let r: usize = num(f.next(), key)?;
+                if r >= 4 {
+                    return Err(Error(format!("{key}: rank {r} out of range")));
+                }
+                c.guests_due[r] = flag(f.next(), key)?;
+                c.guests_raced[r] = flag(f.next(), key)?;
+            }
             "head_to_head" => {
                 c.head_to_heads.insert(num(f.next(), key)?);
             }
@@ -249,6 +281,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "races_won" => c.races_won = num(f.next(), key)?,
             "races_lost" => c.races_lost = num(f.next(), key)?,
             "lb_counter" => c.leaderboards.counter = num(f.next(), key)?,
+            "lb_best_driver" => c.leaderboards.best_driver = Some(num(f.next(), key)?),
             "lb_driver" | "lb_team" => {
                 let e = super::leaderboard::Entry {
                     id: num(f.next(), key)?,

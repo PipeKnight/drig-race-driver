@@ -162,6 +162,10 @@ pub fn read_tree(bytes: &[u8]) -> Result<Tree<'_>> {
             }
         }
         let data_node = animation_parent.is_some()
+            || (*name == b"SHADERPROGRAMBINARYCODEBLOCK"
+                && parent.is_some_and(|p| {
+                    names.get(&nodes[p].id).is_some_and(|n| *n == b"SHADERPROGRAMCODE")
+                }))
             || (*name == b"DATA"
                 && parent
                     .is_some_and(|p| names.get(&nodes[p].id).is_some_and(|n| *n == b"PNSTRING")))

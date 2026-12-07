@@ -241,10 +241,12 @@ pub fn is_install(dir: &Path) -> bool {
 }
 
 /// Check the parts of a desktop copy that DRIG uses at startup. This is a
-/// compatibility check on local content. It does not identify a retail edition.
+/// compatibility check on local content. It does not identify a retail edition
+/// (Steam and GOG pass alike). Names match in any letter case, as the game
+/// reads them on Linux.
 pub fn validate_desktop_copy(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for name in ["cars", "tracks"] {
-        if !dir.join(name).is_dir() {
+        if !resolve_case(dir, name).is_dir() {
             return Err(format!("Missing {name}/. Select the installed GRID (2008) folder.").into());
         }
     }
@@ -254,7 +256,7 @@ pub fn validate_desktop_copy(dir: &Path) -> Result<(), Box<dyn std::error::Error
             return Err(format!("The GRID database is missing {table} data.").into());
         }
     }
-    let archive = std::fs::read(dir.join("raceload.jpk")).map_err(|error| format!("raceload.jpk: {error}"))?;
+    let archive = std::fs::read(resolve_case(dir, "raceload.jpk")).map_err(|error| format!("raceload.jpk: {error}"))?;
     if grid_formats::jpk::inspect(&archive).map_err(|error| format!("raceload.jpk: {error}"))?.entries.is_empty() {
         return Err("raceload.jpk has no race assets.".into());
     }
@@ -371,6 +373,19 @@ mod tests {
         let error = validate_desktop_copy(&root).unwrap_err();
         std::fs::remove_dir(&root).unwrap();
         assert!(error.to_string().contains("Missing cars/"));
+    }
+
+    #[test]
+    fn copy_validation_reaches_other_letter_case() {
+        // Only the directory checks run here: past them the empty database is
+        // reported, so `Cars`/`TRACKS` were found.
+        let root = std::env::temp_dir().join(format!("drig-cased-copy-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Cars")).unwrap();
+        std::fs::create_dir_all(root.join("TRACKS")).unwrap();
+        let error = validate_desktop_copy(&root).unwrap_err().to_string();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!error.contains("Missing"), "{error}");
+        assert!(error.contains("schema.bin"), "{error}");
     }
 
     #[test]

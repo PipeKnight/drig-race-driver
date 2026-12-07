@@ -7,6 +7,8 @@ import random
 import struct
 import subprocess
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import private, ANALYSIS
 from validate_steering_control import digest
 from validate_contact_bias import compare, execute

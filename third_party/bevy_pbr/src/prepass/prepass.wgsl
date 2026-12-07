@@ -90,6 +90,23 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef GRID_SIGNED_CASTER_DEPTH
+    out.signed_caster_delta = 0.0;
+#ifdef VERTEX_NORMALS
+    var caster_from_local = mesh_world_from_local;
+#ifdef SKINNED
+    // The native palette caster uses its first named joint for the normal.
+    caster_from_local = skinning::skin_model(
+        vertex.joint_indices, vec4f(1.0, 0.0, 0.0, 0.0), vertex_no_morph.instance_index,
+    );
+#endif
+    let caster_normal = (caster_from_local * vec4f(vertex.normal, 0.0)).xyz;
+    let raster_depth_axis = vec3f(view.clip_from_world[0].z, view.clip_from_world[1].z, view.clip_from_world[2].z);
+    // Car-map normal coefficient spans ±50 mm. The independent R32 witness
+    // uses reverse Z; the depth attachment retains the original winner.
+    out.signed_caster_delta = -0.05 * dot(caster_normal, raster_depth_axis);
+#endif
+#endif
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0); // Clamp depth to avoid clipping
@@ -195,6 +212,13 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 fn fragment(in: VertexOutput) -> FragmentOutput {
     var out: FragmentOutput;
 
+#ifdef GRID_SIGNED_CASTER_DEPTH
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.caster_depths = vec2f(in.unclipped_depth + in.signed_caster_delta, saturate(in.unclipped_depth));
+#else
+    out.caster_depths = vec2f(in.position.z + in.signed_caster_delta, in.position.z);
+#endif
+#endif
 #ifdef NORMAL_PREPASS
     out.normal = vec4(in.world_normal * 0.5 + vec3(0.5), 1.0);
 #endif

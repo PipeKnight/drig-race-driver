@@ -11,7 +11,7 @@ DRIG is an independent, open-source engine for Race Driver: GRID (2008),
 written in Rust. It is not made, endorsed or supported by Codemasters.
 
 No game data is included. DRIG reads the files of your own purchased copy of
-GRID (the Windows version, for example from Steam) where it is installed.
+GRID for Windows from Steam or GOG. On Android, copy that installation to your phone and select its folder.
 
 ## Start
 
@@ -23,7 +23,7 @@ GRID (the Windows version, for example from Steam) where it is installed.
 You can check the download against SHA256SUMS.txt, for example with
 `Get-FileHash DRIG-vVERSION-windows-x86_64.exe` in PowerShell.
 
-DRIG looks for GRID in your Steam libraries. If it is installed elsewhere,
+DRIG checks Steam libraries first and can also detect a registered GOG install on Windows. To select a different installation,
 pass the game folder each time (a shortcut or a launcher can do this):
 
     DRIG-vVERSION-windows-x86_64.exe --game-root "D:\Games\GRID"
@@ -53,6 +53,19 @@ ones. Attach the log of the run that went wrong to a bug report.
 
 Earlier test builds kept their data in %APPDATA%\GRID Reassembly. To keep
 it, copy settings.ini and the playtest folder from there into DRIG-data.
+
+## Changes in v0.1.2
+
+- **GOG on desktop and Android.** DRIG accepts the GOG offline edition of GRID
+  (build 50950840988584044). Windows finds a registered GOG install when Steam GRID is absent.
+  Use an explicit game folder to select GOG on Linux or when both editions are installed.
+  On Android, choose the copied GOG game folder just as you would a Steam installation.
+- **Career.** Open GRID World from the main menu. Continue a saved event, advance to the next
+  round from Results and quit to the garage from the pause menu.
+- **Linux.** The AppImage bundles the XKB libraries needed by X11, and DRIG shows setup
+  instructions if it cannot find GRID.
+- **Audio.** Spatial mixing supports stereo through 7.1, with an optional headphone HRTF mode.
+- **Graphics.** The Vulkan renderer keeps a shader pipeline cache between runs.
 
 ## Changes in v0.1.1
 

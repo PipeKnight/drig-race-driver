@@ -2,7 +2,11 @@
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
+
+# `py -I` leaves the script folder off sys.path; the siblings below live there.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from disassemble_grid_shader import disassemble
 from survey_pssg_payloads import survey
