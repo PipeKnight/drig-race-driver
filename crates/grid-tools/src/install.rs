@@ -240,6 +240,29 @@ pub fn is_install(dir: &Path) -> bool {
         || FileIndex::build(dir).is_ok_and(|index| index.find(MARKER).is_some_and(|p| p.is_file()))
 }
 
+/// Check the parts of a desktop copy that DRIG uses at startup. This is a
+/// compatibility check on local content. It does not identify a retail edition
+/// (Steam and GOG pass alike). Names match in any letter case, as the game
+/// reads them on Linux.
+pub fn validate_desktop_copy(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    for name in ["cars", "tracks"] {
+        if !resolve_case(dir, name).is_dir() {
+            return Err(format!("Missing {name}/. Select the installed GRID (2008) folder.").into());
+        }
+    }
+    let database = crate::read_database(dir)?;
+    for table in ["vehicle", "free_race_discipline"] {
+        if !database.table(table).is_some_and(|table| !table.rows.is_empty()) {
+            return Err(format!("The GRID database is missing {table} data.").into());
+        }
+    }
+    let archive = std::fs::read(resolve_case(dir, "raceload.jpk")).map_err(|error| format!("raceload.jpk: {error}"))?;
+    if grid_formats::jpk::inspect(&archive).map_err(|error| format!("raceload.jpk: {error}"))?.entries.is_empty() {
+        return Err("raceload.jpk has no race assets.".into());
+    }
+    Ok(())
+}
+
 /// The GRID folder in the first Steam library that has it, searching the
 /// given Steam client folders and every library their `libraryfolders.vdf`
 /// lists. Returns the candidates tried when nothing is found.
@@ -342,6 +365,35 @@ fn gog_install_path(view: u32) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_validation_rejects_an_incomplete_install() {
+        let root = std::env::temp_dir().join(format!("drig-incomplete-copy-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let error = validate_desktop_copy(&root).unwrap_err();
+        std::fs::remove_dir(&root).unwrap();
+        assert!(error.to_string().contains("Missing cars/"));
+    }
+
+    #[test]
+    fn copy_validation_reaches_other_letter_case() {
+        // Only the directory checks run here: past them the empty database is
+        // reported, so `Cars`/`TRACKS` were found.
+        let root = std::env::temp_dir().join(format!("drig-cased-copy-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Cars")).unwrap();
+        std::fs::create_dir_all(root.join("TRACKS")).unwrap();
+        let error = validate_desktop_copy(&root).unwrap_err().to_string();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!error.contains("Missing"), "{error}");
+        assert!(error.contains("schema.bin"), "{error}");
+    }
+
+    #[test]
+    #[ignore = "needs an installed GRID folder in GRID_GAME_ROOT"]
+    fn copy_validation_reads_an_installed_game() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("set GRID_GAME_ROOT");
+        validate_desktop_copy(Path::new(&root)).unwrap();
+    }
 
     #[test]
     fn library_folders_reads_both_vdf_forms() {

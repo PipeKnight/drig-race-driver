@@ -423,7 +423,7 @@ fn main() {
     #[cfg(not(target_os = "android"))]
     let text_only = matches!(
         start,
-        player::Start::Help | player::Start::Version | player::Start::ListTracks
+        player::Start::Help | player::Start::Version | player::Start::ListTracks | player::Start::CheckCopy
     );
     #[cfg(target_os = "android")]
     let text_only = false;
@@ -468,6 +468,7 @@ fn main() {
                 println!("{}", player::version());
                 crate::log_out::exit(0);
             }
+            player::Start::CheckCopy => crate::log_out::exit(player::check_game_copy(&args)),
             player::Start::ListTracks => done(event_menu::list_routes(&without("--list-tracks")).map(|()| 0)),
             player::Start::Career => done(career_screen::run(&args).map(|code| update::after_exit(code, &args))),
             _ => {

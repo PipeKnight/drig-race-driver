@@ -1,7 +1,7 @@
 # RecompLauncher support
 
 How DRIG works with [RecompLauncher](https://recomplauncher.com): the manifest `recomplauncher.json`
-at the repository root, the packages that carry it, and the one code path the launcher switches on.
+at the repository root, the packages that carry it, and the setup and play paths the launcher runs.
 Written to the launcher's agent guide and manifest schema `https://recomplauncher.com/schema/recomplauncher.json`
 (format 1, JSON Schema Draft 7), checked on 2026-11-30.
 
@@ -9,21 +9,32 @@ Written to the launcher's agent guide and manifest schema `https://recomplaunche
 
 | Launcher | DRIG |
 |---|---|
-| input `game` (a folder holding `grid.exe`) | `--game-root DIR`: the player's own Race Driver: GRID (2008) PC install |
+| input `game` (a folder holding `raceload.jpk`) | `--game-root DIR`: the player's own Race Driver: GRID (2008) PC install |
 | `{data}` / `RECOMPLAUNCHER_DATA` (`{install}/recompdata`) | `--data-dir DIR`, and the data folder when only the variable is set (section 2) |
 | `config` `main` (ini) | `{data}/settings.ini`, the real settings file ([SETTINGS.md](SETTINGS.md) section 1) |
 | `settings` | five keys of that file: `[video] window`, `render_height`, `shadows`; `[osd] fps`, `speed_units` |
 | `saves` | career (`career.save`, `career-event.txt`, `career-race.ini`, `career-race.result`), `event-menu.ini`, `settings.ini`, `camera.ini`, `playtest/time-trial-records.tsv` |
 | `folders` | `logs` = `{data}/playtest`, `mods` = `{data}/mods`, `data` = `{data}` |
+| `prepare` | `--check-game-copy DIR`, the headless data check on Set Up (same `program` list as `start`) |
 | `start.program` | `DRIG-v<ver>-windows-x86_64.exe`, `DRIG-v<ver>-x86_64.AppImage`, `drig` (tarball) |
 
 `--game-root` with a value selects the player start (`player::start` returns `Start::Menu`), the
 same as a plain double-click. The caches (`texture-cache`, `graphics`, `replay-cache`) live in the
 data folder too but are not saves: they rebuild from the game files.
 
-`game.dumps` is left out. No verifiable source gives sizes or CRCs for the GRID files the
-launcher would check, and DRIG does not need a specific build of them; the `check` on `grid.exe`
-only makes sure the player picked the game folder.
+The file picker looks for `raceload.jpk`, spelled the same in the Steam and GOG copies (F1085:
+the GOG executable is `GRID.exe`, which a case-sensitive Linux check of `grid.exe` would miss). On Set Up, DRIG checks the car and track
+directories, reads the installed race and vehicle database, and validates the race-load
+archive's table. It reports a rejected folder directly to the launcher's input row.
+The check reads the installation in place and needs no executable fingerprint.
+It is a compatibility check on core data. RecompLauncher's Verified badge currently
+uses known file CRCs or console IDs, neither of which identifies a GRID PC directory.
+
+The check finds `cars`, `tracks`, `raceload.jpk` and the database files in any letter case, as
+the game does on Linux (`install::resolve_case`). `prepare.program` is the same list as
+`start.program`: the launcher finds an `.AppImage` entry under any name and, on Linux, starts its
+`AppRun` (manifest schema, `programs`). The tarball supplies `drig` and the Windows ZIP the
+release EXE. The `player::tests` launcher test fails when the two lists differ or name another version.
 
 ## 2. Data folder under the launcher
 
@@ -35,6 +46,17 @@ everything, and the manifest passes it too.
 The variable matters on Linux: the launcher unpacks the AppImage and runs its `AppRun` with
 `APPDIR` set and `APPIMAGE` unset, and nothing may be written under `{install}/usr/`. A start
 without arguments would otherwise put `DRIG-data` next to `usr/bin/drig`.
+
+## Mods catalog integration
+
+The built-in DRIG overlay reads `{data}/mods/<package>/<game-relative path>`.
+RecompLauncher's current Thunderstore installer flattens archives and only accepts
+its supported file types. Its GameBanana installers target NRM, OTR and Hedge Mod
+Manager layouts. To support DRIG, a launcher installer would need to preserve the
+relative paths under a per-package directory and install into the launcher's
+`{data}/mods`, so enabling, updating and removing one package leaves the other
+packages and original installation intact. A catalog entry for DRIG and testing a
+real install are also needed before declaring a provider in the release manifest.
 
 ## 3. Updates
 

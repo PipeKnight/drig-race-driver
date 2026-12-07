@@ -6,10 +6,10 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Race Driver: GRID (2008) PC folder (Steam or GOG, with grid.exe and cars)",
+      "label": "Your Race Driver: GRID (2008) PC folder (Steam or GOG, with raceload.jpk and cars)",
       "role": "game",
       "formats": [{ "type": "folder" }],
-      "check": { "file": "grid.exe" }
+      "check": { "file": "raceload.jpk" }
     }
   ],
   "start": {
@@ -19,6 +19,15 @@
       "drig"
     ],
     "args": ["--game-root", "{input:game}", "--data-dir", "{data}"]
+  },
+  "prepare": {
+    "program": [
+      "DRIG-v0.1.2-windows-x86_64.exe",
+      "DRIG-v0.1.2-x86_64.AppImage",
+      "drig"
+    ],
+    "args": ["--check-game-copy", "{input:game}"],
+    "label": "Check the installed GRID data"
   },
   "config": [
     {

@@ -17,6 +17,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The player flags that take a value.
 const WITH_VALUE: &[&str] = &[
     "--game-root",
+    "--check-game-copy",
     "--data-dir",
     "--resolution",
     "--render-height",
@@ -45,6 +46,7 @@ Usage: DRIG [FLAGS]
 With no flags the main menu opens: GRID World (the career), Race Day and Exit.
 
   --game-root PATH      the GRID game folder (default: Steam, then registered GOG on Windows)
+  --check-game-copy DIR  check installed GRID data without opening a window
   --data-dir DIR        where settings, records, replays and the log go
                         (default: DRIG-data next to the program, or the per-user
                         folder when that is not writable)
@@ -84,6 +86,7 @@ pub enum Start {
     Menu,
     Career,
     ListTracks,
+    CheckCopy,
     /// Developer flags: the long-standing dispatch in main.rs.
     Developer,
 }
@@ -146,6 +149,8 @@ pub fn start(args: &[String]) -> Start {
         Start::Help
     } else if has("--version") {
         Start::Version
+    } else if value(args, "--check-game-copy").is_some() {
+        Start::CheckCopy
     } else if has("--list-tracks") {
         Start::ListTracks
     } else if has("--career") {
@@ -158,6 +163,25 @@ pub fn start(args: &[String]) -> Start {
 /// The last value of a flag.
 fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2).rev().find(|w| w[0] == flag).map(|w| w[1].as_str())
+}
+
+/// RecompLauncher sends stdout progress and rejected inputs back to its setup screen.
+pub fn check_game_copy(args: &[String]) -> i32 {
+    let Some(dir) = value(args, "--check-game-copy") else {
+        return REFUSED;
+    };
+    println!("progress 0.1 Checking the GRID installation");
+    match grid_tools::install::validate_desktop_copy(std::path::Path::new(dir)) {
+        Ok(()) => {
+            println!("progress 1 GRID files are compatible");
+            0
+        }
+        Err(error) => {
+            let reason = error.to_string().replace(['\r', '\n'], " ");
+            println!("wrong-input game {reason}");
+            1
+        }
+    }
 }
 
 /// The front end's quick start (`--race`, `--track`): taken by the first
@@ -256,10 +280,14 @@ pub fn resolve_track<'a>(
 /// Linux and macOS, in both builds; Android writes its own files
 /// (CrashLog.java, same naming and count).
 pub fn setup_output(args: &[String], start: &Start) {
-    let console_text = matches!(start, Start::Help | Start::Version | Start::ListTracks);
     if !os::detached() {
         return;
     }
+    if *start == Start::CheckCopy {
+        os::attach_parent_console();
+        return;
+    }
+    let console_text = matches!(start, Start::Help | Start::Version | Start::ListTracks);
     if console_text && os::attach_parent_console() {
         return;
     }
@@ -587,11 +615,21 @@ mod tests {
         // `--game-root=PATH` is not a player flag.
         let launcher = r#""args": ["--game-root", "{input:game}", "--data-dir", "{data}"]"#;
         assert!(text.contains(launcher), "start.args changed");
+        let manifest: serde_json::Value = serde_json::from_str(text).unwrap();
+        let prepare = &manifest["prepare"];
+        let args_with_spaces = ["--check-game-copy".to_owned(), "D:/My Games/GRID".to_owned()];
+        assert_eq!(prepare["args"], serde_json::json!(["--check-game-copy", "{input:game}"]));
+        assert_eq!(start(&args_with_spaces), Start::CheckCopy);
+        assert!(refusal(&args_with_spaces, false).is_none());
+        assert_eq!(value(&args_with_spaces, "--check-game-copy"), Some("D:/My Games/GRID"));
         assert_eq!(start(&args("--game-root D:/Grid --data-dir D:/drig/recompdata")), Start::Menu);
         assert_eq!(start(&args("--game-root=D:/Grid")), Start::Developer);
         // The Windows release exe is named by the version (tools/package_desktop.ps1).
         let exe = format!("\"DRIG-v{}-windows-x86_64.exe\"", env!("CARGO_PKG_VERSION"));
         assert!(text.contains(&exe), "recomplauncher.json start.program needs {exe}");
+        // Set Up runs the program Play runs: the launcher finds an .AppImage entry
+        // under any name and starts its AppRun (manifest schema, `programs`).
+        assert_eq!(prepare["program"], manifest["start"]["program"]);
         // Every value a launcher setting writes into settings.ini is one the
         // settings file accepts.
         let keys: Vec<_> = launcher_manifest_pairs().into_iter().filter(|(k, _)| k.contains('/')).collect();
