@@ -27,7 +27,8 @@ against it. The remaining gaps are source shape (see "Units"). The owner decided
 set of functions, published in the repository (see "Published report").
 
 A later matching-rate trial added 36 Neon functions (`neon/n01`-`n36`), 22 of them exact. It
-measured about 2,900 exact bytes per agent-hour; see "Matching rate".
+measured about 2,900 exact bytes per agent-hour; see "Matching rate". The 5% push that
+followed stands at 18,071 exact bytes, **1.7758%** of the scope (135 functions); see "5% push".
 
 objdiff's fuzzy score is penalty-based and clamps at 0. A 0% therefore means "too
 different", not "unpaired". The JSON report omits the per-function
@@ -98,6 +99,14 @@ Vista, February 2007 Update** (Microsoft Download Center, id 14477,
 Some x87 code remains in the original (float returns in `st0`, u06 and u15), as VC8 also
 emits under `/arch:SSE2`. The other flags are a plausible release set, not yet proven:
 `/O2` (which implies `/Oy`), `/GS-`, `/EHsc`, `/GR`.
+
+**`/GS` per unit.** One translation unit in the scope was built with `/GS`: its seven EH
+functions at 0x00A65120-0x00A65A40 store the security cookie in their frames, and no other
+in-scope function does (a scan of the scope's EH functions for the cookie load). A global `/GS`
+loses exact matches everywhere else, because VC8 adds the cookie to any function with a local
+array. So the main run keeps `/GS-` and a unit may carry `"flags_remove": ["/GS-"]` and
+`"flags_add": ["/GS"]` in units.json (n101, n150); `objdiff_pilot.py build` compiles each flag
+set with its own `cl` call.
 
 **Open question: RTM or SP1?** The PE header only says linker 8.0. VC8 RTM is
 50727.42 and SP1 is 50727.762. Nine exact matches show that SP1 reproduces these functions.
@@ -364,6 +373,68 @@ Main uncertainties:
 - Prefer callers whose callees already have names. Every named callee removes one relocation
   mismatch from all of its callers.
 
+### 5% push (from 7 December 2026)
+
+The owner approved matching up to 5% of the scope. The work runs as parallel workers, one per
+address range of the scope (about 40 functions each, in address order, so neighbouring
+functions share one family header: `neon/b1A.h`, `b1B.h`, `b1C.h`, `b2F.h`). The parent merges
+each worker's units and symbols into units.json, re-runs the walls, runs the full report and
+pushes about every +1%. Worker brief, lists, results and clocks are under ignored
+`local/match-5pct/`.
+
+| Push | Date | Exact bytes | Scope | Functions |
+|---|---|---|---|---|
+| F1155 (pilot) | 7 Dec 2026 | 75 | 0.0074% | 1 |
+| F1162 (trial) | 7 Dec 2026 | 3,381 | 0.3322% | 24 |
+| first push | 7 Dec 2026 | 18,071 | **1.7758%** | 135 |
+
+**First push.** 145 functions attempted in four ranges plus the `/GS` unit: 111 exact
+(14,690 B), 34 walls (fuzzy units kept with their source).
+
+| Range | Functions | Exact | Exact bytes | Walls |
+|---|---|---|---|---|
+| b1A 0xA64000 (n101-n117) | 35 | 23 | 3,451 | 12 |
+| b1B 0xAD8000 (n201-n238) | 38 | 24 | 3,461 | 14 |
+| b1C 0xB24000 (n301-n344) | 44 | 39 | 4,725 | 5 |
+| b2F 0xB34000 (n402-n428) | 25 | 22 | 2,341 | 3 |
+| `/GS` unit (n150) | 3 | 3 | 712 | 0 |
+
+The rate was about 14,700 B in 1.1 hours of wall clock with four workers and the parent, about
+5 agent-hours in all, so roughly 3,000 B per agent-hour: the trial's central rate, now run in
+parallel. ICF-folded functions (byte-identical, the linker kept another function's name for a
+handler, vtable or tree erase) count as exact in the report; b1C has nine.
+
+**Walls by reason** (worker classification, after the parent's re-runs; 34 in all):
+
+| Reason | Walls | Units |
+|---|---|---|
+| Register allocation or scheduling | 17 | n102, n107 (3), n117, n201, n218-n220, n231, n232, n234, n236, n237, n408, n409, n411 |
+| Control flow, block layout or loop shape | 4 | n108, n112, n225, n335 |
+| Stack slot packing | 3 | n224, n322, n344 |
+| Instruction selection | 2 | n101 (the original re-reads the volatile reference count with `cmp [mem], 0` after the decrement; VC8 SP1 loads it into a register), n104 |
+| Jump table | 2 | n204 (layout), n115 (the reference ends before its tables, the candidate COMDAT includes them) |
+| Catch funclet outside the reference bounds | 2 | n321, n342 |
+| Inlining | 2 | n114 (VC8 inlines a call the original makes), n233 (STL helpers out of line in the original) |
+| ICF handler at a size boundary | 1 | n235 |
+| Other | 1 | n109 (97.91%) |
+
+**Wall method.** Before a wall was called register allocation, it was classified in four steps
+(referent, call set, control flow, register/schedule), and the register levers were tried one
+at a time. The method follows the wall-identifier skill of lemiur's Game-Decompilation-Skill
+(CC BY 4.0) and the register model of c2scope's `docs/c2/regalloc.md` (MIT); see
+LICENSES/ for both notices. What closed walls:
+
+| Lever | Closed | Functions |
+|---|---|---|
+| Scratch cursor: name an intermediate pointer a programmer would name | 11 (1,243 B) | n416-n422 (`JointScene* scene`), n214-n217 (`JointSpace* space`) |
+| Stack slot sharing through `__forceinline` helper scopes, plus a single-exit result | 1 (256 B) | n150 RecordHeader::read |
+| Referent: a missing symbol entry for an in-unit callee | 2 (456 B) | n150 RecordEntry::read and RecordInfo::read |
+| `/GS` per unit (flags) | 3 (712 B) | n150; n101 rose from 75.55% to 97.89% |
+| Aggregate pair argument; `int` accessor | 0 (raised) | n36 92.24% to 99.43%, n23 97.46% to 99.39% |
+
+Not closed by the levers: n201, n218-n220 (one to four tries each), n101 (an instruction
+selection wall, above). n18, n23, n36, n408, n411, n219 and n220 wait for c2scope's tracer.
+
 ## Publication
 
 The owner approved publishing the candidate C++ sources (December 2026). They are in
@@ -455,12 +526,12 @@ left out of them, so the total is exactly the scope's 1,017,628 bytes.
 
 | Report measure (Neon engine library) | Value |
 |---|---|
-| Code bytes matched exactly / total (`matched_code_percent`) | 3,381 / 1,017,628 (**0.3322%**) |
-| `fuzzy_match_percent` (size-weighted) | **0.9967%** |
-| Functions matched / total | 24 / 3,959 (0.606%) |
-| Category `physics` | 2,880 / 591,698 bytes (0.487%), fuzzy 1.146%, 18 / 1,792 functions |
+| Code bytes matched exactly / total (`matched_code_percent`) | 18,071 / 1,017,628 (**1.7758%**) |
+| `fuzzy_match_percent` (size-weighted) | **3.0988%** |
+| Functions matched / total | 135 / 3,959 (3.41%) |
+| Category `physics` | 17,570 / 591,698 bytes (2.969%), fuzzy 4.749%, 129 / 1,792 functions |
 | Category `platform` | 185 / 169,274 bytes (0.109%), fuzzy 1.001%, 3 / 1,001 functions |
-| Category `data_io` | 316 / 256,656 bytes (0.123%), fuzzy 0.649%, 3 / 1,166 functions |
+| Category `data_io` | 316 / 256,656 bytes (0.123%), fuzzy 0.677%, 3 / 1,166 functions |
 
 For reference only (not published in the report): over the **whole executable** the same
 pilot is 249 of 7,372,082 code bytes (0.0034%), fuzzy 0.0095%, 9 of 31,893 functions; over
@@ -519,7 +590,7 @@ total must be the whole executable.
 | Site | What a listing needs (site's own pages) | DRIG status | Gap | Owner action |
 |---|---|---|---|---|
 | [ByteMatch](https://bytematch.dev) ([getting started](https://bytematch.dev/docs/getting-started)) | GitHub sign-in as an admin of the repo, then Manage → Add project. The report arrives as an artifact named `<VERSION>_report` (pattern changeable per project) from successful push runs on the default branch, or through an upload-token API or an optional GitHub App. No percentage threshold. The version is only the artifact's label; nothing checks the original's version, which report-info.json records instead. Scoped report: yes (shows the report). | Ready once this workflow has run on main. | None | Sign in, add the project, keep the default artifact pattern. |
-| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 0.3322%. The source rule holds (all 7 in-scope pilot units have their `.cpp` in the repo). | 50,806 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
+| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 1.7758%. The source rule holds (every in-scope unit has its `.cpp` in the repo). | 32,811 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
 | [decompilati.onl](https://decompilati.onl/docs/getting-started) | Register the project first: GitHub login with push access and **a cover image (required)**. Then either its GitHub App (artifact `<version>_report`, successful default-branch runs) or an API key (`POST /api/v1/progress`, key shown once) taking objdiff `report.json` as JSON (no protobuf). No threshold. Scoped report: yes. | Report and artifact ready. | Cover image; App or key | Register with a cover image of the owner's choosing (not game art), install the GitHub App (no secret needed). |
 | [decmp.dev](https://decmp.dev) ([org](https://github.com/decmp)) | Sign in with GitHub and add the project (push, maintain or admin access, public repo), or let the first upload create it. Uploads use `decmp/upload-action@v1` with GitHub OIDC (`id-token: write`), objdiff JSON, one run per version. No threshold, no issue needed (the "open an issue" text belongs to its guide site). It labels projects "AI-assisted" from signals such as an `AGENTS.md`. Scoped report: yes. | Upload step added (see "CI artifact"); the first upload creates the project. | None | None; expect the AI-assisted label. |
 | suivi-decomp (github.com/adrbn/suivi-decomp) | Repository returns 404 (API, raw and HTML) on 7 December 2026, no archive copy. A search-index copy of its README: reads `report.json` from main-branch CI artifacts (first `*_report` artifact), projects added through its `projects.json`, refreshed every 6 hours. | Artifact ready. | Site unavailable | None now; recheck later. |
@@ -554,8 +625,8 @@ decompilati.onl's "mainly AI-generated" box stays unticked.
 
 ### Gaps
 
-- **decomp.fun 5%.** 5% of the scope is 50,881 bytes, 47,500 more than the 3,381 matched now
-  (50,806 before the trial; its measured rate and forecast are in "Matching rate").
+- **decomp.fun 5%.** 5% of the scope is 50,882 bytes, 32,811 more than the 18,071 matched now
+  (50,806 before the trial; the rate and the push's progress are in "Matching rate").
   The paragraph below was written before the trial.
   The scope's functions average 257 bytes (median 101): at the mean that is about 198 more
   exact functions; taking the smallest first, 1,466; the 6 largest functions of the scope

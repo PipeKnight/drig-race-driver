@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1164](F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
 | [F1163](F1163.md) | 2026-12-02 | Check installed GRID data in RecompLauncher setup |
 | [F1162](F1162.md) | 2026-12-07 | objdiff matching-rate trial: 36 Neon functions, 22 exact, rate and 5% forecast |
 | [F1161](F1161.md) | 2026-12-07 | Archive the grid-compat research copy to HSE |

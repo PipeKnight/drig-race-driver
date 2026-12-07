@@ -6,8 +6,10 @@
 // The tree and the lists use a heap allocator passed by value; the allocator copy is the
 // out-of-line 0x46A760. The tree is created inline (head node from 0xACEA50, inserts
 // through 0xACF300) and torn down inline (0xACF490, then the heap's free slot).
-// Fuzzy (92%): the original shares stack slots between the allocator temporaries and later
-// objects; this source keeps them apart (frame 0x178 instead of 0x168).
+// Fuzzy (99%): the map entry is a (name, info) pair, which puts the field-list and type
+// addresses in registers before the name is built. Only stack homes still differ: the
+// original reuses the allocator-copy temporaries' slots for later objects (frame 0x168
+// against 0x178).
 // Hand-written for the objdiff matching trial (docs/re/OBJDIFF_PILOT.md).
 #include <stddef.h>
 #include "neon.h"
@@ -63,11 +65,16 @@ struct FixedName {
     FixedName(const FixedName& o) : capacity(N), text(storage) { str_copy(text, o.text, N); }
 };
 
-struct ElementEntry {
-    FixedName<0x80> name;
+struct ElementInfo {
     FieldList* fields;
     ElementType* type;
-    ElementEntry(const FixedName<0x80>& n, FieldList* f, ElementType* t) : name(n), fields(f), type(t) {}
+    ElementInfo(FieldList* f, ElementType* t) : fields(f), type(t) {}
+};
+
+struct ElementEntry {
+    FixedName<0x80> name;
+    ElementInfo info;
+    ElementEntry(const FixedName<0x80>& n, const ElementInfo& i) : name(n), info(i) {}
 };
 
 struct TreeNode {
@@ -142,14 +149,14 @@ int ElementBuilder::build_movement_state(int a, int b, HeapAlloc alloc)
     range.add(Field("start", 2));
     range.add(Field("end", 3));
     RangeType range_type;
-    elements.insert(ElementEntry(FixedName<0x80>("travelDirectionRange"), &range, &range_type));
+    elements.insert(ElementEntry(FixedName<0x80>("travelDirectionRange"), ElementInfo(&range, &range_type)));
 
     FieldList state(alloc);
     state.add(Field("id", 0));
     state.add(Field("speed", 1));
     state.add(Field("travelDirection", 2));
     StateType state_type;
-    elements.insert(ElementEntry(FixedName<0x80>("movementStateElement"), &state, &state_type));
+    elements.insert(ElementEntry(FixedName<0x80>("movementStateElement"), ElementInfo(&state, &state_type)));
 
     return build(a, b, &elements);
 }

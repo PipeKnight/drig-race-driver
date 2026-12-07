@@ -1,8 +1,9 @@
 // 0x00B83C40: a model loader creates a child scene node by name through the
 // parent's node factory, attaches it on success and binds it to the loader.
 // Hand-written for the objdiff matching trial (docs/re/OBJDIFF_PILOT.md).
-// Fuzzy (97%): the original tests the loaded flag through eax and reads the
-// link key through the returned pointer; register choice only.
+// Fuzzy (99%): the original reads the link key through the pointer the call
+// returns; the named-local, temporary, reference and accessor forms tried all
+// read it from the stack home (register/schedule wall).
 
 class LoadedNode;
 class ModelLoader;
@@ -72,11 +73,13 @@ public:
     LoaderOwner* owner; // +0x08
     int fields[5];
     int loaded; // +0x20
+
+    int is_loaded() const { return loaded; }
 };
 
 LoadedNode* ModelLoader::load_child(SceneNode* parent, const char* name)
 {
-    if (!loaded)
+    if (!is_loaded())
         ensure_loaded();
 
     LoadedNode* node;

@@ -11,6 +11,11 @@ byte-exact matches against MSVC 8.0 SP1 inside the report's scope. Subcommands:
   one      extract the reference object of one unit, compile its source alone with the main
            compiler and print objdiff's instruction diff and match per function (output and the
            diff JSON stay under local/match-trial/, they hold original instructions)
+  screen   rank the unmatched in-scope functions of 60-1500 B for the next matching batch: per
+           function its instruction count, SSE and x87 instruction counts, direct and indirect
+           calls, an EH frame flag and its call-graph family (connected component over direct
+           calls between in-scope functions); prints each family's easy bytes (no SSE/x87) and
+           writes local/match-trial/screen.tsv (counts and addresses only)
   clock    append a start/stop line for a function to local/match-trial/clock.tsv (wall-clock
            minutes per function for the rate)
 
@@ -36,10 +41,92 @@ LOCAL = Path(__file__).resolve().parents[2] / "local" / "match-trial"
 BINS = (("small", 1, 99), ("medium", 100, 399), ("large", 400, 1500))
 
 
-def load(units: Path) -> dict:
+def load(units: Path, add: list[Path] | None = None) -> dict:
+    """The units file, plus the units and symbols of fragment files (`--add`, same format, sources
+    relative to the main file) so parallel workers can try units before they are merged."""
     cfg = json.loads(units.read_text(encoding="utf-8"))
     cfg["_src"] = units.resolve().parent
+    for frag in add or []:
+        extra = json.loads(frag.read_text(encoding="utf-8"))
+        cfg["units"] += extra.get("units", [])
+        cfg.setdefault("symbols", {}).update(extra.get("symbols", {}))
     return cfg
+
+
+def cmd_screen(cfg: dict, a) -> int:
+    sizes = op.function_table()
+    regions = op.load_regions()
+    pe = rc.PE()
+    cap = rc.import_capstone()
+    cs = cap.Cs(cap.CS_ARCH_X86, cap.CS_MODE_32)
+    taken = {rc.parse_addr(f["address"]) for u in cfg["units"] for f in u["functions"]}
+    scope = sorted(x for x in sizes if op.in_scope(cfg, x))
+    info, edges = {}, {}
+    for x in scope:
+        n = sse = x87 = calls = icalls = eh = 0
+        callees = set()
+        for ins in cs.disasm(pe.read(x, sizes[x]), x):
+            n += 1
+            op_s = ins.op_str
+            if "xmm" in op_s:
+                sse += 1
+            elif ins.mnemonic.startswith("f") and ins.mnemonic not in ("fs",):
+                x87 += 1
+            if ins.mnemonic == "call":
+                if op_s.startswith("0x"):
+                    calls += 1
+                    t = int(op_s, 16)
+                    if t in sizes and op.in_scope(cfg, t):
+                        callees.add(t)
+                else:
+                    icalls += 1
+            if "fs:[0]" in op_s:
+                eh = 1
+        info[x] = (n, sse, x87, calls, icalls, eh)
+        edges[x] = callees
+    parent = {x: x for x in scope}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for x, cs_ in edges.items():
+        for t in cs_:
+            parent[find(x)] = find(t)
+    fam = {}
+    for x in scope:
+        fam.setdefault(find(x), []).append(x)
+    LOCAL.mkdir(parents=True, exist_ok=True)
+    rows, famsum = [], {}
+    for root, members in fam.items():
+        fid = rc.fmt(min(members))
+        for x in members:
+            s = sizes[x]
+            if x in taken or not (60 <= s <= 1500):
+                continue
+            cat = op.category_of(cfg, regions, x)
+            n, sse, x87, calls, icalls, eh = info[x]
+            easy = sse == 0 and x87 == 0
+            rows.append((fid, x, s, cat, n, sse, x87, calls, icalls, eh))
+            f = famsum.setdefault(fid, [0, 0, 0, 0, len(members), cat])
+            f[0] += s
+            f[1] += 1
+            if easy and cat == "physics":
+                f[2] += s
+                f[3] += 1
+    out = LOCAL / "screen.tsv"
+    head = "family address bytes category insns sse x87 calls icalls eh".split()
+    out.write_text("\t".join(head) + "\n" + "".join(
+        "\t".join([r[0], rc.fmt(r[1]), *map(str, r[2:])]) + "\n" for r in sorted(rows)))
+    top = sorted(famsum.items(), key=lambda kv: -kv[1][2])[:a.top]
+    print("family      fam-size  cand  cand-B  easy-phys  easy-B")
+    for fid, (b, k, eb, ek, m, cat) in top:
+        print(f"{fid}  {m:8d}  {k:4d}  {b:6d}  {ek:9d}  {eb:6d}")
+    eb_all = sum(r[2] for r in rows if r[5] == 0 and r[6] == 0 and r[3] == "physics")
+    print(f"screen: {len(rows)} candidates, {sum(r[2] for r in rows)} B; easy physics {eb_all} B; "
+          f"{len(famsum)} families -> {out}")
+    return 0
 
 
 def cmd_sample(cfg: dict, a) -> int:
@@ -104,8 +191,8 @@ def cmd_one(cfg: dict, a) -> int:
     cand = work / f"{unit['name']}.obj"
     lines = ["@echo off", f'set "PATH={";".join(map(op.expand, comp["path"]))};%PATH%"',
              f'set "INCLUDE={";".join(map(op.expand, comp["include"]))}"',
-             f'{comp["cl"]} /nologo /c {" ".join(comp["flags"] + a.extra)} /Fo"{cand}" "{src}"']
-    bat = work / "one.bat"
+             f'{comp["cl"]} /nologo /c {" ".join(op.unit_flags(comp, unit) + a.extra)} /Fo"{cand}" "{src}"']
+    bat = work / f"{unit['name']}.bat"
     bat.write_text("\r\n".join(lines) + "\r\n")
     res = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, cwd=work)
     if res.returncode:
@@ -155,7 +242,7 @@ def cmd_clock(_cfg: dict, a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["sample", "one", "clock"])
+    ap.add_argument("cmd", choices=["sample", "one", "screen", "clock"])
     ap.add_argument("units", type=Path)
     ap.add_argument("unit", nargs="?")
     ap.add_argument("event", nargs="?")
@@ -166,9 +253,11 @@ def main() -> int:
     ap.add_argument("--extra", nargs="*", default=[], help="extra cl flags for `one` (experiments)")
     ap.add_argument("--diff-only", action="store_true")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--add", type=Path, nargs="*", default=[], help="fragment units files (see load)")
+    ap.add_argument("--top", type=int, default=40, help="families listed by `screen`")
     a = ap.parse_args()
-    cfg = load(a.units)
-    return {"sample": cmd_sample, "one": cmd_one, "clock": cmd_clock}[a.cmd](cfg, a)
+    cfg = load(a.units, a.add)
+    return {"sample": cmd_sample, "one": cmd_one, "screen": cmd_screen, "clock": cmd_clock}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":

@@ -37,7 +37,9 @@ that is already under local/).
 
 The units file's `compilers` map names each compiler: `cl`, `flags`, and either `vcvars`
 (+ `vcvars_arch`) or `path`/`include` lists for an extracted toolchain without vcvars;
-`--compiler NAME` picks one (default: the first). Label any compiler that is not the
+`--compiler NAME` picks one (default: the first). A unit may carry `flags_remove` and
+`flags_add` lists for a translation unit that the original built with other options (the /GS
+units, docs/re/OBJDIFF_PILOT.md); units with the same resulting flags compile in one cl call. Label any compiler that is not the
 game's own (MSVC 8.0) as a stand-in in its `name`: only the real one gives exact results.
 Machine-local paths are `%VAR%` references (`DRIG_VC8SP1`, `DRIG_VC14_VCVARSALL`,
 `DRIG_OBJDIFF_CLI`), expanded from the environment; an unset one stops the run.
@@ -332,13 +334,22 @@ def compiler(cfg: dict, name: str | None) -> tuple[str, dict]:
     return key, comps[key]
 
 
+def unit_flags(comp: dict, unit: dict) -> list[str]:
+    """The compiler's flags without the unit's `flags_remove`, plus its `flags_add`."""
+    drop = set(unit.get("flags_remove", []))
+    return [f for f in comp["flags"] if f not in drop] + list(unit.get("flags_add", []))
+
+
 def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, comp = compiler(cfg, comp_name)
     out = root / f"cand-{key}"
     out.mkdir(exist_ok=True)
-    sources = " ".join(f'"{cfg["_src"] / u["source"]}"' for u in cfg["units"])
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for u in cfg["units"]:
+        groups.setdefault(tuple(unit_flags(comp, u)), []).append(f'"{cfg["_src"] / u["source"]}"')
     # /Fo"dir\\" (no colon): MSVC 8.0 does not accept the later /Fo: spelling.
-    cl = f'{comp["cl"]} /nologo /c {" ".join(comp["flags"])} /Fo"{out}\\\\" {sources}'
+    cls = [f'{comp["cl"]} /nologo /c {" ".join(flags)} /Fo"{out}\\\\" {" ".join(srcs)} || exit /b 1'
+           for flags, srcs in groups.items()]
     lines = ["@echo off"]
     if comp.get("vcvars"):
         lines.append(f'call "{expand(comp["vcvars"])}" {comp.get("vcvars_arch", "")} >nul || exit /b 1')
@@ -346,7 +357,7 @@ def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
         lines.append(f'set "PATH={";".join(map(expand, comp["path"]))};%PATH%"')
     if comp.get("include") is not None:
         lines.append(f'set "INCLUDE={";".join(map(expand, comp["include"]))}"')
-    lines.append(cl)
+    lines += cls
     # A batch file keeps cmd's quoting intact (subprocess would escape the inner quotes).
     bat = out / "build.bat"
     bat.write_text("\r\n".join(lines) + "\r\n")
@@ -453,7 +464,7 @@ def check_report(rep: dict, cfg: dict) -> list[str]:
                   "units.metadata.progress_categories": o in cats,
                   "categories.id": o in cats, "categories.name": o in cats.values(),
                   "units.metadata.source_path": Path(o).name in sources,
-                  "units.functions.metadata.demangled_name": len(o) < 200 and "(" in o,
+                  "units.functions.metadata.demangled_name": len(o) < 1000 and "(" in o,  # STL names run long
                   }.get(path, o.replace(".", "", 1).isdigit())
             if not ok:
                 bad.append(f"unexpected string in {path}: {o[:40]!r}")
@@ -513,6 +524,8 @@ def write_info(cfg: dict, comp: dict, rep: dict) -> None:
                       "pilot_units_in_scope": len(scoped_units(cfg)), "pilot_units": len(cfg["units"])},
             "code_regions_sha256": sha256(REGIONS),
             "compiler": comp["name"], "flags": comp.get("flags", []),
+            "unit_flags": {u["name"]: {k: u[k] for k in ("flags_remove", "flags_add") if k in u}
+                           for u in cfg["units"] if "flags_remove" in u or "flags_add" in u},
             "objdiff_cli": ver, "report_version": rep.get("version"),
             "sources_sha256": {s: sha256(src / s) for s in sources},
             "regenerate": "py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json, "
