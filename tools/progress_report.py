@@ -44,7 +44,8 @@ CONTENT = OUT / "content.tsv"
 MATCHING = OUT / "matching.tsv"
 MATCH_REPORT = ROOT / "docs" / "re" / "objdiff_pilot" / "report.json"
 MATCHING_COLUMNS = ["date", "entry", "matched_code", "total_code"]
-MATCHING_LABEL = "Engine code byte-matched (objdiff, Neon library)"
+MATCHING_LABEL = "Engine code matched"
+SCENARIOS_LABEL = "Gameplay scenarios passed"
 PROGRESS_DOC = ROOT / "docs" / "PROGRESS.md"
 SCENARIO_RUNS = "https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml"
 STATUSES = ("unknown", "documented", "ported", "verified")
@@ -301,9 +302,12 @@ def matching_check(rows: list[dict]) -> str | None:
 
 def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
     """A small dependency-free SVG line chart of the history; light and dark friendly."""
-    w, h, l, r, t, b = 640, 260, 44, 150, 16, 34
+    w, h, l, r, t, b = 640, 260, 44, 180, 16, 34
     series = [("documented_pct", "Game code documented", "#3b82f6"), ("ported_pct", "Game code ported", "#16a34a"),
-              ("verified_pct", "Game code verified", "#a855f7"), ("content_pct", "Content working", "#f59e0b")]
+              ("verified_pct", "Game code verified", "#a855f7"), ("content_pct", "Content working", "#f59e0b"),
+              ("scenarios_pct", SCENARIOS_LABEL, "#0891b2")]
+    rows = [{**x, "scenarios_pct": (f"{100 * int(x['scenarios_passed']) / int(x['scenarios_total']):.2f}"
+                                    if x.get("scenarios_total") else "")} for x in rows]  # passed / total
     points = {key: [(dt.date.fromisoformat(x["date"]).toordinal(), float(x[key])) for x in rows if x[key] != ""]
               for key, _, _ in series}
     if matching:  # several pushes on one day share its x position; the line climbs straight up there
@@ -364,7 +368,7 @@ def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
                            f'style="fill:{col};font-weight:600">{v:g}%</text>')
         lines = [""]  # a label wider than the legend column wraps at words; the rest is set smaller
         for word in label.split():
-            if lines[-1] and len(lines[-1]) + 1 + len(word) > (20 if len(lines) == 1 else 22):
+            if lines[-1] and len(lines[-1]) + 1 + len(word) > (26 if len(lines) == 1 else 28):
                 lines.append(word)
             else:
                 lines[-1] = f"{lines[-1]} {word}".strip()
@@ -373,10 +377,6 @@ def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
         for extra in lines[1:]:
             ly += 13
             out.append(f'<text x="{w - r + 27}" y="{ly + 1}" font-size="10">{extra}</text>')
-        if runs and runs[0][0][0] > d0:  # a series measured only from a later day says so
-            ly += 13
-            out.append(f'<text x="{w - r + 12}" y="{ly + 1}" font-size="10">measured since '
-                       f'{dt.date.fromordinal(runs[0][0][0]).isoformat()}</text>')
         ly += 18
     out.append("</svg>")
     return "\n".join(out) + "\n"

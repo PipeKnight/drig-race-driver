@@ -395,8 +395,7 @@ pushes about every +1%. Worker brief, lists, results and clocks are under ignore
 From the third push the scope total is 1,018,108 B instead of 1,017,628 B: ten functions got
 an `extent` (see "Third push"). Without that the claim still holds: (57,592 - 480) /
 1,017,628 = 5.61%. The same figures, one row per push, are in `docs/progress/matching.tsv`,
-which `tools/progress_report.py` draws as the "Engine code byte-matched (objdiff, Neon
-library)" series of `docs/progress/history.svg` and checks against report.json (`--check`).
+which `tools/progress_report.py` draws as the "Engine code matched" series of `docs/progress/history.svg` and checks against report.json (`--check`).
 
 **First push.** 145 functions attempted in four ranges plus the `/GS` unit: 111 exact
 (14,690 B), 34 walls (fuzzy units kept with their source).

@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1169](log/F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
 | [F1168](log/F1168.md) | 2026-12-07 | Byte-match 5% push: third step reaches 5.6568% |
 | [F1167](log/F1167.md) | 2026-12-07 | Byte-match 5% push: second step at 2.8563% |
 | [F1166](log/F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1112](log/F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
 | [F1111](log/F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
-| [F1109](log/F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

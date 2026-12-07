@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1169](F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
 | [F1168](F1168.md) | 2026-12-07 | Byte-match 5% push: third step reaches 5.6568% |
 | [F1167](F1167.md) | 2026-12-07 | Byte-match 5% push: second step at 2.8563% |
 | [F1166](F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |

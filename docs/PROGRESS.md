@@ -6,9 +6,13 @@ original **game code** is documented, ported and verified; how much of the origi
 numbers live in [progress/progress.json](progress/progress.json), the README badges read
 `progress/badge-*.json`, and [progress/history.tsv](progress/history.tsv) with
 [progress/history.svg](progress/history.svg) keeps one row per measurement day, reconstructed back to
-the start of the project on 2026-10-06 for the code (section 8). The chart also draws the share of
-the Neon engine library's code that hand-written C++ reproduces byte for byte (objdiff), from
-[progress/matching.tsv](progress/matching.tsv) (section 8).
+the start of the project on 2026-10-06 for the code (section 8). The chart's legend lists, in this
+order: Game code documented, ported and verified; Content working; Gameplay scenarios passed
+(passed / total from the history); and Engine code matched, the share of the Neon engine library's
+code that hand-written C++ reproduces byte for byte (objdiff), from
+[progress/matching.tsv](progress/matching.tsv) (section 8). Series measured only from a later day
+(content and scenarios 2026-11-30, engine code 2026-12-07) start at their first measurement; the
+README says so in text, not in the legend.
 
 ![DRIG progress history](progress/history.svg)
 
@@ -308,8 +312,8 @@ to 0 for the game code series.
 - **Not reconstructed:** content and scenarios. The content inventory was first written on
   2026-11-30 and the scenario suite did not exist earlier, so those cells are empty before
   2026-11-30, 2026-10-06 included. Nothing is interpolated: the chart draws such a series from its
-  first measurement, notes "measured since" that day in the legend, and labels a lone point with
-  its value.
+  first measurement and labels a lone point with its value; the legend stays short and the README
+  gives the start dates.
 - **Days without a commit:** such a day gets the state of the last commit before it, which is what
   `main` held that day, not an estimate. The chart joins two points only when they are at most 7
   days apart and draws a longer gap as separate dots; the current history has no such gap.
@@ -318,7 +322,7 @@ to 0 for the game code series.
   commit). Re-mined, 2026-11-30 gives documented 32.09%, ported 19.01%, verified 5.63%; measured,
   32.27%, 18.92%, 5.65%. The step between the last reconstructed and the first measured row is
   this method difference (at most 0.18 points), not progress.
-- **Engine code byte-matched (objdiff, Neon library):** one row per push of the objdiff matching
+- **Engine code matched (objdiff, Neon library):** one row per push of the objdiff matching
   work ([re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md)) in [progress/matching.tsv](progress/matching.tsv):
   the exact code bytes of the published report and its scope (about 1.02 MB of the Neon engine
   library, not the game code above). The series starts on 2026-12-07 with F1155 (0.0074%) and
