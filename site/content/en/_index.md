@@ -44,7 +44,7 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | System | File |
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
-| Linux | `DRIG-vX-linux-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
+| Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
 | Android | experimental arm64 build; see {{< doc "docs/ANDROID.md" >}} |
 

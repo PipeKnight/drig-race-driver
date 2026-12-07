@@ -123,7 +123,7 @@ fn asset_name(version: Version, appimage: bool) -> Option<String> {
     if cfg!(windows) {
         Some(format!("DRIG-v{v}-windows-x86_64.exe"))
     } else if cfg!(target_os = "linux") && appimage {
-        Some(format!("DRIG-v{v}-linux-x86_64.AppImage"))
+        Some(format!("DRIG-v{v}-x86_64.AppImage"))
     } else {
         None
     }
@@ -744,7 +744,7 @@ mod tests {
         format!(
             r#"{{"tag_name":"{tag}","draft":false,"prerelease":false,"assets":[{},{},{},{}]}}"#,
             asset(&format!("DRIG-v{v}-windows-x86_64.exe")),
-            asset(&format!("DRIG-v{v}-linux-x86_64.AppImage")),
+            asset(&format!("DRIG-v{v}-x86_64.AppImage")),
             asset(&format!("DRIG-v{v}-linux-x86_64.tar.gz")),
             asset("SHA256SUMS.txt"),
         )
@@ -761,7 +761,7 @@ mod tests {
             assert_eq!(asset.unwrap().name, "DRIG-v0.2.0-windows-x86_64.exe");
         } else if cfg!(target_os = "linux") {
             let asset = asset.unwrap();
-            assert_eq!(asset.name, "DRIG-v0.2.0-linux-x86_64.AppImage");
+            assert_eq!(asset.name, "DRIG-v0.2.0-x86_64.AppImage");
             assert_eq!(asset.digest.as_deref(), Some("ab".repeat(32).as_str()));
             // tar.gz: no install, the release page instead.
             assert_eq!(parse_release(&api("v0.2.0", "v0.2.0"), false).unwrap().asset, None);
@@ -784,9 +784,9 @@ mod tests {
     fn sums_lines_give_the_hash() {
         let a = "0123456789abcdef".repeat(4);
         let b = "FEDCBA9876543210".repeat(4);
-        let sums = format!("{a} *DRIG-v0.2.0-windows-x86_64.exe\n{b}  DRIG-v0.2.0-linux-x86_64.AppImage\nshort *x\n");
+        let sums = format!("{a} *DRIG-v0.2.0-windows-x86_64.exe\n{b}  DRIG-v0.2.0-x86_64.AppImage\nshort *x\n");
         assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-windows-x86_64.exe"), Some(a));
-        assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-linux-x86_64.AppImage"), Some(b.to_ascii_lowercase()));
+        assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-x86_64.AppImage"), Some(b.to_ascii_lowercase()));
         assert_eq!(sums_entry(&sums, "x"), None);
         assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-windows-x86_64"), None);
     }

@@ -581,6 +581,16 @@ in `timeouts.log` for that pid precedes the release by under 5 min; a `watchdog:
 matching event is a `killed-at-limit` row too. Self-tests: `py -I tools/lock_board_test.py`
 (synthetic roots, fake process table) and the `history` case of `tools/build_lock_test.ps1`.
 
+**Disk cap on acquisition (owner, 7 December 2026).** When a build, gpu or push lock is
+acquired (not a nested hold) and `C:\cargo-build\cap-build-dirs\stamp` is older than 30 min,
+`Enter-BuildLock` rewrites the stamp and starts `tools\cap_build_dirs.ps1 -Apply -Quiet` as a
+hidden detached process, before the holder joins its job object (so the cap run is never killed
+with the job). The holder pays one file check, and at most every 30 min one `Start-Process`;
+it never waits for the cap run. The cap run keeps the build dirs of every live lock holder and
+queue waiter. It is off under a test lock root (`GRID_BUILD_LOCK_ROOT`) and with
+`GRID_BUILD_CAP=0`. The hourly scheduled task "DRIG cap build dirs" covers cargo runs outside the
+lock. Rules and numbers: docs/DISK_USAGE.md section 9, "Size cap".
+
 ### Release (coordinator)
 
 `tools/release_playable.ps1`, in the main checkout only (it never pushes; the main checkout holds

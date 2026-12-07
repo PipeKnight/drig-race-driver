@@ -11,7 +11,7 @@
 # GitHub releases when missing; every use checks the SHA-256 below). Writes into --out:
 #   DRIG-vVERSION-linux-x86_64.tar.gz   folder with drig, LICENSE, LICENSES/, README.txt, build.json,
 #                                       recomplauncher.json (docs/RECOMPLAUNCHER.md)
-#   DRIG-vVERSION-linux-x86_64.AppImage       the same files in an AppImage (type 2, squashfs); its
+#   DRIG-vVERSION-x86_64.AppImage       the same files in an AppImage (type 2, squashfs); its
 #                                       recomplauncher.json sits at the AppDir root
 #   SHA256SUMS.txt                      lines for both, replacing older lines of the same names
 # No game files are included. Ends with one VERDICT line.
@@ -99,7 +99,8 @@ required_glibc() {
 glibc=$(required_glibc "$binary")
 
 name="DRIG-v$version-linux-x86_64"
-appimage_name="$name.AppImage"
+# AppImage catalog convention: no "linux" in the name (docs/UPDATES.md section 2).
+appimage_name="DRIG-v$version-x86_64.AppImage"
 stage="$work/$name"
 mkdir -p "$stage"
 install -m 755 "$binary" "$stage/drig"
@@ -212,7 +213,8 @@ touch "$sums"
 awk -v tarball="$name.tar.gz" -v image="$appimage_name" '$2 != tarball && $2 != image' "$sums" > "$work/sums"
 (cd "$out" && sha256sum "$name.tar.gz" "$appimage_name") >> "$work/sums"
 sort -k2 "$work/sums" > "$sums"
+if grep -qF "\"$appimage_name\"" recomplauncher.json; then launcher=ok; else launcher=stale; fi
 echo "built $revision dirty=$dirty min_glibc=${glibc#GLIBC_} appimagetool=$APPIMAGETOOL_VERSION runtime=$RUNTIME_VERSION"
 grep -F -e "$name.tar.gz" -e "$appimage_name" "$sums"
 ls -l "$tarball" "$appimage" | awk '{print $5, $NF}'
-echo "VERDICT pass out=$out"
+echo "VERDICT pass out=$out recomplauncher=$launcher"

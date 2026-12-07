@@ -38,43 +38,7 @@ jobs:
             | grep -Fx "DRIG $version (revision $revision)"
       - name: Start the AppImage offline on clean Ubuntu 22.04
         timeout-minutes: 4
-        run: |
-          docker build -t drig-appimage-smoke - <<'DOCKERFILE'
-          FROM ubuntu:22.04
-          RUN apt-get update -q && apt-get install -y --no-install-recommends \
-              libasound2 libudev1 libvulkan1 mesa-vulkan-drivers libwayland-client0 \
-              libxcursor1 libxi6 libxrandr2 x11-utils xvfb \
-              && rm -rf /var/lib/apt/lists/*
-          DOCKERFILE
-          docker run --rm --init --network none -i -v "$RUNNER_TEMP/drig-release:/release:ro" \
-            drig-appimage-smoke bash -se -o pipefail <<'SMOKE'
-          if ldconfig -p | grep 'libxkbcommon-x11.so.0'; then
-            echo 'Unexpected host libxkbcommon-x11' >&2
-            exit 1
-          fi
-          image=(/release/DRIG-*-linux-x86_64.AppImage)
-          test "${#image[@]}" = 1
-          timeout -k 5s 25s "${image[0]}" --appimage-extract-and-run --version | grep '^DRIG '
-          mkfifo /tmp/x-display
-          Xvfb -nolisten tcp -ac -screen 0 800x600x24 -displayfd 3 \
-            3>/tmp/x-display >/tmp/xvfb.log 2>&1 &
-          xvfb=$!
-          trap 'kill "$xvfb" 2>/dev/null || true; cat /tmp/xvfb.log' EXIT
-          display=$(timeout 15s head -n1 /tmp/x-display)
-          test -n "$display"
-          export DISPLAY=":$display"
-          timeout 8s xdpyinfo >/dev/null
-          timeout -k 5s 45s "${image[0]}" --appimage-extract-and-run \
-            --data-dir /tmp/drig-data >/tmp/drig.log 2>&1 &
-          game=$!
-          trap 'kill "$game" "$xvfb" 2>/dev/null || true; cat /tmp/xvfb.log /tmp/drig.log' EXIT
-          sleep 20
-          kill -0 "$game"
-          timeout 8s xwininfo -name DRIG | grep 'Map State: IsViewable'
-          grep 'event=attach screen=Career' /tmp/drig.log
-          grep 'GRID was not found automatically' /tmp/drig.log
-          ! grep -E 'panicked at|wgpu Validation Error' /tmp/drig.log
-          SMOKE
+        run: bash tools/appimage_smoke.sh "$RUNNER_TEMP/drig-release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: drig-linux-x86_64

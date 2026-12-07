@@ -529,6 +529,26 @@ tests, render smoke, A/B and timing runs) or push (push_main's rebase..push); lo
 build -> gpu, so waiting for an earlier kind while holding a later one throws. -Priority queues
 before every ordinary waiter (push gates; holders are never interrupted).
 #>
+# Disk cap (docs/DISK_USAGE.md section 9): a lock acquisition starts tools\cap_build_dirs.ps1
+# -Apply -Quiet, detached and hidden, when its stamp (C:\cargo-build\cap-build-dirs\stamp) is older
+# than 30 min, so C:\cargo-build stays under its cap. It costs the holder one file check and, at most
+# every 30 min, one Start-Process; the cap run itself never delays it. Off under a test lock root
+# (GRID_BUILD_LOCK_ROOT) and with GRID_BUILD_CAP=0.
+function Start-BuildDirCap {
+    if ($env:GRID_BUILD_LOCK_ROOT -or $env:GRID_BUILD_CAP -eq '0') { return }
+    try {
+        $capScript = Join-Path $PSScriptRoot 'cap_build_dirs.ps1'
+        if (-not (Test-Path -LiteralPath $capScript)) { return }
+        $stateDir = 'C:\cargo-build\cap-build-dirs'
+        $stamp = Join-Path $stateDir 'stamp'
+        if ((Test-Path -LiteralPath $stamp) -and ((Get-Date) - (Get-Item -LiteralPath $stamp).LastWriteTime).TotalMinutes -lt 30) { return }
+        New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+        [IO.File]::WriteAllText($stamp, "$PID $((Get-Date).ToString('o')) build_lock")
+        Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$capScript`"", '-Apply', '-Quiet') | Out-Null
+    } catch {}
+}
+
 function Enter-BuildLock {
     param(
         [string]$Purpose = 'build',
@@ -627,6 +647,8 @@ function Enter-BuildLock {
                         $watch = Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -PassThru -ArgumentList @(
                             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:BuildLockScript`"", '-Watchdog', $b64)
                     } catch { Write-Host "${label}: WARNING could not start the watchdog: $($_.Exception.Message)" }
+                    # Before this process joins the job: the cap run must not be a member (killed with it).
+                    Start-BuildDirCap
                     $joined = $false
                     if ($job -ne [IntPtr]::Zero) { $joined = [GridBuildLockJob]::Assign($job, $PID) }
                     if ($job -ne [IntPtr]::Zero -and -not $joined) { Write-Host "${label}: note: could not join the job object; orphaned children are found by descendant records and paths instead" }

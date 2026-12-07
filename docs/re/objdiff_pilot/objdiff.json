@@ -1,0 +1,187 @@
+{
+  "$schema": "https://raw.githubusercontent.com/encounter/objdiff/main/config.schema.json",
+  "build_target": false,
+  "build_base": false,
+  "units": [
+    {
+      "name": "u01_total_reputation",
+      "target_path": "../../../local/objdiff-pilot/ref/u01_total_reputation.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u01_total_reputation.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u01_total_reputation.cpp"
+      }
+    },
+    {
+      "name": "u02_wheels_in_contact",
+      "target_path": "../../../local/objdiff-pilot/ref/u02_wheels_in_contact.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u02_wheels_in_contact.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u02_wheels_in_contact.cpp"
+      }
+    },
+    {
+      "name": "u03_career_region_key",
+      "target_path": "../../../local/objdiff-pilot/ref/u03_career_region_key.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u03_career_region_key.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u03_career_region_key.cpp"
+      }
+    },
+    {
+      "name": "u05_additional_ground_clearance",
+      "target_path": "../../../local/objdiff-pilot/ref/u05_additional_ground_clearance.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u05_additional_ground_clearance.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u05_additional_ground_clearance.cpp"
+      }
+    },
+    {
+      "name": "u06_drift_mph",
+      "target_path": "../../../local/objdiff-pilot/ref/u06_drift_mph.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u06_drift_mph.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u06_drift_mph.cpp"
+      }
+    },
+    {
+      "name": "u07_is_type_11",
+      "target_path": "../../../local/objdiff-pilot/ref/u07_is_type_11.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u07_is_type_11.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u07_is_type_11.cpp"
+      }
+    },
+    {
+      "name": "u08_award",
+      "target_path": "../../../local/objdiff-pilot/ref/u08_award.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u08_award.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u08_award.cpp"
+      }
+    },
+    {
+      "name": "u09_set_gear_request",
+      "target_path": "../../../local/objdiff-pilot/ref/u09_set_gear_request.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u09_set_gear_request.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u09_set_gear_request.cpp"
+      }
+    },
+    {
+      "name": "u10_sponsor_slot_from_index",
+      "target_path": "../../../local/objdiff-pilot/ref/u10_sponsor_slot_from_index.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u10_sponsor_slot_from_index.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u10_sponsor_slot_from_index.cpp"
+      }
+    },
+    {
+      "name": "u11_set_target",
+      "target_path": "../../../local/objdiff-pilot/ref/u11_set_target.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u11_set_target.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u11_set_target.cpp"
+      }
+    },
+    {
+      "name": "u12_touge_contact",
+      "target_path": "../../../local/objdiff-pilot/ref/u12_touge_contact.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u12_touge_contact.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u12_touge_contact.cpp"
+      }
+    },
+    {
+      "name": "u13_mt_range",
+      "target_path": "../../../local/objdiff-pilot/ref/u13_mt_range.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u13_mt_range.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u13_mt_range.cpp"
+      }
+    },
+    {
+      "name": "u14_garages",
+      "target_path": "../../../local/objdiff-pilot/ref/u14_garages.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u14_garages.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u14_garages.cpp"
+      }
+    },
+    {
+      "name": "u15_mt_uniform",
+      "target_path": "../../../local/objdiff-pilot/ref/u15_mt_uniform.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u15_mt_uniform.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u15_mt_uniform.cpp"
+      }
+    },
+    {
+      "name": "u16_value_or_zero",
+      "target_path": "../../../local/objdiff-pilot/ref/u16_value_or_zero.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u16_value_or_zero.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u16_value_or_zero.cpp"
+      }
+    },
+    {
+      "name": "u17_mt_ctor",
+      "target_path": "../../../local/objdiff-pilot/ref/u17_mt_ctor.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u17_mt_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u17_mt_ctor.cpp"
+      }
+    },
+    {
+      "name": "u18_final_boundary_ctor",
+      "target_path": "../../../local/objdiff-pilot/ref/u18_final_boundary_ctor.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u18_final_boundary_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u18_final_boundary_ctor.cpp"
+      }
+    },
+    {
+      "name": "u19_find_substring",
+      "target_path": "../../../local/objdiff-pilot/ref/u19_find_substring.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u19_find_substring.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u19_find_substring.cpp"
+      }
+    },
+    {
+      "name": "u20_contact_ctor",
+      "target_path": "../../../local/objdiff-pilot/ref/u20_contact_ctor.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u20_contact_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u20_contact_ctor.cpp"
+      }
+    },
+    {
+      "name": "u21_alloc_contacts",
+      "target_path": "../../../local/objdiff-pilot/ref/u21_alloc_contacts.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/u21_alloc_contacts.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "u21_alloc_contacts.cpp"
+      }
+    }
+  ]
+}

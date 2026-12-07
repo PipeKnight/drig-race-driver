@@ -33,6 +33,11 @@ DRIG's own GitHub releases and never downloads or ships GRID files.
 When the program's folder is not writable (for example under `Program Files`), the row offers the
 release page instead of the install.
 
+The AppImage is named `DRIG-vX-x86_64.AppImage` after v0.1.2 (the AppImage catalog warns on
+`linux` in the name; PR #94). v0.1.0 to v0.1.2 look for `DRIG-vX-linux-x86_64.AppImage`, do not
+find it in a later release and fall back to the release-page link, as for the tarball: those
+players download the next AppImage by hand once, and its updater finds later releases again.
+
 ## 3. Flow
 
 1. Menu start, `check = on`, last check over 24 h ago: a thread runs the system `curl`

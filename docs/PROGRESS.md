@@ -83,6 +83,31 @@ This comparison can run on macOS, Linux or Windows. The arm64 macOS objdiff CLI 
 compare x86 COFF inputs. A Windows setup may help when the original compiler or the
 team's unpacked Ghidra project is hosted there.
 
+**First pilot (December 2026, [re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md)).** Twenty small
+`[V]` functions (15–158 bytes, mostly leaves with Rust ports) were delinked by
+[`tools/re/objdiff_pilot.py`](../tools/re/objdiff_pilot.py) and compared by objdiff-cli 3.8.3
+with C++ candidates ([re/objdiff_pilot/](re/objdiff_pilot/README.md), published with the
+owner's approval). The compiler was the real VC8 family: MSVC 8.0 SP1
+(`cl` 14.00.50727.762), extracted from Microsoft's Windows SDK for Vista (February 2007)
+ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
+
+- Result: **20 compared, 9 exact, mean fuzzy 83.20%**. The denominator is only these 20
+  functions.
+- The objdiff project and its report (no original bytes, only names, sizes and match
+  figures) are committed as [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json)
+  and [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json). decomp.dev no longer
+  accepts new projects (7 December 2026); see OBJDIFF_PILOT.md, "Published report".
+- Per function: u01 total_reputation, u02 wheels_in_contact, u05 additional_ground_clearance,
+  u09 set_gear_request, u11 ai_set_target, u12 touge contact, u17 Mt ctor,
+  u18 final_boundary_reset_ctor and u19 find_substring score 100%. u16 97.35, u07 98.75,
+  u21 91.05, u15 87.50, u08 84.29, u20 69.13, u06 60.00, u13 54.74, u14 43.70, u10 39.91,
+  u03 37.50.
+- The game was built with SSE scalar floats (`/arch:SSE2`) and without `/fp:precise` float
+  spills.
+- The MSVC 14.44 stand-in scored 1 exact and 45.31%. It is secondary and its exact count is
+  not a result.
+- Open: whether the game used VC8 RTM or SP1.
+
 ## 3. Code
 
 ### 3.1 Inputs

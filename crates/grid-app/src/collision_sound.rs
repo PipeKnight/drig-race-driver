@@ -15,7 +15,9 @@ use grid_tools::{
     collision_audio::{Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, contacts_of},
     damage_audio::{self, Damage, Place},
     source_vehicle::{DELTA, Runtime, multi::Contacted},
+    voice_pool::{IMPORTANT, UNIMPORTANT, VITAL, full_level_db},
 };
+use super::voice_pool::{self, Kind, VoicePool};
 use std::{
     sync::{
         Arc, Mutex,
@@ -52,6 +54,58 @@ pub(crate) struct CollisionSound {
     last: Option<(u64, u64)>,
     /// The loops were hushed and no tick has run since.
     hushed: bool,
+    /// One-shots waiting for the voice pool's verdict (`release_shots`).
+    waiting: Vec<(u64, Start)>,
+    shots: u64,
+}
+
+/// Every pooled collision sound's full level: volume + group + distance, the
+/// floor beyond the variety's maximum distance (A23B70).
+fn level_db(volume_db: f32, group_db: f32, distance_db: Option<f32>) -> f32 {
+    full_level_db(volume_db + group_db + distance_db.unwrap_or(f32::NEG_INFINITY))
+}
+
+impl CollisionSound {
+    /// A one-shot asks the shared voice pool for a channel (docs/AUDIO_RESEARCH.md
+    /// §45); it reaches the audio thread only if the pool's next update grants
+    /// one, as the original binds or drops a started voice in its next
+    /// VoiceManager update (A32B70).
+    fn shot(&mut self, pool: &mut VoicePool, car: usize, priority: u8, group: usize, level_db: f32, start: Start) {
+        let seconds = match &start {
+            Start::Shot(variety, pitch, ..) => self.bank.varieties.get(variety).map_or(0., |v| {
+                v.samples
+                    .iter()
+                    .filter_map(|&s| self.bank.sounds.get(s))
+                    .map(|s| s.pcm.len() as f32 / s.channels.max(1) as f32 / s.rate.max(1) as f32)
+                    .fold(0., f32::max)
+                    / pitch.clamp(0.5, 2.)
+            }),
+            _ => 0.,
+        };
+        self.shots += 1;
+        let key = voice_pool::key(Kind::Collision, car, self.shots);
+        pool.start_shot(key, priority, u8::try_from(group).unwrap_or(u8::MAX), level_db, seconds);
+        self.waiting.push((key, start));
+    }
+    /// A loop (car k's scrape, the player's damage loops) holds a channel
+    /// while it sounds; without one it plays silent.
+    fn held_loop(&self, pool: &mut VoicePool, car: usize, slot: usize, priority: u8, group: usize, level_db: f32) -> bool {
+        let key = voice_pool::key(Kind::Scrape, car, slot as u64);
+        pool.hold(key, priority, u8::try_from(group).unwrap_or(u8::MAX), level_db);
+        pool.allowed(key)
+    }
+}
+
+/// Sends the one-shots the pool granted and forgets the ones it dropped.
+fn release_shots(mut sound: ResMut<CollisionSound>, pool: Res<VoicePool>) {
+    let sound = &mut *sound;
+    for (key, start) in std::mem::take(&mut sound.waiting) {
+        if pool.pending(key) {
+            sound.waiting.push((key, start));
+        } else if pool.granted().contains(&key) {
+            let _ = sound.starts.send(start);
+        }
+    }
 }
 
 #[derive(Asset, TypePath)]
@@ -150,12 +204,15 @@ pub(crate) fn install_systems(
         starts,
         last: None,
         hushed: false,
+        waiting: Vec::new(),
+        shots: 0,
     })
     .insert_resource(PendingSource(Some(source)))
     .init_resource::<GlassBreaks>()
     .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
-    .add_systems(Update, (audibility, replayed.after(super::replay::control)));
+    .add_systems(Update, (audibility, replayed.after(super::replay::control), release_shots));
+    voice_pool::install(app);
 }
 
 /// Backlog row 95: the scrape and damage loops follow the vehicle
@@ -212,6 +269,7 @@ pub(crate) fn tick(
     driving: Res<super::Driving>,
     listening: super::engine_sound::Listening,
     mut pending: Option<ResMut<super::replay::PendingShots>>,
+    mut pool: ResMut<VoicePool>,
 ) {
     let now = (driving.segment, driving.runtime.ticks);
     if sound.last.is_some_and(|(segment, _)| segment != now.0) {
@@ -256,6 +314,12 @@ pub(crate) fn tick(
         // The player's groups use the Car listener, the AI group the camera (433AA0).
         let listener = if k == 0 { car_ear } else { camera_ear };
         let mut plays = Vec::new();
+        // Each play's pool priority (docs/AUDIO_RESEARCH.md §45): car contacts
+        // and crash impacts Vital (group 5) [I: the original's world hits are
+        // Important], the landing Important, the displacement Unimportant,
+        // the glass the car's +0xA3C4 (player Important, AI Unimportant).
+        let mut priorities: Vec<u8> = Vec::new();
+        let car_priority = if k == 0 { IMPORTANT } else { UNIMPORTANT };
         // The first one-shot of a call that set the Crashed mix carries the
         // message's Crashed flag (+0x24) into the replay [I: one per call;
         // the mix is set once per tick either way].
@@ -270,6 +334,7 @@ pub(crate) fn tick(
                 set
             };
             sound.listener.contacts_crashing(k, &car, &contacts, &mut crash, &mut plays);
+            priorities.resize(plays.len(), VITAL);
             if crashed && !plays.is_empty() {
                 crashed_at = Some(0);
             }
@@ -286,6 +351,7 @@ pub(crate) fn tick(
             };
             let airborne = grid_tools::collision_audio::airborne(runtime);
             sound.listener.landing(k, &car, airborne, DELTA, &mut crash, &mut plays);
+            priorities.resize(plays.len(), IMPORTANT);
             if crashed && plays.len() > first {
                 crashed_at.get_or_insert(first);
             }
@@ -294,21 +360,26 @@ pub(crate) fn tick(
         if k == 0 {
             let omega = grid_tools::collision_audio::angular_velocity(runtime);
             sound.listener.displacement(&car, omega, &mut plays);
+            priorities.resize(plays.len(), UNIMPORTANT);
         }
         // 43CE90: cracked and smashed windows.
         for &(_, window, smashed) in glass.0.iter().filter(|(car, ..)| *car == k) {
             sound.listener.glass(&car, window, smashed, &mut plays);
         }
+        priorities.resize(plays.len(), car_priority);
         // 458780 after the step: the scrape loop's level, pitch and place.
         if let Some(voice) = sound.listener.scrape_frame(k, &car)
             && let Some(variety) = sound.bank.varieties.get(&voice.variety)
         {
             let distance = (position + Vec3::from_array(voice.offset)).distance(listener.position);
-            let gain = audio_mix::backend_gain(
-                voice.volume_db,
-                group_db(sound, voice.group),
-                audio_mix::distance_db(distance, variety.min_distance, variety.max_distance),
-            );
+            let distance_db = audio_mix::distance_db(distance, variety.min_distance, variety.max_distance);
+            let group = group_db(sound, voice.group);
+            let level = level_db(voice.volume_db, group, distance_db);
+            let gain = if sound.held_loop(&mut pool, k, 0, car_priority, voice.group, level) {
+                audio_mix::backend_gain(voice.volume_db, group, distance_db)
+            } else {
+                0.
+            };
             let pan = listener.gains(position + Vec3::from_array(voice.offset));
             let _ = sound.starts.send(Start::Scrape(k, voice.variety, voice.pitch, gain, pan));
         }
@@ -331,34 +402,40 @@ pub(crate) fn tick(
                 if super::car_listener::CAR_GROUPS.contains(&group) { car_ear } else { camera_ear }
             };
             for slot in frame.stops {
+                pool.release(voice_pool::key(Kind::Scrape, 0, (1 + slot) as u64));
                 let _ = sound.starts.send(Start::Stop(LOOP_SLOTS + slot));
             }
             for l in frame.loops {
                 let Some(variety) = sound.bank.varieties.get(&l.variety) else { continue };
                 let (at, from) = (place(l.place), heard_from(l.group));
-                let gain = audio_mix::backend_gain(
-                    l.volume_db,
-                    group_db(sound, l.group),
-                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance),
-                );
+                let distance_db =
+                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance);
+                let group = group_db(sound, l.group);
+                let level = level_db(l.volume_db, group, distance_db);
+                let gain = if sound.held_loop(&mut pool, 0, 1 + l.slot, IMPORTANT, l.group, level) {
+                    audio_mix::backend_gain(l.volume_db, group, distance_db)
+                } else {
+                    0.
+                };
                 let pan = from.gains(at);
                 let _ = sound.starts.send(Start::Scrape(LOOP_SLOTS + l.slot, l.variety, l.pitch, gain, pan));
             }
             for shot in frame.shots {
                 let Some(variety) = sound.bank.varieties.get(&shot.variety) else { continue };
                 let (at, from) = (place(shot.place), heard_from(shot.group));
-                let gain = audio_mix::backend_gain(
-                    shot.volume_db,
-                    group_db(sound, shot.group),
-                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance),
-                );
+                let distance_db =
+                    audio_mix::distance_db(at.distance(from.position), variety.min_distance, variety.max_distance);
+                let group = group_db(sound, shot.group);
+                let gain = audio_mix::backend_gain(shot.volume_db, group, distance_db);
                 if gain > 0. {
                     let pan = from.gains(at);
-                    let _ = sound.starts.send(Start::Shot(shot.variety, shot.pitch, gain, pan));
+                    let level = level_db(shot.volume_db, group, distance_db);
+                    let start = Start::Shot(shot.variety, shot.pitch, gain, pan);
+                    sound.shot(&mut pool, 0, IMPORTANT, shot.group, level, start);
                 }
             }
         }
-        for (i, play) in plays.into_iter().enumerate() {
+        for (i, (play, priority)) in plays.into_iter().zip(priorities).enumerate() {
             if let Some(pending) = pending.as_mut() {
                 pending.push(super::replay::frame::Shot {
                     car: u8::try_from(k).unwrap_or(u8::MAX),
@@ -372,17 +449,17 @@ pub(crate) fn tick(
             }
             let Some(variety) = sound.bank.varieties.get(&play.variety) else { continue };
             let distance = Vec3::from_array(play.position).distance(listener.position);
-            let gain = audio_mix::backend_gain(
-                play.volume_db,
-                group_db(sound, play.group),
-                audio_mix::distance_db(distance, variety.min_distance, variety.max_distance),
-            );
+            let distance_db = audio_mix::distance_db(distance, variety.min_distance, variety.max_distance);
+            let group = group_db(sound, play.group);
+            let gain = audio_mix::backend_gain(play.volume_db, group, distance_db);
             if gain > 0. {
                 // The contact relative to the listener: the player's hits
                 // from the car (Car listener), AI cars' from the camera.
                 let pan = listener.gains(Vec3::from_array(play.position));
                 listener.note("impact", Vec3::from_array(play.position), gain);
-                let _ = sound.starts.send(Start::Shot(play.variety, play.pitch, gain, pan));
+                let level = level_db(play.volume_db, group, distance_db);
+                let start = Start::Shot(play.variety, play.pitch, gain, pan);
+                sound.shot(&mut pool, k, priority, play.group, level, start);
             }
         }
     }
@@ -396,10 +473,12 @@ pub(crate) fn tick(
 /// (0x694190 → 0x693080) to the live handler 436300 [D static]; whether its
 /// role check lets them sound on playback is capture-only (docs/REPLAY.md 2.7).
 fn replayed(
-    sound: Res<CollisionSound>,
+    mut sound: ResMut<CollisionSound>,
     engine: Option<Res<super::engine_sound::EngineSound>>,
     listening: super::engine_sound::Listening,
+    mut pool: ResMut<VoicePool>,
 ) {
+    let sound = &mut *sound;
     let Some(session) = listening.replay_session() else { return };
     let Some(player) = session.shown.as_ref().and_then(|s| s.cars.first()) else { return };
     if session.heard.is_empty() {
@@ -414,14 +493,15 @@ fn replayed(
         let listener = if shot.car == 0 { car_ear } else { camera_ear };
         let at = Vec3::from_array(shot.position);
         let group = sound.table.as_ref().map_or(-9., |t| modes.group_db(t, camera, usize::from(shot.group), trim));
-        let gain = audio_mix::backend_gain(
-            shot.volume_db,
-            group,
-            audio_mix::distance_db(at.distance(listener.position), variety.min_distance, variety.max_distance),
-        );
+        let distance_db =
+            audio_mix::distance_db(at.distance(listener.position), variety.min_distance, variety.max_distance);
+        let gain = audio_mix::backend_gain(shot.volume_db, group, distance_db);
         if gain > 0. {
             let pan = listener.gains(at);
-            let _ = sound.starts.send(Start::Shot(shot.variety.clone(), shot.pitch, gain, pan));
+            // The replay's collision sounds are Important (its own handler).
+            let level = level_db(shot.volume_db, group, distance_db);
+            let start = Start::Shot(shot.variety.clone(), shot.pitch, gain, pan);
+            sound.shot(&mut pool, usize::from(shot.car), IMPORTANT, usize::from(shot.group), level, start);
         }
         // 436300: a Crashed message sets the Crashed mix for 0.2 s.
         if shot.crashed

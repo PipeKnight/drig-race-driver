@@ -15,8 +15,8 @@ Written to the launcher's agent guide and manifest schema `https://recomplaunche
 | `settings` | five keys of that file: `[video] window`, `render_height`, `shadows`; `[osd] fps`, `speed_units` |
 | `saves` | career (`career.save`, `career-event.txt`, `career-race.ini`, `career-race.result`), `event-menu.ini`, `settings.ini`, `camera.ini`, `playtest/time-trial-records.tsv` |
 | `folders` | `logs` = `{data}/playtest`, `mods` = `{data}/mods`, `data` = `{data}` |
-| `prepare` | `--check-game-copy DIR`, the headless data check on Set Up |
-| `start.program` | `DRIG-v<ver>-windows-x86_64.exe`, `DRIG-v<ver>-linux-x86_64.AppImage`, `drig` (tarball) |
+| `prepare` | `--check-game-copy DIR`, the headless data check on Set Up (same `program` list as `start`) |
+| `start.program` | `DRIG-v<ver>-windows-x86_64.exe`, `DRIG-v<ver>-x86_64.AppImage`, `drig` (tarball) |
 
 `--game-root` with a value selects the player start (`player::start` returns `Start::Menu`), the
 same as a plain double-click. The caches (`texture-cache`, `graphics`, `replay-cache`) live in the
@@ -69,13 +69,13 @@ updates the game itself.
 | Package | Place |
 |---|---|
 | `DRIG-v<ver>-linux-x86_64.tar.gz` | `DRIG-v<ver>-linux-x86_64/recomplauncher.json`; the launcher unwraps the single top folder |
-| `DRIG-v<ver>-linux-x86_64.AppImage` | `/recomplauncher.json` at the AppDir root |
+| `DRIG-v<ver>-x86_64.AppImage` | `/recomplauncher.json` at the AppDir root |
 | `DRIG-v<ver>-windows-x86_64.zip` | top level: the exe, `recomplauncher.json`, `DRIG-v<ver>-LICENSES.txt` |
 | `DRIG-v<ver>-windows-x86_64.exe` | none: a bare exe cannot carry a file; it stays the direct download |
 
 `tools/package_linux.sh` copies the file into both Linux packages. `tools/package_desktop.ps1`
 writes the Windows zip and checks that the manifest names the exe it builds
-(`recomplauncher=ok|stale` in its verdict).
+(`recomplauncher=ok|stale` in its verdict); `tools/package_linux.sh` does the same for the AppImage.
 
 The guide's places for the file are the AppImage root, the top of a zip, the launcher's catalog,
 and the repository root on Forgejo/Gitea only; it treats a bare `.exe` release asset as an
