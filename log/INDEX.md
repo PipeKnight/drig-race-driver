@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1156](F1156.md) | 2026-12-07 | Choose the texture upload path in every app for devices without BC |
 | [F1155](F1155.md) | 2026-12-07 | objdiff report over the Neon engine, listing sites and CI artifact |
 | [F1154](F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
 | [F1153](F1153.md) | 2026-12-07 | objdiff report for decomp listings |

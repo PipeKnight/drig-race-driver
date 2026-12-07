@@ -185,7 +185,8 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         ..default()
     }), false);
     app.add_plugins(
-        crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui).disable::<bevy::audio::AudioPlugin>(),
+        crate::front_end_host::hosted(crate::texture_upload::ui_device(plugins), crate::front_end_host::Gpu::Ui)
+            .disable::<bevy::audio::AudioPlugin>(),
     );
     crate::ui_font::install(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))

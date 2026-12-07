@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1156](log/F1156.md) | 2026-12-07 | Choose the texture upload path in every app for devices without BC |
 | [F1155](log/F1155.md) | 2026-12-07 | objdiff report over the Neon engine, listing sites and CI artifact |
 | [F1154](log/F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
 | [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1099](log/F1099.md) | 2026-12-02 | Owner queue: Q4 and Q5 leftovers back in progress, waiting-on-owner rule |
 | [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 | [F1097](log/F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
-| [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

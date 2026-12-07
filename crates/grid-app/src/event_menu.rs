@@ -1652,6 +1652,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     };
     #[cfg(target_os = "macos")]
     let plugins = if hosted { plugins } else { plugins.disable::<bevy::gilrs::GilrsPlugin>() };
+    let plugins = crate::texture_upload::ui_device(plugins);
     app.add_plugins(if hosted { crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui) } else { plugins });
     #[cfg(target_os = "macos")]
     if !hosted {

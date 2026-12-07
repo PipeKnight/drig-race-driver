@@ -619,6 +619,7 @@ Code: `crates/grid-app/src/texture_upload.rs`, plus one-line changes at the five
 - A `PreStartup` system, `texture_upload::configure`, reads `RenderDevice::features()` before any `Startup` system creates images.
   - It logs `texture upload: gpu_bc=<bool> path=bc|rgba8-cpu-decode (...)`.
   - The hard `TEXTURE_COMPRESSION_BC` assert in `setup` is gone; the adapter/features log line stays.
+  - Since GitHub issue 102 every Bevy app of the game (race, menu, career screen, loading screen) runs it through `texture_upload::UploadPlugin`, added in `with_profile`, and converts with the path of its own device (docs/ANDROID.md, "Every app chooses its own path").
 - `texture_upload::image(dds, sampler, usage)` always parses the DDS with Bevy's own loader, `Image::from_buffer(.., CompressedImageFormats::BC, is_srgb = true, ..)`, exactly as before.
   - BC path: that image is returned unchanged.
   - CPU path: when the format is BC1 or BC3 (sRGB or linear), every mip level is decoded to tightly packed RGBA8, and the format is changed to `Rgba8UnormSrgb`/`Rgba8Unorm`. The mip count is kept. BGRA8 images are left alone. Layered images are refused, but GRID has none.

@@ -13,9 +13,13 @@
 //! a phone without BC whenever a BC texture slips through.
 //!
 //! The device, and so the path, exists only once the app runs; loaders that
-//! build images while the app is assembled (the OSD scene) get the BC image.
-//! [`convert_existing`] puts those on the chosen path before the first frame
-//! and [`convert_added`] any BC image added later by any loader (F603).
+//! build images while the app is assembled (the OSD scene) get the image of
+//! the last path chosen, BC before any. Every app the game opens (the race,
+//! the menu, the career screen and the loading screen, each with its own
+//! device) adds [`UploadPlugin`] through `with_profile`: before the first frame
+//! it chooses the path from that app's own device and puts the BC images
+//! already made on it, and later any BC image added by any loader (F603;
+//! GitHub issue 102: the loading screen's own app uploaded BC on a Mali GPU).
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType, TextureError},
@@ -194,18 +198,65 @@ fn vulkan_cannot_lose(vulkan: &[wgpu::DeviceType], power: wgpu::PowerPreference)
     }
 }
 
-/// Chooses the upload path before any Startup system creates images.
-pub(crate) fn configure(device: Res<RenderDevice>) {
+/// The upload path every app of the game takes ([`UploadPlugin`]).
+pub(crate) struct UploadPlugin;
+
+impl Plugin for UploadPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PreStartup, configure)
+            .add_systems(Last, convert_added);
+    }
+}
+
+/// The path chosen from this app's own render device. Conversion in an app
+/// follows it, never the process-wide [`PATH`]: the loading screen's app can
+/// run while the race app is built, and each has its own device.
+#[derive(Resource, Clone, Copy)]
+struct AppPath(u8);
+
+/// PreStartup, before any Startup system creates images: chooses the path
+/// from this app's device and puts the BC images made while the app was built
+/// on it. The process-wide [`PATH`], which loaders read while they make
+/// images, follows the last device: every device of the process comes from
+/// the same adapter with the same BC setting ([`ui_device`]), so they agree.
+/// An app without a renderer (headless) uploads nothing.
+fn configure(world: &mut World) {
+    let Some(device) = world.get_resource::<RenderDevice>() else {
+        return;
+    };
+    let path = device_path(device);
+    PATH.store(path, Ordering::Relaxed);
+    world.insert_resource(AppPath(path));
+    convert_prebuilt(&mut world.resource_mut::<Assets<Image>>(), path);
+}
+
+/// The plugins of an app that renders only screen art (menu, career screen,
+/// loading screen) and so does not take [`render_creation`]: a forced
+/// `texture_fallback` leaves BC off its device too, so a desktop run fails
+/// like a phone without BC wherever a BC texture reaches any device. Without
+/// the diagnostic the plugins stay as they are. A hosted app that reuses a
+/// kept device (`front_end_host::hosted`, applied after this) keeps that one.
+pub(crate) fn ui_device(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
+    if crate::settings::diagnostics().texture_fallback.is_none() {
+        return plugins;
+    }
+    plugins.set(bevy::render::RenderPlugin {
+        render_creation: render_creation(),
+        ..default()
+    })
+}
+
+fn device_path(device: &RenderDevice) -> u8 {
     let features = device.features();
     let bc = features.contains(WgpuFeatures::TEXTURE_COMPRESSION_BC);
     let etc2 = features.contains(WgpuFeatures::TEXTURE_COMPRESSION_ETC2);
     let forced = crate::settings::diagnostics().texture_fallback.as_deref();
     let (path, text) = choose(bc, etc2, forced);
-    PATH.store(path, Ordering::Relaxed);
     println!("texture upload: gpu_bc={bc} gpu_etc2={etc2} path={text}");
     if path == ETC2 {
         println!("texture cache: {}", crate::texture_cache::dir().display());
     }
+    path
 }
 
 /// The original crowd loader retains the complete BC-block prefix of these
@@ -324,7 +375,7 @@ pub(crate) fn image(
     sampler: ImageSampler,
     usage: RenderAssetUsages,
 ) -> Result<Image, TextureError> {
-    image_with_color_space(dds, sampler, usage, true, true)
+    image_with_color_space(dds, sampler, usage, true, true, PATH.load(Ordering::Relaxed))
 }
 
 /// Linear data maps (normals and weights) use the same portable upload path.
@@ -333,7 +384,7 @@ pub(crate) fn image_linear(
     sampler: ImageSampler,
     usage: RenderAssetUsages,
 ) -> Result<Image, TextureError> {
-    image_with_color_space(dds, sampler, usage, false, true)
+    image_with_color_space(dds, sampler, usage, false, true, PATH.load(Ordering::Relaxed))
 }
 
 /// [`image`] for screen art (the HUD, the front end and its 3D worlds),
@@ -343,7 +394,7 @@ pub(crate) fn image_ui(
     sampler: ImageSampler,
     usage: RenderAssetUsages,
 ) -> Result<Image, TextureError> {
-    image_with_color_space(dds, sampler, usage, true, false)
+    image_with_color_space(dds, sampler, usage, true, false, PATH.load(Ordering::Relaxed))
 }
 
 /// [`image_linear`] for screen art, never shrunk (see [`image_ui`]).
@@ -352,7 +403,7 @@ pub(crate) fn image_linear_ui(
     sampler: ImageSampler,
     usage: RenderAssetUsages,
 ) -> Result<Image, TextureError> {
-    image_with_color_space(dds, sampler, usage, false, false)
+    image_with_color_space(dds, sampler, usage, false, false, PATH.load(Ordering::Relaxed))
 }
 
 /// The phone mip-skip candidate (docs/ANDROID_GPU.md section 10): the perf
@@ -498,6 +549,7 @@ fn image_with_color_space(
     usage: RenderAssetUsages,
     srgb: bool,
     world: bool,
+    path: u8,
 ) -> Result<Image, TextureError> {
     let mut image = Image::from_buffer(
         dds,
@@ -514,7 +566,7 @@ fn image_with_color_space(
     };
     // A shrunk image is not the DDS file any more: its ETC2 cache entry is
     // keyed by its own levels.
-    convert(&mut image, (skipped == 0).then_some(dds))?;
+    convert(&mut image, (skipped == 0).then_some(dds), path)?;
     IMAGES.fetch_add(1, Ordering::Relaxed);
     SOURCE_BYTES.fetch_add(source, Ordering::Relaxed);
     UPLOAD_BYTES.fetch_add(
@@ -524,11 +576,10 @@ fn image_with_color_space(
     Ok(image)
 }
 
-/// Puts one BC1/BC3 image on the chosen path; false when nothing changed
+/// Puts one BC1/BC2/BC3 image on the chosen path; false when nothing changed
 /// (the path is BC, or another format). `key` names the ETC2 cache entry:
 /// the DDS file, or without one the BC levels themselves.
-fn convert(image: &mut Image, key: Option<&[u8]>) -> Result<bool, TextureError> {
-    let path = PATH.load(Ordering::Relaxed);
+fn convert(image: &mut Image, key: Option<&[u8]>, path: u8) -> Result<bool, TextureError> {
     if path == BC || !is_bc(image.texture_descriptor.format) {
         return Ok(false);
     }
@@ -568,9 +619,8 @@ fn is_bc(format: TextureFormat) -> bool {
     )
 }
 
-/// PreStartup, after [`configure`]: the BC images already made (while the
-/// app was built) on the chosen path.
-pub(crate) fn convert_existing(mut images: ResMut<Assets<Image>>) {
+/// The BC images already made (while the app was built) on `path`.
+fn convert_prebuilt(images: &mut Assets<Image>, path: u8) {
     println!(
         "texture upload: images_before_startup={} bc={}",
         images.len(),
@@ -581,11 +631,12 @@ pub(crate) fn convert_existing(mut images: ResMut<Assets<Image>>) {
         .filter(|(_, image)| is_bc(image.texture_descriptor.format))
         .map(|(id, _)| id)
         .collect();
-    convert_ids(&mut images, ids, "built");
+    convert_ids(images, ids, "built", path);
 }
 
 /// Last, before extraction: BC images added this frame by any loader.
-pub(crate) fn convert_added(
+fn convert_added(
+    path: Option<Res<AppPath>>,
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -596,18 +647,21 @@ pub(crate) fn convert_added(
             _ => None,
         })
         .collect();
-    if PATH.load(Ordering::Relaxed) == BC {
+    let Some(&AppPath(path)) = path.as_deref() else {
+        return;
+    };
+    if path == BC {
         return;
     }
     let ids = added
         .into_iter()
         .filter(|id| images.get(*id).is_some_and(|i| is_bc(i.texture_descriptor.format)))
         .collect();
-    convert_ids(&mut images, ids, "added");
+    convert_ids(&mut images, ids, "added", path);
 }
 
-fn convert_ids(images: &mut Assets<Image>, ids: Vec<AssetId<Image>>, when: &str) {
-    if ids.is_empty() || PATH.load(Ordering::Relaxed) == BC {
+fn convert_ids(images: &mut Assets<Image>, ids: Vec<AssetId<Image>>, when: &str, path: u8) {
+    if ids.is_empty() || path == BC {
         return;
     }
     let (mut converted, mut failed) = (0, 0);
@@ -615,7 +669,7 @@ fn convert_ids(images: &mut Assets<Image>, ids: Vec<AssetId<Image>>, when: &str)
         let Some(mut image) = images.get_mut(id) else {
             continue;
         };
-        match convert(&mut image, None) {
+        match convert(&mut image, None, path) {
             Ok(true) => converted += 1,
             Ok(false) => {}
             Err(error) => {
@@ -919,6 +973,58 @@ mod tests {
         assert_eq!(choose(true, true, Some("etc2")).0, ETC2);
         assert_eq!(choose(true, false, Some("etc2")).0, RGBA8);
         assert_eq!(choose(true, true, None).0, BC);
+    }
+
+    #[test]
+    fn prebuilt_screen_images_follow_the_apps_device() {
+        use grid_formats::texture::{Format, Texture};
+
+        for (format, srgb, block, compressed, rgba) in [
+            (
+                Format::Bc1,
+                true,
+                &[0xff, 0xff, 0, 0, 0, 0, 0, 0][..],
+                TextureFormat::Bc1RgbaUnormSrgb,
+                TextureFormat::Rgba8UnormSrgb,
+            ),
+            (
+                Format::Bc2,
+                false,
+                &[0xff; 16][..],
+                TextureFormat::Bc2RgbaUnorm,
+                TextureFormat::Rgba8Unorm,
+            ),
+        ] {
+            let texture = Texture {
+                id: b"loading",
+                width: 4,
+                height: 4,
+                format,
+                declared_mip_levels: 1,
+                base_blocks: block,
+                remaining_data: &[],
+            };
+            let (dds, _) = texture.validated_dds();
+            let usage = RenderAssetUsages::RENDER_WORLD;
+            // Made as BC whatever path another test left in PATH.
+            let image =
+                image_with_color_space(&dds, ImageSampler::Default, usage, srgb, false, BC).unwrap();
+            let mut images = Assets::<Image>::default();
+            let handle = images.add(image);
+
+            convert_prebuilt(&mut images, choose(true, false, None).0);
+            let image = images.get(&handle).unwrap();
+            assert_eq!(image.texture_descriptor.format, compressed);
+            assert_eq!(image.data.as_deref(), Some(block));
+
+            // BC2 uses RGBA8 even when ETC2 is available.
+            let has_etc2 = format == Format::Bc2;
+            convert_prebuilt(&mut images, choose(false, has_etc2, None).0);
+            let image = images.get(&handle).unwrap();
+            assert_eq!(image.texture_descriptor.format, rgba);
+            assert_eq!(image.asset_usage, usage);
+            assert_eq!(image.data.as_deref(), Some(&[255; 64][..]));
+        }
     }
 
     #[test]
