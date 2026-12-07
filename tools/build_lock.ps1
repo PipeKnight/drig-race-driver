@@ -91,6 +91,8 @@ $script:BuildLockEnvNames = @{ build = 'GRID_BUILD_LOCK'; gpu = 'GRID_GPU_LOCK';
 $script:BuildLockPriorityOffset = 100000000000000000
 $script:BuildLockWatchdogPids = @()
 $script:BuildLockScript = Join-Path $PSScriptRoot 'build_lock.ps1'
+# Windows PowerShell 5.1 for the watchdog and .ps1 commands: under pwsh, $PSHOME has no powershell.exe.
+$script:BuildLockPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # Default hold limits in minutes, about twice the longest successful run of each kind
 # (measured 2026-11-23, docs/TOOLCHAIN.md "Build lock"): an ordinary cargo command 55 (an
 # unseeded release build of grid-app 1607 s; the longest single cargo step of a passing gate
@@ -116,6 +118,22 @@ function Test-BuildLockRecordDead($Record) {
     return ($Record.pid_start -and $start -ne $Record.pid_start)
 }
 
+# Parses a lock or queue record. PowerShell 7 (pwsh, which Codex runs scripts under) turns ISO
+# date strings into DateTime values in ConvertFrom-Json; compared with a string or cast with
+# [string] they become "12/02/2026 23:07:32", so every record looked dead (pid_start mismatch) and
+# a pwsh waiter deleted every live queue entry, its own included, 52,794 times in five minutes on
+# 3 December (log entry "Build lock queue under PowerShell 7"). The values go back to the round-trip strings
+# that were written, so both hosts compare the same text.
+function ConvertTo-BuildLockRecord($Object) {
+    if ($Object) {
+        foreach ($prop in @($Object.PSObject.Properties)) {
+            if ($prop.Value -is [DateTime]) { $prop.Value = $prop.Value.ToUniversalTime().ToString('o') }
+        }
+    }
+    return $Object
+}
+function ConvertFrom-BuildLockJson([string]$Text) { return (ConvertTo-BuildLockRecord ($Text | ConvertFrom-Json)) }
+
 function Read-BuildLockFile([string]$Path) {
     try {
         $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete')
@@ -124,8 +142,19 @@ function Read-BuildLockFile([string]$Path) {
             $text = $reader.ReadToEnd()
         } finally { $fs.Close() }
         if (-not $text.Trim()) { return $null }
-        return ($text | ConvertFrom-Json)
+        return (ConvertFrom-BuildLockJson $text)
     } catch { return $null }
+}
+
+# Writes a queue entry. A waiter can find its entry gone while another process's delete of it is
+# still pending (the file stays until every reader's handle closes; a new file of that name then
+# fails with access denied, which killed career13's push_main on 2 December), so it retries for
+# up to 5 s before it gives up.
+function Write-BuildLockEntry([string]$Path, [string]$Json) {
+    for ($try = 0; ; $try++) {
+        try { [IO.File]::WriteAllText($Path, $Json); return }
+        catch [IO.IOException], [UnauthorizedAccessException] { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 100 }
+    }
 }
 
 function Format-BuildLockHolder($Holder) {
@@ -148,9 +177,15 @@ function Get-BuildLockQueue([string]$Kind = 'build') {
     $live = @()
     foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File | Sort-Object Name)) {
         $r = Read-BuildLockFile $f.FullName
+        # The name is <ticks>-<pid>.json. This process's own entry is live by definition.
+        $namePid = if ($f.BaseName -match '-(\d+)$') { [int]$Matches[1] } else { 0 }
+        if ($namePid -eq $PID) { if ($r) { $live += [pscustomobject]@{ File = $f.FullName; Record = $r } }; continue }
         if (Test-BuildLockRecordDead $r) {
-            # Unreadable entries younger than 10 s may still be being written.
-            if ($r -or $f.LastWriteTime -lt (Get-Date).AddSeconds(-10)) {
+            # Unreadable entries younger than 10 s may still be being written; an older one is
+            # removed only when the process named in the file name is gone (a live waiter's entry
+            # can be unreadable for a moment while a delete or write of it is pending).
+            $nameAlive = $namePid -and (Get-BuildLockProcessStart $namePid)
+            if ($r -or ($f.LastWriteTime -lt (Get-Date).AddSeconds(-10) -and -not $nameAlive)) {
                 Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
                 if ($r -and $r.pid) {
                     $ev = Get-BuildLockHistoryBase $r 'left-queue'
@@ -494,6 +529,26 @@ tests, render smoke, A/B and timing runs) or push (push_main's rebase..push); lo
 build -> gpu, so waiting for an earlier kind while holding a later one throws. -Priority queues
 before every ordinary waiter (push gates; holders are never interrupted).
 #>
+# Disk cap (docs/DISK_USAGE.md section 9): a lock acquisition starts tools\cap_build_dirs.ps1
+# -Apply -Quiet, detached and hidden, when its stamp (C:\cargo-build\cap-build-dirs\stamp) is older
+# than 30 min, so C:\cargo-build stays under its cap. It costs the holder one file check and, at most
+# every 30 min, one Start-Process; the cap run itself never delays it. Off under a test lock root
+# (GRID_BUILD_LOCK_ROOT) and with GRID_BUILD_CAP=0.
+function Start-BuildDirCap {
+    if ($env:GRID_BUILD_LOCK_ROOT -or $env:GRID_BUILD_CAP -eq '0') { return }
+    try {
+        $capScript = Join-Path $PSScriptRoot 'cap_build_dirs.ps1'
+        if (-not (Test-Path -LiteralPath $capScript)) { return }
+        $stateDir = 'C:\cargo-build\cap-build-dirs'
+        $stamp = Join-Path $stateDir 'stamp'
+        if ((Test-Path -LiteralPath $stamp) -and ((Get-Date) - (Get-Item -LiteralPath $stamp).LastWriteTime).TotalMinutes -lt 30) { return }
+        New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+        [IO.File]::WriteAllText($stamp, "$PID $((Get-Date).ToString('o')) build_lock")
+        Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$capScript`"", '-Apply', '-Quiet') | Out-Null
+    } catch {}
+}
+
 function Enter-BuildLock {
     param(
         [string]$Purpose = 'build',
@@ -542,7 +597,7 @@ function Enter-BuildLock {
     $ticks = $rawTicks
     if ($Priority) { $ticks -= $script:BuildLockPriorityOffset }
     $entry = Join-Path $queueDir ('{0:D19}-{1}.json' -f $ticks, $PID)
-    [IO.File]::WriteAllText($entry, ($me | ConvertTo-Json -Compress))
+    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
     Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'queued')
     $began = Get-Date
     $lastLine = ''; $lastReport = [DateTime]::MinValue
@@ -552,8 +607,12 @@ function Enter-BuildLock {
             $pos = 0
             for ($i = 0; $i -lt $queue.Count; $i++) { if ($queue[$i].File -eq $entry) { $pos = $i; break } }
             if ($queue.Count -eq 0 -or -not ($queue | Where-Object { $_.File -eq $entry })) {
-                # Our entry was removed (should not happen); queue again at the back.
-                [IO.File]::WriteAllText($entry, ($me | ConvertTo-Json -Compress)); continue
+                # Our entry was removed by another process (should not happen since the fixes
+                # above); write it again under its name, which keeps its place, and record it.
+                Write-Host "${label}: our queue entry was removed by another process; queued again"
+                Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+                Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'requeued')
+                Start-Sleep -Milliseconds 500; continue
             }
             if ($pos -eq 0) {
                 $stale = Read-BuildLockFile $lockPath
@@ -585,9 +644,11 @@ function Enter-BuildLock {
                             worktree = $me.worktree; purpose = $Purpose; hold_minutes = $HoldMinutes; kind = $Kind; log_root = $script:BuildLockRoot
                             id = $me.id; priority = [bool]$Priority; queued_utc = $me.queued_utc }
                         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($spec | ConvertTo-Json -Compress)))
-                        $watch = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
+                        $watch = Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -PassThru -ArgumentList @(
                             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:BuildLockScript`"", '-Watchdog', $b64)
                     } catch { Write-Host "${label}: WARNING could not start the watchdog: $($_.Exception.Message)" }
+                    # Before this process joins the job: the cap run must not be a member (killed with it).
+                    Start-BuildDirCap
                     $joined = $false
                     if ($job -ne [IntPtr]::Zero) { $joined = [GridBuildLockJob]::Assign($job, $PID) }
                     if ($job -ne [IntPtr]::Zero -and -not $joined) { Write-Host "${label}: note: could not join the job object; orphaned children are found by descendant records and paths instead" }
@@ -731,7 +792,7 @@ function Show-BuildLockStatus {
 
 # The watchdog of one hold (started by Enter-BuildLock; not for direct use).
 function Invoke-BuildLockWatchdog([string]$Spec) {
-    $s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Spec)) | ConvertFrom-Json
+    $s = ConvertFrom-BuildLockJson ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Spec)))
     # timeouts.log of every kind is the build root's (older specs have no log_root).
     $script:BuildLockRoot = if ($s.log_root) { $s.log_root } else { $s.root }
     $kindLabel = if ($s.kind -and $s.kind -ne 'build') { " $($s.kind)" } else { '' }
@@ -845,7 +906,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not $resolved) { Write-Error "build_lock: '$command' is not an executable or a script"; exit 2 }
     $argText = (@($commandArgs | ForEach-Object { ConvertTo-BuildLockArgument "$_" }) -join ' ')
     if ($resolved.CommandType -eq 'ExternalScript') {
-        $file = Join-Path $PSHOME 'powershell.exe'
+        $file = $script:BuildLockPowerShell
         $argText = "-NoProfile -ExecutionPolicy Bypass -File $(ConvertTo-BuildLockArgument $resolved.Source) $argText"
     } else { $file = $resolved.Source }
     $purpose = ("$command " + ($commandArgs -join ' ')).Trim()

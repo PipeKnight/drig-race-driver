@@ -4,6 +4,8 @@ import hashlib
 import json
 import struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import private
 from inspect_installation import inspect_pe
 from extract_body_impact_parameters import STEAM_SHA

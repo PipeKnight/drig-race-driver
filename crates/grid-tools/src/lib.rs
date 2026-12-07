@@ -3,6 +3,7 @@ pub mod ambience_audio;
 pub mod audio_bus;
 pub mod audio_mix;
 pub mod audio_pacing;
+pub mod binaural;
 pub mod ai_driver;
 pub mod ai_pacing;
 pub mod body_deformation;
@@ -74,6 +75,7 @@ pub mod tyre_smoke;
 pub mod tyre_tables;
 pub mod vehicle_world_diagnostic;
 pub mod virtual_race;
+pub mod voice_pool;
 
 /// The installation's NDBS database (`database/schema.bin` with
 /// `database/database.bin`). A missing file is named in the error: a bare

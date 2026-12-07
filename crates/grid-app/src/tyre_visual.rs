@@ -208,7 +208,7 @@ mod tests {
     fn source_tyres_keep_original_vertices_and_wheel_transforms() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
         for lod in ["LOD0_", "LOD1_"] {
-            let car = crate::load(
+            let (car, _) = crate::load(
                 std::path::Path::new(&root),
                 &crate::Route::default(),
                 (&crate::CarModel::default(), 0),

@@ -10,9 +10,9 @@
 //!   world cascades; elsewhere it reads lit. It is off while the viewing
 //!   camera is more than [`CAR_MAP_CAMERA_LIMIT`] from the car.
 //! - Cascades 1 and 2 are the world's (every caster), split by view depth at
-//!   the original's mode-0 ranges: 0.4 to 76 m and 60.8 to 252 m. Bevy blends
-//!   the overlap; the last one fades out over its far 70 % in squared
-//!   distance like the original's `shadowFade`.
+//!   0.4 to 76 m and 60.8 m to the configured endpoint (227 m in ordinary
+//!   outside track views). Bevy blends the overlap; the last one fades out
+//!   over its far 70 % in squared distance like the original's `shadowFade`.
 //! - The filter is the original's mask filter per fragment (SUN_SHADOWS 2.6):
 //!   a Poisson disc of fixed world radius, smoothed over the neighbours'
 //!   kernel angles, so the softness does not follow the map size.
@@ -25,15 +25,21 @@ use bevy::camera::visibility::CascadesVisibleEntities;
 use bevy::light::cascade::Cascade;
 use bevy::light::{CascadeShadowConfig, Cascades, DirectionalLightShadowMap, SimulationLightSystems};
 use bevy::math::Vec3A;
+use bevy::pbr::{FirstCascadeRasterDepth, LightEntity, prepare_lights};
 use bevy::prelude::*;
+use bevy::render::view::{ExtractedView, prepare_view_uniforms};
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{ShaderImport, Source};
-use std::collections::HashSet;
+use grid_formats::{pssg, scene::AuthoredBounds};
+use grid_tools::time_of_day::Mode;
+use std::collections::{BTreeMap, HashSet};
 
 /// Nearest shadowed view depth (mode table +0x20).
 pub const NEAR: f32 = 0.4;
-/// World cascade far bounds: range plus far extension of the mode-0
-/// cascades 1 and 2 (75 + 1 m, 250 + 2 m; split setup 0x5DABC0).
+/// Initial world cascade far bounds (75 + 1 m and 250 + 2 m; 0x5B4990).
 pub const WORLD_FAR: [f32; 2] = [76., 252.];
+/// The track manager's mode-0 override (0x5FAE7D), plus the far extension.
+const TRACK_MODE_0_FAR: f32 = 225. + 2.;
 /// Cascade 1's fade fraction (mode 0): the share of its range Bevy blends
 /// into cascade 2.
 pub const OVERLAP: f32 = 0.2;
@@ -41,8 +47,17 @@ pub const OVERLAP: f32 = 0.2;
 pub const CAR_MAP_CAMERA_LIMIT: f32 = 50.;
 /// Room around the car's box in the map, metres (filter and bias) [authored].
 const CAR_MARGIN: f32 = 0.5;
+/// Padding of the light-space box in the native cascade-0 special branch.
+const AUTHORED_PADDING: f32 = 0.09;
+/// Raster depth of the original owned-car cascade (G625).
+const AUTHORED_RASTER_DEPTH: f32 = 250.;
 /// How far below the car, along the light, receivers take its map [authored].
 const CAR_REACH: f32 = 50.;
+const NEAR_WORLD_WIDTH: f32 = 1.3 * 1.02 * (WORLD_FAR[0] - NEAR);
+const NEAR_WORLD_HEIGHT: f32 = 2. * WORLD_FAR[0];
+const WORLD_LIGHT_ORIGIN: f32 = 1600.;
+const NEAR_WORLD_RASTER_DEPTH: f32 = WORLD_LIGHT_ORIGIN + WORLD_FAR[0];
+pub(crate) const NEAR_WORLD_DISC_UV: f32 = 0.5 / (2. * (WORLD_FAR[0] - 1.));
 
 /// The `[video] shadows` option.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,17 +118,204 @@ pub fn config(world_far: f32) -> CascadeShadowConfig {
     }
 }
 
+/// The authored track sun's range policy when the distance is unspecified.
+#[derive(Resource)]
+pub(crate) struct TrackWorldFar {
+    cockpit_far: f32,
+}
+
+impl TrackWorldFar {
+    pub(crate) fn for_sun(
+        authored_track: bool,
+        authored_layout: bool,
+        graphics: &super::graphics::Settings,
+    ) -> Option<Self> {
+        (authored_track
+            && authored_layout
+            && graphics.shadow_quality != Quality::Off
+            && !graphics.shadow_distance_explicit)
+            .then(|| Self { cockpit_far: graphics.shadow_layout_far() })
+    }
+
+    pub(crate) fn for_view(&self, own_car: super::camera::OwnCar) -> f32 {
+        if own_car == super::camera::OwnCar::Interior {
+            self.cockpit_far
+        } else {
+            TRACK_MODE_0_FAR
+        }
+    }
+}
+
+fn update_track_world_far(
+    range: Res<TrackWorldFar>,
+    cameras: Option<Res<super::camera::Cameras>>,
+    replay: Option<Res<super::replay::Replay>>,
+    cockpit: Option<Res<super::cockpit::Cockpit>>,
+    mut suns: Query<&mut CascadeShadowConfig, With<super::source_light_trial::SourceSun>>,
+) {
+    let own_car = super::camera::own_car(cameras.as_deref(), replay.as_deref(), cockpit.is_some());
+    let world_far = range.for_view(own_car);
+    for mut cascades in &mut suns {
+        // A performance diagnostic can temporarily replace the entire layout.
+        if let [first, near, far] = cascades.bounds.as_slice()
+            && *first == NEAR / (1. - OVERLAP)
+            && *near == WORLD_FAR[0]
+            && *far != world_far
+        {
+            cascades.bounds[2] = world_far;
+            println!("shadow_layout world_far={world_far} own_car={own_car:?}");
+        }
+    }
+}
+
 /// The player car's caster entities this frame.
 #[derive(Resource, Default)]
-pub struct CarCasters(pub HashSet<Entity>);
+struct CarCasters {
+    entities: HashSet<Entity>,
+    active: bool,
+}
 
-pub fn install(app: &mut App, quality: Quality) {
+/// Model-local bake retained from the high/low packages and the same model
+/// anchor used to place the exterior meshes (body-local in a driving scene).
+#[derive(Resource)]
+pub(crate) struct VehicleFit {
+    pub(crate) exterior: Option<AuthoredBounds>,
+    pub(crate) anchor: Mat4,
+}
+
+#[derive(Default)]
+pub(crate) struct ExteriorBounds {
+    pub(crate) union: Option<AuthoredBounds>,
+    /// Exact saved IDs and endpoints from the high package, for the linked cockpit.
+    pub(crate) named: BTreeMap<Vec<u8>, AuthoredBounds>,
+}
+
+impl ExteriorBounds {
+    pub(crate) fn read(tree: &pssg::Tree<'_>, package: &str) -> Self {
+        let mut named = BTreeMap::<Vec<u8>, AuthoredBounds>::new();
+        let union = grid_formats::scene::read_authored_bounds_with(tree, |owner, bounds| {
+            if let Ok(id) = tree.string(owner, b"id") {
+                named.entry(id.to_vec())
+                    .and_modify(|previous| *previous = previous.union(bounds))
+                    .or_insert(bounds);
+            }
+        });
+        match union {
+            Ok(union) => Self { union, named },
+            Err(error) => {
+                eprintln!("car_shadow_bounds package={package} unavailable: {error}");
+                Self::default()
+            }
+        }
+    }
+}
+
+pub(crate) fn read_bounds(tree: &pssg::Tree<'_>, package: &str) -> Option<AuthoredBounds> {
+    match grid_formats::scene::read_authored_bounds(tree) {
+        Ok(bounds) => bounds,
+        Err(error) => {
+            eprintln!("car_shadow_bounds package={package} unavailable: {error}");
+            None
+        }
+    }
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+enum CarFit {
+    Square,
+    MeshRectangular,
+    Authored,
+}
+
+/// Group the presentation inputs; the existing caster collection stays independent.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CarFitInputs<'w> {
+    mode: Res<'w, CarFit>,
+    vehicle: Option<Res<'w, VehicleFit>>,
+    driving: Option<Res<'w, super::Driving>>,
+    replay: Option<Res<'w, super::replay::Replay>>,
+    cameras: Option<Res<'w, super::camera::Cameras>>,
+    cockpit: Option<Res<'w, super::cockpit::Cockpit>>,
+}
+
+struct AuthoredCarBox {
+    corners: [Vec3A; 8],
+    world_midpoint: Vec3A,
+    model_diagonal: f32,
+}
+
+impl AuthoredCarBox {
+    fn new(model_corners: [[f32; 3]; 8], model: Mat4) -> Option<Self> {
+        let min = Vec3A::from_array(model_corners[0]);
+        let max = Vec3A::from_array(model_corners[7]);
+        let model_diagonal = (max - min).length();
+        let world_midpoint = model.transform_point3a(0.5 * (min + max));
+        let corners = model_corners.map(|p| model.transform_point3a(Vec3A::from_array(p)));
+        (model_diagonal.is_finite() && world_midpoint.is_finite()
+            && corners.iter().all(|p| p.is_finite()))
+        .then_some(Self { corners, world_midpoint, model_diagonal })
+    }
+
+    fn raster_depth(&self, cascade: &Cascade) -> FirstCascadeRasterDepth {
+        let midpoint_z = (cascade.clip_from_world * self.world_midpoint.extend(1.)).z;
+        let scale = (AUTHORED_RASTER_DEPTH * cascade.clip_from_cascade.z_axis.z).recip();
+        // Reverse Z: the midpoint is one unscaled model-box diagonal behind the near plane.
+        let bias = 1. - self.model_diagonal / AUTHORED_RASTER_DEPTH - scale * midpoint_z;
+        FirstCascadeRasterDepth::new(scale, bias)
+    }
+}
+
+impl CarFitInputs<'_> {
+    fn authored_box(&self) -> Option<(&'static str, AuthoredCarBox)> {
+        let vehicle = self.vehicle.as_deref()?;
+        let interior = super::camera::own_car(
+            self.cameras.as_deref(),
+            self.replay.as_deref(),
+            self.cockpit.is_some(),
+        ) == super::camera::OwnCar::Interior;
+        let cockpit = self
+            .cockpit
+            .as_deref()
+            .filter(|_| interior)
+            .and_then(|cockpit| Some((cockpit.shadow_bounds?, cockpit.anchor)));
+        let exterior_source = if interior { "cockpit-exterior-fallback" } else { "exterior" };
+        let (source, bounds, anchor) = match cockpit {
+            Some((bounds, anchor)) => ("cockpit", bounds, anchor),
+            None => (exterior_source, vehicle.exterior?, vehicle.anchor),
+        };
+        let replay_pose = self
+            .replay
+            .as_deref()
+            .and_then(|r| r.session.as_ref())
+            .and_then(|s| s.shown.as_ref())
+            .and_then(|s| s.cars.first())
+            .map(|car| car.pose.to_mat4());
+        let pose = replay_pose.or_else(|| {
+            self.driving.as_deref().map(|driving| {
+                driving.shown_pose(0).unwrap_or_else(|| Mat4::from_cols_array(&driving.runtime.pose()))
+            })
+        });
+        let model = pose.map_or(anchor, |pose| pose * anchor);
+        Some((source, AuthoredCarBox::new(bounds.corners(), model)?))
+    }
+}
+
+pub fn install(app: &mut App, quality: Quality, track_light_mode: Option<Mode>) {
+    let fit = match crate::dev::var("GRID_CAR_SHADOW_FIT").as_deref() {
+        Ok("square") => CarFit::Square,
+        Ok("mesh-rectangular") => CarFit::MeshRectangular,
+        _ => CarFit::Authored,
+    };
     app.init_resource::<CarCasters>()
         .insert_resource(LayoutQuality(quality))
+        .insert_resource(fit)
         .add_systems(Update, patch_shader)
         .add_systems(
             PostUpdate,
             (
+                update_track_world_far
+                    .run_if(resource_exists::<TrackWorldFar>)
+                    .before(SimulationLightSystems::UpdateDirectionalLightCascades),
                 car_map
                     .after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta)
@@ -121,20 +323,144 @@ pub fn install(app: &mut App, quality: Quality) {
                 car_casters.after(SimulationLightSystems::CheckLightVisibility),
             ),
         );
+    if let Some(mode) = track_light_mode {
+        let near_fit = NearWorldFit { snap: mode != Mode::Timeline };
+        app.insert_resource(near_fit)
+            .add_systems(
+                PostUpdate,
+                fit_near_world
+                    .after(car_map)
+                    .before(SimulationLightSystems::UpdateLightFrusta),
+            );
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.insert_resource(near_fit).add_systems(
+                Render,
+                phase_near_world_raster
+                    .in_set(RenderSystems::CreateViews)
+                    .after(prepare_lights)
+                    .before(prepare_view_uniforms),
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Resource)]
+struct NearWorldFit {
+    snap: bool,
+}
+
+fn fit_near_world(
+    fit: Res<NearWorldFit>,
+    map: Res<DirectionalLightShadowMap>,
+    cameras: Query<(Entity, &GlobalTransform), With<super::ViewerCamera>>,
+    mut suns: Query<(&CascadeShadowConfig, &mut Cascades), With<super::source_light_trial::SourceSun>>,
+) {
+    let Ok((entity, camera)) = cameras.single() else { return };
+    let step = Vec2::new(NEAR_WORLD_WIDTH, NEAR_WORLD_HEIGHT) / map.size as f32;
+    let centre = camera.translation() + *camera.forward() * (0.5 * (NEAR + WORLD_FAR[0]));
+    for (config, mut cascades) in &mut suns {
+        if !matches!(config.bounds.as_slice(), [_, near, _] if *near == WORLD_FAR[0]) {
+            continue;
+        }
+        let Some(near) = cascades.cascades.get_mut(&entity).and_then(|list| list.get_mut(1)) else {
+            continue;
+        };
+        let axes = near.world_from_cascade;
+        let x = axes.x_axis.truncate();
+        let y = axes.y_axis.truncate();
+        let z = axes.z_axis.truncate();
+        let lateral = Vec2::new(centre.dot(x), centre.dot(y));
+        let lateral = if fit.snap { (lateral / step).floor() * step } else { lateral };
+        let origin = x * lateral.x + y * lateral.y + z * (centre.dot(z) + WORLD_LIGHT_ORIGIN);
+        let world_from_cascade = Mat4::from_cols(axes.x_axis, axes.y_axis, axes.z_axis, origin.extend(1.));
+        let clip_from_cascade = Mat4::from_cols(
+            Vec4::X * (2. / NEAR_WORLD_WIDTH),
+            Vec4::Y * (2. / NEAR_WORLD_HEIGHT),
+            Vec4::Z / NEAR_WORLD_RASTER_DEPTH,
+            Vec4::Z + Vec4::W,
+        );
+        *near = Cascade {
+            world_from_cascade,
+            clip_from_cascade,
+            clip_from_world: clip_from_cascade * world_from_cascade.inverse(),
+            texel_size: step.y,
+        };
+    }
+}
+
+#[derive(Clone, Copy, Component)]
+pub(crate) struct NearWorldRaster {
+    pub(crate) comparison_stride: u32,
+    pub(crate) comparison_origin: UVec2,
+}
+
+impl NearWorldRaster {
+    fn new(projection: Mat4, size: UVec2, snapped: bool) -> Self {
+        // The retained original Day pass uses a 1024 comparison grid.
+        // Use its nested texels on larger, aligned maps; leave the stored
+        // raster and other consumers at the selected graphics quality.
+        const DAY_NEAR_EXTENT: u32 = 1024;
+        if !snapped || size.x != size.y || size.x <= DAY_NEAR_EXTENT
+            || !size.x.is_multiple_of(DAY_NEAR_EXTENT)
+        {
+            return Self { comparison_stride: 1, comparison_origin: UVec2::ZERO };
+        }
+        let stride = size.x / DAY_NEAR_EXTENT;
+        let clip_origin = projection.w_axis.truncate().truncate();
+        let texel_origin = ((clip_origin * Vec2::new(0.5, -0.5) + 0.5) * size.as_vec2()).round();
+        let origin = texel_origin.as_ivec2();
+        let wrap = |value: i32| value.rem_euclid(stride as i32) as u32;
+        Self {
+            comparison_stride: stride,
+            comparison_origin: UVec2::new(wrap(origin.x), wrap(origin.y)),
+        }
+    }
+}
+
+pub(crate) fn near_world_raster_phase(size: UVec2) -> Mat4 {
+    let step = size.as_vec2().recip();
+    Mat4::from_translation(Vec3::new(step.x, -step.y, 0.))
+}
+
+fn phase_near_world_raster(
+    mut commands: Commands,
+    fit: Res<NearWorldFit>,
+    mut views: Query<(Entity, &LightEntity, &mut ExtractedView)>,
+) {
+    for (entity, light, mut view) in &mut views {
+        let LightEntity::Directional { cascade_index: 1, .. } = light else { continue };
+        if view.clip_from_view.x_axis.x != 2. / NEAR_WORLD_WIDTH
+            || view.clip_from_view.y_axis.y != 2. / NEAR_WORLD_HEIGHT
+        {
+            commands.entity(entity).remove::<NearWorldRaster>();
+            continue;
+        }
+        let Some(projection) = view.clip_from_world else { continue };
+        // D3D9 evaluates the caster at integer positions. Move the geometry,
+        // leaving the light's receiver projection and lookup indices alone.
+        let size = UVec2::new(view.viewport.z, view.viewport.w);
+        let phase = near_world_raster_phase(size);
+        view.clip_from_world = Some(phase * projection);
+        commands.entity(entity).insert(NearWorldRaster::new(projection, size, fit.snap));
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn car_map(
+    mut commands: Commands,
     shadow_map: Res<DirectionalLightShadowMap>,
     camera: Query<&GlobalTransform, With<super::ViewerCamera>>,
     parts: Query<(Entity, &super::track_surface::SourcePart), Without<super::OpponentPart>>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
+    drivers: Query<Entity, With<super::exterior_driver::PlayerDriver>>,
     children: Query<&Children>,
     bounds: Query<(&Aabb, &GlobalTransform)>,
-    mut lights: Query<(&GlobalTransform, &mut Cascades)>,
+    mut lights: Query<(Entity, &GlobalTransform, &mut Cascades, Option<&mut FirstCascadeRasterDepth>)>,
     mut casters: ResMut<CarCasters>,
+    fit: CarFitInputs,
+    mut last_source: Local<Option<&'static str>>,
 ) {
-    let set = &mut casters.0;
+    let set = &mut casters.entities;
     set.clear();
     for (entity, part) in &parts {
         if part.0.starts_with("car0/") {
@@ -160,31 +486,67 @@ fn car_map(
         !corners.is_empty()
             && camera.translation_vec3a().distance(0.5 * (min + max)) <= CAR_MAP_CAMERA_LIMIT
     });
-    if !near_camera {
-        set.clear();
-    }
-    for (transform, mut cascades) in &mut lights {
+    // Character submission is separate in the original. Include the
+    // focus driver in the car map without expanding the authored car fit.
+    set.extend(drivers.iter());
+    casters.active = near_camera;
+    let authored = if near_camera && *fit.mode == CarFit::Authored {
+        fit.authored_box()
+    } else {
+        None
+    };
+    let (fit_points, rectangular, source) = match (&authored, *fit.mode) {
+        (Some((source, bounds)), _) => (bounds.corners.as_slice(), true, *source),
+        (None, CarFit::MeshRectangular) => (corners.as_slice(), true, "mesh-rectangular"),
+        (None, CarFit::Authored) => (corners.as_slice(), false, "mesh-square-fallback"),
+        (None, CarFit::Square) => (corners.as_slice(), false, "mesh-square"),
+    };
+    for (entity, transform, mut cascades, raster_depth) in &mut lights {
         let world_from_light = Mat4::from_quat(transform.rotation());
         let cascade = if near_camera {
-            car_cascade(&corners, world_from_light, shadow_map.size as f32)
+            if rectangular {
+                rectangular_car_cascade(fit_points, world_from_light, shadow_map.size as f32)
+            } else {
+                car_cascade(&corners, world_from_light, shadow_map.size as f32)
+            }
         } else {
             // Every point maps to w = 0: the shader reads it as lit.
             Cascade { clip_from_world: Mat4::ZERO, ..default() }
         };
+        let authored_depth = authored.as_ref().map(|(_, bounds)| bounds.raster_depth(&cascade));
+        if let Some(mut raster_depth) = raster_depth {
+            raster_depth.set_if_neq(authored_depth.unwrap_or_default());
+        } else if let Some(authored_depth) = authored_depth {
+            commands.entity(entity).insert(authored_depth);
+        }
         for list in cascades.cascades.values_mut() {
             if let Some(first) = list.first_mut() {
+                if near_camera && *last_source != Some(source) {
+                    let clip = authored_depth.unwrap_or_default().project(cascade.clip_from_cascade);
+                    println!(
+                        "car_shadow_fit source={source} width_m={} height_m={} depth_m={}",
+                        2. / clip.x_axis.x,
+                        2. / clip.y_axis.y,
+                        1. / clip.z_axis.z
+                    );
+                    *last_source = Some(source);
+                }
                 *first = cascade.clone();
             }
         }
     }
 }
 
-/// Cascade 0 keeps the player car's casters only.
+/// The car layer owns the focus car and its driver; the world layers
+/// never submit them (0x5C02D0 / 0x5CCDC0). This is independent of whether
+/// this camera can currently sample the car layer.
 fn car_casters(casters: Res<CarCasters>, mut lights: Query<&mut CascadesVisibleEntities>) {
     for mut visible in &mut lights {
         for lists in visible.entities.values_mut() {
-            if let Some(first) = lists.first_mut() {
-                first.entities.retain(|e| casters.0.contains(e));
+            let Some((car, world)) = lists.split_first_mut() else { continue };
+            car.entities.retain(|e| casters.active && casters.entities.contains(e));
+            for layer in world {
+                layer.entities.retain(|e| !casters.entities.contains(e));
             }
         }
     }
@@ -250,6 +612,41 @@ fn car_cascade(points: &[Vec3A], world_from_light: Mat4, map_size: f32) -> Casca
         clip_from_cascade,
         clip_from_world: clip_from_cascade * cascade_from_world,
         texel_size,
+    }
+}
+
+/// Shared XY and receiver admission for both rectangular fits.
+fn rectangular_car_cascade(points: &[Vec3A], world_from_light: Mat4, map_size: f32) -> Cascade {
+    let light_from_world = world_from_light.transpose();
+    let (min, max) = world_bounds(
+        &points.iter().map(|p| light_from_world.transform_point3a(*p)).collect::<Vec<_>>(),
+    );
+    let extent = Vec2::new(max.x - min.x, max.y - min.y) + Vec2::splat(2. * AUTHORED_PADDING);
+    let center = Vec3A::new(0.5 * (min.x + max.x), 0.5 * (min.y + max.y), max.z + AUTHORED_PADDING);
+    let cascade_from_world = Mat4::from_cols(
+        light_from_world.x_axis,
+        light_from_world.y_axis,
+        light_from_world.z_axis,
+        (-center).extend(1.0),
+    );
+    let world_from_cascade = Mat4::from_cols(
+        world_from_light.x_axis,
+        world_from_light.y_axis,
+        world_from_light.z_axis,
+        world_from_light * center.extend(1.0),
+    );
+    let r = (center.z - min.z + CAR_REACH + AUTHORED_PADDING).recip();
+    let clip_from_cascade = Mat4::from_cols(
+        Vec4::new(2.0 / extent.x, 0.0, 0.0, 0.0),
+        Vec4::new(0.0, 2.0 / extent.y, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, r, 0.0),
+        Vec4::new(0.0, 0.0, 1.0, 1.0),
+    );
+    Cascade {
+        world_from_cascade,
+        clip_from_cascade,
+        clip_from_world: clip_from_cascade * cascade_from_world,
+        texel_size: extent.max_element() / map_size,
     }
 }
 
@@ -541,6 +938,123 @@ mod tests {
     use super::*;
 
     #[test]
+    fn track_world_far_admits_only_default_authored_track_shadows() {
+        use super::super::{camera::OwnCar, graphics};
+
+        for preset in [graphics::Preset::Baseline, graphics::Preset::Enhanced] {
+            let mut graphics = graphics::Settings { preset, ..default() };
+            let default_config = graphics.cascades();
+            let range = TrackWorldFar::for_sun(true, true, &graphics).unwrap();
+            assert_eq!(range.for_view(OwnCar::Whole), 227.);
+            assert_eq!(range.for_view(OwnCar::Hidden), 227.);
+            assert_eq!(range.for_view(OwnCar::Interior), 252.);
+            assert!(TrackWorldFar::for_sun(false, true, &graphics).is_none());
+            assert!(TrackWorldFar::for_sun(true, false, &graphics).is_none());
+            graphics.shadow_quality = Quality::Off;
+            assert!(TrackWorldFar::for_sun(true, true, &graphics).is_none());
+            graphics.shadow_quality = Quality::High;
+            assert!(graphics.shadow_distance("NaN").is_err());
+            assert!(TrackWorldFar::for_sun(true, true, &graphics).is_some());
+
+            graphics.shadow_distance("250").unwrap();
+            assert!(TrackWorldFar::for_sun(true, true, &graphics).is_none());
+            assert_eq!(graphics.shadow_layout_far(), 252.);
+            assert_eq!(graphics.cascades().bounds, default_config.bounds);
+            graphics.shadow_distance("1000").unwrap();
+            assert!(TrackWorldFar::for_sun(true, true, &graphics).is_none());
+            if graphics.enhanced() {
+                assert_eq!(graphics.shadow_layout_far(), 1002.);
+                let far = *graphics.cascades().bounds.last().unwrap();
+                assert!((far - 1000.).abs() < 0.001);
+            } else {
+                assert_eq!(graphics.shadow_layout_far(), 252.);
+                assert_eq!(graphics.cascades().bounds, default_config.bounds);
+            }
+        }
+    }
+
+    #[test]
+    fn track_world_far_follows_the_shown_view_before_bevy_builds_cascades() {
+        use super::super::{camera, cockpit::Cockpit, graphics, source_light_trial::SourceSun};
+        use grid_formats::vehicle_views::{Kind, View, Views};
+
+        #[derive(Resource, Default)]
+        struct Observed(Vec<CascadeShadowConfig>);
+
+        let view = |kind, ident: &str| View {
+            kind,
+            ident: ident.into(),
+            reverse: None,
+            hidden: false,
+            transition: "switch".into(),
+            transition_speed: 0.4,
+            transition_strength: 0.,
+            parameters: Vec::new(),
+        };
+        let views = camera::Views::from_definition(&Views {
+            name: "test".into(),
+            views: vec![view(Kind::Chase, "chase_close"), view(Kind::Head, "head-cam")],
+        })
+        .unwrap();
+        let mut app = App::new();
+        app.insert_resource(camera::Cameras::new(views, "chase_close", None))
+            .init_resource::<Assets<Shader>>()
+            .init_resource::<DirectionalLightShadowMap>()
+            .init_resource::<Observed>();
+        install(&mut app, Quality::High, None);
+
+        let range = TrackWorldFar::for_sun(true, true, &graphics::Settings::default()).unwrap();
+        app.insert_resource(range);
+        let sun = app.world_mut().spawn((SourceSun, config(227.))).id();
+        let other = app.world_mut().spawn(config(252.)).id();
+        app.add_systems(
+            PostUpdate,
+            (move |configs: Query<&CascadeShadowConfig>, mut observed: ResMut<Observed>| {
+                observed.0.push(configs.get(sun).unwrap().clone());
+                assert_eq!(configs.get(other).unwrap().bounds, config(252.).bounds);
+            })
+            .in_set(SimulationLightSystems::UpdateDirectionalLightCascades),
+        );
+
+        let show = |app: &mut App, index, tick| {
+            let mut cameras = app.world_mut().resource_mut::<camera::Cameras>();
+            cameras.current = index;
+            cameras.frame(
+                &camera::Sample::moving(Mat4::IDENTITY, Vec3::ZERO, tick, 0),
+                false,
+                camera::Look::default(),
+                |view| view,
+            );
+        };
+        show(&mut app, 0, 0);
+        app.update();
+        show(&mut app, 1, 1);
+        app.update(); // Head-cam without a loaded cockpit stays outside.
+        app.init_resource::<Cockpit>();
+        app.update();
+        show(&mut app, 0, 2);
+        app.update();
+        show(&mut app, 1, 3);
+        let cut = CascadeShadowConfig {
+            bounds: vec![6., 24., 60.],
+            ..config(227.)
+        };
+        *app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap() = cut.clone();
+        app.update(); // A performance cut is left alone.
+        *app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap() = config(227.);
+        app.update(); // Restoring the authored layout uses the current view.
+
+        let observed = &app.world().resource::<Observed>().0;
+        let expected = [config(227.), config(227.), config(252.), config(227.), cut, config(252.)];
+        assert_eq!(observed.len(), expected.len());
+        for (actual, expected) in observed.iter().zip(expected) {
+            assert_eq!(actual.bounds, expected.bounds);
+            assert_eq!(actual.minimum_distance, expected.minimum_distance);
+            assert_eq!(actual.overlap_proportion, expected.overlap_proportion);
+        }
+    }
+
+    #[test]
     fn every_build_takes_the_quality_filter_and_fast_stays_a_switch() {
         // The phone no longer defaults to fast (present stalls on Adreno 740).
         for q in [Quality::Low, Quality::High, Quality::Ultra] {
@@ -589,6 +1103,41 @@ mod tests {
         assert!(patch(BEVY_FETCH, (1, 1., 1., 1)).is_err());
     }
 
+
+    #[test]
+    fn focus_casters_never_leak_into_world_cascades() {
+        use bevy::camera::visibility::VisibleMeshEntities;
+        let mut app = App::new();
+        app.init_resource::<CarCasters>().add_systems(Update, car_casters);
+        let world = app.world_mut();
+        let views = [world.spawn_empty().id(), world.spawn_empty().id()];
+        let owned = [world.spawn_empty().id(), world.spawn_empty().id()];
+        let other = [world.spawn_empty().id(), world.spawn_empty().id()];
+        let sun = world.spawn(CascadesVisibleEntities::default()).id();
+        world.resource_mut::<CarCasters>().entities.extend(owned);
+        for active in [true, false, true] {
+            let world = app.world_mut();
+            world.resource_mut::<CarCasters>().active = active;
+            let mut lists = world.get_mut::<CascadesVisibleEntities>(sun).unwrap();
+            for view in views {
+                lists.entities.insert(view, (0..3).map(|_| VisibleMeshEntities {
+                    entities: [owned[0], other[0], owned[1], other[1]].to_vec(),
+                }).collect());
+            }
+            app.update();
+            let found = app.world().get::<CascadesVisibleEntities>(sun).unwrap();
+            for view in views {
+                let [car, near, far] = found.entities[&view].as_slice() else {
+                    panic!("expected exactly three cascades");
+                };
+                let expected_car = if active { owned.as_slice() } else { &[] };
+                assert_eq!(car.entities.as_slice(), expected_car);
+                assert_eq!(near.entities, other);
+                assert_eq!(far.entities, other);
+            }
+        }
+    }
+
     #[test]
     fn car_cascade_holds_the_car_and_the_ground_below() {
         // Light straight down (light space -Z = world -Y).
@@ -610,5 +1159,159 @@ mod tests {
         assert!(clip(Vec3A::new(100., -60., -40.)).z < 0.);
         // Whole metres: 4.6 m + margins -> 6 m.
         assert_eq!(cascade.texel_size, 6. / 2048.);
+    }
+
+    #[test]
+    fn rectangular_fit_rebounds_rotated_corners_with_padding() {
+        let points = [-1., 1.]
+            .into_iter()
+            .flat_map(|x| [-2., 2.].map(move |y| Vec3A::new(x, y, 0.5)))
+            .collect::<Vec<_>>();
+        let light = Mat4::from_rotation_z(std::f32::consts::FRAC_PI_6);
+        let cascade = rectangular_car_cascade(&points, light, 2048.);
+        let clip = cascade.clip_from_cascade;
+        // A 2 by 4 rectangle rotated by 30 degrees in the light plane.
+        let expected = Vec2::new(3_f32.sqrt() + 2. + 0.18, 1. + 2. * 3_f32.sqrt() + 0.18);
+        let actual = Vec2::new(2. / clip.x_axis.x, 2. / clip.y_axis.y);
+        assert!(actual.abs_diff_eq(expected, 1e-6));
+        assert!(points.iter().all(|p| {
+            let clip = cascade.clip_from_world.project_point3((*p).into());
+            clip.x.abs() < 1. && clip.y.abs() < 1. && (0. ..=1.).contains(&clip.z)
+        }));
+    }
+
+    #[test]
+    fn authored_raster_clears_and_recovers_across_car_map_fallbacks() {
+        let endpoint_bytes: Vec<_> = [-1.0_f32, -0.5, -2.0, 1.0, 1.0, 2.0]
+            .into_iter()
+            .flat_map(f32::to_be_bytes)
+            .collect();
+        let tree = pssg::Tree {
+            framing: pssg::Pssg {
+                declared_size: 0,
+                schema: [(1, b"NODE".as_slice()), (2, b"BOUNDINGBOX".as_slice())]
+                    .into_iter()
+                    .map(|(id, name)| pssg::ElementDefinition { id, name, attributes: vec![] })
+                    .collect(),
+                attribute_count: 0,
+                root_id: 1,
+                root_offset: 0,
+                root_attributes: vec![],
+                root_payload: 0..0,
+            },
+            nodes: vec![
+                pssg::Node {
+                    id: 1, offset: 0, parent: None,
+                    attributes: vec![], children: vec![1], data: None,
+                },
+                pssg::Node {
+                    id: 2, offset: 0, parent: Some(0),
+                    attributes: vec![], children: vec![], data: Some(&endpoint_bytes),
+                },
+            ],
+        };
+        let authored = grid_formats::scene::read_authored_bounds(&tree).unwrap().unwrap();
+        let mut app = App::new();
+        app.insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(CarFit::Authored)
+            .init_resource::<CarCasters>()
+            .add_systems(Update, car_map);
+        let world = app.world_mut();
+        let viewer = world.spawn((crate::ViewerCamera, GlobalTransform::IDENTITY)).id();
+        let car = world.spawn((
+            crate::track_surface::SourcePart("car0/fixture".into()),
+            GlobalTransform::IDENTITY,
+            Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE },
+        )).id();
+        world.insert_resource(VehicleFit { exterior: Some(authored), anchor: Mat4::IDENTITY });
+        let world_clips = [Mat4::from_scale(Vec3::splat(0.25)), Mat4::from_scale(Vec3::splat(0.125))];
+        let mut cascades = Cascades::default();
+        cascades.cascades.insert(viewer, std::iter::once(Cascade::default())
+            .chain(world_clips.map(|clip_from_world| Cascade { clip_from_world, ..default() }))
+            .collect());
+        let sun = world.spawn((GlobalTransform::IDENTITY, cascades)).id();
+        let mut authored_remap = None;
+        for (bounds, distance) in [
+            (Some(authored), 0.0),
+            (None, 0.0),
+            (Some(authored), 0.0),
+            (Some(authored), CAR_MAP_CAMERA_LIMIT + 1.0),
+            (Some(authored), 0.0),
+        ] {
+            let world = app.world_mut();
+            world.resource_mut::<VehicleFit>().exterior = bounds;
+            *world.get_mut::<GlobalTransform>(viewer).unwrap() =
+                GlobalTransform::from_translation(Vec3::X * distance);
+            app.update();
+
+            let world = app.world();
+            let remap = *world.get::<FirstCascadeRasterDepth>(sun).unwrap();
+            let list = &world.get::<Cascades>(sun).unwrap().cascades[&viewer];
+            assert_eq!([list[1].clip_from_world, list[2].clip_from_world], world_clips);
+            assert!(world.resource::<CarCasters>().entities.contains(&car));
+            if distance > CAR_MAP_CAMERA_LIMIT {
+                assert_eq!(list[0].clip_from_world, Mat4::ZERO);
+                assert!(!world.resource::<CarCasters>().active);
+                assert_eq!(remap, FirstCascadeRasterDepth::default());
+            } else {
+                assert_ne!(list[0].clip_from_world, Mat4::ZERO);
+                assert!(world.resource::<CarCasters>().active);
+                if bounds.is_some() {
+                    assert_ne!(remap, FirstCascadeRasterDepth::default());
+                    assert_eq!(remap, *authored_remap.get_or_insert(remap));
+                } else {
+                    assert_eq!(remap, FirstCascadeRasterDepth::default());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn authored_raster_uses_model_diagonal_and_preserves_receiver_box_and_xy() {
+        let min = Vec3A::new(-2., -1., -4.);
+        let max = Vec3A::new(1., 3., 8.);
+        let model_corners = std::array::from_fn(|i| {
+            [
+                if i & 1 == 0 { min.x } else { max.x },
+                if i & 2 == 0 { min.y } else { max.y },
+                if i & 4 == 0 { min.z } else { max.z },
+            ]
+        });
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::new(0.5, 1.25, 1.5),
+            Quat::from_rotation_y(0.43),
+            Vec3::new(145., 8., -81.),
+        );
+        let bounds = AuthoredCarBox::new(model_corners, model).unwrap();
+        let light = Mat4::from_quat(Quat::from_rotation_x(-0.9) * Quat::from_rotation_y(0.2));
+        let cascade = rectangular_car_cascade(&bounds.corners, light, 2048.);
+        let membership = cascade.clip_from_world;
+        let raster_depth = bounds.raster_depth(&cascade);
+        let raster = raster_depth.project(membership);
+        let raster_view = raster_depth.project(cascade.clip_from_cascade);
+
+        assert_eq!(bounds.model_diagonal, 13.);
+        assert!((raster_view.z_axis.z.recip() - 250.).abs() < 1e-4);
+        let midpoint = model.transform_point3a(Vec3A::new(-0.5, 1., 2.));
+        let along_light = Vec3A::from(light.z_axis.truncate());
+        let z = |clip: Mat4, distance: f32| (clip * (midpoint + along_light * distance).extend(1.)).z;
+        assert!((z(raster, 13.) - 1.).abs() < 1e-6);
+        assert!((z(raster, 0.) - (1. - 13. / 250.)).abs() < 1e-6);
+        assert!(z(raster, 13. - 250.).abs() < 1e-6);
+        assert!(z(membership, -100.) < 0. && z(raster, -100.) > 0.);
+        for row in [0, 1, 3] {
+            assert_eq!(
+                raster.row(row).to_array().map(f32::to_bits),
+                membership.row(row).to_array().map(f32::to_bits),
+            );
+            assert_eq!(
+                raster_view.row(row).to_array().map(f32::to_bits),
+                cascade.clip_from_cascade.row(row).to_array().map(f32::to_bits),
+            );
+        }
+        assert_eq!(
+            FirstCascadeRasterDepth::default().project(membership).to_cols_array().map(f32::to_bits),
+            membership.to_cols_array().map(f32::to_bits),
+        );
     }
 }

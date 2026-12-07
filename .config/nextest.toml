@@ -1,0 +1,24 @@
+# cargo-nextest configuration (docs/TOOLCHAIN.md "Test runner: cargo-nextest").
+#
+# Tests that open a real GPU device run one at a time and alone (F1090 follow-up). Under nextest's
+# parallel run the NVIDIA D3D12 driver (nvwgf2umx.dll) faulted with an access violation in
+# grid-app::bin_buffer_upload, which creates and drops several devices in one process, while the
+# rest of the suite loaded every core; alone, or under `cargo test` (one binary after another), it
+# passes. `threads-required = "num-test-threads"` makes such a test take every slot, so no other
+# test runs beside it, as under `cargo test`; the `gpu` group keeps them from starting together.
+# The same driver fault also hit bin_buffer_upload alone under the gpu lock (2 of 3 on the evening of
+# 2026-12-02, and on 2026-12-01 before nextest, F1055), so these tests, and only these, get two
+# retries: a test that passes only on a retry shows as FLAKY in nextest's summary, and prepush names
+# it in the step status ("N flaky, passed on a retry: ..."); a third failure fails the gate.
+# gpu_test_process.rs `device_tests_run_alone_under_nextest` fails when a test that opens a device
+# is not matched here.
+
+[test-groups]
+gpu = { max-threads = 1 }
+
+[[profile.default.overrides]]
+# Every integration test of grid-app opens a device; the in-binary ones run through in_own_process.
+filter = 'package(grid-app) & (kind(test) | test(=frame_split::tests::readback_slot_is_reused_after_a_timed_out_or_failed_map) | test(=pane_slab::tests::copies_run_only_where_standard_material_is_bindless))'
+test-group = 'gpu'
+threads-required = 'num-test-threads'
+retries = 2

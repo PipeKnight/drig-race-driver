@@ -25,6 +25,8 @@ pub struct RaceEffect {
     pub adapt_max: f32,
     pub luminance_threshold: f32,
     pub threshold_enabled: bool,
+    pub motion_partition: f32,
+    pub motion_blur_length: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +56,22 @@ pub struct PauseSources<'a> {
     pub common: &'a [u8],
     pub render: &'a [u8],
     pub track_name: &'a str,
+}
+
+/// Read the installed hardware setting that selects the Type2 render graph.
+pub fn read_motion_blur(bytes: &[u8]) -> Result<bool> {
+    let owned = xml_document::read(bytes)?;
+    let doc = owned.document();
+    let root = &doc.elements[0];
+    if let Some(index) = root
+        .children
+        .clone()
+        .find(|&index| doc.elements[index].name == "postprocess")
+    {
+        return Ok(postprocess::attr(index, &doc.elements[index], "blur")?
+            .is_none_or(|value| value.eq_ignore_ascii_case("true")));
+    }
+    Ok(true)
 }
 
 impl PauseEffect {
@@ -92,6 +110,8 @@ impl PauseEffect {
             adapt_max: mix(race.adapt_max, target.adapt_max),
             luminance_threshold: mix(race.luminance_threshold, target.luminance_threshold),
             threshold_enabled: (if share > 0.5 { target } else { race }).threshold_enabled,
+            motion_partition: mix(race.motion_partition, target.motion_partition),
+            motion_blur_length: mix(race.motion_blur_length, target.motion_blur_length),
         }
     }
 }
@@ -124,6 +144,7 @@ struct Slots {
     bloom: Parameters,
     mix: Parameters,
     tone: Parameters,
+    motion: Parameters,
     balance: Parameters,
 }
 
@@ -143,6 +164,7 @@ impl Slots {
             ("BloomFromDsX4", &mut self.bloom),
             ("FinalMix", &mut self.mix),
             ("ToneMapFast", &mut self.tone),
+            ("MotionBlur", &mut self.motion),
             ("ColourBalance", &mut self.balance),
         ] {
             let mut groups = effect.groups.iter().filter(|group| group.name == name);
@@ -207,6 +229,9 @@ impl Slots {
             adapt_max: tone("adaptMax")?,
             luminance_threshold: scalar(&self.tone, "lumThreshold", Some(0.25))?,
             threshold_enabled,
+            // MotionBlurParameterConstruct (0x00744D70).
+            motion_partition: scalar(&self.motion, "partitionSwitch", Some(1.))?,
+            motion_blur_length: scalar(&self.motion, "blurLength", Some(20.))?,
         };
         if effect.bloom_upper <= effect.bloom_lower
             || !(0. ..=1.).contains(&effect.bloom_history)

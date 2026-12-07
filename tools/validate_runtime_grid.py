@@ -3,6 +3,8 @@ Snapshot/source remain private; grid fixture is for isolated comparisons only.
 """
 import argparse, collections, hashlib, json, struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_vcqtc import f32
 ROOT=Path(__file__).resolve().parents[1]
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()

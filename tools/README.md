@@ -49,7 +49,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 |---|---|---|
 | [android_bench.ps1](android_bench.ps1) | Phone GPU bench over USB with no touch (docs/ANDROID_GPU.md section 7): installs the profile APK, starts a scripted autopilot race with the Performance test Auto cycle, … | [ANDROID_GPU](../docs/ANDROID_GPU.md) |
 | [android_release_key.ps1](android_release_key.ps1) | Creates DRIG's Android release signing key, once, for the owner (docs/ANDROID.md "Public APK"). | [ANDROID](../docs/ANDROID.md) |
-| [build_android.ps1](build_android.ps1) | Builds the Android debug APK of the prototype (P9, docs/ANDROID.md). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [build_android.ps1](build_android.ps1) | Builds the Android debug APK of the prototype (P9, docs/ANDROID.md). | [ANDROID](../docs/ANDROID.md) |
 | [package_android.ps1](package_android.ps1) | Package the public Android release: DRIG-vVERSION-android-arm64.apk, code only, signed with the owner's release key, and SHA256SUMS.txt (docs/ANDROID.md "Public APK"). | [ANDROID](../docs/ANDROID.md) |
 | [push_android_data.ps1](push_android_data.ps1) | Copies the owner's own GRID data for a solo Donington drive to the phone (P9, docs/ANDROID.md). | [ANDROID](../docs/ANDROID.md) |
 
@@ -85,7 +85,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [read_grid_audio_globals.ps1](read_grid_audio_globals.ps1) | Bounded read-only parameter-descriptor capture; no game input or code changes. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_grid_audio_modules.ps1](read_grid_audio_modules.ps1) | Resolve actual mapped files, including WOW64 redirection, without touching the game. | [GRID_AUDIO_CAPTURE](../docs/GRID_AUDIO_CAPTURE.md) |
 | [read_grid_engine_controller.ps1](read_grid_engine_controller.ps1) | Read-only, bounded private GRID audio-object discovery and capture. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
-| [read_grid_world_settings.ps1](read_grid_world_settings.ps1) | Bounded read-only snapshot of the original physics world scheduler and solver settings for one car: car (0xE85F28 list) -> +DB0 -> +8 physical -> +32C world -> +98 … | [FRAME_STEPPING](../docs/FRAME_STEPPING.md) |
+| [read_grid_world_settings.ps1](read_grid_world_settings.ps1) | Bounded read-only snapshot of the original physics world scheduler and solver settings for one car: car (0xE85F28 list) -> +DB0 -> +8 physical -> +32C world -> +98 … | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_reference_collision_state.ps1](read_reference_collision_state.ps1) | Read-only, bounded inspection of the already owned private GRID process. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [read_reference_process_context.ps1](read_reference_process_context.ps1) | Bounded read-only x86 process-context diagnostic; offsets are runtime hypotheses. |  |
 | [read_reference_vehicle_state.ps1](read_reference_vehicle_state.ps1) | Bounded read-only indexed render-component survey. | [VEHICLE_STATE](../docs/VEHICLE_STATE.md) |
@@ -172,6 +172,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [re/master.py](re/master.py) | Manage the shared master Ghidra project in <main checkout>/local/ghidra-master. | [re/README](../docs/re/README.md) |
 | [re/merge_symbols.py](re/merge_symbols.py) | Merge names/comments exported by tools/ghidra/ExportSymbols.java into docs/re/symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/mine_symbols.py](re/mine_symbols.py) | Mine original-executable addresses from docs, the project log and Rust comments into symbols.tsv. | [re/README](../docs/re/README.md) |
+| [re/objdiff_pilot.py](re/objdiff_pilot.py) | Delink original grid.exe functions into x86 COFF objects and run an objdiff report on them. | [re/OBJDIFF_PILOT](../docs/re/OBJDIFF_PILOT.md) |
 | [re/re_common.py](re/re_common.py) | Shared paths and helpers for the tools/re reverse-engineering scripts. |  |
 | [re/subsystems.py](re/subsystems.py) | Map project docs to game subsystems, for derive_code_regions.py and progress_report.py. | [PROGRESS](../docs/PROGRESS.md) |
 | [render_grid_engine_trace.py](render_grid_engine_trace.py) | Private telemetry-driven twelve-voice PCM experiment; not a native mixer port. | [ENGINE_AUDIO_REPLAY](../docs/ENGINE_AUDIO_REPLAY.md) |
@@ -571,9 +572,13 @@ description is the first header found. Rows with a single file are validators wi
 | Topic | What it checks | Files | Doc |
 |---|---|---|---|
 | alongside_capture | Alongside squeeze capture for the original (FIRST_CORNER_LIVE section 13, rows 30/31). | [alongside_capture.py](alongside_capture.py) | [FIRST_CORNER_LIVE](../docs/FIRST_CORNER_LIVE.md) |
+| analyse_openal_backend_probe | Analyses a tools/probe_openal_backend.cpp run (capture.wav, schedule.tsv, passby_*.csv): EFX low-pass response per GAINHF with design fits vs the port's shelf, AL_PITCH … | [analyse_openal_backend_probe.py](analyse_openal_backend_probe.py) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | blink_detect | Blink detector for consecutive window frames: large on-screen regions whose brightness jumps for one or a few frames and returns (row 115). | [blink_detect.py](blink_detect.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| build_dir_lib | Shared functions of prune_build_dirs.ps1 and cap_build_dirs.ps1: map checkouts to their cargo build dirs, measure a build dir and delete one safely. | [build_dir_lib.ps1](build_dir_lib.ps1) | [DISK_USAGE](../docs/DISK_USAGE.md) |
+| build_openal_backend_probe | Builds the 32-bit OpenAL backend probe (tools/probe_openal_backend.cpp) into local\audio\backend-probe-20261202\ (ignored); run the exe with that folder as its argument. | [build_openal_backend_probe.cmd](build_openal_backend_probe.cmd) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
+| cap_build_dirs | Keep C:\cargo-build under a size cap (default 150 GiB) for all agents: when it is over, evict orphans, then debug profile dirs, then least recently used build dirs, down … | [cap_build_dirs.ps1](cap_build_dirs.ps1) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | car_collision | Compare native car collision geometry, source bounds and saved live description words. | [validate_car_collision.py](validate_car_collision.py) | [CAR_COLLISION](../docs/CAR_COLLISION.md) |
-| career_loop_smoke | Interactive career-loop smoke: GRID World -> driver offer -> race -> rewards -> GRID World -> quit (docs/CAREER_SCREEN.md). | [career_loop_smoke.ps1](career_loop_smoke.ps1) | [CAREER_SCREEN](../docs/CAREER_SCREEN.md) |
+| career_loop_smoke | Interactive career-loop smoke: main menu -> GRID World -> driver offer -> race -> rewards -> GRID World -> quit (docs/CAREER_SCREEN.md). | [career_loop_smoke.ps1](career_loop_smoke.ps1) | [CAREER_SCREEN](../docs/CAREER_SCREEN.md) |
 | claude_usage_audit | Offline audit of local Claude Code transcripts: context per call, cache misses, polling shell calls, large tool results, compactions and idle cross-session turns per … | [claude_usage_audit.py](claude_usage_audit.py) | [CLAUDE_TOKEN_AUDIT](../docs/CLAUDE_TOKEN_AUDIT.md) |
 | codex_usage_audit | Offline audit of local Codex rollout logs: token totals, waits, repeated empty write_stdin calls and large tool output per project. | [codex_usage_audit.py](codex_usage_audit.py) | [CLAUDE_TOKEN_AUDIT](../docs/CLAUDE_TOKEN_AUDIT.md) |
 | commit | Git hook checks for every commit (pre-commit and commit-msg; docs/TOOLCHAIN.md "Git hooks"). | [hooks/check_commit.py](hooks/check_commit.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
@@ -602,7 +607,7 @@ description is the first header found. Rows with a single file are validators wi
 | menu_loop_smoke | Interactive menu-loop smoke: a launcher race, its results, back to the event menu, a menu race, and quit (docs/SCREEN_FLOW.md). | [menu_loop_smoke.ps1](menu_loop_smoke.ps1) | [SCREEN_FLOW](../docs/SCREEN_FLOW.md) |
 | night_lights_ab | Night-light A/B and driving smoke (docs/NIGHT_LIGHTS.md): renders each route with GRID_NIGHT_LIGHTS=off and on at hour 0, from the same 12 audit cameras and as a … | [night_lights_ab.sh](night_lights_ab.sh) | [NIGHT_LIGHTS](../docs/NIGHT_LIGHTS.md) |
 | pace_spikes | Refresh pacing and spikes in a frame trace (one log with frame_stats and refresh_pace lines): pace changes with the 3 windows before each, per-pace medians, top spike … | [pace_spikes.py](pace_spikes.py) |  |
-| package_desktop | Package the Windows player release: DRIG-vVERSION-windows-x86_64.exe (grid-app without dev-tools), DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the … | [package_desktop.ps1](package_desktop.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| package_desktop | Package the Windows player release: DRIG-vVERSION-windows-x86_64.exe (grid-app without dev-tools), DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the … | [package_desktop.ps1](package_desktop.ps1) | [ANDROID](../docs/ANDROID.md) |
 | package_linux | Build the native Linux x86_64 player and package the code-only DRIG tarball and AppImage (docs/LINUX.md). | [package_linux.sh](package_linux.sh) | [LINUX](../docs/LINUX.md) |
 | package_linux | Builds the Linux x86_64 release packages of one commit in WSL2 (docs/LINUX.md). | [package_linux.ps1](package_linux.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | phantom_post | Original close-drift flag post geometry (0x7BBB70, 0x7BC370, 0x7BCDA0) and the pole's turn (acos 0xBF4067, axis-angle 0x772670) against the Rust port, FPP1. | [probe_phantom_post.c](probe_phantom_post.c), [validate_phantom_post.py](validate_phantom_post.py) | [JOINTS_RESEARCH](../docs/JOINTS_RESEARCH.md) |
@@ -610,11 +615,13 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
 | phone_proxy | Phone proxy: predicts how a source change moves the Xiaomi 13 Ultra frame from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.ps1](phone_proxy.ps1) | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
+| probe_openal_backend | Measures the original 32-bit OpenAL backend (Creative router + wrap_oal, "Generic Software"): plays EFX low-pass (AL_LOWPASS_GAINHF) and AL_PITCH test signals and … | [probe_openal_backend.cpp](probe_openal_backend.cpp) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |
 | public_apk | Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK"). | [check_public_apk.py](check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | push_main_test | Self-test of tools\push_main.ps1: push lock, log numbering at push and the merge queue. | [push_main_test.ps1](push_main_test.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| py_imports | Parse Python tool scripts and check that sibling imports work under `py -I`. | [check_py_imports.py](check_py_imports.py) |  |
 | readme_screenshots | Capture the README screenshot gallery from the interactive grid-app window (docs/assets/screenshots/). | [readme_screenshots.py](readme_screenshots.py) |  |
 | results_window_check | Interactive window check of the post-race results screen in the front-end art (row 69, docs/RACE_HUD.md section 6.7). | [results_window_check.py](results_window_check.py) | [RACE_HUD](../docs/RACE_HUD.md) |
 | runtime_collision | Match bounded live collision headers/scales to original JPK chunk bytes. | [validate_runtime_collision.py](validate_runtime_collision.py) | [TRACK_COLLISION](../docs/TRACK_COLLISION.md) |
@@ -630,6 +637,7 @@ description is the first header found. Rows with a single file are validators wi
 | test_hooks | Self-test of the git hooks (tools/hooks/check_commit.py through .githooks/): real commits in a scratch repository, one per rule, each expected to pass or be refused. | [hooks/test_hooks.py](hooks/test_hooks.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_temporal_audit | Synthetic reverse-Z visibility controls for analyze_temporal_audit history classification. | [test_temporal_audit.py](test_temporal_audit.py) | [TEMPORAL_COLOUR_AUDIT](../docs/TEMPORAL_COLOUR_AUDIT.md) |
 | trace_bundle_files | Lists the GRID files grid-app reads for one bundled Android event (F608, docs/ANDROID.md "Bundle file list"): a desktop run of the event menu and the race, set up as the … | [trace_bundle_files.ps1](trace_bundle_files.ps1) | [ANDROID](../docs/ANDROID.md) |
+| trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls … | [trace_compare.py](trace_compare.py) | [MACOS](../docs/MACOS.md) |
 | window_check | Interactive window check of the replay and Flashback: records a race, plays it back with the replayed effects, jumps in and races on (F-entry of the replay effects). | [replay_window_check.py](replay_window_check.py) | [REPLAY](../docs/REPLAY.md) |
 
 ## Candidates to retire

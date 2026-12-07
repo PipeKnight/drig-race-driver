@@ -1,6 +1,9 @@
 """Reconstruct owned whole-wheel/publication evidence; geometry is a precondition."""
 import random
 import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_deformation_publication as common
 
 BASE_CASES=common.cases

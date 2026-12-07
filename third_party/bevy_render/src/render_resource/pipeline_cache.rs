@@ -214,6 +214,10 @@ pub struct PipelineCache {
     pub(crate) synchronous_pipeline_compilation: bool,
     /// If `true`, the shader cache needs to be repopulated from the main world's `Assets<Shader>`.
     needs_shader_reload: bool,
+    /// DRIG patch (F1111 step 5): the persistent wgpu pipeline cache, where supported.
+    drig_disk: Option<drig_pipeline_cache::DiskCache>,
+    /// DRIG patch: pipelines finished in this queue pass.
+    drig_finished: u32,
 }
 
 impl PipelineCache {
@@ -250,7 +254,10 @@ impl PipelineCache {
             device.limits().max_storage_buffers_per_shader_stage,
         ));
 
+        let drig_disk = drig_pipeline_cache::DiskCache::open(&device, &render_adapter);
         Self {
+            drig_disk,
+            drig_finished: 0,
             shader_cache: Arc::new(Mutex::new(ShaderCache::new(
                 device.clone(),
                 device.features(),
@@ -482,6 +489,7 @@ impl PipelineCache {
             })
             .collect::<Vec<_>>();
 
+        let drig_cache = self.drig_disk.as_ref().map(|d| d.cache.clone());
         create_pipeline_task(
             async move {
                 let mut shader_cache = shader_cache.lock().unwrap();
@@ -562,7 +570,7 @@ impl PipelineCache {
                             // TODO: Should this be the same as the vertex compilation options?
                             compilation_options,
                         }),
-                    cache: None,
+                    cache: drig_cache.as_deref(),
                 };
 
                 Ok(Pipeline::RenderPipeline(
@@ -590,6 +598,7 @@ impl PipelineCache {
             })
             .collect::<Vec<_>>();
 
+        let drig_cache = self.drig_disk.as_ref().map(|d| d.cache.clone());
         create_pipeline_task(
             async move {
                 let mut shader_cache = shader_cache.lock().unwrap();
@@ -620,7 +629,7 @@ impl PipelineCache {
                         zero_initialize_workgroup_memory: descriptor
                             .zero_initialize_workgroup_memory,
                     },
-                    cache: None,
+                    cache: drig_cache.as_deref(),
                 };
 
                 Ok(Pipeline::ComputePipeline(
@@ -658,6 +667,10 @@ impl PipelineCache {
         }
 
         self.pipelines = pipelines;
+        let finished = mem::take(&mut self.drig_finished);
+        if let Some(disk) = &mut self.drig_disk {
+            disk.frame(finished);
+        }
     }
 
     fn process_pipeline(&mut self, cached_pipeline: &mut CachedPipeline, id: usize) {
@@ -671,11 +684,16 @@ impl PipelineCache {
                         self.start_create_compute_pipeline(id, *descriptor.clone())
                     }
                 };
+                // DRIG patch: synchronous creation finishes here.
+                if matches!(cached_pipeline.state, CachedPipelineState::Ok(_)) {
+                    self.drig_finished += 1;
+                }
             }
 
             CachedPipelineState::Creating(task) => match bevy_tasks::futures::check_ready(task) {
                 Some(Ok(pipeline)) => {
                     cached_pipeline.state = CachedPipelineState::Ok(pipeline);
+                    self.drig_finished += 1;
                     return;
                 }
                 Some(Err(err)) => cached_pipeline.state = CachedPipelineState::Err(err),

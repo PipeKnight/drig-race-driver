@@ -1,6 +1,8 @@
 """Whole synchronous AD7040 body advance joined to supplied-contact B7B850."""
 import argparse,collections,copy,json,random,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_physical_tick import pack as tick_pack,semantic,PROBE as TICK_PROBE
 from validate_impact_frame import layouts,decode
 from validate_contact_bias import compare,execute

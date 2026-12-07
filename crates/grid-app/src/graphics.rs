@@ -71,8 +71,12 @@ pub struct Settings {
     pub asphalt_roughness: Option<f32>,
     /// Default-off authored view-dependent F0 gain; not independent physical F90.
     pub asphalt_grazing_gain: Option<f32>,
-    /// Optional Bevy directional blur; fraction of the rendered frame, not milliseconds.
-    pub motion_shutter: f32,
+    /// CLI override: Bevy shutter fraction or Type2 velocity scale; zero disables blur.
+    pub motion_shutter: Option<f32>,
+    /// Installed `<postprocess blur>` graph choice for Type2.
+    pub type2_motion_blur: bool,
+    /// Developer-only stationary capture of Type2 Swig with zero displacement.
+    pub type2_zero_motion: bool,
     /// Bounded scripted DLAA diagnostic only; never a playable default.
     pub dlaa_reset_every_frame: bool,
     pub thin_motion_antenna: bool,
@@ -121,8 +125,10 @@ pub struct Settings {
     pub grass_receive_shadows: bool,
     /// Authored enhanced soft coverage; mask remains available for comparison.
     pub grass_soft_alpha: bool,
-    /// Authored enhanced directional-shadow reach; defaults to the verified 250 m.
+    /// Enhanced directional-shadow reach before the authored layout's extension.
     pub shadow_distance_metres: f32,
+    /// An explicit distance keeps the selected preset's existing shadow policy.
+    pub(crate) shadow_distance_explicit: bool,
     /// `[video] shadows` with the original's layout (shadow_layout.rs).
     pub shadow_quality: super::shadow_layout::Quality,
     /// Authored coverage-preserving leaf alpha mips (`--trees coverage`, the
@@ -189,7 +195,9 @@ impl Default for Settings {
             asphalt_filter_strength: 1.,
             asphalt_roughness: None,
             asphalt_grazing_gain: None,
-            motion_shutter: 0.,
+            motion_shutter: None,
+            type2_motion_blur: true,
+            type2_zero_motion: false,
             dlaa_reset_every_frame: false,
             thin_motion_antenna: false,
             ground_edge_pilot: false,
@@ -219,6 +227,7 @@ impl Default for Settings {
             grass_receive_shadows: true,
             grass_soft_alpha: true,
             shadow_distance_metres: 250.,
+            shadow_distance_explicit: false,
             shadow_quality: super::shadow_layout::Quality::High,
             foliage_coverage: true,
             clearcoat_prepass_fix: true,
@@ -249,10 +258,17 @@ impl Default for Settings {
     }
 }
 
-/// The original track shader's light besides the sun [V static,
-/// `track_surface_simple.cg.fp`]: `back * (1 - N.L) / 2 + ambient`, from
-/// `sao_scale` of a lighting.xml without one (0x726A50 stores 0.9 at +0x298).
-pub const SAO_SCALE_DEFAULT: f32 = 0.9;
+/// The loader initializes missing `sao_scale` to 0.9 (0x726A50).
+const SAO_SCALE_DEFAULT: f32 = 0.9;
+
+pub fn surface_ao_scale(
+    lighting: &grid_formats::track_environment::Lighting,
+    review_override: Option<f32>,
+) -> f32 {
+    review_override.or_else(|| lighting.scalar("sao_scale"))
+        .filter(|value| (0. ..=1.).contains(value))
+        .unwrap_or(SAO_SCALE_DEFAULT)
+}
 
 /// What Bevy's ambient light gives a diffuse surface per unit of albedo,
 /// colour and brightness. pbr_ambient.wgsl lights it with
@@ -403,6 +419,28 @@ pub(crate) fn source_sun_transform(sun: grid_formats::track_lighting::Sun) -> Tr
 }
 
 impl Settings {
+    pub fn type2_motion_scale(&self) -> Option<f32> {
+        self.saved_grade?;
+        if self.type2_zero_motion {
+            return Some(0.);
+        }
+        match self.motion_shutter {
+            Some(scale) => (scale > 0.).then_some(scale),
+            // Convert Bevy signed UV motion to the source velocity producer's
+            // viewport scale before its unit clamp. The effect owns blurLength.
+            None => self.type2_motion_blur.then_some(0.05),
+        }
+    }
+
+    pub fn validate_motion_shutter(&self, drive: bool, collision: bool) -> Result<(), &'static str> {
+        if self.motion_shutter.is_some_and(|shutter| shutter > 0.)
+            && (!self.enhanced() || !drive || collision)
+        {
+            return Err("--motion-shutter requires enhanced non-collision driving");
+        }
+        Ok(())
+    }
+
     pub fn tone_map(&mut self, value: &str) -> Result<(), &'static str> {
         let mode = match value {
             "agx" => Tonemapping::AgX,
@@ -527,6 +565,7 @@ impl Settings {
             return Err("shadow distance must be finite and 50..2000 metres");
         }
         self.shadow_distance_metres = distance;
+        self.shadow_distance_explicit = true;
         Ok(())
     }
 
@@ -590,8 +629,8 @@ impl Settings {
         }
     }
 
-    /// The original layout's world reach: 252 m (cascade 2's 250 m plus its
-    /// 2 m extension); the enhanced profile's shadow distance plus 2 m.
+    /// The existing authored-layout fallback: 252 m on baseline, or the
+    /// enhanced profile's shadow distance plus 2 m.
     pub fn shadow_layout_far(&self) -> f32 {
         if self.enhanced() {
             self.shadow_distance_metres + 2.
@@ -656,15 +695,15 @@ pub fn configure(
     }
     if let Some(fog) = settings.saved_fog {
         commands.entity(camera).insert(DistanceFog {
-            // Bevy applies this after lighting/exposure and before HDR tonemapping.
-            // Treating saved RGB as linear is an explicit pilot assumption.
-            color: Color::linear_rgba(fog.colour[0] * fog.brightness,
+            // The source shader multiplies fog colour by brightness in display space.
+            // Bevy converts the resulting colour before its linear HDR blend.
+            color: Color::srgba(fog.colour[0] * fog.brightness,
                 fog.colour[1] * fog.brightness, fog.colour[2] * fog.brightness, fog.density_cap),
             directional_light_color: Color::NONE,
             falloff: FogFalloff::Linear { start: 30., end: 30. + fog.distance },
             ..default()
         });
-        println!("source_haze enabled=true distance={} density_cap={} colour={:?} brightness={} height_bounds=[{},{}] mapping=source-distance-shape-authored-uniforms-linear30 height_applied=false colour_space=assumed-linear source_sky=unchanged",
+        println!("source_haze enabled=true distance={} density_cap={} colour={:?} brightness={} height_bounds=[{},{}] mapping=source-distance-shape-authored-uniforms-linear30 height_applied=false colour_space=source-display-linear-blend source_sky=unchanged",
             fog.distance, fog.density_cap, fog.colour, fog.brightness, fog.base_height, fog.top_height);
     }
     if !super::shadow_layout::enabled() {
@@ -704,13 +743,19 @@ pub fn configure(
         bevy::core_pipeline::prepass::MotionVectorPrepass,
         ShadowFilteringMethod::Gaussian,
     ));
-    if settings.motion_shutter > 0. {
+    let type2_motion_scale = settings.type2_motion_scale();
+    let shutter = settings.motion_shutter.unwrap_or_default();
+    if shutter > 0. && type2_motion_scale.is_none() {
         commands.entity(camera).insert(MotionBlur {
-            shutter_angle: settings.motion_shutter,
+            shutter_angle: shutter,
             samples: 8,
         });
     }
-    println!("graphics_motion_blur enabled={} shutter_angle={} samples=8 units=fraction-of-rendered-frame scope=main-view default=off", settings.motion_shutter > 0., settings.motion_shutter);
+    if let Some(scale) = type2_motion_scale {
+        println!("graphics_motion_blur enabled={} velocity_scale={scale} kernel=Type2Swig taps=5 units=bevy-signed-uv-to-source-viewport scope=main-view", scale > 0.);
+    } else {
+        println!("graphics_motion_blur enabled={} shutter_angle={shutter} samples=8 units=fraction-of-rendered-frame scope=main-view default=off", shutter > 0.);
+    }
     if settings.ambient_occlusion {
         commands.entity(camera).insert(ScreenSpaceAmbientOcclusion::default());
     }
@@ -776,7 +821,25 @@ pub fn configure(
         commands
             .entity(camera)
             .remove::<Bloom>()
-            .insert(super::track_grade::TrackGrade::new(grade, settings.motion_shutter > 0.));
+            .insert(super::track_grade::TrackGrade::new(grade, type2_motion_scale));
+        use bevy::pbr::MainPassZeroAlphaMaterial;
+        if type2_motion_scale.is_some() {
+            commands.entity(camera).insert(
+                MainPassZeroAlphaMaterial::new::<super::sky::SkyMaterial>()
+                    .with::<super::track_surface::SurfaceMaterial>()
+                    .with::<super::mapped_ornament::MappedMaterial>()
+                    .with::<super::track_decals::source_light::DecalMaterial>()
+                    .with::<super::crowd_preview::CrowdMaterial>(),
+            );
+        } else if std::env::var("GRID_DIAGNOSTIC_ROAD_ALPHA").as_deref() == Ok("clear")
+            && settings.layered_track
+            && matches!(settings.anti_aliasing, 1 | 2)
+            && !matches!(settings.reflection_mode, 1 | 2)
+        {
+            commands.entity(camera).insert(
+                MainPassZeroAlphaMaterial::new::<super::track_surface::SurfaceMaterial>(),
+            );
+        }
     }
 }
 

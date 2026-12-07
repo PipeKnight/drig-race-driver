@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import private,REFERENCE,ANALYSIS
 from validate_impact_generation import blob,pack as generation_pack
 from validate_impact_body import from_live,pipeline_body

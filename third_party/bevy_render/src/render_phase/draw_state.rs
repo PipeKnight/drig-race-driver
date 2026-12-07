@@ -7,6 +7,7 @@ use crate::{
 };
 use bevy_camera::Viewport;
 use bevy_color::LinearRgba;
+use bevy_platform::collections::HashMap;
 use bevy_utils::default;
 use core::ops::Range;
 use wgpu::{IndexFormat, QuerySet, RenderPass};
@@ -132,6 +133,7 @@ impl DrawState {
 pub struct TrackedRenderPass<'a> {
     pass: RenderPass<'a>,
     state: DrawState,
+    pipeline_variants: HashMap<RenderPipelineId, &'a RenderPipeline>,
 }
 
 impl<'a> TrackedRenderPass<'a> {
@@ -147,7 +149,14 @@ impl<'a> TrackedRenderPass<'a> {
                 ..default()
             },
             pass,
+            pipeline_variants: HashMap::default(),
         }
+    }
+
+    /// Substitute pass-compatible pipelines while retaining the phase's draw
+    /// commands, prepared batches, mesh bindings and indirect buffers.
+    pub fn set_pipeline_variants(&mut self, variants: HashMap<RenderPipelineId, &'a RenderPipeline>) {
+        self.pipeline_variants = variants;
     }
 
     /// Returns the wgpu [`RenderPass`].
@@ -163,6 +172,7 @@ impl<'a> TrackedRenderPass<'a> {
     ///
     /// Subsequent draw calls will exhibit the behavior defined by the `pipeline`.
     pub fn set_render_pipeline(&mut self, pipeline: &'a RenderPipeline) {
+        let pipeline = self.pipeline_variants.get(&pipeline.id()).copied().unwrap_or(pipeline);
         #[cfg(feature = "detailed_trace")]
         trace!("set pipeline: {:?}", pipeline);
         if self.state.is_pipeline_set(pipeline.id()) {

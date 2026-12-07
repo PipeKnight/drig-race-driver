@@ -8,6 +8,8 @@ import random
 import struct
 import subprocess
 import xml.etree.ElementTree as ET
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_binxml import decode
 from validate_surface_mechanics import encode
 

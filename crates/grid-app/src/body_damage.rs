@@ -50,6 +50,7 @@ pub fn project(source: &Mesh, raw_bind: Mat4, field: &Field) -> Result<Mesh, &'s
     {
         return Err("body damage positions exceed bounds");
     }
+    let moved = positions != *original;
     let mut mesh = source.clone();
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.compute_smooth_normals();
@@ -59,6 +60,9 @@ pub fn project(source: &Mesh, raw_bind: Mat4, field: &Field) -> Result<Mesh, &'s
     };
     if normals.iter().flatten().any(|v| !v.is_finite()) {
         return Err("nonfinite body damage normals");
+    }
+    if moved {
+        crate::car_reflection_overlay::paint_normal::clear_dented_basis(&mut mesh);
     }
     Ok(mesh)
 }
@@ -129,6 +133,9 @@ impl Dents {
             if let Some((p, n)) = dented {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, p);
                 mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
+                if moved {
+                    crate::car_reflection_overlay::paint_normal::clear_dented_basis(&mut mesh);
+                }
             }
             mesh
         });

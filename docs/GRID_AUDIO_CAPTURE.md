@@ -262,3 +262,13 @@ fb5e3e2f7b0f62bbd4b671b9883db895b41fb79ffa3a495e76cc4dc85dbd4840.
 Evidence remains under `local/audio/native-reference-20261014-02/`: fresh-race
 controller search, stationary WAV/ET02/packet audit, and macro completion log.
 ET02 SHA256 2d0c5423ec9f11a8ce11b773ca8f2dcf6309d6fc51bc62607498b6cdefb5a5eb.
+
+## OpenAL backend probe (2 December 2026)
+
+`tools/probe_openal_backend.cpp` (built by `tools/build_openal_backend_probe.cmd`) loads the
+original's own OpenAL stack (Creative router and wrap_oal, "Generic Software") in a 32-bit probe,
+plays EFX low-pass and AL_PITCH test signals, and records only its own output by the same
+process-loopback API. `tools/analyse_openal_backend_probe.py` analyses the run. Results (the
+low-pass is a one-pole, Doppler matches the port, the linear 40→44.1 kHz resampler) are in
+[AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §44 and F1127; evidence in
+`local/audio/backend-probe-20261202/`.

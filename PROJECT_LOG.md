@@ -53,7 +53,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
 - Hosted Career presents the shipped driver and team loading tables for ordinary own-team
-  points events (F1069). Desktop regular grid races play the
+  points events (F1069). Direct round advances show standings; garage entry and Resume show
+  facts (F1136). Desktop regular grid races play the
   authored camera pan before the lights (F1065;
   one-window Donington Career PASS in F1074) and use
   Stats → replay → Results on a recorded finish (F1067).
@@ -86,7 +87,9 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Engine (continuous mixer, gear shifts F528, every car's bank loads F519), tyres, collisions (F479),
   scrape (F488), glass (F511), landing and thumps (F502/F504), mix modes StartLine/Crashed/EndOfRace
   (F493/F496/F500). Spatial: listener as drawn (F1089), Car listener, reverb zones, stereo to 7.1
-  panning, recorded check (F1092); owner listening test and HRTF open.
+  panning, recorded check (F1092); optional HRTF headphone mode and the treble filter measured
+  on the original backend (F1127); the 120-voice pool and impacts measured against the original
+  (F1149); owner listening checklist open (AUDIO_RESEARCH §47).
 - Open: gear clunk, backfire, whine and turbo (researched in F529, next for car-series,
   `local/handoff/car-series.md`); wind, crowd, beeps, speech, music (row 70); engine still sounds
   artificial to the owner (row 72); never compared by ear on this build.
@@ -94,6 +97,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 ### Graphics
 - G426 verifies matched native aerial motion on opposite Donington turns, three-owner preparation, controlled Full smoke, and coherent native reset/fallback. Shibuya Reduced live preparation and Detroit ordinary history comparisons pass. A general antenna/fence compositor and owned optical coverage remain open.
 - [Current graphics completion criteria](docs/GRAPHICS_ROADMAP_RU.md) cover DLAA detail, crowd, surface marks, delivery, original postprocessing and night lighting.
+- G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
+- The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -114,40 +119,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - G389 corrects sky motion in the shared prepass. Actual native DLAA p99 reprojection error drops from 1.311 to 0.015 px in the audited background ROI. Production Win release and camera/restart checks passed; the separate antenna trail remains open. See [Native DLAA](docs/NATIVE_DLAA.md).
 - G388 (main cf8c3b15/PR44) adds source walkers and moving marshals to ordinary races. Matched Milan/Yokohama captures, restart/replay lifecycle, 1,776 tests, four unchanged identities and 24 quick soaks passed. Source audio, camera flashes and near standing crowds are on main. Exact native cull re-entry timing and flag officials remain open.
 - G384/G385 (main PR41/PR42) cover per-vehicle mark banks and replay continuity, source-driven night intensity, and the optional Type2 postprocess. Native colour-transfer confirmation and the Shibuya exposure mismatch remain open. The 4x and external-motion DLAA trials did not fix the antenna trail.
-- G376 (main7dbc50b8/PR32): shared exact semantic/LOD-node/palette mapper consumed by the existing guarded lamp pilot; all60 source catalogue records independently match. Clippy/29 CPU tests pass, including88packages/264bundles/2592sections; publication gate PASS699tests/Clippy/build/render; no new glow or normal default change.
-- G374 (main7dbc50b8/PR32 diagnostic): bounded current CPU mesh observer joins exact consecutive temporal captures; final combined-feature Clippy/14 CPU regressions pass, one actual native GPU candidate pair passes with148 stable CPU shapes; mandatory gate PASS699tests/Clippy/build/render. Antenna fix remains open.
-- G373 (source research): saved lamp jointID-to-runtime Parts identity and postprocess effect/group dispatch verified; semantic section mapping, live glow and typed effect/colour-domain consumers remain open. No renderer/default change.
-- G372 (mainf1000b77/PR30): shared emissive resource/material/sampler matching recovered; all44models/176packages census. General owned association adapter and source-atlas pilot lookup pass10 CPU tests/Clippy, including88packages/404materials; required package gate PASS688tests/Clippy/build/render; no new glow/default or completed-night claim.
-- G371 records optional consecutive DLAA captures with verified warmup readiness. See the individual log.
-- G369 (main3498713d/PR28; optional trial): shared original-cookie rectangular/linear headlight trial, explicit units/snapshot and actual all-slot presentation; combined-feature Clippy PASS29.17s after preserved compiler findings. 25CPU/ECS tests PASS; three solo and two native16-car LeMans night GPU arms PASS with visible source-cookie lighting and exact control rows. Normal defaults/full-night integration remain open; mandatory FULL gate PASS1433tests/24soaks/Clippy/build/render/four identities. No original-window access.
-- G367/G368 (mainbfcba080, PR27): shared model-derived headlight geometry passes six retained regressions and required670-test gate/build/render; postprocess named texture/CPU-backing contracts documented, GPU colour-domain boundary remains open.
-- G363–G365 (PR27): validated source headlight and lighting trials, plus warmup-aware captures. See individual logs.
-- G362 (main7e92e024, PR26): owner prefers the ordinary tone/sky/car colour in matched images. Both normal launchers restore baseline defaults; Reinhard/.9 remains optional. More frequent matched visual comparisons recorded in AGENTS.md; no renderer or smoke-fix reversal.
-- G361 (main2b49aff3, PR25 research): shared crowd interleaved descriptor layout recovered: stride32, Instanced3 offset24. GPU normalization/variant writer and animation clock/pose remain open; no renderer change.
-- G360 (main1344c24e, PR24): shared normal-view Reinhard/.9, settings/menu forwarding and HDR coverage fix; fresh F717 default649 tests/build/render and feature Clippy pass; earlier feature669 suite, matched MSAA4/DLAA pairs and positive BMW/Istanbul HDR4 smoke pass. Shared display controls remain available; forced Reinhard/.9 defaults are withdrawn in G362 after owner comparison. Exact old enhanced EV13 look and broad visual parity are not claimed.
-- G356 (main190c8012, PR20): shared source headlight point diagnostic uses original pair/default/offset rules;14controls and6model data reports PASS. Runtime slot/loader/presentation join and beam optics remain open; no illumination change.
-- G355 (main90d30de3, PR19 research): registered crowd NODE/JOINTNODE copy and finalise/update eligibility documented; existing rig preserves helper locals. Actual clock consumer/current child state still unknown. No renderer/reset/audio change.
-- G354 (main481bfe54, PR18 research): common road-response and lighting specular-colour contracts documented. Infield/scalars do not identify grass; saved material response composition remains open. No appearance change.
-- G353 (main299b3e0f, PR17): per-model tread readiness/normal binding applied for mixed fields; feature Clippy and actual mixed-model CPU regression PASS; required grid-app gate PASS636tests/Clippy; bounded mixed-field GPU integration PASS with exact independent Lac/BMW uploads and STK refusal; wheel quality/all-track rendering open. No enhanced-guard removal.
-- G352 (main de791263, PR16): shared regional/generic crowd metadata resolver now consumed by the existing diagnostic preview; 27 metadata controls plus consumer preservation check PASS on fresh main; full1388tests/4identities/24soaks PASS. Normal animated crowd rendering/clock/LOD remain open.
-- G351 (main de791263, PR16): general optional-land admission applied; valid metadata-only supplements can be empty while required/nonempty geometry stays strict. Old-base Clippy/27formats/1app PASS; latest main integrated with one strict predicate for append/surface/water, merged feature adapters and full1388tests/4identities/24soaks PASS. No rendered/profile expansion claim.
-- G350 (main de791263, PR16): shared all-slot headlight activation applied; Le Mans retains its clock, ordinary ForcedNight gains state. Combined-feature Clippy and two real-ECS regressions PASS; no playable/GPU beam check. Beam rendering/optics/night quality remain open. Four dash consumer reads only; Claude overlap recorded.
-- G345/G349 (main de791263, PR16): conservative-MV quality remains negative (antenna traces and93 foreground outliers). Revised fragment audit passes Clippy/14tests/release and one strict GPU join/pipeline attribution; physical mesh/triangle unknown, parked. Model-derived tread lookup compiled, broader rendering unverified. See NATIVE_DLAA/G349.
-- G346/G348 (main de791263, PR16): Nov3 original capture confirms three current crowd banks share ROOTNODE/+1C callback and current actor/provider scene association. General all-track renderer remains open (existing preview Detroit-only); clock/reference and complete postprocess still open. Original settings restored exactly.
-- G347 (2026-11-02): routine own-folder cleanup retired97 uncited superseded dumps (3.035GiB logical), deduplicated1273 files; cited evidence/runtime inputs retained. Four permission errors left unchanged. Nov3 also retired only old own4.08GiB Cargo cache; current cache/SDK/evidence preserved, about97GiB free afterward.
-- G343 (2026-10-30): bounded default-off CPU submission observer passes561tests/Clippy/featurebuild and exact600tick12STK Off/On RGBA/player controls. SelectedRaw/Standard main+shadow calls observed; GPUcost/counts unknown. See PERFORMANCE.
-- G342 (2026-10-30): ordinaryL4/S4 shared sampler and registeredprobe pass15selectedtests, workspace1295tests/Clippy and purchasedL4 195coordinates/49keys/980unchanged bytes. No gameplayclock/provider/pose claim; see CROWD_ANIMATION_RESEARCH.
-- G341 (2026-10-30): centred antenna raw/HDR localizes extra traces to EarlyPostProcess before Motion;34covered shaft pixels have rigidMVp99.0143px. Priorframe strictcamera join inconclusive; approximate background transport compatible, no fix yet. See NATIVE_DLAA.
-- G340 (2026-10-30): shared skid-layer crossfade removes authored Kind-change ends while preserving true contact breaks; F645/F646 integration passes561tests/Clippy/combined release and3freshGPU cases. Native player/contact/frame controls exact, zero safety recoveries. Sparse pixel residuals/remaining raggedness and later reduced-use proof open; delivered PR12/main52fb1447. See GROUND_EFFECTS_RESEARCH.
-- G337 (2026-10-30): shared source mesh-family coverage replaces both opaque stand exceptions; selected Detroit/Donington baseline+nativeDLAA runs restore framing/net. FreshF644 integration passes555tests/Clippy/combined release and3GPU runs including BMWsmoke; delivered viaPR11/main47b0b33f. ExactCSMalpha<.5; nativequarter is adaptation; finepattern/glassaux/device limits remain. See STATIC_OBJECT_MATERIALS.
-- G333 (2026-10-30): ornament visibility selection now installs once in shared setup, fixing hidden static reference levels without a LOD bypass.548tests/Clippy/combined release and3defaultLOD GPU runs pass; ordinary12-car player records/finalPNG equal G331. Foundation source coverage remains open; see TRACK_LOD.
-- G331 (2026-10-29): source object_simple_mesh two-sided policy restored in shared loading; reverse Detroit fence visible again. Default547/feature555 tests, Clippy/release and two-sided plus ordinary12-car GPU checks pass. Static-reference ornament LOD lifecycle defect remains separate; see STATIC_OBJECT_MATERIALS.
-- G329 (2026-10-29): general automatic smoke composition in rendered driving, no car/track whitelist; actual attachments select MSAA/HDR paths. Default544/feature552 tests+Clippy/release,4matched GPU pairs and internal5C/R pass; selected skid/glass/lamp ghosts attenuate. Broader damage/foreground/device/manual/performance limits remain; see TYRE_SMOKE_RESEARCH.
-- G326 (completed2026-10-29): baseline DLAA black grass-card regression fixed by existing soft single-sample material;539tests/Clippy/release and exact two-arm450tick replay pass. Ordinary MSAA4 image byte-identical; no smoke/lighting/globaltemporal claim. See NATIVE_DLAA.
-- G325 (2026-10-28): maintained main-EXE normal-menu DLAA and enhanced1920 glass launchers;538tests/Clippy/featurebuild, real menu→race native300ticks and fresh moving Control/Zero1800tick/90frame controls pass. ScopedZero reduces selected heater moire with softening; global/all-angle/manual acceptance stays open. Current smoke sources alreadymain; see NATIVE_DLAA/LACETTI_GRAPHICS_MATERIALS.
-- G324 (2026-10-28): guarded glass sampling controls close535tests/default+combined Clippy/release and oldFresnel startup; same-wrapper bias0 improves selected heater detail, owner static approval only. Strict Off-Control neutrality fails and stays inconclusive. Main source delivered; CDev playable still83566e33-dirty/bd48 morning release. Shibuya dark sky/hard shadows recorded for later. See LACETTI_GRAPHICS_MATERIALS/GRAPHICS_DEFECTS.
-- G311 (2026-10-27): one finite forearm sweep passes466app tests/Clippy/build,31Extract/3callbacks/5PNGs after preserved compile/lint failures. Coherent bend, exact neutral/final controls; native clock/full animation/default remain open. See CROWD_ANIMATION_RESEARCH.
-- G310 (2026-10-27): same-artifact angular asphalt plus accepted gentle Motion passes2nativeDLAA1800tick controls and strict physical/ledger/motion equivalence; selected frames look continuous. Owner accepts moving road quality; antenna doubling remains open. R/C/multitrack/default acceptance open. See ASPHALT_PAINT_REFLECTION_CHECK.
+- G310–G376 (27 October to 1 November 2026: crowd, lamps, headlights, DLAA, skid marks, smoke, glass, static-object coverage) moved to [docs/GRAPHICS_STATE_HISTORY.md](docs/GRAPHICS_STATE_HISTORY.md) in L07 (Fnew-bundle-t-tooling-and-process-fix-5ea2-and-process-fix-5ea2).
 - Graphics records: log/G*.md and docs/GRAPHICS_ROADMAP_RU.md; optional graphics builds remain separate from the general playable. Every circuit draws its own sky and layered road (F515, docs/SKY.md).
 - F776/F781 (in main) render street and vehicle lights from route and car data and apply the baseline
   night level and Le Mans timeline lighting. G384 resumes enhanced time-of-day and its verification.
@@ -156,6 +128,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Earlier foundations are indexed in G379–G383 for DLAA hints, crowd readers, lamp ownership and source lighting.
 
 ### Android and platforms
+- [v0.1.2](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.2) is the Latest public release (2026-12-04, F1143). The Android importer accepts the supported GOG build, and the complete 1,957-file import passed desktop JVM tests with the original Steam and GOG data.
 - Desktop (#93): Steam remains the default when both installs are present; Windows can find the registered GOG build. The shared physics parameter reader derives identical BP01, DF01 and CD01 from either executable; see [settings](docs/SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe).
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
@@ -169,7 +142,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F418), touch/tilt/pad controls (P11, F404), per-system profiling (F395); docs/ANDROID.md.
 - Open: lean default 33–38 FPS on a cool phone, throttled after 2 min to about 25 (cap 30: 28.6, 1.2 % frames ≥50 ms), dips are heavy views rounded to 50 ms (F933);
   MIUI votes the app to 60 Hz above its setFrameRate hint, only the phone's settings lift it; no sustained mode or Game Mode on MIUI (F933); Game Turbo game-list membership adds about 3.4 heavy GPU ms and ADPF opens no session (F948);
-  pad rumble and phone vibration are not felt on the phone yet (row 22).
+  pad rumble and phone vibration are not felt on the phone yet (row 22); the dent cost on the phone is unmeasured (L27);
+  `check_visibility` and light visibility run every frame (PERFORMANCE.md); the PostUpdate holder is unnamed (F891) and about 11 ms per frame of Render/PostUpdate exclusive time is outside any system span (F912).
 - Phone proxy (F919): `tools/phone_proxy.ps1 -Rev A -Compare B` predicts the Xiaomi frame delta from a
   desktop run in about 8 minutes (noise about 2 ms with 3 runs); scene-work gains are an upper bound.
 
@@ -220,6 +194,46 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1150](log/F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
+| [F1149](log/F1149.md) | 2026-12-02 | Voice pool and impact measurements |
+| [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
+| [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
+| [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
+| [F1145](log/F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
+| [F1144](log/F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
+| [F1143](log/F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
+| [F1142](log/F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
+| [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
+| [F1140](log/F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
+| [F1139](log/F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
+| [F1138](log/F1138.md) | 2026-12-03 | Restore Career pause Quit to Garage |
+| [F1137](log/F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
+| [F1136](log/F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
+| [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
+| [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
+| [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
+| [F1132](log/F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
+| [F1131](log/F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
+| [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
+| [F1129](log/F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
+| [F1128](log/F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
+| [F1127](log/F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
+| [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
+| [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
+| [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
+| [F1123](log/F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
+| [F1122](log/F1122.md) | 2026-12-02 | Frame hitch counters for the shared main and render stall (F1111 step 1) |
+| [F1121](log/F1121.md) | 2026-12-02 | Identify the native first Career race gate |
+| [F1120](log/F1120.md) | 2026-12-02 | Trace native Career fixture setup and background capture |
+| [F1119](log/F1119.md) | 2026-12-02 | Verify native Career scratch resume in game |
+| [F1118](log/F1118.md) | 2026-12-02 | Bundle T tooling and process fixes |
+| [F1117](log/F1117.md) | 2026-12-02 | Resume the isolated native Career test profile |
+| [F1116](log/F1116.md) | 2026-12-02 | Prepare an isolated native Career loading reference |
+| [F1115](log/F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
+| [F1114](log/F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
+| [F1113](log/F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
+| [F1112](log/F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
+| [F1111](log/F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
 | [F1109](log/F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 | [F1108](log/F1108.md) | 2026-12-02 | One Android APK for players (Q5 follow-up 2, row 133) |
@@ -240,46 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 | [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
-| [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
-| [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
-| [F1088](log/F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
-| [F1087](log/F1087.md) | 2026-12-01 | Share ordinary offline starts and layer the Results board backdrop |
-| [F1086](log/F1086.md) | 2026-12-01 | Restore Career saved-event prompts, menu focus and Results identities |
-| [F1085](log/F1085.md) | 2026-12-01 | Support the GOG installation on desktop (issue 93) |
-| [F1084](log/F1084.md) | 2026-12-01 | Restore the Results frame and the retirement fade |
-| [F1083](log/F1083.md) | 2026-12-01 | Use mode and replay availability for generic Results controls |
-| [F1082](log/F1082.md) | 2026-12-01 | Land the integrated Career UI and retire six worktrees |
-| [F1081](log/F1081.md) | 2026-12-01 | Separate the native Results overlay from its two cameras |
-| [F1080](log/F1080.md) | 2026-12-01 | Resolve the authored Results flag and driver data |
-| [F1079](log/F1079.md) | 2026-12-01 | Parallelize UI research and gate worktree cleanup on the merge |
-| [F1078](log/F1078.md) | 2026-12-01 | Map shared hand-offs for special offline starts |
-| [F1077](log/F1077.md) | 2026-12-01 | Fit the shared Results board to its presentation frame |
-| [F1076](log/F1076.md) | 2026-12-01 | Verify the Results camera against installed grid records |
-| [F1075](log/F1075.md) | 2026-12-01 | Verify the integrated Career windows and matched Donington Results |
-| [F1074](log/F1074.md) | 2026-12-01 | Verify the authored race start in a hosted Career window |
-| [F1073](log/F1073.md) | 2026-12-01 | Trace the race reveal target blend |
-| [F1072](log/F1072.md) | 2026-12-01 | Trace the native Results camera anchor |
-| [F1071](log/F1071.md) | 2026-12-01 | Trace the native pre-race distance animation clock |
-| [F1070](log/F1070.md) | 2026-12-01 | Restore the head-cam start branch and trace the preceding race reveal |
-| [F1069](log/F1069.md) | 2026-12-01 | Show both original standings during career loading |
-| [F1068](log/F1068.md) | 2026-12-01 | Restore the post-race overlay transitions |
-| [F1067](log/F1067.md) | 2026-12-01 | Restore the finish replay between Stats and Results |
-| [F1066](log/F1066.md) | 2026-12-01 | Play the distance-driven Career start approach |
-| [F1065](log/F1065.md) | 2026-12-01 | Play the authored grid camera and start-light lead-in |
-| [F1064](log/F1064.md) | 2026-12-01 | Play authored garage camera transitions on database-selected layouts |
-| [F1063](log/F1063.md) | 2026-12-01 | Place the authored race reveal at the starting grid |
-| [F1062](log/F1062.md) | 2026-12-01 | Mount original Main and GRID World menu glyphs |
-| [F1061](log/F1061.md) | 2026-12-01 | Keep the Career reveal camera and target above the track |
-| [F1060](log/F1060.md) | 2026-12-01 | Integrate the GRID World garage, loading and race presentation |
-| [F1059](log/F1059.md) | 2026-12-01 | Connect the original grid anchor to the Results camera |
-| [F1058](log/F1058.md) | 2026-12-01 | Connect the authored garage to desktop career |
-| [F1057](log/F1057.md) | 2026-12-01 | Capture the original Donington Results screen |
-| [F1056](log/F1056.md) | 2026-12-01 | Bind front-end cameras to the active scene animation set |
-| [F1055](log/F1055.md) | 2026-12-01 | Read compound front-end events and garage camera cues |
-| [F1054](log/F1054.md) | 2026-12-01 | Pause of lock-using Claude work until the owner's command |
-| [F1053](log/F1053.md) | 2026-12-01 | Lock front: park other waiters behind Codex and OpenCode |
-| [F1052](log/F1052.md) | 2026-12-01 | Codex builds first in the lock queues today |
-| [F1051](log/F1051.md) | 2026-12-01 | Lock board and hold history for the build, gpu and push locks |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

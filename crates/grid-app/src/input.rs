@@ -659,11 +659,20 @@ pub struct Actions {
     /// Which connected gamepads may drive.
     pads: Pads,
     state: [State; ACTIONS],
+    menu_down: [u8; 2],
+    menu_device: MenuDevice,
     /// A DirectInput wheel is bound (its sources read the device thread's state).
     wheel: bool,
     /// `wheel_trace=on`: log the wheel's axes and buttons when they change.
     #[cfg_attr(not(windows), allow(dead_code))]
     trace: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MenuDevice {
+    #[default]
+    Keyboard,
+    Gamepad,
 }
 
 impl Actions {
@@ -672,6 +681,8 @@ impl Actions {
             map,
             pads,
             state: [State::default(); ACTIONS],
+            menu_down: [0; 2],
+            menu_device: MenuDevice::Keyboard,
             wheel: false,
             trace: false,
         }
@@ -686,13 +697,26 @@ impl Actions {
     /// (starting at 0), "down" is any binding at or above its threshold, and
     /// the pressed edge is down now but not on the previous update.
     pub fn update(&mut self, raw: impl Fn(Source) -> Option<f32>) {
-        for (bindings, state) in self.map.bindings.iter().zip(&mut self.state) {
+        let mut menu_down = [0; 2];
+        let menu = Action::MenuLeft as usize..=Action::MenuBack as usize;
+        for (index, (bindings, state)) in self.map.bindings.iter().zip(&mut self.state).enumerate() {
             let mut value = 0f32;
             let mut down = false;
             for binding in bindings {
                 let c = &binding.calibration;
-                let v = c.value(raw(binding.source).unwrap_or_else(|| c.idle()));
+                let sample = raw(binding.source);
+                let v = c.value(sample.unwrap_or_else(|| c.idle()));
                 down |= c.threshold <= v;
+                if sample.is_some() && c.threshold <= v && menu.contains(&index) {
+                    let device = match binding.source {
+                        Source::Key(_) => Some(0),
+                        Source::PadButton(_) | Source::PadAxis(_) => Some(1),
+                        _ => None,
+                    };
+                    if let Some(device) = device {
+                        menu_down[device] |= 1 << (index - Action::MenuLeft as usize);
+                    }
+                }
                 if value < v {
                     value = v;
                 }
@@ -703,6 +727,18 @@ impl Actions {
                 pressed: down && !state.down,
             };
         }
+        // Compare per-device edges before merging bindings. A held key
+        // must not mask a newly pressed pad button for the same action.
+        match (menu_down[0] & !self.menu_down[0] != 0, menu_down[1] & !self.menu_down[1] != 0) {
+            (true, false) => self.menu_device = MenuDevice::Keyboard,
+            (false, true) => self.menu_device = MenuDevice::Gamepad,
+            _ => {}
+        }
+        self.menu_down = menu_down;
+    }
+
+    pub(crate) fn menu_device(&self) -> MenuDevice {
+        self.menu_device
     }
 
     pub fn value(&self, action: Action) -> f32 {
@@ -773,6 +809,25 @@ impl Actions {
             .map(|(_, g)| Shift::Gear(g));
         [up, down, direct].into_iter().flatten()
     }
+}
+
+#[test]
+fn menu_hint_follows_new_input_per_device() {
+    let mut map = ActionMap::keyboard();
+    let pad = Source::PadButton(GamepadButton::South);
+    map.bind(Action::MenuSelect, pad, Calibration::default());
+    let enter = Source::Key(KeyCode::Enter);
+    let mut actions = Actions::new(map, Pads::Any);
+    assert_eq!(actions.menu_device(), MenuDevice::Keyboard);
+    actions.update(|source| (source == enter).then_some(1.));
+    actions.update(|source| (source == enter || source == pad).then_some(1.));
+    assert_eq!(actions.menu_device(), MenuDevice::Gamepad);
+    assert!(!actions.pressed(Action::MenuSelect));
+    actions.update(|source| (source == pad).then_some(1.));
+    assert_eq!(actions.menu_device(), MenuDevice::Gamepad);
+    actions.update(|source| (source == pad || source == enter).then_some(1.));
+    assert_eq!(actions.menu_device(), MenuDevice::Keyboard);
+    assert!(!actions.pressed(Action::MenuSelect));
 }
 
 /// One-shot gear requests of the frame, consumed one per fixed tick, so a

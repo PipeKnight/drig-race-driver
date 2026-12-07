@@ -1,0 +1,1034 @@
+//! Authored diffuse and specular lighting for ordinary opaque scenery.
+pub(crate) mod ambient_main;
+
+use std::{collections::BTreeMap, path::Path};
+
+use bevy::{
+    asset::{AssetId, RenderAssetUsages, uuid_handle},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey},
+    prelude::*,
+    render::{
+        render_resource::{
+            AsBindGroup, ColorWrites, CompareFunction, Face, RenderPipelineDescriptor, ShaderType,
+            SpecializedMeshPipelineError, TextureFormat,
+        },
+        renderer::RenderDevice,
+    },
+    shader::{ShaderDefVal, ShaderRef},
+};
+use grid_formats::{
+    material, mesh, pssg, texture, track_environment::Lighting, track_lighting::Sun,
+};
+use grid_tools::{environment::Environment, route::Route, time_of_day::Mode};
+
+use crate::{
+    car_reflections::packed_far::{Producer, geometry::{GeometryKind, Sources, timeline}},
+    effective_lighting::{PackedLighting, SpecularColour},
+    track_surface::{self, InfieldLight, NormalBasis, SOURCE_BINORMAL, SOURCE_TANGENT, SourcePart},
+};
+
+const CHEAP_SHADER: Handle<Shader> = uuid_handle!("de268293-c7d3-4063-b614-0b0fb6cfba98");
+const SHADER: Handle<Shader> = uuid_handle!("50249a56-fc4b-4d0d-a389-b938de714448");
+pub(crate) type MappedMaterial = ExtendedMaterial<StandardMaterial, MappedLight>;
+
+#[derive(Default)]
+pub(crate) struct Maps {
+    plain_simple: bool,
+    mapped: bool,
+    vehicle_ao: Option<GeometryKind>,
+    glass: bool,
+    mesh_coverage: bool,
+    cheap_ambient: Option<Vec3>,
+    ambient_diffuse: Option<String>,
+    barrier: bool,
+    barrier_diffuse: Option<String>,
+    environment: [f32; 3],
+    night_power: Option<f32>,
+    emission: Option<String>,
+    normal: Option<String>,
+    ao: Option<String>,
+    specular: Option<String>,
+}
+
+pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<String, Maps>> {
+    let legacy_ao = crate::dev::var("GRID_MAPPED_ORNAMENT")
+        .as_deref() == Ok("legacy-reflective-ao");
+    let legacy_glass = crate::dev::var("GRID_ORDINARY_SCENERY_GLASS")
+        .as_deref() == Ok("legacy");
+    let mut mapped: BTreeMap<_, Maps> = material::read_constants(tree)?
+        .into_iter()
+        .filter_map(|record| {
+            // Both ambient passes use the saved addend, independently of reflective AO.
+            if matches!(
+                record.group,
+                b"object_simple_ambient.fx" | b"object_simple_ambient_instanced.fx"
+            ) {
+                let [r, g, b] = record.values.get(b"EnvironmentColour".as_slice())?.as_slice() else {
+                    return None;
+                };
+                let addend = Vec3::new(*r, *g, *b);
+                return addend.is_finite().then_some((
+                    record.shader,
+                    Maps { cheap_ambient: Some(addend), ..Default::default() },
+                ));
+            }
+            let night = record.group == b"object_simple_night_emissive.fx";
+            let mesh_coverage = record.group == b"object_simple_mesh.fx";
+            let barrier = record.group == b"object_barrier.fx";
+            let glass = !legacy_glass && record.group == b"glass_simple.fx";
+            let mapped = match record.group {
+                b"glass_simple.fx" if glass => false,
+                b"object_simple_mesh.fx" if mesh_coverage => false,
+                b"object_simple_dxt5nm.fx" | b"object_simple_dxt5nm_ao.fx" => true,
+                b"object_simple.fx"
+                | b"object_simple_ao.fx"
+                | b"object_barrier.fx"
+                | b"object_simple_night_emissive.fx" => false,
+                _ => return None,
+            };
+            let environment = if mapped {
+                [0.; 3]
+            } else {
+                let rgb = record
+                    .values
+                    .get(b"EnvironmentColour".as_slice())
+                    .map_or(&[][..], Vec::as_slice);
+                match rgb {
+                    [] => [0.; 3],
+                    [r, g, b, ..] if [r, g, b].iter().all(|value| value.is_finite()) => {
+                        [*r, *g, *b]
+                    }
+                    _ => return None,
+                }
+            };
+            if !glass && (mesh_coverage || (legacy_ao && !night && !mapped)) && environment != [0.; 3] {
+                return None;
+            }
+            let night_power = if night {
+                let [power] = record.values.get(b"EmissivePower".as_slice())?.as_slice() else {
+                    return None;
+                };
+                power.is_finite().then_some(*power)
+            } else {
+                None
+            };
+            if night && night_power.is_none() {
+                return None;
+            }
+            Some((
+                record.shader,
+                Maps {
+                    plain_simple: matches!(record.group, b"object_simple.fx" | b"object_simple_ao.fx"),
+                    mapped,
+                    vehicle_ao: match record.group {
+                        b"object_simple.fx" | b"object_simple_ao.fx" => Some(GeometryKind::Plain),
+                        b"object_simple_dxt5nm.fx" => Some(GeometryKind::Mapped),
+                        _ => None,
+                    },
+                    glass,
+                    mesh_coverage,
+                    barrier,
+                    environment,
+                    night_power,
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect();
+    if !mapped.is_empty() {
+        for binding in material::read_texture_bindings(tree)? {
+            let Some(maps) = mapped.get_mut(binding.shader) else {
+                continue;
+            };
+            if maps.cheap_ambient.is_some() {
+                if binding.sampler == b"TDiffuseAlphaMap"
+                    && binding.container == Some(b"objectstextures.pssg")
+                {
+                    maps.ambient_diffuse =
+                        std::str::from_utf8(binding.texture).ok().map(str::to_owned);
+                }
+                continue;
+            }
+            if binding
+                .container
+                .is_some_and(|container| container != b"objectstextures.pssg")
+            {
+                if binding.sampler == b"TOcclusionMap" {
+                    maps.plain_simple = false;
+                }
+                continue;
+            }
+            let field = match binding.sampler {
+                b"TDiffuseAlphaMap" if maps.barrier => &mut maps.barrier_diffuse,
+                b"TNormalMap" => &mut maps.normal,
+                b"TOcclusionMap" if !maps.glass && maps.night_power.is_none() => &mut maps.ao,
+                b"TEmissiveMap" if maps.night_power.is_some() => &mut maps.emission,
+                b"TSpecularMap" => &mut maps.specular,
+                _ => continue,
+            };
+            *field = Some(String::from_utf8_lossy(binding.texture).into_owned());
+        }
+    }
+    Ok(mapped
+        .into_iter()
+        .filter(|(_, maps)| {
+            (!maps.mapped || maps.normal.is_some())
+                && (!maps.reflective_ao() || maps.ao.is_some())
+        })
+        .map(|(shader, maps)| (format!("objects/{}", String::from_utf8_lossy(shader)), maps))
+        .collect())
+}
+
+impl Maps {
+    /// `object_simple.fx` can resolve to the AO program: the source
+    /// selector checks the bound sampler rather than the group suffix.
+    fn reflective_ao(&self) -> bool {
+        !self.glass && !self.mapped && !self.mesh_coverage && self.night_power.is_none()
+            && self.environment != [0.; 3]
+    }
+
+    pub(crate) fn prepare_mesh(&self, source: &mesh::Mesh<'_>, mesh: &mut Mesh) {
+        if self.mesh_coverage || mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_none() {
+            return;
+        }
+        if self.mapped {
+            let Some(basis) = NormalBasis::from_draw(
+                source,
+                0..source.positions.len(),
+                &Mat4::IDENTITY.to_cols_array(),
+            ) else {
+                return;
+            };
+            basis.insert(mesh);
+            if mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_none() {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.; 4]; source.positions.len()]);
+            }
+        }
+        if (self.ao.is_some() || self.mapped) && mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none() {
+            if let Some(uv) = source.additional_texcoords.first() {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv.clone());
+            } else if self.mapped {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, source.texcoords.clone());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default, ShaderType, Debug)]
+pub(crate) struct Terms {
+    sun: Vec4,
+    direction: Vec4,
+    ambient: Vec4,
+    back: Vec4,
+    specular: Vec4,
+    specular_direction: Vec4,
+    lobe: Vec4,
+    fog: Vec4,
+    controls: Vec4,
+    // Colour multiplier and presence of a static environment map.
+    environment: Vec4,
+    // Emissive power, timeline value, glass (+1) or reflective AO (-1), night flag.
+    night: Vec4,
+}
+
+impl Terms {
+    fn from_lighting(lighting: &Lighting) -> Option<Self> {
+        let (packed, effective) = PackedLighting::from_static(lighting)
+            .ok()?
+            .resolve(Mode::None, None, 0.)
+            .ok()?;
+        let specular = SpecularColour::from_static(lighting).ok()?;
+        let direction_from = |[height_degrees, rotation_degrees]: [f32; 2]| {
+            Vec3::from_array(
+                Sun {
+                    height_degrees,
+                    rotation_degrees,
+                }
+                .direction_to_light(),
+            )
+        };
+        let direction = direction_from(lighting.sun()?);
+        let specular_direction = if specular.linked() {
+            direction
+        } else {
+            direction_from([
+                lighting.scalar("spec_heightangle")?,
+                lighting.scalar("spec_rotationangle")?,
+            ])
+        };
+        let fog = grid_formats::track_lighting::Fog::from_lighting(lighting).ok()?;
+        Some(Self {
+            sun: Vec3::from(effective.sun).extend(lighting.scalar("shadow_strength").unwrap_or(1.)),
+            direction: direction.extend(1.),
+            ambient: Vec3::from(effective.ambient).extend(0.),
+            back: Vec3::from(effective.back).extend(0.),
+            specular: Vec3::from(specular.rgb(packed.families[0])).extend(0.),
+            specular_direction: specular_direction.extend(0.),
+            lobe: Vec4::new(
+                lighting.scalar("min_specular_power").unwrap_or(1.),
+                lighting.scalar("max_specular_power").unwrap_or(1.),
+                lighting.scalar("max_specular_scale").unwrap_or(0.),
+                0.,
+            ),
+            fog: (Vec3::from(fog.colour) * fog.brightness).extend(fog.density_cap),
+            controls: Vec4::new(
+                fog.distance.recip(),
+                lighting.scalar("objectao_scale").unwrap_or(1.),
+                lighting.scalar("fixedao_scale").unwrap_or(1.),
+                0.,
+            ),
+            environment: Vec4::ZERO,
+            night: Vec4::ZERO,
+        })
+    }
+}
+
+/// Immutable route loading preset. Timeline updates only touch ordinary `Terms`.
+#[derive(Resource, Clone, Copy, Default, Debug, ShaderType)]
+pub(crate) struct LoadingLight {
+    sun: Vec4,
+    direction: Vec4,
+    ambient: Vec4,
+    back: Vec4,
+}
+
+impl LoadingLight {
+    fn from_lighting(lighting: &Lighting) -> Option<Self> {
+        let (_, effective) = PackedLighting::from_static(lighting).ok()?
+            .resolve(Mode::None, None, 0.).ok()?;
+        let [height_degrees, rotation_degrees] = lighting.sun()?;
+        let direction = Vec3::from_array(Sun { height_degrees, rotation_degrees }.direction_to_light());
+        let object_ao = lighting.scalar("objectao_scale")?;
+        let fixed_ao = lighting.scalar("fixedao_scale")?;
+        (direction.is_finite() && object_ao.is_finite() && fixed_ao.is_finite()).then_some(Self {
+            sun: Vec3::from(effective.sun).extend(object_ao),
+            direction: direction.extend(0.),
+            ambient: Vec3::from(effective.ambient).extend(fixed_ao),
+            back: Vec3::from(effective.back).extend(0.),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum CheapProgram {
+    #[default]
+    None,
+    Simple,
+    Ao,
+    Ambient,
+}
+
+// 0x96E430 picks the plain/scenery AO variant from the bound TOcclusionMap.
+// Both rigid roles must have the verified mask-16 technique before sharing
+// the same port pipeline. This table maps implemented shader entry points.
+fn rigid_loading_programs(pack: &pssg::Tree<'_>) -> [CheapProgram; 2] {
+    [
+        (["object_simple", "object_simple_scenery"], "object_simple", CheapProgram::Simple),
+        (["object_simple_ao", "object_simple_ao_scenery"], "object_simple_ao", CheapProgram::Ao),
+    ].map(|(groups, code, program)| {
+        let admitted = groups.into_iter().all(|group| rigid_cheap_pass(pack, group, code));
+        if admitted { program } else { CheapProgram::None }
+    })
+}
+
+pub(crate) fn rigid_cheap_pass(pack: &pssg::Tree<'_>, group: &str, code: &str) -> bool {
+    let fragment = format!("#{code}.cg.fp_cheap");
+    let mut matching_groups = pack.nodes.iter().enumerate().filter(|(index, _)| {
+        pack.name(*index) == b"SHADERGROUP"
+            && pack.string(*index, b"id").ok() == Some(group.as_bytes())
+    });
+    let Some((_, entry)) = matching_groups.next() else { return false };
+    if matching_groups.next().is_some() {
+        return false;
+    }
+    let mut passes = entry.children.iter().copied().filter(|&pass| {
+        pack.name(pass) == b"SHADERGROUPPASS"
+            && pack.integer(pass, b"passConfigMask").is_ok_and(|mask| mask & 16 != 0)
+    });
+    let Some(pass) = passes.next() else { return false };
+    let vertex = format!("#{group}.{code}.cg.vp");
+    passes.next().is_none()
+        && pack.string(pass, b"vertexProgram").ok() == Some(vertex.as_bytes())
+        && pack.string(pass, b"fragmentProgram").ok() == Some(fragment.as_bytes())
+        && [(b"alphaTestFunc".as_slice(), b"GREATER".as_slice()),
+            (b"depthTestFunc", b"LEQUAL"), (b"cullFaceType", b"CW")]
+            .into_iter().all(|(name, value)| pack.string(pass, name).ok() == Some(value))
+        && [(b"passConfigMask".as_slice(), 16), (b"alphaTestEnable", 1),
+            (b"alphaTestRef", 0.25f32.to_bits()), (b"blendEnable", 0),
+            (b"alphaToCoverageEnable", 0), (b"depthTestEnable", 1), (b"depthMaskEnable", 1),
+            (b"colorMaskRed", 1), (b"colorMaskGreen", 1), (b"colorMaskBlue", 1),
+            (b"colorMaskAlpha", 1), (b"renderTargetMask", 0), (b"clearMask", 0)]
+            .into_iter().all(|(name, value)| pack.integer(pass, name).ok() == Some(value))
+}
+
+impl From<&MappedLight> for CheapProgram {
+    fn from(material: &MappedLight) -> Self {
+        material.cheap_program
+    }
+}
+
+/// Forward static cube only: a single-sample HDR face, reverse depth write,
+/// no transmission/auxiliary target, and all four lanes replaced.
+pub(crate) fn specialize_cheap(
+    descriptor: &mut RenderPipelineDescriptor,
+    key: MeshPipelineKey,
+    shader: &Handle<Shader>,
+    cull: Option<Face>,
+    program: &str,
+) -> bool {
+    if !key.contains(MeshPipelineKey::STATIC_SCENERY_CHEAP)
+        || key.intersects(MeshPipelineKey::ALL_PREPASS_BITS.difference(MeshPipelineKey::MAY_DISCARD)
+            | MeshPipelineKey::READS_VIEW_TRANSMISSION_TEXTURE
+            | MeshPipelineKey::TEMPORAL_JITTER)
+        || key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) != MeshPipelineKey::BLEND_OPAQUE
+        || descriptor.multisample.count != 1
+        || descriptor.multisample.alpha_to_coverage_enabled
+        || !descriptor.depth_stencil.as_ref().is_some_and(|depth| {
+            depth.format == TextureFormat::Depth32Float
+                && depth.depth_write_enabled == Some(true)
+                && depth.depth_compare == Some(CompareFunction::GreaterEqual)
+        })
+    {
+        return false;
+    }
+    let Some(fragment) = descriptor.fragment.as_mut().filter(|fragment| &fragment.shader == shader)
+    else {
+        return false;
+    };
+    let has = |name| fragment.shader_defs.iter().any(|def| {
+        matches!(def, ShaderDefVal::Bool(key, true) if key == name)
+    });
+    if !has("VERTEX_UVS_A")
+        || (program == "GRID_SCENERY_CHEAP_AO" && !has("VERTEX_UVS_B"))
+        || (program != "GRID_SCENERY_CHEAP_AMBIENT" && !has("VERTEX_NORMALS"))
+        || ["PREPASS_PIPELINE", "SKINNED", "MORPH_TARGETS", "MESHLET_MESH_MATERIAL_PASS",
+            "BINDLESS", "FORWARD_DECAL", "OIT_ENABLED", "TONEMAP_IN_SHADER"]
+            .into_iter().any(has)
+    {
+        return false;
+    }
+    let [Some(target)] = fragment.targets.as_mut_slice() else {
+        return false;
+    };
+    if target.format != TextureFormat::Rgba16Float || target.write_mask != ColorWrites::ALL {
+        return false;
+    }
+    target.blend = None;
+    descriptor.primitive.cull_mode = cull;
+    fragment.shader_defs.push("GRID_STATIC_SCENERY_CHEAP".into());
+    fragment.shader_defs.push(program.into());
+    descriptor.label = Some(format!("static_scenery_cheap {program}").into());
+    true
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(CheapProgram)]
+pub(crate) struct MappedLight {
+    #[uniform(100, visibility(fragment))]
+    light: Terms,
+    glass: bool,
+    #[texture(101, visibility(fragment))]
+    #[sampler(102, visibility(fragment))]
+    normal: Option<Handle<Image>>,
+    #[texture(103, visibility(fragment))]
+    #[sampler(104, visibility(fragment))]
+    ao: Option<Handle<Image>>,
+    #[texture(105, visibility(fragment))]
+    #[sampler(106, visibility(fragment))]
+    specular: Option<Handle<Image>>,
+    #[texture(107, dimension = "cube", visibility(fragment))]
+    #[sampler(108, visibility(fragment))]
+    cube: Option<Handle<Image>>,
+    #[texture(109, visibility(fragment))]
+    #[sampler(110, visibility(fragment))]
+    emission: Option<Handle<Image>>,
+    mesh_coverage: bool,
+    barrier_diffuse: Option<Handle<Image>>,
+    cheap_program: CheapProgram,
+    #[uniform(111, visibility(fragment))]
+    loading: LoadingLight,
+    #[uniform(112, visibility(fragment))]
+    ambient_addend: Vec4,
+}
+
+impl MaterialExtension for MappedLight {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let program = match key.bind_group_data {
+            CheapProgram::None => None,
+            CheapProgram::Simple => Some("GRID_SCENERY_CHEAP_SIMPLE"),
+            CheapProgram::Ao => Some("GRID_SCENERY_CHEAP_AO"),
+            CheapProgram::Ambient => Some("GRID_SCENERY_CHEAP_AMBIENT"),
+        };
+        let cheap = program.is_some_and(|program| {
+            specialize_cheap(descriptor, key.mesh_key, &SHADER, Some(Face::Back), program)
+        });
+        if matches!(key.bind_group_data, CheapProgram::Ambient) {
+            let fragment = descriptor.fragment.as_ref();
+            println!(
+                "scenery_cheap ambient_pipeline admitted={cheap} key={:?} depth={:?} samples={:?} matches_shader={} defines={:?} targets={:?}",
+                key.mesh_key,
+                descriptor.depth_stencil,
+                descriptor.multisample,
+                fragment.is_some_and(|fragment| fragment.shader == SHADER),
+                fragment.map(|fragment| &fragment.shader_defs),
+                fragment.map(|fragment| &fragment.targets),
+            );
+        }
+        if cheap {
+            static SIMPLE: std::sync::Once = std::sync::Once::new();
+            static AO: std::sync::Once = std::sync::Once::new();
+            match key.bind_group_data {
+                CheapProgram::Simple => SIMPLE.call_once(|| println!("scenery_mask16 rigid_program=Simple")),
+                CheapProgram::Ao => AO.call_once(|| println!("scenery_mask16 rigid_program=Ao")),
+                _ => {}
+            }
+            return Ok(());
+        }
+        let reads_backing = key.mesh_key.contains(
+            bevy::pbr::MeshPipelineKey::READS_VIEW_TRANSMISSION_TEXTURE,
+        );
+        if reads_backing && let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(true);
+        }
+        let Some(fragment) = descriptor
+            .fragment
+            .as_mut()
+            .filter(|fragment| fragment.shader == SHADER)
+        else {
+            return Ok(());
+        };
+        // The mapped main-colour families have a separate clearing alpha
+        // equation, including the explicitly composited glass backing path.
+        // The cheap probe technique already returned with an RGBA replace.
+        crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+        if reads_backing {
+            fragment.shader_defs.push("GRID_SCENERY_GLASS_ENCODED".into());
+        }
+        if key.mesh_key.contains(MeshPipelineKey::MAIN_PASS_ENCODED_ENV_FILTER) {
+            fragment.shader_defs.push("GRID_MAIN_PASS_ENCODED_ENV_FILTER".into());
+        }
+        let has = |name: &str| {
+            descriptor
+                .vertex
+                .shader_defs
+                .iter()
+                .any(|def| matches!(def, ShaderDefVal::Bool(key, true) if key == name))
+        };
+        if !(has("VERTEX_POSITIONS") && has("VERTEX_NORMALS") && has("VERTEX_UVS_A"))
+            || [
+                "PREPASS_PIPELINE",
+                "SKINNED",
+                "MORPH_TARGETS",
+                "MESHLET_MESH_MATERIAL_PASS",
+            ]
+            .into_iter()
+            .any(has)
+        {
+            return Ok(());
+        }
+        let has_basis =
+            layout.0.contains(SOURCE_TANGENT.id) || layout.0.contains(SOURCE_BINORMAL.id);
+        if !has_basis {
+            fragment
+                .shader_defs
+                .push("GRID_SOURCE_ORNAMENT_LIGHT".into());
+        } else if [
+            "VERTEX_UVS_B",
+            "VERTEX_COLORS",
+            "VERTEX_OUTPUT_INSTANCE_INDEX",
+        ]
+        .into_iter()
+        .all(has)
+            && !has("VERTEX_TANGENTS")
+            && layout.0.contains(SOURCE_TANGENT.id)
+            && layout.0.contains(SOURCE_BINORMAL.id)
+            && track_surface::specialize_basis(&mut descriptor.vertex, layout)?
+        {
+            fragment
+                .shader_defs
+                .push("GRID_SOURCE_ORNAMENT_LIGHT".into());
+            fragment
+                .shader_defs
+                .push("GRID_MAPPED_ORNAMENT_BASIS".into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn main_view_encoded_filter() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_FILTER").as_deref() != Ok("legacy")
+}
+
+#[derive(Resource)]
+pub(crate) struct Bindings {
+    ordinary: BTreeMap<String, MappedLight>,
+    route_cheap: BTreeMap<String, MappedLight>,
+}
+
+impl Bindings {
+    pub(crate) fn mesh_light(&self, name: &str) -> Option<(Terms, Option<Handle<Image>>)> {
+        let material = self.ordinary.get(name).filter(|material| material.mesh_coverage)?;
+        Some((material.light.clone(), material.specular.clone()))
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct NightEmissionCopies(BTreeMap<AssetId<StandardMaterial>, Handle<MappedMaterial>>);
+
+/// Base description used by the original ornament shadow proxy during fades.
+#[derive(Component)]
+pub(crate) struct ShadowBase(pub Handle<StandardMaterial>);
+
+pub(crate) fn register_cheap_module(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
+    // The shader cache resolves imports before evaluating the material defines.
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        CHEAP_SHADER.id(),
+        Shader::from_wgsl(include_str!("static_scenery_cheap.wgsl"), "grid_static_scenery_cheap.wgsl"),
+    )
+}
+
+pub(crate) fn install(
+    app: &mut App,
+    root: &Path,
+    route: &Route,
+    maps: &BTreeMap<String, Maps>,
+    ambient_main: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let control = crate::dev::var("GRID_MAPPED_ORNAMENT");
+    if maps.is_empty() || control.as_deref() == Ok("off") {
+        return Ok(());
+    }
+    let environment = Environment::for_route(root, route)?;
+    let loading = app.world().contains_resource::<crate::car_reflections::SceneryEnvironment>()
+        .then(|| LoadingLight::from_lighting(&environment.lighting))
+        .flatten();
+    let legacy_trial = crate::water_probe::scenery_cheap_trial();
+    if let Some(loading) = loading.filter(|_| legacy_trial) {
+        println!("scenery_cheap loading={} inputs={loading:?}", environment.lighting_file);
+        app.insert_resource(loading);
+    }
+    let mode = environment.mode();
+    if mode == Mode::ForcedNight
+        || mode == Mode::Timeline
+            && !app
+                .world()
+                .contains_resource::<crate::timeline_lighting::TimelineLighting>()
+    {
+        println!("mapped_ornament skipped mode={:?}", environment.mode());
+        return Ok(());
+    }
+    let Some(mut light) = Terms::from_lighting(&environment.lighting) else {
+        println!(
+            "mapped_ornament skipped invalid fixed light source={}",
+            environment.lighting_file
+        );
+        return Ok(());
+    };
+    if mode == Mode::Timeline {
+        light.direction.w = 0.;
+    }
+    let bytes = std::fs::read(root.join(route.track_file("patchup_ot.pssg")))?;
+    let tree = pssg::read_tree(&bytes)?;
+    if ambient_main {
+        ambient_main::install(app, root, &tree, maps, &light)?;
+    }
+    let expected: std::collections::BTreeSet<_> = maps
+        .values()
+        .flat_map(|maps| [&maps.normal, &maps.ao, &maps.specular, &maps.emission, &maps.barrier_diffuse])
+        .filter_map(Option::as_deref)
+        .collect();
+    let mut loaded = BTreeMap::new();
+    {
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        for tex in texture::read_textures(&tree)? {
+            let id = String::from_utf8_lossy(tex.id);
+            if expected.contains(id.as_ref()) {
+                let sampler = crate::osd_scene::sampler(texture::wrap(&tree, tex.id)?);
+                let image = crate::texture_upload::image_linear(
+                    &tex.validated_dds().0,
+                    sampler,
+                    RenderAssetUsages::default(),
+                )?;
+                loaded.insert(id.into_owned(), images.add(image));
+            }
+        }
+    }
+    // The packed writers read the same route texture handles, but preserve code
+    // values independently of the ordinary mask-16 and reflective AO bindings.
+    if mode == Mode::None
+        && app.world().contains_resource::<Producer>()
+        && let Some(light) = LoadingLight::from_lighting(&environment.lighting)
+    {
+        let ao_by_material = maps.iter()
+            .filter_map(|(name, maps)| {
+                let kind = maps.vehicle_ao?;
+                let ao = loaded.get(maps.ao.as_ref()?)?.clone();
+                Some((name.clone(), (kind, ao)))
+            })
+            .collect();
+        let ambient_by_material = maps.iter()
+            .filter_map(|(name, maps)| Some((name.clone(), maps.cheap_ambient?)))
+            .collect();
+        app.insert_resource(Sources { light, ao_by_material, ambient_by_material });
+    }
+    if mode == Mode::Timeline && timeline::requested(app) {
+        let materials = maps.iter().filter_map(|(name, maps)| {
+            let lookup = |id: &Option<String>| loaded.get(id.as_ref()?).cloned();
+            let material = if maps.plain_simple {
+                timeline::Input::Ao(lookup(&maps.ao)?)
+            } else {
+                timeline::Input::Night {
+                    emission: lookup(&maps.emission)?,
+                    power: maps.night_power?,
+                }
+            };
+            Some((name.clone(), material))
+        }).collect();
+        let scales = environment.lighting.scalar("objectao_scale")
+            .zip(environment.lighting.scalar("fixedao_scale"));
+        if let Some((ao, fixed_ao)) = scales
+            && let Err(error) = timeline::install(app, root, [ao, fixed_ao], materials)
+        {
+            eprintln!("vehicle_packed_timeline refused: {error}");
+        }
+    }
+    // Use the shared static scene map when present. A car-centred probe has
+    // different geometry and is unsuitable for fixed scenery.
+    let world = app.world();
+    let cube = world
+        .get_resource::<crate::car_reflections::SceneryEnvironment>()
+        .map(|environment| environment.0.clone());
+    let mut route_cheap = BTreeMap::new();
+    if let Some(loading) = loading.filter(|_| !legacy_trial && control.as_deref() != Ok("mapped")) {
+        let programs = (|| {
+            let bytes = crate::scene_load::read(&root.join("shaderpack/shaderpack.pssg"))?;
+            Ok::<_, Box<dyn std::error::Error>>(rigid_loading_programs(&pssg::read_tree(&bytes)?))
+        })().unwrap_or_else(|error| {
+            eprintln!("scenery mask-16 technique metadata unavailable: {error}");
+            [CheapProgram::None; 2]
+        });
+        for (name, maps) in maps.iter().filter(|(_, maps)| maps.plain_simple) {
+            let ao = maps.ao.as_ref().and_then(|id| loaded.get(id)).cloned();
+            if maps.ao.is_some() && ao.is_none() {
+                continue;
+            }
+            let cheap_program = programs[usize::from(ao.is_some())];
+            if cheap_program == CheapProgram::None {
+                continue;
+            }
+            route_cheap.insert(name.clone(), MappedLight {
+                light: light.clone(),
+                glass: false,
+                normal: None,
+                ao,
+                specular: None,
+                cube: None,
+                emission: None,
+                mesh_coverage: false,
+                barrier_diffuse: None,
+                cheap_program,
+                loading,
+                ambient_addend: Vec4::ZERO,
+            });
+        }
+    }
+    let bindings: BTreeMap<_, _> = maps
+        .iter()
+        .filter_map(|(name, maps)| {
+            if !maps.mapped && control.as_deref() == Ok("mapped") {
+                return None;
+            }
+            let lookup = |name: &Option<String>| loaded.get(name.as_ref()?).cloned();
+            let normal = maps.mapped.then(|| lookup(&maps.normal)).flatten();
+            let ao = (!maps.mesh_coverage).then(|| lookup(&maps.ao)).flatten();
+            let specular = lookup(&maps.specular);
+            let emission = lookup(&maps.emission);
+            let barrier_diffuse = if maps.barrier {
+                if mode != Mode::None {
+                    return None;
+                }
+                specular.as_ref()?;
+                Some(lookup(&maps.barrier_diffuse)?)
+            } else {
+                None
+            };
+            if maps.night_power.is_some() && emission.is_none() {
+                return None;
+            }
+            if (maps.mapped && normal.is_none())
+                || (!maps.mesh_coverage && maps.ao.is_some() && ao.is_none())
+                || (maps.specular.is_some() && specular.is_none())
+            {
+                return None;
+            }
+            let mut light = light.clone();
+            let probe = if maps.environment == [0.; 3] {
+                None
+            } else {
+                specular.as_ref()?;
+                Some(cube.as_ref()?.clone())
+            };
+            // G501's reflective AO variant uses twice the existing
+            // lobe's saturate(mask - 0.5) on the UNORM specular map.
+            let environment_gain = if maps.glass || maps.reflective_ao() { 2. } else { 1. };
+            light.environment = (Vec3::from_array(maps.environment) * environment_gain)
+                .extend(f32::from(probe.is_some()));
+            if let Some(power) = maps.night_power {
+                light.night = Vec4::new(power, 0., 0., 1.);
+            }
+            light.night.z = if probe.is_some() && maps.reflective_ao() {
+                -1.
+            } else {
+                f32::from(maps.glass)
+            };
+            // The authored barrier uses fixed fill and current screen lighting.
+            // Other ornaments use one for a bound AO map and zero for fixed fill.
+            light.controls.w = if maps.barrier { -1. } else { f32::from(ao.is_some()) };
+            light.lobe.w = f32::from(specular.is_some());
+            let cheap_program = if maps.cheap_ambient.is_some() {
+                CheapProgram::Ambient
+            } else if !legacy_trial || loading.is_none() || maps.glass || maps.mapped
+                || maps.mesh_coverage || maps.night_power.is_some()
+            {
+                CheapProgram::None
+            } else if ao.is_some() {
+                CheapProgram::Ao
+            } else {
+                CheapProgram::Simple
+            };
+            Some((
+                name.clone(),
+                MappedLight {
+                    light,
+                    glass: maps.glass,
+                    normal,
+                    ao,
+                    specular,
+                    cube: probe,
+                    emission,
+                    mesh_coverage: maps.mesh_coverage,
+                    barrier_diffuse,
+                    cheap_program,
+                    loading: loading.filter(|_| legacy_trial).unwrap_or_default(),
+                    ambient_addend: maps.cheap_ambient.unwrap_or_default().extend(0.),
+                },
+            ))
+        })
+        .collect();
+    println!(
+        "mapped_ornament bound_definitions={} source_definitions={}",
+        bindings.len(),
+        maps.len()
+    );
+    if bindings.is_empty() && route_cheap.is_empty() {
+        return Ok(());
+    }
+    track_surface::register_basis(app)?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        SHADER.id(),
+        Shader::from_wgsl(
+            include_str!("mapped_ornament.wgsl"),
+            "grid_mapped_ornament.wgsl",
+        ),
+    )?;
+    app.insert_resource(Bindings { ordinary: bindings, route_cheap })
+        .add_plugins(MaterialPlugin::<MappedMaterial>::default())
+        .init_resource::<NightEmissionCopies>()
+        .add_systems(PostStartup, attach)
+        .add_systems(PostUpdate, sync_night_emission);
+    Ok(())
+}
+
+#[expect(clippy::too_many_arguments, clippy::type_complexity)] // Separate ECS borrows for material attachment.
+pub(crate) fn attach(
+    mut commands: Commands,
+    bindings: Res<Bindings>,
+    witness: Option<Res<crate::ornament_phase_witness::Witness>>,
+    device: Res<RenderDevice>,
+    meshes: Res<Assets<Mesh>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut mapped: ResMut<Assets<MappedMaterial>>,
+    mut night: ResMut<NightEmissionCopies>,
+    parts: Query<(
+        Entity,
+        &SourcePart,
+        Option<&Name>,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+        Option<&crate::water_probe::SceneryOrnament>,
+    )>,
+) {
+    if !track_surface::normal_layout_supported(&device) {
+        println!("mapped_ornament skipped device layout limits");
+        return;
+    }
+    let mut handles = BTreeMap::new();
+    let mut count = 0;
+    let mut matched = 0;
+    let mut missing_basis = 0;
+    let mut simple = 0;
+    let mut night_emissive = 0;
+    let mut glass = 0;
+    let mut reflective_ao = 0;
+    let mut cheap_ambient_clones = 0;
+    let owner = crate::dev::var("GRID_DIAGNOSTIC_ORNAMENT_OWNER").ok();
+    for (entity, source, name, mesh, material, route_ornament) in &parts {
+        let cheap = route_ornament.and_then(|_| bindings.route_cheap.get(&source.0));
+        let Some(extension) = cheap.or_else(|| bindings.ordinary.get(&source.0)) else {
+            continue;
+        };
+        let ambient = extension.cheap_program == CheapProgram::Ambient;
+        if extension.mesh_coverage || (ambient && route_ornament.is_none()) {
+            continue;
+        }
+        matched += 1;
+        let Some(mesh) = meshes.get(&mesh.0) else {
+            continue;
+        };
+        if extension.normal.is_some() && mesh.attribute(SOURCE_TANGENT).is_none() {
+            missing_basis += 1;
+            continue;
+        }
+        if extension.ao.is_some() && mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none() {
+            continue;
+        }
+        let Some(base) = standard.get(&material.0).filter(|base| {
+            !base.unlit && if extension.glass {
+                base.alpha_mode == AlphaMode::Blend
+            } else {
+                matches!(base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+            }
+        }) else {
+            continue;
+        };
+        if (ambient || cheap.is_some()) && (base.base_color_texture.is_none()
+            || mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_none())
+        {
+            continue;
+        }
+        if ambient {
+            println!(
+                "scenery_cheap ambient_clone name={:?} material={} vertices={} indices={} alpha={:?} cull={:?} diffuse={:?} addend={:?}",
+                name.map(Name::as_str),
+                source.0,
+                mesh.count_vertices(),
+                mesh.indices().map_or(0, |indices| indices.len()),
+                base.alpha_mode,
+                base.cull_mode,
+                base.base_color_texture.as_ref().map(Handle::id),
+                extension.ambient_addend,
+            );
+        }
+        let selected = witness.is_some()
+            && owner.as_deref() == name.map(Name::as_str)
+            && owner.is_some() && route_ornament.is_none() && !extension.glass
+            && extension.light.night.w == 0. && extension.ao.is_some()
+            && matches!(base.alpha_mode, AlphaMode::Mask(_));
+        let handle = handles.entry((material.0.id(), selected, cheap.is_some())).or_insert_with(|| {
+            let mut base = base.clone();
+            let is_night_emissive = extension.light.night.w > 0.5;
+            if extension.glass {
+                // Queue a backing read and composite its colour in the fragment.
+                base.alpha_mode = AlphaMode::Opaque;
+                base.specular_transmission = 1.;
+            }
+            if is_night_emissive {
+                base.alpha_mode = AlphaMode::Mask(128. / 255.);
+            }
+            if let Some(diffuse) = &extension.barrier_diffuse {
+                base.base_color_texture = Some(diffuse.clone());
+                base.alpha_mode = AlphaMode::Mask((63.0_f32 / 255.).next_up());
+            }
+            let mut extension = extension.clone();
+            if base.base_color_texture.is_none() {
+                extension.cheap_program = CheapProgram::None;
+            }
+            if selected && let Some(witness) = &witness {
+                let [width, height] = witness.extent();
+                extension.light.night.x = -(width as f32);
+                extension.light.night.y = -(height as f32);
+                println!("ornament_phase_witness selected={} material={}", name.unwrap().as_str(), source.0);
+            }
+            let handle = mapped.add(MappedMaterial { base, extension });
+            if is_night_emissive {
+                night.0.insert(material.0.id(), handle.clone());
+            }
+            handle
+        });
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((
+                MeshMaterial3d(handle.clone()),
+                ShadowBase(material.0.clone()),
+            ));
+        count += 1;
+        cheap_ambient_clones += usize::from(ambient);
+        simple += usize::from(extension.normal.is_none());
+        night_emissive += usize::from(extension.light.night.w > 0.5);
+        glass += usize::from(extension.glass);
+        reflective_ao += usize::from(extension.light.night.w == 0.
+            && !extension.glass && extension.normal.is_none() && extension.ao.is_some() && extension.cube.is_some());
+    }
+    if crate::water_probe::authored_scenery_cheap() {
+        println!("scenery_cheap ambient_clones={cheap_ambient_clones}");
+    }
+    println!(
+        "mapped_ornament attached_draws={count} materials={} matched={matched} missing_basis={missing_basis} simple_draws={simple} source_night_emissive_draws={night_emissive} source_glass_draws={glass} bound_reflective_ao={reflective_ao}",
+        handles.len()
+    );
+}
+
+/// The dusk and night blend samples the standard lighting path. Keep its
+/// material copy synchronized with the emissive intensity of its source.
+fn sync_night_emission(
+    sources: Res<Assets<StandardMaterial>>,
+    copies: Res<NightEmissionCopies>,
+    mut materials: ResMut<Assets<MappedMaterial>>,
+) {
+    for (&original, copy) in &copies.0 {
+        let (Some(source), Some(target)) = (sources.get(original), materials.get(copy)) else {
+            continue;
+        };
+        if source.emissive != target.base.emissive
+            && let Some(mut target) = materials.get_mut(copy)
+        {
+            target.base.emissive = source.emissive;
+        }
+    }
+}
+
+impl Terms {
+    pub(crate) fn apply_timeline(&mut self, sample: InfieldLight) {
+        let terms = self;
+        terms.night.y = sample.emissive_time;
+        terms.sun = Vec3::from_array(sample.rgb.sun).extend(sample.shadow_strength);
+        terms.back = Vec3::from_array(sample.rgb.back).extend(0.);
+        terms.ambient = Vec3::from_array(sample.rgb.ambient).extend(0.);
+        terms.direction = Vec3::from_array(sample.sun.direction_to_light()).extend(sample.weight);
+        if let Some(fog) = sample.fog {
+            terms.fog = (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.density_cap);
+            terms.controls.x = fog.distance.recip();
+        }
+        if let Some(phong) = sample.phong {
+            terms.specular = Vec3::from_array(phong.colour).extend(0.);
+            terms.specular_direction = Vec3::from_array(phong.direction_to_light).extend(0.);
+        }
+    }
+}
+
+pub(crate) fn apply_timeline(materials: &mut Assets<MappedMaterial>, sample: InfieldLight) {
+    for (_, material) in materials.iter_mut() {
+        material.extension.light.apply_timeline(sample);
+    }
+}

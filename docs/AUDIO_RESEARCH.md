@@ -1367,7 +1367,8 @@ the focused car plays at x = 1 (−11 dB, pitch 1.1) and the others at x = 0 (�
 - 43B285 copies the car record's +0x70…+0x7C (carsetup Spidle 0.75/1.5, Hiss 1.0/0.0 in all cars)
   to +0x83C…+0x848.
 - 44D840 then: a misfire zeroes +0x830 when rand % 1000 < 100·damage² (engine damage 99A4D0(1));
-  TurboDump/TurboPip one-shots at x = 1 in group +0xA3C4 (= +0xA4D8 ≠ 0: Engine) at the EngineBay
+  TurboDump/TurboPip one-shots at x = 1 with priority +0xA3C4 (= +0xA4D8 ≠ 0: the player 1, other
+  cars 0; +0xA3C4 is a voice priority, not a group, §45) at the EngineBay
   emitter; Spindle 44D560 and Hiss 44D6D0 loops (voices +0xA39C/+0xA3A0) at lin2db(level) + the
   CollisionInfo's maximum volume (−12 / −15 dB), pitch +4 / +0x10, TurboLoops 6/20 m, group
   car-audio +4 (Turbo for the player, 43B8E0).
@@ -1507,6 +1508,7 @@ dropped ("can't find anything less important"). The priority is StartVoice's arg
 fourth, the whine's +8: 0 for other cars). No variety or CollisionInfo carries a priority.
 - [I] So other cars' whines are the first voices stolen once 120 play. The port has no voice
   pool for any sound (engines, tyres, collisions, mechanical); with 12 cars it plays everything.
+  Ported in §45.
 
 **Port.**
 - `engine_audio_continuous::Mixer::player`: the clunk and the turbo only for the player; the
@@ -1524,8 +1526,8 @@ fourth, the whine's +8: 0 for other cars). No variety or CollisionInfo carries a
 the Bonnet camera, the player's Gearbox group −18 dB, and 3 m is inside the whine's 6 m minimum
 distance. The table makes a close opponent's whine louder than the player's own [I: as the
 original's table gives it; not compared with the original by ear or capture].
-- Not ported: the voice pool and stealing (all sounds), opponents' turbo and clunk (the original
-  has none).
+- Not ported: opponents' turbo and clunk (the original has none). The voice pool and stealing:
+  §45.
 
 ## 26. The handbrake ported; wind is never started (F583)
 
@@ -2259,10 +2261,10 @@ is ported.
 - `audio_mix::ai_engine_treble_db(camera, distance)` implements 41DE10's AI branch. Detached and
   DetachedMultiCar give 0 [I for camera 4: the reference point is unknown].
 - `audio_mix::treble_gain_hf` implements A25D90 and A27780.
-- `audio_mix::Lowpass` is the EFX low-pass at a given GAINHF. EFX fixes only the 5 kHz
-  reference, so this is a high shelf at 5 kHz with slope 1, the Audio EQ Cookbook form that
-  OpenAL Soft uses [I: Generic Software's own design is not read]. At GAINHF 1 the samples
-  pass through unchanged.
+- `audio_mix::Lowpass` is the EFX low-pass at a given GAINHF: the one-pole low-pass whose gain
+  at 5 kHz is GAINHF, as measured on the original's Generic Software device (§44; until
+  2026-12-02 a 5 kHz cookbook shelf, which missed by up to 17 dB). At GAINHF 1 the samples pass
+  through unchanged.
 - `engine_audio_continuous::Mixer::treble` filters the twelve engine voices. The mechanical
   voices (whine, backfire) pass unfiltered [I].
 - grid-app `engine_sound` sets each opponent's GAINHF each frame from the camera and the car's
@@ -2271,8 +2273,9 @@ is ported.
 **Tests.**
 - `audio_mix::tests::ai_engine_treble_follows_41de10_and_a27780`: the 0, 10, 25 and 80 m values
   and the cameras.
-- `audio_mix::tests::lowpass_is_a_5khz_shelf_and_exact_at_unity`: low frequencies at about 1,
-  −10 dB at 5 kHz for GAINHF 0.1, GAINHF at 20 kHz, and an exact pass-through at 1.
+- `audio_mix::tests::lowpass_matches_the_measured_generic_software_filter`: the original's
+  measured dB at 1, 5, 10 and 15 kHz for GAINHF 0.841, 0.345, 0.1 and 0.053 within 0.5 dB, the
+  bass untouched, and an exact pass-through at GAINHF 1.
 
 **Not done [I].**
 - The +0xA6B4 fade.
@@ -2612,15 +2615,352 @@ All four verdicts pass. Observations:
 - Choppiness (row 154): the level step between consecutive 21 ms windows has a median of about
   1 dB and a p95 of 2.9–3.8 dB in all four runs; chase and cockpit are alike. These recordings
   have no before-fix counterpart. Row 154's own evidence is the listener trace (§37).
-- Not covered by the recording: Doppler and the treble filter. They are checked by unit tests
-  and by the row 154 listener trace (Doppler step p95 0.0008, §37), not by ear against the
-  original. Comparing with original captures (GRID_AUDIO_CAPTURE.md) is left to the owner's
-  listening test.
+- Not covered by the recording: Doppler and the treble filter. They are measured against the
+  original's OpenAL backend in §44 (Doppler matches; the treble filter was corrected).
 
 Reproduce: build the release grid-app, then for each view and layout write `settings.ini`
 (`[sound] speakers = stereo|5.1`) and `camera.ini` into a data dir, set `GRID_AUTOPILOT=1` and
 `GRID_AUDIO_RECORD=<dir>`, run a race with `--drive-ticks 4000` while muted
 (`local/mute_grid.ps1`), then `py -I tools/audio_spatial_check.py <dir>`.
+
+## 43. Optional binaural headphone mode, "3D headphones (HRTF)" (backlog row 142 item 5)
+
+**Original [O].** None. The game's Generic Software device pans every 3D voice to plain stereo
+(§40); EAX/HRTF processing would have come from Creative hardware drivers, not from the game.
+This is a port-only option, off by default, so the default mix stays the original-like stereo.
+
+**Switch.** `[sound] hrtf = on` in `settings.ini`, or Sound Setup → "3D headphones (HRTF)" in the
+pause menu (saved with the other sound keys; it applies at the next race start, shown as
+"(next race)"). Only a stereo output uses it: with `speakers = quad/5.1/7.1`, or `auto` on a
+multichannel device, the log says `audio_output version=1 hrtf=ignored reason=not_stereo` and the
+menu shows "(stereo only)". On start the log line is
+`audio_output version=1 hrtf=on speakers=24 rate=48000`.
+
+**Design** (`grid_tools::binaural`, own model, no third-party HRIR data:
+`LICENSES/HRTF-model-NOTICE.txt`) [I: structural model, not a measured head]:
+- `speaker_pan::Layout::Binaural` has 24 virtual speakers: 12 at ear height every 30°, 6 at
+  +45° and 6 at −45° (every 60°, including straight ahead and behind). A voice pans pairwise at
+  equal power inside a ring and crossfades between rings by elevation; the power stays 2, as in
+  every layout (§40). Every voice that pans through `voice_out::Out::spatial` gets it: the
+  opponents' engines and tyres, the player car's voices, impacts and scrapes, crowd and
+  ambience. HUD and speech stay plain stereo; the reverb bed is plain stereo too.
+- The voices add their 24 channels to one bus (`voice_out::BINAURAL`, `audio_bus`, 21 ms ahead),
+  and one renderer voice turns the bus into the two ears, so the cost does not grow with the
+  number of voices.
+- Each virtual speaker has a fixed chain: directional bands (front +3 dB peak at 3.5 kHz, back
+  −6 dB shelf at 5 kHz, above +5 dB at 8 kHz, below −4 dB shelf at 6 kHz), a pinna notch (−10 dB,
+  Q 2.5, 8 kHz ± 2.5 kHz with elevation), Woodworth's interaural delay on the far ear (head
+  radius 8.75 cm, at most 0.66 ms) and a Brown–Duda one-pole head shadow per ear (+6 dB facing,
+  −20 dB treble at 150° from the ear axis). The ear sum is scaled by 1/√2, so a voice straight
+  ahead is as loud at each ear as the stereo centre. A speaker silent for 1024 frames is skipped.
+- Trade-offs [I]: a voice between two speakers of different delay gets a mild comb colouring
+  (the usual virtual-speaker compromise); the binaural voices reach the device 21 ms later than
+  in stereo (the bus latency), which a constant offset of every 3D voice does not make audible.
+
+**Tests** (`grid_tools::binaural::tests`):
+- `gains_keep_the_power_and_use_the_rings`: power 2 everywhere, the ring speakers chosen by
+  elevation.
+- `a_voice_on_the_right_reaches_the_right_ear_first_and_brighter`: the left ear lags by the
+  Woodworth delay (±2 samples) and is more than 12 dB duller in the treble.
+- `front_and_back_differ_in_the_treble_not_in_the_bass`, `elevation_moves_the_pinna_notch_and_lifts_the_8k_band`,
+  `a_frontal_voice_is_as_loud_as_the_stereo_centre`, `idle_speakers_are_skipped_and_restart_clean`.
+- `a_voice_circling_the_listener_turns_through_both_ears` (the recorded check below).
+- grid-app: settings parse/save/read-back of `hrtf`, the pause menu row, and
+  `voice_out::choose_output` (binaural only on stereo).
+
+**Recorded check: an opponent circling the listener.** The test renders an engine-like voice (a
+110 Hz saw plus noise) that circles the listener once in 6 s at ear height, clockwise from
+straight ahead; `GRID_BINAURAL_CIRCLE=FILE.wav` writes it (16-bit stereo, 48 kHz; the 2026-12-02
+render is `local/audio/hrtf/circle.wav`). Per 30° sector, right-minus-left treble level (second
+difference) and the treble share of the total [O, test output]:
+
+| azimuth | 15° | 45° | 75° | 105° | 135° | 165° | 195° | 225° | 255° | 285° | 315° | 345° |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| treble R−L (dB) | +8.0 | +27.3 | +28.9 | +28.1 | +28.0 | +8.5 | −8.6 | −28.0 | −28.0 | −28.8 | −27.3 | −7.9 |
+| treble share (dB) | −3.7 | −1.2 | −0.1 | −1.0 | −4.8 | −9.0 | −9.0 | −4.8 | −1.2 | −0.1 | −1.2 | −3.7 |
+
+The picture is mirror-symmetric, the near ear leads on each side, and the same side angle is
+5.3 dB brighter in front (15°/345°) than behind (165°/195°). The broadband level difference is
+only about 2 dB because the 110 Hz fundamental is hardly shadowed, as on a real head. Straight
+front/back at 3–9 kHz differs by 4.95 dB (4.29 dB at ±30°), the bass by 0.01 dB.
+
+**CPU cost** (`binaural_cost`, ignored test, release profile, 480 000 frames per case, one
+thread; 2026-12-02) [O]:
+
+| machine | one voice (2 speakers) | all 24 speakers |
+|---|---|---|
+| desktop i7-12700 (gpu lock, exclusive) | 32.5 ns/frame, 0.16 % of a core at 48 kHz | 187.3 ns/frame, 0.90 % |
+| phone 2304FPN6DC, SM8550 (arm64 test binary over adb, core not pinned) | 104.2 ns/frame, 0.50 % | 462.7 ns/frame, 2.22 % |
+
+The cost is that of the renderer voice only (the voices themselves just pan to 24 gains instead
+of 2), and it is bounded by the 24 speakers whatever the number of cars. [I] At about 2 % of one
+phone core in the worst case the mode stays available on Android too, off by default like on
+desktop. The circling test passes on the phone as well.
+
+Reproduce: `cargo test --release -p grid-tools --lib binaural_cost -- --ignored --nocapture`
+(through `tools/build_lock.ps1 -Gpu -Exclusive`); on the phone, build the same test binary with
+`cargo ndk -t arm64-v8a -P 31 test --release -p grid-tools --lib --no-run`, push it to
+`/data/local/tmp` and run it with the same filter.
+
+## 44. The original OpenAL backend measured: Doppler and the treble filter (2026-12-02)
+
+Probe: `tools/probe_openal_backend.cpp` (32-bit, `tools/build_openal_backend_probe.cmd`) drives
+the original's own OpenAL stack and records only its own output by WASAPI process loopback;
+`tools/analyse_openal_backend_probe.py` analyses it. Evidence:
+`local/audio/backend-probe-20261202/` (capture.wav, schedule.tsv, probe.log, analysis.log,
+results.json, passby_50*.csv).
+
+**Setup [O].** `C:\Windows\SysWOW64\OpenAL32.dll` 6.14.0357.24 (SHA256 C44DC092…C770CAF) with
+wrap_oal.dll 2.2.0.7 (SHA256 1945EF43…0E26E4): device "Generic Software", AL 1.1,
+ALC_EXT_EFX 1.0, 44100 Hz mix, 40 Hz refresh. Sources relative, no distance model, Doppler
+factor 0 (the game computes pitch itself, §32); mono16 buffers at 40 kHz like the engine banks.
+The capture ran at about −30 dBFS (muting the probe's own session silences the loopback too);
+54.9 s, no discontinuities, no AL errors.
+
+**Treble filter (AL_FILTER_LOWPASS).** The GAINHF values are those the game's distance chain
+(41DE10 → A25D90/A27780, §35) gives at 0–25 m, plus fixed values; dB relative to the unfiltered
+reference [O]:
+
+| GAINHF | 1 kHz | 2 kHz | 5 kHz | 10 kHz | 15 kHz | old port shelf at 10 kHz |
+|---|---|---|---|---|---|---|
+| 0.841 | −0.11 | −0.24 | −1.52 | −3.89 | −5.54 | −1.44 |
+| 0.552 | −0.44 | −1.36 | −5.18 | −9.53 | −11.84 | −4.95 |
+| 0.345 | −1.22 | −3.45 | −9.27 | −14.30 | −16.76 | −8.83 |
+| 0.202 | −3.02 | −6.86 | −13.90 | −19.19 | −21.70 | −13.12 |
+| 0.109 | −6.54 | −11.65 | −19.25 | −24.63 | −27.16 | |
+| 0.053 | −12.01 | −17.73 | −25.54 | −30.90 | −33.45 | −23.02 |
+| 0.1 | −7.15 | −12.37 | −20.01 | −25.40 | −27.92 | |
+
+Every 5 kHz value is 20·log10(GAINHF) within 0.1 dB. Fits over 100 Hz–16 kHz, 13 segments: the
+port's old 5 kHz cookbook shelf RMS 5.60 dB, max 16.95 dB; the one-pole low-pass with
+|H(5 kHz)| = GAINHF and no free parameter RMS 0.106 dB, max 0.499 dB (a free fit only reaches
+0.104 dB, the best cookbook shelf 0.76 dB). [I] Generic Software's EFX low-pass is therefore
+y = (1−a)·x + a·y₋₁ with a = ((1−g²c) − √((1−g²c)² − (1−g²)²)) / (1−g²), c = cos(2π·5000/fs): a
+true low-pass that also cuts the mids of a distant car (−12 dB at 1 kHz for GAINHF 0.053).
+
+**Fixed:** `audio_mix::Lowpass` is now that one-pole, with c from the port's 48 kHz mix rate
+(within 0.03 dB of the 44.1 kHz curve up to 5 kHz, −0.29 dB at 16 kHz). Test
+`lowpass_matches_the_measured_generic_software_filter`.
+
+**Pitch and Doppler (AL_PITCH) [O].** Ratios are exact (0.00–0.01 ppm for pitch 0.5–1.25,
++33.7 ppm at 2.0; a common −51.9 ppm clock offset). A pass-by at 50 m/s, 5 m off the line, with
+the game's Doppler formula sent every 1/60 s: 241 updates, pitch 0.873–1.170, applied as
+unsmoothed steps at the output latency (84 ms; staircase fit RMS 5.6 cents, period 16.667 ms).
+[I] The port's model (rate read every 64 frames at 48 kHz, linear, no glide) differs from the
+original's curve by RMS 1.02 cents at 50 m/s and 0.27 cents at 25 m/s: Doppler matches, no change.
+
+**Resampler [O, not ported].** Generic Software converts 40 kHz straight to 44.1 kHz by linear
+interpolation: −1.8 dB at 10 kHz and −4.1 dB at 15 kHz at pitch 1 (−3.0/−6.7 dB at pitch 0.8),
+plus images (−9 dBc for a 15 kHz partial at pitch 1.25). The port's 48 kHz path keeps the
+treble (+0.15/+0.02 dB at pitch 1). This is a property of that output device (Creative hardware
+or another OpenAL device would differ), so it is documented, not ported [I: as the rule against
+porting hardware-dependent behaviour, F320].
+
+## 45. The 120-voice pool and voice stealing ported (leftover audit L24)
+
+2 December 2026, Claude Code (spatial-audio-q4). Static analysis through `tools/re/grid_re.py`
+(master project, read-only); no decompiled code in the repository. Tags: [O] read in the binary,
+[I] inferred. Completes §25's voice-pool paragraph and corrects two points in it.
+
+**The original [O].**
+- Pool: 120 channels with software mixing (43EC80, §25). A VoiceManager (0xE50258) owns the voices.
+  Each voice has a priority +0x40 set once at start (StartVoice A32120, positional one-shot A32360,
+  non-positional A325C0, raw stream A32790, streamed A329B0); nothing changes it later.
+- Group cap: every mix group has MaxImportantVoices +0x20 = 50 (433AA0, all 21 groups). A start with
+  priority 1 or 2 in a group that already has 50 such voices is demoted to 0.
+- Rank: every update A23F10 refreshes +0x70 = ftol(+0xCC × 1000), where +0xCC (A23B70) is the voice's
+  full level in dB: owner volume +0x14 (−48..0) + group level + distance and direction term, clamped
+  to −96.3..0 (−96.3 beyond the maximum distance). A held loop at −47 dB ranks as quiet.
+- Update A32B70: the waiting list is the voices started since the last update (state 0 never
+  survives an update), capped at the pool size, shell-sorted (A32DE0) by A23530: higher priority
+  first, then higher +0x70. Each binds to a free channel (A23630); with none free, A31E30 returns the
+  FIRST playing voice in pool-slot order that the waiting one outranks (higher priority, or equal
+  priority and higher +0x70) and A23730 hands its channel over. A waiting voice with no victim is
+  destroyed ("can't find anything less important"). Nothing waits across updates; there is no
+  virtual voice. Correction to §25: the victim is the first outranked voice in pool order, not the
+  lowest-ranked one.
+- A stolen voice is destroyed in the next pass (A241C0 clears the owner's handle slot, A318E0
+  attached it). Owners test the handle, not a playing flag.
+- Streams (IsStreamed, bank ≠ 0x2FED) never steal ("no free channels to play stream") but can be
+  stolen.
+
+**Priorities per sound [O].** Player / other cars where they differ.
+
+| Sound | Priority | Where |
+|---|---|---|
+| Engine layers (12 voices per car) | 1 / 0 | 4223D0 overwrites the ctor's 2 (4142B0) |
+| Tyres (roll, peel, slide, skid, scrub) | 1 / 0 | 413E50 |
+| Gear whine | 2 / 0 | 43B346, 416A70 |
+| Turbo spindle, hiss; backfire; clunk | 1 | 44D560, 44D6D0, 451260, 4511E0 |
+| Turbo dump/pip, scrape loop, part and glass sounds, damage sounds | car-audio +0xA3C4: 1 / 0 | 44D840, 453710, 43BB10, 454430… |
+| Kick-ups, displacement, suspension damage | 0 | 4443D0, 4486E0, 453DA0 |
+| Car-to-car contact, crash impact | 2 | 43CB70, 43CD00, 4535A0 |
+| World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
+| Ambience emitters, crowd | 0 | 411750, 4496A0 |
+| Replay collisions | 1 | 436300 |
+| Speech, HUD, front end, music | 2 | 435890, 442B30, 43E770, 44AD80 |
+
+**Who asks again after losing [O].** Engine: 436F90 restarts any of the twelve layers whose handle is
+empty, every tick. Roll, slide, peel and scrub: every tick while their condition holds. Skid: only on
+the next surface change (44FE60). Whine: only on the next gear change (4378A0). One-shots: never.
+[I] A 12-car race asks for about 270–400 voices (12 engine layers per car, 8–30 tyre voices, the
+mechanical sounds, ambience and crowd), so the pool is full most of the race and the quiet layers of
+distant opponents lose.
+
+**Port.**
+- `grid_tools::voice_pool::Pool`: the 120 channels, the group cap, the rank, the sort, the
+  first-outranked-in-pool-order steal and the drop, with unit tests for each rule.
+- `grid-app` `voice_pool::VoicePool` (a resource; one update per frame in `Last`): owners hold
+  loops every frame at their full level and start one-shots with their length. Its verdicts reach the
+  owners next frame: a held loop sounds while it holds a channel or has not been decided yet; a held
+  loop not refreshed for 0.5 s frees its channel; a one-shot frees its channel when it ends.
+- Engines: each car's decoder publishes its twelve layers' full levels (+0x70) and gets back a mask;
+  a masked layer is silent and returns when the pool gives it a channel again (436F90's restart).
+- Tyres: every sounding voice is held (player 1, opponents 0, the opponents in the AI group); a
+  kick-up starts as a one-shot; a skid that lost its channel stays silent until its next start.
+- Collisions: every one-shot waits one frame for the pool's verdict and is sent to the audio
+  thread only if granted (contacts and crash impacts 2, landing 1, displacement 0, glass and
+  the player's damage sounds 1 / 0, replay collisions 1); the scrape and damage loops are held and
+  play silent while they have no channel.
+- The log line `voice_pool version=1 updates=… peak_requests=… full_updates=… stolen=… dropped=…`
+  (cumulative, every 3600 updates and at a scripted exit) counts the pool's work per sound kind;
+  its `stolen_engine_db={a,b,c,d}` splits the stolen engine layers by their full level (≥ −30,
+  −30…−45, −45…−60, < −60 dB; §48). `voice_pool version=1 event=full` marks the first update
+  with more requests than channels; `event=off` marks a developer run with `GRID_VOICE_POOL=0`
+  (every voice plays, for A/B recordings).
+- Differences [I]:
+  - A restarted original voice begins at its sample start; the port keeps the engine layer's
+    cursor running, so a returning layer comes back in phase.
+  - The port decides once per rendered frame, the original once per VoiceManager update; one-shots
+    therefore start one frame (≤ 17 ms at 60 FPS) later than before.
+  - World collisions in the port's contact stage take priority 2, not the original's 1.
+  - Ambience, crowd, the gear whine and the mechanical sounds take no channel from the port's pool:
+    they are a few voices and sound as before.
+
+## 46. Impact sounds measured against the original (leftover audit L23)
+
+2 December 2026, Claude Code (spatial-audio-q4). Measured output, not static analysis. Original: six
+WASAPI process-loopback captures of the unpacked grid.exe in a mirror copy (Race Day, Touring Cars,
+Chevrolet Lacetti, Donington Park GP, 12 cars, the player starting 12th; keyboard driving; speech
+off except the first capture; float32 48 kHz; raw files under ignored `local/audio/l23-original-20261202/`).
+Port: the row 142 stereo recordings (§42; Donington route 0, 11 opponents, grid 12, `head-cam` and
+`chase_close`). Both go through the same analyser (machine-local `analyse_impacts.py`): mono downmix,
+the bed below 1 kHz, the band above 2 kHz, onsets as 5 ms rises of the high band (strict 6/8 dB, loose
+3/5 dB), dips as 10 ms RMS against the median of the second before a hit.
+
+| Item | Original [O] | Port [O] | Verdict |
+|---|---|---|---|
+| Start with the pack, 3 impacts at once (F490) | strict 0 onsets (4 starts, speech off); loose 0.18–0.59/s, at most 2 per 50 ms, 3 per 100 ms | 5–20 s: strict 0–1; loose 0.13/s (head-cam, 1/50 ms, 2/100 ms) and 0.6/s (chase_close, 2/50 ms, 4/100 ms) | Same: contacts in a start make no transient that stands out; the port's limit keeps bursts inside the original's range |
+| Light hits | bed dips −1.6 to −4.3 dB, never below pre−6 dB for more than 0.03 s, back within 3 dB in 0.14–0.35 s | three light hits (strength 0.24–0.38): bed −1.1 to −5.4 dB, 0 s below pre−6 dB, back in 0.04–0.34 s | Same |
+| Hard hits, Crashed duck (F496) | four wall hits: high band +9.6 to +10.4 dB, full band +5.7 to +9.3 dB, the impact's band above 2 kHz 0.6–4 dB under the engine bed; no visible dip (bed minimum −1.6 to −4.3 dB) | no hard hit in the port recordings | Not settled, see below |
+| Gravel kick-ups (F498) | no distinct transient: the band above 2 kHz rises at most 2 dB; loose onset rate at the asphalt level | no port gravel recording | Not settled |
+| Grass kick-ups (F498) | not captured (keyboard driving got stuck) | not recorded | Not settled |
+| Replay sound (row 65) | collision sounds play in the instant replay (two replayed wall hits, +9.7/+7.7 and +11.0/+8.0 dB, 14.6 and 16.0 s after the live ones) | the port replays its collisions (§45 priority 1) | Same |
+| `wrap_oal` resampler (row 72) | §44: Generic Software resamples 40 → 44.1 kHz linearly, −1.8 dB at 10 kHz, −4.1 dB at 15 kHz | the 48 kHz path keeps the treble (+0.15/+0.02 dB) | Differs by output device; documented, not ported (§44, F320). Whether the port's engine still sounds "artificial" is checklist point 1 (§47) |
+
+**The duck [I].** §13.1 reads a 24 dB drop for about 0.05 s and a 0.15 s return when the player's hit
+passes the hard collision's minVel. In a mixed recording that would hold the bed below pre−6 dB for
+about 0.16 s. The original's four hard hits never do (0–0.03 s), including the straight run into the
+Redgate tyre wall after twelve seconds of full throttle. Two readings fit: the hits stayed under minVel
+(no telemetry gave their speeds), or the impact sample's own low end fills the ducked bed. The
+captures cannot tell them apart, so the port keeps §13.1 and the question goes to the owner's
+listening checklist (§47).
+
+**Kick-ups [I].** The original's gravel adds at most 2 dB above 2 kHz and no separate clicks. The
+port's kick-up is a one-shot per wheel with the surface's gain (gravel ×6, F498). Whether its rate and
+level stand out more than the original's needs a port gravel and grass recording with matched speeds;
+until then it goes to the owner's checklist too.
+
+**Limits.** No telemetry for hit speeds; the original's thresholds sit near its texture (gear changes,
+skids and speech also make onsets). Keyboard driving did not reach steady speeds on grass.
+
+## 47. The owner's listening checklist (Q4 and leftover audit L23)
+
+Everything that measurement could settle is in §42–§46. These five points need ears. The clips are
+machine-local in `local/audio/checklist/` of the spatial-audio-q4 worktree (the original's clips are
+cut from the §46 captures and raised about 39 dB to a −1 dBFS peak; never shared). The launch lines
+use a build that has F1127 and §45: the next playable release, or now the worktree's
+`target\release\grid-app.exe`. `--settings FILE` applies one of the prepared `.ini` files on top
+of the normal settings and does not change them.
+
+1. **Stereo, the default mix.** Play `original-start-pack.wav`, then `port-stereo-start.wav`
+   (Donington, 12 cars, start from the back). Then race once with `--settings …\stereo.ini`.
+   Listen: does the port's engine still sound "artificial" next to the original (row 72)? Do the
+   opponents sit left and right as their cars do, and does the pack at the start sound as busy, no
+   more and no less, as in the original (F490, the voice pool §45)?
+2. **5.1 or 7.1, only if the PC has a surround system.** Race with `--settings …\5.1.ini` (or
+   `7.1.ini`), or play the six-channel `port-5.1-start.wav`. Listen: a car behind you comes from the
+   rear speakers, the player's engine stays at the front, and the overall loudness matches stereo.
+3. **3D headphones (HRTF), headphones only.** Play `hrtf-circle.wav` (one opponent circling the
+   listener). Then race with `--settings …\hrtf.ini`, or switch Sound Setup → "3D headphones (HRTF)"
+   in the pause menu (from the next race). Listen: front and back are distinct; a car passing behind
+   does not jump through your head; nothing sounds hollow or tinny compared with plain stereo. Say
+   whether the option is worth keeping.
+4. **A hard crash.** Play `original-hard-hit-redgate.wav` (straight into the Redgate tyre wall at
+   about 4 s). Then in the port, Donington, run straight into the same wall at full speed. Listen:
+   in the port the engine drops out for a moment on a hard hit (the Crashed duck, F496); in the
+   original's recording no drop is visible (§46). Say whether the port's drop sounds wrong.
+5. **Gravel and grass.** Play `original-gravel.wav` (into the Redgate gravel and stuck in it). Then
+   in the port run wide onto gravel and onto grass at speed. Listen: the original adds a soft hiss
+   and no separate clicks; do the port's stones (F498) stand out more?
+
+Replay sound (row 65) and the resampler (row 72, §44) need no separate point: the original's replay
+plays its collisions, as the port's does, and the resampler is a property of the output device.
+
+## 48. Are the pool's engine cuts audible? (2026-12-03, row 154)
+
+The pool (§45) cuts and restarts quiet opponent engine layers all the time: in a 12-car race the
+requests exceed the 120 channels in every update (peak 185), and about 5800 engine layers are
+stolen in the first minute. Before §45 landed, the owner asked whether row 154 (choppy engine
+sound in traffic, chase camera) is fixed. So these cuts were measured, not judged by ear.
+
+- **Method [O].** Three recordings of the same race, all from the same build: Donington route_0,
+  11 opponents, chase_close, autopilot, 4000 ticks, stereo, HRTF off, muted output
+  (`local/scratch/l24/pool_race.ps1`). The developer switches are `GRID_VOICE_POOL=0` (pool
+  off, every voice plays) and `GRID_VOICE_FADE_MS=0` (hard cut). The analyser is the
+  machine-local `local/scratch/l24/clicks.py`; it works on the mono downmix.
+  - *Steps:* the second difference of the waveform above K × the median 10 ms RMS of the
+    surrounding 110 ms, at K = 6 and K = 10. Events closer than 2 ms merge.
+  - *Block-phase share:* the share of steps that fall in the 12 busiest sample phases (±3) of
+    the mixer's 768-sample block. The mixer changes a layer's gain only at its block start, so
+    cut steps pile up there. Chance is 11 %.
+  - *Dips:* 2 ms RMS windows 3 dB or 6 dB below the median of the ±10 ms around them.
+- **Fade length at a cut and a restart.** Before this change: 0 samples. The mask set the
+  layer's gain to 0, or back to full, at the start of its 16 ms block. Now each layer has a
+  linear fade of 240 samples (5 ms at 48 kHz; `MASK_FADE`, per sample in
+  `engine_audio_continuous::Mixer`). In the unit test, the loudest layer of a mid-rev mix
+  (amplitude 0.029) has a hard-cut step of 0.013 and a faded step of 0.0004. With every voice
+  playing, the output is identical to the old mixer's.
+- **Results [O]:**
+
+  | Recording | K6 steps/min (5–20 s; 40–69 s) | K10 steps/min | Block-phase share (K6) | 3 dB dips/min | 6 dB dips/min |
+  |---|---|---|---|---|---|
+  | Pool off | 768; 643 | 24; 22.8 | 0.21; 0.17 | 4112; 3377 | 692; 517 |
+  | Pool, hard cut | 856; 563 | 24; 24.8 | 0.19; 0.19 | 3684; 3449 | 700; 418 |
+  | Pool, 5 ms fade | 836; 602 | 28; 22.8 | 0.19; 0.18 | 3632; 3403 | 532; 470 |
+  | Original, start pack (§47 clip, 15 s) | 280 | 48 | 0.31 | 3384 | 344 |
+
+  - The differences between the three port runs are within run-to-run variation, for both
+    segments and every measure.
+  - The block-phase share is about the same with the pool off (0.17–0.21) as with it on. The
+    steps that remain are in the engine sound itself, not at the cut points.
+  - Where the stolen layers sit, by level (`stolen_engine_db`, 7408 stolen in two minutes):
+    108 at ≥ −30 dB, 767 at −30…−45 dB, 3100 at −45…−60 dB and 3433 below −60 dB. So 88 % of
+    them have a full level (the pool's rank level: distance, cone and layer gain, +0x70) below
+    −45 dB.
+  - The original's whole Redgate start captures (c1, c2; 150 and 80 s, mostly quiet at −59 dB
+    RMS) give 64 and 71 K6 steps/min and 13 and 15 K10 steps/min.
+- **Interpretation [I].** The pool's cuts are not audible. They make no measurable difference to
+  steps or dips, and nearly all of the layers they take are already far below the player's engine.
+  The port's K6 rate is about 2–3 times the original start pack's with or without the pool, while
+  its K10 rate is about half. So the port has more small discontinuities, which belong to row
+  72's mixer and resampler, not to the pool, and fewer large ones. Row 154 (F1089) is not changed
+  by §45.
+- **Decision.** The pool stays in the default path. The 5 ms fade stays as the default because it
+  removes the step a single cut makes, at no measured cost. No hysteresis on the cut threshold:
+  the original's engines re-request a lost layer every tick (436F90) and thrash in the same way.
+  Hysteresis would change which voices play compared with the original, and the measurement gives
+  no reason for it.
 
 ## Ordinary replay crowd updates (G386)
 

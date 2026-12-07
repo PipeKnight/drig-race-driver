@@ -34,6 +34,13 @@ Keep an orphan whose newest file is younger than this. Default 6.
 
 .PARAMETER ForWorktree
 Delete only the build dir of this checkout (it must still exist), whatever its age.
+
+.NOTES
+Safety (ported from Codex G448/G451, F1118): a dir is
+deleted only when it is a real directory named {2 hex}\{14 hex} directly under
+the build root, and neither the root, the bucket, the hash dir nor anything
+inside it is a junction, symlink or other reparse point. A refused dir is
+reported as `refuse` and skipped; the rest of the run goes on.
 #>
 param(
     [string]$Root = 'C:\cargo-build',
@@ -44,33 +51,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Get-BuildDir([string]$Dir) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'Cargo.toml'))) { return $null }
-    Push-Location -LiteralPath $Dir
-    try {
-        $json = cargo metadata --format-version 1 --no-deps --offline 2>$null
-        if ($LASTEXITCODE -ne 0) { return $null }
-        $b = ($json | ConvertFrom-Json).build_directory
-        if (-not $b) { return $null }
-        return ($b -replace '/', '\').TrimEnd('\')
-    } finally { Pop-Location }
-}
-
-function Measure-Dir([string]$Dir) {
-    $bytes = [long]0; $newest = [datetime]::MinValue
-    foreach ($f in [System.IO.Directory]::EnumerateFiles($Dir, '*', [System.IO.SearchOption]::AllDirectories)) {
-        $fi = New-Object System.IO.FileInfo $f
-        $bytes += $fi.Length
-        if ($fi.LastWriteTime -gt $newest) { $newest = $fi.LastWriteTime }
-    }
-    [pscustomobject]@{ Bytes = $bytes; Newest = $newest }
-}
-
-function Remove-Tree([string]$Dir) {
-    # rd is much faster than Remove-Item on tens of thousands of files.
-    cmd /c "rd /s /q `"$Dir`""
-    if (Test-Path -LiteralPath $Dir) { throw "could not delete $Dir (a process may hold a file)" }
-}
+# Get-BuildDir, Measure-Dir and Remove-BuildTree (with its safety checks) live in build_dir_lib.ps1,
+# shared with cap_build_dirs.ps1.
+. (Join-Path $PSScriptRoot 'build_dir_lib.ps1')
 
 if ($ForWorktree) {
     $dir = Get-BuildDir (Resolve-Path -LiteralPath $ForWorktree).Path
@@ -78,7 +61,7 @@ if ($ForWorktree) {
     if (-not (Test-Path -LiteralPath $dir)) { Write-Output "prune_build_dirs: $dir does not exist; nothing to do."; exit 0 }
     $m = Measure-Dir $dir
     Write-Output ("prune_build_dirs: {0} {1:N2} GiB (build dir of {2})" -f $dir, ($m.Bytes / 1GB), $ForWorktree)
-    if ($Apply) { Remove-Tree $dir; Write-Output 'prune_build_dirs: deleted.' } else { Write-Output 'prune_build_dirs: dry run, pass -Apply to delete.' }
+    if ($Apply) { Remove-BuildTree $Root $dir; Write-Output 'prune_build_dirs: deleted.' } else { Write-Output 'prune_build_dirs: dry run, pass -Apply to delete.' }
     exit 0
 }
 
@@ -97,10 +80,13 @@ foreach ($line in $lines) {
 $cutoff = (Get-Date).AddHours(-$MinIdleHours)
 $total = [long]0
 foreach ($p in Get-ChildItem -LiteralPath $Root -Directory) {
-    if ($p.Name -notmatch '^[0-9a-f]{2}$') { continue }   # seed, perf-android, ...
+    if ($p.Name -notmatch '^[0-9a-f]{2}$' -or
+        $p.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }   # seed, perf-android, ...
     foreach ($h in Get-ChildItem -LiteralPath $p.FullName -Directory) {
+        if ($h.Name -notmatch '^[0-9a-f]{14}$' -or
+            $h.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }
         if ($live.ContainsKey($h.FullName.ToLower())) { continue }
-        $m = Measure-Dir $h.FullName
+        try { $m = Measure-Dir $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)"; continue }
         $gb = $m.Bytes / 1GB
         if ($m.Newest -gt $cutoff) {
             Write-Output ("keep    {0} {1,6:N2} GiB  changed {2:MM-dd HH:mm}, younger than {3} h" -f $h.FullName, $gb, $m.Newest, $MinIdleHours)
@@ -108,7 +94,9 @@ foreach ($p in Get-ChildItem -LiteralPath $Root -Directory) {
         }
         Write-Output ("orphan  {0} {1,6:N2} GiB  last change {2:MM-dd HH:mm}" -f $h.FullName, $gb, $m.Newest)
         $total += $m.Bytes
-        if ($Apply) { Remove-Tree $h.FullName }
+        if ($Apply) {
+            try { Remove-BuildTree $Root $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)" }
+        }
     }
     if ($Apply -and -not (Get-ChildItem -LiteralPath $p.FullName -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $p.FullName }
 }

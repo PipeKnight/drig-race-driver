@@ -83,9 +83,10 @@ Choosing it:
 - Opponents count only the installation's liveries, so extra liveries stay the player's and the opponents' field is the original's. An opponent in the player's car whose own livery number equals the player's chosen one wears 00 instead.
 - The driver's suit follows the player's livery when it is one of the installation's; an extra livery has no suit row and keeps livery 00's suit.
 
+Career (F1134): the Car page of a team car whose model has extra liveries has a Livery row (the team livery, then each mod livery); the choice is saved per model and the player's car wears it in the team's events instead of the team livery. Team mates and opponents keep the database liveries.
+
 Not done yet:
 
-- Extra liveries in the career: the career's team liveries come from the database's livery rows; mod liveries are not offered there.
 - Merged directory listings, if a later reader enumerates game folders.
 - Importing mods through the Android picker.
 - Packs as single archives: the folder takes extracted files only.

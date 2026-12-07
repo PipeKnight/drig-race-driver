@@ -7,6 +7,8 @@ import re
 import struct
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_vehicle_force import ROOT, RECORD_SIZE, record, authored_records, digest
 
 CAPTURE=ROOT/'local/behavior/wheel-force-live-20261010-01'

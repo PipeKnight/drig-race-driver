@@ -207,6 +207,7 @@ struct Group {
     /// Index of the car in [`CarBatches::anchors`].
     slot: usize,
     material: Handle<StandardMaterial>,
+    cabin: bool,
     layout: Vec<(MeshVertexAttributeId, VertexFormat)>,
     members: Vec<Member>,
     batches: Vec<Entity>,
@@ -278,6 +279,8 @@ type Candidate = (
         Has<crate::source_trees::Facing>,
         Has<crate::sidewall_filter::Sidewall>,
         Has<crate::cockpit::InteriorPart>,
+        Has<crate::car_reflection_overlay::lamp_linear_trial::Source>,
+        Has<crate::car_reflection_overlay::lamp_linear_trial::Cabin>,
     ),
 );
 type NewPart = Or<(
@@ -689,7 +692,7 @@ fn register(
             (_, Some(m)) => (0, m.rest, m.wheel),
             _ => continue,
         };
-        let (layers, shadowless, ranged, child, children, facing, sidewall, interior) = special;
+        let (layers, shadowless, ranged, child, children, facing, sidewall, interior, optics, cabin) = special;
         // The reflection layer and overlays do not set a part apart.
         let layers = !crate::car_reflections::default_layers(layers);
         let parent = children.is_some_and(|c| c.iter().any(|e| !overlays.contains(e)));
@@ -711,7 +714,7 @@ fn register(
                 extras.push((car, level, entity));
             }
         };
-        if wheel.is_some() || own_settings || ranged || child || parent || facing || sidewall || interior {
+        if wheel.is_some() || own_settings || ranged || child || parent || facing || sidewall || interior || optics {
             extra(extras);
             continue;
         }
@@ -756,7 +759,8 @@ fn register(
             stale: false,
         };
         let found = groups.iter().position(|g| {
-            g.car == car && g.level == level && g.material == material.0 && g.layout == layout
+            g.car == car && g.level == level && g.material == material.0
+                && g.cabin == cabin && g.layout == layout
         });
         let index = found.unwrap_or(groups.len());
         let place = Batchable {
@@ -780,6 +784,7 @@ fn register(
                     car,
                     slot,
                     material: material.0.clone(),
+                    cabin,
                     layout,
                     members: vec![member],
                     batches: Vec::new(),
@@ -1021,6 +1026,9 @@ fn rebuild(
                 ));
                 if group.shadow_body {
                     entity.insert(NotShadowCaster);
+                }
+                if group.cabin {
+                    entity.insert(crate::car_reflection_overlay::lamp_linear_trial::Cabin);
                 }
                 if !shown {
                     entity.insert(RenderLayers::layer(HIDDEN_LAYER));
@@ -1439,6 +1447,7 @@ mod tests {
             car: 0,
             slot: 0,
             material: Handle::default(),
+            cabin: false,
             layout: Vec::new(),
             members: Vec::new(),
             batches: if built { vec![Entity::PLACEHOLDER] } else { Vec::new() },

@@ -814,6 +814,11 @@ impl Mixer {
                         };
                     }
                     let Some(index) = slot.sample else { continue };
+                    // A kick-up the voice pool gave no channel, or took the
+                    // channel from, is silent from here (`-inf`: the owner's cut).
+                    if bus == f32::NEG_INFINITY {
+                        slot.done = true;
+                    }
                     if slot.done || !audible {
                         continue;
                     }

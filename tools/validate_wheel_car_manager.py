@@ -1,6 +1,8 @@
 """Whole car manager with active wheel overtravel into an owned contact pool."""
 import argparse,collections,json,random,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_car_manager as m
 job=m.job;b=m.b;at=m.at;RECORD=m.RECORD+520
 NATIVE=b.ROOT/'local/behavior/wheel-car-manager-probe.exe'

@@ -1,6 +1,8 @@
 """Source-only Rust world against whole original query over independently built fixture."""
 import argparse, hashlib, json, struct, subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_grid_population import expected
 from validate_packed_world import world
 ROOT=Path(__file__).resolve().parents[1]

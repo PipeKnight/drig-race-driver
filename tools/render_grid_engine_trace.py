@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from inspect_grid_engine_trace import load, ROOT
 
 NAMES = ("dn_en", "up_en", "up_en_load", "dn_ex", "up_ex", "up_ex_load") * 2

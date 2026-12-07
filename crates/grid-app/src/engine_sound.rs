@@ -7,15 +7,16 @@ use grid_tools::{
     audio_mix::{self, Camera, Table},
     audio_pacing::Paced,
     engine_audio::{Control, RATE},
-    engine_audio_continuous::{Bank as EngineBank, CHASE_BUS_DB, Mixer},
+    engine_audio_continuous::{ALL_VOICES, Bank as EngineBank, CHASE_BUS_DB, Mixer},
     engine_audio_whine::{self, Whine},
     mech_audio,
 };
 use super::stereo::{Pan, Rate, Stereo};
+use super::voice_pool::{self, Kind, VoicePool};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -50,6 +51,8 @@ pub(crate) struct EngineSound {
     replay_whines: Vec<CarWhine>,
     /// The player's voice's channel gains: EngineBay and Exhaust heard by the Car listener.
     pan: Pan,
+    /// The player's engine voices in the shared voice pool.
+    pool: Arc<PoolLink>,
 }
 impl EngineSound {
     pub(crate) fn new(bank: Arc<EngineBank>) -> Self {
@@ -71,6 +74,7 @@ impl EngineSound {
             replay_db: 0.,
             replay_whines: Vec::new(),
             pan: Pan::centre(),
+            pool: PoolLink::new(),
         }
     }
     /// The replay level in dB (0 without a replay); the tyre and collision
@@ -157,6 +161,8 @@ pub(crate) struct OpponentEngine {
     failure: Arc<AtomicU32>,
     /// Its engine voices' Treble filter (41DE10: AI cars only).
     treble: Arc<AtomicU32>,
+    /// Its engine voices in the shared voice pool.
+    pool: Arc<PoolLink>,
 }
 /// audioVarieties presets `Engine`/`Exhaust`: min/max distance in metres.
 const ENGINE_DISTANCE: (f32, f32) = (10., 175.);
@@ -207,10 +213,41 @@ pub(crate) struct EngineSource {
     player: bool,
     /// Its engine voices' AL_LOWPASS_GAINHF (f32 bits; `audio_mix::treble_gain_hf`).
     treble: Arc<AtomicU32>,
+    /// Its twelve voices in the shared voice pool.
+    pool: Arc<PoolLink>,
 }
 /// GAINHF 1: no Treble filtering (the player's car in every driving view, 41DE10).
 fn unfiltered() -> Arc<AtomicU32> {
     Arc::new(AtomicU32::new(1f32.to_bits()))
+}
+/// One car's twelve engine voices in the shared voice pool (`voice_pool`,
+/// docs/AUDIO_RESEARCH.md §45): the decoder publishes each voice's full level
+/// in millibels (the pool's rank, +0x70), and the pool's verdicts come back as
+/// the mixer's mask. The engine keeps all twelve voices while the car exists
+/// and restarts a lost one every tick (436F90), so each is held every frame.
+pub(crate) struct PoolLink {
+    levels: [AtomicI32; 12],
+    mask: AtomicU16,
+}
+impl PoolLink {
+    fn new() -> Arc<Self> {
+        let silent = grid_tools::voice_pool::rank(f32::NEG_INFINITY);
+        Arc::new(Self { levels: std::array::from_fn(|_| AtomicI32::new(silent)), mask: AtomicU16::new(ALL_VOICES) })
+    }
+    /// Holds car `car`'s voices at `priority` in its engine and exhaust groups
+    /// and passes the pool's last verdicts to its decoder.
+    fn hold(&self, pool: &mut VoicePool, car: usize, priority: u8, groups: [usize; 2]) {
+        let mut mask = 0;
+        for (slot, level) in self.levels.iter().enumerate() {
+            let key = voice_pool::key(Kind::Engine, car, slot as u64);
+            let level_db = level.load(Ordering::Relaxed) as f32 / 1000.;
+            pool.hold(key, priority, groups[slot / 3 % 2] as u8, level_db);
+            if pool.allowed(key) {
+                mask |= 1 << slot;
+            }
+        }
+        self.mask.store(mask, Ordering::Relaxed);
+    }
 }
 pub(crate) struct Decoder {
     mixer: Mixer,
@@ -222,6 +259,7 @@ pub(crate) struct Decoder {
     failure: Arc<AtomicU32>,
     reported_failure: bool,
     treble: Arc<AtomicU32>,
+    pool: Arc<PoolLink>,
 }
 impl Iterator for Decoder {
     type Item = f32;
@@ -256,6 +294,10 @@ impl Iterator for Decoder {
                 self.mixer.mech_levels = mech_audio::Levels::from_bits(mech.each_ref().map(|a| a.load(Ordering::Relaxed)));
             }
             self.mixer.treble.set(f32::from_bits(self.treble.load(Ordering::Relaxed)), RATE as f32);
+            self.mixer.mask = self.pool.mask.load(Ordering::Relaxed);
+            for (rank, level) in self.pool.levels.iter().zip(self.mixer.levels) {
+                rank.store(grid_tools::voice_pool::rank(level), Ordering::Relaxed);
+            }
         }
         self.count = self.count.wrapping_add(1);
         let value = self.mixer.sample(self.control);
@@ -302,6 +344,7 @@ impl TestVoice {
             mech: None,
             player: false,
             treble: unfiltered(),
+            pool: PoolLink::new(),
         };
         Self { decoder: source.decoder(), mailbox: source.mailbox, bus: source.bus }
     }
@@ -340,6 +383,7 @@ impl Decodable for EngineSource {
                 mixer: {
                     let mut mixer = Mixer::new(self.bank.clone());
                     mixer.player = self.player;
+                    mixer.mask_fade = voice_pool::mask_fade();
                     if self.mech.is_some() {
                         mixer.mech = self.bank.mech.clone().map(|m| mech_audio::Voices::new(m, RATE));
                     }
@@ -353,6 +397,7 @@ impl Decodable for EngineSource {
                 failure: self.failure.clone(),
                 reported_failure: false,
                 treble: self.treble.clone(),
+                pool: self.pool.clone(),
             };
         match &self.doppler {
             Some(doppler) => Stereo::with_doppler(decoder, self.pan.clone(), RATE, doppler.clone()),
@@ -404,6 +449,7 @@ pub(crate) fn install(app: &mut App, banks: Vec<Option<Arc<EngineBank>>>, table:
 pub(crate) fn install_systems(app: &mut App, banks: Vec<Option<Arc<EngineBank>>>, table: Option<Arc<Table>>) {
     let mut sound = EngineSound::with_models(banks);
     sound.table = table;
+    voice_pool::install(app);
     app.insert_resource(sound)
         .init_resource::<AudioMode>()
         .init_resource::<ListenerMotion>()
@@ -592,6 +638,7 @@ fn start(
             mech: Some(sound.mech.clone()),
             player: true,
             treble: unfiltered(),
+            pool: sound.pool.clone(),
         });
         commands.spawn(AudioPlayer(handle));
     }
@@ -617,6 +664,7 @@ fn start(
         let treble = unfiltered();
         // Its backfire and gear whine (451260, 4518E0) from its own mec bank.
         let mech = mech_bus();
+        let pool = PoolLink::new();
         let handle = assets.add(EngineSource {
             mech: bank.mech.is_some().then(|| mech.clone()),
             bank,
@@ -627,6 +675,7 @@ fn start(
             doppler: Some(doppler.clone()),
             player: false,
             treble: treble.clone(),
+            pool: pool.clone(),
         });
         // Played once, as the player's engine: the decoder never ends. LOOP
         // wraps it in rodio's `repeat_infinite`, which keeps every sample
@@ -644,6 +693,7 @@ fn start(
                 doppler,
                 failure,
                 treble,
+                pool,
             },
         ));
     }
@@ -762,6 +812,7 @@ impl Listening<'_, '_> {
         }
     }
 }
+#[allow(clippy::too_many_arguments)]
 fn update(
     mut sound: ResMut<EngineSound>,
     driving: Res<super::Driving>,
@@ -770,6 +821,7 @@ fn update(
     listening: Listening,
     opponent_engines: Query<&OpponentEngine>,
     mut trace: TraceFrame,
+    mut voices: ResMut<VoicePool>,
 ) {
     let mut nearest: Option<(usize, f32, f32)> = None;
     let (trim, camera, modes) = (listening.trim(), listening.camera(), listening.modes());
@@ -812,6 +864,11 @@ fn update(
         distances(player, 0, car_ear.position),
     );
     sound.bus.store(pack_bus(player_db), Ordering::Relaxed);
+    // The player's engine voices are Important, the opponents' Unimportant
+    // (436F90 overwrites the default 2 with 1 / 0).
+    if sound.bank.is_some() {
+        sound.pool.hold(&mut voices, 0, grid_tools::voice_pool::IMPORTANT, [audio_mix::ENGINE, audio_mix::EXHAUST]);
+    }
     // One voice mixes both emitters: its pan leans to the louder [I: OpenAL pans the two
     // groups' sources apart; the mechanical one-shots in the voice share this pan].
     let player_gains = emitters[0].map(|e| car_ear.gains(player.transform_point3(Vec3::from_array(e))));
@@ -919,6 +976,7 @@ fn update(
                 )),
                 Ordering::Relaxed,
             );
+            engine.pool.hold(&mut voices, engine.car, grid_tools::voice_pool::UNIMPORTANT, [audio_mix::AI; 2]);
         }
     }
     if ListenerTrace::enabled() {
@@ -1206,6 +1264,7 @@ mod tests {
                 mech: None,
                 player: true,
                 treble: unfiltered(),
+                pool: PoolLink::new(),
             }
             .decoder()
             .inner;
@@ -1251,6 +1310,7 @@ mod tests {
                 mech: None,
                 player: false,
                 treble: unfiltered(),
+                pool: PoolLink::new(),
             };
             let mut engine = source.decoder().inner;
             let control = Control { normalized_rpm: 0.5, throttle: 1., audible: true, generation: 0, gear: 3 };
@@ -1372,12 +1432,13 @@ mod tests {
             let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
             let root = std::path::Path::new(&root);
             let bank = EngineBank::lacetti(root).unwrap();
-            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pan: Pan::centre(), doppler: None, mech: None, player: true, treble: unfiltered() }.decoder().inner;
+            let mut decoder = EngineSource { bank: bank.clone(), mailbox: mailbox(), bus: Arc::new(AtomicU64::new(pack_bus(CHASE_BUS_DB))), failure: Arc::new(AtomicU32::new(0)), pan: Pan::centre(), doppler: None, mech: None, player: true, treble: unfiltered(), pool: PoolLink::new() }.decoder().inner;
             let sound = EngineSound::new(bank);
             decoder.mailbox = sound.mailbox.clone();
             decoder.bus = sound.bus.clone();
             let mut app = App::new();
             app.insert_resource(sound).init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<crate::voice_pool::VoicePool>()
                 .add_message::<AppExit>()
                 .insert_resource(crate::Driving { shown: Default::default(), runtime: grid_tools::source_vehicle::Runtime::lacetti(root,"slot_00",200679).unwrap(), geometry: None, paused:false, failure:None, notices:Vec::new(), scripted_ticks:None, scripted:Default::default(),handbrake_from:None, last_controls:None, segment:0, started:std::time::Instant::now(), opponents: None, auto_reset: Default::default(), reset_line: None, reset_tracker: None })
                 .insert_resource(crate::input::Actions::new(crate::input::ActionMap::keyboard(),crate::input::Pads::Off)).init_resource::<crate::input::ShiftQueue>().init_resource::<Time>().insert_resource(crate::pause_menu::PauseMenu::new(crate::pause_menu::Variant::TestDrive,false,false,Default::default())).add_systems(Update,(crate::input::sample,crate::pause_menu::update,crate::drive_actions,crate::drive_tick,update).chain());

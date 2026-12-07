@@ -42,6 +42,15 @@ pub const MIN_HZ: f32 = 59.5;
 /// owner's Mac waits for drawables beyond its own work, Metal traces of 2026-11-26), so the mean
 /// already overstates the frame and needs no further margin.
 pub const ENGAGE: f32 = 1.0;
+/// From plain vsync, also: a mean within this share of the paced period
+/// whose frame work (90th percentile, without the drawable wait) times
+/// [`SLOWER`] fits it. Such frames wait for the drawable queue, not their
+/// own work, and pace better than vsync delivers them: owner Mac traces
+/// of v0.1.1 (F1111), Istanbul at 120 Hz, the countdown and first race
+/// seconds at vsync with an 18.6-19.5 ms mean, 6-7 ms of work and a 14 ms
+/// drawable wait; the same rows paced at 60 delivered a 16.3 ms mean.
+/// GPU-bound frames past it (25 ms at 120 Hz) stay at vsync.
+pub const PRESENT_NEAR: f32 = 1.25;
 /// Plain vsync keeps up while the mean frame is within this share of the
 /// refresh period.
 pub const KEEPS_UP: f32 = 1.1;
@@ -63,6 +72,14 @@ pub const MAX_BACKOFF_SECONDS: u32 = 160;
 const EPS_MS: f32 = 0.05;
 /// Frames longer than this (loading, a pause) are left out.
 const HITCH_MS: f32 = 250.;
+/// An interval this long, ms, is a hitch: three periods at 60 FPS, more than
+/// one missed refresh. Owner Mac traces of v0.1.1 (F1111): single frames of
+/// 84-250 ms raised a second's mean past [`KEEPS_UP`] and, beside a second
+/// a little over, sent 60 Hz pacing to plain vsync for 20-80 s.
+pub const OUTLIER_MS: f32 = 50.;
+/// At most this many hitches per second are left out of the mean, so a
+/// steady slow frame (every frame long) still counts in full.
+pub const OUTLIERS: usize = 2;
 /// A paced frame whose swap-chain acquire waited longer than this, ms, got
 /// ahead of the display: its queue of drawables was full.
 pub const ANCHOR_MS: f32 = 1.0;
@@ -204,9 +221,17 @@ impl Pacer {
         if !holds {
             self.early = 0;
             // At vsync a frame measures whole periods, so the mean is the
-            // measure; paced, the frame's own time without the sleep.
-            let need = if n == 1 { mean_ms * ENGAGE } else { work_ms * SLOWER };
-            let slower = divisors(refresh_hz).find(|&m| m > n && self.open(m) && self.fits(m, need));
+            // measure (or, near the pace, the frame's work: [`PRESENT_NEAR`]);
+            // paced, the frame's own time without the sleep.
+            let fits_slower = |m: u32| {
+                if n == 1 {
+                    self.fits(m, mean_ms * ENGAGE)
+                        || (self.fits(m, mean_ms / PRESENT_NEAR) && self.fits(m, work_ms * SLOWER))
+                } else {
+                    self.fits(m, work_ms * SLOWER)
+                }
+            };
+            let slower = divisors(refresh_hz).find(|&m| m > n && self.open(m) && fits_slower(m));
             // Frames slower than every even pace fall back to plain vsync.
             match slower.or((n > 1).then_some(1)) {
                 Some(m) => {
@@ -318,6 +343,26 @@ fn refresh_hz() -> Option<f32> {
         .filter(|hz| (20. ..=1000.).contains(hz))
 }
 
+/// The mean frame interval of a second without its isolated hitches: the
+/// longest [`OUTLIERS`] intervals of [`OUTLIER_MS`] or more are left out.
+/// Missed refreshes (one or two extra periods) still count, so a load that
+/// slips regularly still does not hold its pace.
+pub fn robust_mean(intervals: &[f32]) -> f32 {
+    let mut top = [0f32; OUTLIERS];
+    for &v in intervals {
+        if v >= OUTLIER_MS && v > top[OUTLIERS - 1] {
+            top[OUTLIERS - 1] = v;
+            top.sort_by(|a, b| b.total_cmp(a));
+        }
+    }
+    let dropped = top.iter().filter(|&&v| v > 0.).count();
+    let sum = intervals.iter().sum::<f32>();
+    if dropped >= intervals.len() {
+        return sum / intervals.len().max(1) as f32;
+    }
+    (sum - top.iter().sum::<f32>()) / (intervals.len() - dropped) as f32
+}
+
 fn percentile(values: &mut [f32], p: f32) -> f32 {
     values.sort_by(f32::total_cmp);
     values[((values.len() - 1) as f32 * p).round() as usize]
@@ -330,64 +375,82 @@ fn pace(
     windows: Query<&Window, With<PrimaryWindow>>,
     _main: NonSendMarker,
 ) {
-    let state = &mut *state;
-    let now = Instant::now();
-    let acquire = crate::frame_split::last_acquire_ms();
-    if let Some(last) = state.last {
-        let interval = (now - last).as_secs_f32() * 1000.;
-        if interval < HITCH_MS {
-            state.intervals.push(interval);
-            state.work.push(frame_work(interval, state.slept.as_secs_f32() * 1000., acquire));
-        }
-    }
-    state.last = Some(now);
-    let start = *state.second.get_or_insert(now);
-    if now - start >= Duration::from_secs(1) {
-        state.second = Some(now);
-        if state.anchor.count > 0 {
-            println!("refresh_pace anchors={} acquire_ms={acquire:.2} pace_hz={:?}", state.anchor.count, state.pace_hz());
-            state.anchor.count = 0;
-        }
-        let refresh = refresh_hz();
-        if refresh.map(f32::round) != state.refresh_hz.map(f32::round) {
-            println!("refresh_pace display_hz={refresh:?} was={:?} enabled={}", state.refresh_hz, state.enabled);
-        }
-        state.refresh_hz = refresh;
-        let vsync = windows.iter().next().is_none_or(|w| {
+    let vsync = || {
+        windows.iter().next().is_none_or(|w| {
             matches!(w.present_mode, PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync)
-        });
-        let before = state.pace_hz();
-        match refresh {
-            Some(hz) if state.enabled && vsync && !state.intervals.is_empty() => {
-                let mean = state.intervals.iter().sum::<f32>() / state.intervals.len() as f32;
-                let work = percentile(&mut state.work, 0.9);
-                state.pacer.second(hz, mean, work);
-                let after = state.pace_hz();
-                if after != before {
-                    println!(
-                        "refresh_pace display_hz={hz:.2} pace_hz={} mean_ms={mean:.2} work_p90_ms={work:.2} cap_hz={:?}",
-                        after.map_or("vsync".into(), |p| format!("{p:.2}")),
-                        state.cap_hz
-                    );
-                }
-            }
-            _ => state.pacer = Pacer::default(),
-        }
-        state.intervals.clear();
-        state.work.clear();
-    }
-    let Some(hz) = state.target_hz() else {
-        state.due = None;
-        state.slept = Duration::ZERO;
-        return;
+        })
     };
-    let period = Duration::from_secs_f32(1. / hz);
-    let (sleep, next) = crate::render_scale::pace(now, state.due, period);
+    let sleep = state.frame(Instant::now(), crate::frame_split::last_acquire_ms(), refresh_hz, vsync);
     if !sleep.is_zero() {
         std::thread::sleep(sleep);
     }
-    state.slept = sleep;
-    state.due = Some(state.anchor.next(next, acquire, period));
+}
+
+impl RefreshPace {
+    /// One frame ending at `now` whose drawable wait was `acquire` ms:
+    /// measures it, decides once a second (`refresh` reads the display
+    /// rate, `vsync` whether the present mode waits for it) and returns the
+    /// sleep to the pace.
+    fn frame(
+        &mut self,
+        now: Instant,
+        acquire: f32,
+        refresh: impl FnOnce() -> Option<f32>,
+        vsync: impl FnOnce() -> bool,
+    ) -> Duration {
+        let state = self;
+        if let Some(last) = state.last {
+            let interval = (now - last).as_secs_f32() * 1000.;
+            if interval < HITCH_MS {
+                state.intervals.push(interval);
+                state.work.push(frame_work(interval, state.slept.as_secs_f32() * 1000., acquire));
+            }
+        }
+        state.last = Some(now);
+        let start = *state.second.get_or_insert(now);
+        if now - start >= Duration::from_secs(1) {
+            state.second = Some(now);
+            if state.anchor.count > 0 {
+                println!("refresh_pace anchors={} acquire_ms={acquire:.2} pace_hz={:?}", state.anchor.count, state.pace_hz());
+                state.anchor.count = 0;
+            }
+            let refresh = refresh();
+            if refresh.map(f32::round) != state.refresh_hz.map(f32::round) {
+                println!("refresh_pace display_hz={refresh:?} was={:?} enabled={}", state.refresh_hz, state.enabled);
+            }
+            state.refresh_hz = refresh;
+            let vsync = vsync();
+            let before = state.pace_hz();
+            match refresh {
+                Some(hz) if state.enabled && vsync && !state.intervals.is_empty() => {
+                    let mean = robust_mean(&state.intervals);
+                    let work = percentile(&mut state.work, 0.9);
+                    state.pacer.second(hz, mean, work);
+                    let after = state.pace_hz();
+                    if after != before {
+                        println!(
+                            "refresh_pace display_hz={hz:.2} pace_hz={} mean_ms={mean:.2} work_p90_ms={work:.2} cap_hz={:?}",
+                            after.map_or("vsync".into(), |p| format!("{p:.2}")),
+                            state.cap_hz
+                        );
+                    }
+                }
+                _ => state.pacer = Pacer::default(),
+            }
+            state.intervals.clear();
+            state.work.clear();
+        }
+        let Some(hz) = state.target_hz() else {
+            state.due = None;
+            state.slept = Duration::ZERO;
+            return Duration::ZERO;
+        };
+        let period = Duration::from_secs_f32(1. / hz);
+        let (sleep, next) = crate::render_scale::pace(now, state.due, period);
+        state.slept = sleep;
+        state.due = Some(state.anchor.next(next, acquire, period));
+        sleep
+    }
 }
 
 /// Paces this app's frames (`mode` from `[video] refresh_pacing`, `cap_hz`
@@ -477,6 +540,100 @@ mod tests {
         assert_eq!(run(&mut p, 120., 2, 15.3, 15.3), 60.);
         assert_eq!(run(&mut p, 120., 43, 16.7, 6.), 60.);
         assert_eq!(run(&mut p, 120., 1, 16.7, 6.), 120.);
+    }
+
+    #[test]
+    fn robust_mean_leaves_out_isolated_hitches_only() {
+        let mut v = vec![16.7f32; 58];
+        v.push(150.);
+        assert!((robust_mean(&v) - 16.7).abs() < 1e-3);
+        // Two hitches go, a third stays.
+        v.extend([120., 90.]);
+        let three = robust_mean(&v);
+        assert!((three - (16.7 * 58. + 90.) / 59.).abs() < 1e-3, "{three}");
+        // Missed refreshes (33 ms) are not hitches.
+        let slips = [16.7, 33.3, 16.7, 33.3];
+        assert!((robust_mean(&slips) - 25.).abs() < 1e-3);
+        // Every frame long: still counted.
+        assert!((robust_mean(&[60.; 16]) - 60.).abs() < 1e-3);
+        assert!((robust_mean(&[80., 80.]) - 80.).abs() < 1e-3);
+    }
+
+    /// Drives the interactive pacing path ([`RefreshPace::frame`], as the
+    /// `pace` system does each frame) on a simulated 120 Hz vsync display:
+    /// each frame works `work(window)` ms, sleeps what the pacer returns
+    /// and ends on the next refresh. Returns the paced rate after each
+    /// one-second window.
+    fn simulate(windows: usize, work: impl Fn(usize, usize) -> f32) -> Vec<Option<f32>> {
+        let period = 1000. / 120.;
+        let start = Instant::now();
+        let mut p = RefreshPace::new(Mode::On, None);
+        let (mut t, mut sleep, mut window, mut frame) = (0f32, 0f32, 0usize, 0usize);
+        let mut paced = Vec::new();
+        while window < windows {
+            let w = work(window, frame);
+            t = ((t + sleep + w) / period - 1e-3).ceil() * period;
+            let second = p.second;
+            let now = start + Duration::from_secs_f32(t / 1000.);
+            sleep = p.frame(now, 0., || Some(120.), || true).as_secs_f32() * 1000.;
+            frame += 1;
+            if second.is_some() && p.second != second {
+                paced.push(p.pace_hz());
+                window += 1;
+                frame = 0;
+            }
+        }
+        paced
+    }
+
+    /// Owner Mac traces of v0.1.1 (F1111): paced at 60 on 120 Hz, a second
+    /// a little over (mean 18-19 ms) beside a second with one 113-209 ms
+    /// frame dropped pacing to vsync for 20-80 s. Without its hitch that
+    /// second holds 60; two seconds over in a row still leave it.
+    #[test]
+    fn one_hitch_beside_a_marginal_second_keeps_60() {
+        // 11 ms frames; every fourth frame of window 8 takes 20 ms.
+        let marginal = |frame: usize| if frame % 4 == 3 { 20. } else { 11. };
+        let paced = simulate(14, |window, frame| match window {
+            8 => marginal(frame),
+            9 if frame == 30 => 150.,
+            _ => 11.,
+        });
+        assert_eq!(paced[7], Some(60.), "{paced:?}");
+        assert!(paced[8..].iter().all(|&p| p == Some(60.)), "{paced:?}");
+        // The control: two marginal seconds in a row do leave 60.
+        let paced = simulate(12, |window, frame| match window {
+            8 | 9 => marginal(frame),
+            _ => 11.,
+        });
+        assert_eq!(paced[7], Some(60.), "{paced:?}");
+        assert_eq!(paced[9], None, "{paced:?}");
+    }
+
+    /// Owner Mac traces of v0.1.1 (F1111), Istanbul at 120 Hz: the countdown
+    /// at vsync, 18.6 ms mean with 6.4 ms of work (the rest a drawable
+    /// wait), paces at 60, where the same frames delivered 16.3 ms. A
+    /// GPU-bound 25 ms frame stays at vsync, and a pace that does not hold
+    /// still backs off.
+    #[test]
+    fn a_drawable_queue_at_vsync_paces_at_60() {
+        let mut p = Pacer::default();
+        assert_eq!(run(&mut p, 120., 2, 18.6, 6.4), 120.);
+        assert_eq!(run(&mut p, 120., 1, 18.6, 6.4), 60.);
+        assert_eq!(run(&mut p, 120., 19, 16.3, 6.7), 60.);
+        // Past the near band: the mean decides, as before.
+        let mut p = Pacer::default();
+        assert_eq!(run(&mut p, 120., 20, 25., 5.), 120.);
+        // Work that does not fit 60 with room stays at vsync.
+        let mut p = Pacer::default();
+        assert_eq!(run(&mut p, 120., 20, 18.6, 15.5), 120.);
+        // Paced but not holding (the GPU was the wait): back to vsync, and
+        // 60 is tried again only after the back-off.
+        let mut p = Pacer::default();
+        assert_eq!(run(&mut p, 120., 3, 18.6, 6.4), 60.);
+        assert_eq!(run(&mut p, 120., 2, 19.5, 6.4), 120.);
+        assert_eq!(run(&mut p, 120., 19, 18.6, 6.4), 120.);
+        assert_eq!(run(&mut p, 120., 3, 18.6, 6.4), 60.);
     }
 
     #[test]

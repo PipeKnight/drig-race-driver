@@ -1,25 +1,100 @@
+#ifdef GRID_STATIC_SCENERY_CHEAP
+#import grid::static_scenery_cheap::{LoadingLight, cheap_diffuse, cheap_irradiance, cheap_output}
+#endif
+#ifdef OBJECT_COVERAGE_QUARTER
+#import bevy_pbr::pbr_bindings::material
+#import grid::object_cutout::{camera_mesh_alpha, CAMERA_CUTOUT}
+#endif
+#ifdef GRID_OBJECT_SAMPLE_RAIL
+#import grid::object_samples::{ObjectSampleOutput, object_sample_output}
+#endif
+
 // Forward raw4x / strict-quarter1x coverage adaptation. PBR RGB follows pinned Bevy0.19.1.
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_view_bindings::{view, lights},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_UNLIT_BIT},
+    shadows::fetch_directional_shadow,
     decal::clustered::apply_decals,
 }
+#import bevy_render::color_operations as mesh_colour
+
+struct Terms {
+    sun: vec4<f32>,
+    direction: vec4<f32>,
+    ambient: vec4<f32>,
+    back: vec4<f32>,
+    specular: vec4<f32>,
+    specular_direction: vec4<f32>,
+    lobe: vec4<f32>,
+    fog: vec4<f32>,
+    controls: vec4<f32>,
+    environment: vec4<f32>,
+    night: vec4<f32>,
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> light: Terms;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var specular_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var specular_sampler: sampler;
+
+fn mesh_sun_visibility(surface: PbrInput) -> f32 {
+    if lights.n_directional_lights > 0u
+        && (surface.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+        && (lights.directional_lights[0].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+        let depth = (view.view_from_world * surface.world_position).z;
+        return fetch_directional_shadow(0u, surface.world_position, surface.world_normal,
+                                        depth, surface.frag_coord.xy);
+    }
+    return 1.0;
+}
+
+#ifdef GRID_STATIC_SCENERY_CHEAP
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var<uniform> loading: LoadingLight;
+#endif
+
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
+#ifdef GRID_OBJECT_SAMPLE_RAIL
+    -> ObjectSampleOutput
+#else
+    -> FragmentOutput
+#endif
+{
+#ifdef GRID_STATIC_SCENERY_CHEAP
+    let diffuse = cheap_diffuse(in.uv);
+    let normal = select(-in.world_normal, in.world_normal, is_front);
+    let lobe = cheap_irradiance(loading, normal);
+    let rgb = lobe[0] + lobe[1] * loading.ambient.w;
+    return cheap_output(mesh_colour::linear_to_srgb(max(diffuse.rgb, vec3f(0.0))) * rgb, diffuse.a);
+#else
 #ifdef VISIBILITY_RANGE_DITHER
     // Ornament level fades (ornament_lod.rs), as Bevy's own fragments do.
     pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     // Specialize removes ONLY ALPHA_TO_COVERAGE remap define; hardware A2C stays on.
     var pbr = pbr_input_from_standard_material(in, is_front);
-    let raw_alpha = pbr.material.base_color.a;
+    var raw_alpha = pbr.material.base_color.a;
     // Explicit source-colour GREATER0; do not call Opaque/Mask alpha_discard.
 #ifdef OBJECT_COVERAGE_QUARTER
-    // Saved cheap mask16 strictGREATER.25 coverage; ordinary PBR RGB retained.
-    if raw_alpha <= 0.25 { discard; }
+#ifdef VERTEX_UVS_A
+#ifdef STANDARD_MATERIAL_BASE_COLOR_UV_B
+    let source_uv = in.uv_b;
+#else
+    let source_uv = in.uv;
+#endif
+    raw_alpha = material.base_color.a * camera_mesh_alpha(source_uv, in.position.w);
+#ifdef VERTEX_COLORS
+    raw_alpha *= in.color.a;
+#endif
+#endif
+#ifndef GRID_OBJECT_SAMPLE_RAIL
+    if raw_alpha <= CAMERA_CUTOUT { discard; }
+#endif
 #else
     if raw_alpha <= 0.0 { discard; }
 #endif
@@ -31,7 +106,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = pbr.material.base_color;
     }
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+#ifdef VERTEX_UVS_A
+    if light.direction.w > 0.0 && (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+        let normal = select(-in.world_normal, in.world_normal, is_front);
+        let angle = dot(normal, light.direction.xyz);
+        let visibility = mesh_sun_visibility(pbr);
+        let direct = light.sun.rgb * saturate(angle) * mix(1.0, visibility, light.sun.w);
+        let fill = light.controls.z * (light.ambient.rgb + light.back.rgb * (0.5 * (1.0 - angle)));
+        let specular = textureSample(specular_map, specular_sampler, in.uv).g * light.lobe.w;
+        let reflected = reflect(-pbr.V, normal);
+        let highlight = light.specular.rgb * light.lobe.z * specular * visibility
+            * pow(saturate(dot(reflected, light.specular_direction.xyz)), mix(light.lobe.x, light.lobe.y, specular));
+        let albedo = mesh_colour::linear_to_srgb(max(pbr.material.base_color.rgb, vec3(0.0)));
+        let range = distance(pbr.world_position.xyz, view.world_position.xyz);
+        let haze = saturate((range - 30.0) * light.controls.x) * light.fog.w;
+        let colour = mix(albedo * (direct + fill) + highlight, light.fog.rgb, haze);
+        pbr.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+        let lit = main_pass_post_lighting_processing(pbr, vec4(mesh_colour::srgb_to_linear(max(colour, vec3(0.0))), raw_alpha));
+        out.color = mix(out.color, lit, light.direction.w);
+    }
+#endif
     // Guard excludes PREMULTIPLY_ALPHA. Keep coverage independent of fog/post alpha.
     out.color.a = raw_alpha;
+#ifdef GRID_OBJECT_SAMPLE_RAIL
+    return object_sample_output(out.color);
+#else
     return out;
+#endif
+#endif
 }

@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import struct
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import ANALYSIS, private
 from validate_body_event_consumer import ROOT, PROBE_SHA, corpus, digest, expected, pack
 

@@ -90,10 +90,22 @@ final class GridImporter {
     static final class Manifest {
         final String version;
         final List<Entry> entries;
+        private final Map<Long, Entry> executables;
 
-        Manifest(String version, List<Entry> entries) {
+        Manifest(String version, List<Entry> entries, Map<Long, Entry> executables) {
             this.version = version;
             this.entries = Collections.unmodifiableList(entries);
+            this.executables = Collections.unmodifiableMap(executables);
+        }
+
+        Manifest forExecutableSize(long size) {
+            Entry executable = executables.get(size);
+            if (executable == null || entries.contains(executable)) {
+                return this;
+            }
+            List<Entry> selected = new ArrayList<>(entries);
+            selected.replaceAll(entry -> entry.path.equals(EXE) ? executable : entry);
+            return new Manifest(version, selected, executables);
         }
 
         long totalBytes() {
@@ -114,6 +126,7 @@ final class GridImporter {
      * version &lt;hex&gt;
      * &lt;size&gt;\t&lt;sha256&gt;\t&lt;path relative to the GRID folder&gt;
      * </pre>
+     * Additional grid.exe rows are alternative builds, matched by size.
      */
     static Manifest parse(Reader reader) throws IOException {
         BufferedReader lines = new BufferedReader(reader);
@@ -131,6 +144,7 @@ final class GridImporter {
         }
         String version = versionLine.substring(8).trim();
         List<Entry> entries = new ArrayList<>();
+        Map<Long, Entry> executables = new HashMap<>();
         String line;
         int number = 2;
         while ((line = lines.readLine()) != null) {
@@ -153,12 +167,21 @@ final class GridImporter {
                 throw new IOException("import.txt line " + number + ": bad size or hash");
             }
             checkPath(fields[2], number);
-            entries.add(new Entry(fields[2], size, sha));
+            Entry entry = new Entry(fields[2], size, sha);
+            if (entry.path.equals(EXE)) {
+                if (executables.putIfAbsent(size, entry) != null) {
+                    throw new IOException("import.txt line " + number + ": repeated grid.exe size");
+                }
+                if (executables.size() > 1) {
+                    continue;
+                }
+            }
+            entries.add(entry);
         }
         if (entries.isEmpty()) {
             throw new IOException("import.txt: no files");
         }
-        return new Manifest(version, entries);
+        return new Manifest(version, entries, executables);
     }
 
     /** Relative, '/'-separated, no empty, "." or ".." segment: stays inside Grid/. */
@@ -256,9 +279,13 @@ final class GridImporter {
 
     /** What the picked folder lacks; empty lists mean the copy can start. */
     static final class Check {
+        final Manifest manifest;
         final List<String> missing = new ArrayList<>();
-        /** "path (found N bytes, need M)". */
         final List<String> wrongSize = new ArrayList<>();
+
+        Check(Manifest manifest) {
+            this.manifest = manifest;
+        }
 
         boolean ok() {
             return missing.isEmpty() && wrongSize.isEmpty();
@@ -266,17 +293,54 @@ final class GridImporter {
     }
 
     static Check check(Resolver resolver, Manifest manifest) throws IOException {
-        Check check = new Check();
-        for (Entry entry : manifest.entries) {
+        Node executable = resolver.find(EXE);
+        long exeSize = executable == null ? -1 : executable.size;
+        if (executable != null && exeSize < 0 && manifest.executables.size() > 1) {
+            exeSize = measureSize(resolver, executable, Collections.max(manifest.executables.keySet()));
+        }
+        Manifest selected = manifest.forExecutableSize(exeSize);
+        Check check = new Check(selected);
+        for (Entry entry : selected.entries) {
             Node node = resolver.find(entry.path);
             if (node == null) {
                 check.missing.add(entry.path);
-            } else if (node.size >= 0 && node.size != entry.size) {
-                check.wrongSize.add(entry.path + " (found " + node.size + " bytes, need "
-                        + entry.size + ")");
+                continue;
+            }
+            long foundSize = entry.path.equals(EXE) ? exeSize : node.size;
+            if (foundSize >= 0 && foundSize != entry.size) {
+                String expected = Long.toString(entry.size);
+                if (entry.path.equals(EXE) && selected.executables.size() > 1) {
+                    List<Long> sizes = new ArrayList<>(selected.executables.keySet());
+                    Collections.sort(sizes);
+                    expected = sizes.toString();
+                }
+                check.wrongSize.add(entry.path + " (found " + foundSize + " bytes, need "
+                        + expected + ")");
             }
         }
         return check;
+    }
+
+    /** Some document providers omit the size. Read at most one byte past the largest supported file. */
+    private static long measureSize(Resolver resolver, Node file, long maxSize) throws IOException {
+        byte[] buffer = new byte[1 << 16];
+        long read = 0;
+        try (InputStream input = resolver.open(file)) {
+            while (read <= maxSize) {
+                int count = input.read(buffer, 0, (int) Math.min(buffer.length, maxSize - read + 1));
+                if (count < 0) {
+                    break;
+                }
+                read += count;
+            }
+        }
+        return read;
+    }
+
+    /** Use the edition already copied when showing the resume estimate. */
+    static Manifest resumeManifest(File dataDir, Manifest manifest) {
+        File exe = new File(new File(dataDir, GRID), EXE);
+        return manifest.forExecutableSize(exe.length());
     }
 
     /** The version of the last complete import, or null. */

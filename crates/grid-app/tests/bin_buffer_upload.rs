@@ -15,7 +15,9 @@ use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
+use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::settings::{RenderCreation, RenderResources};
 use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
 use std::sync::{Arc, Mutex};
@@ -42,7 +44,7 @@ struct Scene {
     light: Entity,
 }
 
-fn new_scene() -> Scene {
+fn new_scene(resources: Option<RenderResources>) -> Scene {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -52,6 +54,7 @@ fn new_scene() -> Scene {
                 ..default()
             })
             .set(RenderPlugin {
+                render_creation: resources.map_or_else(RenderCreation::default, RenderCreation::Manual),
                 synchronous_pipeline_compilation: true,
                 ..default()
             })
@@ -234,12 +237,15 @@ fn settle(scene: &mut Scene) {
     }
 }
 
-fn fresh_render(items: &[Item], shadows: bool) -> Vec<u8> {
-    let mut scene = new_scene();
+fn fresh_render(items: &[Item], shadows: bool, resources: &RenderResources) -> Vec<u8> {
+    let mut scene = new_scene(Some(resources.clone()));
     set_shadows(&mut scene, shadows);
     apply(&mut scene, items);
     settle(&mut scene);
-    frames(&mut scene, 1).remove(0)
+    let image = frames(&mut scene, 1).remove(0);
+    drop(scene);
+    resources.0.poll(wgpu::PollType::wait_indefinitely()).expect("fresh-render device idle");
+    image
 }
 
 /// Pixels whose largest channel difference exceeds 2.
@@ -300,7 +306,21 @@ fn bin_buffers_follow_scene_changes() {
         ("s0 again", s0, true),
     ];
 
-    let mut scene = new_scene();
+    let mut scene = new_scene(None);
+    // Keep an independent render world and its own bin buffers for each
+    // reference, but reuse the device as the hosted front end does. Repeated
+    // NVIDIA device creation/destruction crashed this test under suite load.
+    let main = scene.app.world();
+    let render = scene.app.sub_app(bevy::render::RenderApp).world();
+    let resources = RenderResources(
+        main.resource::<RenderDevice>().clone(),
+        main.resource::<RenderQueue>().clone(),
+        main.resource::<RenderAdapterInfo>().clone(),
+        main.resource::<RenderAdapter>().clone(),
+        render.resource::<RenderInstance>().clone(),
+        #[cfg(feature = "dlaa")]
+        render.resource::<bevy::render::renderer::raw_vulkan_init::AdditionalVulkanFeatures>().clone(),
+    );
     apply(&mut scene, &states[0].1);
     settle(&mut scene);
     let mut previous: Option<Vec<u8>> = None;
@@ -313,7 +333,7 @@ fn bin_buffers_follow_scene_changes() {
         let got = frames(&mut scene, 3);
         settle(&mut scene);
         let later = frames(&mut scene, 1).remove(0);
-        let want = fresh_render(items, *shadows);
+        let want = fresh_render(items, *shadows, &resources);
         if let Some(previous) = &previous {
             assert!(
                 differing(&got[2], previous) > 20,

@@ -12,9 +12,11 @@ use grid_tools::{
     audio_pacing::Paced,
     engine_audio_continuous::BLOCK,
     source_vehicle::{DELTA, Runtime},
-    tyre_audio::{self, Bank, Driver, Inputs, Mixer, VOICES, Voice},
+    tyre_audio::{self, Bank, Driver, Inputs, KICK, Mixer, ROLL, SKID, VOICES, Voice},
+    voice_pool::{IMPORTANT, UNIMPORTANT},
 };
 use super::stereo::{Pan, Stereo};
+use super::voice_pool::{self, Kind, VoicePool};
 use std::{
     sync::{
         Arc, Mutex,
@@ -50,6 +52,17 @@ pub(crate) struct TyreSound {
     /// Each car's driver while a replay is shown, run once per crossed replay
     /// tick on its replayed words (`replay::ReplayedWords`).
     replay_drivers: Vec<Driver>,
+    /// Each car's voices in the shared voice pool.
+    pooled: Vec<[[Pooled; VOICES]; 4]>,
+}
+/// One tyre voice's state in the shared voice pool.
+#[derive(Clone, Copy, Default)]
+struct Pooled {
+    /// The voice's start (`Voice::generation`) last seen.
+    generation: Option<u32>,
+    /// A skid that lost its channel: 44FE60 starts it again only on the next
+    /// surface change (a new generation).
+    lost: bool,
 }
 impl TyreSound {
     fn new(bank: Arc<Bank>, table: Option<Arc<Table>>) -> Self {
@@ -62,6 +75,7 @@ impl TyreSound {
             audible: Arc::new(AtomicBool::new(false)),
             last: None,
             replay_drivers: Vec::new(),
+            pooled: Vec::new(),
         }
     }
     fn driver(&self, car: usize) -> Driver {
@@ -146,6 +160,7 @@ pub(crate) fn install(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>)
 }
 /// `install` without the device playback (the race-start mix test).
 pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>) {
+    voice_pool::install(app);
     app.insert_resource(TyreSound::new(bank, table))
         .add_systems(Startup, start)
         .add_systems(FixedUpdate, tick.after(super::drive_tick))
@@ -286,12 +301,77 @@ fn pose_of(physical: &[u32]) -> [f32; 16] {
     std::array::from_fn(|i| physical.get(0x1d0 / 4 + i).map_or(0., |w| f32::from_bits(*w)))
 }
 
+/// Car `car`'s sounding tyre voices ask the shared voice pool for channels
+/// (docs/AUDIO_RESEARCH.md §45): the loops are held at their full level
+/// (voice + group + distance), the kick-up starts as a one-shot; a voice
+/// without a channel is silenced through its backend level. The player's
+/// tyres are Important, the opponents' Unimportant (4492D0, 449270). A lost
+/// roll, peel, slide or scrub asks again every tick; a lost skid only on its
+/// next start; a lost kick-up is gone.
+fn pool_voices(
+    pool: &mut VoicePool,
+    pooled: &mut [[Pooled; VOICES]; 4],
+    bank: &Bank,
+    car: usize,
+    voices: &Voices,
+    levels: &mut Levels,
+) {
+    use grid_tools::audio_mix::{AI, SKIDS, WHEELS};
+    let priority = if car == 0 { IMPORTANT } else { UNIMPORTANT };
+    for (w, ((targets, buses), states)) in voices.iter().zip(levels.iter_mut()).zip(pooled.iter_mut()).enumerate() {
+        for (v, ((voice, bus), state)) in targets.iter().zip(buses.iter_mut()).zip(states.iter_mut()).enumerate() {
+            let key = voice_pool::key(Kind::Tyre, car, (w * VOICES + v) as u64);
+            let Some(index) = voice.sample else {
+                pool.release(key);
+                *state = Pooled::default();
+                continue;
+            };
+            let group = match (car, v) {
+                (1.., _) => AI,
+                (_, ROLL | KICK) => WHEELS,
+                _ => SKIDS,
+            } as u8;
+            let level = voice.volume_db + *bus;
+            let new = state.generation != Some(voice.generation);
+            state.generation = Some(voice.generation);
+            if v == KICK {
+                if new {
+                    let seconds = bank.samples.get(index).map_or(0., |pcm| pcm.len() as f32)
+                        / bank.rates.get(index).map_or(1., |&r| r.max(1) as f32)
+                        / voice.pitch.clamp(0.5, 2.);
+                    pool.start_shot(key, priority, group, level, seconds);
+                } else if !pool.playing(key) {
+                    *bus = f32::NEG_INFINITY;
+                }
+                continue;
+            }
+            if new {
+                state.lost = false;
+            }
+            if state.lost {
+                *bus = f32::NEG_INFINITY;
+                continue;
+            }
+            pool.hold(key, priority, group, level);
+            if !pool.allowed(key) {
+                *bus = f32::NEG_INFINITY;
+                if v == SKID {
+                    state.lost = true;
+                    pool.release(key);
+                }
+            }
+        }
+    }
+}
+
 fn audibility(
-    sound: Res<TyreSound>,
+    mut sound: ResMut<TyreSound>,
     driving: Res<super::Driving>,
     engine: Option<Res<super::engine_sound::EngineSound>>,
     listening: super::engine_sound::Listening,
+    mut pool: ResMut<VoicePool>,
 ) {
+    let sound = &mut *sound;
     let (trim, camera, modes) = (listening.trim(), listening.camera(), listening.modes());
     // A replay is heard from its replayed cars, at the replay level.
     let replay = listening.replay_session().filter(|s| !s.words.is_empty());
@@ -325,6 +405,14 @@ fn audibility(
                 _ => Vec3::new(pose[12], pose[13], pose[14]),
             };
             pan.set(if car == 0 { car_ear.gains(at) } else { listening.heard(ear, at) });
+        }
+        let mut levels = levels;
+        if sound.pooled.len() <= car {
+            sound.pooled.resize(car + 1, Default::default());
+        }
+        let drivers = if replay.is_some() && !sound.replay_drivers.is_empty() { &sound.replay_drivers } else { &sound.drivers };
+        if let Some(driver) = drivers.get(car) {
+            pool_voices(&mut pool, &mut sound.pooled[car], &sound.bank, car, &driver.voices(), &mut levels);
         }
         if let Ok(mut frame) = shared.lock() {
             frame.levels = levels;

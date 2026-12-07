@@ -2,6 +2,8 @@
 import argparse,json,re,subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_standard_properties import GAME,digest,ROOT
 from validate_binxml import entries
 from validate_surface_mechanics import encode

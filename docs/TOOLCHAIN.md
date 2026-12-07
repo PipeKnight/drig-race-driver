@@ -92,6 +92,34 @@ change against the amended commit. `git rebase` replays commits without them. Do
 with `--no-verify`. If a rule is wrong for a real case, change `check_commit.py` and its
 self-test in the same commit.
 
+Concluding a merge, a cherry-pick or a rebase stop with `git commit` runs the hooks too. While
+such an operation is in progress, `tools/log_entry.py check --fix` only resolves and stages the
+`log/`, `log/INDEX.md` and `PROJECT_LOG.md` conflicts, then stops with "a rebase or merge is in
+progress": numbering and renumbering wait for push_main, which runs `check --fix` on the
+finished commit. The hook's plain `check` then checks the resolved state that is about to be
+committed, so the concluding commit passes when that state is valid and is refused when, for
+example, an entry number holds another entry than on origin/main. (Until the log entry "Commit
+hook refused merge conclusions" the plain check refused every commit while `MERGE_HEAD` or a
+rebase existed.) `git rebase --continue` itself does not run pre-commit.
+
+Owner-PR merges keep the PR's commits, so GitHub shows the PR as merged (never re-squash them
+into a new commit). In a temporary worktree on origin/main:
+
+```
+git fetch origin pull/N/head:refs/pr/N
+git merge --no-ff refs/pr/N                       # log/ conflicts: py -I tools/log_entry.py check --fix
+git commit                                        # only when the merge stopped; owner identity, hooks run
+git config --worktree rebase.rebaseMerges true    # push_main's rebase then keeps the merge
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1
+```
+
+`rebase.rebaseMerges` makes push_main's `git rebase origin/main` replay the merge commit instead
+of flattening it; if main moved and the replayed merge conflicts in `log/` again, push_main
+resolves it with `check --fix` as for any rebase stop. A PR entry whose number main already
+holds is renumbered by `check --fix` (main's entry keeps the number). Do not use
+`git merge -s ours` plus a separate content commit as a workaround: a replayed `ours` merge
+conflicts again.
+
 Measured on 2026-11-20 (this PC): the self-test makes 18 commits in about 21 s, about 1.2 s per
 commit including the git calls. Most of that is Python start-up and PowerShell for `.ps1` files.
 
@@ -214,8 +242,12 @@ rendering errors); it passed `--view start`, which has no skinned mesh in frame.
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
 
-Not covered by any tier, as before: the Android build (`tools\build_android.ps1 -Clippy` checks
-the `cfg(target_os = "android")` code) and the real app (`tools\build_gate.ps1`).
+Android Clippy (L11, F1118). Wherever the render smoke
+runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold
+(`android-clippy`, limit 20 min), so `cfg(target_os = "android")` code is compiled before a
+push; F779's Android E0425 had passed every tier. Without the Android tools the step says
+"skipped (no Android tools)"; GRID_PREPUSH_ANDROID=0 skips it on purpose. Still not covered:
+the APK packaging and the real app (`tools\build_gate.ps1`).
 
 **Measured** (21 October 2026, this PC, other sessions building; logs in this worktree's
 `local/prepush/`):
@@ -368,6 +400,10 @@ change touches (BOM and CRLF kept), stages all of it and prints
 `numbered Fnew-<slug> -> F<n>: log/F<nnnn>.md`. Two sessions no longer take the same number, so
 the rebase conflict on `log/` and the renumbering of mentions disappear. An old push_main still
 works: its `check --fix` call numbers the file and its amend commits the staged result.
+Only new- files that git tracks (staged or committed) are checked and numbered. An untracked
+draft, such as a session's entry for its next item, gets the note "not tracked by git ... left
+unnumbered", and push_main stages only the files `check --fix` created, so the draft stays out of
+the pushed commit (F1118; both self-tests cover it).
 `new --numbered` (or `--number N`) keeps the old behaviour. Self-test:
 `py -I tools/log_entry_test.py`.
 
@@ -424,6 +460,15 @@ the duration of a build; Windows closes the handle when the holder dies, so a cr
 a stuck lock (a leftover file of a dead pid is reported as stale and taken over). Waiters queue
 in `C:\cargo-build\build-lock\queue\` first come first served (entries of dead pids are
 dropped) and print their queue position and the holder (pid, purpose, checkout, minutes).
+Records go through `ConvertFrom-BuildLockJson`, which turns the DateTime values PowerShell 7's
+ConvertFrom-Json makes of ISO strings back into the written strings: before, every record looked
+dead under pwsh (which Codex runs scripts under), and a pwsh waiter deleted every live entry, its
+own included, 52,794 times in five minutes on 3 December; a requeue that hit a pending delete then
+failed with access denied and killed a push_main. A waiter never deletes its own entry; an unreadable entry
+older than 10 s is dropped only when the pid in its name (`<ticks>-<pid>.json`) is gone; entry
+writes retry for up to 5 s on an I/O or access error; and the watchdog and `.ps1` commands always
+start Windows PowerShell 5.1 (`$PSHOME` of pwsh has no powershell.exe). A waiter whose entry was
+removed anyway writes it again (history event `requeued`).
 prepush.ps1 takes it once per gate, from Clippy through the tests (F626), update_prototype.ps1 for its tests and build,
 build_android.ps1 around cargo ndk and Gradle, release_playable.ps1 around each APK build, and
 build_gate.ps1 for the perf phase (so locked builds wait instead of disturbing the CPU timing;
@@ -488,7 +533,11 @@ pass an explicit larger `-HoldMinutes`.
 `tools/build_lock_test.ps1` checks all of this against a temporary lock root (never the real one)
 and prints one verdict line: wrapper timeout with an orphaned grandchild (no survivors, exit 124,
 a `timeouts.log` line, lock free), a normal command, a nested holder, the watchdog of a holder
-that ignores its limit (`-Status` shows OVER LIMIT first), and a prepush-like step timeout.
+that ignores its limit (`-Status` shows OVER LIMIT first), a prepush-like step timeout, and
+`queue-robust`: a pwsh-shaped record (DateTime `pid_start`) counts as live once normalised, the
+own entry and an unreadable entry of a live pid survive `Get-BuildLockQueue` while one of a dead
+pid is removed, and an entry write during a pending delete (a plain write fails with access
+denied) succeeds once the other handle closes.
 
 
 **Lock board and hold history (F1051, 2026-12-01).** The owner wanted to see who holds each lock,
@@ -500,6 +549,7 @@ unchanged):
 |---|---|---|
 | `queued` | `Enter-BuildLock` after its queue entry | `queued_utc`, `priority` |
 | `acquired` | `Enter-BuildLock` | `wait_s`, `started_utc`, `deadline_utc` |
+| `requeued` | `Enter-BuildLock` that found its queue entry removed and wrote it again | none |
 | `released` | `Exit-BuildLock` | `hold_s`, `wait_s`, `exit_code`, `outcome`, gpu `build_overlap_s` |
 | `left-queue` | `Enter-BuildLock` giving up (`timed-out-in-queue`, `left-queue`), or a waiter that drops a dead entry (`dead-in-queue`) | `wait_s`, `note`/`cleared_by` |
 | `killed-at-limit` | the watchdog | `hold_s`, `killed`, `lock_free` |
@@ -530,6 +580,16 @@ come from `holds.log` as `released (outcome unknown)`, or `killed-at-limit` when
 in `timeouts.log` for that pid precedes the release by under 5 min; a `watchdog:` line without a
 matching event is a `killed-at-limit` row too. Self-tests: `py -I tools/lock_board_test.py`
 (synthetic roots, fake process table) and the `history` case of `tools/build_lock_test.ps1`.
+
+**Disk cap on acquisition (owner, 7 December 2026).** When a build, gpu or push lock is
+acquired (not a nested hold) and `C:\cargo-build\cap-build-dirs\stamp` is older than 30 min,
+`Enter-BuildLock` rewrites the stamp and starts `tools\cap_build_dirs.ps1 -Apply -Quiet` as a
+hidden detached process, before the holder joins its job object (so the cap run is never killed
+with the job). The holder pays one file check, and at most every 30 min one `Start-Process`;
+it never waits for the cap run. The cap run keeps the build dirs of every live lock holder and
+queue waiter. It is off under a test lock root (`GRID_BUILD_LOCK_ROOT`) and with
+`GRID_BUILD_CAP=0`. The hourly scheduled task "DRIG cap build dirs" covers cargo runs outside the
+lock. Rules and numbers: docs/DISK_USAGE.md section 9, "Size cap".
 
 ### Release (coordinator)
 
@@ -650,7 +710,9 @@ characteristics table comes from `local/` of the main checkout when the worktree
 | 4. front-end-loops | after the queue, alone: `grid-app --menu` going menu → loading → race → loading → menu 8 times in one process (`tools/front_end_loops.ps1`, docs/FRONT_END_FLOW.md section 5); skipped with `-SkipSmoke` | the host's verdict: over 48 MB or 40 handles of growth per race from the middle menu to the last, more threads than the middle menu's + 2, a change in the host's entity count, fewer than 5 menus, or an early exit |
 
 Not covered: the career screen (`launchers/Play GRID Career.cmd`; the career session's unattended
-`GRID_CAREER_AUTO` runs), the audio race-start test (car-series session) and Android.
+`GRID_CAREER_AUTO` runs), the audio race-start test (car-series session) and Android (F524). The
+APKs are rebuilt after the gate passes, but no part of the gate runs them (L12 of
+[LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 
 **Runtime.** full-4 (20 October 2026, F523 + this gate, 4 jobs, one other grid-app open):
 1084 s in all, perf 161 s, the memory race and 38 smoke runs 922 s; 52 checks, 0 failed, 4 xfail
@@ -663,8 +725,10 @@ memory are free (`-MinFreeGB`), so a loaded PC stretches the phase; `-Only REGEX
 scripted ticks, `-ReproRepeats` 2), `events` runs every launcher profile at full length (its
 laps or time limit; the Le Mans 24 Hours' 720 s first) in rounds with
 `GRID_SERIES_SEED = -SeedBase + round` until the deadline, and `soak` runs `grid-soak long`
-for `-SoakHours` (0 skips it). It fails like the smoke runs; a race that ends with its results
-passes. Timeouts allow 20 ticks/s plus 150 s, since a 500-body pile-up runs at about 21.
+for `-SoakHours` (0 skips it). It fails like the smoke runs; an event that ends with its results
+passes (a race's `drive_race_result`, or for a solo event such as drift the `drive_post_race`
+line with `stage=Results`; F1146). Both gate scripts hold a SystemRequired execution state
+while they run, since automatic idle sleep froze two night runs for 2.6 h (F1146). Timeouts allow 20 ticks/s plus 150 s, since a 500-body pile-up runs at about 21.
 `summary.md` is rewritten after each run; the logs of passing runs are trimmed. nightly-repro-1
 (19 min) reproduced the F514 manifold pause from `lemans-angular-13445` at tick 27782; F512
 had removed the angular pauses, and the other two repros ran into 514-body pile-ups.
@@ -728,8 +792,8 @@ A/B on 2026-12-02 01:00–01:37, the workspace suite of the full gate, one build
 - **Equally strict.** A target selection (`--lib`, `--bins`, `--bin`, `--test`) runs no doctests in
   either runner, so the gate's selector commands lose nothing. `--run-ignored all` is
   `--include-ignored`; `--no-fail-fast` keeps going after a failure; nextest exits 100 when a test
-  fails, so the step fails. Nextest retries nothing by default (no `.config/nextest.toml`), so a
-  flaky test still fails the gate.
+  fails, so the step fails. Nextest retries no test except the GPU-device tests below (two retries,
+  named in the step status), so any other flaky test still fails the gate.
 - **Faster:** 45 % less wall time for the test run (187.5 s → 103.6 s). libtest runs the 21 binaries
   one after another and the grid-app binary (1108 tests, 95 s) and grid-tools (427 tests, 70 s) one
   after the other; nextest runs every test as its own process, all binaries together.
@@ -746,8 +810,10 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
   output (it printed "Finished ... in 0.70s", nothing recompiled).
 - A run step whose command names its targets and ends in `-- --include-ignored` becomes
   `cargo nextest run <same selection> --run-ignored all`: test-workspace, test-grid-formats,
-  test-grid-tools, test-grid-tools-bins, test-grid-world. test-grid-app has no target selection
-  and runs grid_android's doctests, so it stays `cargo test`.
+  test-grid-tools, test-grid-tools-bins, test-grid-world, and since the GPU follow-up below also
+  test-grid-app (`--lib --bins --test *`). Its lib is a cdylib, which has no doctests, so the set
+  of tests is the same as plain `cargo test -p grid-app`; the old note that it ran grid_android's
+  doctests was wrong (its log has no Doc-tests section).
 - The step status reads nextest's `Summary [...] N tests run: N passed` line (`(N passed,
   M failed, nextest)`); the pass cache keys on the converted command, so the first gate after the
   switch reruns a step once.
@@ -757,12 +823,68 @@ How prepush uses it (`tools/prepush.ps1` header "Test runner"):
 - Fallback: without cargo-nextest (another PC, a fresh profile) the gate runs `cargo test` as
   before; `GRID_TEST_RUNNER=cargo` forces it (for a comparison or if nextest misbehaves).
 
+GPU-device tests run alone, with a bounded retry (`.config/nextest.toml`, F1090 follow-up,
+2 December 2026). After the switch, `grid-app::bin_buffer_upload bin_buffers_follow_scene_changes`
+aborted with 0xc0000005 in nearly every full gate (three of career13's, three of fervent-edison's
+on 2 December). WER event 1000 names the NVIDIA D3D12 user-mode driver `nvwgf2umx.dll`
+32.0.16.2101 at +0x804076/+0x8040b2, the same fault F922 moved out of the grid-app unit-test
+process. The test builds eight Bevy apps in one process: one stays alive, and seven fresh ones each
+open and drop a device. Beside the parallel suite, each device creation took 22–76 s instead of
+under 1 s, and the abort came after 165–281 s, when every other GPU test had long finished. The
+same signature also hit the test alone under the gpu lock (spatial-audio, 2 of 3 that evening) and
+on 2026-12-01 before nextest (F1055). So the cause is driver/GPU state plus load, not parallelism
+alone. The config:
+
+- the `gpu` test group (`max-threads = 1`) with `threads-required = "num-test-threads"`: every test
+  that opens a device (the seven grid-app integration test files and the in-binary
+  `in_own_process` tests) runs alone, as under `cargo test`;
+- `retries = 2` for those tests only. A test that passes only on a retry is FLAKY in nextest's
+  summary, and prepush appends `[N flaky, passed on a retry: ...]` to the step status, so a retry
+  shows in the gate verdict and the log entry quoting it. A third failure fails the gate. No other
+  test is retried.
+- `gpu_test_process::tests::device_tests_run_alone_under_nextest` fails when a unit test calling
+  `in_own_process`, or an integration test file that opens a device, is not covered by the
+  override, or when a retry setting appears anywhere else.
+
+Measurements on 2026-12-02 evening: one gpu-lock hold, the gate's workspace nextest command, the
+same release build. Other sessions' builds ran meanwhile. The logs and the script
+(`local/gpu-group/measure.ps1`, which samples available memory, commit and CPU every 2 s) are in
+the fervent-edison worktree.
+
+| Run | Setting | Result |
+|---|---|---|
+| base-full | no config, whole suite in parallel | bin_buffer_upload ABORT after 306.5 s; min available 5.2 GiB, peak commit 66.8 GB |
+| base-load | no config; the suite without the GPU tests, with bin_buffer_upload looped beside it (no other GPU test running) | 1st run ABORT after 228 s, then 2 passes (14 s, 16 s) |
+| base-gpuonly ×2 | no config; the 8 grid-app integration tests in parallel, nothing else | 2/2 pass, 13.5 s / 14.1 s |
+| fixed-full ×3 | `.config/nextest.toml` | 3/3 pass (2040 tests), no retry used; bin_buffer_upload alone in 12.4 s / 12.1 s / 65.2 s; suite 289–430 s; min available 7.2 / 6.4 / 0.4 GiB |
+
+Concurrent device creation by itself did not fault: the GPU tests in parallel passed. Load
+beside the test did: the fault came with no other GPU test running. Memory exhaustion is not
+the trigger either. base-full faulted with 5.2 GiB available, while fixed-full-3 passed with
+0.4 GiB at its low point. Nextest's peak memory, measured this time (F1090 left it open): machine
+commit 60–68 GB during a suite run, with other sessions' builds included. The first full gate
+with the config (F1090 follow-up's log entry) passed with one reported retry: bin_buffer_upload
+aborted after 34 s while it ran alone, then passed in 15.9 s. Running alone lowers the fault
+rate but does not remove it, so the retry is needed. The crate tier's test-grid-app still ran
+plain `cargo test` then, and bin_buffer_upload aborted there (alone, no retry) in the push's
+precheck (`local/prepush/20261202-233041`); test-grid-app now runs through nextest too. The base runs also failed the new scanner test,
+because no config was there; that is the guard working.
+
+Root cause (2026-12-03, log entry "bin_buffer_upload driver crash"): the fault needs a process
+that creates a new wgpu device after earlier ones were dropped. Under CPU load every crashed run
+had already made 4 to 7 devices, never 1, and `WGPU_BACKEND=vulkan` crashed just as often,
+because the NVIDIA Vulkan driver runs through the same nvwgf2umx code. bin_buffer_upload was the
+only test that made a device per app; since F1130 its apps share the live scene's device
+(`RenderCreation::Manual`, as `front_end_host.rs` does): 0/48 crashes under the same load
+that crashed the old binary in 11 of 32 runs. A new device test that builds several
+apps should do the same. The gpu group and the bounded retry stay as a safety net.
+
 ## Build and test cost — 16 October 2026
 
 Owner request: parallel sessions build slowly and load the CPU. Findings and changes:
 
 - **Tests are cheap; builds are not.** In a full release run with `--include-ignored` (local/visual-damage/tests-f306.log), all test bodies take about 85 s together; 63 s of that is the grid-tools asset tests. 161 of the 170 test executables are empty: they are the unit-test harnesses of the grid-tools probe binaries, and none of them has a `#[test]`. Plain `cargo test --workspace` still compiles and links every one.
-- **Alias.** Repository `.cargo/config.toml` defines `cargo t`, which is `test --workspace --release --lib --test * --bin grid-app`. Add `-- --include-ignored` for the asset tests. It runs every real test: library unit tests, `grid-formats/tests`, and the grid-app binary tests. It skips the empty probe harnesses. The flag set was checked on a throwaway workspace: a library, an integration test and an app binary ran; the probe binaries were not built as tests. `cargo td -p CRATE` is the dev-profile variant for quick iteration, `test --tests`: every target with a test harness of that package (library, binaries, integration tests). Until F800 it was `test --lib --test *`, which fails for grid-app ("no test target matches pattern `*`": its tests are in the binary).
+- **Alias.** Repository `.cargo/config.toml` defines `cargo t`, which is `test --workspace --release --lib --test * --bin grid-app`. Add `-- --include-ignored` for the asset tests. It runs every real test: library unit tests, `grid-formats/tests`, and the grid-app binary tests. It skips the empty probe harnesses. The flag set was checked on a throwaway workspace: a library, an integration test and an app binary ran; the probe binaries were not built as tests. `cargo td -p CRATE` is the per-package variant for quick iteration, `test --release --tests`: every target with a test harness of that package (library, binaries, integration tests). Until F800 it was `test --lib --test *`, which fails for grid-app ("no test target matches pattern `*`": its tests are in the binary). Until L06 of the 2026-12-02 leftover audit it used the dev profile; that rebuilt all of Bevy in debug per worktree (the seed holds only release artifacts) and left 5 to 13 GiB of `debug/` in each build dir that used it (docs/DISK_USAGE.md section 13). Plain `cargo test`, `check` or `clippy` without `--release` do the same; use the release profile everywhere.
 - **Alias in worktrees (17 October 2026, P9).** A worktree under `C:\Dev\Reassembly\.claude\worktrees\` also reads the main checkout's `.cargo/config.toml`, and cargo merges the two `t` alias arrays. `cargo t` then fails at once: "the argument '--workspace' cannot be used multiple times". In a worktree, spell it out: `cargo test --workspace --release --lib --test "*" --bin grid-app --no-fail-fast -- --include-ignored`. `cargo td` fails the same way ("the argument '--lib' cannot be used multiple times"). Since F800, `tools/build_lock.ps1 cargo t|td ...` expands the array alias from its own checkout's `.cargo/config.toml` before it calls cargo (`Expand-CargoAlias`), so both aliases work through the lock in every worktree. A string alias would not help: a string in one file and an array in the other stop cargo from loading its configuration at all, and the main checkout keeps the array form until a release merges.
 - **sccache v0.18.0, measured and not adopted.**
   - Source: official GitHub release `sccache-v0.18.0-x86_64-pc-windows-msvc.zip`, SHA-256 `8965c74d…348363d`, matching the published `.sha256`. A first download through Invoke-WebRequest was truncated (5.9 of 9.7 MB) and failed the check. curl gave the full file.

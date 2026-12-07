@@ -34,6 +34,7 @@ mod player;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod update;
 mod object_materials;
+mod object_samples;
 mod water;
 mod water_probe;
 mod light_shafts;
@@ -48,6 +49,7 @@ mod foundation_front_audit;
 mod foundation_backing;
 mod foundation_backing_audit;
 mod crowd_billboards;
+mod crowd_pairs;
 mod crowd_population;
 mod crowd_preview;
 mod crowd_rig;
@@ -82,6 +84,9 @@ mod camera;
 mod cine;
 mod route_audit;
 mod route_cloth_cache;
+#[allow(dead_code, reason = "cloth preparation and meshes precede the live tick owner")]
+mod route_cloth_motion;
+mod route_cloth_live;
 mod player_view_visibility;
 mod cockpit;
 mod ambience_sound;
@@ -115,6 +120,7 @@ mod damage_parts;
 mod drift_event;
 mod dynamic_props;
 mod engine_sound;
+mod voice_pool;
 // The pure task also builds on platforms without a force feedback backend.
 #[cfg_attr(not(any(windows, target_os = "android", target_os = "macos")), allow(dead_code))]
 mod force_feedback;
@@ -185,6 +191,8 @@ mod name_tag;
 #[cfg(feature = "dlaa")]
 mod native_dlaa;
 #[cfg(feature = "dlaa")]
+mod native_thin_geometry;
+#[cfg(feature = "dlaa")]
 mod native_glazing;
 #[cfg(feature = "dlaa")]
 mod opaque_conservative_motion;
@@ -224,6 +232,7 @@ mod voice_out;
 mod car_batch;
 mod car_lod;
 mod static_batch;
+mod mapped_ornament;
 mod stereo;
 mod suit;
 mod foliage_mips;
@@ -253,6 +262,7 @@ mod time_trial;
 mod touch_controls;
 mod track_environment;
 mod track_grade;
+mod ordinary_parity_pose;
 mod track_surface;
 mod track_decals;
 mod tyre_smoke;
@@ -295,6 +305,7 @@ use car_load::*;
 mod driving_state;
 use driving_state::*;
 mod frame_capture;
+mod ornament_phase_witness;
 use frame_capture::*;
 mod orbit_camera;
 use orbit_camera::*;
@@ -597,21 +608,44 @@ fn hosted(result: Result<i32, Box<dyn std::error::Error>>) -> Result<(), Box<dyn
 
 /// The game folder: `[game] root` / `--game-root`, else on Android the data
 /// pushed or imported into the app's storage (docs/ANDROID.md), else the
-/// desktop installation discovery.
+/// desktop installation discovery. A configured desktop root that is not a
+/// GRID install is an error, the same as a failed discovery: before L02 (F909)
+/// it gave an empty catalog, so `--list-tracks` and the menu showed nothing
+/// and exited 0.
 fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = match root {
+        Some(root) if cfg!(not(target_os = "android")) && !grid_tools::install::is_install(&root) => {
+            return Err(not_an_install(&root).into());
+        }
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
-        None => grid_tools::install::discover_desktop().map_err(
-            |tried| {
-                format!(
-                    "GRID was not found automatically ({tried:?}); set [game] root in the settings file or pass --game-root"
-                )
-            },
-        )?,
+        None => grid_tools::install::discover_desktop().map_err(GameInstallNotFound)?,
     };
     install_mods(&root);
     Ok(root)
+}
+
+#[derive(Debug)]
+struct GameInstallNotFound(Vec<PathBuf>);
+
+impl std::fmt::Display for GameInstallNotFound {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "GRID was not found automatically ({:?}); set [game] root in the settings file or pass --game-root",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for GameInstallNotFound {}
+
+fn not_an_install(root: &Path) -> String {
+    format!(
+        "the game folder {} is not a GRID installation (no {}); set [game] root in the settings file or pass --game-root",
+        root.display(),
+        grid_tools::install::MARKER
+    )
 }
 
 /// Applies the player's mods folder over `root` once per process (docs/MODS.md),
@@ -1514,7 +1548,7 @@ fn scene_app(
                 if !value.is_finite() || !(0.0..=0.5).contains(&value) {
                     return Err("motion shutter must be finite 0..0.5".into());
                 }
-                graphics.motion_shutter = value;
+                graphics.motion_shutter = Some(value);
             }
             "--asphalt-grazing" => {
                 graphics.asphalt_grazing_gain = match args.next().as_deref() {
@@ -1640,7 +1674,7 @@ fn scene_app(
                 println!("--crowd-flash-preview off|control|frozen-pulse: default-off authored three-anchor static Detroit crowd flash diagnostic; requires --crowd-preview static-billboards, baseline MSAA4, --reflections sky and bounded rendered reference. No source clock or scene lights.");
                 println!("--car-transparent-sort off|current: default-off bounded rendered drive diagnostic for current car0 StandardMaterial blend sort centres; glass-pilot must be off.");
                 println!("--window-phase-audit tick:N|frame:N: default-off one-main-view transparent-order log before batching; rendered LOD0 reference or bounded drive on supported cars/routes; writes CAPTURE-window-phase.txt under ignored local/.");
-                println!("--motion-shutter 0..0.5: optional directional scene blur; frame fraction, 8 samples per direction, default0/off; enhanced driving only.");
+                println!("--motion-shutter 0..0.5: 0 disables directional blur and selects NoBlur for track grade. Positive override requires enhanced non-collision driving (Type2 velocity scale or authored motion-blur shutter). Track grade otherwise follows the installed blur setting (default on).");
                 println!("--surface-mip-bias off|view: default-off diagnostic; source surface samples follow the camera mip bias.");
                 println!("--body-occlusion off|source-ambient: optional source green paint mask adapted to PBR ambient occlusion; off default, not the original full lighting model.");
                 println!(
@@ -1770,8 +1804,15 @@ fn scene_app(
         tone != bevy::core_pipeline::tonemapping::Tonemapping::AgX);
     // Supervised bounded races use the same GPU Window camera as ordinary driving.
     graphics.validate_display_context(drive, output.is_some(), drive_ticks.is_some(), reference, collision, headless)?;
-    if graphics.motion_shutter > 0. && (!graphics.enhanced() || !drive || collision) {
-        return Err("--motion-shutter requires enhanced non-collision driving".into());
+    graphics.validate_motion_shutter(drive, collision)?;
+    if let Ok(aperture) = dev::var("GRID_TYPE2_SWIG_APERTURE") {
+        if aperture != "zero" || drive || collision || headless || output.is_none()
+            || capture_orbit_rate.is_some() || motion_sequence.is_some()
+            || !graphics.enhanced() || !graphics.track_grade
+        {
+            return Err("GRID_TYPE2_SWIG_APERTURE=zero requires a fixed, no-drive rendered enhanced track-grade capture".into());
+        }
+        graphics.type2_zero_motion = true;
     }
     if paint_response_explicit && (!graphics.enhanced() || !graphics.layered_car) {
         return Err("paint coat controls require enhanced graphics with layered car materials".into());
@@ -1821,7 +1862,9 @@ fn scene_app(
     }
     if let Some(script) = window_transition_script.as_ref()
         && (!drive || drive_ticks.is_none() || render_fps.is_none() || output.is_none()
-            || headless || collision || !player_car.is_default() || route.path() != Route::default().path()
+            || headless || collision
+            || ((!player_car.is_default() || route.path() != Route::default().path())
+                && !track_grade::history::requested())
             || input_settings.device != input::Device::Keyboard
             || !script.fits(drive_ticks.unwrap_or(0), render_fps.unwrap_or(0)))
     {
@@ -2313,12 +2356,9 @@ fn scene_app(
         };
         println!("baseline_fill mode={mode} fill={:?}", graphics.baseline_fill);
         // GRID_SURFACE_AO_SCALE=N overrides it for review (1: the earlier full AO).
-        graphics.surface_ao_scale = crate::dev::var("GRID_SURFACE_AO_SCALE")
-            .ok()
-            .and_then(|v| v.parse::<f32>().ok())
-            .or_else(|| environment.lighting.scalar("sao_scale"))
-            .filter(|s| s.is_finite() && (0. ..=1.).contains(s))
-            .unwrap_or(graphics::SAO_SCALE_DEFAULT);
+        let review_ao = crate::dev::var("GRID_SURFACE_AO_SCALE")
+            .ok().and_then(|v| v.parse::<f32>().ok());
+        graphics.surface_ao_scale = graphics::surface_ao_scale(&environment.lighting, review_ao);
         println!("surface_ao_scale sao_scale={}", graphics.surface_ao_scale);
         // GRID_BASELINE_SPECULAR: source (default) or bevy, Bevy's own
         // reflectance (owner review). Same colour decoding as the fill.
@@ -2337,6 +2377,10 @@ fn scene_app(
     }
     if graphics.enhanced() && (track || drive) && !collision && !headless {
         let environment = grid_tools::environment::Environment::for_route(&root, &route)?;
+        // The source publishes the route's macro AO scale to track materials.
+        // Le Mans also retains this static lane while the light colours follow time.
+        graphics.surface_ao_scale = graphics::surface_ao_scale(&environment.lighting, None);
+        println!("surface_ao_scale sao_scale={}", graphics.surface_ao_scale);
         // The lighting preset can be dark even when the route has no
         // time-of-day controller or forced headlight projectors.
         graphics.sun_level = graphics::sun_level(&environment.lighting, false).unwrap_or(1.);
@@ -2361,14 +2405,17 @@ fn scene_app(
         if !graphics.enhanced() || (!track && !drive) {
             return Err("--haze source requires an enhanced track scene".into());
         }
-        let bytes = read(&root.join(route.track_file("lighting.xml")))?;
-        graphics.saved_fog = Some(grid_formats::track_lighting::read_fog(&bytes)?);
+        let environment = grid_tools::environment::Environment::for_route(&root, &route)?;
+        graphics.saved_fog = Some(grid_formats::track_lighting::Fog::from_lighting(&environment.lighting)?);
     }
     if graphics.track_grade {
         if !graphics.enhanced() {
             return Err("--grade track requires --graphics enhanced".into());
         }
         graphics.saved_grade = Some(track_grade::load(&root, &route)?);
+        if graphics.motion_shutter.is_none() && !graphics.type2_zero_motion {
+            graphics.type2_motion_blur = track_grade::load_motion_blur(&root)?;
+        }
     }
     if drive_ticks.is_some_and(|n| n > 72_000) || (drive_ticks.is_some() && !drive) {
         return Err("scripted ticks require --drive and must be <=72000".into());
@@ -2869,14 +2916,27 @@ fn scene_app(
         && career_result.is_none()
         && profile.event_menu != Some(false)
         && (drive_ticks.is_none() || crate::dev::var_os("GRID_MENU_AUTO").is_some());
+    let parity_pose = crate::dev::var_os("GRID_ORDINARY_PARITY_POSE")
+        .map(|path| {
+            if !reference || !track || drive || headless || collision || output.is_none()
+                || eye.is_none() || target.is_none()
+            {
+                return Err("matched parity pose requires an offscreen track reference".into());
+            }
+            ordinary_parity_pose::Fixture::read(std::path::Path::new(&path))
+        })
+        .transpose()?;
     if eye.is_some() != target.is_some() {
         return Err("provide both --camera and --look-at".into());
     }
     if start_view && !track {
         return Err("start view requires a track scene".into());
     }
-    let mut car = if collision {
-        load_collision(&root, &route)?
+    let (mut car, route_cloth) = if collision {
+        (
+            load_collision(&root, &route)?,
+            route_cloth_cache::Loaded::default(),
+        )
     } else {
         load(&root, &route, (&player_car, player_livery), &lod, track, include_batches)?
     };
@@ -2911,8 +2971,11 @@ fn scene_app(
     // research projector pilots replace the beams, so they exclude the pass.
     // GRID_NIGHT_LIGHTS=off leaves the pass out for matched before/after renders.
     let night_off = crate::dev::var("GRID_NIGHT_LIGHTS").is_ok_and(|v| v == "off");
-    let night_mode = if track && !collision && !headless && !night_off && source_projector_request.is_none() && headlight_lumens.is_none() {
-        grid_tools::time_of_day::Mode::for_route(&root, &route).unwrap_or(grid_tools::time_of_day::Mode::None)
+    let track_light_mode = (track && !collision)
+        .then(|| grid_tools::time_of_day::Mode::for_route(&root, &route).ok())
+        .flatten();
+    let night_mode = if !headless && !night_off && source_projector_request.is_none() && headlight_lumens.is_none() {
+        track_light_mode.unwrap_or(grid_tools::time_of_day::Mode::None)
     } else {
         grid_tools::time_of_day::Mode::None
     };
@@ -2972,6 +3035,8 @@ fn scene_app(
     }
     let anchor = if let Some(driving) = &driving {
         Some(Mat4::from_cols_array(&driving.runtime.pose()))
+    } else if let Some(fixture) = &parity_pose {
+        Some(fixture.vehicle)
     } else if reference || start_view {
         Some(grid_slot(&root, &route, "slot_00")?)
     } else {
@@ -2979,28 +3044,30 @@ fn scene_app(
     };
     let mut cockpit = None;
     let mut exterior_drivers = None;
+    let mut vehicle_shadow_fit = None;
     if reference {
         let model = if let Some(driving) = &driving {
             model_offset(&driving.runtime)
         } else {
             anchor.unwrap()
         };
-        append_car(&root, &lod, &mut car, model, &player_car, 0)?;
+        let exterior = append_car(&root, &lod, &mut car, model, &player_car, 0)?;
+        vehicle_shadow_fit = Some(shadow_layout::VehicleFit { exterior: exterior.union, anchor: model });
         if let Some(p) = &mut headlight_preparation { p.retain_anchor(0, model)?; }
         if let Some(p) = &mut night_preparation {
             p.retain_anchor(0, if driving.is_some() { model } else { Mat4::IDENTITY })?;
         }
         #[cfg(feature = "source-projector")]
         if let Some((p,_)) = &mut source_projector_preparation {p.retain_anchor(0,model)?;}
+        // A mod's livery has no suit of its own and keeps 00's.
+        let suit_livery = if player_livery < livery_count(&root, &player_car) { player_livery } else { 0 };
+        let focus_suit = format!("{}_{suit_livery:02}", player_car.stem());
         // The cockpit of the player only (0x6138D0), when driving.
         if driving.is_some() {
             let opponents = driving.as_ref().and_then(|d| d.opponents.as_ref()).map_or(&[][..], |o| &o.multi.cars[1..]);
             let stems: Vec<&str> = (1..=opponents.len()).map(|k| field.models[field.car_model[k]].stem()).collect();
-            // Each car's suit from its livery (docs/COCKPIT.md "Suit tint"):
-            // the player wears the chosen livery; a mod's livery has no suit
-            // of its own and keeps 00's.
-            let suit_livery = if player_livery < livery_count(&root, &player_car) { player_livery } else { 0 };
-            let liveries: Vec<String> = std::iter::once(format!("{}_{suit_livery:02}", player_car.stem()))
+            // Each car's suit from its livery (docs/COCKPIT.md "Suit tint").
+            let liveries: Vec<String> = std::iter::once(focus_suit)
                 .chain((1..=opponents.len()).map(|k| {
                     let model = &field.models[field.car_model[k]];
                     let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
@@ -3015,7 +3082,7 @@ fn scene_app(
                 "driver_suits liveries={liveries:?} tinted={}",
                 suits.iter().filter(|s| s.is_some()).count()
             );
-            match cockpit::append(&root, player_car.stem(), &mut car, model, suits[0].as_ref()) {
+            match cockpit::append(&root, player_car.stem(), &mut car, model, suits[0].as_ref(), &exterior) {
                 Ok(c) => cockpit = Some(c),
                 Err(error) => eprintln!("cockpit skipped: {error}"),
             }
@@ -3024,6 +3091,18 @@ fn scene_app(
             match exterior_driver::prepare(&root, &stems, &offsets, suits) {
                 Ok(p) => exterior_drivers = p,
                 Err(error) => eprintln!("exterior drivers skipped: {error}"),
+            }
+        } else {
+            let suit = match suit::read(&root, &[focus_suit]) {
+                Ok(suits) => suits.into_iter().next().flatten(),
+                Err(error) => {
+                    eprintln!("driver suit skipped: {error}");
+                    None
+                }
+            };
+            match exterior_driver::prepare_viewer(&root, player_car.stem(), model, suit) {
+                Ok(p) => exterior_drivers = p,
+                Err(error) => eprintln!("exterior viewer driver skipped: {error}"),
             }
         }
         if let Some(opponents) = driving.as_ref().and_then(|d| d.opponents.as_ref()) {
@@ -3059,7 +3138,9 @@ fn scene_app(
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     if let Some(design) = &profile.team_livery {
-        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, design) {
+        // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
+        let paint_player = player_livery < livery_count(&root, &player_car);
+        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
             Ok(painted) => println!("team_livery_applied cars={painted}"),
             Err(error) => eprintln!("team livery skipped: {error}"),
         }
@@ -3113,7 +3194,7 @@ fn scene_app(
         level => level,
     };
     let reflection_masks = if car_reflections_level != car_reflections::Level::Off {
-        car_reflection_overlay::Masks::prepare(&car, &field)
+        car_reflection_overlay::Masks::prepare(&root, &car, &field)
     } else {
         car_reflection_overlay::Masks::default()
     };
@@ -3290,6 +3371,7 @@ fn scene_app(
                 })
                 .disable::<WinitPlugin>()
                 .disable::<bevy::audio::AudioPlugin>(),
+            false,
         ))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -3345,6 +3427,7 @@ fn scene_app(
                 })
                 .disable::<WinitPlugin>()
                 .disable::<bevy::audio::AudioPlugin>(),
+            true,
         ))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
             1.0 / 60.0,
@@ -3411,6 +3494,7 @@ fn scene_app(
                     },
                     ..default()
                 }),
+            !in_career_garage,
         );
         let plugins = if hosted {
             let gpu = if in_career_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
@@ -3449,7 +3533,7 @@ fn scene_app(
     }
     sky_motion_projected::install(&app);
     #[cfg(feature = "dlaa")]
-    native_dlaa::install(&mut app);
+    native_dlaa::install(&mut app, !headless, graphics.anti_aliasing == 3);
     #[cfg(feature = "dlaa")]
     if opaque_conservative_requested {
         opaque_conservative_motion::install(&mut app)?;
@@ -3513,9 +3597,9 @@ fn scene_app(
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
             // The speaker layout the 3D voices pan to, before the first voice starts
             // (`[sound] speakers`, default the device's; docs/AUDIO_RESEARCH.md §40).
-            voice_out::set_layout(voice_out::choose_layout(profile.sound_speakers.as_deref().unwrap_or("auto")));
+            voice_out::set_layout(voice_out::choose_output(profile.sound_speakers.as_deref().unwrap_or("auto"), profile.sound_hrtf.unwrap_or(false)));
             println!("audio_output version=1 layout={}", voice_out::layout().name());
-            voice_out::record::install(&mut app);
+            voice_out::install(&mut app);
             // The original group mix (docs/AUDIO_RESEARCH.md); without it the
             // mixers keep the Normal/Chase levels.
             let mix = match grid_tools::audio_mix::Table::load(&root) {
@@ -3631,8 +3715,7 @@ fn scene_app(
                 let status = ffb::install(&mut app, &root, &input_settings, actions.wheel(), field.models[0].stem());
                 println!("drive_force_feedback {status}");
             }
-            // The original's pause menu (docs/PAUSE_MENU.md): Race Day free
-            // race for timed events, test drive for free practice.
+            // The original separates Career, Race Day and Test Drive pause menus.
             let mut menu = pause_menu::PauseMenu::new(
                 if trial_laps.is_some() {
                     pause_menu::Variant::FreeRace
@@ -3643,6 +3726,7 @@ fn scene_app(
                 driving.reset_tracker.is_some(),
                 pause_menu::initial_options(&profile, Some(&actions)),
             );
+            menu.career = career_result.is_some();
             // The original autosaves its profile when a settings screen is
             // left (docs/PAUSE_MENU.md).
             menu.save_to = Some(settings::data_dir().join("settings.ini"));
@@ -3894,7 +3978,6 @@ fn scene_app(
         camera::install(&mut app, &root, field.models[0].stem(), profile.fov());
         player_view_visibility::install(&mut app);
         cockpit::install(&mut app);
-        exterior_driver::install(&mut app);
         track_environment::install(&mut app, &root, &route);
         vehicle_lights::install(&mut app, mode, field.car_model.len());
         if let Some(units) = source_lighting_units { source_light_trial::install(&mut app, &graphics, units)?; }
@@ -3964,10 +4047,21 @@ fn scene_app(
     }
     // Time-of-day routes: the scene lights follow the timeline
     // (docs/TRACK_ENVIRONMENT.md "Night level").
-    if track && !collision && grid_tools::time_of_day::Mode::for_route(&root, &route).ok() == Some(grid_tools::time_of_day::Mode::Timeline) {
+    if track_light_mode == Some(grid_tools::time_of_day::Mode::Timeline) {
         let environment = grid_tools::environment::Environment::for_route(&root, &route)?;
         let timeline = grid_tools::time_of_day::Timeline::load(&root, &route).ok().flatten();
+        if graphics.track_grade && let Some(timeline) = timeline.clone() {
+            let day_fraction = sky::static_start();
+            println!("graphics_grade route_clock static_day_fraction={day_fraction}");
+            app.insert_resource(track_grade::StaticTimeline { timeline, day_fraction });
+        }
         timeline_lighting::install(&mut app, &environment.lighting, timeline, &graphics, !sun_authored);
+    }
+    if drive && !collision && !headless {
+        if let Err(error) = cockpit::surface::install(&mut app, &root, &route) {
+            eprintln!("cockpit_surface lighting unavailable: {error}");
+        }
+        cockpit::windscreen::install(&mut app)?;
     }
     if let Some(frames) = graphics.benchmark_frames {
         graphics_benchmark::install(&mut app, frames);
@@ -4001,9 +4095,17 @@ fn scene_app(
     {
         return Err("--car-reflections replaces --reflections probe; choose one".into());
     }
-    car_reflections::install(&mut app, car_reflections_level, &root, &route);
+    let reference_vehicle = if reference && !drive { anchor } else { None };
+    let forward_track = track && !collision && !headless && !matches!(graphics.reflection_mode, 1 | 2);
+    car_reflections::install(
+        &mut app, car_reflections_level, &root, &route, reference_vehicle, forward_track,
+    );
     if car_reflections_level != car_reflections::Level::Off {
-        car_reflection_overlay::install(&mut app)?;
+        let source_route = (track && !collision && !headless && graphics.enhanced() && graphics.track_grade)
+            .then_some((root.as_path(), &route));
+        let source_windows = matches!(graphics.anti_aliasing, 1 | 2)
+            && graphics.window_pilot == window_response::Mode::Off;
+        car_reflection_overlay::install(&mut app, source_route, source_windows)?;
         pane_slab::install(&mut app);
     }
     if graphics.paint_environment > 0. {
@@ -4034,8 +4136,22 @@ fn scene_app(
         app.add_systems(Update, object_materials::patch_csm_coverage);
     }
     light_clusters::install(&mut app, graphics.reflection_mode == 3);
-    if shadow_layout::enabled() && graphics.shadow_quality.map_size().is_some() {
-        shadow_layout::install(&mut app, graphics.shadow_quality);
+    let authored_layout = shadow_layout::enabled();
+    if let Some(range) = shadow_layout::TrackWorldFar::for_sun(track && !collision, authored_layout, &graphics) {
+        app.insert_resource(range);
+    }
+    if authored_layout && graphics.shadow_quality.map_size().is_some() {
+        if let Some(fit) = vehicle_shadow_fit {
+            app.insert_resource(fit);
+        }
+        shadow_layout::install(&mut app, graphics.shadow_quality, track_light_mode);
+        if track && !collision && !headless
+            && source_projector_request.is_none() && headlight_lumens.is_none()
+        {
+            car_reflection_overlay::lamp_linear_trial::day_mask::install(
+                &mut app, graphics.shadow_quality,
+            )?;
+        }
     }
     if let Some(script) = window_transition_script {
         window_transitions::install(&mut app, script);
@@ -4082,6 +4198,9 @@ fn scene_app(
     if graphics.track_grade {
         track_grade::install(&mut app);
     }
+    if let Some(fixture) = &parity_pose {
+        fixture.set_projection(&mut app);
+    }
     if matches!(graphics.reflection_mode, 1 | 2) {
         if !graphics.enhanced() {
             return Err("deferred/SSR reflections require enhanced graphics".into());
@@ -4099,11 +4218,52 @@ fn scene_app(
             ground_ao::install(&mut app, &root, &route, &field, anchor)?;
         }
         let land = graphics.source_land;
-        track_surface::install(&mut app, &root, &route, land, surface_rgb_override.as_deref())?;
+        track_surface::install(&mut app, &root, &route, &graphics, land, surface_rgb_override.as_deref())?;
+    }
+    if track && !headless && !collision && graphics.enhanced() && graphics.track_grade
+        && let Err(error) = track_decals::source_light::install(
+            &mut app, &root, &route, graphics.sampler(true), graphics.source_land,
+        )
+    {
+        eprintln!("source decal lighting unavailable: {error}");
     }
     // land.pssg's water.fx draws, which load_package leaves out (row 108).
     if track && !collision && graphics.source_land {
         water::install(&mut app, &root, &route)?;
+    }
+    let stage_a = crate::dev::var("GRID_DIAGNOSTIC_TYPE2_STAGE_A").as_deref() == Ok("1");
+    let ornament_owner = crate::dev::var("GRID_DIAGNOSTIC_ORNAMENT_OWNER").is_ok();
+    if stage_a
+        && (!forward_track
+            || !reference
+            || !graphics.enhanced()
+            || !graphics.track_grade
+            || graphics.anti_aliasing != 2
+            || (graphics.width, graphics.height) != (1280, 1024)
+            || !app.world().contains_resource::<Capture>()
+            || ornament_owner)
+    {
+        return Err("Stage A requires a 1280x1024 forward enhanced reference capture with track grade, AA off and no ornament owner marker".into());
+    }
+    if forward_track {
+        if graphics.enhanced() && graphics.track_grade {
+            car_reflections::install_scenery(&mut app, &root, &route);
+            if mapped_ornament::main_view_encoded_filter() {
+                app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
+                    bevy::pbr::MainPassEncodedEnvironmentFilter,
+                >::default());
+            }
+        }
+        if stage_a || ornament_owner {
+            ornament_phase_witness::install(&mut app, graphics.width, graphics.height, stage_a);
+        }
+        mapped_ornament::install(
+            &mut app,
+            &root,
+            &route,
+            &car.mapped_ornaments,
+            graphics.enhanced() && matches!(graphics.anti_aliasing, 1 | 2),
+        )?;
     }
     // objects.pssg's god-ray cards (row 107).
     if track {
@@ -4179,7 +4339,7 @@ fn scene_app(
         } else { None };
         crowd_preview::install(&mut app, prepared)?;
         if let Some(flash) = flash { flash_preview::install(&mut app, flash)?; }
-    } else if drive && !headless && track && !collision
+    } else if (drive || parity_pose.is_some()) && !headless && track && !collision
         && let Err(error) = crowd_billboards::install_route(&mut app, &root, &route)
     {
         warn!("Crowd population unavailable on {}: {error}", route.path());
@@ -4189,15 +4349,59 @@ fn scene_app(
         || graphics.object_coverage != object_materials::CoverageMode::Off || graphics.double_fence_wire {
         return Err("normal source-coverage trial cannot combine with legacy panel/fence diagnostics".into());
     }
+    app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
+        bevy::pbr::ReverseDirectionalShadowCulling,
+    >::default());
     foundation_backing::register_source_material(&mut app)?;
+    object_samples::install(&mut app);
+    crowd_pairs::install(&mut app);
     foundation_front::install(&mut app, foundation_front);
     foundation_front_audit::install(&mut app, foundation_front);
+    mapped_ornament::register_cheap_module(&mut app)?;
     foundation_backing::install(&mut app, foundation_backing)?;
     if let Some(cockpit) = cockpit {
         app.insert_resource(cockpit);
     }
     if let Some(pending) = exterior_drivers {
         app.insert_resource(pending);
+        exterior_driver::install(&mut app)?;
+    }
+    let has_moving_cloth = route_cloth.motion.is_some();
+    if let Some(cloth) = route_cloth.motion {
+        app.insert_resource(cloth);
+    }
+    app.insert_resource(route_cloth.colour_materials);
+    if track && !headless && !collision {
+        route_cloth_cache::colour::install(&mut app, &root, &route)?;
+    }
+    if has_moving_cloth && track && !headless && !collision {
+        let inspection = if route_cloth_live::inspection_enabled() && drive && eye.is_some()
+            && app.world().contains_resource::<Capture>()
+        {
+            if app.world().contains_resource::<cine::Cine>()
+                || app.world().contains_resource::<route_audit::Audit>()
+                || capture_orbit_rate.is_some()
+            {
+                return Err("live route cloth inspection requires the ordinary driving camera".into());
+            }
+            if !render_fixed_step || !drive_ticks.is_some_and(|n| (1..=3600).contains(&n)) {
+                return Err("fixed cloth inspection needs --render-fixed-step and --drive-ticks 1..3600".into());
+            }
+            Some(camera_transform(&orbit))
+        } else {
+            None
+        };
+        // The offscreen runner requests a 60 Hz render cadence by default.
+        // Use that cadence for a fixed viewer, independently of GPU warm-up
+        // and readback wall time. Live windows use Bevy's scene delta.
+        let fixed_view_delta = (!drive && !interactive).then(|| {
+            if render_fixed_step {
+                f64::from(grid_tools::source_vehicle::DELTA)
+            } else {
+                1. / f64::from(render_fps.unwrap_or(60))
+            }
+        });
+        route_cloth_live::install(&mut app, &root, &route, inspection, fixed_view_delta);
     }
     app.insert_resource(body_occlusion)
         .insert_resource(reflection_masks)
@@ -4281,9 +4485,12 @@ fn update_start_lights(
 
 /// Bevy's plugins; with the `profile` feature its log plugin also carries the
 /// per-system span profile (docs/PERFORMANCE.md "Phone bisection").
-fn with_profile(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
+fn with_profile(
+    plugins: bevy::app::PluginGroupBuilder,
+    _temporal_scene: bool,
+) -> bevy::app::PluginGroupBuilder {
     #[cfg(feature = "dlaa")]
-    let plugins = native_dlaa::plugins(plugins);
+    let plugins = native_dlaa::plugins(plugins, _temporal_scene);
     #[cfg(feature = "profile")]
     let plugins = plugins.set(bevy::log::LogPlugin {
         custom_layer: |_| Some(Box::new(span_profile::SpanProfile)),
@@ -4297,3 +4504,16 @@ mod driving_tests;
 
 #[cfg(test)]
 mod enhanced_material_admission_tests;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod game_root_tests {
+    #[test]
+    fn a_folder_without_grid_data_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("drig-not-grid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let error = super::game_root(Some(dir.clone())).unwrap_err().to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(error.contains("is not a GRID installation"), "{error}");
+        assert!(error.contains("--game-root"), "{error}");
+    }
+}

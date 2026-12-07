@@ -54,18 +54,18 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L01 | `tools/disassemble_packed_grid_shader.py` imports `disassemble_grid_shader` without putting its folder on `sys.path`, so it fails under `py -I` | 11-05 camera session | agent | S | open |
-| L02 | With a wrong game folder, `--list-tracks` and the event menu print nothing and exit 0; nothing checks the install | F909 | agent | S | open |
-| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | open |
-| L04 | The older Ghidra runners (address_refs, field_stores, loader_survey, texture_survey) were never tried on the master project: test them or retire them | RE base, 10-21 | agent | S | open |
-| L05 | The daily disk cleanup has no free-space threshold (it did nothing at 6.7 GiB free) | 11-30 disk report | agent | S | open |
-| L06 | Sessions build in the debug profile (63 of 137 GiB in `C:\cargo-build`); cause not found | 11-30 disk report | agent | S | open |
-| L07 | PROJECT_LOG.md is 34 756 bytes, over its 30 KB limit (log_entry.py warns on every check) | F1090 era | agent | S | open |
-| L08 | Peak memory of nextest (one process per test) not measured on this memory-bound PC | F1090 | agent | S | open |
-| L09 | The F888 build-lock limit kill was never seen on a real cargo build (stand-in tests only) | F1051 | agent | S | open |
-| L10 | `tools/prune_build_dirs.ps1` safety: refuse junctions and other reparse points, check that the hash dir is under the build root. It exists only on Codex's branch (`4621f80b`, G448/G451); main still runs `rd /s /q` without it | Codex thread | agent | S | open |
-| L11 | No Android aarch64 cargo check in prepush or CI after the F779 break | F779 | agent | S | open |
-| L12 | Bring the partial trackers of section 4 up to date | this audit | agent | M | open |
+| L01 | `tools/disassemble_packed_grid_shader.py` imports `disassemble_grid_shader` without putting its folder on `sys.path`, so it fails under `py -I` | 11-05 camera session | agent | S | done (F1118) |
+| L02 | With a wrong game folder, `--list-tracks` and the event menu print nothing and exit 0; nothing checks the install | F909 | agent | S | done (F1118) |
+| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | done (F1146): full 8 h night 2026-12-04 (108 runs, 28 failed, all classified; gate fixes for solo results and idle sleep; backlog rows 167, 168) |
+| L04 | The older Ghidra runners (address_refs, field_stores, loader_survey, texture_survey) were never tried on the master project: test them or retire them | RE base, 10-21 | agent | S | done (F1118) |
+| L05 | The daily disk cleanup has no free-space threshold (it did nothing at 6.7 GiB free) | 11-30 disk report | agent | S | partly done (F1118): rule in DISK_USAGE §13; the scheduled-task prompt (local/bundle-t/cleanup_prompt.md) needs the coordinator or owner to apply it |
+| L06 | Sessions build in the debug profile (63 of 137 GiB in `C:\cargo-build`); cause not found | 11-30 disk report | agent | S | done (F1118) |
+| L07 | PROJECT_LOG.md is 34 756 bytes, over its 30 KB limit (log_entry.py warns on every check) | F1090 era | agent | S | done (F1118) |
+| L08 | Peak memory of nextest (one process per test) not measured on this memory-bound PC | F1090 | agent | S | done (F1118): nextest 117 s, test peak 2.83 GiB vs cargo test 1211 s, 4.40 GiB; no cap needed |
+| L09 | The F888 build-lock limit kill was never seen on a real cargo build (stand-in tests only) | F1051 | agent | S | done (F1118) |
+| L10 | `tools/prune_build_dirs.ps1` safety: refuse junctions and other reparse points, check that the hash dir is under the build root. It exists only on Codex's branch (`4621f80b`, G448/G451); main still runs `rd /s /q` without it | Codex thread | agent | S | done (F1118) |
+| L11 | No Android aarch64 cargo check in prepush or CI after the F779 break | F779 | agent | S | done (F1118) |
+| L12 | Bring the partial trackers of section 4 up to date | this audit | agent | M | done (F1118) |
 
 ### Distribution (bundle D)
 
@@ -81,18 +81,18 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L18 | Ninja difficulty unlock (`unlockedDifficulty`) not ported | F756 | agent | S | open |
-| L19 | Leaderboards lack the hire button (`driver_leaderboard_purchase_driver`) and the leaderboard speech | F792 | agent | S-M | open |
-| L20 | Ravenwest guest cars not ported; nor the player's car and livery choice in an own-team field | F474 | agent | S-M | open |
-| L21 | The career end-to-end run does not cover a real season's opening money or the teammate share | F1093 | agent | S | open |
-| L22 | Mod liveries in the career | F1011 | agent | M | open |
+| L18 | Ninja difficulty unlock (`unlockedDifficulty`) not ported | F756 | agent | S | done (F1134): `Career::unlocked_difficulties` [V 0x657280, 0x52EAE0]; the Race Options offer Ninja once the career won the top rank's International head-to-head. Career races still run at Normal: the port has no career Race Options (AUTHORED, unchanged) |
+| L19 | Leaderboards lack the hire button (`driver_leaderboard_purchase_driver`) and the leaderboard speech | F792 | agent | S-M | done (F1134): Hire driver on the in-season Driver Rankings with the original's checks [V 0x546ED0, 0x4E1BC0, 0x4DA830] and rejection lines [V 0x547050]; the speech choice [V 0x59B3B0] is logged, not played (no front-end speech player) |
+| L20 | Ravenwest guest cars not ported; nor the player's car and livery choice in an own-team field | F474 | agent | S-M | done (F1134): guest cars [V 0x638FA0, 0x649B70, 0x664310, 0x62BD60]. Player car and livery: the Select Car choice in the team livery; a driver offer's livery or a mod livery now reaches the race profile. The original's own-team entry (0x664030) sets neither and its setter was not traced [I] |
+| L21 | The career end-to-end run does not cover a real season's opening money or the teammate share | F1093 | agent | S | done (F1134): the ignored test `a_career_from_an_empty_bank_reaches_le_mans_and_pays_the_teammate_share` starts from an empty bank, takes driver offers until the team is founded (opening money 12,900 of 52,900 earned), races open events, hires the cheapest affordable driver once the team mate slot opens, checks every payout and the team mate share, and drives Le Mans with him in season 2. Not done: a live autopilot season run in grid-app |
+| L22 | Mod liveries in the career | F1011 | agent | M | done (F1134): a Livery row on the Car page of a model with mod liveries; saved per model; the player's car keeps it in the race |
 
 ### Audio (bundle A)
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L23 | Nobody listened to the impact work: the three-impacts-at-once limit in a 12-car race (F490), crash ducking (F496), gravel and grass kick-ups (F498). Replay sound (row 65) and the `wrap_oal` resampler (row 72) also have no listening check. Add them to the owner's listening checklist after measuring against captures where possible | F490, F496, F498 | agent, then owner | S | open |
-| L24 | The original's 120-voice pool and voice stealing are not ported (AUDIO_RESEARCH §25) | F586, F589 | agent | M | open |
+| L23 | Nobody listened to the impact work: the three-impacts-at-once limit in a 12-car race (F490), crash ducking (F496), gravel and grass kick-ups (F498). Replay sound (row 65) and the `wrap_oal` resampler (row 72) also have no listening check. Add them to the owner's listening checklist after measuring against captures where possible | F490, F496, F498 | agent, then owner | S | done (F1149: measured against six original captures, AUDIO_RESEARCH §46; start-pack limit, light hits, replay sound and the resampler settled; the Crashed duck and gravel/grass kick-ups could not be matched and are points 4–5 of the owner's checklist §47) |
+| L24 | The original's 120-voice pool and voice stealing are not ported (AUDIO_RESEARCH §25) | F586, F589 | agent | M | done (F1149: AUDIO_RESEARCH §45; engines, tyres and collisions through the shared pool, differences listed there) |
 
 ### Phone performance (bundle P)
 
@@ -141,7 +141,7 @@ Size: S up to a few hours, M up to a day or two, L more.
 | O3 | L41: the lamp optical fix to Codex or to Claude? | Codex thread |
 | O4 | Format the whole workspace once (about 4280 hunks) and add `cargo fmt --check` to CI: when? The diff conflicts with any uncommitted work, Codex's included | F913 |
 | O5 | Rewrite git history to remove the usage figures that F937 deleted from the current files: yes or no | F937 |
-| O6 | Persistent pipeline cache (a Bevy patch) to cut start time from 5–10 s toward 2–3 s; design done: yes or no | F848, F850 |
+| O6 | Persistent pipeline cache (a Bevy patch) to cut start time from 5–10 s toward 2–3 s; design done: yes or no **Owner, 2026-12-02: yes ("Делаем постоянный кэш шейдеров, да!"); OWNER_QUEUE Q31, F1111 step 5.** Done: F1128 (Vulkan; new-exe first start 6.1 s → 2.4 s on Windows). | F848, F850 |
 | O7 | Mac point-size resolutions as a menu option: yes or no | 11-26 |
 | O8 | L17: which RecompLauncher standard gaps to close | F1012 |
 | O9 | Delete the branch `readme-preview-v0.1.1` on origin (`44b67a2f`; F1035 applied it): word needed | F1035 |
@@ -159,7 +159,7 @@ Each line names the tracker and the missing part.
 - Row 36: stale text; Shibuya route_2 measured 0.03 spins per lap over 16 seeds in F805.
 - Row 56: the F1017 Freestyle start and its soak gap (L31).
 - Row 60: open (its first clause is struck through). The sponsor designer was done in F808; add the
-  designer Undo (F807/F808) and the L18–L20 items.
+  designer Undo (F807/F808). L18–L22 done in F1134.
 - Row 65: add the replay-sound listening check (L23).
 - Row 68: the T 4 test-drive lap-time layout, the Midnight Touge F 6 variant, byte 0x655 (F814).
 - Row 69: leaving the post-race flow hides the board at once instead of playing its exit;

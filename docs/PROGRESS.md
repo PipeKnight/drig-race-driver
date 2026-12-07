@@ -64,6 +64,46 @@ objdiff, and found through reccmp-style address annotations. None of these proje
 content or scenario measure; those two are DRIG's own, because a behavioural port can cover code
 without the game working.
 
+### Measuring machine-code matches separately
+
+The original Windows `grid.exe` is a linked 32-bit x86 PE. An objdiff pilot needs two
+relocatable x86 objects for the same unit. Keep the unpacked reference binary and the
+extracted object private. Record its build ID or SHA-256, the unit's original address
+range, and the symbol and relocation mappings used to extract it. Build the matching
+source unit for 32-bit x86 COFF with a recorded compiler, flags and calling convention.
+Start with one small leaf function whose boundaries and inputs are already verified.
+
+Point `target_path` at the reference object and `base_path` at the candidate in a local
+`objdiff.json`, with both build switches off if the two files are already built. Run
+`objdiff-cli report generate -p PATH_TO_PROJECT -o report.json`. Check the mapped symbols
+and report both the number of comparable functions and the exact-match count. Keep the
+pilot's denominator local to the units actually compared.
+
+This comparison can run on macOS, Linux or Windows. The arm64 macOS objdiff CLI can
+compare x86 COFF inputs. A Windows setup may help when the original compiler or the
+team's unpacked Ghidra project is hosted there.
+
+**First pilot (December 2026, [re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md)).** Twenty small
+`[V]` functions (15–158 bytes, mostly leaves with Rust ports) were delinked by
+[`tools/re/objdiff_pilot.py`](../tools/re/objdiff_pilot.py) and compared by objdiff-cli 3.8.3
+with private C++ candidates. The compiler was the real VC8 family: MSVC 8.0 SP1
+(`cl` 14.00.50727.762), extracted from Microsoft's Windows SDK for Vista (February 2007)
+ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
+
+- Result: **20 compared, 9 exact, mean fuzzy 83.20%**. The denominator is only these 20
+  functions.
+- Per function: u01 total_reputation, u02 wheels_in_contact, u05 additional_ground_clearance,
+  u09 set_gear_request, u11 ai_set_target, u12 touge contact, u17 Mt ctor,
+  u18 final_boundary_reset_ctor and u19 find_substring score 100%. u16 97.35, u07 98.75,
+  u21 91.05, u15 87.50, u08 84.29, u20 69.13, u06 60.00, u13 54.74, u14 43.70, u10 39.91,
+  u03 37.50.
+- The game was built with SSE scalar floats (`/arch:SSE2`) and without `/fp:precise` float
+  spills.
+- The MSVC 14.44 stand-in scored 1 exact and 45.31%. It is secondary and its exact count is
+  not a result.
+- Open: whether the game used VC8 RTM or SP1. Also open: whether the candidate sources may
+  be published (owner decision).
+
 ## 3. Code
 
 ### 3.1 Inputs

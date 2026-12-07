@@ -2012,7 +2012,8 @@ not a frame rate. The scripted run breaks no prop; the current build has 14 deta
     3x slower (`DriveTick` 5.5 instead of 1.85 ms), and builds were running when the owner played.
 - The FPS counter costs nothing measurable (offscreen A/B).
 - Not measured: the owner's windowed run with each present mode on an idle PC. That needs a window,
-  which this session must not open.
+  which this session must not open. It stays an open owner check; no backlog row or queue item tracks
+  it yet (L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 
 **Headless derby with breakable props** (`GRID_DYNAMIC_PROPS=1 grid-opponent-race ... --route
 tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai`, serial). The F561 race breaks
@@ -3897,6 +3898,8 @@ the causes apart, `frame_stats` ends its lap fields with the process counters of
 - `cpu_load`: process CPU time (user and system) over wall time; 2.0 means two cores busy;
 - `faults`: page faults (memory pressure shows as a rise);
 - `ivcsw`: involuntary context switches (Unix; `-` on Windows): another process took the cores.
+- `vcsw` (F1111 follow-up): voluntary context switches (Unix; `-` on Windows): the process waited
+  (a lock, the GPU, the disk).
 
 Same work, longer stages and neither counter up points to slower cores (power or thermal state).
 `tools/frame_dips.py` prints them with each worst window.
@@ -6051,3 +6054,82 @@ cap, `render_scale::pace`, which now runs through it too):
 - **Logs:** `refresh_pace mode=... enabled=... cap_hz=...` at start, `refresh_pace display_hz=...` when the
   rate changes, `refresh_pace display_hz=... pace_hz=... mean_ms=... work_p90_ms=...` on each move,
   `pace_hz=` in `frame_stats` and `refresh_pacing=` in `frame_setup` (was `frame_cap=none`).
+
+## F1111 follow-up: frame hitches, hitch-robust pacing and dynres
+
+The owner's v0.1.1 Mac traces (docs/MACOS.md "Frame traces of v0.1.1", log F1111) showed single 84-350 ms
+frames in which the main thread and the render thread stalled together, each one sending 60 Hz pacing back
+to plain vsync for 20-80 s and stepping dynamic resolution down. Four changes follow, all on the shared path
+of every platform.
+
+### Frame hitches (`frame_hitch`)
+
+Each main frame of 50 ms or more (`HITCH_NS`, at most 300 lines per run) prints one line
+(`frame_split.rs`):
+
+| field | meaning |
+|---|---|
+| `ms` | the frame, from the previous main frame's end to this one's |
+| `main`, `main_cpu` | main schedule wall time and the main thread's CPU time in it (its first and last probes are pinned to the main thread) |
+| `fixed`, `ticks`, `outside` | fixed update wall time and tick count; time outside the main schedule |
+| `extract` | the last extract |
+| `r_ms`, `r_cpu`, `rstages` | the slowest render frame since the previous main frame, the CPU time of the thread that ran its start probe (`-` when the end probe ran on another pool thread) and its worst stage |
+| `cpu_load`, `faults`, `major` | process CPU over the frame's wall time, page faults, hard (disk) faults (Unix) |
+| `ivcsw`, `vcsw` | involuntary (preempted) and voluntary (waited) context switches (Unix) |
+| `mesh_up`, `img_kb` | mesh uploads and image bytes streamed that frame |
+
+`fixed_tick_slow` lines gained `cpu=`, the tick's thread CPU time. Thread CPU comes from
+`CLOCK_THREAD_CPUTIME_ID` on Unix and `GetThreadTimes` on Windows (about 15.6 ms resolution there, so only
+large differences mean anything). Reading a line: CPU close to wall time means the thread computed; CPU far
+below wall time with `ivcsw` up means the cores were taken; `major` up means paging; `vcsw` up with low
+CPU means a blocking wait (a lock, the GPU, a file). Both threads stalling with low CPU and few switches
+points at the system (power state, memory compression) rather than our code. Only a new Mac trace can say
+which it is on the M4.
+
+### Pacer: the mean leaves out isolated hitches
+
+`refresh_pace::robust_mean` leaves the longest two intervals of 50 ms or more (`OUTLIERS`, `OUTLIER_MS`)
+out of a second's mean. A second with one 150 ms hitch and otherwise 16.7 ms frames now keeps 60; missed
+refreshes (one or two extra periods) still count, and two marginal seconds in a row still move to vsync.
+The per-frame body of the `pace` system is now `RefreshPace::frame(now, acquire, refresh, vsync) -> sleep`,
+so unit tests drive the interactive pacing path on a simulated 120 Hz vsync clock
+(`one_hitch_beside_a_marginal_second_keeps_60`).
+
+### Pacer: engaging when vsync is presentation-limited
+
+At plain vsync the pacer moved to 60 only when the mean already fitted 60 (mean × 1.0 ≤ 16.72 ms). In the
+Istanbul countdown the M4 averaged 18.5-18.75 ms at vsync with 13.5-13.9 ms of drawable wait and a p90 work
+of about 6.4 ms, so it never engaged (53-54 FPS); once paced in the race the same 1440 rows delivered a
+16.29 ms mean. The frames were waiting on the drawable queue, not working. At vsync the pacer now also
+moves to a slower rate when the mean is at most its period × 1.25 (`PRESENT_NEAR`) and the p90 work × 1.1
+fits it. A second where the work itself does not fit (18.6 ms mean with 15.5 ms work) stays at vsync, and
+the blocked-rate back-off is unchanged, so a pace that does not hold is not retried for 20-160 s
+(`a_drawable_queue_at_vsync_paces_at_60`). The same rule lets the pacer return to 60 after a drop once
+the block ends.
+
+### Dynres: a window, not the smoothed frame time
+
+The late decision (`render_scale::Dynamic::update`) used exponentially smoothed frame and busy times, which
+one 150 ms frame raises above the 18 ms late line for about 20 frames, enough for `LATE_FRAMES` to step
+down. It now uses the last 30 frames (`WINDOW`): the frame time is their `robust_mean`, the busy time their
+80th percentile (`BUSY_PERCENTILE`; a median missed a load that runs late every third frame,
+`dynamic_height_holds_when_frames_only_wait_for_the_display`). Isolated hitches, even two in a row, no longer step the rows down; steady
+20 ms frames still do (`dynamic_height_ignores_isolated_hitches`). The step size and the probes still use
+the smoothed times.
+
+### Istanbul re-anchors
+
+Istanbul runs had 364 and 659 anchors (12-17 per second in the worst seconds, with 4.6-12.9 ms acquire
+waits) where Donington had few. At 1176-1440 rows the M4 is close to GPU-bound in those places; Metal's
+`gpu_ms` under-reports (pass-boundary timestamps, no upscale or present tail), so the GPU holding the
+drawable shows up as acquire wait, and each wait above 1 ms moves the pace deadline (F985). The acquire
+discount (F981/F985/F995) counts that wait as display wait, so the rows stay at 1440 and the pace holds 60
+with anchors until the mean passes about 18.4 ms. Anchors there are a symptom of GPU load near the limit,
+not of clock drift. A new trace can confirm it if the anchors follow rows and scene rather than time.
+
+### What only a new Mac trace can verify
+
+- what the hitches are (`frame_hitch`: CPU against wall time, faults, switches);
+- that the robust mean removes the drops to vsync after hitches;
+- that the Istanbul countdown paces at 60 (expected about 16.3 ms mean instead of 18.6);
+- that dynres no longer steps down after hitches, and the anchor explanation above.

@@ -1,6 +1,8 @@
 """Whole original suspension context plus source owners and reset sensitivity."""
 import argparse,json,random,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_handling_configuration as v
 
 def main():

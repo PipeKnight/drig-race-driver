@@ -30,10 +30,24 @@ pub(crate) struct PaintMaskResources<'w> {
     pub(crate) occlusion: ResMut<'w, body_occlusion::Prepared>,
     pub(crate) reflection: ResMut<'w, car_reflection_overlay::Masks>,
     pub(crate) lamp_prepared: Option<Res<'w, lamp_signals::Prepared>>,
+    pub(crate) lamp_optics: Option<Res<'w, car_reflection_overlay::lamp_linear_trial::Settings>>,
+    pub(crate) scenery_environment: Option<Res<'w, car_reflections::SceneryEnvironment>>,
+    pub(crate) scenery_loading_light: Option<Res<'w, mapped_ornament::LoadingLight>>,
     #[cfg(feature = "paint-specular")]
     pub(crate) specular: ResMut<'w, body_specular::Prepared>,
     #[cfg(feature = "dlaa")]
     pub(crate) glazing: Option<Res<'w, native_glazing::Sampling>>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct RouteMeshes<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    cloth: Option<ResMut<'w, route_cloth_cache::Prepared>>,
+    cloth_colour: Res<'w, route_cloth_cache::ColourMaterials>,
+    cockpit: Option<Res<'w, cockpit::Cockpit>>,
+    cockpit_light: Option<Res<'w, cockpit::surface::Scene>>,
+    cockpit_surfaces: Option<ResMut<'w, Assets<cockpit::surface::Material>>>,
+    windscreens: Option<ResMut<'w, Assets<cockpit::windscreen::Material>>>,
 }
 
 // Bevy system parameters are separate ECS borrows, not a public call interface.
@@ -41,7 +55,7 @@ pub(crate) struct PaintMaskResources<'w> {
 pub(crate) fn setup(
     mut commands: Commands,
     mut car: ResMut<Car>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    geometry: RouteMeshes,
     material_assets: foundation_backing::SourceAssets,
     mut images: ResMut<Assets<Image>>,
     orbit: Res<Orbit>,
@@ -50,12 +64,35 @@ pub(crate) fn setup(
     device: Res<bevy::render::renderer::RenderDevice>,
     driving: Option<Res<Driving>>,
     field: Res<Field>,
-    graphics: Res<graphics::Settings>,
+    lighting: (
+        Res<graphics::Settings>,
+        Option<Res<shadow_layout::TrackWorldFar>>,
+        Res<bevy::render::renderer::RenderAdapter>,
+    ),
     mut scattering_media: ResMut<Assets<bevy::light::atmosphere::ScatteringMedium>>,
     overrides: Option<Res<texture_overrides::Active>>,
     start: Option<Res<StartSequence>>,
     mut paint_masks: PaintMaskResources,
 ) {
+    let RouteMeshes {
+        mut meshes,
+        mut cloth,
+        cloth_colour,
+        cockpit,
+        cockpit_light,
+        cockpit_surfaces,
+        mut windscreens,
+    } = geometry;
+    let cockpit_surfaces = match (cockpit, cockpit_light, cockpit_surfaces) {
+        (Some(cockpit), Some(light), Some(mut materials)) =>
+            cockpit::surface::prepare(&cockpit, &light, &mut images, &mut materials),
+        _ => BTreeMap::new(),
+    };
+    let (graphics, track_range, render_adapter) = lighting;
+    let ordered_samples = graphics.type2_motion_scale().is_some()
+        && matches!(graphics.anti_aliasing, 1 | 2)
+        && !matches!(graphics.reflection_mode, 1 | 2)
+        && crate::object_samples::supported(&render_adapter, &device);
     println!(
         "renderer adapter={:?} backend={:?} driver={:?} driver_info={:?} features={:?}",
         adapter.name,
@@ -67,11 +104,13 @@ pub(crate) fn setup(
     #[cfg(feature = "dlaa")]
     let native_glazing = paint_masks.glazing.is_some();
     // One grouped SystemParam preserves setup's existing argument count.
-    let foundation_backing::SourceAssets { standard: mut materials, raw: mut source_materials, decals } = material_assets;
+    let foundation_backing::SourceAssets { standard: mut materials, raw: mut source_materials, mesh_light, decals } = material_assets;
     let mut source_handles = std::collections::HashMap::new();
+    let mut source_cutout_sampler = None;
     let mut source_coverage_parts = 0usize;
     let body_occlusion_handles = body_occlusion::upload(&mut paint_masks.occlusion, &mut images, graphics.sampler(false));
     let reflection_masks = paint_masks.reflection.upload(&mut images, graphics.sampler(false));
+    let reflection_normals = paint_masks.reflection.upload_normals(&mut images);
     #[cfg(feature = "paint-specular")]
     let body_specular_handles = body_specular::upload(&mut paint_masks.specular, &mut images, graphics.sampler(false));
     let mut occluded_liveries = BTreeMap::new();
@@ -89,6 +128,7 @@ pub(crate) fn setup(
         texture_handles.insert(name.clone(), images.add(image));
     }
     let mut material_handles = BTreeMap::new();
+    let mut windscreen_handles = BTreeMap::new();
     let tread_normals = upload_tread_normals(&car, &field, &graphics, &mut images);
     let lamp_normal = lamp_materials::upload_normal(&car, graphics.lamp_reflectors, graphics.lamp_lenses, &mut images, graphics.sampler(false));
     commands.insert_resource(lamp_materials::Prepared(lamp_normal));
@@ -117,6 +157,8 @@ pub(crate) fn setup(
     let decal_materials = car.decal_materials.clone();
     let object_glass_materials = car.object_glass_materials.clone();
     let object_two_sided_materials = car.object_two_sided_materials.clone();
+    let source_csm_winding = crate::dev::var("GRID_DIAGNOSTIC_DIRECTIONAL_WINDING").as_deref() != Ok("legacy");
+    let object_reversed_csm_materials = car.object_reversed_csm_materials.clone();
     let object_opaque_csm_materials = car.object_opaque_csm_materials.clone();
     // GRID_OBJECT_EMISSIVE=off leaves the maps out (matched before/after review).
     let object_emissive_materials = if crate::dev::var("GRID_OBJECT_EMISSIVE").as_deref() == Ok("off") {
@@ -137,12 +179,25 @@ pub(crate) fn setup(
     let ornament_levels = std::mem::take(&mut car.ornament_lods);
     let piece_skins = std::mem::take(&mut car.piece_skins);
     let ornament_shadows = !ornament_levels.parts.is_empty();
+    let route_ornaments = paint_masks.scenery_environment.is_some() && water_probe::authored_scenery_ornaments();
+    let mut route_probe_draws = 0usize;
+    let mut lamp_optics_banks = car_reflection_overlay::lamp_linear_trial::Banks::default();
+    let admitted_lamp_optics: Vec<_> = car.parts.iter().map(|part| {
+        paint_masks.lamp_optics.as_ref().and_then(|settings| settings.resolve(
+            &car.lamp_associations, part, &mut images, &mut lamp_optics_banks,
+        ))
+    }).collect();
     // Resolve against immutable source metadata before draining/moving mesh fields.
     let admitted_lamp_sections: Vec<_> = car.parts.iter().map(|part| {
         if graphics.lamp_signals == lamp_signals::Mode::Off { None }
         else { lamp_signals::receipt_for(&car, part).expect("preflight source lamp receipt") }
     }).collect();
-    for (mut part, lamp_section) in car.parts.drain(..).zip(admitted_lamp_sections) {
+    for ((mut part, lamp_section), optics) in car.parts.drain(..)
+        .zip(admitted_lamp_sections).zip(admitted_lamp_optics)
+    {
+        car_reflection_overlay::lamp_linear_trial::discard_unused_pod_basis(
+            &mut part.mesh, optics.as_ref(),
+        );
         if graphics.enhanced()
             && graphics.smooth_tyres
             && part.wheel.is_some()
@@ -275,12 +330,33 @@ pub(crate) fn setup(
             assert!(decals.is_empty(), "source raw coverage has not admitted clustered decals");
             Some(source_handles.entry(material.id()).or_insert_with(|| {
                 let base = materials.get(&material).expect("loaded source object base");
-                source_materials.add(foundation_backing::source_material(base).unwrap_or_else(|error| panic!("source object material {:?}: {error}", part.material)))
+                let material = foundation_backing::source_material(base)
+                    .unwrap_or_else(|error| panic!("source object material {:?}: {error}", part.material));
+                let light = mesh_light.as_deref().and_then(|bindings| bindings.mesh_light(&part.material));
+                let sampler = source_cutout_sampler
+                    .get_or_insert_with(|| foundation_backing::mesh_cutout_sampler(&mut images));
+                source_materials.add(foundation_backing::apply_rgb(
+                     material, light, paint_masks.scenery_loading_light.as_deref(), sampler.clone(), ordered_samples,
+                  ))
             }).clone())
         } else { None };
         if source_material.is_some() { source_coverage_parts += 1; }
         let model = part_model(&part.material);
         let interior = part.material.starts_with("car0/interior/");
+        let cockpit_surface = cockpit_surfaces.get(&part.material)
+            .filter(|_| part.mesh.contains_attribute(track_surface::SOURCE_BINORMAL));
+        let windscreen = if part.material.starts_with("car0/interior/glass/")
+            && let Some(windscreens) = windscreens.as_mut()
+        {
+            Some(windscreen_handles.entry(material.id()).or_insert_with(|| {
+                windscreens.add(cockpit::windscreen::Material {
+                    base: materials.get(&material).expect("prepared windscreen material").clone(),
+                    extension: cockpit::windscreen::Pane {},
+                })
+            }))
+        } else {
+            None
+        };
         // Deforming body parts own their mesh per car (any car of the model).
         let deformable = driving.as_ref().is_some_and(|d| {
             d.runtime.deformation_enabled
@@ -367,6 +443,12 @@ pub(crate) fn setup(
             } else {
                 None
             };
+            if let Some(cloth) = &mut cloth
+                && let Some(entity) = &mut entity
+                && cloth.bind(&part.name, mesh.clone(), entity.id())
+            {
+                entity.insert(bevy::camera::visibility::NoAutoAabb);
+            }
             if let Some(entity) = &mut entity
                 && let Some(skin) = piece_skins.get(&part.name)
             {
@@ -377,7 +459,11 @@ pub(crate) fn setup(
                 dynamic_props::tag(entity, &part.name, &Transform::from_matrix(transform));
             }
             if let Some(entity) = &mut entity {
-                if let Some(source_material) = &source_material {
+                if let Some(pane) = &windscreen {
+                    entity.insert(MeshMaterial3d((*pane).clone()));
+                } else if let Some(surface) = cockpit_surface {
+                    entity.insert(MeshMaterial3d(surface.clone()));
+                } else if let Some(source_material) = &source_material {
                     entity.insert(MeshMaterial3d(source_material.clone()));
                 } else {
                     entity.insert(MeshMaterial3d(material.clone()));
@@ -402,16 +488,30 @@ pub(crate) fn setup(
             }
             if track && let Some(entity) = &mut entity {
                 entity.insert(track_surface::SourcePart(part.material.clone()));
+                if decal_materials.contains(&part.material) {
+                    entity.insert(water_probe::RouteProbeDecal);
+                }
+                if source_csm_winding && object_reversed_csm_materials.contains(&part.material) {
+                    entity.insert(bevy::pbr::ReverseDirectionalShadowCulling);
+                }
                 if object_opaque_csm_materials.contains(&part.material) {
                     entity.insert(bevy::mesh::MeshTag(object_materials::OPAQUE_CSM_TAG));
                 }
             }
-            #[cfg(feature = "dlaa")]
-            if native_glazing
-                && native_glazing::is_window(&part.material)
+            if let Some(entity) = &mut entity {
+                car_reflection_overlay::lamp_linear_trial::Cabin::attach(entity, &part.material);
+            }
+            if car_reflection_overlay::is_exterior_window(&part.material)
                 && let Some(entity) = &mut entity
             {
-                entity.insert(native_glazing::Pane);
+                entity.insert(car_reflection_overlay::ExteriorWindow);
+                #[cfg(feature = "dlaa")]
+                if native_glazing {
+                    entity.insert(native_glazing::Pane);
+                }
+            }
+            if let (Some(entity), Some(optics)) = (&mut entity, &optics) {
+                entity.insert(optics.clone());
             }
             if graphics.lamp_signals != lamp_signals::Mode::Off
                 && let Some(entity) = &mut entity
@@ -424,6 +524,26 @@ pub(crate) fn setup(
                 && let Some(entity) = &mut entity
             {
                 let instance = instances[index];
+                if route_ornaments && ornament_levels.route_probe_level(instance) == Some(*level) {
+                    let mut commands = entity.commands();
+                    let mut probe = commands.spawn((
+                        Name::new(format!("Route reflection {} #{instance}", part.name)),
+                        water_probe::SceneryOrnament,
+                        bevy::camera::visibility::RenderLayers::layer(water_probe::SCENERY_LAYER),
+                        bevy::light::NotShadowCaster,
+                        Mesh3d(mesh.clone()),
+                        Transform::from_matrix(transform),
+                        Visibility::Visible,
+                        initial_bounds,
+                        track_surface::SourcePart(part.material.clone()),
+                    ));
+                    if let Some(source_material) = &source_material {
+                        probe.insert(MeshMaterial3d(source_material.clone()));
+                    } else {
+                        probe.insert(MeshMaterial3d(material.clone()));
+                    }
+                    route_probe_draws += 1;
+                }
                 entity.insert((
                     ornament_lod::OrnamentLevel { instance, level: *level },
                     Visibility::Hidden,
@@ -433,6 +553,9 @@ pub(crate) fn setup(
                 } else {
                     entity.insert(bevy::light::NotShadowCaster);
                 }
+            }
+            if model == Some(0) && !moving && let Some(entity) = &mut entity {
+                entity.insert(car_reflections::StationaryVehicle);
             }
             if moving && let Some(entity) = &mut entity {
                 entity.insert((
@@ -546,9 +669,16 @@ pub(crate) fn setup(
                         },
                         damage_parts::Joint::new(&part.joint),
                     ));
-                    #[cfg(feature = "dlaa")]
-                    if native_glazing && native_glazing::is_window(&part.material) {
-                        opponent.insert(native_glazing::Pane);
+                    car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut opponent, &part.material);
+                    if car_reflection_overlay::is_exterior_window(&part.material) {
+                        opponent.insert(car_reflection_overlay::ExteriorWindow);
+                        #[cfg(feature = "dlaa")]
+                        if native_glazing {
+                            opponent.insert(native_glazing::Pane);
+                        }
+                    }
+                    if let Some(optics) = &optics {
+                        opponent.insert(optics.clone());
                     }
                     if let Some(receipt)=lamp_section.as_ref() {
                         opponent.insert(lamp_signals::runtime::Receiver::from_receipt(car,receipt).expect("preflight source lamp member"));
@@ -609,7 +739,14 @@ pub(crate) fn setup(
             if car_lod::setting().is_none() || cars.is_empty() {
                 continue;
             }
-            for (level, part) in low.parts {
+            for (level, mut part) in low.parts {
+                let optics = paint_masks.lamp_optics.as_ref().and_then(|settings| settings.resolve(
+                    low.lamp_association.as_ref(), &part, &mut images,
+                    &mut lamp_optics_banks,
+                ));
+                car_reflection_overlay::lamp_linear_trial::discard_unused_pod_basis(
+                    &mut part.mesh, optics.as_ref(),
+                );
                 let lamp_receipt=if graphics.lamp_signals==lamp_signals::Mode::Off {None} else {lamp_signals::low_receipt(low.lamp_association.as_ref(),&part).expect("preflight low source lamp receipt")};
                 let bounds = part.mesh.compute_aabb().unwrap_or_default();
                 // Body parts deform with the car's field, as its LOD0 parts.
@@ -652,9 +789,16 @@ pub(crate) fn setup(
                         car_batch::hidden_layer(),
                         bevy::light::NotShadowCaster,
                     ));
-                    #[cfg(feature = "dlaa")]
-                    if native_glazing && native_glazing::is_window(&part.material) {
-                        entity.insert(native_glazing::Pane);
+                    car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut entity, &part.material);
+                    if car_reflection_overlay::is_exterior_window(&part.material) {
+                        entity.insert(car_reflection_overlay::ExteriorWindow);
+                        #[cfg(feature = "dlaa")]
+                        if native_glazing {
+                            entity.insert(native_glazing::Pane);
+                        }
+                    }
+                    if let Some(optics) = &optics {
+                        entity.insert(optics.clone());
                     }
                     if let Some(receipt)=lamp_receipt.as_ref() {
                         entity.insert(lamp_signals::runtime::Receiver::from_receipt(k,receipt).expect("preflight low source lamp member"));
@@ -690,7 +834,18 @@ pub(crate) fn setup(
                 .get(handle)
                 .is_some_and(|m| matches!(m.alpha_mode, AlphaMode::Blend));
             let mask = controls.paint.and_then(|_| reflection_masks.get(&k).cloned());
-            Some((handle.id(), car_reflection_overlay::Response { controls, glass, mask }))
+            // S1 is model-and-tier-owned, including for the per-car diffuse
+            // variants above. Mesh layout picks the bank, not the first draw
+            // that populates the overlay cache for this material handle.
+            let role = key.rsplit('/').next().unwrap_or(key);
+            let paint_normals = if controls.paint.is_some() && !glass
+                && car_reflection_overlay::paint_normal::body_atlas_role(role.as_bytes())
+            {
+                reflection_normals.get(part_model(key).unwrap_or(0)).cloned().unwrap_or_default()
+            } else {
+                [None, None]
+            };
+            Some((handle.id(), car_reflection_overlay::Response { controls, glass, mask, paint_normals }))
         })
         .collect();
     commands.insert_resource(car_reflection_overlay::Reflective(reflective));
@@ -708,15 +863,24 @@ pub(crate) fn setup(
         && start_light_images.iter().all(Option::is_some)
     {
         let textures: Vec<Handle<Image>> = start_light_images.into_iter().flatten().collect();
+        let stage = crate::dev::var_os("GRID_ORDINARY_PARITY_POSE")
+            .and_then(|_| crate::dev::var("GRID_PARITY_START_TEXTURE").ok())
+            .map_or(0, |texture| {
+                let stage = start.textures.iter().position(|name| name == &texture)
+                    .expect("capture texture belongs to the authored start sequence");
+                println!("ordinary_fixture start_texture={texture} stage={stage}");
+                stage
+            });
         if let Some(mut m) = materials.get_mut(&material) {
-            m.emissive = LinearRgba::rgb(3., 3., 3.);
+            // The authored simple-emissive program adds the selected atlas at unit gain.
+            m.emissive = LinearRgba::WHITE;
             m.emissive_exposure_weight = 0.;
-            m.emissive_texture = Some(textures[0].clone());
+            m.emissive_texture = Some(textures[stage].clone());
         }
         commands.insert_resource(StartLights {
             material,
             textures,
-            stage: 0,
+            stage,
         });
         println!(
             "start_lights enabled=true stages={} sequence_seconds={}",
@@ -735,18 +899,24 @@ pub(crate) fn setup(
             Transform::from_xyz(0.0, -0.05, 0.0),
         ));
     }
+    let authored_layout = shadow_layout::enabled();
+    let shadow_size = graphics.shadow_quality.map_size();
+    // The driving view has not been presented at Startup; PostUpdate follows it.
+    let world_far = track_range.as_ref().map_or_else(
+        || graphics.shadow_layout_far(),
+        |range| range.for_view(camera::OwnCar::Whole),
+    );
     let sun = commands
         .spawn((
             DirectionalLight {
                 illuminance: graphics.sun_illuminance() * graphics.sun_level,
                 color: graphics.sun_colour(),
-                shadow_maps_enabled: !shadow_layout::enabled()
-                    || graphics.shadow_quality.map_size().is_some(),
+                shadow_maps_enabled: !authored_layout || shadow_size.is_some(),
                 ..default()
             },
             graphics.sun_transform(),
-            if shadow_layout::enabled() {
-                shadow_layout::config(graphics.shadow_layout_far())
+            if authored_layout {
+                shadow_layout::config(world_far)
             } else {
                 graphics.cascades()
             },
@@ -754,6 +924,9 @@ pub(crate) fn setup(
         .id();
     commands.entity(sun).insert(source_light_trial::SourceSun);
     if ornament_shadows {
+        if route_ornaments {
+            println!("scenery_environment keyed_ornament_draws={route_probe_draws}");
+        }
         commands.insert_resource(ornament_lod::Lods::new(ornament_levels));
     }
     // The sun also takes casters from the cockpit's layer and, with shadow
@@ -797,12 +970,30 @@ pub(crate) fn setup(
         ))
         .id();
     graphics::configure(&mut commands, camera, &graphics, &mut scattering_media);
-    if shadow_layout::enabled() {
-        let size = graphics.shadow_quality.map_size();
+    if graphics.type2_motion_scale().is_some() && !cloth_colour.0.is_empty() {
+        let cloth_ids: Vec<_> = cloth_colour
+            .0
+            .iter()
+            .filter_map(|name| material_handles.get(name))
+            .map(Handle::id)
+            .collect();
+        commands.entity(camera).queue(move |mut view: EntityWorldMut| {
+            if let Some(mut policy) = view.get_mut::<bevy::pbr::MainPassZeroAlphaMaterial>() {
+                policy.include_standard_materials(cloth_ids);
+            }
+        });
+    }
+    if paint_masks.scenery_environment.is_some() && mapped_ornament::main_view_encoded_filter() {
+        commands.entity(camera).insert(bevy::pbr::MainPassEncodedEnvironmentFilter::new::<
+            crate::mapped_ornament::MappedMaterial,
+        >());
+        println!("scenery_environment main_view_filter=encoded");
+    }
+    if authored_layout {
         // After `configure`, which sets the enhanced profile's own size.
-        commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: size.unwrap_or(1024) });
+        commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: shadow_size.unwrap_or(1024) });
         println!("shadow_layout quality={:?} map_size={} maps={} world_far={}", graphics.shadow_quality,
-            size.unwrap_or(0), if size.is_some() { 3 } else { 0 }, graphics.shadow_layout_far());
+            shadow_size.unwrap_or(0), if shadow_size.is_some() { 3 } else { 0 }, world_far);
     }
     if driving.is_some() {
         commands.spawn((

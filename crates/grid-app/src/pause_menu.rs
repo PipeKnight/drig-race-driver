@@ -36,6 +36,7 @@ pub enum Link {
     Restart,
     Settings,
     RetireRace,
+    QuitToGarage,
     /// `exit`: finish the test drive.
     Exit,
     GhostCar,
@@ -59,6 +60,16 @@ pub const FREE_RACE: [Button; 5] = [
     button(Link::Restart, "pause_mainmenu_button_restart"),
     button(Link::Settings, "pause_mainmenu_button_options"),
     button(Link::RetireRace, "pause_mainmenu_button_retire_race"),
+];
+
+/// Visible race actions in `pause_mainmenu_career_race` without sponsor objectives.
+const CAREER_RACE: [Button; 6] = [
+    FREE_RACE[0],
+    FREE_RACE[1],
+    FREE_RACE[2],
+    FREE_RACE[3],
+    button(Link::RetireRace, "pause_mainmenu_button_retire"),
+    button(Link::QuitToGarage, "pause_mainmenu_button_quit"),
 ];
 
 /// `pause_mainmenu_test_drive`, itemflow order [D].
@@ -90,6 +101,7 @@ pub enum Setup {
 pub enum Confirm {
     Restart,
     RetireRace,
+    RetireEvent,
     FinishTestDrive,
     ResetCar,
     /// Results screen Exit (`exit_race_confirm`).
@@ -109,6 +121,7 @@ impl Confirm {
                 "restart_race_confirm_subtitle",
             ),
             (Self::RetireRace, _) => ("retire_race_confirm_title", "retire_race_confirm_subtitle"),
+            (Self::RetireEvent, _) => ("retire_event_confirm_title", "retire_event_confirm_subtitle"),
             (Self::FinishTestDrive, _) => (
                 "end_test_drive_confirm_title",
                 "end_test_drive_confirm_subtitle",
@@ -125,6 +138,7 @@ impl Confirm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
+    RetireChoice,
     Confirm(Confirm),
     Options,
     Setup(Setup),
@@ -158,6 +172,9 @@ pub struct Options {
     /// Advanced controls, percent: steering, accelerate and brake dead zone
     /// and saturation.
     pub tunes: [[u8; 2]; 3],
+    /// `[sound] hrtf`: the port's optional binaural headphone mode (no counterpart in
+    /// the original; off by default). It takes effect at the next race start.
+    pub hrtf: bool,
 }
 
 impl Default for Options {
@@ -175,6 +192,7 @@ impl Default for Options {
             minimap: true,
             dials: true,
             tunes: [[20, 100], [0, 100], [0, 100]],
+            hrtf: false,
         }
     }
 }
@@ -212,6 +230,8 @@ pub enum Command {
     Resume,
     Restart,
     RetireRace,
+    RetireEvent,
+    QuitToGarage,
     Exit,
     ResetCar,
     /// `instant_replay`: the last 10 s (docs/REPLAY.md); the menu stays
@@ -241,6 +261,7 @@ enum Field {
     Tune(usize, usize),
     Linearity,
     MultiTurn,
+    Hrtf,
 }
 
 const SOUND: [(&str, Field); 3] = [
@@ -266,9 +287,14 @@ const ADVANCED: [(&str, Field); 8] = [
     ("900_degree_mode_toggle_header", Field::MultiTurn),
 ];
 
+/// The port's own Sound Setup row after the original three: the optional binaural
+/// headphone mode (`[sound] hrtf`). Its label is not in the language table.
+const HRTF_LABEL: &str = "3D headphones (HRTF)";
+const SOUND_ROWS: [(&str, Field); 4] = [SOUND[0], SOUND[1], SOUND[2], (HRTF_LABEL, Field::Hrtf)];
+
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
     match setup {
-        Setup::Sound => &SOUND,
+        Setup::Sound => &SOUND_ROWS,
         Setup::Screen => &SCREEN,
         Setup::Advanced => &ADVANCED,
     }
@@ -300,6 +326,8 @@ pub struct PauseMenu {
     /// Where leaving a settings screen saves the options (the app's
     /// `<data dir>/settings.ini`); `None` keeps them for the session (tests).
     pub save_to: Option<std::path::PathBuf>,
+    /// Career owns the event and can keep it open when leaving this race.
+    pub(crate) career: bool,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
     pub(crate) sounds: Vec<grid_tools::hud_audio::Cue>,
     /// Seconds into `restart_darken` after Restart's Yes: the menu stays
@@ -308,6 +336,7 @@ pub struct PauseMenu {
     darken: Option<f32>,
     /// Retire Race was confirmed; keep the race paused until the overlay is black.
     pub(crate) retiring: bool,
+    can_retire_event: bool,
 }
 
 impl PauseMenu {
@@ -326,14 +355,17 @@ impl PauseMenu {
             undo: values,
             repeat: Repeat::default(),
             save_to: None,
+            career: false,
             sounds: Vec::new(),
             darken: None,
             retiring: false,
+            can_retire_event: false,
         }
     }
 
     pub fn buttons(&self) -> &'static [Button] {
         match self.variant {
+            Variant::FreeRace if self.career => &CAREER_RACE,
             Variant::FreeRace => &FREE_RACE,
             Variant::TestDrive => &TEST_DRIVE,
         }
@@ -397,7 +429,9 @@ impl PauseMenu {
             let cue = crate::hud_sound::menu_cue(&nav, left, cursor, values != self.values, side);
             self.sounds.extend(cue);
             // A confirmation is a `ScreenYesNo` popup over the menu.
-            let popup = |open: bool, screen: Screen| open && matches!(screen, Screen::Confirm(_));
+            let popup = |open: bool, screen: Screen| {
+                open && matches!(screen, Screen::Confirm(_) | Screen::RetireChoice)
+            };
             self.sounds.extend(crate::hud_sound::overlay_cue(popup(open, screen), popup(self.open && !shut, self.screen)));
             if shut {
                 self.sounds.push(Cue::ScreenWhooshOut);
@@ -453,10 +487,29 @@ impl PauseMenu {
                         self.screen = Screen::Options;
                         self.options = 0;
                     }
+                    Link::RetireRace if self.can_retire_event => {
+                        self.screen = Screen::RetireChoice;
+                        self.answer = 0;
+                    }
                     Link::RetireRace => self.confirm(Confirm::RetireRace),
+                    Link::QuitToGarage => self.confirm(Confirm::Exit),
                     Link::Exit => self.confirm(Confirm::FinishTestDrive),
                     Link::InstantReplay => return Some(Command::InstantReplay),
                     Link::GhostCar => {}
+                }
+                None
+            }
+            Screen::RetireChoice => {
+                if back {
+                    self.screen = Screen::Main;
+                } else {
+                    if nav.left || nav.right || nav.up || nav.down {
+                        self.answer = 1 - self.answer;
+                    }
+                    if nav.select {
+                        let confirm = if self.answer == 0 { Confirm::RetireRace } else { Confirm::RetireEvent };
+                        self.confirm(confirm);
+                    }
                 }
                 None
             }
@@ -479,7 +532,9 @@ impl PauseMenu {
                 Some(match confirm {
                     Confirm::Restart => Command::Restart,
                     Confirm::RetireRace => Command::RetireRace,
-                    Confirm::FinishTestDrive | Confirm::Exit => Command::Exit,
+                    Confirm::RetireEvent => Command::RetireEvent,
+                    Confirm::FinishTestDrive => Command::Exit,
+                    Confirm::Exit => Command::QuitToGarage,
                     Confirm::ResetCar => Command::ResetCar,
                 })
             }
@@ -558,6 +613,7 @@ fn change(values: &mut Options, field: Field, up: bool) {
         Field::Music => values.music = step_percent(values.music, VOLUME_STEP, up, 0, 100),
         // 20 steps, as the option's integer slider (`wheelLinearity` /20) [D].
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
+        Field::Hrtf => values.hrtf = !values.hrtf,
         Field::MultiTurn => {}
     }
 }
@@ -687,15 +743,18 @@ impl PauseMenu {
                     self.can_reset.then_some("pause_reset_to_track"),
                 );
             }
-            Screen::Confirm(confirm) => {
-                let (title, subtitle) = confirm.strings(self.variant);
+            Screen::RetireChoice | Screen::Confirm(_) => {
+                let (title, subtitle, choices) = match self.screen {
+                    Screen::Confirm(confirm) => {
+                        let (title, subtitle) = confirm.strings(self.variant);
+                        (title, subtitle, ["overlay_popup_generic_decline", "overlay_popup_generic_accept"])
+                    }
+                    _ => ("select_retire_type_title", "select_retire_type_subtitle",
+                        ["pause_mainmenu_button_retire_race", "pause_mainmenu_button_retire_event"]),
+                };
                 view.title = l(title);
                 view.subtitle = l(subtitle);
-                view.rows = [
-                    "overlay_popup_generic_decline",
-                    "overlay_popup_generic_accept",
-                ]
-                .iter()
+                view.rows = choices.iter()
                 .enumerate()
                 .map(|(i, id)| (l(id), String::new(), true, i == self.answer))
                 .collect();
@@ -740,6 +799,7 @@ impl PauseMenu {
                             Field::Dials => Some(on(v.dials)),
                             Field::SpeedUnit => Some(l(if v.mph { "mph" } else { "kph" })),
                             Field::Tune(g, w) => Some(format!("{}%", v.tunes[*g][*w])),
+                            Field::Hrtf => Some(hrtf_value(v.hrtf, &on)),
                             _ => None,
                         };
                         let enabled = value.is_some();
@@ -765,6 +825,21 @@ impl PauseMenu {
     }
 }
 
+/// The HRTF row's value: on/off, and when that is not what plays now, why (it needs a
+/// stereo output and applies at the next race start; voice_out.rs).
+fn hrtf_value(chosen: bool, on: &dyn Fn(bool) -> String) -> String {
+    use grid_tools::speaker_pan::Layout;
+    let playing = crate::voice_out::layout() == Layout::Binaural;
+    let note = if chosen && crate::voice_out::output_layout() != Layout::Stereo {
+        " (stereo only)"
+    } else if chosen != playing {
+        " (next race)"
+    } else {
+        ""
+    };
+    format!("{}{note}", on(chosen))
+}
+
 /// Initial option values from the settings and the input map.
 pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Actions>) -> Options {
     let base = Options::default();
@@ -780,6 +855,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         mph: settings.osd_mph.unwrap_or(base.mph),
         minimap: settings.osd_minimap.unwrap_or(base.minimap),
         dials: settings.osd_dials.unwrap_or(base.dials),
+        hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         ..base
     };
     if let Some(actions) = actions {
@@ -914,6 +990,7 @@ pub fn update(
     ),
     mut replay: Option<ResMut<crate::replay::Replay>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
+    result_path: Option<Res<crate::career_screen::ResultPath>>,
     mut script: Local<RestartScript>,
 ) {
     // A replay owns the input; after it the menu shows again. The front end
@@ -935,7 +1012,7 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             if let Some(post) = post.as_mut() {
-                post.on_retire();
+                post.on_race_retirement();
             }
             if let Some(fade) = leave.overlay() {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
@@ -968,6 +1045,8 @@ pub fn update(
     let mut nav = nav(&actions, &mut repeat, dt);
     menu.repeat = repeat;
     script.drive(&mut menu, &mut nav, now);
+    menu.can_retire_event = post.as_ref().is_some_and(|post| post.has_next_career_race())
+        && result_path.as_ref().is_some_and(|path| path.has_next_round());
     let command = menu.step(nav);
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     let Some(command) = command else {
@@ -1014,9 +1093,17 @@ pub fn update(
             retire_player(&mut driving, trial.as_deref());
             driving.paused = false;
             match post.as_mut() {
-                Some(post) => post.on_retire(),
+                Some(post) => post.on_race_retirement(),
                 None => leave.event(),
             }
+        }
+        Command::RetireEvent => {
+            log("retire-event");
+            leave.career_retire_event();
+        }
+        Command::QuitToGarage => {
+            log("quit-to-garage");
+            leave.career_save_exit();
         }
         Command::Exit => {
             log("finish-test-drive");
@@ -1214,6 +1301,7 @@ fn spawn(
                         padding: UiRect::all(px(24.)),
                         row_gap: px(8.),
                         min_width: px(420.),
+                        max_width: percent(90.),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
@@ -1490,6 +1578,24 @@ mod tests {
     }
 
     #[test]
+    fn career_quit_confirmation_cancels_or_leaves_the_race() {
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        menu.career = true;
+        menu.step(press(|n| n.pause = true));
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.buttons()[menu.main].link, Link::QuitToGarage);
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.screen, Screen::Confirm(Confirm::Exit));
+        menu.step(press(|n| n.left = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), None);
+        assert_eq!(menu.screen, Screen::Main);
+        assert!(menu.open);
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::QuitToGarage));
+        assert!(!menu.open);
+    }
+
+    #[test]
     fn free_race_main_menu_order_and_links() {
         let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
         assert_eq!(menu.step(Nav::default()), None);
@@ -1715,6 +1821,7 @@ mod tests {
             Link::Restart => "restart",
             Link::Settings => "settings",
             Link::RetireRace => "retire_race",
+            Link::QuitToGarage => "exit_confirm",
             Link::Exit => "exit",
             Link::GhostCar => "ghost_car",
         };
@@ -1728,6 +1835,16 @@ mod tests {
                 .collect();
             assert_eq!(screen(id), ours, "{id}");
         }
+        let career: Vec<_> = CAREER_RACE
+            .iter()
+            .map(|b| {
+                let id = if b.link == Link::RetireRace { "retire_confirm" } else { link(b.link) };
+                (id.to_owned(), b.string.to_owned())
+            })
+            .collect();
+        assert_eq!(&screen("pause_mainmenu_career_race")[..career.len()], career);
+        assert_eq!(screen("pause_mainmenu_driver_offers"), career);
+        assert_eq!(screen("pause_mainmenu_intro_race"), career);
         let options = |id: &str| {
             screen(id)
                 .into_iter()
@@ -1772,7 +1889,12 @@ mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            let ours: Vec<String> = fields(setup).iter().map(|(s, _)| (*s).to_owned()).collect();
+            // The port's own rows (HRTF) are not in the original layout.
+            let ours: Vec<String> = fields(setup)
+                .iter()
+                .filter(|(s, _)| *s != HRTF_LABEL)
+                .map(|(s, _)| (*s).to_owned())
+                .collect();
             assert_eq!(headers(id), ours, "{id}");
         }
         // Confirmations: No then Yes, Yes active by default.

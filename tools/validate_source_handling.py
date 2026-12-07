@@ -1,6 +1,8 @@
 """Source-configured car and source body through whole mutable runtime handling."""
 import argparse,json,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_handling as v
 
 def main():

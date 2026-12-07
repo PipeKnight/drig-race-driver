@@ -560,6 +560,10 @@ pub struct Settings {
     /// `[sound] speakers`: `auto` (the output device's layout), `stereo`, `quad`, `5.1` or
     /// `7.1` (voice_out.rs; FIDELITY_BACKLOG row 142).
     pub sound_speakers: Option<String>,
+    /// `[sound] hrtf`: on/off, the optional binaural headphone mode (crate grid-tools
+    /// binaural.rs, docs/AUDIO_RESEARCH.md §43). Stereo output only; off by default, which
+    /// keeps the original-like mix.
+    pub sound_hrtf: Option<bool>,
     /// `[osd]` Screen Setup of the pause menu: lap timer, race position,
     /// speed unit mph.
     pub osd_lap_timer: Option<bool>,
@@ -919,6 +923,7 @@ impl Settings {
                     }
                     self.sound_speakers = Some(value.trim().to_string());
                 }
+                ("sound", "hrtf") => self.sound_hrtf = Some(on(&key, value).map_err(at)?),
                 ("sound", "effects" | "speech" | "music") => {
                     let v = count(value).map_err(at)?;
                     if v > 100 {
@@ -1375,7 +1380,7 @@ const TUNE_KEYS: [&str; 6] = [
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects`, `[osd] lap_timer / position / minimap / dials /
+/// `[sound] effects / speech / music / hrtf`, `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1391,6 +1396,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("effects", Some(o.effects.to_string())),
             ("speech", Some(o.speech.to_string())),
             ("music", Some(o.music.to_string())),
+            ("hrtf", on(o.hrtf)),
         ],
     );
     new = with_keys(
@@ -2022,6 +2028,7 @@ display_mode_hz = 30
             linearity: 55,
             lap_timer: false,
             mph: true,
+            hrtf: true,
             ..Default::default()
         };
         o.tunes = [[10, 95], [5, 100], [0, 85]];
@@ -2043,6 +2050,7 @@ display_mode_hz = 30
         let s = read(&text);
         let back = crate::pause_menu::initial_options(&s, None);
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
+        assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         // Linearity belongs to the Advanced screen: still the default.
         assert_eq!(back.linearity, 70);
         assert_eq!((s.osd_lap_timer, s.osd_mph, s.osd_fps), (Some(false), Some(true), Some(true)));

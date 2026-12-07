@@ -1,0 +1,176 @@
+//! The scene sky supplies the background sampled by transmissive materials.
+use super::SkyDome;
+use bevy::{
+    camera::MainPassResolutionOverride,
+    core_pipeline::{
+        core_3d::{Transparent3d, main_opaque_pass_3d},
+        oit::OrderIndependentTransparencySettings,
+        schedule::{Core3d, Core3dSystems},
+    },
+    pbr::{ScreenSpaceTransmission, Transmissive3d, main_transmissive_pass_3d},
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        camera::ExtractedCamera,
+        render_phase::{PhaseItem, SortedRenderPhase, ViewSortedRenderPhases},
+        render_resource::{RenderPassDescriptor, StoreOp},
+        renderer::{RenderContext, ViewQuery},
+        view::{ExtractedView, RetainedViewEntity, ViewDepthTexture, ViewTarget},
+    },
+};
+
+#[derive(Default, Resource)]
+struct SceneSky {
+    camera: Option<Entity>,
+    dome: Option<Entity>,
+}
+
+#[derive(Default, Resource)]
+struct EarlySky {
+    view: Option<RetainedViewEntity>,
+    phase: SortedRenderPhase<Transparent3d>,
+}
+
+pub(super) fn install(app: &mut App) {
+    let Some(render) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render
+        .init_resource::<SceneSky>()
+        .init_resource::<EarlySky>()
+        .add_systems(ExtractSchedule, extract)
+        .add_systems(
+            Render,
+            prepare
+                .after(RenderSystems::PrepareBindGroups)
+                .before(RenderSystems::Render),
+        )
+        .add_systems(
+            Core3d,
+            draw.after(main_opaque_pass_3d)
+                .before(main_transmissive_pass_3d)
+                .in_set(Core3dSystems::MainPass),
+        )
+        .add_systems(Render, restore.in_set(RenderSystems::Cleanup));
+}
+
+fn extract(
+    camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
+    dome: Extract<Query<Entity, With<SkyDome>>>,
+    mut sky: ResMut<SceneSky>,
+) {
+    sky.camera = camera.single().ok();
+    sky.dome = dome.single().ok();
+}
+
+fn prepare(
+    sky: Res<SceneSky>,
+    views: Query<(
+        &ExtractedView,
+        &ScreenSpaceTransmission,
+        Has<MainPassResolutionOverride>,
+        Has<OrderIndependentTransparencySettings>,
+    )>,
+    transmissive: Res<ViewSortedRenderPhases<Transmissive3d>>,
+    mut transparent: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    mut early: ResMut<EarlySky>,
+) {
+    let (Some(camera), Some(dome)) = (sky.camera, sky.dome) else {
+        return;
+    };
+    let Some(view) = views.iter().find_map(|(view, transmission, scaled, oit)| {
+        let retained = view.retained_view_entity;
+        (retained.main_entity.id() == camera
+            && retained.subview_index == 0
+            && !scaled
+            && !oit
+            && transmission.steps > 0
+            && transmissive
+                .get(&retained)
+                .is_some_and(|phase| !phase.items.is_empty()))
+        .then_some(retained)
+    }) else {
+        return;
+    };
+    let Some((_, item)) = transparent
+        .get_mut(&view)
+        .and_then(|phase| phase.items.first_mut())
+    else {
+        return;
+    };
+    if item.main_entity().id() != dome || item.batch_range.len() != 1 {
+        return;
+    }
+
+    // Keep the original slot so unrelated transparent passes and batch
+    // indices retain their order. A zero-length range skips the stock draw.
+    early.phase.add_retained(Transparent3d {
+        sorting_info: item.sorting_info,
+        distance: item.distance,
+        pipeline: item.pipeline,
+        entity: item.entity,
+        draw_function: item.draw_function,
+        batch_range: std::mem::take(&mut item.batch_range),
+        extra_index: item.extra_index.clone(),
+        indexed: item.indexed,
+    });
+    early.view = Some(view);
+}
+
+fn draw(
+    world: &World,
+    view: ViewQuery<(
+        &ExtractedView,
+        &ExtractedCamera,
+        &ViewTarget,
+        &ViewDepthTexture,
+    )>,
+    early: Res<EarlySky>,
+    stage_a: crate::ornament_phase_witness::StageA,
+    mut context: RenderContext,
+    mut reported: Local<bool>,
+) {
+    let entity = view.entity();
+    let (view, camera, target, depth) = view.into_inner();
+    if early.view != Some(view.retained_view_entity) {
+        return;
+    }
+    stage_a.copy::<0>(entity, view, target, &mut context);
+    let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("sky before transmission"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        ..default()
+    });
+    if let Some(viewport) = &camera.viewport {
+        pass.set_camera_viewport(viewport);
+    }
+    let result = early.phase.render(&mut pass, world, entity);
+    drop(pass);
+    match result {
+        Err(error) => error!("source sky transmission draw failed: {error:?}"),
+        Ok(()) => {
+            stage_a.copy::<1>(entity, view, target, &mut context);
+            if !*reported {
+                println!("source_sky main_transmission_background=true");
+                *reported = true;
+            }
+        }
+    }
+}
+
+fn restore(
+    mut early: ResMut<EarlySky>,
+    mut transparent: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+) {
+    let Some(view) = early.view.take() else {
+        return;
+    };
+    if let Some((key, early_item)) = early.phase.items.pop()
+        && let Some(item) = transparent
+            .get_mut(&view)
+            .and_then(|phase| phase.items.get_mut(&key))
+    {
+        item.batch_range = early_item.batch_range;
+    }
+}

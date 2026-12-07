@@ -7,6 +7,8 @@ import random
 import struct
 import subprocess
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import ANALYSIS, private
 from validate_collision_damage import CAR, PHYSICAL, M, fixtures as damage_fixtures, f, u, put, f32
 

@@ -142,16 +142,24 @@ fn one<'d, 'a>(
 // 0x986990 packs width in low half and height in high half; finite positive
 // normal scales only. Its first branch uses x87, its second branch uses SSE.
 pub(crate) fn source_scale_fixture(height_range: f32, width_range: f32) -> [f32; 2] {
-    const DRAW: f32 = 5000.;
+    source_instance_scale(height_range, width_range, 5000, 5000)
+}
+
+pub(crate) fn source_instance_scale(
+    height_range: f32,
+    width_range: f32,
+    height_draw: u16,
+    width_draw: u16,
+) -> [f32; 2] {
     const RATIO: f32 = f32::from_bits(0x38d1b717);
     fn truncate_half_normal(v: f32) -> f32 {
         // For the validated range (0.5,1.5), source half conversion discards
         // the low 13 mantissa bits. Return the exactly decoded scale as f32.
         f32::from_bits(v.to_bits() & !0x1fff)
     }
-    let height =
-        (1.0f64 - 2. * f64::from(DRAW) * f64::from(RATIO) * f64::from(height_range)) as f32;
-    let r = DRAW * RATIO;
+    let height = (1.0f64
+        - 2. * f64::from(height_draw) * f64::from(RATIO) * f64::from(height_range)) as f32;
+    let r = f32::from(width_draw) * RATIO;
     let width = 1. + ((r * 2.) - 1.) * width_range;
     [truncate_half_normal(width), truncate_half_normal(height)]
 }
@@ -597,7 +605,7 @@ pub(crate) fn flash_fixture_anchors(
     select_flash_rows(&prepared.rows, has_camera, &FLASH_REQUESTS)
 }
 
-const SHADER: Handle<Shader> = uuid_handle!("3f1983b1-35cd-4ea7-986e-22b81999f3a2");
+pub(crate) const SHADER: Handle<Shader> = uuid_handle!("3f1983b1-35cd-4ea7-986e-22b81999f3a2");
 pub(crate) type CrowdMaterial = ExtendedMaterial<StandardMaterial, Tint>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -624,16 +632,30 @@ pub struct Tint {
     #[uniform(105)]
     pub(crate) billboard_light: BillboardLight,
     pub(crate) source_sample_coverage: bool,
+    pub(crate) distance_fade: bool,
+    pub(crate) standing_coverage: bool,
+    #[texture(106)]
+    pub(crate) standing_palettes: Option<Handle<Image>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CardCoverageKey {
     enabled: bool,
+    distance_fade: bool,
+    standing_coverage: bool,
+    standing_appearance: bool,
+    owner_witness: u8,
 }
 
 impl From<&Tint> for CardCoverageKey {
     fn from(material: &Tint) -> Self {
-        Self { enabled: material.source_sample_coverage }
+        Self {
+            enabled: material.source_sample_coverage,
+            distance_fade: material.distance_fade,
+            standing_coverage: material.standing_coverage,
+            standing_appearance: material.standing_palettes.is_some(),
+            owner_witness: if material.distance_fade { super::crowd_billboards::owner_witness() } else { 0 },
+        }
     }
 }
 
@@ -648,6 +670,48 @@ impl MaterialExtension for Tint {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.distance_fade && let Some(fragment) = &mut pipeline.fragment {
+            fragment.shader_defs.push("GRID_CROWD_DISTANCE_FADE".into());
+            if fragment.shader == SHADER {
+                super::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+            }
+        }
+        if key.bind_group_data.standing_appearance
+            && let Some(fragment) = &mut pipeline.fragment
+            && fragment.shader == SHADER
+        {
+            fragment.shader_defs.push("GRID_CROWD_PALETTES".into());
+            if key.bind_group_data.distance_fade {
+                fragment.shader_defs.push("GRID_CROWD_CARD_PALETTE".into());
+            } else {
+                fragment.shader_defs.push("GRID_CROWD_STANDING_APPEARANCE".into());
+            }
+        }
+        if key.bind_group_data.standing_coverage
+            && pipeline.multisample.count == 1
+            && let Some(fragment) = &mut pipeline.fragment
+        {
+            fragment.shader_defs.push("GRID_CROWD_STANDING_COVERAGE".into());
+            if fragment.shader == SHADER {
+                super::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+            }
+        }
+        if !key.bind_group_data.distance_fade
+            && (key.bind_group_data.standing_appearance || key.bind_group_data.standing_coverage)
+            && let Some(fragment) = &mut pipeline.fragment
+            && fragment.shader == SHADER
+        {
+            fragment.shader_defs.push("GRID_CROWD_STANDING_TAG".into());
+        }
+        if key.bind_group_data.owner_witness != 0
+            && let Some(fragment) = &mut pipeline.fragment
+            && fragment.shader == SHADER
+        {
+            fragment.shader_defs.push("GRID_DEBUG_CARD_OWNER_TRANSPORT".into());
+            if key.bind_group_data.owner_witness == 2 && pipeline.multisample.count == 1 {
+                fragment.shader_defs.push("GRID_DEBUG_CARD_OWNER_MARKER".into());
+            }
+        }
         let coverage_definition = match pipeline.multisample.count {
             2 => "GRID_CARD_COVERAGE_2",
             4 => "GRID_CARD_COVERAGE_4",
@@ -668,7 +732,37 @@ impl MaterialExtension for Tint {
         Ok(())
     }
 }
+/// Keep the camera depth and motion passes on the same faded card coverage.
+fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: Local<bool>) {
+    use bevy::shader::{ShaderImport, Source};
+    if *installed { return; }
+    let Some(id) = shaders.iter().find_map(|(id, shader)| {
+        matches!(&shader.import_path, ShaderImport::Custom(path) if path == "bevy_pbr::pbr_prepass_functions")
+            .then_some(id)
+    }) else {
+        return;
+    };
+    *installed = true;
+    let mut shader = shaders.get_mut(id).expect("selected shader still loaded");
+    let Source::Wgsl(source) = &shader.source else { return; };
+    let alpha_mode = "    let alpha_mode = flags &";
+    if source.matches(alpha_mode).count() != 1 {
+        eprintln!("crowd distance coverage could not patch the camera prepass");
+        return;
+    }
+    let faded = concat!("#ifdef GRID_CROWD_DISTANCE_FADE\n",
+                         "    output_color.a *= f32(u32(round(in.uv_b.y)) & 255u) / 255.0;\n",
+                         "#endif\n",
+                         "#ifdef GRID_CROWD_STANDING_COVERAGE\n",
+                         "    output_color.a = f32(mesh[in.instance_index].tag & 255u) / 255.0;\n",
+                         "#endif\n",
+                         "    let alpha_mode = flags &");
+    shader.source = Source::Wgsl(source.replacen(alpha_mode, faded, 1).into());
+    println!("crowd_distance_coverage prepass=true");
+}
+
 pub(crate) fn install_shader(app: &mut App) -> AnyResult<()> {
+    app.add_systems(Update, install_distance_prepass);
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -717,9 +811,15 @@ pub(crate) struct Batch {
     pub(crate) indices: Vec<u32>,
 }
 fn card(batch: &mut Batch, row: &Row, s: &Spec, eye: Vec3) -> Result<(), &'static str> {
-    card_values(batch, row.position, s, eye)
+    card_values(batch, row.position, s, eye, s.instance_scale)
 }
-pub(crate) fn card_values(batch: &mut Batch, position: Vec3, s: &Spec, eye: Vec3) -> Result<(), &'static str> {
+pub(crate) fn card_values(
+    batch: &mut Batch,
+    position: Vec3,
+    s: &Spec,
+    eye: Vec3,
+    instance_scale: [f32; 2],
+) -> Result<(), &'static str> {
     let d = eye - position;
     let len = d.x.hypot(d.z);
     if !position.is_finite() || !eye.is_finite() || !d.is_finite() || !len.is_finite() {
@@ -731,7 +831,7 @@ pub(crate) fn card_values(batch: &mut Batch, position: Vec3, s: &Spec, eye: Vec3
     if !s
         .dimensions
         .into_iter()
-        .chain(s.instance_scale)
+        .chain(instance_scale)
         .all(|v| v.is_finite() && v > 0.)
         || !s.uv.into_iter().all(f32::is_finite)
     {
@@ -743,8 +843,6 @@ pub(crate) fn card_values(batch: &mut Batch, position: Vec3, s: &Spec, eye: Vec3
         return Err("nonfinite static crowd card axes");
     }
     // Source table: dimension-bearing unswayed corners, u1 at negative local X.
-    // This fixture uses explicit draw5000 scales. f32 corners and PBR normals
-    // remain diagnostic adaptations; actual actor RNG, sway/near LOD are open.
     let first = u32::try_from(batch.p.len()).map_err(|_| "crowd vertex index overflow")?;
     first.checked_add(3).ok_or("crowd vertex index overflow")?;
     let half_width = s.dimensions[0] * 0.5;
@@ -761,7 +859,7 @@ pub(crate) fn card_values(batch: &mut Batch, position: Vec3, s: &Spec, eye: Vec3
     .enumerate()
     {
         let position =
-            position + right * x * s.instance_scale[0] + Vec3::Y * y * s.instance_scale[1];
+            position + right * x * instance_scale[0] + Vec3::Y * y * instance_scale[1];
         // Authored curved-normal approximation, not source backlight/fog.
         let normal = (forward + right * (4. * x.signum())).normalize();
         // Finite basis alone does not prevent scaled corner/addition overflow.
@@ -842,6 +940,9 @@ fn spawn(
                     colour2: s.colours[2],
                     billboard_light: BillboardLight::default(),
                     source_sample_coverage: false,
+                    distance_fade: false,
+                    standing_coverage: false,
+                    standing_palettes: None,
                 },
             })
         })

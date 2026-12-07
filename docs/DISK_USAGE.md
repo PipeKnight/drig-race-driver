@@ -203,6 +203,42 @@
 - Правило записано в `AGENTS.md`.
 
 
+### Size cap: `tools/cap_build_dirs.ps1` (owner, 7 December 2026)
+
+`prune_build_dirs.ps1` removes only orphans. Build dirs of checkouts that still exist are live
+to it, so they were never removed. On 7 December `C:\cargo-build` held 230 GB:
+- 57 build dirs of Codex staging checkouts (`~/.codex/worktrees/grid-graphics-delivery/Reassembly/local/source-staging/*`), 149 GB, about 3.2 GB each;
+- four Claude worktrees, 10 to 22 GB each;
+- Codex's main checkout, about 12 GB.
+
+The owner set a cap of 150 GB for all agents. The cap is 150 GiB (1024³ bytes).
+
+**Rules.**
+- `cap_build_dirs.ps1` measures every folder under the root. It uses compiled enumeration, not du over C:.
+- At or under `-LimitGB` (150) it stops.
+- Over the limit, it evicts until the total is at or under 80 % of the limit (`-TargetRatio`, hysteresis), in this order. Each step takes the least recently used first, by the newest file:
+  1. orphans;
+  2. `debug` and `{triple}\debug` profile dirs inside live build dirs (we build release only);
+  3. whole live build dirs.
+- It never touches:
+  - `seed`, `cap-build-dirs`, the lock folders or any other folder not named `{2 hex}\{14 hex}`;
+  - a dir with a file changed in the last 2 h (`-MinIdleHours`);
+  - the build dir of a live holder or queue waiter of the build, gpu or push lock;
+  - a build dir from which a process is running;
+  - any tree that contains a junction or other reparse point (`refuse`, as in L10).
+- Sources and worktrees are never touched, only build dirs.
+- After an eviction, the checkout's next cargo command rebuilds. On an empty build dir, `tools\seed_build_dir.ps1` restores the dependencies in seconds.
+- The delete checks live in `tools/build_dir_lib.ps1`, which `prune_build_dirs.ps1` now shares.
+- Dry run by default; `-Apply` deletes. One run at a time (`run.lock`).
+- Each run writes its output to `C:\cargo-build\cap-build-dirs\last-run.txt` and one verdict line to `cap.log` there.
+- `-SelfTest` builds a synthetic root in %TEMP%. It checks the order, the hysteresis, the recent, holder, named and junction cases, and that a run under the limit evicts nothing.
+
+**Triggers.**
+- `tools/build_lock.ps1` starts `-Apply -Quiet` detached on a lock acquisition when the stamp is older than 30 min. The build is not delayed (docs/TOOLCHAIN.md, "Build lock").
+- The Windows scheduled task **"DRIG cap build dirs"** runs `C:\Dev\Reassembly\tools\cap_build_dirs.ps1 -Apply -Quiet` hourly. It runs under the current user with no admin, through `conhost --headless`, so no window opens. Register it again with `cap_build_dirs.ps1 -RegisterTask` from any checkout; the task always points at the main checkout's copy, so that checkout must have the script.
+
+The first numbers are in [F1148](../log/F1148.md).
+
 ## 10. Graphics session retention (owner instruction, 25 October 2026)
 
 At the end of every graphics work session, inspect its own worktree and record
@@ -300,3 +336,25 @@ Run of 26 November 2026, 16:15, after the `mac-perf` build dir was deleted (C: 4
 By owner: Codex 257 GB (38 GB written in 24 h), Claude 94 GB (41 GB), shared 68 GB (1 GB).
 - Codex's other projects are its largest share. The single largest checkout on the PC is Codex's `toca-race-driver-3`: 127 GB, 12 GB written in 24 h.
 - 11.4 GB of Codex session logs are still filed under the old OneDrive project path.
+
+## 13. Debug build dirs and the low-disk threshold (2 December 2026, L05 and L06)
+
+Items L05 and L06 of docs/LEFTOVER_AUDIT_2026-12-02.md (F1118).
+
+**L06: why build dirs hold `debug/`.** The seed (`C:\cargo-build\seed`) holds only release artifacts. A measurement on 2 December with WizTree and `local/bundle-t/debug_audit.py`: the `debug/` subfolders of all build dirs held 27.9 GiB; `release/` held 81.6 GiB. Three build dirs held all of it:
+- 13.09 GiB: the `mac-perf` worktree;
+- 9.60 GiB and 5.24 GiB: two Codex `grid-graphics-delivery` checkouts.
+
+Their test executables are the grid-app integration tests (`atmosphere_ssao_bind_groups` and others), `grid_android` and `grid_app`. That is the target set of `cargo td -p grid-app`. Until L06 the `td` alias was `test --tests` in the dev profile, and AGENTS.md recommended it "while working". Every worktree that used it compiled all of Bevy again in debug: 5 to 13 GiB per build dir, plus the compile time. Plain `cargo test`, `check` or `clippy` without `--release` do the same.
+
+Fix: `td` is now `test --release --tests` (.cargo/config.toml), so it reuses the seed. AGENTS.md and docs/TOOLCHAIN.md say to use the release profile for every cargo run. The existing `debug/` folders belong to live worktrees; the daily cleanup does not delete them, because the owner authorized only orphans and stale temp folders. They go when their worktree is archived (`prune_build_dirs.ps1 -ForWorktree`).
+
+**L05: the daily cleanup had no free-space threshold.** On 30 November C: had 6.7 GiB free, and the daily task (`reassembly-daily-disk-cleanup`) deleted nothing: there were no orphans, and the consumers were live worktrees. It also skipped the run entirely on a day without commits or builds. The new rule:
+- below 20 GiB free on C:, the run counts as a low-disk run, even on a day without activity;
+- a low-disk run deletes orphans idle for more than 1 h (`-MinIdleHours 1`) instead of 6 h, and nothing else;
+- it measures the five largest build dirs (with their `debug/` and `release/` split and owning worktree) and the five largest `local/` folders with WizTree;
+- its record and its answer start with `МАЛО МЕСТА: C: <N> GiB свободно`, followed by the three largest consumers, so the coordinator and the owner see it.
+
+The task prompt lives outside the repository (`~/.claude/scheduled-tasks/reassembly-daily-disk-cleanup/SKILL.md`), and only the coordinator or the owner can change it. The drafted prompt for this rule is in `local/bundle-t/cleanup_prompt.md` in the bundle T worktree.
+
+**L10: junction safety.** Since 2 December, `prune_build_dirs.ps1` refuses to walk or delete any build dir that is a reparse point or contains one. It also deletes only `C:\cargo-build\<2 hex>\<14 hex>` folders whose parent is the build root, and prints `refuse <dir> <reason>` for anything else. The check was ported from Codex's commit 4621f80b (the G278 junction incident, section 10).

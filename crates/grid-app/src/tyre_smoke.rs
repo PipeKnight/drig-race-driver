@@ -24,6 +24,12 @@ use grid_formats::track_lighting::ParticleLight;
 use grid_tools::tyre_smoke::{self as smoke, Library, Smoke, Sprite};
 use std::sync::Arc;
 
+#[cfg(feature = "dlaa")]
+#[path = "native_thin_reduced_assets.rs"]
+mod native_thin_reduced_assets;
+#[cfg(feature = "dlaa")]
+pub(crate) use native_thin_reduced_assets::ThinSmokeMaterials;
+
 const SHADER: Handle<Shader> = uuid_handle!("6d1f3b52-0c47-4a8e-9b1e-5f2a7c9d4e31");
 
 /// An unlit material whose fragment applies the original particle light.
@@ -244,6 +250,10 @@ pub(crate) fn install(
                 )
                 .expect("tyre smoke shader handle");
             app.add_plugins(MaterialPlugin::<SmokeMaterial>::default());
+            #[cfg(feature = "dlaa")]
+            if app.world().contains_resource::<crate::native_thin_geometry::Enabled>() {
+                native_thin_reduced_assets::install(app);
+            }
             let depth = app
                 .world_mut()
                 .resource_mut::<Assets<Image>>()

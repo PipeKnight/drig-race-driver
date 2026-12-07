@@ -3,6 +3,8 @@ Original expansion, packed vertex decoder and triangle kernel all execute.
 """
 import argparse, hashlib, json, math, struct, subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_vcqtc import chunks
 ROOT=Path(__file__).resolve().parents[1]
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()

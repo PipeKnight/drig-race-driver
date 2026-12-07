@@ -206,7 +206,7 @@ impl Arm {
             || g.wheel_shutter_seconds != 0.
             || g.wheel_geometry_shutter_seconds != 0.
             || g.wheel_max_arc.is_some()
-            || g.motion_shutter != 0.
+            || g.motion_shutter.is_some_and(|shutter| shutter != 0.)
             || g.dlaa_reset_every_frame
             || g.thin_motion_antenna
         {
@@ -559,7 +559,7 @@ mod tests {
             |g| g.source_body_specular = true,
             |g| g.source_body_occlusion = true,
             |g| g.source_race_numbers = true,
-            |g| g.motion_shutter = 0.1,
+            |g| g.motion_shutter = Some(0.1),
             |g| g.dlaa_reset_every_frame = true,
             |g| g.source_land = true,
             |g| g.source_trees = true,

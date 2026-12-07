@@ -4,6 +4,8 @@ Original XML text tokenizer, resource acquisition and outer factory excluded.
 """
 import argparse,copy,hashlib,json,re,struct,subprocess,xml.etree.ElementTree as ET
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_surface_mechanics import encode
 from validate_binxml import entries
 import validate_standard_properties as v

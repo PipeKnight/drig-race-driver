@@ -1,5 +1,8 @@
 """Synthetic read-only memory fixtures for the prepared owners capture boundary."""
 import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import owner_arguments
 
 

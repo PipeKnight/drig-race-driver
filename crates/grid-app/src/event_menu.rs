@@ -191,8 +191,9 @@ impl Default for Choice {
 const DIFFICULTIES: [&str; 6] = ["basic", "normal", "serious", "savage", "extreme", "ninja"];
 /// Normal, the launchers' `[ai] difficulty = 0.606` (AI_RATIOS[1]).
 const NORMAL: usize = 1;
-/// Levels offered: the original lists `difficulty_1..5`, and Ninja only when
-/// unlocked (`unlockedDifficulty` [D]); that unlock is not ported.
+/// Levels offered while Ninja is locked: the original lists
+/// `difficulty_1..5`, and all six once the career unlocks Ninja
+/// (`unlockedDifficulty` [D], `Career::unlocked_difficulties`).
 const OFFERED_DIFFICULTIES: usize = 5;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -587,8 +588,9 @@ impl EventType {
             } else {
                 0
             },
-            // Race Options carry over between types.
-            difficulty: old.difficulty.min(OFFERED_DIFFICULTIES - 1),
+            // Race Options carry over between types; the menu keeps the
+            // level within the unlocked ones (Menu::difficulties).
+            difficulty: old.difficulty.min(DIFFICULTIES.len() - 1),
             grid: old.grid,
             livery,
         }
@@ -812,6 +814,9 @@ pub struct Menu {
     /// The open prompt is the update question, not the exit prompt
     /// (docs/UPDATES.md).
     update_prompt: bool,
+    /// Difficulty levels on offer: [`OFFERED_DIFFICULTIES`], or all six
+    /// once the career unlocked Ninja (`unlockedDifficulty`).
+    difficulties: usize,
     /// Race Day is the top screen (no main menu above it, Android and
     /// `--menu`): Back asks before the game closes. Under the main menu
     /// ([`UNDER_MAIN_MENU`]) Back returns to it.
@@ -827,12 +832,21 @@ fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
 }
 
 impl Menu {
+    #[cfg(test)]
     pub fn new(catalog: Catalog, saved: &Choice) -> Self {
+        Self::with_difficulties(catalog, saved, OFFERED_DIFFICULTIES)
+    }
+
+    /// The menu offering `difficulties` levels (5, or 6 with Ninja
+    /// unlocked: [`unlocked_difficulties`]).
+    pub fn with_difficulties(catalog: Catalog, saved: &Choice, difficulties: usize) -> Self {
+        let difficulties = difficulties.clamp(1, DIFFICULTIES.len());
         let kind = catalog
             .find(&saved.key)
             .or(catalog.types.first())
             .expect("a catalog with an event");
         let mut choice = kind.choice(saved);
+        choice.difficulty = choice.difficulty.min(difficulties - 1);
         if !catalog.liveries(&choice.car).iter().any(|(n, _)| *n == choice.livery) {
             choice.livery = 0;
         }
@@ -845,6 +859,7 @@ impl Menu {
             sounds: Vec::new(),
             exit_prompt: None,
             update_prompt: false,
+            difficulties,
             top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
             update_row: None,
         }
@@ -921,6 +936,7 @@ impl Menu {
         let t = self.kind().clone();
         let venue = self.layout().venue.clone();
         let venues = self.venues();
+        let difficulties = self.difficulties;
         let c = &mut self.choice;
         match row {
             Row::Discipline => {
@@ -967,7 +983,7 @@ impl Menu {
             }
             Row::Direction => c.subroute = 1 - c.subroute.min(1),
             Row::Difficulty => {
-                let levels: Vec<usize> = (0..OFFERED_DIFFICULTIES).collect();
+                let levels: Vec<usize> = (0..difficulties).collect();
                 c.difficulty = step_in(&levels, &c.difficulty, right);
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
@@ -1567,7 +1583,14 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// front end (front_end_host.rs), without a winit plugin of its own.
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
-    let root = crate::game_root(profile.root.clone())?;
+    let root = match crate::game_root(profile.root.clone()) {
+        #[cfg(target_os = "linux")]
+        Err(error) if error.is::<crate::GameInstallNotFound>() => {
+            eprintln!("DRIG: {error}");
+            return Ok(missing_install_app(hosted));
+        }
+        root => root?,
+    };
     println!("game_root path={}", root.display());
     let labels = Labels::load(&root);
     let catalog = Catalog::load(&root, &labels);
@@ -1589,7 +1612,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     );
     let start = starting_event(&profile.event, crate::settings::data_dir());
     let (first, quick) = quick_start(&catalog, saved(&start));
-    let menu = Menu::new(catalog, &first);
+    let difficulties = unlocked_difficulties(&root, crate::settings::data_dir());
+    let menu = Menu::with_difficulties(catalog, &first, difficulties);
     let input_settings = profile.input()?;
     #[cfg(target_os = "android")]
     let touch_screen = crate::android::touch_screen();
@@ -1619,7 +1643,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             bevy::window::ExitCondition::OnAllClosed
         },
         ..default()
-    }));
+    }), false);
     // GRID_AUDIO=off: no audio device (silent research runs).
     let plugins = if crate::frame_pacing::audio_off() {
         plugins.disable::<bevy::audio::AudioPlugin>()
@@ -1678,9 +1702,86 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     Ok(app)
 }
 
+/// A fresh Linux install can open the engine before the owner has selected GRID.
+/// This screen uses the engine's bundled font and needs no game data.
+#[cfg(target_os = "linux")]
+pub(crate) fn missing_install_app(hosted: bool) -> App {
+    let mut app = App::new();
+    let plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "DRIG".into(),
+                resolution: (720, 420).into(),
+                ..default()
+            }),
+            ..default()
+        })
+        .disable::<bevy::audio::AudioPlugin>();
+    app.add_plugins(if hosted {
+        crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui)
+    } else {
+        plugins
+    });
+    crate::ui_font::install(&mut app);
+    app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
+        .add_systems(Startup, |mut commands: Commands| {
+            let camera = commands.spawn(Camera2d).id();
+            commands.spawn((
+                Node {
+                    width: percent(100.),
+                    height: percent(100.),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect::all(px(32.)),
+                    row_gap: px(16.),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            )).with_children(|panel| {
+                panel.spawn((
+                    Text::new("GRID (2008) files required"),
+                    TextFont { font_size: FontSize::Px(28.), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                panel.spawn((
+                    Text::new("Install your PC copy of GRID (2008) from Steam or GOG, then restart DRIG with --game-root pointing to the folder that contains grid.exe. You can also set root under [game] in settings.ini."),
+                    TextFont { font_size: FontSize::Px(18.), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+            });
+        });
+    app
+}
+
 /// The player's quick start (`--race`, `--track`, player.rs): the first menu
 /// of the run continues at once, with `saved` or the track's first event.
 /// An unknown track opens the menu as usual.
+/// The Race Options levels the player's career unlocked
+/// (`Career::unlocked_difficulties`, 0x657280 [V]): [`OFFERED_DIFFICULTIES`]
+/// without a readable career save or game data.
+fn unlocked_difficulties(root: &Path, data: &Path) -> usize {
+    let path = data.join(crate::career_screen::SAVE);
+    if !path.exists() {
+        return OFFERED_DIFFICULTIES;
+    }
+    let levels = grid_tools::career::save::load(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|career| {
+            let catalogue = grid_tools::career::Catalogue::load(root).map_err(|e| e.to_string())?;
+            Ok(career.unlocked_difficulties(&catalogue))
+        });
+    match levels {
+        Ok(levels) => {
+            println!("drive_event_menu difficulties={levels}");
+            levels
+        }
+        Err(error) => {
+            println!("drive_event_menu difficulties={OFFERED_DIFFICULTIES} career={error}");
+            OFFERED_DIFFICULTIES
+        }
+    }
+}
+
 fn quick_start(catalog: &Catalog, saved: Choice) -> (Choice, bool) {
     let Some(quick) = crate::player::take_quick_start() else {
         return (saved, false);
@@ -2337,6 +2438,31 @@ env PATH=/x
         m.change(Row::Car, true);
         assert_eq!(m.choice.livery, 0, "a new car starts on its original livery");
         assert!(parsed(&profile(Kind::Race, &m.choice)).livery.is_none());
+    }
+
+    #[test]
+    fn ninja_is_offered_once_the_career_unlocked_it() {
+        let ninja = Choice { difficulty: DIFFICULTIES.len() - 1, ..Choice::default() };
+        // Locked: a saved Ninja falls back to Extreme and the row wraps at five.
+        let mut m = Menu::new(catalog(), &ninja);
+        assert_eq!(m.choice.difficulty, OFFERED_DIFFICULTIES - 1);
+        m.change(Row::Difficulty, true);
+        assert_eq!(m.choice.difficulty, 0);
+        // Unlocked (`Career::unlocked_difficulties` = 6): Ninja stays, runs
+        // the AI at ratio 1 and carries over to another type.
+        let mut m = Menu::with_difficulties(catalog(), &ninja, DIFFICULTIES.len());
+        assert_eq!(m.choice.difficulty, 5);
+        assert!(profile(Kind::Race, &m.choice).contains("difficulty = 1
+"));
+        m.change(Row::Discipline, true);
+        assert_eq!(m.choice.difficulty, 5);
+        m.change(Row::Difficulty, true);
+        assert_eq!(m.choice.difficulty, 0);
+        m.change(Row::Difficulty, false);
+        assert_eq!(m.choice.difficulty, 5);
+        // No career save: five levels.
+        let none = std::env::temp_dir().join(format!("drig-no-career-{}", std::process::id()));
+        assert_eq!(unlocked_difficulties(Path::new("."), &none), OFFERED_DIFFICULTIES);
     }
 
     #[test]

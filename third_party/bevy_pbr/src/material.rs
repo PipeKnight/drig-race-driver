@@ -49,6 +49,7 @@ use bevy_render::GpuResourceAppExt;
 use bevy_render::RenderStartup;
 use bevy_render::{
     batching::gpu_preprocessing::GpuPreprocessingSupport,
+    extract_component::ExtractComponent,
     extract_resource::ExtractResource,
     mesh::RenderMesh,
     prelude::*,
@@ -72,6 +73,44 @@ use smallvec::SmallVec;
 use tracing::error;
 
 pub const MATERIAL_BIND_GROUP_INDEX: usize = 3;
+
+/// Materials allowed to specialize the primary camera's forward main pass
+/// for a scene alpha partition. Set before the first extraction.
+#[derive(Component, Clone, ExtractComponent)]
+pub struct MainPassZeroAlphaMaterial {
+    types: SmallVec<[TypeId; 2]>,
+    standard_materials: Arc<HashSet<UntypedAssetId>>,
+}
+
+impl MainPassZeroAlphaMaterial {
+    /// Marks the material type that may specialize with `MAIN_PASS_ZERO_ALPHA`.
+    pub fn new<M: Material>() -> Self {
+        Self {
+            types: smallvec::smallvec![TypeId::of::<M>()],
+            standard_materials: Arc::default(),
+        }
+    }
+
+    /// Also allow another material family to specialize this view.
+    pub fn with<M: Material>(mut self) -> Self {
+        self.types.push(TypeId::of::<M>());
+        self
+    }
+
+    /// Include specific standard alpha-mask materials, without changing other
+    /// stock materials or selecting these assets in auxiliary views.
+    pub fn include_standard_materials(
+        &mut self,
+        materials: impl IntoIterator<Item = AssetId<StandardMaterial>>,
+    ) {
+        Arc::make_mut(&mut self.standard_materials)
+            .extend(materials.into_iter().map(|id| id.untyped()));
+    }
+
+    fn contains(&self, id: UntypedAssetId) -> bool {
+        self.types.contains(&id.type_id()) || self.standard_materials.contains(&id)
+    }
+}
 
 /// Materials are used alongside [`MaterialPlugin`], [`Mesh3d`], and [`MeshMaterial3d`]
 /// to spawn entities that are rendered with a specific [`Material`] type. They serve as an easy to use high level
@@ -485,6 +524,33 @@ impl SpecializedMeshPipeline for MaterialPipelineSpecializer {
             .layout
             .insert(3, self.properties.material_layout.as_ref().unwrap().clone());
 
+        if concrete_mesh_key.contains(MeshPipelineKey::MAIN_PASS_ZERO_ALPHA)
+            && !concrete_mesh_key.intersects(
+                MeshPipelineKey::DEFERRED_PREPASS
+                    | MeshPipelineKey::TEMPORAL_JITTER
+                    | MeshPipelineKey::OIT_ENABLED,
+            )
+            && key.type_id == TypeId::of::<StandardMaterial>()
+            && self.properties.render_method == OpaqueRendererMethod::Forward
+            && matches!(self.properties.render_phase_type, RenderPhaseType::AlphaMask)
+            && let Some(fragment) = descriptor.fragment.as_mut()
+            && let [Some(target)] = fragment.targets.as_mut_slice()
+            && target.format == TextureFormat::Rgba16Float
+            && target.write_mask.contains(ColorWrites::ALPHA)
+            && target.blend.is_none()
+        {
+            // Only covered pixels clear alpha; the stock mask still reads
+            // the unmodified fragment alpha and colour still replaces RGB.
+            target.blend = Some(BlendState {
+                color: BlendComponent::REPLACE,
+                alpha: BlendComponent {
+                    src_factor: BlendFactor::Zero,
+                    dst_factor: BlendFactor::Zero,
+                    operation: BlendOperation::Add,
+                },
+            });
+        }
+
         if let Some(specialize) = self.properties.user_specialize {
             specialize(&self.pipeline as &dyn Any, &mut descriptor, layout, key)?;
         }
@@ -893,8 +959,41 @@ pub(crate) struct SpecializationWorkItem {
 #[derive(Default, Deref, DerefMut, Resource)]
 pub struct PendingMeshMaterialQueues(pub PendingQueues);
 
+/// Mark the main forward view that can apply authored encoded cubemap filtering.
+#[derive(Component, Clone, Copy, bevy_render::extract_component::ExtractComponent)]
+pub struct MainPassEncodedEnvironmentFilter(TypeId);
+
+impl MainPassEncodedEnvironmentFilter {
+    /// Only the specified material type receives the main-view specialization.
+    pub fn new<M: Material>() -> Self {
+        Self(TypeId::of::<M>())
+    }
+}
+
+/// Select the authored ambient ornament only in the owning forward view.
+#[derive(Component, Clone, Copy, bevy_render::extract_component::ExtractComponent)]
+pub struct MainPassAmbientOrnament(TypeId);
+
+impl MainPassAmbientOrnament {
+    pub fn new<M: Material>() -> Self {
+        Self(TypeId::of::<M>())
+    }
+}
+
+/// Frozen forward-draw policy for the two scenery material types on a route cube face.
+#[derive(Component, Clone, Copy, bevy_render::extract_component::ExtractComponent)]
+pub struct StaticSceneryCheapMaterials([TypeId; 2]);
+
+impl StaticSceneryCheapMaterials {
+    /// Install before the first extraction and keep fixed for the view lifetime.
+    pub fn new<A: Material, B: Material>() -> Self {
+        Self([TypeId::of::<A>(), TypeId::of::<B>()])
+    }
+}
+
 #[derive(SystemParam)]
 pub(crate) struct SpecializeMaterialMeshesSystemParam<'w, 's> {
+    scenery_cheap_views: Query<'w, 's, (&'static ExtractedView, &'static StaticSceneryCheapMaterials)>,
     render_meshes: Res<'w, RenderAssets<RenderMesh>>,
     render_materials: Res<'w, ErasedRenderAssets<PreparedMaterial>>,
     render_mesh_instances: Res<'w, RenderMeshInstances>,
@@ -905,7 +1004,17 @@ pub(crate) struct SpecializeMaterialMeshesSystemParam<'w, 's> {
     alpha_mask_render_phases: Res<'w, ViewBinnedRenderPhases<AlphaMask3d>>,
     transmissive_render_phases: Res<'w, ViewSortedRenderPhases<Transmissive3d>>,
     transparent_render_phases: Res<'w, ViewSortedRenderPhases<Transparent3d>>,
-    views: Query<'w, 's, (&'static ExtractedView, &'static RenderVisibleEntities)>,
+    views: Query<
+        'w,
+        's,
+        (
+            &'static ExtractedView,
+            &'static RenderVisibleEntities,
+            Option<&'static MainPassZeroAlphaMaterial>,
+            Option<&'static MainPassEncodedEnvironmentFilter>,
+            Option<&'static MainPassAmbientOrnament>,
+        ),
+    >,
     view_key_cache: Res<'w, ViewKeyCache>,
     specialized_material_pipeline_cache: ResMut<'w, SpecializedMaterialPipelineCache>,
     pending_mesh_material_queues: ResMut<'w, PendingMeshMaterialQueues>,
@@ -923,6 +1032,7 @@ pub(crate) fn specialize_material_meshes(
 
     {
         let SpecializeMaterialMeshesSystemParam {
+            scenery_cheap_views,
             render_meshes,
             render_materials,
             render_mesh_instances,
@@ -940,7 +1050,7 @@ pub(crate) fn specialize_material_meshes(
             dirty_specializations,
         } = state.get_mut(world).unwrap();
 
-        for (view, visible_entities) in &views {
+        for (view, visible_entities, zero_alpha_material, encoded_env_filter, ambient_ornament) in &views {
             all_views.insert(view.retained_view_entity);
 
             if !transparent_render_phases.contains_key(&view.retained_view_entity)
@@ -954,6 +1064,11 @@ pub(crate) fn specialize_material_meshes(
             let Some(view_key) = view_key_cache.get(&view.retained_view_entity) else {
                 continue;
             };
+            let scenery_cheap = scenery_cheap_views.iter().find_map(|(face, policy)| {
+                (face.retained_view_entity == view.retained_view_entity
+                    && view.retained_view_entity.subview_index == 0)
+                    .then_some(policy)
+            });
 
             let Some(render_visible_mesh_entities) = visible_entities.get::<Mesh3d>() else {
                 continue;
@@ -1036,6 +1151,22 @@ pub(crate) fn specialize_material_meshes(
                 let mut mesh_key = *view_key
                     | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits())
                     | mesh_pipeline_key_bits;
+                let material_type_id = material_instance.asset_id.type_id();
+                if view.retained_view_entity.subview_index == 0
+                    && zero_alpha_material.is_some_and(|policy| policy.contains(material_instance.asset_id))
+                {
+                    mesh_key.insert(MeshPipelineKey::MAIN_PASS_ZERO_ALPHA);
+                }
+                if view.retained_view_entity.subview_index == 0
+                    && encoded_env_filter.is_some_and(|policy| policy.0 == material_type_id)
+                {
+                    mesh_key.insert(MeshPipelineKey::MAIN_PASS_ENCODED_ENV_FILTER);
+                }
+                if view.retained_view_entity.subview_index == 0
+                    && ambient_ornament.is_some_and(|policy| policy.0 == material_type_id)
+                {
+                    mesh_key.insert(MeshPipelineKey::MAIN_PASS_AMBIENT_ORNAMENT);
+                }
 
                 if let Some(lightmap) = render_lightmaps.render_lightmaps.get(visible_entity) {
                     mesh_key |= MeshPipelineKey::LIGHTMAPPED;
@@ -1049,6 +1180,12 @@ pub(crate) fn specialize_material_meshes(
                     .entity_has_crossfading_visibility_ranges(*visible_entity)
                 {
                     mesh_key |= MeshPipelineKey::VISIBILITY_RANGE_DITHER;
+                }
+
+                if scenery_cheap.is_some_and(|policy| {
+                    policy.0.contains(&material_instance.asset_id.type_id())
+                }) {
+                    mesh_key.insert(MeshPipelineKey::STATIC_SCENERY_CHEAP);
                 }
 
                 if view_key.contains(MeshPipelineKey::MOTION_VECTOR_PREPASS) {
@@ -1072,7 +1209,7 @@ pub(crate) fn specialize_material_meshes(
                     mesh_key,
                     layout: mesh.layout.clone(),
                     properties: material.properties.clone(),
-                    material_type_id: material_instance.asset_id.type_id(),
+                    material_type_id,
                 });
             }
         }

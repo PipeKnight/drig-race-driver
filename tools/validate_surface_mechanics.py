@@ -3,6 +3,8 @@ Original numeric CRT conversion is replaced with host strtod; no complete origin
 """
 import argparse,hashlib,json,struct,subprocess,xml.etree.ElementTree as ET
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_binxml import decode
 ROOT=Path(__file__).resolve().parents[1]
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()

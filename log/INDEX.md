@@ -8,6 +8,46 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1150](F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
+| [F1149](F1149.md) | 2026-12-02 | Voice pool and impact measurements |
+| [F1148](F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
+| [F1147](F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
+| [F1146](F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
+| [F1145](F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
+| [F1144](F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
+| [F1143](F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
+| [F1142](F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
+| [F1141](F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
+| [F1140](F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
+| [F1139](F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
+| [F1138](F1138.md) | 2026-12-03 | Restore Career pause Quit to Garage |
+| [F1137](F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
+| [F1136](F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
+| [F1135](F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
+| [F1134](F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
+| [F1133](F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
+| [F1132](F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
+| [F1131](F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
+| [F1130](F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
+| [F1129](F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
+| [F1128](F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
+| [F1127](F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
+| [F1126](F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
+| [F1125](F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
+| [F1124](F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
+| [F1123](F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
+| [F1122](F1122.md) | 2026-12-02 | Frame hitch counters for the shared main and render stall (F1111 step 1) |
+| [F1121](F1121.md) | 2026-12-02 | Identify the native first Career race gate |
+| [F1120](F1120.md) | 2026-12-02 | Trace native Career fixture setup and background capture |
+| [F1119](F1119.md) | 2026-12-02 | Verify native Career scratch resume in game |
+| [F1118](F1118.md) | 2026-12-02 | Bundle T tooling and process fixes |
+| [F1117](F1117.md) | 2026-12-02 | Resume the isolated native Career test profile |
+| [F1116](F1116.md) | 2026-12-02 | Prepare an isolated native Career loading reference |
+| [F1115](F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
+| [F1114](F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
+| [F1113](F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
+| [F1112](F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
+| [F1111](F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 | [F1110](F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
 | [F1109](F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 | [F1108](F1108.md) | 2026-12-02 | One Android APK for players (Q5 follow-up 2, row 133) |
@@ -1009,6 +1049,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G444](G0444.md) | 2026-12-07 | Stabilize aerials, glazing and background coverage in ordinary DLAA |
+| [G443](G0443.md) | 2026-12-04 | Resolve rendered fallback before configuring the camera |
 | [G442](G0442.md) | 2026-11-27 | Retain elapsed time between spectator flash attempts |
 | [G441](G0441.md) | 2026-11-27 | Restore the source Type2 softening sample phase |
 | [G440](G0440.md) | 2026-11-27 | Restore the source Type2 final sampler coordinates |

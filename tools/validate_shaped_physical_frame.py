@@ -1,6 +1,8 @@
 """Owned shape classification and null-second contacts through complete solving."""
 import argparse,copy,json,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_grouped_physical_frame as g
 from validate_physical_tick import pack as tick_pack
 from validate_main_contact_response import uget,uput,fget

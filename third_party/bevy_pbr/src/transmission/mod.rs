@@ -16,7 +16,7 @@ use bevy_render::{
     ExtractSchedule, Render, RenderApp, RenderSystems,
 };
 use bevy_shader::load_shader_library;
-pub use node::main_transmissive_pass_3d;
+pub use node::{MainTransmissivePassDelegate, MainTransmissivePassInput, main_transmissive_pass_3d};
 pub use phase::Transmissive3d;
 pub use texture::ViewTransmissionTexture;
 
