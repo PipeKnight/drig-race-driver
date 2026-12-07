@@ -244,7 +244,7 @@ for n02 says it includes about 15 minutes of that tooling, but n02's clocked win
 | n15 | 0x00B41910 | 630 | large | physics | `box_support` | 72.82% [I] | 2.1 | register allocation (SSE, hoisted loop invariant) |
 | n16 | 0x00AAA030 | 41 | small | data_io | `forward_defaults` | 77.59% [I] | 2.6 | other (a byte temporary reloaded per copy) |
 | n17 | 0x00B07CA0 | 110 | medium | data_io | `contact_list_push` | exact [V] | 1.0 | |
-| n18 | 0x00B72A00 | 421 | large | data_io | `tree_read` | 94.64% [I] | 2.4 | register allocation (esi/edi swap, spill order) |
+| n18 | 0x00B72A00 | 421 | large | data_io | `tree_read` | 99.05% [I] | 2.4 | register allocation: ecx/edx swapped in the `TreeBranch` argument setup (was 94.64%; c2scope lever below) |
 | n19 | 0x00A6A1F0 | 20 | small | physics | `body_owner_data` | exact [V] | 0.6 | |
 | n20 | 0x00AD9FC0 | 377 | medium | physics | (no source) | wall | 1.1 | unknown layout (list and vector over an engine allocator) |
 | n21 | 0x00B466A0 | 617 | large | physics | `cylinder_support` | 49.86% [I] | 2.2 | register allocation (SSE scheduling, stack slots) |
@@ -478,6 +478,22 @@ LICENSES/ for both notices. What closed walls:
 Not closed by the levers: n201, n218-n220 (one to four tries each), n101 (an instruction
 selection wall, above). n18, n23, n36, n408, n411, n219 and n220 wait for c2scope's tracer.
 
+**c2scope tracer on the walls (7 December 2026).** c2scope b0fd622 set up in its own folder
+(`local/third_party/`, toolchain junctions under `local/c2scope-tc/`): its setup check passed
+305 of 320, the 15 failures environment-only as in the first try. `c2trace regmap` (source-level
+`--func` name, the original's code read from the unpacked executable by `re_common.PE`) compares
+every variable's register with the original's: n18 56 variables, 47 agree; n23 29, 25; n36 81,
+74; n219 15, 14; n220 not run (the destructor's source-name form is not accepted). The
+disagreements point at scratch-register rotation picks, not at a missing source shape, except
+in n18, where they cluster on the branch case's operands. Trying source shapes there with a
+scripted variant runner (each variant applied, diffed and reverted) found one lever: naming the
+count table and the record index (`unsigned* counts = child_counts->counts; int rec = *record;
+unsigned count = counts[rec];`) lifts n18 from 94.64% to 99.05%. What is left is ecx and edx
+exchanged around the `TreeBranch` constructor's arguments; nine further variants (a named
+`AllocRef`, `this->allocator`, `const` and signedness changes, `names[rec]`, reordering the two
+names, a named `TreeBranch*`, an `int` loop) did not move it or made it worse. Earlier tries in
+the same run (a `TreeReader* self` alias: 96.11%) are superseded. No exact function gained, so the matched bytes stay 57,592.
+
 **Third push.** Seven more ranges with their own family headers (`neon/b2D.h`, `b2E.h`,
 `b2G.h`, `b3A.h`, `b3B.h`, `b3C.h`, `b3D.h`), two wall-retry workers (r1 on b2C/b2E/b2F, r2 on
 b2A/b2D/b2F) and one tool change. +199 functions, +28,526 B, from 2.8563% to **5.6568%**.
@@ -639,11 +655,11 @@ left out of them, so the total is the scope's 1,017,628 bytes plus the 480 B tha
 | Report measure (Neon engine library) | Value |
 |---|---|
 | Code bytes matched exactly / total (`matched_code_percent`) | 57,592 / 1,018,108 (**5.6568%**) |
-| `fuzzy_match_percent` (size-weighted) | **8.0157%** |
+| `fuzzy_match_percent` (size-weighted) | **8.0176%** (8.0157% before the n18 lever) |
 | Functions matched / total | 408 / 3,959 (10.31%) |
 | Category `physics` | 42,854 / 592,085 bytes (7.238%), fuzzy 10.581%, 298 / 1,792 functions |
 | Category `platform` | 3,649 / 169,274 bytes (2.156%), fuzzy 3.168%, 30 / 1,001 functions |
-| Category `data_io` | 11,089 / 256,749 bytes (4.319%), fuzzy 5.296%, 80 / 1,166 functions |
+| Category `data_io` | 11,089 / 256,749 bytes (4.319%), fuzzy 5.303%, 80 / 1,166 functions |
 
 For reference only (not published in the report): over the **whole executable** the same
 pilot is 249 of 7,372,082 code bytes (0.0034%), fuzzy 0.0095%, 9 of 31,893 functions; over
@@ -702,7 +718,7 @@ total must be the whole executable.
 | Site | What a listing needs (site's own pages) | DRIG status | Gap | Owner action |
 |---|---|---|---|---|
 | [ByteMatch](https://bytematch.dev) ([getting started](https://bytematch.dev/docs/getting-started)) | GitHub sign-in as an admin of the repo, then Manage → Add project. The report arrives as an artifact named `<VERSION>_report` (pattern changeable per project) from successful push runs on the default branch, or through an upload-token API or an optional GitHub App. No percentage threshold. The version is only the artifact's label; nothing checks the original's version, which report-info.json records instead. Scoped report: yes (shows the report). | Ready once this workflow has run on main. | None | Sign in, add the project, keep the default artifact pattern. |
-| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Eligible: 5.6568% (third push). The source rule holds (every in-scope unit has its `.cpp` in the repo). | The owner's confirmation and GitHub sign-in | Submit when the owner confirms (see "Submissions"). |
+| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Submitted 7 December 2026 at 5.6568%; the automatic check had not finished when last read (see "Submissions"). | Check result | None unless the check refuses. |
 | [decompilati.onl](https://decompilati.onl/docs/getting-started) | Register the project first: GitHub login with push access and **a cover image (required)**. Then either its GitHub App (artifact `<version>_report`, successful default-branch runs) or an API key (`POST /api/v1/progress`, key shown once) taking objdiff `report.json` as JSON (no protobuf). No threshold. Scoped report: yes. | Report and artifact ready. | Cover image; App or key | Register with a cover image of the owner's choosing (not game art), install the GitHub App (no secret needed). |
 | [decmp.dev](https://decmp.dev) ([org](https://github.com/decmp)) | Sign in with GitHub and add the project (push, maintain or admin access, public repo), or let the first upload create it. Uploads use `decmp/upload-action@v1` with GitHub OIDC (`id-token: write`), objdiff JSON, one run per version. No threshold, no issue needed (the "open an issue" text belongs to its guide site). It labels projects "AI-assisted" from signals such as an `AGENTS.md`. Scoped report: yes. | Upload step added (see "CI artifact"); the first upload creates the project. | None | None; expect the AI-assisted label. |
 | suivi-decomp (github.com/adrbn/suivi-decomp) | Repository returns 404 (API, raw and HTML) on 7 December 2026, no archive copy. A search-index copy of its README: reads `report.json` from main-branch CI artifacts (first `*_report` artifact), projects added through its `projects.json`, refreshed every 6 hours. | Artifact ready. | Site unavailable | None now; recheck later. |
@@ -728,7 +744,7 @@ Neon engine library only.
 | Recomp | Correction filed, pending review: [andrewnakas/recompsoftware#68](https://github.com/andrewnakas/recompsoftware/issues/68). DRIG was already listed (from #59) as a Rewrite labelled AI-generated, quoting the README Disclaimer. On the owner's decision (7 December 2026) the issue asks for the label AI-assisted (Recomp's rule: "AI-assisted when the authors say they used AI coding tools while directing the work"; projects can ask) and names ByteMatch (and decmp.dev) as the progress source, with the Neon-only scope note. | [recompsoftware.com/p/drig-race-driver](https://recompsoftware.com/p/drig-race-driver/) | None. |
 | AllRecomps | Not sent: suggestions go by e-mail from the owner's own mail; the text is drafted. | — | None. |
 | Frogress | Not sent: needs the admin (ethteck) on GitHub or Discord, and its API key would need a repository secret (owner decision); the text is drafted. | — | None. |
-| decomp.fun | Eligible from the third push, not sent: submitting needs the owner's confirmation and the owner's GitHub sign-in. Checked 7 December 2026: web form at decomp.fun/submit/ (GitHub sign-in, system Windows, game picked by exact name from Wikidata; Q978768 "Race Driver: Grid" exists); at least 5% decompiled (5.6568%); at least half of the source files the report counts as decompiled must exist in the repository (390 of 390 fully matched units have their file; `source_path` is relative to `docs/re/objdiff_pilot/`, which the site may or may not resolve); GitHub account at least 30 days old; a report artifact with "report" in its name from the default branch's own Actions. No rule on AI-assisted projects or reimplementations; the site describes itself as covering matching decompilations. | — | None. |
+| decomp.fun | Submitted, check pending. Sent 7 December 2026 from the owner's signed-in GitHub session after the owner's go-ahead: repository `PipeKnight/drig-race-driver`, system Windows, game typed as "Race Driver: Grid" (Wikidata Q978768). The form has only these three fields, so no description or scope wording was sent. The POST was answered 200 and the page showed "Checking PipeKnight/drig-race-driver…"; at least 40 minutes later it still did, `/submissions.json` had no entry for DRIG (newest entry 1 December 2026) and `/PipeKnight/drig-race-driver/` answered 404. Two refusal reasons seen on other projects in its public list could apply here: "the progress report's numbers don't add up (totals, matched sizes and per-file sizes disagree)" (a scoped report whose `unmatched-CATEGORY` units carry the rest of the scope) and the source-file share (our `source_path` values are relative to `docs/re/objdiff_pilot/`). Record the verdict here when it arrives. | [decomp.fun/PipeKnight/drig-race-driver](https://decomp.fun/PipeKnight/drig-race-driver/) (once listed) | None beyond the site's existing sign-in. |
 | suivi-decomp, decomp.dev (old) | Skipped: repository 404; closed to new projects. | — | None. |
 
 Provenance wording: the descriptions say DRIG is "built with AI agents". The owner chose

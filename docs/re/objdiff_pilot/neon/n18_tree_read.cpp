@@ -88,7 +88,9 @@ TreeNode* TreeReader::read(const int** cursor, int* remaining, int depth)
         --*remaining;
         if (g_branch_listener)
             g_branch_listener->visit(depth, record);
-        unsigned count = child_counts->counts[*record];
+        unsigned* counts = child_counts->counts;
+        int rec = *record;
+        unsigned count = counts[rec];
         node = new (allocator) TreeBranch(AllocRef(allocator), count, record, names[*record]);
         for (unsigned i = 0; i < count; ++i)
             node->children[i] = read(cursor, remaining, depth + 1);

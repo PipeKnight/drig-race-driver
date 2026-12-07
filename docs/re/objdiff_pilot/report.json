@@ -1,6 +1,6 @@
 {
   "measures": {
-    "fuzzy_match_percent": 8.015741,
+    "fuzzy_match_percent": 8.017564,
     "total_code": "1018108",
     "matched_code": "57592",
     "matched_code_percent": 5.6567674,
@@ -955,7 +955,7 @@
     {
       "name": "n18",
       "measures": {
-        "fuzzy_match_percent": 94.67105,
+        "fuzzy_match_percent": 99.07895,
         "total_code": "421",
         "matched_data_percent": 100.0,
         "total_functions": 1,
@@ -966,7 +966,7 @@
         {
           "name": ".text",
           "size": "421",
-          "fuzzy_match_percent": 94.67105,
+          "fuzzy_match_percent": 99.07895,
           "metadata": {}
         }
       ],
@@ -974,7 +974,7 @@
         {
           "name": "?read@TreeReader@@QAEPAVTreeNode@@PAPBHPAHH@Z",
           "size": "421",
-          "fuzzy_match_percent": 94.67105,
+          "fuzzy_match_percent": 99.07895,
           "metadata": {
             "demangled_name": "public: class TreeNode * __thiscall TreeReader::read(int const **, int *, int)"
           },
@@ -19411,7 +19411,7 @@
       "id": "data_io",
       "name": "Neon data I/O (files, archives, database runtime)",
       "measures": {
-        "fuzzy_match_percent": 5.296117,
+        "fuzzy_match_percent": 5.3033447,
         "total_code": "256749",
         "matched_code": "11089",
         "matched_code_percent": 4.3190045,
