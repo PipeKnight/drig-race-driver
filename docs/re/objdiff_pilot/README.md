@@ -16,6 +16,9 @@ with the owner's approval in December 2026; GPL-3.0 like the rest of the reposit
   [`tools/re/objdiff_pilot.py`](../../../tools/re/objdiff_pilot.py): each unit's source,
   original address and decorated symbol, the names of the addresses the functions reference,
   and the compiler configurations (the main one first).
+- `objdiff.json` and `report.json`: the objdiff project and its report for the main compiler
+  run. The project's object paths point into the ignored `local/objdiff-pilot/`; the report
+  holds only names, sizes and match figures (OBJDIFF_PILOT.md, "Published report").
 
 The sources were written from the verified behaviour of each function, then reshaped
 (statement order, types, loop form) until the compiler's output came close to the original.
@@ -47,8 +50,10 @@ py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json
 The script prints one line per function and a summary (`compared 20 functions, exact 9, mean
 fuzzy 83.20%` for the current sources). Outputs go to `local/objdiff-pilot/` (`--out` picks
 another folder under `local/`): `ref/` (reference objects), `cand-NAME/` (candidate objects
-and `build.log`), `objdiff.json` and `report-NAME.json`. Open the folder in the objdiff GUI
-to see the instruction diff of one unit.
+and `build.log`) and `report-NAME.json`. For the main compiler the project file is this
+folder's `objdiff.json`: open this folder in the objdiff GUI to see the instruction diff of
+one unit. After a source change, refresh the published report with
+`py -I tools/re/objdiff_pilot.py publish docs/re/objdiff_pilot/units.json`.
 
 Other compiler configurations of `units.json`: `--compiler vc8sp1-sse2` (`/fp:precise`),
 `vc8sp1-sse`, `vc8sp1` (x87) and the stand-in `msvc1444` (MSVC 14.44 from the VS2022 Build

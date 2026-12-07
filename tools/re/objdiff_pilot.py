@@ -10,9 +10,13 @@ sources are docs/re/objdiff_pilot/. Subcommands:
            `.reloc` HIGHLOW fixup inside them and a REL32 relocation for every call/jmp/jcc
            rel32 that leaves the function (capstone); relocated fields hold only the addend
   build    compile the candidate sources with one compiler of the units file into cand-NAME/
-  project  write objdiff.json (target = reference object, base = that compiler's object)
+  project  write objdiff.json (target = reference object, base = that compiler's object);
+           for the main (first) compiler of a units file outside local/ it goes next to
+           the units file as the published project config, with paths into the output folder
   report   run objdiff-cli report generate and print the per-function summary
   run      all four, then the summary
+  publish  check the main compiler's report (only names, sizes and match figures, no
+           bytes) and write it as report.json next to the units file
   summary  summarise an existing report.json
 
 A referenced address is named by the units file's `symbols` map; `@real4`/`@real8` name a
@@ -250,14 +254,27 @@ def cmd_build(cfg: dict, root: Path, comp_name: str | None) -> int:
     return res.returncode
 
 
+def project_dir(cfg: dict, root: Path, key: str) -> Path:
+    """The published project sits next to a units file outside local/, for the main compiler."""
+    main_key = next(iter(cfg.get("compilers") or {"default": 0}))
+    return cfg["_src"] if key == main_key and not cfg["_src"].is_relative_to(cfg["_local"]) else root
+
+
 def cmd_project(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, _ = compiler(cfg, comp_name)
-    units = [{"name": u["name"], "target_path": f"ref/{u['name']}.obj",
-              "base_path": f"cand-{key}/{Path(u['source']).stem}.obj",
-              "metadata": {"complete": False}} for u in cfg["units"]]
-    proj = {"build_target": False, "build_base": False, "units": units}
-    (root / "objdiff.json").write_text(json.dumps(proj, indent=2) + "\n")
-    print(f"project: {len(units)} units ({key}) -> {root / 'objdiff.json'}")
+    pdir = project_dir(cfg, root, key)
+
+    def rel(path: Path) -> str:
+        return Path(os.path.relpath(path, pdir)).as_posix()
+
+    units = [{"name": u["name"], "target_path": rel(root / "ref" / f"{u['name']}.obj"),
+              "base_path": rel(root / f"cand-{key}" / f"{Path(u['source']).stem}.obj"),
+              "metadata": {"complete": False, "source_path": rel(cfg["_src"] / u["source"])}}
+             for u in cfg["units"]]
+    proj = {"$schema": "https://raw.githubusercontent.com/encounter/objdiff/main/config.schema.json",
+            "build_target": False, "build_base": False, "units": units}
+    (pdir / "objdiff.json").write_text(json.dumps(proj, indent=2) + "\n", newline="\n")
+    print(f"project: {len(units)} units ({key}) -> {pdir / 'objdiff.json'}")
     return 0
 
 
@@ -265,7 +282,7 @@ def cmd_report(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, comp = compiler(cfg, comp_name)
     exe = expand(cfg.get("objdiff_cli", "objdiff-cli"))
     out = root / f"report-{key}.json"
-    res = subprocess.run([exe, "report", "generate", "-p", str(root), "-o", str(out),
+    res = subprocess.run([exe, "report", "generate", "-p", str(project_dir(cfg, root, key)), "-o", str(out),
                           "-f", "json"], capture_output=True, text=True)
     (root / f"report-{key}.log").write_text(res.stdout + res.stderr)
     if res.returncode:
@@ -273,6 +290,65 @@ def cmd_report(cfg: dict, root: Path, comp_name: str | None) -> int:
         return res.returncode
     print(f"compiler: {comp['name']}")
     return summary(out, cfg)
+
+
+REPORT_KEYS = {  # every field objdiff-cli 3.8.3 writes for these units; none holds code or data bytes
+    "version", "units.name", "units.metadata.complete", "units.metadata.source_path",
+    "units.sections.name", "units.sections.size", "units.sections.fuzzy_match_percent",
+    "units.functions.name", "units.functions.size", "units.functions.fuzzy_match_percent",
+    "units.functions.metadata.demangled_name", "units.functions.address",
+} | {f"{s}measures.{m}" for s in ("", "units.") for m in (
+    "fuzzy_match_percent", "total_code", "matched_code", "matched_code_percent", "total_data",
+    "matched_data", "matched_data_percent", "total_functions", "matched_functions",
+    "matched_functions_percent", "complete_code", "complete_code_percent", "complete_data",
+    "complete_data_percent", "total_units", "complete_units")}
+
+
+def check_report(rep: dict, cfg: dict) -> list[str]:
+    """Problems that keep a report from publication: a field outside REPORT_KEYS, or a string
+    that is not a known unit, symbol or section name, a demangled name, a source path or a number."""
+    units = {u["name"] for u in cfg["units"]}
+    symbols = {f["symbol"] for u in cfg["units"] for f in u["functions"]}
+    sources = {u["source"] for u in cfg["units"]}
+    bad: list[str] = []
+
+    def walk(o, path: str) -> None:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, f"{path}.{k}" if path else k)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, path)
+        elif path not in REPORT_KEYS:
+            bad.append(f"unknown field {path}")
+        elif isinstance(o, str):
+            ok = {"units.name": o in units, "units.functions.name": o in symbols,
+                  "units.sections.name": o == ".text",
+                  "units.metadata.source_path": Path(o).name in sources,
+                  "units.functions.metadata.demangled_name": len(o) < 200 and "(" in o,
+                  }.get(path, o.replace(".", "", 1).isdigit())
+            if not ok:
+                bad.append(f"unexpected string in {path}: {o[:40]!r}")
+    walk(rep, "")
+    return bad
+
+
+def cmd_publish(cfg: dict, root: Path, comp_name: str | None) -> int:
+    key, comp = compiler(cfg, comp_name)
+    if project_dir(cfg, root, key) == root:
+        raise SystemExit("publish: only for the main compiler of a units file outside local/")
+    rep = json.loads((root / f"report-{key}.json").read_text())
+    bad = check_report(rep, cfg)
+    if bad:
+        print("publish FAIL: " + "; ".join(bad[:5]))
+        return 1
+    out = cfg["_src"] / "report.json"
+    out.write_text(json.dumps(rep, indent=2) + "\n", newline="\n")
+    m = rep["measures"]
+    print(f"publish pass: {m['total_functions']} functions, {m['matched_functions']} exact, "
+          f"{m['matched_code']}/{m['total_code']} code bytes matched, fuzzy {m['fuzzy_match_percent']:.2f}% "
+          f"(size-weighted); {comp['name']}; only names, sizes and match figures -> {out}")
+    return 0
 
 
 def summary(path: Path, cfg: dict | None = None) -> int:
@@ -295,7 +371,7 @@ def summary(path: Path, cfg: dict | None = None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["extract", "build", "project", "report", "run", "summary"])
+    ap.add_argument("cmd", choices=["extract", "build", "project", "report", "run", "publish", "summary"])
     ap.add_argument("units", type=Path, help="units JSON, or report.json for summary")
     ap.add_argument("--out", type=Path, help="output folder under local/ (default: see above)")
     ap.add_argument("--compiler", help="key of the units file's compilers map (default: first)")
@@ -304,13 +380,14 @@ def main() -> int:
         return summary(a.units)
     cfg = json.loads(a.units.read_text(encoding="utf-8"))
     cfg["_src"] = a.units.resolve().parent
-    local = (Path(__file__).resolve().parents[2] / "local").resolve()
+    local = cfg["_local"] = (Path(__file__).resolve().parents[2] / "local").resolve()
     root = (a.out or (cfg["_src"] if cfg["_src"].is_relative_to(local) else local / "objdiff-pilot")).resolve()
     if not root.is_relative_to(local):
         raise SystemExit(f"--out must be under {local} (outputs hold original bytes)")
     root.mkdir(parents=True, exist_ok=True)
     steps = {"extract": [cmd_extract], "build": [cmd_build], "project": [cmd_project],
-             "report": [cmd_report], "run": [cmd_extract, cmd_build, cmd_project, cmd_report]}[a.cmd]
+             "report": [cmd_report], "run": [cmd_extract, cmd_build, cmd_project, cmd_report],
+             "publish": [cmd_publish]}[a.cmd]
     for step in steps:
         rc_ = step(cfg, root, a.compiler)
         if rc_:

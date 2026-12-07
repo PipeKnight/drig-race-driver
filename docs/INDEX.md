@@ -23,8 +23,10 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [PROJECT_RELOCATION_PLAN.md](PROJECT_RELOCATION_PLAN.md) План переноса проекта из OneDrive — 16 октября 2026 — **Статус: выполнено 17 октября 2026 по команде владельца (Claude, шаги 1–4, 6–7).** Проект теперь в `C:\Dev\Reassembly`.
 - [PROTOTYPE_BUILD_UPDATES.md](PROTOTYPE_BUILD_UPDATES.md) Playable build updates — Latest verified refresh: **d6fda712f68d** (clean), built 15 October 2026 ~14:16 UTC, release SHA256 …
 - [re/code_regions.tsv](re/code_regions.tsv) code_regions.tsv — data file
+- [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json) objdiff.json — data file
 - [re/objdiff_pilot/pilot.h](re/objdiff_pilot/pilot.h) pilot.h — Shared declarations of the DRIG objdiff pilot candidates: the layouts and signatures of twenty original grid.exe functions, written from the verified behaviour.
 - [re/objdiff_pilot/README.md](re/objdiff_pilot/README.md) objdiff pilot C++ candidates — C++ rewrites of twenty original `grid.exe` functions, compiled with the game's compiler family and compared instruction …
+- [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json) report.json — data file
 - [re/objdiff_pilot/u01_total_reputation.cpp](re/objdiff_pilot/u01_total_reputation.cpp) u01_total_reputation.cpp — Total reputation: the sum of the five per-region reputation counters.
 - [re/objdiff_pilot/u02_wheels_in_contact.cpp](re/objdiff_pilot/u02_wheels_in_contact.cpp) u02_wheels_in_contact.cpp — Wheels in contact: true while the vehicle's wheel-contact word is non-zero.
 - [re/objdiff_pilot/u03_career_region_key.cpp](re/objdiff_pilot/u03_career_region_key.cpp) u03_career_region_key.cpp — Career region key: the locale-key component of region 0..4, null outside that range.

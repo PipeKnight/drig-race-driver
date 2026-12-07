@@ -93,6 +93,10 @@ ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
 
 - Result: **20 compared, 9 exact, mean fuzzy 83.20%**. The denominator is only these 20
   functions.
+- The objdiff project and its report (no original bytes, only names, sizes and match
+  figures) are committed as [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json)
+  and [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json). decomp.dev no longer
+  accepts new projects (7 December 2026); see OBJDIFF_PILOT.md, "Published report".
 - Per function: u01 total_reputation, u02 wheels_in_contact, u05 additional_ground_clearance,
   u09 set_gear_request, u11 ai_set_target, u12 touge contact, u17 Mt ctor,
   u18 final_boundary_reset_ctor and u19 find_substring score 100%. u16 97.35, u07 98.75,

@@ -21,7 +21,9 @@ Results from the **real game compiler family**: MSVC 8.0 SP1 (`cl` 14.00.50727.7
 The denominator is only the 20 functions compared here, not the game. "Exact" means
 objdiff's fuzzy match is 100%: the same instructions, operands and relocation targets.
 The candidates were written before the real compiler was available and have not been tuned
-against it yet. The remaining gaps are source shape (see "Units").
+against it. The remaining gaps are source shape (see "Units"). The owner decided (7 December
+2026) not to chase full matches now: the goal of the pilot is an objdiff report for a limited
+set of functions, published in the repository (see "Published report").
 
 objdiff's fuzzy score is penalty-based and clamps at 0. A 0% therefore means "too
 different", not "unpaired". The JSON report omits the per-function
@@ -187,6 +189,90 @@ paths in the units file are `%VAR%` references. Never committed: the reference o
 extracted bytes, disassembly, decompiler output and the raw `report-*.json`, which stay
 under `local/objdiff-pilot/`.
 
+## Published report
+
+Since F1153 (7 December 2026) the repository carries the
+pilot's objdiff project and report next to the sources:
+
+- [objdiff_pilot/objdiff.json](objdiff_pilot/objdiff.json): the objdiff project, 20 units.
+  `target_path` (reference object) and `base_path` (candidate object) point into the ignored
+  `local/objdiff-pilot/` (`../../../local/...`), `metadata.source_path` names the unit's
+  `.cpp`. Opened in the objdiff GUI on a machine that has run the pipeline, it shows each
+  unit's instruction diff; elsewhere the objects are missing by design.
+- [objdiff_pilot/report.json](objdiff_pilot/report.json): `objdiff-cli report generate`
+  output (report format version 2) for the main compiler run, VC8 SP1 `/arch:SSE2 /fp:fast`.
+
+| Report measure | Value |
+|---|---|
+| Functions / exact (`matched_functions`) | 20 / 9 (45.0%) |
+| Code bytes matched / total | 249 / 857 (29.05%) |
+| `fuzzy_match_percent` (size-weighted) | 81.46% |
+| Mean of the per-function fuzzy figures | 83.20% |
+
+objdiff weights the report-level fuzzy figure by function size, so it differs from the
+function mean of the Status table.
+
+**No original bytes.** The report holds only unit, section and function names, demangled
+names, source paths, sizes, byte counts, match percentages and object-local offsets (all
+`0`, one function per object). `objdiff_pilot.py publish` refuses a report with any field
+outside that list or a string that is not a known unit, symbol or section name, demangled
+name, source path or number. The check of 7 December 2026 found 32 field kinds, all on the
+list, no hex or base64-like run of 16 or more characters and no string longer than 75
+characters.
+
+### What decomp listings require (researched 7 December 2026)
+
+- **decomp.dev** ([decomp.dev](https://decomp.dev/), read 7 December 2026) was the main
+  progress site for objdiff-based projects. Its front page is now titled "Sunsetting
+  decomp.dev": it keeps tracking existing projects and their pages, but the main index and
+  adding new projects are disabled, and its code may not be forked. The page names AI-driven
+  hostile forks and ports as the reason. New projects cannot be submitted there at present.
+- **How decomp.dev read a report.** The project template
+  [dtk-template](https://github.com/encounter/dtk-template)
+  (`.github.example/workflows/build.yml`, last changed 15 August 2025, and
+  `docs/github_actions.md`) builds on every push and pull request inside a private container
+  image that holds the original files, runs `ninja ... build/VERSION/report.json`, and
+  uploads it with `actions/upload-artifact@v4` as an artifact named `VERSION_report`
+  (path `build/VERSION/report.json`). decomp.dev fetched that artifact from the main
+  branch's workflow runs; projects were added at `decomp.dev/manage/new` once the workflow
+  ran on main. Other projects use the same convention, for example
+  [dbalatoni13/nfsmw](https://github.com/dbalatoni13/nfsmw) (`.github/workflows/build.yml`,
+  `${{ matrix.version }}_report`, upload-artifact v4). A committed `report.json` alone was
+  not what the site read; the artifact was.
+- **x86 / MSVC projects.** [isledecomp/isle](https://github.com/isledecomp/isle) (MSVC 4.2,
+  x86) does not use objdiff: its `reccmp` tool and the ReproBit workflow upload a
+  `ReproBit-Verification-Report` artifact and publish a `report.json` to releases and
+  Pages. There is no single x86 convention.
+- **Curated lists.** [awesome-game-decompilations](https://github.com/CharlotteCross1998/awesome-game-decompilations)
+  states no report requirement and marks AI-assisted projects with a warning sign.
+  decomp.wiki showed no readable content and decomp.me refused the automated request (403),
+  so their requirements are unknown.
+
+No list found on 7 December 2026 both requires an objdiff report and still accepts new
+projects. The published `report.json` and `objdiff.json` keep DRIG ready for one that does.
+
+### Optional CI artifact (not added)
+
+GitHub Actions cannot rebuild the report: it has neither `grid.exe` nor MSVC 8.0, and the
+template's way around that (a private container image with the originals) would put game
+files into a registry, which needs the owner's decision. A workflow that needs neither:
+
+```yaml
+on: { push: { branches: [main], paths: [docs/re/objdiff_pilot/report.json] } }
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with: { name: GRID_PC_report, path: docs/re/objdiff_pilot/report.json }
+```
+
+It re-uploads the committed, locally generated report under the dtk-style name, so a
+tracker that reads `VERSION_report` artifacts would find it. It uses no secrets and no
+original files. It is not in the repository: add it only when a listing asks for an
+artifact, with the owner's approval.
+
 ## Reproduce
 
 ```
@@ -200,4 +286,15 @@ per-function results as the private run before publication.
 `run` does extract, build, project and report. Without `--compiler` it uses the first
 compiler of the units file (`vc8sp1-sse2-fast`). `--compiler msvc1444` reruns the stand-in,
 and `summary REPORT.json` re-prints a table. The outputs (`cand-NAME/`, `report-NAME.json`)
-go under `local/objdiff-pilot/`.
+go under `local/objdiff-pilot/`. For the main compiler, `project` writes the published
+`objdiff_pilot/objdiff.json`; other compilers get theirs in the output folder.
+
+To refresh the published report after a source change:
+
+```
+py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json
+py -I tools/re/objdiff_pilot.py publish docs/re/objdiff_pilot/units.json
+```
+
+`publish` checks `report-vc8sp1-sse2-fast.json` (see "No original bytes") and writes
+`objdiff_pilot/report.json`; commit it with the source change and update the tables above.

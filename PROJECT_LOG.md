@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 | [F1152](log/F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
 | [F1151](log/F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
 | [F1150](log/F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
 | [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 | [F1094](log/F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
-| [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
