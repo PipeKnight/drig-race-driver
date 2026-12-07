@@ -572,6 +572,7 @@ description is the first header found. Rows with a single file are validators wi
 |---|---|---|---|
 | alongside_capture | Alongside squeeze capture for the original (FIRST_CORNER_LIVE section 13, rows 30/31). | [alongside_capture.py](alongside_capture.py) | [FIRST_CORNER_LIVE](../docs/FIRST_CORNER_LIVE.md) |
 | analyse_openal_backend_probe | Analyses a tools/probe_openal_backend.cpp run (capture.wav, schedule.tsv, passby_*.csv): EFX low-pass response per GAINHF with design fits vs the port's shelf, AL_PITCH … | [analyse_openal_backend_probe.py](analyse_openal_backend_probe.py) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
+| appimage_smoke | Start the built AppImage offline on clean Ubuntu 22.04 without GRID files or host XKB-X11 (docs/LINUX.md). | [appimage_smoke.sh](appimage_smoke.sh) |  |
 | blink_detect | Blink detector for consecutive window frames: large on-screen regions whose brightness jumps for one or a few frames and returns (row 115). | [blink_detect.py](blink_detect.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | build_openal_backend_probe | Builds the 32-bit OpenAL backend probe (tools/probe_openal_backend.cpp) into local\audio\backend-probe-20261202\ (ignored); run the exe with that folder as its argument. | [build_openal_backend_probe.cmd](build_openal_backend_probe.cmd) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | car_collision | Compare native car collision geometry, source bounds and saved live description words. | [validate_car_collision.py](validate_car_collision.py) | [CAR_COLLISION](../docs/CAR_COLLISION.md) |
@@ -606,7 +607,7 @@ description is the first header found. Rows with a single file are validators wi
 | pace_spikes | Refresh pacing and spikes in a frame trace (one log with frame_stats and refresh_pace lines): pace changes with the 3 windows before each, per-pace medians, top spike … | [pace_spikes.py](pace_spikes.py) |  |
 | package_desktop | Package the Windows player release: DRIG-vVERSION-windows-x86_64.exe (grid-app without dev-tools), DRIG-vVERSION-LICENSES.txt (every licence notice in one file), the … | [package_desktop.ps1](package_desktop.ps1) | [ANDROID](../docs/ANDROID.md) |
 | package_linux | Build the native Linux x86_64 player and package the code-only DRIG tarball and AppImage (docs/LINUX.md). | [package_linux.sh](package_linux.sh) | [LINUX](../docs/LINUX.md) |
-| package_linux | Builds the Linux x86_64 release packages of one commit in WSL2 (docs/LINUX.md). | [package_linux.ps1](package_linux.ps1) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
+| package_linux | Builds the Linux x86_64 release packages of one commit in WSL2 (docs/LINUX.md). | [package_linux.ps1](package_linux.ps1) | [LINUX](../docs/LINUX.md) |
 | phantom_post | Original close-drift flag post geometry (0x7BBB70, 0x7BC370, 0x7BCDA0) and the pole's turn (acos 0xBF4067, axis-angle 0x772670) against the Rust port, FPP1. | [probe_phantom_post.c](probe_phantom_post.c), [validate_phantom_post.py](validate_phantom_post.py) | [JOINTS_RESEARCH](../docs/JOINTS_RESEARCH.md) |
 | phone_profile_summary | Summarise phone logs of the profile APK: CPU against GPU per race window, top spans, GPU passes. | [phone_profile_summary.py](phone_profile_summary.py) | [ANDROID_GPU](../docs/ANDROID_GPU.md) |
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
@@ -634,7 +635,7 @@ description is the first header found. Rows with a single file are validators wi
 | test_hooks | Self-test of the git hooks (tools/hooks/check_commit.py through .githooks/): real commits in a scratch repository, one per rule, each expected to pass or be refused. | [hooks/test_hooks.py](hooks/test_hooks.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_temporal_audit | Synthetic reverse-Z visibility controls for analyze_temporal_audit history classification. | [test_temporal_audit.py](test_temporal_audit.py) | [TEMPORAL_COLOUR_AUDIT](../docs/TEMPORAL_COLOUR_AUDIT.md) |
 | trace_bundle_files | Lists the GRID files grid-app reads for one bundled Android event (F608, docs/ANDROID.md "Bundle file list"): a desktop run of the event menu and the race, set up as the … | [trace_bundle_files.ps1](trace_bundle_files.ps1) | [ANDROID](../docs/ANDROID.md) |
-| trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown and loading stalls. | [trace_compare.py](trace_compare.py) | [MACOS](../docs/MACOS.md) |
+| trace_compare | Compare frame-trace logs (frame_stats windows) side by side: FPS, frame-time percentiles, dips by cause, refresh pacing, dynamic resolution, countdown, loading stalls … | [trace_compare.py](trace_compare.py) | [MACOS](../docs/MACOS.md) |
 | window_check | Interactive window check of the replay and Flashback: records a race, plays it back with the replayed effects, jumps in and races on (F-entry of the replay effects). | [replay_window_check.py](replay_window_check.py) | [REPLAY](../docs/REPLAY.md) |
 
 ## Candidates to retire
