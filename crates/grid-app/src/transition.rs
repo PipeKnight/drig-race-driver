@@ -325,12 +325,20 @@ pub fn install(app: &mut App, loading: &str, start: Start) {
     add_window_show(app);
 }
 
+/// Marks an app whose window-show system is registered ([`add_window_show`]).
+#[derive(Resource)]
+struct WindowShow;
+
 /// `handoff_ready` before Last: bevy_winit's `changed_windows` (Last) must
 /// see the shown window in the same frame. Applied a frame late, the window
 /// stays hidden for good: a hidden window gets no RedrawRequested, so on
 /// Windows no further update runs (F773, docs/SCREEN_FLOW.md §2.2).
+/// Once per app: [`window`] and [`install`] both register it.
 fn add_window_show(app: &mut App) {
-    app.add_systems(PostUpdate, handoff_ready);
+    if app.world().contains_resource::<WindowShow>() {
+        return;
+    }
+    app.insert_resource(WindowShow).add_systems(PostUpdate, handoff_ready);
 }
 
 /// Leaving an event (results Continue, Retire, finishing a test drive):
@@ -861,20 +869,31 @@ pub const OUTER_READY_ENV: &str = "GRID_HANDOFF_OUTER_READY";
 /// The frame on which a hidden window shows (after its first black frames).
 pub(crate) const SHOW_FRAME: u32 = 3;
 
-/// The window of a screen that installs the fade (`fades`): where the
-/// previous screen's window was, and hidden until its first (black) frames
-/// are drawn, so the desktop never shows the system's blank window. A
-/// window without the fade opens as before.
-pub fn window(mut window: Window, fades: bool) -> Window {
+/// The primary window of every screen that opens its own window (race,
+/// scripted and replay runs, the static viewer, the career garage, the menus,
+/// windowed and fullscreen): where the previous screen's window was, and on
+/// the desktop hidden until its first frames are drawn, so the desktop never
+/// shows the system's blank (white) window while the screen loads. Also
+/// registers on `app` the system that shows it ([`handoff_ready`]), with or
+/// without the fade, so no window opened here stays hidden. Android keeps
+/// its window visible (the activity's surface), unless handed off.
+pub fn window(app: &mut App, mut window: Window) -> Window {
     if let Some(at) = window_at() {
         window.position = WindowPosition::At(at);
     } else if std::env::var_os(READY_ENV).is_some() {
         window.position = WindowPosition::Centered(MonitorSelection::Primary);
     }
-    if std::env::var_os(HANDED_ENV).is_some() || (fades && cfg!(not(target_os = "android"))) {
+    if starts_hidden(std::env::var_os(HANDED_ENV).is_some()) {
         window.visible = false;
     }
+    add_window_show(app);
     window
+}
+
+/// Whether a screen's window opens hidden: always on the desktop, on
+/// Android only when the hand-off started the process.
+pub(crate) fn starts_hidden(handed: bool) -> bool {
+    handed || cfg!(not(target_os = "android"))
 }
 
 /// [`AT_ENV`]: where the previous screen's window was.
@@ -1113,6 +1132,66 @@ mod tests {
         assert_eq!(seen.len(), SHOW_FRAME as usize);
         assert!(!seen[SHOW_FRAME as usize - 2]);
         assert!(seen[SHOW_FRAME as usize - 1]);
+    }
+
+    /// Every desktop screen's window opens hidden, without the fade too (a
+    /// scripted race, the static viewer), and the show system it registers
+    /// shows it on `SHOW_FRAME` and logs `window_shown`: no white window
+    /// while loading, and no window that never shows. Registered once, even
+    /// when the fade's `install` follows.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn every_desktop_window_opens_hidden_and_shows() {
+        assert!(starts_hidden(false) && starts_hidden(true));
+        let mut app = App::new();
+        let opened = window(&mut app, Window::default());
+        assert!(!opened.visible, "the system's blank window would show while loading");
+        let systems = |app: &mut App| app.get_schedule(PostUpdate).map_or(0, |s| s.systems_len());
+        let once = systems(&mut app);
+        assert!(once > 0, "nothing would show the hidden window");
+        window(&mut app, Window::default());
+        add_window_show(&mut app);
+        assert_eq!(systems(&mut app), once, "the show system runs once per app");
+        let shown = app.world_mut().spawn((opened, PrimaryWindow)).id();
+        for frame in 1..=SHOW_FRAME + 2 {
+            app.update();
+            let visible = app.world().get::<Window>(shown).unwrap().visible;
+            assert_eq!(visible, frame >= SHOW_FRAME, "frame {frame}");
+        }
+    }
+
+    /// Every grid-app screen that opens its own window does so through
+    /// [`window`] (which hides it and registers the show), except the one
+    /// window front end (hidden by `starts_hidden`, shown by its
+    /// `Host::reveal`) and the hosted-only loading screen. A new
+    /// `primary_window: Some(Window {` elsewhere would bring back the white
+    /// flash while loading.
+    #[test]
+    fn every_window_goes_through_the_shared_path() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src.clone()];
+        let mut found = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    // Whitespace-free, so a reformatted call is still found.
+                    let text: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
+                    let name = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+                    for _ in text.matches("primary_window:Some(Window") {
+                        found.push(format!("{name}@"));
+                    }
+                }
+            }
+        }
+        // This file names the pattern in its docs and in this test.
+        let allowed = ["front_end_host.rs@", "loading_screen.rs@", "transition.rs@"];
+        found.retain(|at| !allowed.iter().any(|f| at.starts_with(f)));
+        assert!(found.is_empty(), "windows opened outside transition::window: {found:?}");
+        let host = std::fs::read_to_string(src.join("front_end_host.rs")).unwrap();
+        assert!(host.contains("visible: !hidden") && host.contains("transition::starts_hidden("));
     }
 
     #[test]

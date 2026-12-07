@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1171](log/F1171.md) | 2026-12-07 | Every desktop window opens hidden: no white window while loading |
 | [F1170](log/F1170.md) | 2026-12-07 | README Progress bullets mirror the chart legend |
 | [F1169](log/F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
 | [F1168](log/F1168.md) | 2026-12-07 | Byte-match 5% push: third step reaches 5.6568% |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1114](log/F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
 | [F1113](log/F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
 | [F1112](log/F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
-| [F1111](log/F1111.md) | 2026-12-02 | Mac v0.1.1 traces: pacer and dynres measured, new 100-350 ms hitches |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

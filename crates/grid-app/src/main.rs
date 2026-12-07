@@ -3470,7 +3470,7 @@ fn scene_app(
                     ..default()
                 })
                 .set(WindowPlugin {
-                    primary_window: Some(transition::window(Window {
+                    primary_window: Some(transition::window(&mut app, Window {
                         title: if in_career_garage {
                             "DRIG - Career"
                         } else if drive {
@@ -3485,7 +3485,7 @@ fn scene_app(
                         present_mode: profile.present_mode.unwrap_or_default(),
                         desired_maximum_frame_latency: profile.frame_latency,
                         ..default()
-                    }, windowed && drive_input.is_some())),
+                    })),
                     // Hosted: the front end's window stays when a race ends.
                     exit_condition: if hosted {
                         ExitCondition::DontExit

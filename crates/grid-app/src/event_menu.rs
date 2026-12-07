@@ -1629,14 +1629,14 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let plugins = crate::with_profile(DefaultPlugins.set(WindowPlugin {
         // Centred like a supervised race window, or where the last race's
         // window was (transition::window).
-        primary_window: Some(crate::transition::window(Window {
+        primary_window: Some(crate::transition::window(&mut app, Window {
             title: "DRIG".into(),
             resolution: size.into(),
             mode: shown,
             position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
             present_mode: profile.present_mode.unwrap_or_default(),
             ..default()
-        }, true)),
+        })),
         exit_condition: if hosted {
             bevy::window::ExitCondition::DontExit
         } else {
@@ -1710,11 +1710,11 @@ pub(crate) fn missing_install_app(hosted: bool) -> App {
     let mut app = App::new();
     let plugins = DefaultPlugins
         .set(WindowPlugin {
-            primary_window: Some(Window {
+            primary_window: Some(crate::transition::window(&mut app, Window {
                 title: "DRIG".into(),
                 resolution: (720, 420).into(),
                 ..default()
-            }),
+            })),
             ..default()
         })
         .disable::<bevy::audio::AudioPlugin>();

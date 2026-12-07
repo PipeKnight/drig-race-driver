@@ -547,13 +547,16 @@ mod host {
         let (shown, (width, height)) =
             crate::settings::window_shape(mode, resolution, crate::settings::WINDOW_SIZE);
         let size = Vec2::new(width as f32, height as f32);
+        // The window opens hidden and shows once the first screen has drawn
+        // ([`Host::reveal`]), so the desktop never shows the system's blank
+        // (white) window while the screen loads (transition::window).
         // Started by a launcher race (the hand-off, docs/SCREEN_FLOW.md
-        // section 2.3): the window opens hidden where the race's was and
-        // shows once the first screen has drawn ([`Host::reveal`]).
+        // section 2.3), it opens where the race's window was.
         let outer = crate::transition::OuterReady::from_env();
-        let hidden = outer.waiting();
+        let handed = outer.waiting();
+        let hidden = crate::transition::starts_hidden(handed);
         let position = match crate::transition::window_at() {
-            Some(at) if hidden => WindowPosition::At(at),
+            Some(at) if handed => WindowPosition::At(at),
             _ => WindowPosition::default(),
         };
         let mut app = App::new();
@@ -920,10 +923,18 @@ mod host {
             {
                 window.visible = true;
                 window.focused = true;
+                let mode = if matches!(window.mode, bevy::window::WindowMode::Windowed) { "windowed" } else { "fullscreen" };
+                println!(
+                    "front_end version=1 event=window_shown physical={}x{} mode={mode}",
+                    window.physical_width(),
+                    window.physical_height()
+                );
             } else if *frames > crate::transition::SHOW_FRAME {
                 self.hidden_frames = None;
-                self.outer.write();
-                println!("front_end version=1 event=handoff_ready");
+                if self.outer.waiting() {
+                    self.outer.write();
+                    println!("front_end version=1 event=handoff_ready");
+                }
             }
         }
 

@@ -3844,6 +3844,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             // Centred like a supervised race window, or where the last race's
             // window was (transition::window).
             primary_window: Some(crate::transition::window(
+                &mut app,
                 Window {
                     title: "DRIG - Career".into(),
                     // The player's window preferences (row 147).
@@ -3853,7 +3854,6 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
                     present_mode: profile.present_mode.unwrap_or_default(),
                     ..default()
                 },
-                true,
             )),
             exit_condition: if hosted {
                 bevy::window::ExitCondition::DontExit
