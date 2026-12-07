@@ -608,6 +608,17 @@ report's denominator is therefore:
 **Progress measured over the Neon engine library subset of `grid.exe` (3,959 functions,
 994 KiB of code, 0x00A650F0-0x00B84A15), not the whole executable.**
 
+**Neon and EGO.** GRID is usually described as the first game on Codemasters' EGO engine.
+Public sources (for example the Wikipedia article on the EGO engine) describe EGO as a
+development of Neon, the engine Codemasters built with Sony and used for Colin McRae: DiRT
+(2007). That lineage is outside knowledge, not checked against the binary. What the binary
+itself shows (observation, strings of the Steam `grid.exe`, 7 December 2026): the engine's
+messages name it Neon (`--- Neon Error ---`, `Neon Thread`, function names such as
+`neon::NeMemoryCyclic::allocateAligned`), and its source paths sit under an `external\neon\`
+folder of the build tree. No string names an EGO engine. DRIG therefore calls this block the
+Neon engine library: it is the core of what was released as EGO, named the way `grid.exe`
+names it.
+
 How it was chosen, from the RE base:
 
 - [code_regions.tsv](code_regions.tsv) classifies every function of the master function table

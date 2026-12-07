@@ -9,6 +9,7 @@ numbers live in [progress/progress.json](progress/progress.json), the README bad
 the start of the project on 2026-10-06 for the code (section 8). The chart's legend lists, in this
 order: Game code documented, ported and verified; Content working; Gameplay scenarios passed
 (passed / total from the history); and Engine code matched, the share of the Neon engine library's
+(Neon is the name `grid.exe` uses for the core of the engine released as EGO; re/OBJDIFF_PILOT.md, "Scope")
 code that hand-written C++ reproduces byte for byte (objdiff), from
 [progress/matching.tsv](progress/matching.tsv) (section 8). Series measured only from a later day
 (content and scenarios 2026-11-30, engine code 2026-12-07) start at their first measurement; the
