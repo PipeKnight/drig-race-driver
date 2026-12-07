@@ -172,6 +172,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [re/master.py](re/master.py) | Manage the shared master Ghidra project in <main checkout>/local/ghidra-master. | [re/README](../docs/re/README.md) |
 | [re/merge_symbols.py](re/merge_symbols.py) | Merge names/comments exported by tools/ghidra/ExportSymbols.java into docs/re/symbols.tsv. | [re/README](../docs/re/README.md) |
 | [re/mine_symbols.py](re/mine_symbols.py) | Mine original-executable addresses from docs, the project log and Rust comments into symbols.tsv. | [re/README](../docs/re/README.md) |
+| [re/objdiff_pilot.py](re/objdiff_pilot.py) | Delink original grid.exe functions into x86 COFF objects and run an objdiff report on them. | [re/OBJDIFF_PILOT](../docs/re/OBJDIFF_PILOT.md) |
 | [re/re_common.py](re/re_common.py) | Shared paths and helpers for the tools/re reverse-engineering scripts. |  |
 | [re/subsystems.py](re/subsystems.py) | Map project docs to game subsystems, for derive_code_regions.py and progress_report.py. | [PROGRESS](../docs/PROGRESS.md) |
 | [render_grid_engine_trace.py](render_grid_engine_trace.py) | Private telemetry-driven twelve-voice PCM experiment; not a native mixer port. | [ENGINE_AUDIO_REPLAY](../docs/ENGINE_AUDIO_REPLAY.md) |

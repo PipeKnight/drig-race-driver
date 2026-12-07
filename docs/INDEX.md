@@ -23,6 +23,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [PROJECT_RELOCATION_PLAN.md](PROJECT_RELOCATION_PLAN.md) План переноса проекта из OneDrive — 16 октября 2026 — **Статус: выполнено 17 октября 2026 по команде владельца (Claude, шаги 1–4, 6–7).** Проект теперь в `C:\Dev\Reassembly`.
 - [PROTOTYPE_BUILD_UPDATES.md](PROTOTYPE_BUILD_UPDATES.md) Playable build updates — Latest verified refresh: **d6fda712f68d** (clean), built 15 October 2026 ~14:16 UTC, release SHA256 …
 - [re/code_regions.tsv](re/code_regions.tsv) code_regions.tsv — data file
+- [re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md) objdiff pilot: twenty original functions against rebuilt C++ — First real machine-code comparison of DRIG.
 - [re/README.md](re/README.md) Shared reverse-engineering base — One place for what we know about addresses in the original `grid.exe`, so no session analyses the same function twice.
 - [re/symbols.tsv](re/symbols.tsv) symbols.tsv — data file
 - [reference/GRID_2008_OPEN_SOURCE_PLAN.md](reference/GRID_2008_OPEN_SOURCE_PLAN.md) GRID (2008): Open-Source Engine Research and Implementation Plan — Prepared: 5 October 2026 Status: research report and proposed implementation plan; no game binaries have been inspected …

@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1150](log/F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
 | [F1149](log/F1149.md) | 2026-12-02 | Voice pool and impact measurements |
 | [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
 | [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
 | [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
 | [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
-| [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
