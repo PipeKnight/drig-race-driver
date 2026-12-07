@@ -88,7 +88,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   scrape (F488), glass (F511), landing and thumps (F502/F504), mix modes StartLine/Crashed/EndOfRace
   (F493/F496/F500). Spatial: listener as drawn (F1089), Car listener, reverb zones, stereo to 7.1
   panning, recorded check (F1092); optional HRTF headphone mode and the treble filter measured
-  on the original backend (F1122); owner listening test open.
+  on the original backend (F1127); the 120-voice pool and impacts measured against the original
+  (F1149); owner listening checklist open (AUDIO_RESEARCH §47).
 - Open: gear clunk, backfire, whine and turbo (researched in F529, next for car-series,
   `local/handoff/car-series.md`); wind, crowd, beeps, speech, music (row 70); engine still sounds
   artificial to the owner (row 72); never compared by ear on this build.
@@ -193,6 +194,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1152](log/F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
+| [F1151](log/F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
+| [F1150](log/F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
+| [F1149](log/F1149.md) | 2026-12-02 | Voice pool and impact measurements |
+| [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
 | [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
 | [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
 | [F1145](log/F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
@@ -248,11 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 | [F1094](log/F1094.md) | 2026-12-01 | Post-race stats: grouped drift total, no per-page glyph slide (Q16) |
 | [F1093](log/F1093.md) | 2026-12-02 | Career event 13 (Le Mans 24 Hours) rerun: routine B payout verified; results after an autopilot removal (Q10) |
-| [F1092](log/F1092.md) | 2026-12-02 | Row 142: spatial audio, reverb zones, speaker layouts and the Car listener |
-| [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
-| [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
-| [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
-| [F1088](log/F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

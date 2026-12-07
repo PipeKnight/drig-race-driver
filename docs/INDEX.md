@@ -23,6 +23,30 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [PROJECT_RELOCATION_PLAN.md](PROJECT_RELOCATION_PLAN.md) План переноса проекта из OneDrive — 16 октября 2026 — **Статус: выполнено 17 октября 2026 по команде владельца (Claude, шаги 1–4, 6–7).** Проект теперь в `C:\Dev\Reassembly`.
 - [PROTOTYPE_BUILD_UPDATES.md](PROTOTYPE_BUILD_UPDATES.md) Playable build updates — Latest verified refresh: **d6fda712f68d** (clean), built 15 October 2026 ~14:16 UTC, release SHA256 …
 - [re/code_regions.tsv](re/code_regions.tsv) code_regions.tsv — data file
+- [re/objdiff_pilot/pilot.h](re/objdiff_pilot/pilot.h) pilot.h — Shared declarations of the DRIG objdiff pilot candidates: the layouts and signatures of twenty original grid.exe functions, written from the verified behaviour.
+- [re/objdiff_pilot/README.md](re/objdiff_pilot/README.md) objdiff pilot C++ candidates — C++ rewrites of twenty original `grid.exe` functions, compiled with the game's compiler family and compared instruction …
+- [re/objdiff_pilot/u01_total_reputation.cpp](re/objdiff_pilot/u01_total_reputation.cpp) u01_total_reputation.cpp — Total reputation: the sum of the five per-region reputation counters.
+- [re/objdiff_pilot/u02_wheels_in_contact.cpp](re/objdiff_pilot/u02_wheels_in_contact.cpp) u02_wheels_in_contact.cpp — Wheels in contact: true while the vehicle's wheel-contact word is non-zero.
+- [re/objdiff_pilot/u03_career_region_key.cpp](re/objdiff_pilot/u03_career_region_key.cpp) u03_career_region_key.cpp — Career region key: the locale-key component of region 0..4, null outside that range.
+- [re/objdiff_pilot/u05_additional_ground_clearance.cpp](re/objdiff_pilot/u05_additional_ground_clearance.cpp) u05_additional_ground_clearance.cpp — Additional ground clearance setter: stores the value in the global the route and body code read.
+- [re/objdiff_pilot/u06_drift_mph.cpp](re/objdiff_pilot/u06_drift_mph.cpp) u06_drift_mph.cpp — Drift speed in mph from metres per second (m/s -> km/h -> miles).
+- [re/objdiff_pilot/u07_is_type_11.cpp](re/objdiff_pilot/u07_is_type_11.cpp) u07_is_type_11.cpp — Type test: true when the object exists and its virtual type() returns 11.
+- [re/objdiff_pilot/u08_award.cpp](re/objdiff_pilot/u08_award.cpp) u08_award.cpp — Flashback award: the unused share of the flashbacks scaled to the full award, or the full award when none were granted.
+- [re/objdiff_pilot/u09_set_gear_request.cpp](re/objdiff_pilot/u09_set_gear_request.cpp) u09_set_gear_request.cpp — Gear request setter: ignores request 9 while the car's gear lock is set, otherwise stores it.
+- [re/objdiff_pilot/u10_sponsor_slot_from_index.cpp](re/objdiff_pilot/u10_sponsor_slot_from_index.cpp) u10_sponsor_slot_from_index.cpp — Sponsor slot from a flat index: index 0 is the primary slot, the rest are secondary slots counted from 0.
+- [re/objdiff_pilot/u11_set_target.cpp](re/objdiff_pilot/u11_set_target.cpp) u11_set_target.cpp — AI control target setter: stores one of eight targets, negating target 6.
+- [re/objdiff_pilot/u12_touge_contact.cpp](re/objdiff_pilot/u12_touge_contact.cpp) u12_touge_contact.cpp — Touge contact: records the first contact speed once and marks the run touched, not cleared.
+- [re/objdiff_pilot/u13_mt_range.cpp](re/objdiff_pilot/u13_mt_range.cpp) u13_mt_range.cpp — Mersenne Twister integer range [lo, hi): hi when the range is empty.
+- [re/objdiff_pilot/u14_garages.cpp](re/objdiff_pilot/u14_garages.cpp) u14_garages.cpp — Garage count: 1, 2 after the second-garage licence, 3 after the third-garage licences.
+- [re/objdiff_pilot/u15_mt_uniform.cpp](re/objdiff_pilot/u15_mt_uniform.cpp) u15_mt_uniform.cpp — Mersenne Twister uniform float in [lo, hi).
+- [re/objdiff_pilot/u16_value_or_zero.cpp](re/objdiff_pilot/u16_value_or_zero.cpp) u16_value_or_zero.cpp — Database column read: the double at an index, 0.0 when the column is empty or the index is out of range.
+- [re/objdiff_pilot/u17_mt_ctor.cpp](re/objdiff_pilot/u17_mt_ctor.cpp) u17_mt_ctor.cpp — Mersenne Twister constructor: seeds the state with an odd LCG sequence and forces a refill on the first draw.
+- [re/objdiff_pilot/u18_final_boundary_ctor.cpp](re/objdiff_pilot/u18_final_boundary_ctor.cpp) u18_final_boundary_ctor.cpp — Final-boundary reset action constructor: stores the car and the reverse flag.
+- [re/objdiff_pilot/u19_find_substring.cpp](re/objdiff_pilot/u19_find_substring.cpp) u19_find_substring.cpp — Substring search: a __stdcall wrapper over the CRT strstr.
+- [re/objdiff_pilot/u20_contact_ctor.cpp](re/objdiff_pilot/u20_contact_ctor.cpp) u20_contact_ctor.cpp — Contact slot constructor: enables the slot and clears its counters, scalars and both vectors.
+- [re/objdiff_pilot/u21_alloc_contacts.cpp](re/objdiff_pilot/u21_alloc_contacts.cpp) u21_alloc_contacts.cpp — Contact slot array: allocates count 16-byte-aligned slots from the heap and constructs each one.
+- [re/objdiff_pilot/units.json](re/objdiff_pilot/units.json) units.json — data file
+- [re/OBJDIFF_PILOT.md](re/OBJDIFF_PILOT.md) objdiff pilot: twenty original functions against rebuilt C++ — First real machine-code comparison of DRIG.
 - [re/README.md](re/README.md) Shared reverse-engineering base — One place for what we know about addresses in the original `grid.exe`, so no session analyses the same function twice.
 - [re/symbols.tsv](re/symbols.tsv) symbols.tsv — data file
 - [reference/GRID_2008_OPEN_SOURCE_PLAN.md](reference/GRID_2008_OPEN_SOURCE_PLAN.md) GRID (2008): Open-Source Engine Research and Implementation Plan — Prepared: 5 October 2026 Status: research report and proposed implementation plan; no game binaries have been inspected …

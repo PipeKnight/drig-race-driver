@@ -270,5 +270,5 @@ original's own OpenAL stack (Creative router and wrap_oal, "Generic Software") i
 plays EFX low-pass and AL_PITCH test signals, and records only its own output by the same
 process-loopback API. `tools/analyse_openal_backend_probe.py` analyses the run. Results (the
 low-pass is a one-pole, Doppler matches the port, the linear 40→44.1 kHz resampler) are in
-[AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §44 and F1122; evidence in
+[AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §44 and F1127; evidence in
 `local/audio/backend-probe-20261202/`.

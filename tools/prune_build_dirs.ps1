@@ -51,58 +51,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Get-BuildDir([string]$Dir) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'Cargo.toml'))) { return $null }
-    Push-Location -LiteralPath $Dir
-    try {
-        $json = cargo metadata --format-version 1 --no-deps --offline 2>$null
-        if ($LASTEXITCODE -ne 0) { return $null }
-        $b = ($json | ConvertFrom-Json).build_directory
-        if (-not $b) { return $null }
-        return ($b -replace '/', '\').TrimEnd('\')
-    } finally { Pop-Location }
-}
-
-function Measure-Dir([string]$Dir) {
-    $bytes = [long]0; $newest = [datetime]::MinValue
-    $directories = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-    $directories.Push([IO.DirectoryInfo]::new($Dir))
-    while ($directories.Count) {
-        $directory = $directories.Pop()
-        if ($directory.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-            throw "refusing to traverse linked build directory: $($directory.FullName)"
-        }
-        foreach ($entry in $directory.EnumerateFileSystemInfos()) {
-            if ($entry -is [IO.DirectoryInfo]) {
-                $directories.Push($entry)
-            } else {
-                $bytes += $entry.Length
-                if ($entry.LastWriteTime -gt $newest) { $newest = $entry.LastWriteTime }
-            }
-        }
-    }
-    [pscustomobject]@{ Bytes = $bytes; Newest = $newest }
-}
-
-function Remove-Tree([string]$Dir) {
-    $rootItem = Get-Item -LiteralPath $Root -Force
-    $item = Get-Item -LiteralPath $Dir -Force
-    $bucket = $item.Parent
-    if (-not $rootItem.PSIsContainer -or -not $item.PSIsContainer -or
-        $rootItem.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
-        $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
-        $bucket.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
-        $bucket.Parent.FullName -ne $rootItem.FullName -or
-        $bucket.Name -notmatch '^[0-9a-f]{2}$' -or
-        $item.Name -notmatch '^[0-9a-f]{14}$') {
-        throw "refusing to prune build directory outside the validated build root: $Dir"
-    }
-    # Measure-Dir walked this tree just before and refused any reparse point in
-    # it, so rd cannot leave the tree; rd is much faster than Remove-Item on
-    # tens of thousands of files.
-    cmd /c "rd /s /q `"$($item.FullName)`""
-    if (Test-Path -LiteralPath $item.FullName) { throw "could not delete $Dir (a process may hold a file)" }
-}
+# Get-BuildDir, Measure-Dir and Remove-BuildTree (with its safety checks) live in build_dir_lib.ps1,
+# shared with cap_build_dirs.ps1.
+. (Join-Path $PSScriptRoot 'build_dir_lib.ps1')
 
 if ($ForWorktree) {
     $dir = Get-BuildDir (Resolve-Path -LiteralPath $ForWorktree).Path
@@ -110,7 +61,7 @@ if ($ForWorktree) {
     if (-not (Test-Path -LiteralPath $dir)) { Write-Output "prune_build_dirs: $dir does not exist; nothing to do."; exit 0 }
     $m = Measure-Dir $dir
     Write-Output ("prune_build_dirs: {0} {1:N2} GiB (build dir of {2})" -f $dir, ($m.Bytes / 1GB), $ForWorktree)
-    if ($Apply) { Remove-Tree $dir; Write-Output 'prune_build_dirs: deleted.' } else { Write-Output 'prune_build_dirs: dry run, pass -Apply to delete.' }
+    if ($Apply) { Remove-BuildTree $Root $dir; Write-Output 'prune_build_dirs: deleted.' } else { Write-Output 'prune_build_dirs: dry run, pass -Apply to delete.' }
     exit 0
 }
 
@@ -144,7 +95,7 @@ foreach ($p in Get-ChildItem -LiteralPath $Root -Directory) {
         Write-Output ("orphan  {0} {1,6:N2} GiB  last change {2:MM-dd HH:mm}" -f $h.FullName, $gb, $m.Newest)
         $total += $m.Bytes
         if ($Apply) {
-            try { Remove-Tree $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)" }
+            try { Remove-BuildTree $Root $h.FullName } catch { Write-Output "refuse  $($h.FullName)  $($_.Exception.Message)" }
         }
     }
     if ($Apply -and -not (Get-ChildItem -LiteralPath $p.FullName -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $p.FullName }

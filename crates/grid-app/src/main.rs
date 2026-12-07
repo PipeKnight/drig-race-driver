@@ -120,6 +120,7 @@ mod damage_parts;
 mod drift_event;
 mod dynamic_props;
 mod engine_sound;
+mod voice_pool;
 // The pure task also builds on platforms without a force feedback backend.
 #[cfg_attr(not(any(windows, target_os = "android", target_os = "macos")), allow(dead_code))]
 mod force_feedback;

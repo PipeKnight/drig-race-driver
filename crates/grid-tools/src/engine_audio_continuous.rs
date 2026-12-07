@@ -158,13 +158,18 @@ impl Bank {
         }))
     }
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Cursor {
     position: f64,
     step: f64,
     gain: f32,
     active: bool,
+    /// The voice holds a pool channel this block (`Mixer::mask`).
+    open: bool,
+    /// 0..1, moves toward `open` by `Mixer::mask_fade` per sample.
+    fade: f32,
 }
+const CURSOR: Cursor = Cursor { position: 0., step: 0., gain: 0., active: false, open: true, fade: 1. };
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Diagnostics {
     pub frames: u64,
@@ -210,7 +215,24 @@ pub struct Mixer {
     /// The twelve engine voices' Treble filter (42DE60 publishes car +0xA6A4 to each;
     /// `audio_mix::ai_engine_treble_db`); the mechanical voices are not filtered.
     pub treble: crate::audio_mix::Lowpass,
+    /// The voices that hold a channel of the shared voice pool (`voice_pool`,
+    /// A32B70), one bit per slot; a clear bit is silent until the pool gives
+    /// the voice a channel again.
+    pub mask: u16,
+    /// Gain change per sample of a voice that loses or regains its channel:
+    /// [`MASK_FADE`] spreads the cut over 5 ms, 1.0 cuts at the block start.
+    pub mask_fade: f32,
+    /// Each voice's full level in dB (voice + group, clamped to -96.3..0), the
+    /// pool's rank (+0x70), as of the last block.
+    pub levels: [f32; 12],
 }
+/// Every engine voice may sound (no pool, or the pool has room).
+pub const ALL_VOICES: u16 = 0xFFF;
+/// A stolen or restarted voice fades over 240 samples (5 ms at 48 kHz) instead
+/// of jumping at the 16 ms block start. The pool cuts and restarts quiet
+/// opponent layers many times a second in a full race (docs/AUDIO_RESEARCH.md
+/// §48); a hard cut is a step in the waveform.
+pub const MASK_FADE: f32 = 1. / 240.;
 /// Normal/Chase/PC levels of the Engine and Exhaust groups.
 pub const CHASE_BUS_DB: [f32; 2] = [-14., -7.];
 impl Mixer {
@@ -219,7 +241,7 @@ impl Mixer {
             bank,
             controller: [0; CONTROLLER_BYTES],
             voices: [[0; VOICE_BYTES]; 12],
-            cursors: [Cursor::default(); 12],
+            cursors: [CURSOR; 12],
             remaining: 0,
             generation: None,
             shift: Shift::new(engine_audio_shift::Settings::NONE, 1),
@@ -237,6 +259,9 @@ impl Mixer {
             handbrake: false,
             handbrake_latch: [false; 3],
             treble: crate::audio_mix::Lowpass::default(),
+            mask: ALL_VOICES,
+            mask_fade: MASK_FADE,
+            levels: [crate::voice_pool::FLOOR_DB; 12],
         };
         result.reset();
         result
@@ -244,7 +269,7 @@ impl Mixer {
     fn reset(&mut self) {
         self.controller = [0; CONTROLLER_BYTES];
         self.voices = [[0; VOICE_BYTES]; 12];
-        self.cursors = [Cursor::default(); 12];
+        self.cursors = [CURSOR; 12];
         self.remaining = 0;
         self.gain = 0.;
         self.failure = None;
@@ -377,8 +402,12 @@ impl Mixer {
             cursor.step = f64::from((layer.rate as f32 * f(&self.voices[slot], 0x18) + 0.5) as u32)
                 / f64::from(RATE);
             let db = f(&self.voices[slot], 0x14);
-            // Backend level (A23B70): voice + group, silent at or below the floor.
-            cursor.gain = crate::audio_mix::backend_gain(db, self.bus_db[slot / 3 % 2], Some(0.));
+            let bus = self.bus_db[slot / 3 % 2];
+            self.levels[slot] = crate::voice_pool::full_level_db(db + bus);
+            // Backend level (A23B70): voice + group, silent at or below the floor;
+            // without a pool channel the voice fades out (`sample`).
+            cursor.gain = crate::audio_mix::backend_gain(db, bus, Some(0.));
+            cursor.open = self.mask & 1 << slot != 0;
         }
         self.diagnostics.pair_restarts += commands.len() as u64 / 2;
         for command in commands {
@@ -427,11 +456,19 @@ impl Mixer {
             if !cursor.active {
                 continue;
             }
+            // Snap within half a step: 240 additions of 1/240 do not sum to exactly 1 in f32.
+            if cursor.open {
+                let f = cursor.fade + self.mask_fade;
+                cursor.fade = if f >= 1. - 0.5 * self.mask_fade { 1. } else { f };
+            } else {
+                let f = cursor.fade - self.mask_fade;
+                cursor.fade = if f <= 0.5 * self.mask_fade { 0. } else { f };
+            }
             let pcm = &self.bank.layers[slot % 6].pcm;
-            if cursor.position >= 0. && cursor.position < (pcm.len() - 1) as f64 {
+            if cursor.fade > 0. && cursor.position >= 0. && cursor.position < (pcm.len() - 1) as f64 {
                 let index = cursor.position as usize;
                 let fraction = (cursor.position - index as f64) as f32;
-                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * cursor.gain;
+                value += (pcm[index] + (pcm[index + 1] - pcm[index]) * fraction) * (cursor.gain * cursor.fade);
             }
             cursor.position += cursor.step;
         }
@@ -506,6 +543,56 @@ mod tests {
         assert!(a.failure.is_none());
     }
 
+    /// A voice that loses its pool channel fades out over 240 samples and
+    /// fades back in when it regains one, instead of stepping at the block
+    /// start; with every voice playing the fade changes nothing.
+    #[test]
+    fn a_stolen_voice_fades_instead_of_stepping() {
+        let c = Control { normalized_rpm: 0.5, throttle: 0.5, audible: true, generation: 1, gear: 0 };
+        let mut probe = Mixer::new(bank());
+        for _ in 0..BLOCK * 20 {
+            probe.sample(c);
+        }
+        let slot = (0..12).max_by(|&a, &b| probe.cursors[a].gain.total_cmp(&probe.cursors[b].gain)).unwrap();
+        assert!(probe.cursors[slot].gain > 0.01);
+        let (cut, back) = (BLOCK * 20, BLOCK * 30);
+        let render = |fade: f32, masked: bool| {
+            let mut m = Mixer::new(bank());
+            m.mask_fade = fade;
+            let mut fades = Vec::new();
+            let wave: Vec<f32> = (0..BLOCK * 40)
+                .map(|n| {
+                    if masked && n == cut {
+                        m.mask = ALL_VOICES & !(1 << slot);
+                    }
+                    if masked && n == back {
+                        m.mask = ALL_VOICES;
+                    }
+                    let v = m.sample(c);
+                    fades.push(m.cursors[slot].fade);
+                    v
+                })
+                .collect();
+            (wave, fades)
+        };
+        let (full, _) = render(MASK_FADE, false);
+        assert_eq!(full, render(1., false).0);
+        let (hard, hard_fades) = render(1., true);
+        let (soft, soft_fades) = render(MASK_FADE, true);
+        assert_eq!((hard_fades[cut], hard_fades[back]), (0., 1.));
+        assert!((soft_fades[cut] - (1. - MASK_FADE)).abs() < 1e-6);
+        assert_eq!((soft_fades[cut + 239], soft_fades[cut + 240]), (0., 0.));
+        assert!(soft_fades[back + 238] < 1. && soft_fades[back + 240] == 1.);
+        // The removed voice (full − masked) at the cut and the restart.
+        let removed = |w: &[f32]| full.iter().zip(w).map(|(a, b)| a - b).collect::<Vec<f32>>();
+        let (hard, soft) = (removed(&hard), removed(&soft));
+        let step = |d: &[f32], at: usize| (at - 4..at + 300).map(|i| (d[i] - d[i - 1]).abs()).fold(0f32, f32::max);
+        let amplitude = hard[cut..back].iter().fold(0f32, |m, v| m.max(v.abs()));
+        for at in [cut, back] {
+            println!("mask_fade at={at} amplitude={amplitude:.4} hard_step={:.4} soft_step={:.4}", step(&hard, at), step(&soft, at));
+            assert!(step(&soft, at) < 0.25 * amplitude);
+        }
+    }
     /// Idle on the grid for a second, then the throttle up through 3 s:
     /// no raceable car's decoder fails. A pair restart stores the raw
     /// pitch, 0.4955 for the BMW 320si at idle; the controller's input check
