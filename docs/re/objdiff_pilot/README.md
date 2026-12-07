@@ -16,8 +16,9 @@ with the owner's approval in December 2026; GPL-3.0 like the rest of the reposit
   [`tools/re/objdiff_pilot.py`](../../../tools/re/objdiff_pilot.py): each unit's source,
   original address and decorated symbol, the names of the addresses the functions reference,
   and the compiler configurations (the main one first).
-- `objdiff.json` and `report.json`: the objdiff project and its report for the main compiler
-  run. The project's object paths point into the ignored `local/objdiff-pilot/`; the report
+- `objdiff.json`, `report.json` and `report-info.json`: the objdiff project, its report for
+  the main compiler run (progress measured over the Neon engine library, 3,959 functions and 994 KiB of code, not the whole executable, through three `unmatched/` units) and
+  the original's version and hashes it was made from. The project's object paths point into the ignored `local/objdiff-pilot/`; the report
   holds only names, sizes and match figures (OBJDIFF_PILOT.md, "Published report").
 
 The sources were written from the verified behaviour of each function, then reshaped

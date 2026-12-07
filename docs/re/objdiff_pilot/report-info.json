@@ -1,0 +1,59 @@
+{
+  "original": {
+    "game": "Race Driver: GRID, Windows x86, PE version 1.3.0.0 (Steam app 12750, build 252066)",
+    "steam_exe_sha256": "dd7b0933abf0d421bec3fa6f123319d3d3cc7221e5ef82b7a1201c3d1979e48f",
+    "unpacked_exe_sha256": "aac46a6449522e26ddd1f8b0cf1a6075852e4aeecd97b7d121453c5ce4f34514",
+    "function_table": "master Ghidra project function list (local/re-cache/functions.tsv, docs/PROGRESS.md 3.1)"
+  },
+  "function_table_sha256": "32e61b7e5f08a71d63a09e55043c8d141f2e4e54c0d8202d4c175df4a3dc6f92",
+  "scope": {
+    "name": "Neon engine library",
+    "ranges": [
+      [
+        "0x00A650F0",
+        "0x00B84A15"
+      ]
+    ],
+    "functions": 3959,
+    "code_bytes": 1017628,
+    "pilot_units_in_scope": 7,
+    "pilot_units": 20
+  },
+  "code_regions_sha256": "a504055153df10ca7d44b52c46cd25aba2c66ac81f8ffe9f25aa7d0d51fabd1a",
+  "compiler": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO) /arch:SSE2 /fp:fast",
+  "flags": [
+    "/O2",
+    "/GS-",
+    "/EHsc",
+    "/GR",
+    "/fp:fast",
+    "/arch:SSE2"
+  ],
+  "objdiff_cli": "3.8.3",
+  "report_version": 2,
+  "sources_sha256": {
+    "pilot.h": "74da833413aff82e09e985cea147cfab7837a5e802bec87941b2c5949b55b13c",
+    "u01_total_reputation.cpp": "d69b4c9fc78f95b0eb5d96ff9a40684782239ffda030e4cb86e10016eb4c66c9",
+    "u02_wheels_in_contact.cpp": "bfb28a2cbc849ff398b33a1e709c68f6eee4d875253c43bbb896c4196a52b6e0",
+    "u03_career_region_key.cpp": "1c3dde794d50eed43739dcf525662c4466ab8a1b5357d45a14556031226fa877",
+    "u05_additional_ground_clearance.cpp": "e5a8f274a1c7517f510f52934328edac9189efdf33a6ca4b88cb827a5fbc8b8f",
+    "u06_drift_mph.cpp": "5f9e2b0aa50132b1ee24aba0c132781f8319995f166a9d8b4a407d12f4b745ff",
+    "u07_is_type_11.cpp": "afe990fde5085477f583bb0aa6b2d34a16edae5bf8bc117f207197caa6efc759",
+    "u08_award.cpp": "00357a71b6853dd0645fb2cda39df0d6aa491ed20889a8568ca2960f0c1fe825",
+    "u09_set_gear_request.cpp": "d108a127a361521379263cf00f50d3ded895aaa3f4af4bd5b55e431d944a6593",
+    "u10_sponsor_slot_from_index.cpp": "c5230d1f90aa734108301437118b3dbbdf7a2a51c600c0c0eb59a0b6177de4fd",
+    "u11_set_target.cpp": "3a3e53511f494061d937adb5dc9588483bbfa5434ac2e4d8504daf4e6380b421",
+    "u12_touge_contact.cpp": "0cd8b673cd893f76673c38659c126a74a4d2cd0a65e240bc223fa0bee320f1bc",
+    "u13_mt_range.cpp": "74a47704680c03c4134e17456444d927f1b2fddd3ca93373335a8d983707bf74",
+    "u14_garages.cpp": "af23ca7c5d41c79a0ae50f877d120b659103b175db7ab3af51cf2e9de8e57f6e",
+    "u15_mt_uniform.cpp": "284481c3a806cbcb093709d46a025344bada3ed9143cb452e74b7295d4db95cc",
+    "u16_value_or_zero.cpp": "23665dee9ea49b38409451320ebf9c5aa320cb01464973c62b6dcc941ecda0a6",
+    "u17_mt_ctor.cpp": "1d3286bd08b4275f6a0fe6aa8ba52023679e7f1b7e06db6c4931b8011e131a19",
+    "u18_final_boundary_ctor.cpp": "21055df08ee776b2e02051ccacd7a4af50e82c3f9ecb60cb2b578db9dd38802c",
+    "u19_find_substring.cpp": "0596e3d0b9495c7361c9880fbea2a8fbdd0cfef967dbf8af7f4f4c69ad12d79f",
+    "u20_contact_ctor.cpp": "522f5629f97b36b3b8a840e5e4ea8e7397119f7d61cfa89b8c35d96652a2ca48",
+    "u21_alloc_contacts.cpp": "80e668348dced72e6fc397c6fc9dddb61ee5dcb98abdb967eec56c634d660b7f",
+    "units.json": "14a999b959e501aab832e3beef1b466b653dc56a4c54b9e00df53965450b6364"
+  },
+  "regenerate": "py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json, then publish (docs/re/OBJDIFF_PILOT.md, Reproduce)"
+}

@@ -18,7 +18,8 @@ Results from the **real game compiler family**: MSVC 8.0 SP1 (`cl` 14.00.50727.7
 | Stand-in MSVC 14.44 `/arch:IA32` (secondary) | 20 | 1 | 45.31% |
 | Stand-in MSVC 14.44 `/arch:SSE2` (first run) | 20 | 2 | 50.61% |
 
-The denominator is only the 20 functions compared here, not the game. "Exact" means
+The denominator here is only the 20 functions compared; the published report counts the Neon
+engine library instead (see "Scope"). "Exact" means
 objdiff's fuzzy match is 100%: the same instructions, operands and relocation targets.
 The candidates were written before the real compiler was available and have not been tuned
 against it. The remaining gaps are source shape (see "Units"). The owner decided (7 December
@@ -191,87 +192,162 @@ under `local/objdiff-pilot/`.
 
 ## Published report
 
-Since F1153 (7 December 2026) the repository carries the
-pilot's objdiff project and report next to the sources:
+Since F1153 (7 December 2026) the repository carries the pilot's objdiff project and report
+next to the sources. Since F1155 the report measures
+the Neon engine library (see "Scope") instead of the 20 compared functions, and CI publishes
+it as an artifact:
 
-- [objdiff_pilot/objdiff.json](objdiff_pilot/objdiff.json): the objdiff project, 20 units.
-  `target_path` (reference object) and `base_path` (candidate object) point into the ignored
-  `local/objdiff-pilot/` (`../../../local/...`), `metadata.source_path` names the unit's
-  `.cpp`. Opened in the objdiff GUI on a machine that has run the pipeline, it shows each
-  unit's instruction diff; elsewhere the objects are missing by design.
+- [objdiff_pilot/objdiff.json](objdiff_pilot/objdiff.json): the objdiff project, 10 units:
+  the 7 pilot units inside the scope, each with a `target_path` (reference object) and a
+  `base_path` (candidate object) in the ignored `local/objdiff-pilot/` (`../../../local/...`)
+  and a `metadata.source_path`, and three `unmatched/CATEGORY` units (`auto_generated`,
+  target only) holding every other function of the scope. The categories are objdiff
+  `progress_categories`, so the report has per-category measures. Opened in the objdiff GUI on
+  a machine that has run the pipeline, the project shows each pilot unit's instruction diff;
+  elsewhere the objects are missing by design. The 13 pilot units outside the scope are only
+  in the local whole-pilot project (`local/objdiff-pilot/pilot-vc8sp1-sse2-fast/`), which
+  gives the per-function results of the Status table.
 - [objdiff_pilot/report.json](objdiff_pilot/report.json): `objdiff-cli report generate`
-  output (report format version 2) for the main compiler run, VC8 SP1 `/arch:SSE2 /fp:fast`.
+  output (report format version 2) of the scoped project for the main compiler run, VC8 SP1
+  `/arch:SSE2 /fp:fast`.
+- [objdiff_pilot/report-info.json](objdiff_pilot/report-info.json): what the report was made
+  from: the original (GRID 1.3.0.0, Steam app 12750, build 252066; SHA-256 of the Steam
+  `grid.exe` and of the unpacked executable the function table comes from), the SHA-256 of the
+  private function table (`functions.tsv`) and of `code_regions.tsv`, the scope (name, address
+  ranges, functions, code bytes, pilot units inside it), compiler and flags, objdiff-cli
+  version and the SHA-256 of every published source. `publish` refuses to write it unless the
+  local unpacked executable has the recorded hash.
 
-| Report measure | Value |
+### Scope
+
+The owner chose on 7 December 2026 to measure progress over the game's engine, not the whole
+executable ("limit it to the physics engine, or just the game engine in general"). The
+report's denominator is therefore:
+
+**Progress measured over the Neon engine library subset of `grid.exe` (3,959 functions,
+994 KiB of code, 0x00A650F0-0x00B84A15), not the whole executable.**
+
+How it was chosen, from the RE base:
+
+- [code_regions.tsv](code_regions.tsv) classifies every function of the master function table
+  (docs/PROGRESS.md 3.1, 3.2). The MSVC linker keeps each static library contiguous, and
+  PROGRESS.md 3.5 identifies the Neon engine library as one block that interleaves physics
+  with platform, database and file-system code. Its lower bound is the end of the DemonWare
+  library (`library/demonware`, ends 0x00A650EA); its upper bound is the start of the PSSG
+  renderer (`replaced/renderer`, starts 0x00B84A20), which is graphics middleware that Bevy
+  replaces and is left out. The range is 15 rows of code_regions.tsv.
+- The report categories follow those rows' groups:
+
+  | Category | code_regions group | Functions | Bytes |
+  |---|---|---|---|
+  | `physics`: Neon simulation code (physics, collision, maths) | `game` | 1,792 | 591,698 |
+  | `platform`: Neon platform layer (memory, threads, input, video) | `replaced/platform` | 1,001 | 169,274 |
+  | `data_io`: Neon data I/O (files, archives, database runtime) | `replaced/data_io` | 1,166 | 256,656 |
+  | Scope | | **3,959** | **1,017,628** |
+
+  Of the `physics` category's bytes, 508,926 (86%) belong to the "Physics & vehicle"
+  subsystem of PROGRESS.md 3.4; the rest are helpers whose citing docs are AI, race or
+  rendering docs. DRIG's `grid-world` ports this block: 125,542 of its physics bytes have a
+  Rust port that cites them.
+- The definition is `units.json`'s `scope` (`ranges` and the group-to-category map), so the
+  report is reproducible from the committed files plus the private function table, and the
+  scope is extended by adding a range or a category (for example the vehicle model in the game
+  code, which lies outside the library) and rerunning `run` and `publish`.
+- **Pilot functions inside the scope: 7 of 20** (477 of 857 bytes): u06 drift_mph, u13
+  Mt::range, u15 Mt::uniform, u17 Mt constructor, u19 find_substring, u20 Contact constructor
+  and u21 alloc_contacts. The other 13 (career, garage, AI, gearbox and front-end helpers in
+  the game code) are outside it and are not counted.
+- Rejected alternative: the "Physics & vehicle" subsystem of PROGRESS.md 3.4 alone (3,615
+  functions, 1,258,991 bytes with symbols.tsv of 7 December 2026, in 137 address runs). The
+  subsystem comes from the docs that cite each function and from neighbour filling, so it
+  moves with every symbols.tsv change and misfiles some functions (u02 wheels_in_contact, a
+  vehicle getter, is filed under audio); it contains only 1 pilot function.
+
+**Honest denominator.** The unmatched objects are built from the master function table: one
+zero-filled section per function of the scope, named `sub_XXXXXXXX`, with the function's
+size. objdiff counts each as an unmatched function, so the report's totals are the scope's
+code, as in dtk projects whose unsplit code stays in unmatched units. No original byte is
+copied into these objects; their size and names are all that count. The pilot functions are
+left out of them, so the total is exactly the scope's 1,017,628 bytes.
+
+| Report measure (Neon engine library) | Value |
 |---|---|
-| Functions / exact (`matched_functions`) | 20 / 9 (45.0%) |
-| Code bytes matched / total | 249 / 857 (29.05%) |
-| `fuzzy_match_percent` (size-weighted) | 81.46% |
-| Mean of the per-function fuzzy figures | 83.20% |
+| Code bytes matched exactly / total (`matched_code_percent`) | 75 / 1,017,628 (**0.0074%**) |
+| `fuzzy_match_percent` (size-weighted) | **0.0375%** |
+| Functions matched / total | 2 / 3,959 (0.051%) |
+| Category `physics` | 75 / 591,698 bytes (0.0127%), fuzzy 0.0646%, 2 / 1,792 functions |
+| Categories `platform`, `data_io` | 0% |
 
-objdiff weights the report-level fuzzy figure by function size, so it differs from the
-function mean of the Status table.
+For reference only (not published in the report): over the **whole executable** the same
+pilot is 249 of 7,372,082 code bytes (0.0034%), fuzzy 0.0095%, 9 of 31,893 functions; over
+the game code class 249 of 5,677,316 bytes (0.0044%). Within the 20 pilot functions it is
+249 of 857 bytes (29.05%), fuzzy 81.46% size-weighted, 83.20% function mean (Status table);
+those are not progress on the game.
 
-**No original bytes.** The report holds only unit, section and function names, demangled
-names, source paths, sizes, byte counts, match percentages and object-local offsets (all
-`0`, one function per object). `objdiff_pilot.py publish` refuses a report with any field
-outside that list or a string that is not a known unit, symbol or section name, demangled
-name, source path or number. The check of 7 December 2026 found 32 field kinds, all on the
-list, no hex or base64-like run of 16 or more characters and no string longer than 75
-characters.
+**No original bytes.** The report holds only unit, section, category and function names,
+demangled names, source paths, sizes, byte counts, match percentages and object-local
+offsets (all `0`, one function per object). `objdiff_pilot.py publish` refuses a report with
+any field outside that list or a string that is not a known unit, symbol, section or category
+name, demangled name, source path or number. It drops the per-function and per-section lists
+of the `unmatched/` units (3,952 zero-match `sub_` entries); their unit, category and total
+measures stay as objdiff computed them. The check of 7 December 2026 (an independent parser
+besides `publish`) found 46 field kinds, all on the list, no hex or base64-like run of 16 or
+more characters and no string longer than 75 characters; the published report is 9.4 KB.
 
-### What decomp listings require (researched 7 December 2026)
+### CI artifact
 
-- **decomp.dev** ([decomp.dev](https://decomp.dev/), read 7 December 2026) was the main
-  progress site for objdiff-based projects. Its front page is now titled "Sunsetting
-  decomp.dev": it keeps tracking existing projects and their pages, but the main index and
-  adding new projects are disabled, and its code may not be forked. The page names AI-driven
-  hostile forks and ports as the reason. New projects cannot be submitted there at present.
-- **How decomp.dev read a report.** The project template
-  [dtk-template](https://github.com/encounter/dtk-template)
-  (`.github.example/workflows/build.yml`, last changed 15 August 2025, and
-  `docs/github_actions.md`) builds on every push and pull request inside a private container
-  image that holds the original files, runs `ninja ... build/VERSION/report.json`, and
-  uploads it with `actions/upload-artifact@v4` as an artifact named `VERSION_report`
-  (path `build/VERSION/report.json`). decomp.dev fetched that artifact from the main
-  branch's workflow runs; projects were added at `decomp.dev/manage/new` once the workflow
-  ran on main. Other projects use the same convention, for example
-  [dbalatoni13/nfsmw](https://github.com/dbalatoni13/nfsmw) (`.github/workflows/build.yml`,
-  `${{ matrix.version }}_report`, upload-artifact v4). A committed `report.json` alone was
-  not what the site read; the artifact was.
-- **x86 / MSVC projects.** [isledecomp/isle](https://github.com/isledecomp/isle) (MSVC 4.2,
-  x86) does not use objdiff: its `reccmp` tool and the ReproBit workflow upload a
-  `ReproBit-Verification-Report` artifact and publish a `report.json` to releases and
-  Pages. There is no single x86 convention.
-- **Curated lists.** [awesome-game-decompilations](https://github.com/CharlotteCross1998/awesome-game-decompilations)
-  states no report requirement and marks AI-assisted projects with a warning sign.
-  decomp.wiki showed no readable content and decomp.me refused the automated request (403),
-  so their requirements are unknown.
+[`.github/workflows/objdiff-report.yml`](../../.github/workflows/objdiff-report.yml) runs on
+every push to main and by hand. It checks out only `docs/re/objdiff_pilot/`, writes the
+scope and measures to the run summary, and uploads the committed `report.json` and
+`report-info.json` as the artifact **`GRID_PC_report`** (90 days), the dtk `VERSION_report`
+name that ByteMatch, decomp.fun, decompilati.onl's GitHub App and suivi-decomp look for.
+GitHub Actions cannot rebuild the report (it has neither `grid.exe` nor MSVC 8.0, and the
+dtk template's private container with the originals would put game files into a registry),
+so the report stays generated locally and committed; the workflow uses no secrets, no game
+files and a read-only token. It is a separate workflow with a 5-minute limit on one small
+runner, so it does not lengthen `ci.yml`; `.github/` is in prepush's docs tier, so it adds no
+cargo work. Actions are pinned to commit hashes (checkout v7.0.1 `3d3c42e5`, upload-artifact
+v7.0.2 `cf430e03`).
 
-No list found on 7 December 2026 both requires an objdiff report and still accepts new
-projects. The published `report.json` and `objdiff.json` keep DRIG ready for one that does.
+### Listing sites (researched 7 December 2026)
 
-### Optional CI artifact (not added)
+Read from each site's own pages on 7 December 2026; nothing was submitted, registered or
+installed. "Scoped report" says whether the site's rules accept a report whose total is a
+subset: none of the sites below recomputes the denominator from the binary; each takes the
+report's own totals, so it shows the Neon engine figures, and no page states a rule that the
+total must be the whole executable.
 
-GitHub Actions cannot rebuild the report: it has neither `grid.exe` nor MSVC 8.0, and the
-template's way around that (a private container image with the originals) would put game
-files into a registry, which needs the owner's decision. A workflow that needs neither:
+| Site | What a listing needs (site's own pages) | DRIG status | Gap | Owner action |
+|---|---|---|---|---|
+| [ByteMatch](https://bytematch.dev) ([getting started](https://bytematch.dev/docs/getting-started)) | GitHub sign-in as an admin of the repo, then Manage → Add project. The report arrives as an artifact named `<VERSION>_report` (pattern changeable per project) from successful push runs on the default branch, or through an upload-token API or an optional GitHub App. No percentage threshold. The version is only the artifact's label; nothing checks the original's version, which report-info.json records instead. Scoped report: yes (shows the report). | Ready once this workflow has run on main. | None | Sign in, add the project, keep the default artifact pattern. |
+| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 0.0074%. The source rule holds (all 7 in-scope pilot units have their `.cpp` in the repo). | 50,806 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
+| [decompilati.onl](https://decompilati.onl/docs/getting-started) | Register the project first: GitHub login with push access and **a cover image (required)**. Then either its GitHub App (artifact `<version>_report`, successful default-branch runs) or an API key (`POST /api/v1/progress`, key shown once) taking objdiff `report.json` as JSON (no protobuf). No threshold. Scoped report: yes. | Report and artifact ready. | Cover image; App or key | Register with a cover image of the owner's choosing (not game art), install the GitHub App (no secret needed). |
+| [decmp.dev](https://decmp.dev) ([org](https://github.com/decmp)) | Sign in with GitHub and add the project (push, maintain or admin access, public repo), or let the first upload create it. Uploads use `decmp/upload-action@v1` with GitHub OIDC (`id-token: write`), objdiff JSON, one run per version. No threshold, no issue needed (the "open an issue" text belongs to its guide site). It labels projects "AI-assisted" from signals such as an `AGENTS.md`. Scoped report: yes. | Report ready; no upload step. | An upload step in the workflow | Add the project; approve adding the `decmp/upload-action` step with `id-token: write` (an agent can prepare it). Expect the AI-assisted label. |
+| suivi-decomp (github.com/adrbn/suivi-decomp) | Repository returns 404 (API, raw and HTML) on 7 December 2026, no archive copy. A search-index copy of its README: reads `report.json` from main-branch CI artifacts (first `*_report` artifact), projects added through its `projects.json`, refreshed every 6 hours. | Artifact ready. | Site unavailable | None now; recheck later. |
+| [Frogress](https://progress.deco.mp) ([repo](https://github.com/decompals/frogress)) | A site admin creates the project and hands out a slug and `api_key` (contact ethteck on Discord or GitHub); measures are then sent with `POST /data/<project>/<version>/` per version (category → measures; not objdiff-specific). API live; repo last changed 18 December 2023. Scoped report: yes (the project sends its own measures). | Not registered; no upload step. | Registration; an API key as a CI secret | Contact the admin; decide whether to store the key as a repository secret. |
+| [AllRecomps](https://allrecomps.com/decomp-progress/) | Curated list of 355 projects with "Code matching %" and a report date, taken from the project's technical report. No form; suggestions by e-mail (address on its contact page) with the official repo, the original game and the purpose. Scoped report: hand-entered; say the figure is over the Neon engine subset. | Ready to suggest. | None | Optional e-mail suggestion. |
+| [Recomp](https://recompsoftware.com/progress/) ([submit](https://recompsoftware.com/submit/)) | Reads progress daily from the best source: ByteMatch, decomp.dev or progress.deco.mp first; then the project's own progress site, its objdiff report from the latest main build, a README badge, or a hand-entered figure. Headline: `matched_code_percent`. **Only projects registered on a tracker appear in movers and milestones** (it points to ByteMatch). Entries come from /submit (a prefilled GitHub issue, checked by hand); each carries a provenance label (Human-led, AI-assisted, AI-generated, Not stated). | No tracker source yet. | A tracker registration | After ByteMatch lists DRIG, submit (or update) the catalogue entry through /submit, naming ByteMatch as the progress source; choose the provenance label (DRIG is built with AI agents). |
 
-```yaml
-on: { push: { branches: [main], paths: [docs/re/objdiff_pilot/report.json] } }
-jobs:
-  report:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/upload-artifact@v4
-        with: { name: GRID_PC_report, path: docs/re/objdiff_pilot/report.json }
-```
+decomp.dev itself ("Sunsetting decomp.dev", read the same day) keeps existing projects but has
+disabled its index and new projects; its notice does not ban AI-assisted projects.
 
-It re-uploads the committed, locally generated report under the dtk-style name, so a
-tracker that reads `VERSION_report` artifacts would find it. It uses no secrets and no
-original files. It is not in the repository: add it only when a listing asks for an
-artifact, with the owner's approval.
+### Gaps
+
+- **decomp.fun 5%.** 5% of the scope is 50,881 bytes, 50,806 more than the 75 matched now.
+  The scope's functions average 257 bytes (median 101): at the mean that is about 198 more
+  exact functions; taking the smallest first, 1,466; the 6 largest functions of the scope
+  alone would cover it, but large functions are the hardest to match. Functions no larger than
+  the pilot's largest (158 bytes) are 2,656 of the scope, 178,484 bytes (17.5%), so 5% from
+  small leaves alone means matching about 28% of them. The pilot's rate (9 exact of 20 small
+  functions before any tuning, 2 of 7 inside the scope) gives the order of magnitude: several
+  hundred tuned candidates. Not started: the owner decided not to chase full matches now.
+- **decomp.fun source rule.** Met as long as every in-scope unit with matched code keeps its
+  `.cpp` in `docs/re/objdiff_pilot/`.
+- **Whole executable, for comparison.** The same 5% over the whole executable would need
+  368,355 more bytes (about 1,594 functions at its mean), seven times the scoped gap.
+- No site needs a change to the report itself. The remaining steps are the owner's
+  registrations above, a cover image for decompilati.onl, and an approved upload step for
+  decmp.dev (and Frogress, with a secret).
 
 ## Reproduce
 
@@ -296,5 +372,13 @@ py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json
 py -I tools/re/objdiff_pilot.py publish docs/re/objdiff_pilot/units.json
 ```
 
-`publish` checks `report-vc8sp1-sse2-fast.json` (see "No original bytes") and writes
-`objdiff_pilot/report.json`; commit it with the source change and update the tables above.
+`publish` checks `report-vc8sp1-sse2-fast.json` (see "No original bytes"), checks the
+unpacked executable's hash against `units.json`'s `original`, and writes
+`objdiff_pilot/report.json` and `report-info.json`; commit them with the source change and
+update the tables above. `extract` also writes the three zero-filled
+`unmatched-CATEGORY.obj` objects of the scope from the function table and `code_regions.tsv`
+(about 1.5 MB, under `local/`); `project` writes the scoped project (published) and the
+whole-pilot project `local/objdiff-pilot/pilot-NAME/`, and `report` reports both
+(`report-NAME.json`, scoped; `pilot-report-NAME.json`, all 20 units). To change the scope,
+edit `scope` in `units.json` and run both commands. On 7 December 2026 two regenerations from
+scratch gave byte-identical `report.json` and `report-info.json`.

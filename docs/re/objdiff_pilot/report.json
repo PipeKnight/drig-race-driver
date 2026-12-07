@@ -1,165 +1,17 @@
 {
   "measures": {
-    "fuzzy_match_percent": 81.458885,
-    "total_code": "857",
-    "matched_code": "249",
-    "matched_code_percent": 29.054842,
+    "fuzzy_match_percent": 0.03754109,
+    "total_code": "1017628",
+    "matched_code": "75",
+    "matched_code_percent": 0.0073700803,
     "matched_data_percent": 100.0,
-    "total_functions": 20,
-    "matched_functions": 9,
-    "matched_functions_percent": 45.0,
+    "total_functions": 3959,
+    "matched_functions": 2,
+    "matched_functions_percent": 0.050517805,
     "complete_data_percent": 100.0,
-    "total_units": 20
+    "total_units": 10
   },
   "units": [
-    {
-      "name": "u01_total_reputation",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "16",
-        "matched_code": "16",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "16",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?total_reputation@CareerReputation@@QBEHXZ",
-          "size": "16",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "public: int __thiscall CareerReputation::total_reputation(void) const"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u01_total_reputation.cpp"
-      }
-    },
-    {
-      "name": "u02_wheels_in_contact",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "16",
-        "matched_code": "16",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "16",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?wheels_in_contact@@YA_NPBUVehicleContacts@@@Z",
-          "size": "16",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "bool __cdecl wheels_in_contact(struct VehicleContacts const *)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u02_wheels_in_contact.cpp"
-      }
-    },
-    {
-      "name": "u03_career_region_key",
-      "measures": {
-        "fuzzy_match_percent": 37.5,
-        "total_code": "19",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "19",
-          "fuzzy_match_percent": 37.5,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?career_region_key@@YAPBDI@Z",
-          "size": "19",
-          "fuzzy_match_percent": 37.5,
-          "metadata": {
-            "demangled_name": "char const * __cdecl career_region_key(unsigned int)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u03_career_region_key.cpp"
-      }
-    },
-    {
-      "name": "u05_additional_ground_clearance",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "15",
-        "matched_code": "15",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "15",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?set_additional_ground_clearance@@YAXM@Z",
-          "size": "15",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "void __cdecl set_additional_ground_clearance(float)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u05_additional_ground_clearance.cpp"
-      }
-    },
     {
       "name": "u06_drift_mph",
       "measures": {
@@ -191,223 +43,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u06_drift_mph.cpp"
-      }
-    },
-    {
-      "name": "u07_is_type_11",
-      "measures": {
-        "fuzzy_match_percent": 98.75,
-        "total_code": "26",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "26",
-          "fuzzy_match_percent": 98.75,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?is_type_11@@YA_NPAUTyped@@@Z",
-          "size": "26",
-          "fuzzy_match_percent": 98.75,
-          "metadata": {
-            "demangled_name": "bool __cdecl is_type_11(struct Typed *)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u07_is_type_11.cpp"
-      }
-    },
-    {
-      "name": "u08_award",
-      "measures": {
-        "fuzzy_match_percent": 84.28571,
-        "total_code": "29",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "29",
-          "fuzzy_match_percent": 84.28571,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?award@FlashbackAward@@QBEHXZ",
-          "size": "29",
-          "fuzzy_match_percent": 84.28571,
-          "metadata": {
-            "demangled_name": "public: int __thiscall FlashbackAward::award(void) const"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u08_award.cpp"
-      }
-    },
-    {
-      "name": "u09_set_gear_request",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "29",
-        "matched_code": "29",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "29",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?set_gear_request@@YAXPAUAssistsCar@@H@Z",
-          "size": "29",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "void __cdecl set_gear_request(struct AssistsCar *, int)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u09_set_gear_request.cpp"
-      }
-    },
-    {
-      "name": "u10_sponsor_slot_from_index",
-      "measures": {
-        "fuzzy_match_percent": 39.909092,
-        "total_code": "34",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "34",
-          "fuzzy_match_percent": 39.909092,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?sponsor_slot_from_index@@YGXPAUSponsorSlot@@I@Z",
-          "size": "34",
-          "fuzzy_match_percent": 39.909092,
-          "metadata": {
-            "demangled_name": "void __stdcall sponsor_slot_from_index(struct SponsorSlot *, unsigned int)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u10_sponsor_slot_from_index.cpp"
-      }
-    },
-    {
-      "name": "u11_set_target",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "35",
-        "matched_code": "35",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "35",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?set_target@AiTargets@@QAEXHM@Z",
-          "size": "35",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "public: void __thiscall AiTargets::set_target(int, float)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u11_set_target.cpp"
-      }
-    },
-    {
-      "name": "u12_touge_contact",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "38",
-        "matched_code": "38",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "38",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?contact@TougeContact@@QAEXXZ",
-          "size": "38",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "public: void __thiscall TougeContact::contact(void)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u12_touge_contact.cpp"
+        "source_path": "u06_drift_mph.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -441,41 +80,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u13_mt_range.cpp"
-      }
-    },
-    {
-      "name": "u14_garages",
-      "measures": {
-        "fuzzy_match_percent": 43.7,
-        "total_code": "45",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "45",
-          "fuzzy_match_percent": 43.7,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?garages@CareerGarages@@QBEHXZ",
-          "size": "45",
-          "fuzzy_match_percent": 43.7,
-          "metadata": {
-            "demangled_name": "public: int __thiscall CareerGarages::garages(void) const"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u14_garages.cpp"
+        "source_path": "u13_mt_range.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -509,41 +117,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u15_mt_uniform.cpp"
-      }
-    },
-    {
-      "name": "u16_value_or_zero",
-      "measures": {
-        "fuzzy_match_percent": 97.35294,
-        "total_code": "53",
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "53",
-          "fuzzy_match_percent": 97.35294,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "?value_or_zero@DbColumn@@QBENI@Z",
-          "size": "53",
-          "fuzzy_match_percent": 97.35294,
-          "metadata": {
-            "demangled_name": "public: double __thiscall DbColumn::value_or_zero(unsigned int) const"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u16_value_or_zero.cpp"
+        "source_path": "u15_mt_uniform.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -581,45 +158,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u17_mt_ctor.cpp"
-      }
-    },
-    {
-      "name": "u18_final_boundary_ctor",
-      "measures": {
-        "fuzzy_match_percent": 100.0,
-        "total_code": "25",
-        "matched_code": "25",
-        "matched_code_percent": 100.0,
-        "matched_data_percent": 100.0,
-        "total_functions": 1,
-        "matched_functions": 1,
-        "matched_functions_percent": 100.0,
-        "complete_data_percent": 100.0,
-        "total_units": 1
-      },
-      "sections": [
-        {
-          "name": ".text",
-          "size": "25",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {}
-        }
-      ],
-      "functions": [
-        {
-          "name": "??0FinalBoundaryReset@@QAE@H_N@Z",
-          "size": "25",
-          "fuzzy_match_percent": 100.0,
-          "metadata": {
-            "demangled_name": "public: __thiscall FinalBoundaryReset::FinalBoundaryReset(int, bool)"
-          },
-          "address": "0"
-        }
-      ],
-      "metadata": {
-        "complete": false,
-        "source_path": "u18_final_boundary_ctor.cpp"
+        "source_path": "u17_mt_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -657,7 +199,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u19_find_substring.cpp"
+        "source_path": "u19_find_substring.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -691,7 +236,10 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u20_contact_ctor.cpp"
+        "source_path": "u20_contact_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
       }
     },
     {
@@ -725,9 +273,103 @@
       ],
       "metadata": {
         "complete": false,
-        "source_path": "u21_alloc_contacts.cpp"
+        "source_path": "u21_alloc_contacts.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "unmatched/physics",
+      "measures": {
+        "total_code": "591221",
+        "matched_data_percent": 100.0,
+        "total_functions": 1785,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "metadata": {
+        "complete": false,
+        "progress_categories": [
+          "physics"
+        ],
+        "auto_generated": true
+      }
+    },
+    {
+      "name": "unmatched/platform",
+      "measures": {
+        "total_code": "169274",
+        "matched_data_percent": 100.0,
+        "total_functions": 1001,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "metadata": {
+        "complete": false,
+        "progress_categories": [
+          "platform"
+        ],
+        "auto_generated": true
+      }
+    },
+    {
+      "name": "unmatched/data_io",
+      "measures": {
+        "total_code": "256656",
+        "matched_data_percent": 100.0,
+        "total_functions": 1166,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      },
+      "metadata": {
+        "complete": false,
+        "progress_categories": [
+          "data_io"
+        ],
+        "auto_generated": true
       }
     }
   ],
-  "version": 2
+  "version": 2,
+  "categories": [
+    {
+      "id": "physics",
+      "name": "Neon simulation code (physics, collision, maths)",
+      "measures": {
+        "fuzzy_match_percent": 0.06456481,
+        "total_code": "591698",
+        "matched_code": "75",
+        "matched_code_percent": 0.012675385,
+        "matched_data_percent": 100.0,
+        "total_functions": 1792,
+        "matched_functions": 2,
+        "matched_functions_percent": 0.11160715,
+        "complete_data_percent": 100.0,
+        "total_units": 8
+      }
+    },
+    {
+      "id": "platform",
+      "name": "Neon platform layer (memory, threads, input, video)",
+      "measures": {
+        "total_code": "169274",
+        "matched_data_percent": 100.0,
+        "total_functions": 1001,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      }
+    },
+    {
+      "id": "data_io",
+      "name": "Neon data I/O (files, archives, database runtime)",
+      "measures": {
+        "total_code": "256656",
+        "matched_data_percent": 100.0,
+        "total_functions": 1166,
+        "complete_data_percent": 100.0,
+        "total_units": 1
+      }
+    }
+  ]
 }

@@ -1,4 +1,20 @@
 {
+  "original": {
+    "game": "Race Driver: GRID, Windows x86, PE version 1.3.0.0 (Steam app 12750, build 252066)",
+    "steam_exe_sha256": "dd7b0933abf0d421bec3fa6f123319d3d3cc7221e5ef82b7a1201c3d1979e48f",
+    "unpacked_exe_sha256": "aac46a6449522e26ddd1f8b0cf1a6075852e4aeecd97b7d121453c5ce4f34514",
+    "function_table": "master Ghidra project function list (local/re-cache/functions.tsv, docs/PROGRESS.md 3.1)"
+  },
+  "scope": {
+    "name": "Neon engine library",
+    "basis": "docs/re/code_regions.tsv rows from the end of library/demonware (0x00A650EA) to the start of replaced/renderer (0x00B84A20): the engine's simulation, platform and data I/O code; docs/re/OBJDIFF_PILOT.md, Scope",
+    "ranges": [["0x00A650F0", "0x00B84A15"]],
+    "categories": [
+      {"id": "physics", "name": "Neon simulation code (physics, collision, maths)", "groups": ["game"]},
+      {"id": "platform", "name": "Neon platform layer (memory, threads, input, video)", "groups": ["replaced/platform"]},
+      {"id": "data_io", "name": "Neon data I/O (files, archives, database runtime)", "groups": ["replaced/data_io"]}
+    ]
+  },
   "compilers": {
     "vc8sp1-sse2-fast": {
       "name": "MSVC 8.0 SP1 (cl 14.00.50727.762, Windows SDK Vista Feb 2007 ISO) /arch:SSE2 /fp:fast",

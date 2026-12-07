@@ -13,10 +13,18 @@ sources are docs/re/objdiff_pilot/. Subcommands:
   project  write objdiff.json (target = reference object, base = that compiler's object);
            for the main (first) compiler of a units file outside local/ it goes next to
            the units file as the published project config, with paths into the output folder
-  report   run objdiff-cli report generate and print the per-function summary
+  report   run objdiff-cli report generate on the scoped project and on the whole pilot,
+           and print the per-function summary
   run      all four, then the summary
-  publish  check the main compiler's report (only names, sizes and match figures, no
-           bytes) and write it as report.json next to the units file
+  publish  check the main compiler's scoped report (only names, sizes and match figures,
+           no bytes) and write it as report.json next to the units file
+
+The units file's `scope` names the address ranges the published report measures (for the
+pilot: the Neon engine library, docs/re/OBJDIFF_PILOT.md "Scope"). Its total is every function
+of the master function table inside them: the pilot units inside the scope, and the rest as
+zero-filled `unmatched/GROUP` objects (one per code_regions.tsv group) that count as unmatched
+code without copying an original byte. Pilot units outside the scope stay in the local pilot
+project only, so they add nothing to the published figures.
   summary  summarise an existing report.json
 
 A referenced address is named by the units file's `symbols` map; `@real4`/`@real8` name a
@@ -39,6 +47,7 @@ Machine-local paths are `%VAR%` references (`DRIG_VC8SP1`, `DRIG_VC14_VCVARSALL`
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -70,6 +79,47 @@ def function_table() -> dict[int, int]:
         nxt = rows[i + 1][0] if i + 1 < len(rows) else e + 1
         sizes[a] = min(e + 1, nxt) - a
     return sizes
+
+
+REGIONS = Path(__file__).resolve().parents[2] / "docs" / "re" / "code_regions.tsv"
+
+
+def load_regions() -> list[tuple[int, int, str]]:
+    """(start, end, group) of docs/re/code_regions.tsv (docs/PROGRESS.md 3.2)."""
+    rows = [line.split("\t") for line in REGIONS.read_text(encoding="utf-8").splitlines()[1:]]
+    return [(int(r[0], 16), int(r[1], 16), r[3]) for r in rows]
+
+
+def region_group(regions: list[tuple[int, int, str]], addr: int) -> str:
+    for start, end, group in regions:
+        if start <= addr <= end:
+            return group
+    raise SystemExit(f"{rc.fmt(addr)} is in no code region of {REGIONS.name}")
+
+
+def scope_ranges(cfg: dict) -> list[tuple[int, int]]:
+    return [(rc.parse_addr(a), rc.parse_addr(b)) for a, b in cfg["scope"]["ranges"]]
+
+
+def in_scope(cfg: dict, addr: int) -> bool:
+    return any(a <= addr <= b for a, b in scope_ranges(cfg))
+
+
+def categories(cfg: dict) -> dict[str, str]:
+    """Report category id -> name; the scope's `categories` map code_regions groups to ids."""
+    return {c["id"]: c["name"] for c in cfg["scope"]["categories"]}
+
+
+def category_of(cfg: dict, regions: list, addr: int) -> str:
+    group = region_group(regions, addr)
+    for c in cfg["scope"]["categories"]:
+        if group in c["groups"]:
+            return c["id"]
+    raise SystemExit(f"{rc.fmt(addr)}: code_regions group {group} has no category in the scope")
+
+
+def scoped_units(cfg: dict) -> list[dict]:
+    return [u for u in cfg["units"] if in_scope(cfg, rc.parse_addr(u["functions"][0]["address"]))]
 
 
 def base_relocations(pe: rc.PE) -> set[int]:
@@ -207,6 +257,25 @@ def cmd_extract(cfg: dict, root: Path, _comp: str | None = None) -> int:
         write_coff(root / "ref" / f"{unit['name']}.obj", funcs)
     (root / "ref" / "extract.tsv").write_text("unit\taddress\tbytes\trelocs\tunmapped\n" + "\n".join(lines) + "\n")
     print(f"extract: {len(lines)} functions in {len(cfg['units'])} units -> {root / 'ref'}")
+    return write_unmatched(cfg, root, sizes)
+
+
+def write_unmatched(cfg: dict, root: Path, sizes: dict[int, int]) -> int:
+    """The scope's functions outside the pilot as one target object per report category, so the
+    report's totals cover the whole scope. The sections are zero-filled: only their sizes and the
+    symbols count, and no original byte is copied."""
+    regions = load_regions()
+    pilot = {rc.parse_addr(f["address"]) for u in scoped_units(cfg) for f in u["functions"]}
+    by_cat: dict[str, list] = {c: [] for c in categories(cfg)}
+    for addr in sorted(sizes):
+        if in_scope(cfg, addr) and addr not in pilot:
+            by_cat[category_of(cfg, regions, addr)].append((f"sub_{addr:08X}", bytes(sizes[addr]), []))
+    for cat, funcs in by_cat.items():
+        write_coff(root / "ref" / f"unmatched-{cat}.obj", funcs)
+    n = sum(1 for a in sizes if in_scope(cfg, a))
+    b = sum(v for a, v in sizes.items() if in_scope(cfg, a))
+    print(f"extract: scope {cfg['scope']['name']}: {n} functions, {b} bytes, {len(pilot)} of them in "
+          f"pilot units; unmatched objects " + ", ".join(f"{c} {len(f)}" for c, f in by_cat.items()))
     return 0
 
 
@@ -260,36 +329,56 @@ def project_dir(cfg: dict, root: Path, key: str) -> Path:
     return cfg["_src"] if key == main_key and not cfg["_src"].is_relative_to(cfg["_local"]) else root
 
 
-def cmd_project(cfg: dict, root: Path, comp_name: str | None) -> int:
-    key, _ = compiler(cfg, comp_name)
-    pdir = project_dir(cfg, root, key)
-
+def write_project(pdir: Path, root: Path, key: str, cfg: dict, units: list[dict], cats: dict) -> int:
     def rel(path: Path) -> str:
         return Path(os.path.relpath(path, pdir)).as_posix()
 
-    units = [{"name": u["name"], "target_path": rel(root / "ref" / f"{u['name']}.obj"),
-              "base_path": rel(root / f"cand-{key}" / f"{Path(u['source']).stem}.obj"),
-              "metadata": {"complete": False, "source_path": rel(cfg["_src"] / u["source"])}}
-             for u in cfg["units"]]
+    regions = load_regions()
+    out = []
+    for u in units:
+        meta = {"complete": False, "source_path": rel(cfg["_src"] / u["source"])}
+        if cats:
+            meta["progress_categories"] = [category_of(cfg, regions, rc.parse_addr(u["functions"][0]["address"]))]
+        out.append({"name": u["name"], "target_path": rel(root / "ref" / f"{u['name']}.obj"),
+                    "base_path": rel(root / f"cand-{key}" / f"{Path(u['source']).stem}.obj"), "metadata": meta})
+    out += [{"name": f"unmatched/{c}", "target_path": rel(root / "ref" / f"unmatched-{c}.obj"),
+             "metadata": {"complete": False, "auto_generated": True, "progress_categories": [c]}}
+            for c in cats]
     proj = {"$schema": "https://raw.githubusercontent.com/encounter/objdiff/main/config.schema.json",
-            "build_target": False, "build_base": False, "units": units}
+            "build_target": False, "build_base": False}
+    if cats:
+        proj["progress_categories"] = [{"id": c, "name": n} for c, n in cats.items()]
+    proj["units"] = out
+    pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "objdiff.json").write_text(json.dumps(proj, indent=2) + "\n", newline="\n")
-    print(f"project: {len(units)} units ({key}) -> {pdir / 'objdiff.json'}")
+    return len(out)
+
+
+def cmd_project(cfg: dict, root: Path, comp_name: str | None) -> int:
+    """The scoped project (published for the main compiler) and the whole pilot (local only)."""
+    key, _ = compiler(cfg, comp_name)
+    pdir = project_dir(cfg, root, key)
+    n = write_project(pdir, root, key, cfg, scoped_units(cfg), categories(cfg))
+    m = write_project(root / f"pilot-{key}", root, key, cfg, cfg["units"], {})
+    print(f"project: scope {n} units -> {pdir / 'objdiff.json'}; whole pilot {m} units -> "
+          f"{root / f'pilot-{key}' / 'objdiff.json'}")
     return 0
 
 
 def cmd_report(cfg: dict, root: Path, comp_name: str | None) -> int:
     key, comp = compiler(cfg, comp_name)
     exe = expand(cfg.get("objdiff_cli", "objdiff-cli"))
-    out = root / f"report-{key}.json"
-    res = subprocess.run([exe, "report", "generate", "-p", str(project_dir(cfg, root, key)), "-o", str(out),
-                          "-f", "json"], capture_output=True, text=True)
-    (root / f"report-{key}.log").write_text(res.stdout + res.stderr)
-    if res.returncode:
-        print(f"report FAIL ({res.returncode}); log {root / f'report-{key}.log'}")
-        return res.returncode
+    for pdir, out in ((project_dir(cfg, root, key), root / f"report-{key}.json"),
+                      (root / f"pilot-{key}", root / f"pilot-report-{key}.json")):
+        res = subprocess.run([exe, "report", "generate", "-p", str(pdir), "-o", str(out), "-f", "json"],
+                             capture_output=True, text=True)
+        log = out.with_suffix(".log")
+        log.write_text(res.stdout + res.stderr)
+        if res.returncode:
+            print(f"report FAIL ({res.returncode}); log {log}")
+            return res.returncode
     print(f"compiler: {comp['name']}")
-    return summary(out, cfg)
+    return summary(root / f"pilot-report-{key}.json", cfg, root / f"report-{key}.json")
 
 
 REPORT_KEYS = {  # every field objdiff-cli 3.8.3 writes for these units; none holds code or data bytes
@@ -297,7 +386,9 @@ REPORT_KEYS = {  # every field objdiff-cli 3.8.3 writes for these units; none ho
     "units.sections.name", "units.sections.size", "units.sections.fuzzy_match_percent",
     "units.functions.name", "units.functions.size", "units.functions.fuzzy_match_percent",
     "units.functions.metadata.demangled_name", "units.functions.address",
-} | {f"{s}measures.{m}" for s in ("", "units.") for m in (
+    "units.metadata.progress_categories", "units.metadata.auto_generated",
+    "categories.id", "categories.name",
+} | {f"{s}measures.{m}" for s in ("", "units.", "categories.") for m in (
     "fuzzy_match_percent", "total_code", "matched_code", "matched_code_percent", "total_data",
     "matched_data", "matched_data_percent", "total_functions", "matched_functions",
     "matched_functions_percent", "complete_code", "complete_code_percent", "complete_data",
@@ -307,9 +398,10 @@ REPORT_KEYS = {  # every field objdiff-cli 3.8.3 writes for these units; none ho
 def check_report(rep: dict, cfg: dict) -> list[str]:
     """Problems that keep a report from publication: a field outside REPORT_KEYS, or a string
     that is not a known unit, symbol or section name, a demangled name, a source path or a number."""
-    units = {u["name"] for u in cfg["units"]}
-    symbols = {f["symbol"] for u in cfg["units"] for f in u["functions"]}
-    sources = {u["source"] for u in cfg["units"]}
+    cats = categories(cfg)
+    units = {u["name"] for u in scoped_units(cfg)} | {f"unmatched/{c}" for c in cats}
+    symbols = {f["symbol"] for u in scoped_units(cfg) for f in u["functions"]}
+    sources = {u["source"] for u in scoped_units(cfg)}
     bad: list[str] = []
 
     def walk(o, path: str) -> None:
@@ -324,6 +416,8 @@ def check_report(rep: dict, cfg: dict) -> list[str]:
         elif isinstance(o, str):
             ok = {"units.name": o in units, "units.functions.name": o in symbols,
                   "units.sections.name": o == ".text",
+                  "units.metadata.progress_categories": o in cats,
+                  "categories.id": o in cats, "categories.name": o in cats.values(),
                   "units.metadata.source_path": Path(o).name in sources,
                   "units.functions.metadata.demangled_name": len(o) < 200 and "(" in o,
                   }.get(path, o.replace(".", "", 1).isdigit())
@@ -338,24 +432,68 @@ def cmd_publish(cfg: dict, root: Path, comp_name: str | None) -> int:
     if project_dir(cfg, root, key) == root:
         raise SystemExit("publish: only for the main compiler of a units file outside local/")
     rep = json.loads((root / f"report-{key}.json").read_text())
+    for unit in rep["units"]:  # thousands of zero-filled sub_ entries: the unit measures keep them
+        if unit["name"].startswith("unmatched/"):
+            unit.pop("functions", None)
+            unit.pop("sections", None)
     bad = check_report(rep, cfg)
     if bad:
         print("publish FAIL: " + "; ".join(bad[:5]))
         return 1
     out = cfg["_src"] / "report.json"
     out.write_text(json.dumps(rep, indent=2) + "\n", newline="\n")
+    write_info(cfg, comp, rep)
     m = rep["measures"]
     print(f"publish pass: {m['total_functions']} functions, {m['matched_functions']} exact, "
-          f"{m['matched_code']}/{m['total_code']} code bytes matched, fuzzy {m['fuzzy_match_percent']:.2f}% "
-          f"(size-weighted); {comp['name']}; only names, sizes and match figures -> {out}")
+          f"{m['matched_code']}/{m['total_code']} code bytes matched "
+          f"({m.get('matched_code_percent', 0):.4f}%), fuzzy {m.get('fuzzy_match_percent', 0):.4f}% "
+          f"(size-weighted, scope {cfg['scope']['name']}); {comp['name']}; only names, sizes and match "
+          f"figures -> {out}")
+    for c in rep.get("categories", []):
+        cm = c["measures"]
+        print(f"  category {c['id']:9s} {cm.get('matched_code', 0):>6}/{cm['total_code']:>8} code bytes "
+              f"({cm.get('matched_code_percent', 0):.4f}%), fuzzy {cm.get('fuzzy_match_percent', 0):.4f}%, "
+              f"{cm.get('matched_functions', 0)}/{cm['total_functions']} functions")
     return 0
 
 
-def summary(path: Path, cfg: dict | None = None) -> int:
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_info(cfg: dict, comp: dict, rep: dict) -> None:
+    """report-info.json: what the published report was generated from, so it can be reproduced
+    against the same original (the unpacked executable's hash is checked, not just copied)."""
+    orig = cfg["original"]
+    if sha256(rc.exe_path()) != orig["unpacked_exe_sha256"]:
+        raise SystemExit(f"publish: {rc.exe_path()} is not the executable named in units.json")
+    cli = expand(cfg.get("objdiff_cli", "objdiff-cli"))
+    ver = subprocess.run([cli, "--version"], capture_output=True, text=True).stdout.split()[-1]
+    src = cfg["_src"]
+    sources = sorted({u["source"] for u in cfg["units"]} | {"pilot.h", "units.json"})
+    info = {"original": orig,
+            "function_table_sha256": sha256(rc.cache_dir() / "functions.tsv"),
+            "scope": {"name": cfg["scope"]["name"], "ranges": cfg["scope"]["ranges"],
+                      "functions": rep["measures"]["total_functions"],
+                      "code_bytes": int(rep["measures"]["total_code"]),
+                      "pilot_units_in_scope": len(scoped_units(cfg)), "pilot_units": len(cfg["units"])},
+            "code_regions_sha256": sha256(REGIONS),
+            "compiler": comp["name"], "flags": comp.get("flags", []),
+            "objdiff_cli": ver, "report_version": rep.get("version"),
+            "sources_sha256": {s: sha256(src / s) for s in sources},
+            "regenerate": "py -I tools/re/objdiff_pilot.py run docs/re/objdiff_pilot/units.json, "
+                          "then publish (docs/re/OBJDIFF_PILOT.md, Reproduce)"}
+    (src / "report-info.json").write_text(json.dumps(info, indent=2) + "\n", newline="\n")
+
+
+def summary(path: Path, cfg: dict | None = None, scoped: Path | None = None) -> int:
+    """Per-function lines of a report; with `scoped`, also the scoped report's totals."""
     rep = json.loads(path.read_text())
     wanted = {f["symbol"] for u in (cfg or {}).get("units", []) for f in u["functions"]} or None
     rows = []
     for unit in rep.get("units", []):
+        if unit["name"].startswith("unmatched/"):
+            continue
         for fn in unit.get("functions", []):
             if wanted is not None and fn.get("name") not in wanted:
                 continue
@@ -366,6 +504,10 @@ def summary(path: Path, cfg: dict | None = None) -> int:
         print(f"  {unit:32s} {size:5d} B {pct:7.2f}%  {name}")
     mean = sum(r[3] for r in rows) / len(rows) if rows else 0.0
     print(f"summary: compared {len(rows)} functions, exact {exact}, mean fuzzy {mean:.2f}%; report {path}")
+    m = json.loads((scoped or path).read_text()).get("measures", {})
+    print(f"  {'scope' if scoped else 'report'}: {m.get('matched_functions', 0)}/{m.get('total_functions', 0)} "
+          f"functions, {m.get('matched_code', 0)}/{m.get('total_code', 0)} code bytes exact "
+          f"({m.get('matched_code_percent', 0):.4f}%), fuzzy {m.get('fuzzy_match_percent', 0):.4f}%")
     return 0
 
 

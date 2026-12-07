@@ -26,6 +26,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json) objdiff.json — data file
 - [re/objdiff_pilot/pilot.h](re/objdiff_pilot/pilot.h) pilot.h — Shared declarations of the DRIG objdiff pilot candidates: the layouts and signatures of twenty original grid.exe functions, written from the verified behaviour.
 - [re/objdiff_pilot/README.md](re/objdiff_pilot/README.md) objdiff pilot C++ candidates — C++ rewrites of twenty original `grid.exe` functions, compiled with the game's compiler family and compared instruction …
+- [re/objdiff_pilot/report-info.json](re/objdiff_pilot/report-info.json) report-info.json — data file
 - [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json) report.json — data file
 - [re/objdiff_pilot/u01_total_reputation.cpp](re/objdiff_pilot/u01_total_reputation.cpp) u01_total_reputation.cpp — Total reputation: the sum of the five per-region reputation counters.
 - [re/objdiff_pilot/u02_wheels_in_contact.cpp](re/objdiff_pilot/u02_wheels_in_contact.cpp) u02_wheels_in_contact.cpp — Wheels in contact: true while the vehicle's wheel-contact word is non-zero.

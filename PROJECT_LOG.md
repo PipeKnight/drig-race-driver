@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1155](log/F1155.md) | 2026-12-07 | objdiff report over the Neon engine, listing sites and CI artifact |
 | [F1154](log/F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
 | [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 | [F1152](log/F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 | [F1097](log/F1097.md) | 2026-12-02 | DiRT cpu_cores option in the sortmodes proxy, tested in DiRT and GRID |
 | [F1096](log/F1096.md) | 2026-12-02 | Dirt 3 Shibuya view probe through the mods overlay |
-| [F1095](log/F1095.md) | 2026-12-02 | DiRT 1 formats and the d3d9 sort-modes DLL test |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

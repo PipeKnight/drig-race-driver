@@ -1,0 +1,56 @@
+# objdiff report artifact for decompilation progress sites (docs/re/OBJDIFF_PILOT.md,
+# "Published report"). The report measures the Neon engine library, not the whole executable
+# ("Scope"). It needs the original grid.exe and MSVC 8.0, which CI has neither of, so
+# tools/re/objdiff_pilot.py generates it locally (`run`, then `publish`, which checks that it
+# holds only names, sizes and match figures) and commits docs/re/objdiff_pilot/report.json.
+# This job only re-uploads that committed file, with report-info.json (the original's version
+# and hashes), as the artifact GRID_PC_report on every push to main, so each main commit has one.
+# No game files, keys or secrets; the token can only read the repository.
+name: objdiff report
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: objdiff-report-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: docs/re/objdiff_pilot
+          sparse-checkout-cone-mode: true
+      - name: Check and summarise the committed report
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          rep = json.load(open("docs/re/objdiff_pilot/report.json"))
+          info = json.load(open("docs/re/objdiff_pilot/report-info.json"))
+          m = rep["measures"]
+          s = info["scope"]
+          print(f"objdiff report v{rep['version']} for {info['original']['game']}")
+          print(f"(unpacked exe sha256 {info['original']['unpacked_exe_sha256']}, objdiff-cli {info['objdiff_cli']}).")
+          print(f"Progress measured over the {s['name']} ({s['functions']} functions, "
+                f"{s['code_bytes'] / 1024:.0f} KiB, {', '.join(a + '-' + b for a, b in s['ranges'])}), "
+                f"not the whole executable:")
+          print(f"{m.get('matched_code', 0)}/{m['total_code']} code bytes exact "
+                f"({m.get('matched_code_percent', 0):.4f}%), fuzzy {m.get('fuzzy_match_percent', 0):.4f}%, "
+                f"{m.get('matched_functions', 0)}/{m['total_functions']} functions.")
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GRID_PC_report
+          path: |
+            docs/re/objdiff_pilot/report.json
+            docs/re/objdiff_pilot/report-info.json
+          if-no-files-found: error
+          retention-days: 90

@@ -140,6 +140,13 @@ filling the 10 GB repository cache limit. Actions are pinned to commit hashes (c
 `3d3c42e5`, rust-cache v2.9.3 `d1527c8f`, read with `git ls-remote` on 2026-11-24). A pull
 request's run is cancelled by a newer push to it; pushes to main always finish.
 
+`.github/workflows/objdiff-report.yml` (since F1155)
+re-uploads the committed objdiff report (`docs/re/objdiff_pilot/report.json` and
+`report-info.json`) as the artifact `GRID_PC_report` on every push to main, for decomp
+progress trackers. It checks out only that folder, uses no secrets and no game files, and
+has a 5-minute limit; it builds nothing, so it does not lengthen `ci.yml`, and `.github/` is
+in prepush's docs tier (docs/re/OBJDIFF_PILOT.md, "CI artifact").
+
 What CI leaves out, and why:
 - **Asset tests.** Every test that reads the purchased game or the private parameter files is
   `#[ignore = "requires ..."]`; prepush runs them with `--include-ignored` and the `GRID_*`
