@@ -8,5 +8,6 @@ Fnew-choose-the-texture-upload-path-i-617d Choose the texture upload path in eve
   - Desktop without BC, `GRID_TEXTURE_FALLBACK=rgba8` with the release build: `tools/menu_loop_smoke.ps1` PASS (host front end, 19 steps, 249 s) and `tools/career_loop_smoke.ps1` PASS (main menu, GRID World, offer race, rewards; 21 steps, 145 s).
   - In both runs every app logged `gpu_bc=false ... path=rgba8-cpu-decode` (8 apps in the menu loop, 6 in the career loop), and `late_converted=6 failed=0 when=built`: the images built before the device existed were converted.
   - No panic and no wgpu validation error. Plain BC was absent from every device's feature list.
+  - `tools/prepush.ps1`: tier crate, sanity, clippy-crates, android-clippy, build-grid-app, build-test-grid-app, render-smoke pass; test-grid-app pass (1197 passed, 0 failed, nextest).
   - Evidence: `local/nobc-menu`, `local/nobc-career` and `local/pr104-test.log` in worktree gracious-curie-c32a88.
 - Not tested: no phone was connected (adb listed no device), so the Mali-G68 and any other non-BC GPU were not run; the desktop check strips BC through `GRID_TEXTURE_FALLBACK` on an NVIDIA GPU, which exercises the same conversion code but not a real driver without BC.
