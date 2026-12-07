@@ -194,6 +194,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1175](log/F1175.md) | 2026-12-02 | Start local circuit race achievements |
+| [F1174](log/F1174.md) | 2026-12-02 | Show new circuit achievements and count Flashback wins |
+| [F1173](log/F1173.md) | 2026-12-07 | Live race check of the first DRIG achievements |
+| [F1172](log/F1172.md) | 2026-12-02 | Document the Xbox achievement implementation and verification plan |
 | [F1171](log/F1171.md) | 2026-12-07 | Every desktop window opens hidden: no white window while loading |
 | [F1170](log/F1170.md) | 2026-12-07 | README Progress bullets mirror the chart legend |
 | [F1169](log/F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
@@ -250,10 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1118](log/F1118.md) | 2026-12-02 | Bundle T tooling and process fixes |
 | [F1117](log/F1117.md) | 2026-12-02 | Resume the isolated native Career test profile |
 | [F1116](log/F1116.md) | 2026-12-02 | Prepare an isolated native Career loading reference |
-| [F1115](log/F1115.md) | 2026-12-02 | GOG GRID and DiRT 1 removed, mirrors deleted, launchers keep the live save |
-| [F1114](log/F1114.md) | 2026-12-02 | Verify native Main menu and Race Day loading in retained footage |
-| [F1113](log/F1113.md) | 2026-12-02 | Trace Main and GRID World subtitle bindings |
-| [F1112](log/F1112.md) | 2026-12-02 | Show the active input icon on ordinary Results |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

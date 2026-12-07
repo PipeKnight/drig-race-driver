@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1175](F1175.md) | 2026-12-02 | Start local circuit race achievements |
+| [F1174](F1174.md) | 2026-12-02 | Show new circuit achievements and count Flashback wins |
+| [F1173](F1173.md) | 2026-12-07 | Live race check of the first DRIG achievements |
+| [F1172](F1172.md) | 2026-12-02 | Document the Xbox achievement implementation and verification plan |
 | [F1171](F1171.md) | 2026-12-07 | Every desktop window opens hidden: no white window while loading |
 | [F1170](F1170.md) | 2026-12-07 | README Progress bullets mirror the chart legend |
 | [F1169](F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
