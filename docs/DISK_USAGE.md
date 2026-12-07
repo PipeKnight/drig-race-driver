@@ -203,6 +203,42 @@
 - Правило записано в `AGENTS.md`.
 
 
+### Size cap: `tools/cap_build_dirs.ps1` (owner, 7 December 2026)
+
+`prune_build_dirs.ps1` removes only orphans. Build dirs of checkouts that still exist are live
+to it, so they were never removed. On 7 December `C:\cargo-build` held 230 GB:
+- 57 build dirs of Codex staging checkouts (`~/.codex/worktrees/grid-graphics-delivery/Reassembly/local/source-staging/*`), 149 GB, about 3.2 GB each;
+- four Claude worktrees, 10 to 22 GB each;
+- Codex's main checkout, about 12 GB.
+
+The owner set a cap of 150 GB for all agents. The cap is 150 GiB (1024³ bytes).
+
+**Rules.**
+- `cap_build_dirs.ps1` measures every folder under the root. It uses compiled enumeration, not du over C:.
+- At or under `-LimitGB` (150) it stops.
+- Over the limit, it evicts until the total is at or under 80 % of the limit (`-TargetRatio`, hysteresis), in this order. Each step takes the least recently used first, by the newest file:
+  1. orphans;
+  2. `debug` and `{triple}\debug` profile dirs inside live build dirs (we build release only);
+  3. whole live build dirs.
+- It never touches:
+  - `seed`, `cap-build-dirs`, the lock folders or any other folder not named `{2 hex}\{14 hex}`;
+  - a dir with a file changed in the last 2 h (`-MinIdleHours`);
+  - the build dir of a live holder or queue waiter of the build, gpu or push lock;
+  - a build dir from which a process is running;
+  - any tree that contains a junction or other reparse point (`refuse`, as in L10).
+- Sources and worktrees are never touched, only build dirs.
+- After an eviction, the checkout's next cargo command rebuilds. On an empty build dir, `tools\seed_build_dir.ps1` restores the dependencies in seconds.
+- The delete checks live in `tools/build_dir_lib.ps1`, which `prune_build_dirs.ps1` now shares.
+- Dry run by default; `-Apply` deletes. One run at a time (`run.lock`).
+- Each run writes its output to `C:\cargo-build\cap-build-dirs\last-run.txt` and one verdict line to `cap.log` there.
+- `-SelfTest` builds a synthetic root in %TEMP%. It checks the order, the hysteresis, the recent, holder, named and junction cases, and that a run under the limit evicts nothing.
+
+**Triggers.**
+- `tools/build_lock.ps1` starts `-Apply -Quiet` detached on a lock acquisition when the stamp is older than 30 min. The build is not delayed (docs/TOOLCHAIN.md, "Build lock").
+- The Windows scheduled task **"DRIG cap build dirs"** runs `C:\Dev\Reassembly\tools\cap_build_dirs.ps1 -Apply -Quiet` hourly. It runs under the current user with no admin, through `conhost --headless`, so no window opens. Register it again with `cap_build_dirs.ps1 -RegisterTask` from any checkout; the task always points at the main checkout's copy, so that checkout must have the script.
+
+The first numbers are in [F1148](../log/F1148.md).
+
 ## 10. Graphics session retention (owner instruction, 25 October 2026)
 
 At the end of every graphics work session, inspect its own worktree and record

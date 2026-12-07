@@ -193,6 +193,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
 | [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
 | [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
 | [F1145](log/F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
@@ -252,7 +253,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1091](log/F1091.md) | 2026-12-01 | In-app update, player build beside the developer build, one-file texture cache, Linux hardware checklist (Q5) |
 | [F1090](log/F1090.md) | 2026-12-02 | nextest runs the gate's target-selected test steps |
 | [F1089](log/F1089.md) | 2026-12-01 | Row 154: the audio listener as drawn this frame |
-| [F1088](log/F1088.md) | 2026-12-02 | Resume after the Codex day; release with GOG support queued |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
