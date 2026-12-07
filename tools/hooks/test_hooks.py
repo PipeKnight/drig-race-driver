@@ -173,6 +173,7 @@ def main():
             ("CRLF in third_party", False, {"third_party/c/s.wgsl": b"#ifdef A\r\nx\r\n#endif\r\n"}, "Vendor", False),
             ("LF in third_party", True, {"third_party/c/t.wgsl": b"#ifdef A\nx\n#endif\n"}, "Vendor", False),
             ("binary with CR in third_party", True, {"third_party/c/i.png": b"\x89PNG\r\n\x1a\n\0"}, "Vendor", False),
+            ("NUL byte in Markdown", False, {"docs/H.md": b'magic "' + bytes([0]) + b'BXML"' + bytes([10])}, "Docs", False),
             ("Python syntax error", False, {"tools/bad.py": b"def f(:\n"}, "Py", False),
             ("valid Python", True, {"tools/good.py": b"print(1)\n"}, "Py", False),
             ("AI co-author trailer", False, {"docs/E.md": b"e\n"}, "Work\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n", False),

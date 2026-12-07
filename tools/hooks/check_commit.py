@@ -118,12 +118,14 @@ def check_pre_commit():
 
     # Content checks on small text files.
     wanted = [p for p in paths if sizes.get(p, 0) <= MAX_BYTES and (
-        p.startswith("third_party/") or p.endswith((".py", ".ps1")))]
+        p.startswith("third_party/") or p.endswith((".py", ".ps1", ".md")))]
     content = blobs(wanted)
     for p in wanted:
         data = content.get(p, b"")
         if p.startswith("third_party/") and b"\r" in data and b"\0" not in data:
             problems.append("%s: CR line endings in a vendored file; re-check out third_party (F877)" % p)
+        if p.endswith(".md") and bytes([0]) in data:
+            problems.append("%s: NUL byte in Markdown; GitHub then shows the file as plain text. write it as the two characters \\0 (F1177)" % p)
         if p.endswith(".py"):
             try:
                 ast.parse(data, p)

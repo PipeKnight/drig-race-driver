@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1177](F1177.md) | 2026-12-07 | Markdown files with NUL bytes render as plain text on GitHub |
 | [F1176](F1176.md) | 2026-12-07 | c2scope wall pass on n18-n220, decomp.fun submitted |
 | [F1175](F1175.md) | 2026-12-02 | Start local circuit race achievements |
 | [F1174](F1174.md) | 2026-12-02 | Show new circuit achievements and count Flashback wins |

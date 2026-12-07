@@ -73,6 +73,7 @@ refuses a commit on:
   `.raw`, `.jpk`, `.wip`, `.wim`, `.cqtc`, `.bik` and the other types of the Steam install), a
   binary (`.exe`, `.dll`, `.pdb`, `.apk`, `.rdc`, `.dmp`, ...) or any file over 5 MiB (the largest
   tracked file is 3 MiB);
+- a NUL byte in a staged `.md` file (GitHub then renders the whole file as plain text; F1177);
 - a staged `.py` file that does not parse, or a `.ps1` file that does not parse (Windows only;
   elsewhere a note);
 - a relative Markdown link on an added line whose target does not exist (links into `local/` are
