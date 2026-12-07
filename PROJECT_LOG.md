@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1167](log/F1167.md) | 2026-12-07 | Byte-match 5% push: second step at 2.8563% |
 | [F1166](log/F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |
 | [F1165](log/F1165.md) | 2026-12-07 | Audit wheel shading against the original renderer |
 | [F1164](log/F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1110](log/F1110.md) | 2026-12-02 | Sortmodes v0.3.1 release DLL runs on GOG and Steam GRID |
 | [F1109](log/F1109.md) | 2026-12-02 | GOG GRID: menus and race pass with the gog-packed DLL |
 | [F1108](log/F1108.md) | 2026-12-02 | One Android APK for players (Q5 follow-up 2, row 133) |
-| [F1107](log/F1107.md) | 2026-12-02 | Player build refuses developer flags (Q5 follow-up 1, row 133) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -464,7 +464,7 @@ def check_report(rep: dict, cfg: dict) -> list[str]:
                   "units.metadata.progress_categories": o in cats,
                   "categories.id": o in cats, "categories.name": o in cats.values(),
                   "units.metadata.source_path": Path(o).name in sources,
-                  "units.functions.metadata.demangled_name": len(o) < 1000 and "(" in o,  # STL names run long
+                  "units.functions.metadata.demangled_name": len(o) < 4096 and "(" in o and o.isprintable() and o.isascii(),  # STL map names pass 1,100
                   }.get(path, o.replace(".", "", 1).isdigit())
             if not ok:
                 bad.append(f"unexpected string in {path}: {o[:40]!r}")

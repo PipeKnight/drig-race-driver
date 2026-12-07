@@ -28,7 +28,7 @@ set of functions, published in the repository (see "Published report").
 
 A later matching-rate trial added 36 Neon functions (`neon/n01`-`n36`), 22 of them exact. It
 measured about 2,900 exact bytes per agent-hour; see "Matching rate". The 5% push that
-followed stands at 18,071 exact bytes, **1.7758%** of the scope (135 functions); see "5% push".
+followed stands at 29,066 exact bytes, **2.8563%** of the scope (209 functions); see "5% push".
 
 objdiff's fuzzy score is penalty-based and clamps at 0. A 0% therefore means "too
 different", not "unpaired". The JSON report omits the per-function
@@ -377,7 +377,8 @@ Main uncertainties:
 
 The owner approved matching up to 5% of the scope. The work runs as parallel workers, one per
 address range of the scope (about 40 functions each, in address order, so neighbouring
-functions share one family header: `neon/b1A.h`, `b1B.h`, `b1C.h`, `b2F.h`). The parent merges
+functions share one family header: `neon/b1A.h`, `b1B.h`, `b1C.h`, `b2F.h`, `b2A.h`, `b2B.h`,
+`b2C.h`). The parent merges
 each worker's units and symbols into units.json, re-runs the walls, runs the full report and
 pushes about every +1%. Worker brief, lists, results and clocks are under ignored
 `local/match-5pct/`.
@@ -386,7 +387,8 @@ pushes about every +1%. Worker brief, lists, results and clocks are under ignore
 |---|---|---|---|---|
 | F1155 (pilot) | 7 Dec 2026 | 75 | 0.0074% | 1 |
 | F1162 (trial) | 7 Dec 2026 | 3,381 | 0.3322% | 24 |
-| first push | 7 Dec 2026 | 18,071 | **1.7758%** | 135 |
+| first push (F1164) | 7 Dec 2026 | 18,071 | 1.7758% | 135 |
+| second push | 7 Dec 2026 | 29,066 | **2.8563%** | 209 |
 
 **First push.** 145 functions attempted in four ranges plus the `/GS` unit: 111 exact
 (14,690 B), 34 walls (fuzzy units kept with their source).
@@ -404,7 +406,41 @@ The rate was about 14,700 B in 1.1 hours of wall clock with four workers and the
 parallel. ICF-folded functions (byte-identical, the linker kept another function's name for a
 handler, vtable or tree erase) count as exact in the report; b1C has nine.
 
-**Walls by reason** (worker classification, after the parent's re-runs; 34 in all):
+**Second push.** 101 functions attempted in three more ranges (two more were left: hub
+constructors with an unknown allocator type): 74 exact (10,995 B), 27 walls.
+
+| Range | Functions | Exact | Exact bytes | Walls |
+|---|---|---|---|---|
+| b2A 0xA68000 (n501-n545) | 45 | 34 | 4,941 | 11 |
+| b2B 0xA6C000 (n601-n622) | 22 | 16 | 3,366 | 6 |
+| b2C 0xB2D000 (n701-n734) | 34 | 24 | 2,688 | 10 |
+
+The workers' matching clocks add up to about 2.8 hours for the 10,995 B, about 3,900 B per
+worker-hour; with reading, merges and re-runs it stays near the first push's 3,000 B per
+agent-hour, above the 1,500 B/h stop line. The b2C walls are five template pairs: each shape
+appears twice with the same size and score (n701/n722, n706, n710/n727, n711/n728, n716/n732),
+so one fix would close two.
+
+**Second push walls by reason** (27):
+
+| Reason | Walls | Units |
+|---|---|---|
+| Register allocation or scheduling | 16 | n501, n508, n526, n537, n543, n605, n701, n706, n710, n711, n714, n716, n722, n727, n728, n732 |
+| Referent (a declared type differs from the original's) | 3 | n506 (the original tests a byte: the callee takes `bool`), n544 (allocator type unknown), n619 (allocator test) |
+| Catch funclet outside the reference bounds | 3 | n523, n539, n616 |
+| Tool | 2 | n613 (the delinker zeroes relocation addends), n534 (references to the high half of 64-bit statics do not pair; also a register wall) |
+| Call set plus registers | 1 | n527 (hash map insert) |
+| Dead-code folding | 1 | n615 |
+| Stack slot packing | 1 | n622 (99.76%) |
+
+New levers of the second push: STL internals match through explicit instantiation
+(`template class std::_Tree<...>;`) rather than through a use that instantiates them; an inline
+`Heap::destroy` helper reproduces the original's register use in a destructor; reading an
+owner pointer into a named local before a virtual call fixes the call's shape; an inline base
+class carries a lock member. n507 closed at the merge when another range's symbol names made
+its mid-table references pair.
+
+**First push walls by reason** (worker classification, after the parent's re-runs; 34 in all):
 
 | Reason | Walls | Units |
 |---|---|---|
@@ -526,10 +562,10 @@ left out of them, so the total is exactly the scope's 1,017,628 bytes.
 
 | Report measure (Neon engine library) | Value |
 |---|---|
-| Code bytes matched exactly / total (`matched_code_percent`) | 18,071 / 1,017,628 (**1.7758%**) |
-| `fuzzy_match_percent` (size-weighted) | **3.0988%** |
-| Functions matched / total | 135 / 3,959 (3.41%) |
-| Category `physics` | 17,570 / 591,698 bytes (2.969%), fuzzy 4.749%, 129 / 1,792 functions |
+| Code bytes matched exactly / total (`matched_code_percent`) | 29,066 / 1,017,628 (**2.8563%**) |
+| `fuzzy_match_percent` (size-weighted) | **4.8242%** |
+| Functions matched / total | 209 / 3,959 (5.28%) |
+| Category `physics` | 28,565 / 591,698 bytes (4.828%), fuzzy 7.717%, 203 / 1,792 functions |
 | Category `platform` | 185 / 169,274 bytes (0.109%), fuzzy 1.001%, 3 / 1,001 functions |
 | Category `data_io` | 316 / 256,656 bytes (0.123%), fuzzy 0.677%, 3 / 1,166 functions |
 
@@ -590,7 +626,7 @@ total must be the whole executable.
 | Site | What a listing needs (site's own pages) | DRIG status | Gap | Owner action |
 |---|---|---|---|---|
 | [ByteMatch](https://bytematch.dev) ([getting started](https://bytematch.dev/docs/getting-started)) | GitHub sign-in as an admin of the repo, then Manage → Add project. The report arrives as an artifact named `<VERSION>_report` (pattern changeable per project) from successful push runs on the default branch, or through an upload-token API or an optional GitHub App. No percentage threshold. The version is only the artifact's label; nothing checks the original's version, which report-info.json records instead. Scoped report: yes (shows the report). | Ready once this workflow has run on main. | None | Sign in, add the project, keep the default artifact pattern. |
-| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 1.7758%. The source rule holds (every in-scope unit has its `.cpp` in the repo). | 32,811 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
+| [decomp.fun](https://decomp.fun/submit/) | Public repo; a default-branch workflow uploading an objdiff report artifact with "report" in its name (fork PR runs do not count); at least **5% of code decompiled** (matched code bytes / total code bytes of the report); at least **half of the files the report counts as decompiled must exist in the repo**; the game picked from a Wikidata list (Windows); submitting account at least 30 days old; at most 3 submissions a day; fully automatic. Scoped report: its 5% is taken over the report's total, so over the scope. | Not ready: 2.8563%. The source rule holds (every in-scope unit has its `.cpp` in the repo). | 21,816 more matched bytes (see "Gaps") | Submit only after 5% of the scope matches. |
 | [decompilati.onl](https://decompilati.onl/docs/getting-started) | Register the project first: GitHub login with push access and **a cover image (required)**. Then either its GitHub App (artifact `<version>_report`, successful default-branch runs) or an API key (`POST /api/v1/progress`, key shown once) taking objdiff `report.json` as JSON (no protobuf). No threshold. Scoped report: yes. | Report and artifact ready. | Cover image; App or key | Register with a cover image of the owner's choosing (not game art), install the GitHub App (no secret needed). |
 | [decmp.dev](https://decmp.dev) ([org](https://github.com/decmp)) | Sign in with GitHub and add the project (push, maintain or admin access, public repo), or let the first upload create it. Uploads use `decmp/upload-action@v1` with GitHub OIDC (`id-token: write`), objdiff JSON, one run per version. No threshold, no issue needed (the "open an issue" text belongs to its guide site). It labels projects "AI-assisted" from signals such as an `AGENTS.md`. Scoped report: yes. | Upload step added (see "CI artifact"); the first upload creates the project. | None | None; expect the AI-assisted label. |
 | suivi-decomp (github.com/adrbn/suivi-decomp) | Repository returns 404 (API, raw and HTML) on 7 December 2026, no archive copy. A search-index copy of its README: reads `report.json` from main-branch CI artifacts (first `*_report` artifact), projects added through its `projects.json`, refreshed every 6 hours. | Artifact ready. | Site unavailable | None now; recheck later. |
@@ -625,7 +661,7 @@ decompilati.onl's "mainly AI-generated" box stays unticked.
 
 ### Gaps
 
-- **decomp.fun 5%.** 5% of the scope is 50,882 bytes, 32,811 more than the 18,071 matched now
+- **decomp.fun 5%.** 5% of the scope is 50,882 bytes, 21,816 more than the 29,066 matched now
   (50,806 before the trial; the rate and the push's progress are in "Matching rate").
   The paragraph below was written before the trial.
   The scope's functions average 257 bytes (median 101): at the mean that is about 198 more

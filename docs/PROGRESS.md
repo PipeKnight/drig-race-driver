@@ -96,8 +96,8 @@ ISO, with `/O2 /GS- /EHsc /GR /fp:fast /arch:SSE2`.
 - The objdiff project and its report (no original bytes, only names, sizes and match
   figures) are committed as [re/objdiff_pilot/objdiff.json](re/objdiff_pilot/objdiff.json)
   and [re/objdiff_pilot/report.json](re/objdiff_pilot/report.json). The report measures the
-  Neon engine library (3,959 functions, 994 KiB of code), not the whole executable: 18,071 of
-  1,017,628 code bytes match exactly (1.7758%, 135 functions), fuzzy 3.0988%, in the 5% push
+  Neon engine library (3,959 functions, 994 KiB of code), not the whole executable: 29,066 of
+  1,017,628 code bytes match exactly (2.8563%, 209 functions), fuzzy 4.8242%, in the 5% push
   that followed the matching-rate trial (OBJDIFF_PILOT.md, "Matching rate" and "5% push"). CI uploads it as the `GRID_PC_report` artifact on every push to main;
   see OBJDIFF_PILOT.md, "Published report".
 - Per function: u01 total_reputation, u02 wheels_in_contact, u05 additional_ground_clearance,

@@ -2022,6 +2022,1218 @@
       }
     },
     {
+      "name": "n701",
+      "target_path": "../../../local/objdiff-pilot/ref/n701.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n701_xform_anim_write.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n701_xform_anim_write.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n702",
+      "target_path": "../../../local/objdiff-pilot/ref/n702.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n702_xform_anim_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n702_xform_anim_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n703",
+      "target_path": "../../../local/objdiff-pilot/ref/n703.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n703_read_anim_name.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n703_read_anim_name.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n704",
+      "target_path": "../../../local/objdiff-pilot/ref/n704.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n704_read_semantic.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n704_read_semantic.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n705",
+      "target_path": "../../../local/objdiff-pilot/ref/n705.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n705_xform_anim_create.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n705_xform_anim_create.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n706",
+      "target_path": "../../../local/objdiff-pilot/ref/n706.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n706_xform_keys_set_capacity.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n706_xform_keys_set_capacity.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n707",
+      "target_path": "../../../local/objdiff-pilot/ref/n707.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n707_xform_keys_copy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n707_xform_keys_copy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n708",
+      "target_path": "../../../local/objdiff-pilot/ref/n708.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n708_xform_track_copy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n708_xform_track_copy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n709",
+      "target_path": "../../../local/objdiff-pilot/ref/n709.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n709_xform_track_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n709_xform_track_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n710",
+      "target_path": "../../../local/objdiff-pilot/ref/n710.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n710_xform_tracks_destroy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n710_xform_tracks_destroy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n711",
+      "target_path": "../../../local/objdiff-pilot/ref/n711.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n711_xform_tracks_set_capacity.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n711_xform_tracks_set_capacity.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n712",
+      "target_path": "../../../local/objdiff-pilot/ref/n712.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n712_xform_keys_erase.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n712_xform_keys_erase.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n713",
+      "target_path": "../../../local/objdiff-pilot/ref/n713.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n713_xform_keys_grow.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n713_xform_keys_grow.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n714",
+      "target_path": "../../../local/objdiff-pilot/ref/n714.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n714_xform_keys_resize.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n714_xform_keys_resize.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n715",
+      "target_path": "../../../local/objdiff-pilot/ref/n715.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n715_xform_track_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n715_xform_track_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n716",
+      "target_path": "../../../local/objdiff-pilot/ref/n716.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n716_xform_tracks_erase.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n716_xform_tracks_erase.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n717",
+      "target_path": "../../../local/objdiff-pilot/ref/n717.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n717_xform_tracks_grow.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n717_xform_tracks_grow.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n718",
+      "target_path": "../../../local/objdiff-pilot/ref/n718.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n718_xform_tracks_resize.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n718_xform_tracks_resize.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n719",
+      "target_path": "../../../local/objdiff-pilot/ref/n719.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n719_xform_track_set_count.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n719_xform_track_set_count.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n720",
+      "target_path": "../../../local/objdiff-pilot/ref/n720.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n720_xform_track_set_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n720_xform_track_set_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n721",
+      "target_path": "../../../local/objdiff-pilot/ref/n721.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n721_xform_anim_size.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n721_xform_anim_size.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n722",
+      "target_path": "../../../local/objdiff-pilot/ref/n722.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n722_vec_anim_write.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n722_vec_anim_write.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n723",
+      "target_path": "../../../local/objdiff-pilot/ref/n723.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n723_vec_anim_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n723_vec_anim_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n724",
+      "target_path": "../../../local/objdiff-pilot/ref/n724.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n724_vec_anim_create.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n724_vec_anim_create.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n725",
+      "target_path": "../../../local/objdiff-pilot/ref/n725.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n725_vec_track_copy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n725_vec_track_copy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n726",
+      "target_path": "../../../local/objdiff-pilot/ref/n726.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n726_vec_track_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n726_vec_track_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n727",
+      "target_path": "../../../local/objdiff-pilot/ref/n727.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n727_vec_tracks_destroy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n727_vec_tracks_destroy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n728",
+      "target_path": "../../../local/objdiff-pilot/ref/n728.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n728_vec_tracks_set_capacity.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n728_vec_tracks_set_capacity.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n729",
+      "target_path": "../../../local/objdiff-pilot/ref/n729.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n729_named_list_push.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n729_named_list_push.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n730",
+      "target_path": "../../../local/objdiff-pilot/ref/n730.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n730_vec_keys_grow.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n730_vec_keys_grow.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n731",
+      "target_path": "../../../local/objdiff-pilot/ref/n731.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n731_vec_track_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n731_vec_track_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n732",
+      "target_path": "../../../local/objdiff-pilot/ref/n732.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n732_vec_tracks_erase.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n732_vec_tracks_erase.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n733",
+      "target_path": "../../../local/objdiff-pilot/ref/n733.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n733_vec_tracks_grow.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n733_vec_tracks_grow.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n734",
+      "target_path": "../../../local/objdiff-pilot/ref/n734.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n734_vec_tracks_resize.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n734_vec_tracks_resize.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n601",
+      "target_path": "../../../local/objdiff-pilot/ref/n601.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n601_clear_groups.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n601_clear_groups.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n602",
+      "target_path": "../../../local/objdiff-pilot/ref/n602.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n602_job_system_start.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n602_job_system_start.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n603",
+      "target_path": "../../../local/objdiff-pilot/ref/n603.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n603_job_run.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n603_job_run.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n604",
+      "target_path": "../../../local/objdiff-pilot/ref/n604.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n604_name_map_find.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n604_name_map_find.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n605",
+      "target_path": "../../../local/objdiff-pilot/ref/n605.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n605_name_map_insert.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n605_name_map_insert.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n606",
+      "target_path": "../../../local/objdiff-pilot/ref/n606.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n606_object_set_erase_range.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n606_object_set_erase_range.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n607",
+      "target_path": "../../../local/objdiff-pilot/ref/n607.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n607_object_set_erase.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n607_object_set_erase.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n608",
+      "target_path": "../../../local/objdiff-pilot/ref/n608.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n608_startup_hook_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n608_startup_hook_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n610",
+      "target_path": "../../../local/objdiff-pilot/ref/n610.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n610_waitable_wait.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n610_waitable_wait.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n612",
+      "target_path": "../../../local/objdiff-pilot/ref/n612.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n612_prune_members.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n612_prune_members.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n611",
+      "target_path": "../../../local/objdiff-pilot/ref/n611.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n611_object_replacement_apply.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n611_object_replacement_apply.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n613",
+      "target_path": "../../../local/objdiff-pilot/ref/n613.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n613_convert_anim_packet.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n613_convert_anim_packet.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n614",
+      "target_path": "../../../local/objdiff-pilot/ref/n614.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n614_block_owner_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n614_block_owner_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n615",
+      "target_path": "../../../local/objdiff-pilot/ref/n615.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n615_find_text_camera.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n615_find_text_camera.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n616",
+      "target_path": "../../../local/objdiff-pilot/ref/n616.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n616_name_map_copy_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n616_name_map_copy_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n609",
+      "target_path": "../../../local/objdiff-pilot/ref/n609.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n609_object_vector_grow.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n609_object_vector_grow.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n617",
+      "target_path": "../../../local/objdiff-pilot/ref/n617.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n617_object_replacement_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n617_object_replacement_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n618",
+      "target_path": "../../../local/objdiff-pilot/ref/n618.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n618_object_tables_find_group.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n618_object_tables_find_group.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n619",
+      "target_path": "../../../local/objdiff-pilot/ref/n619.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n619_object_tables_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n619_object_tables_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n620",
+      "target_path": "../../../local/objdiff-pilot/ref/n620.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n620_prune_tracks_by_name.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n620_prune_tracks_by_name.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n621",
+      "target_path": "../../../local/objdiff-pilot/ref/n621.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n621_prune_tracks_by_key.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n621_prune_tracks_by_key.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n622",
+      "target_path": "../../../local/objdiff-pilot/ref/n622.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n622_job_system_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n622_job_system_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n501",
+      "target_path": "../../../local/objdiff-pilot/ref/n501.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n501_mt_next.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n501_mt_next.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n502",
+      "target_path": "../../../local/objdiff-pilot/ref/n502.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n502_xml_is_name.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n502_xml_is_name.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n503",
+      "target_path": "../../../local/objdiff-pilot/ref/n503.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n503_xml_write.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n503_xml_write.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n504",
+      "target_path": "../../../local/objdiff-pilot/ref/n504.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n504_xml_begin.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n504_xml_begin.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n505",
+      "target_path": "../../../local/objdiff-pilot/ref/n505.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n505_xml_push_name.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n505_xml_push_name.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n506",
+      "target_path": "../../../local/objdiff-pilot/ref/n506.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n506_xml_new_line.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n506_xml_new_line.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n507",
+      "target_path": "../../../local/objdiff-pilot/ref/n507.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n507_xml_write_escaped.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n507_xml_write_escaped.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n508",
+      "target_path": "../../../local/objdiff-pilot/ref/n508.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n508_xml_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n508_xml_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n509",
+      "target_path": "../../../local/objdiff-pilot/ref/n509.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n509_xml_element_begin.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n509_xml_element_begin.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n510",
+      "target_path": "../../../local/objdiff-pilot/ref/n510.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n510_xml_element_end.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n510_xml_element_end.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n511",
+      "target_path": "../../../local/objdiff-pilot/ref/n511.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n511_xml_attribute.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n511_xml_attribute.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n512",
+      "target_path": "../../../local/objdiff-pilot/ref/n512.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n512_xml_comment.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n512_xml_comment.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n513",
+      "target_path": "../../../local/objdiff-pilot/ref/n513.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n513_xml_end.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n513_xml_end.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n514",
+      "target_path": "../../../local/objdiff-pilot/ref/n514.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n514_hub_discard_next.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n514_hub_discard_next.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n515",
+      "target_path": "../../../local/objdiff-pilot/ref/n515.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n515_hub_discard_all.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n515_hub_discard_all.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n516",
+      "target_path": "../../../local/objdiff-pilot/ref/n516.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n516_hub_pump.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n516_hub_pump.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n517",
+      "target_path": "../../../local/objdiff-pilot/ref/n517.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n517_hub_unbind.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n517_hub_unbind.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n518",
+      "target_path": "../../../local/objdiff-pilot/ref/n518.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n518_hub_bind.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n518_hub_bind.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n519",
+      "target_path": "../../../local/objdiff-pilot/ref/n519.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n519_handler_list_buynode.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n519_handler_list_buynode.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n520",
+      "target_path": "../../../local/objdiff-pilot/ref/n520.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n520_handler_list_incsize.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n520_handler_list_incsize.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n521",
+      "target_path": "../../../local/objdiff-pilot/ref/n521.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n521_bucket_vector_buy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n521_bucket_vector_buy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n522",
+      "target_path": "../../../local/objdiff-pilot/ref/n522.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n522_handler_list_val_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n522_handler_list_val_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n523",
+      "target_path": "../../../local/objdiff-pilot/ref/n523.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n523_bucket_vector_construct_n.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n523_bucket_vector_construct_n.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n524",
+      "target_path": "../../../local/objdiff-pilot/ref/n524.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n524_handler_list_insert_range.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n524_handler_list_insert_range.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n525",
+      "target_path": "../../../local/objdiff-pilot/ref/n525.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n525_handler_list_splice.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n525_handler_list_splice.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n526",
+      "target_path": "../../../local/objdiff-pilot/ref/n526.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n526_handler_hash_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n526_handler_hash_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n527",
+      "target_path": "../../../local/objdiff-pilot/ref/n527.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n527_handler_hash_insert.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n527_handler_hash_insert.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n528",
+      "target_path": "../../../local/objdiff-pilot/ref/n528.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n528_ms_to_ticks.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n528_ms_to_ticks.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n529",
+      "target_path": "../../../local/objdiff-pilot/ref/n529.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n529_timer_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n529_timer_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n530",
+      "target_path": "../../../local/objdiff-pilot/ref/n530.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n530_timer_plus.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n530_timer_plus.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n531",
+      "target_path": "../../../local/objdiff-pilot/ref/n531.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n531_timer_minus.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n531_timer_minus.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n532",
+      "target_path": "../../../local/objdiff-pilot/ref/n532.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n532_timer_times.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n532_timer_times.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n533",
+      "target_path": "../../../local/objdiff-pilot/ref/n533.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n533_timer_ratio.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n533_timer_ratio.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n534",
+      "target_path": "../../../local/objdiff-pilot/ref/n534.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n534_timer_now.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n534_timer_now.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n535",
+      "target_path": "../../../local/objdiff-pilot/ref/n535.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n535_island_set_dec.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n535_island_set_dec.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n536",
+      "target_path": "../../../local/objdiff-pilot/ref/n536.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n536_island_set_buynode.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n536_island_set_buynode.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n537",
+      "target_path": "../../../local/objdiff-pilot/ref/n537.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n537_name_map_lbound.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n537_name_map_lbound.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n538",
+      "target_path": "../../../local/objdiff-pilot/ref/n538.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n538_name_map_buynode.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n538_name_map_buynode.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n539",
+      "target_path": "../../../local/objdiff-pilot/ref/n539.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n539_name_map_copy_subtree.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n539_name_map_copy_subtree.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n540",
+      "target_path": "../../../local/objdiff-pilot/ref/n540.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n540_name_map_buyhead.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n540_name_map_buyhead.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n541",
+      "target_path": "../../../local/objdiff-pilot/ref/n541.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n541_name_map_copy.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n541_name_map_copy.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n542",
+      "target_path": "../../../local/objdiff-pilot/ref/n542.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n542_hub_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n542_hub_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n543",
+      "target_path": "../../../local/objdiff-pilot/ref/n543.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n543_hub_ctor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n543_hub_ctor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n544",
+      "target_path": "../../../local/objdiff-pilot/ref/n544.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n544_hub_ctor_split.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n544_hub_ctor_split.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
+      "name": "n545",
+      "target_path": "../../../local/objdiff-pilot/ref/n545.obj",
+      "base_path": "../../../local/objdiff-pilot/cand-vc8sp1-sse2-fast/n545_body_wrapper_dtor.obj",
+      "metadata": {
+        "complete": false,
+        "source_path": "neon/n545_body_wrapper_dtor.cpp",
+        "progress_categories": [
+          "physics"
+        ]
+      }
+    },
+    {
       "name": "unmatched/physics",
       "target_path": "../../../local/objdiff-pilot/ref/unmatched-physics.obj",
       "metadata": {
