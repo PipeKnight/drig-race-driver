@@ -136,6 +136,8 @@ without interrupting play or losing the local unlock. Imported or historical pro
 needs explicit behavior, distinct from a new live ranked unlock. Exercise a test list on
 supported desktop builds before requesting publication. Verify SDK license compatibility
 with DRIG before vendoring any implementation.
+The owner's steps for uploading the list to the RecompStore hub are in
+[RECOMPLAUNCHER_ACHIEVEMENTS.md](RECOMPLAUNCHER_ACHIEVEMENTS.md).
 
 ### 5. Verify before calling a batch complete
 
