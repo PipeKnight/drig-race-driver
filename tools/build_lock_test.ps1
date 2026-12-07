@@ -4,7 +4,7 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs nine cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs ten cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
@@ -29,6 +29,13 @@ the final cleanup look only at those):
   priority         while a holder keeps the build lock, an ordinary waiter queues, then a
                    -Priority waiter: the priority waiter runs first.
   lock-order       a holder of the gpu lock that asks for the build lock is refused.
+  queue-robust     the queue under PowerShell 7 and concurrent deletes (in a child process on
+                   this root): a record whose pid_start is a DateTime (pwsh's ConvertFrom-Json)
+                   looks dead until ConvertTo-BuildLockRecord turns it back into its string;
+                   Get-BuildLockQueue keeps the caller's own entry and an unreadable old entry
+                   whose file-name pid is alive, and removes one whose pid is gone; while another
+                   process holds an entry open while its delete is pending, a plain WriteAllText of it
+                   fails and Write-BuildLockEntry succeeds once the handle closes.
   history          history.jsonl: the normal case wrote queued, acquired and released (exit 3,
                    outcome failed) under one hold id; the wrapper timeout released with outcome
                    killed-at-limit (exit 124); the watchdog wrote a killed-at-limit event; and
@@ -105,6 +112,55 @@ if ($Mode -eq 'nested') {
     & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\spawn.ps1" $Tag
     Start-Sleep -Seconds 600
 }
+'@
+# Queue robustness (case queue-robust). Prints problems, one per line, to $Result.
+Set-Content -LiteralPath (Join-Path $work 'queuecheck.ps1') -Encoding ascii -Value @'
+param([string]$LockScript, [string]$Tag, [string]$Result, [int]$LivePid)
+. $LockScript
+$p = @()
+$start = (Get-Process -Id $PID).StartTime.ToUniversalTime()
+$pwshShaped = [pscustomobject]@{ pid = $PID; pid_start = $start }
+if (-not (Test-BuildLockRecordDead $pwshShaped)) { $p += 'control: a DateTime pid_start did not look dead (the pwsh fault no longer reproduces)' }
+if (Test-BuildLockRecordDead (ConvertTo-BuildLockRecord $pwshShaped)) { $p += 'normalised pwsh record still looks dead' }
+$q = Join-Path (Get-BuildLockRoot 'build') 'queue'
+New-Item -ItemType Directory -Force -Path $q | Out-Null
+$dead = 999999; while (Get-Process -Id $dead -ErrorAction SilentlyContinue) { $dead++ }
+$t = [DateTime]::UtcNow.Ticks
+$own = Join-Path $q ('{0:D19}-{1}.json' -f $t, $PID)
+$liveFile = Join-Path $q ('{0:D19}-{1}.json' -f ($t + 1), $LivePid)
+$deadFile = Join-Path $q ('{0:D19}-{1}.json' -f ($t + 2), $dead)
+[IO.File]::WriteAllText($own, (@{ pid = $PID; pid_start = 'not the start time'; purpose = "own $Tag" } | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($liveFile, '')
+[IO.File]::WriteAllText($deadFile, '')
+foreach ($f in $liveFile, $deadFile) { (Get-Item -LiteralPath $f).LastWriteTime = (Get-Date).AddMinutes(-1) }
+$live = @(Get-BuildLockQueue 'build')
+if (-not (Test-Path -LiteralPath $own)) { $p += 'own entry was deleted' }
+elseif (-not ($live | Where-Object { $_.File -eq $own })) { $p += 'own entry not listed as live' }
+if (-not (Test-Path -LiteralPath $liveFile)) { $p += 'unreadable entry of a live pid was deleted' }
+if (Test-Path -LiteralPath $deadFile) { $p += 'unreadable old entry of a dead pid was kept' }
+Remove-Item -LiteralPath $own, $liveFile -Force -ErrorAction SilentlyContinue
+$entry = Join-Path $q ('{0:D19}-{1}.json' -f ($t + 3), $PID)
+[IO.File]::WriteAllText($entry, '{}')
+$marker = "$entry.held"
+$holder = Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-Command',
+    "`$h = [IO.File]::Open('$entry', 'Open', 'Read', 'ReadWrite,Delete'); [IO.File]::WriteAllText('$marker', 'x'); Start-Sleep -Milliseconds 1500; `$h.Close() # $Tag")
+for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $marker); $i++) { Start-Sleep -Milliseconds 100 }
+# A delete that is still pending while another handle is open: CreateFile of the name fails
+# with access denied (what a requeue hit while a pwsh waiter deleted entries in a loop). A plain
+# delete here uses POSIX semantics and frees the name at once, so the test marks the file with
+# the legacy disposition, which keeps it pending until the holder closes its handle.
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles; public static class BuildLockTestDisposition { [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, ref int info, int size); public static bool MarkDelete(SafeFileHandle h) { int one = 1; return SetFileInformationByHandle(h, 4, ref one, 4); } }'
+$d = New-Object IO.FileStream($entry, 'Open', ([Security.AccessControl.FileSystemRights]'Delete,Read'), 'ReadWrite,Delete', 4096, 'None')
+if (-not [BuildLockTestDisposition]::MarkDelete($d.SafeFileHandle)) { $p += 'could not mark the entry for deletion' }
+$d.Dispose()
+$plain = 'succeeded'
+try { [IO.File]::WriteAllText($entry, '{}') } catch { $e = $_.Exception; if ($e.InnerException) { $e = $e.InnerException }; $plain = $e.GetType().Name }
+if ($plain -eq 'succeeded') { $p += 'control: plain write during a pending delete succeeded (the race no longer reproduces)' }
+try { Write-BuildLockEntry $entry '{"ok":1}' } catch { $p += "Write-BuildLockEntry failed: $($_.Exception.Message)" }
+if ((Get-Content -Raw -LiteralPath $entry -ErrorAction SilentlyContinue) -notmatch 'ok') { $p += 'entry not written' }
+$null = $holder.WaitForExit(10000)
+Remove-Item -LiteralPath $entry, $marker -Force -ErrorAction SilentlyContinue
+[IO.File]::WriteAllText($Result, (@($p) + "plain write: $plain") -join "`n")
 '@
 # The prepush step runner on a hung fake test.
 Set-Content -LiteralPath (Join-Path $work 'harness.ps1') -Encoding ascii -Value @'
@@ -327,7 +383,20 @@ try {
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'lock-order' $p ''
 
-    # 9. history: the board reads this root
+    # 9. queue-robust: pwsh-shaped records, cleanup of unreadable entries, writes during a pending delete
+    $p = @()
+    $res = Join-Path $Root 'queuecheck.txt'
+    $sl = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'sleeper.ps1')`"", $tag)
+    $h = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'queuecheck.ps1')`"", "`"$lockScript`"", $tag, "`"$res`"", $sl.Id)
+    if (-not $h.WaitForExit(60000)) { $p += 'check did not finish in 60 s'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+    Stop-Process -Id $sl.Id -Force -ErrorAction SilentlyContinue
+    $lines = if (Test-Path -LiteralPath $res) { @(Get-Content -LiteralPath $res) } else { @('no result file') }
+    $p += @($lines | Where-Object { $_ -notmatch '^plain write: ' })
+    $qNote = "$(@($lines | Where-Object { $_ -match '^plain write: ' }) -join '')"
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'queue-robust' $p $qNote
+
+    # 10. history: the board reads this root
     $p = @()
     $py = Get-Command py -ErrorAction SilentlyContinue
     if (-not $py) { $p += 'py launcher not found' }

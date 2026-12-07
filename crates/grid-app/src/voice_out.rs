@@ -10,6 +10,11 @@
 //!
 //! Every voice adds its pre-pan signal to the reverb bus (`reverb_sound`), and with
 //! GRID_AUDIO_RECORD=DIR its output frames to the recording bus written to DIR as a WAV file.
+//!
+//! `[sound] hrtf = on` (off by default, stereo output only) is the optional headphone mode
+//! (row 142 item 5, §43): the 3D voices pan to `grid_tools::binaural`'s virtual speakers on
+//! the [`BINAURAL`] bus instead of the device's channels, and one renderer voice
+//! ([`binaural`]) turns that bus into the two ear signals.
 use bevy::audio::{ChannelCount, SampleRate, Source};
 use grid_tools::{
     audio_bus::{Bus, Cursor},
@@ -18,7 +23,7 @@ use grid_tools::{
 use std::{
     sync::{
         LazyLock,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -30,14 +35,36 @@ pub(crate) use grid_tools::speaker_pan::Gains;
 pub(crate) use grid_tools::speaker_pan::front;
 
 static CHANNELS: AtomicU8 = AtomicU8::new(2);
+static HRTF: AtomicBool = AtomicBool::new(false);
 
 /// The layout the 3D voices are panned to. Voices read it when they start; it is set once,
 /// before the first voice, from the settings and the device.
 pub(crate) fn layout() -> Layout {
+    if HRTF.load(Ordering::Relaxed) { Layout::Binaural } else { output_layout() }
+}
+/// The device's layout the mix is played in: [`layout`], or stereo in the headphone mode.
+pub(crate) fn output_layout() -> Layout {
     Layout::from_channels(u16::from(CHANNELS.load(Ordering::Relaxed)))
 }
 pub(crate) fn set_layout(layout: Layout) {
-    CHANNELS.store(layout.channels() as u8, Ordering::Relaxed);
+    let binaural = layout == Layout::Binaural;
+    HRTF.store(binaural, Ordering::Relaxed);
+    let output = if binaural { Layout::Stereo } else { layout };
+    CHANNELS.store(output.channels() as u8, Ordering::Relaxed);
+}
+
+/// The layout for `[sound] speakers` and `[sound] hrtf`: the headphone mode only on a stereo
+/// output (on speakers it would place sounds wrongly), otherwise the speakers' layout.
+pub(crate) fn choose_output(speakers: &str, hrtf: bool) -> Layout {
+    let layout = choose_layout(speakers);
+    if !hrtf {
+        return layout;
+    }
+    if layout == Layout::Stereo {
+        return Layout::Binaural;
+    }
+    println!("audio_output version=1 hrtf=ignored reason=not_stereo layout={}", layout.name());
+    layout
 }
 
 /// `[sound] speakers`: `auto` (the default device's layout), `stereo`, `quad`, `5.1`, `7.1`.
@@ -72,7 +99,7 @@ pub(crate) fn centre() -> Gains {
     layout().gains([0.; 3])
 }
 
-/// `mixer` set to mix the output layout's channels (`set` is its `set_channels`).
+/// `mixer` set to mix the 3D voices' layout's channels (`set` is its `set_channels`).
 pub(crate) fn with_channels<M>(mut mixer: M, set: fn(&mut M, usize)) -> M {
     set(&mut mixer, layout().channels());
     mixer
@@ -83,35 +110,65 @@ pub(crate) static WET: LazyLock<Bus> = LazyLock::new(|| Bus::new(1));
 
 /// The recording tap (developer switch GRID_AUDIO_RECORD=DIR), in the output's channels.
 pub(crate) static RECORD: LazyLock<Option<Bus>> =
-    LazyLock::new(|| crate::dev::var("GRID_AUDIO_RECORD").ok().map(|_| Bus::new(layout().channels())));
+    LazyLock::new(|| crate::dev::var("GRID_AUDIO_RECORD").ok().map(|_| Bus::new(output_layout().channels())));
+
+/// The headphone mode's virtual-speaker bus: the 3D voices' frames, rendered by [`binaural`].
+pub(crate) static BINAURAL: LazyLock<Bus> = LazyLock::new(|| Bus::new(grid_tools::binaural::CHANNELS));
 
 /// Interleaves one voice's frames in its channel count and feeds the sends.
 pub(crate) struct Out {
+    /// The frame's channels (the panned layout's).
     channels: usize,
+    /// The samples the voice plays per frame: `channels`, or 2 (silent) when the frame goes
+    /// to the [`BINAURAL`] bus instead.
+    outputs: usize,
+    binaural: Option<Cursor>,
     frame: Gains,
     next: usize,
     wet: Cursor,
     record: Cursor,
 }
 impl Out {
-    /// A 3D voice in the output layout.
+    /// A 3D voice in the panned layout.
     pub(crate) fn spatial() -> Self {
-        Self::with_channels(layout().channels())
+        let layout = layout();
+        let mut out = Self::with_channels(layout.channels());
+        if layout == Layout::Binaural {
+            out.outputs = output_layout().channels();
+            out.next = out.outputs;
+            out.binaural = Some(Cursor::default());
+        }
+        out
+    }
+    /// A voice played in the device's layout, not panned to the headphone mode's virtual
+    /// speakers (the reverb's return).
+    pub(crate) fn bed() -> Self {
+        Self::with_channels(output_layout().channels())
     }
     /// A voice with its own channel count (stereo HUD, speech and music).
     pub(crate) fn with_channels(channels: usize) -> Self {
         let channels = channels.clamp(1, MAX_CHANNELS);
-        Self { channels, frame: [0.; MAX_CHANNELS], next: channels, wet: Cursor::default(), record: Cursor::default() }
+        Self {
+            channels,
+            outputs: channels,
+            binaural: None,
+            frame: [0.; MAX_CHANNELS],
+            next: channels,
+            wet: Cursor::default(),
+            record: Cursor::default(),
+        }
     }
+    /// The frame's channels.
     pub(crate) fn channels(&self) -> usize {
         self.channels
     }
+    /// The channels the voice plays.
     pub(crate) fn channel_count(&self) -> ChannelCount {
-        ChannelCount::new(self.channels as u16).unwrap()
+        ChannelCount::new(self.outputs as u16).unwrap()
     }
     /// Whether the next sample starts a new frame.
     pub(crate) fn frame_due(&self) -> bool {
-        self.next >= self.channels
+        self.next >= self.outputs
     }
     /// The next interleaved sample; `frame` gives the next frame (its channel values and its
     /// reverb send) when one is due, `None` to end the voice.
@@ -123,11 +180,14 @@ impl Out {
             if wet != 0. {
                 WET.add(&mut self.wet, &[wet]);
             }
-            if let Some(record) = &*RECORD {
+            if let Some(cursor) = &mut self.binaural {
+                // The renderer voice plays (and records) it.
+                BINAURAL.add(cursor, &self.frame[..self.channels]);
+            } else if let Some(record) = &*RECORD {
                 record.add(&mut self.record, &self.frame[..self.channels]);
             }
         }
-        let value = self.frame[self.next];
+        let value = if self.binaural.is_some() { 0. } else { self.frame[self.next] };
         self.next += 1;
         Some(value)
     }
@@ -362,7 +422,9 @@ mod tests {
         let mut k = 0.;
         let mut frame = || {
             k += 1.;
-            Some(([k, 10. * k, 100. * k, 7., 7., 7., 7., 7.], 0.))
+            let mut gains = [7.; MAX_CHANNELS];
+            gains[..3].copy_from_slice(&[k, 10. * k, 100. * k]);
+            Some((gains, 0.))
         };
         let got: Vec<f32> = (0..6).map(|_| out.sample(&mut frame).unwrap()).collect();
         assert_eq!(got, [1., 10., 100., 2., 20., 200.]);
@@ -376,5 +438,79 @@ mod tests {
         assert_eq!(choose_layout(" 5.1 "), Layout::Surround51);
         assert_eq!(choose_layout("7.1"), Layout::Surround71);
         assert_eq!(front([0.5, 0.25])[..3], [0.5, 0.25, 0.]);
+    }
+}
+
+/// Installs the output stage's own voices: the recorder (GRID_AUDIO_RECORD) and, in the
+/// headphone mode, the binaural renderer.
+pub(crate) fn install(app: &mut bevy::prelude::App) {
+    record::install(app);
+    binaural::install(app);
+}
+
+/// The headphone mode's renderer voice: takes the [`BINAURAL`] bus and plays
+/// `grid_tools::binaural::Renderer`'s two ear signals (and records them).
+pub(crate) mod binaural {
+    use super::*;
+    // bevy's prelude also has an `Out`.
+    use super::Out;
+    use bevy::{audio::AddAudioSource, prelude::*};
+    use grid_tools::binaural::{CHANNELS as SPEAKERS, Renderer};
+
+    #[derive(Asset, TypePath)]
+    pub(crate) struct Headphones;
+    pub(crate) struct Decoder {
+        renderer: Renderer,
+        out: Out,
+    }
+    impl Iterator for Decoder {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            let Self { renderer, out } = self;
+            out.sample(|| {
+                let mut speakers = [0.; SPEAKERS];
+                BINAURAL.take(&mut speakers);
+                Some((grid_tools::speaker_pan::front(renderer.process(&speakers)), 0.))
+            })
+        }
+    }
+    impl Source for Decoder {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+        fn channels(&self) -> ChannelCount {
+            self.out.channel_count()
+        }
+        fn sample_rate(&self) -> SampleRate {
+            sample_rate()
+        }
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+    impl Drop for Decoder {
+        fn drop(&mut self) {
+            BINAURAL.stop();
+        }
+    }
+    impl Decodable for Headphones {
+        type Decoder = Decoder;
+        fn decoder(&self) -> Decoder {
+            Decoder { renderer: Renderer::new(RATE as f32), out: Out::with_channels(2) }
+        }
+    }
+
+    /// Starts the renderer voice in the headphone mode.
+    pub(crate) fn install(app: &mut App) {
+        if layout() != Layout::Binaural {
+            return;
+        }
+        app.add_audio_source::<Headphones>().add_systems(
+            Startup,
+            |mut commands: Commands, mut assets: ResMut<Assets<Headphones>>| {
+                commands.spawn((AudioPlayer(assets.add(Headphones)), PlaybackSettings::ONCE));
+            },
+        );
+        println!("audio_output version=1 hrtf=on speakers={SPEAKERS} rate={RATE}");
     }
 }

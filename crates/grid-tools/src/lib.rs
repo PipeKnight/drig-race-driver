@@ -3,6 +3,7 @@ pub mod ambience_audio;
 pub mod audio_bus;
 pub mod audio_mix;
 pub mod audio_pacing;
+pub mod binaural;
 pub mod ai_driver;
 pub mod ai_pacing;
 pub mod body_deformation;

@@ -80,8 +80,8 @@ impl Decodable for ReverbSource {
         Decoder {
             reverb: Reverb::new(voice_out::RATE),
             messages: self.messages.lock().ok().and_then(|mut m| m.take()),
-            out: Out::spatial(),
-            spread: spread(voice_out::layout()),
+            out: Out::bed(),
+            spread: spread(voice_out::output_layout()),
             count: 0,
         }
     }
@@ -143,7 +143,7 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
         println!(
             "reverb_audio version=1 event=queued rate={} layout={}",
             voice_out::RATE,
-            voice_out::layout().name()
+            voice_out::output_layout().name()
         );
     }
 }

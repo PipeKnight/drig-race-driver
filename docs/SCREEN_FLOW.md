@@ -120,7 +120,7 @@ The difficulty's star level sets the AI's ratio `flashback::AI_RATIOS` (0.506 �
 ### 3.2 DRIG
 
 - The event menu shows Difficulty and Grid Position after the AUTHORED rows, before Continue (`event_menu.rs`). AUTHORED placement: the original asks on the Race Options screen after the event screen, but DRIG builds the grid before the race process opens its front end, so the choice is made one screen earlier. Labels come from the language file.
-- Difficulty is offered for every event with AI (not Time Trial), levels Basic … Extreme. Ninja stays locked: its unlock (`unlockedDifficulty`) is not ported. The profile writes `[ai] difficulty = AI_RATIOS[level]`; Normal (0.606) is the launchers' value.
+- Difficulty is offered for every event with AI (not Time Trial), levels Basic … Extreme. Ninja is offered once the career save has it unlocked (`Career::unlocked_difficulties`: the top rank's International head-to-head won, CAREER_RESEARCH; F1134). The profile writes `[ai] difficulty = AI_RATIOS[level]`; Normal (0.606) is the launchers' value.
 - Grid Position is offered for the events with a grid of the player's choice: race, series, drift battle, Le Mans and demolition derby. A touge pair keeps the player behind (`grid_position = back`).
 - `[drive] grid_position` takes `front`, `middle`, `back`, `random` or a slot number (`settings::GridOption`). The race places the option with the 0x5B60F0 rule once the field is known; Random draws from the series seed (`GRID_SERIES_SEED`, `[game] series_seed`, else the clock). The Le Mans grid gets the same option value.
 - The choice is saved in `[event] difficulty` and `[event] grid` and carries over between event types.
@@ -129,7 +129,7 @@ The difficulty's star level sets the AI's ratio `flashback::AI_RATIOS` (0.506 �
 ## 4. Checks
 
 - Unit tests in `transition.rs`: the curve, the durations, the frame cap, repeated leaves, marker parsing, the marker a hand-off passes on, the window shown before `Last`, the bars' shares, the ring filling and emptying, and "Loading" waiting for the bars.
-- Unit tests in `event_menu.rs` and `settings.rs`: the Race Options defaults, order, Ninja lock, saved keys, the profile's AI ratio and grid value, and the 0x5B60F0 slots.
+- Unit tests in `event_menu.rs` and `settings.rs`: the Race Options defaults, order, Ninja lock and unlock, saved keys, the profile's AI ratio and grid value, and the 0x5B60F0 slots.
 - `tools/menu_loop_smoke.ps1` drives the real path in interactive windows: launcher race → results → (hand-off) menu → Go → race → results → menu → quit, exit 0, with the menu's sound source and a window shot from every screen. `-FrontEnd host` (the default) checks the one-window host the owner plays: the hand-off into it (`event=handoff_ready`) and its `attach`/`exit` screen changes. `-FrontEnd processes` checks the per-screen hand-offs. `-CheckOnly` re-checks an earlier run's log.
 - `hud_sound` unit test: the loading cues sound on the overlay's edges only.
 - The build gate's `menu-default` smoke still covers the menu → race start.

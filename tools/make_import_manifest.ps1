@@ -18,6 +18,7 @@
 #   grid-import 1
 #   version <sha256 of the lines below>
 #   <size>\t<sha256>\t<path relative to the GRID folder>
+#   <size>\t<sha256>\tgrid.exe (GOG alternative, outside the installed-data version)
 param(
     [string]$GameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Grid',
     [switch]$Check,
@@ -40,15 +41,28 @@ try {
         Sort-Object -Property Path -CaseSensitive
     $lines = New-Object System.Text.StringBuilder
     $bytes = [long]0
+    # F1085 pins the supported executables in grid-tools/src/private_parameters.rs.
+    $steamSize = 14476288
+    $steamHash = 'dd7b0933abf0d421bec3fa6f123319d3d3cc7221e5ef82b7a1201c3d1979e48f'
+    $gogSize = 4199424
+    $gogHash = '40350b08351e2968c6bee9bfd4d492fa14f34f643d9433301d8a6538e2996dc4'
     foreach ($entry in $files) {
         $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.File.FullName).Hash.ToLower()
         $bytes += $entry.File.Length
-        [void]$lines.Append("$($entry.File.Length)`t$sha`t$($entry.Path)`n")
+        if ($entry.Path -ceq 'grid.exe') {
+            if (!(($entry.File.Length -eq $steamSize -and $sha -eq $steamHash) -or
+                  ($entry.File.Length -eq $gogSize -and $sha -eq $gogHash))) {
+                throw 'grid.exe is not a supported Steam or GOG build'
+            }
+            [void]$lines.Append("$steamSize`t$steamHash`tgrid.exe`n")
+        } else {
+            [void]$lines.Append("$($entry.File.Length)`t$sha`t$($entry.Path)`n")
+        }
     }
     $sha256 = [Security.Cryptography.SHA256]::Create()
     $version = -join ($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines.ToString())) | ForEach-Object { $_.ToString('x2') })
     $out = Join-Path $root 'android\app\src\main\assets\grid-import\import.txt'
-    $text = "grid-import 1`nversion $version`n" + $lines.ToString()
+    $text = "grid-import 1`nversion $version`n" + $lines.ToString() + "$gogSize`t$gogHash`tgrid.exe`n"
     if ($Check) {
         $committed = if (Test-Path -LiteralPath $out) { [IO.File]::ReadAllText($out) -replace "`r`n", "`n" } else { '' }
         if ($committed -ne $text) {

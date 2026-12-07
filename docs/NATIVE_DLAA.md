@@ -432,3 +432,144 @@ The fixture constrains the geometry, motion, camera, opacity and scene.
 Ordinary rendering still requires efficient source-role selection, matched
 depth/coverage for cutout surfaces, transparent occlusion and motion
 integration. The experimental passes and captures are private. See G391.
+
+## Ordinary DLAA coverage and remaining work (7 December 2026)
+
+The Windows DLAA path uses authored opaque aerial meshes from the same
+source-part data for player and opponent cars. Before NVIDIA reconstruction,
+the renderer extracts eligible draws from the active view's colour and
+depth/velocity phases. It restores those phase entries after the main pass.
+An unjittered depth-tested 4× companion supplies the current coverage.
+The composite after reconstruction preserves the actual coverage mask
+and replays eligible transparency against that depth. Full smoke uses the
+ordinary optical draw. Reduced smoke uses the same smoke shaders with depth
+reduced from the companion. Admission verifies the active view, attachments,
+dimensions, material bins and prepared pipelines. The ordinary draw remains
+available when the companion cannot submit. A change in the admitted input
+requests a DLAA history reset. Existing camera and restart resets continue
+to apply.
+
+The glazing pass samples opacity in authored UV space. It supplies motion
+from the nearest transmitting pane where the pane itself dominates the
+pixel and keeps the original scene depth. Other transparent surfaces retain
+their established path. The background pass restores a bounded part of the
+current background that becomes visible through foreground coverage. This
+uses the native motion/depth convention and also leaves the main depth
+unchanged. All three corrections are part of ordinary supported DLAA.
+The evaluation here uses display resolution for both reconstruction input
+and output.
+
+### Verification
+
+The qualified offline Cargo candidate was `e872483f` on `4fcc141d`,
+with Rust 1.99.0, features `dlaa,paint-specular`, and the SDK 310.5.3 Windows
+x64 runtime (SHA-256 `8707e53b26c68c606b98bf31c223485ff30d310a261b1a36d48b2eaabc1507ec`).
+The executable SHA-256 was
+`48e84f3202e3c456458f689e2f821b79810389ab0bb0ce37ebff4937bd5ade14`.
+All six matched offscreen pairs used the ordinary renderer, identical
+frame requests and positive native GPU dispatch timing. Qualifying cases
+covered two Donington turns in 300 consecutive frames, Lacetti side
+smoke (96), damaged BMW glass and smoke at Shibuya (72), Mazda at Le Mans
+(30), the Detroit fence in smoke (35), and camera changes/restart (288).
+Both camera arms recorded the same six view changes and one restart reset.
+On the five selected antenna checkpoints, the current and earlier corrected
+shaft crop differed by at most one RGB code at p99. The older corrected
+shape removed both lateral copies. The missing-runtime Vulkan fallback with
+Enhanced graphics matched forced SMAA byte-for-byte, with no native
+dispatch. Timing from fixed-rate offscreen captures does not measure FPS
+in the game window.
+
+The same executable also passed the ordinary Vulkan window check at
+1280×720. The real menu entered a Donington race, native DLAA was
+prepared, the test recorded the first-turn interval, changing camera and
+restarting both reset the DLAA history, and the application closed
+normally. The prime evidence is
+`visible-menu-20261206T232810625Z/result.json` in the candidate directory.
+
+Private evidence lives in
+`local/graphics/dlaa-ordinary-resume01/stock-thin-release-e872483f/`,
+including `build.json`, `qualification/`, `remus/` and
+`smaa-fallback/result.json`. The user accepted the displayed REMUS motion
+pair and the appearance of the fence and smoke controls on 7 December.
+The private controlled front/behind overlap fixtures are in
+`stock-thin-release-c93d0343/AerialSmoke/` (Full) and
+`stock-thin-release-4df1e8c0/reduced-smoke/` (Automatic Reduced), under
+the same evidence root. The fixture particle is absent from production.
+
+### Residuals and follow-up
+
+- **Glass lettering and heater lines.** The current strokes are sharper and
+  have more contrast than the linear-light 1080p SMAA reference reduced to
+  720p. Across the two matched intervals (26 and 27 frames), the temporal
+  difference at comparable contrast goes from 8.11 to 7.47 and from 5.06 to
+  3.80 intensity codes at the reported p90. Without contrast matching, it
+  goes from 8.87 to 16.37 and from 5.78 to 10.31. Three separate 4K samples
+  of the earlier glazing-only build also showed improved contour alignment
+  at matched contrast and larger absolute differences. These are measurements
+  of different properties. The stronger strokes and less distinct heater
+  lines are visible in magnified review. Neither metric alone is a verdict
+  on motion quality.
+- **Interactions between passes.** On the same late interval and executable,
+  glazing alone gives temporal p90 6.34 absolute and 3.60 at matched
+  contrast. Adding background recovery while holding thin coverage disabled
+  gives 6.41 and 3.61. Keeping thin coverage and disabling background
+  recovery gives 10.28 and 3.80. This localizes the larger contrast
+  difference to the thin coverage route. The companion was continuously
+  composed during the selected interval. The exact cause inside that route
+  is still open. To investigate, compare the ordinary camera with the
+  companion idle, then with phase extraction on and final composition
+  bypassed for capture. Record the native colour, depth, motion and reset
+  state before reconstruction, then compare the coverage alpha mask and
+  final HDR against the glazing-only run. Determine whether the divergence
+  starts before reconstruction or at composition before changing filters
+  or material opacity. Recheck both lettering ends in motion along with
+  foreground smoke and both antenna turns. Use the same input poses and
+  report raw and contrast-matched results together. See
+  `remus/isolation/result.json`.
+- **Thin geometry outside the tested conditions.** One subpixel shaft can
+  still vary in strength along its length. Five isolated 4K SMAA frames
+  with identical player poses also show light and dark shaft sections, and
+  parts of the fine structure are stronger at 4K. Those shots do not certify
+  presentation interpolation. Further work should capture both 4K and
+  normal output in motion with matched timing, then improve current sample
+  coverage only if a discontinuity survives that comparison. Validate
+  multiple cars, views, lengths and distances. The companion currently
+  admits a single compatible perspective view and falls back when shadowed
+  local lights or unsupported transmission prevent matching the optical
+  pass. These cases may still show the original temporal behaviour.
+- **Fences and smoke.** At Detroit tick 495 in the prototype series, bright
+  points over the wire varied with the exact source coverage. The ordinary
+  build's fence lives in its regular primary draw, so point counts from a
+  separate HDR receiver cannot be applied to it. The user accepted the
+  visible fence and smoke comparison. If a repeat shows sparkling, capture
+  the current wire alpha, background before and after reconstruction, and
+  the same local pixels over several frames around occlusion and reset.
+  Keep the actual smoke depth ordering and avoid using wire thickness to
+  hide a coverage error.
+- **Measured cost.** The companion shades current eligible samples and
+  generates scene depth at 4×. Record real presentation frame time and GPU
+  timings with and without the route over the same longer interactive run,
+  including active smoke and heavy scenery. Use quiet-machine timing.
+  Preserve the checked depth and transparency behaviour when evaluating
+  cheaper depth or a tighter draw region.
+- **Camera transitions.** In the offscreen camera and restart run the
+  biggest paired whole-frame delta is p99 24 codes at t216, concentrated
+  on trackside and distant edges. The older corrected aerial build
+  reproduces that peak and differs from the current corrected build by
+  zero at p99 on five nearby checkpoints. The normal window successfully
+  resets history on camera change and restart. If a repeat shows a visible
+  flash, align actual render frames and log the companion admission and
+  history resets around the peak. See
+  `qualification/camera-restart/max-camera-frame-delta.png` and
+  `qualification/frame-delta-summary.json`.
+- **DLSS Super Resolution.** The current NVIDIA runtime, motion/depth
+  preparation, history events and fallback are reusable. Native DLAA
+  explicitly checks that render and output sizes agree. For a first
+  upscaling mode, choose the runtime's recommended Quality input size.
+  Keep independent input/output extents throughout the depth, motion,
+  composition and display code. Audit jitter and vector units against
+  render size and the coverage buffers against the stage at which they are
+  applied. Check texture LOD bias, HUD output resolution, window resize,
+  camera cuts, smoke, antennae, glazing, fences and fallback. Measure
+  actual performance and compare captures before offering additional
+  quality modes. See the [NVIDIA DLSS integration guide](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md).

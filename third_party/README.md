@@ -75,6 +75,34 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     before it. It needs a GPU and runs in prepush's full tier.
   - Upgrading Bevy: drop it if upstream finishes encoders in parallel itself; otherwise re-apply
     it and check that every pending encoder still goes through `take`.
+- Patched again (F1111 step 5, owner decision OWNER_QUEUE Q31): a persistent pipeline cache.
+  - `src/render_resource/drig_pipeline_cache.rs` (new): when the app has named a folder
+    (`drig_set_pipeline_cache_dir`) and the device has `Features::PIPELINE_CACHE` (wgpu 29:
+    Vulkan only), `DiskCache::open` creates one `wgpu::PipelineCache` from
+    `<folder>/<wgpu::util::pipeline_cache_key>.bin` and prints a `pipeline_cache status=` line.
+    The file is DRIG's header (magic `DRIGPC01`, payload length, FNV-1a hash, adapter
+    fingerprint) and wgpu's `get_data` payload; a bad magic, length, hash or fingerprint discards
+    it, wgpu's own header check falls back to an empty cache with `fallback: true`, and a
+    validation error on creation (inside an error scope) also starts empty. After 2 s without a
+    newly finished pipeline, the data is written on a background thread to a temporary file that
+    is renamed over the old one. `drig_pipeline_cache_status` and `drig_pipeline_cache_saves`
+    are for the test. Re-exported from `src/render_resource/mod.rs`.
+  - `src/render_resource/pipeline_cache.rs`: `PipelineCache` holds the `DiskCache`, passes its
+    cache to both pipeline creation sites (upstream `cache: None`), counts finished pipelines and
+    calls `DiskCache::frame` at the end of `process_queue`.
+  - DRIG sets the folder to `<data dir>/pipeline-cache` (`texture_upload.rs`
+    `render_creation`); `GRID_PIPELINE_CACHE=0` (dev builds) is the upstream path with no cache,
+    and another value names the folder. Metal, DX12 and GLES print `status=unsupported` and run as
+    upstream; macOS keeps its own shader cache.
+  - Why: a new executable or a cleared driver cache compiles every pipeline again at the first
+    loading screen (docs/PIPELINE_WARMUP.md 2.4).
+  - Test: `crates/grid-app/tests/pipeline_cache_file.rs` starts four headless apps in one
+    process: no file (`missing`, then one written), `loaded`, then a garbage file (`bad_magic`)
+    and a flipped payload byte (`bad_hash`), each rejected, rendered past and rewritten. It needs
+    a GPU and runs in prepush (`--include-ignored`).
+  - Upgrading Bevy: drop it if upstream passes a persistent pipeline cache itself; otherwise
+    re-apply the module and the five `pipeline_cache.rs` changes listed above (`drig_disk`,
+    `drig_finished`, `drig_cache`).
 
 ## wgpu-core 29.0.4
 

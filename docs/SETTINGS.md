@@ -45,6 +45,8 @@ Grammar:
 | `[ai]` | `difficulty` (0..1 or `normal`), `catchup` (`on` = `rd_{star+1}_star` of the difficulty, `touge` = its `_touge` variant, an explicit `rd_N_star`, `off`), `choreographer`, `mistakes` (`on`/`off`) | 0.606, `on` (`rd_2_star`), on, on (AI_DRIVER_PORT.md, "Mistakes, failures and race pacing") | `--ai` |
 | `[sound]` | `effects` | 0..100, percent (default 100): the pause menu's Effects Volume, engine and tyre sound | none |
 | | `speech`, `music` | 0..100, percent (default 100): the pause menu's Speech and Music Volume, saved for later (the port plays no speech or music yet) | none |
+| | `speakers` | `auto` (default: the output device's layout), `stereo` (also `headphones`), `quad`, `5.1`, `7.1` ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §40) | none |
+| | `hrtf` | `on` / `off` (default): the optional binaural headphone mode, "3D headphones (HRTF)" in the pause menu's Sound Setup. Stereo output only (ignored with a log line otherwise); takes effect at the next race start ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §43) | none |
 | `[front_end]` | `show` | `on` (default) / `off`: the Race Options front end with Driver Aids before the race ([DRIVER_AIDS.md](DRIVER_AIDS.md)); never shown for scripted or autopilot runs | none |
 | `[front_end]` | `event_menu` | `on` (default) / `off`: Android starts in the event menu ([EVENT_MENU.md](EVENT_MENU.md)); off = the old direct start. The desktop opens the menu with `--menu` only | none |
 | `[event]` | `type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`, `difficulty`, `grid`, `livery` | the event menu's last choice, written by the menu and read only by it ([EVENT_MENU.md](EVENT_MENU.md)) | none |
@@ -95,7 +97,7 @@ Notes:
 - The `GRID_*` diagnostic variables are still read on desktop as the base that `[diagnostics]` overrides, so the research commands recorded in other docs keep working. No runtime code reads environment variables any more except through `settings::Diagnostics::from_env` (tests still use `GRID_GAME_ROOT` and the private-file variables).
 - The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe sha256=…`.
 
-The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from the `[sound]`, `[osd]` and `[input]` values. Since F480 it saves them in `<data dir>/settings.ini` whenever a settings screen is left, like the original's profile autosave. It writes `[sound] effects` and the `[osd]` Screen Setup keys, plus the `[input]` dead zones and saturations after the Advanced screen. The pre-race Race Options **Video** screen (AUTHORED, F390) changes `[osd] fps` and the `[video]` keys and saves them in `<data dir>/settings.ini` when it is left, keeping the other keys and comments.
+The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from the `[sound]`, `[osd]` and `[input]` values. Since F480 it saves them in `<data dir>/settings.ini` whenever a settings screen is left, like the original's profile autosave. It writes `[sound] effects`, `speech`, `music` and `hrtf`, the `[osd]` Screen Setup keys, plus the `[input]` dead zones and saturations after the Advanced screen. The pre-race Race Options **Video** screen (AUTHORED, F390) changes `[osd] fps` and the `[video]` keys and saves them in `<data dir>/settings.ini` when it is left, keeping the other keys and comments.
 
 Example `local/settings.ini`:
 
@@ -188,7 +190,7 @@ The launchers are the owner's test fixtures (backlog row 133). They stay in the 
 
 ### Player flags (backlog row 134)
 
-These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the menu window, as `launchers/Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs).
+These flags are the stable player command line. `--help` prints them, and third-party launchers may rely on them. With no flags, or with player flags only, the program opens the front end: the main menu (GRID World, Race Day, Exit; `front_end_host::run_main_menu`), as `launchers/Play GRID.cmd` does (`player::start`, crates/grid-app/src/player.rs). On Android, which has no career yet, Race Day is the first screen.
 
 | Flag | Meaning | Settings key |
 |---|---|---|
@@ -198,16 +200,16 @@ These flags are the stable player command line. `--help` prints them, and third-
 | `--resolution WxH` | window size (default 1280x800); in full screen the display's size is used | `[video] resolution = WxH` |
 | `--render-height H` | render scale: `auto`, `native` or 240-4320 rows | `[video] render_height` |
 | `--quality Q` | quality preset `off \| low \| medium \| high \| ultra`; today it sets the shadow quality (default `high`) | `[video] shadows` |
-| `--race` | skip the menu and start the event last chosen in it (or the default event) | - |
+| `--race` | skip the menus and start the event last chosen on Race Day (or the default event); leaving the race returns to Race Day, and Back there to the main menu | - |
 | `--track ROUTE` | start a race on that route; a route path (`tracks/europe/donington/route_0`), a path part (`donington`, first route) or a venue name as `--list-tracks` prints it; implies `--race` | - |
-| `--career` | open the career screen instead of the event menu | - |
+| `--career` | open GRID World (the career) directly instead of the main menu | - |
 | `--list-tracks` | print the menu's routes (`menu_route route=… venue=… events=…`) | - |
 | `--skip-intro` | accepted for launchers; DRIG has no intro | - |
 | `--version`, `--help` | print the version or the help | - |
 
 The window, resolution, render-height and quality flags are applied after the settings files as an override layer (`player::overrides`, applied by `settings::load`). They therefore reach every screen and race the menu starts, and they are not written to `settings.ini`. `--race` and `--track` use the menu's normal start: the event menu presses Continue at once with the saved event and the route replaced. The race then writes `event-menu.ini` like a menu start, and leaving the race returns to the menu.
 
-Any other flag selects the developer command line (`--menu`, `--route`, `--drive`, `--render`, the profiles, …). A developer build lists those flags with `--help-dev`. The player build still accepts the ones the menu passes to its own screens.
+In a developer build any other flag selects the developer command line (`--menu`, `--route`, `--drive`, `--render`, the profiles, …), which `--help-dev` lists. The player build accepts only the flags above (row 133): any other argument, developer or unknown, or a flag without its value, stops it with exit code 2 and one line such as `DRIG: --menu is not a player flag. …` (in the run log when no terminal started it), so nothing takes a developer path silently. Its menu, career and races run in one process and pass no developer flags to themselves; the multi-process runners (`GRID_FRONT_END=processes`) exist only in developer builds. A `-psn_…` argument from older macOS Finder versions is ignored.
 
 ### Player build and developer build (backlog rows 130 and 132)
 
@@ -219,11 +221,12 @@ The `dev-tools` Cargo feature of grid-app is on by default. The owner's builds, 
 
 - It reads no diagnostic `GRID_*` environment variable (`dev::var`, crates/grid-app/src/dev.rs). The variables it still reads are the ones the program passes to its own child processes (`GRID_SERIES_EXPERIMENTAL`, the screen hand-off variables in transition.rs) and the smoke switches `GRID_MENU_AUTO` / `GRID_MENU_LOOPS` ([EVENT_MENU.md](EVENT_MENU.md)). Every run takes the default path.
 - It ignores the `[diagnostics]` settings section and logs `settings_diagnostics ignored=N`.
+- It accepts only the player flags and refuses every other argument (above).
 - On Windows it is a GUI program, so starting it opens no console window. When a terminal starts it, `--help`, `--version` and `--list-tracks` print to that terminal.
 
 `tools\release_playable.ps1` builds both variants: the developer prototype (`update_prototype.ps1`) and, in its `player` step, the player exe packaged into the release draft folder (`-NoPlayer` skips it). The APK scripts already build both: `build_android.ps1` the developer APKs, `package_android.ps1` the player APK.
 
-Still in the player build: the developer flags (they need a command line and change nothing in a menu start), the CPU lap timers behind the frame split (one `Instant` per lap), and the per-tick race log lines, which go to the run log.
+Still in the player build: the code behind the developer flags (unreachable there, see above), the CPU lap timers behind the frame split (one `Instant` per lap), and the per-tick race log lines, which go to the run log.
 
 ### Run logs (backlog row 130, owner decision 2026-11-25: the same everywhere)
 

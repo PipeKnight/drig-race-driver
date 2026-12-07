@@ -48,6 +48,11 @@ pub trait MaterialExtension: Asset + AsBindGroup + Clone + Sized {
         None
     }
 
+    /// Also route this extension through the ordered transmission phase.
+    fn reads_view_transmission_texture(&self) -> bool {
+        false
+    }
+
     /// Controls if the prepass is enabled for the Material.
     /// For more information about what a prepass is, see the [`bevy_core_pipeline::prepass`] docs.
     #[inline]
@@ -345,6 +350,7 @@ impl<B: Material, E: MaterialExtension> Material for ExtendedMaterial<B, E> {
 
     fn reads_view_transmission_texture(&self) -> bool {
         B::reads_view_transmission_texture(&self.base)
+            || E::reads_view_transmission_texture(&self.extension)
     }
 
     fn enable_prepass() -> bool {

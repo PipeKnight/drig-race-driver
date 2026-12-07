@@ -9,6 +9,8 @@ The rules (owner, 2026-11-24 and 2026-12-02):
 - `DiRT.exe` may be run, but only for this DLL check, and only from a mirror; the install stays untouched.
 - Evidence stays under ignored `local/dirt1/`.
 
+**Status (2026-12-02, after the study).** The owner removed the DiRT 1 install and the GOG GRID install on 2026-12-02. Their mirrors were deleted ([F1115](../log/F1115.md)), so a retest of either needs a reinstall. Last verified: the release v0.3.1 DLL on GOG GRID and Steam GRID ([F1110](../log/F1110.md)), and the `cpu_cores` fix on DiRT 1 with the tested local build (3.6). Neither release DLL, v0.3.0 or v0.3.1, was ever run on DiRT 1.
+
 Markers: **[O]** is an observation from the files or a run. **[I]** is an interpretation that they do not prove.
 
 ## 1. The install [O]
@@ -128,7 +130,7 @@ The DLL's log, with `log=1`, shows that it loaded and what it did. It reported `
 
 ### 3.6 Core-count fix moved into the DLL (2026-12-02)
 
-The owner asked for the manual XML edit to become a DLL option. Branch `cpu-cores` of the owner's fork [PipeKnight/dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/cpu-cores), commit `53aaeed` (not on main, no release yet).
+The owner asked for the manual XML edit to become a DLL option. Branch `cpu-cores` of the owner's fork [PipeKnight/dirt-d3d9-sortmodes](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/cpu-cores), commit `53aaeed`, merged into main and published as [release v0.3.0](https://github.com/PipeKnight/dirt-d3d9-sortmodes/releases/tag/v0.3.0) on 2026-12-02.
 
 **Where the count comes from [O, Ghidra, throwaway project under `local/dirt1/re/`].** DiRT 1.2.0.0 reads `dwNumberOfProcessors` from its single `GetSystemInfo` import, which has many callers:
 - `FUN_009ad1e0` stores it in `DAT_00c8558c`, which the worker setup `FUN_009f0600` uses;
@@ -151,3 +153,38 @@ The hardware-info writer `FUN_007471c0` writes `cores` (string at `0x00aae4b0`).
 R1-grid-off (`cpu_cores=0`) ran 348 s without a crash but stayed behind a Windows Firewall prompt, which the owner answered; R2 replaced it. In every run the registry key was unchanged. After the runs, the DiRT install (14,691 files) and the GRID install (22,375 files) checked as unchanged. Evidence: `local/dirt1/runs/G2-cores-saved`, `G3-cores-fresh`, `local/gridmirror/runs/R1-grid-off`, `R2-grid-off`, `R3-grid-on` (result.txt, logs, window shots; not for publication).
 
 **[I]** Capping the reported processor count replaces both halves of the manual edit: DiRT recomputes the layout on each start and overwrites the saved 8-core config. The manual edit stays in the README as the fallback.
+
+### 3.7 GOG version of GRID (2026-12-02)
+
+The owner asked whether the proxy works with the GOG version of GRID. Install `C:\gog games\race driver grid`, `GRID.exe` SHA-256 `40350B08…6DC4`. It runs without Steam, so the original exe was tested as is. The GOG installer points `HKLM\SOFTWARE\WOW6432Node\Codemasters\GRID` (`path_application`) at the GOG folder and shares the save folder `Documents\Codemasters\GRID` with the Steam version.
+
+**The GOG exe is UPX-packed [O].** Sections `UPX0`, `UPX1`, `.rsrc`; timestamp `0x4ACB716B` (Steam: `0x4ACE02BC`); entry `0x00EA7AC0`. Its header import table is the UPX loader's: 26 entries, one function per DLL plus `LoadLibraryA`, `GetProcAddress`, `VirtualProtect`, `VirtualAlloc`, `VirtualFree` and `ExitProcess`. It names `SHLWAPI!StrStrIA` and `d3d9!Direct3DCreate9`, but not `GetSystemInfo`. The Steam `grid.exe` and `grid-unpacked.exe` list 316 imports, including both. No `activeCodePage` in the manifest. Listing: `local/gog/imports_*.txt` (tool `local/gog/run/peimports.py`).
+
+**[I] Why the v0.3.0 fix misses.** The unpacker fills the game's real import table with `GetProcAddress` after the proxy's `DllMain`. `PatchExeImports` walks only the header table, so it patches the loader's `StrStrIA` slot and logs `wrapped 1 StrStrIA import(s)`, but the game calls the real `StrStrIA`. Display-mode sorting is not affected: the game still loads `d3d9.dll` from its folder and calls `Direct3DCreate9` through the proxy.
+
+**Fix (shared, no exe addresses).** Fork branch [`gog-packed`](https://github.com/PipeKnight/dirt-d3d9-sortmodes/tree/gog-packed), commit `db0b53a`, based on main `53aaeed`. Released as [v0.3.1](https://github.com/PipeKnight/dirt-d3d9-sortmodes/releases/tag/v0.3.1) on 2026-12-02 (owner: "Да, выпускай"): fork main `6782aeb`, Actions run 46874386981, `d3d9.dll` SHA-256 `8ff2f9ce39b68f8d3fe2f4a2d9982d0d0b0145a77452309486c1b4b40ce1c942`. The DLL also patches the exe's `GetProcAddress` import. When a lookup by name or ordinal returns the real `StrStrIA`, `GetSystemInfo` or `GetNativeSystemInfo`, and that fix is on, the caller gets the wrapper. Log lines with `log=1`: `run-time lookups: wrapped 1 GetProcAddress import(s)` and `run-time lookup of StrStrIA: handed out the wrapper`. Unpacked exes are patched exactly as before. CI: `workflow_dispatch` run 46851846196, **success**.
+
+**Tests.** The release v0.3.0 `d3d9.dll` (SHA-256 `707e47e9cc02722727edc664e05f2b707bb9521345bb349747c128f3262cf7da`) and its two ini files were downloaded from the GitHub release and matched `SHA256SUMS.txt` (audit item L42). New DLL: SHA-256 `8a86c372dec0ad5e1cec0b30562b4b4a78a74d35b6cef2859c203f6d44137748`, WinLibs 16.2.0 r2. Ini: the release `d3d9_sortmodes.grid.ini` with `log=1` (only_aspect=16:9, refresh=60). For the fix-off run, it also had `empty_search_fix=0`. All runs used system code page 65001. Each ran from a mirror with junctions (`local/gog/mirror`, `local/gridmirror/mirror`), muted, under the gpu lock with a deadline. Saved settings and the registry key were backed up and restored, and the game was killed at the end.
+
+| Run | Exe | DLL | `empty_search_fix` | Result |
+|---|---|---|---|---|
+| GOG1-rel-fix | GOG `GRID.exe` (packed) | release v0.3.0 | 1 | **Fail**: crash `0xC0000005` in `GRID.exe` at offset `0x0080173f`, 5 s after start (process gone at the 10 s check). Mode sorting worked: 232 modes reduced to 4 |
+| GOG2-fix-packed | GOG `GRID.exe` | `gog-packed` | 1 | **Pass (startup)**: wrapper handed out by the run-time lookup; alive for the full 900 s, no crash. Behind a Windows Firewall prompt the whole time, so no menu input reached it |
+| GOG3-nofix-packed | GOG `GRID.exe` | `gog-packed` | 0 | **Fail as expected** (control): same crash at `0x0080173f`, 20 s after start |
+| S1-steam-packedfix | Steam `grid-unpacked.exe` | `gog-packed` | 1 | **Pass (startup)**: import patched as before, `GetProcAddress` wrap installed; alive 600 s, no crash. Behind the same prompt |
+| GOG4-fix-race | GOG `GRID.exe` | `gog-packed` | 1 | **Pass**: after the owner answered the prompt, menus, then a Race Day race at Okutama for about 3.5 minutes, no crash; stopped by the stop file at 330 s |
+| S2-steam-packedfix-race | Steam `grid-unpacked.exe` | `gog-packed` | 1 | **Pass**: menus, then the same race with a race clock of 3:58, no crash; stopped at 321 s |
+| GOG5-rel031-race | GOG `GRID.exe` | release v0.3.1 (CI build) | 1 | **Pass**: wrapper handed out by the run-time lookup; menus, then a race with the race clock at 2:21, no crash; stopped at 227 s |
+| S3-steam-rel031 | Steam `grid-unpacked.exe` | release v0.3.1 (CI build) | 1 | **Pass (startup)**: import patched, `GetProcAddress` wrap installed; alive 90 s, no crash |
+
+`0x0080173f` is the GOG build's counterpart of the Steam crash at `0x00801796` (3.6, the fork README): the shutdown path after the empty `StrStrIA` name matches. In every run the registry key was unchanged. After the runs, the GOG install (22,388 files) and the Steam install (22,375 files) checked as unchanged (`mirror.py verify` PASS), and the save folder matched its backup. Evidence (local only, not for publication): `local/gog/runs/GOG1-rel-fix`, `GOG2-fix-packed`, `GOG3-nofix-packed`, `GOG4-fix-race`, `local/gridmirror/runs/S1-steam-packedfix`, `S2-steam-packedfix-race`, `local/gog/runs/GOG5-rel031-race`, `local/gridmirror/runs/S3-steam-rel031` (result.txt, window shots, DLL logs, registry exports), the crash dumps in `local/gog/runs/crashdumps/`, and the release files in `local/gog/release-v0.3.0`.
+
+A Windows Firewall prompt for the GOG mirror's exe (`PickerHost FirewallNotificationDialogServer`, from 11:29) kept the foreground during GOG2 and S1. The owner answered it, and GOG4 and S2 then covered menus and a race.
+
+**[I]** With the `gog-packed` DLL both versions run under code page 65001: GOG through the run-time lookup, Steam through the header import table as before. The CI-built v0.3.1 release DLL itself passed on both versions (GOG5, S3; [F1110](../log/F1110.md)).
+
+### 3.8 Installs removed (2026-12-02)
+
+After the v0.3.1 runs the owner deleted `C:\gog games` (GOG GRID) and removed DiRT 1 (`C:\Program Files (x86)\Codemasters\DiRT`); Dirt 3 stays. The mirrors `local/gog/mirror` and `local/dirt1/mirror` were removed: junctions first with `rmdir`, then the copies. Run folders, backups, DLL builds and the fork clone are kept. GOG support of the proxy was last verified with release v0.3.1 ([F1110](../log/F1110.md)). A GOG or DiRT 1 retest needs a reinstall and a new mirror (`mirror.py` in `local/gog/run` and `local/dirt1/run`).
+
+**[O]** The coordinator found that the owner's GRID save folder `Documents\Codemasters\GRID` vanished at 14:11:20, the second `C:\gog games` was deleted. It was restored from the 09:08 backup. The launchers used here no longer delete that folder or restore a fixed old backup. They snapshot the live folder at run start and put that same state back at the end, file by file ([F1115](../log/F1115.md)).

@@ -97,6 +97,8 @@ pub struct Career {
     /// Reputation per region: europe, united_states, japan, international,
     /// le_mans (main_career +0x15F4) [V].
     pub reputation: [i64; 5],
+    /// Most recent regional promotion, for the Last Licence loading fact.
+    pub last_licence_region: Option<Region>,
     /// Season number, starting at 1 (main_career +0x1680) [V].
     pub season_number: i32,
     /// The own team exists (founded when the bank reaches
@@ -150,6 +152,26 @@ pub struct Career {
     pub ebay: super::ebay::Ebay,
     /// The season leaderboards (career +0xB0, docs/CAREER_RESEARCH.md §7).
     pub leaderboards: super::leaderboard::Leaderboards,
+    /// The guest group is due in own-team events of this career rank
+    /// (profile +0x10 + rank index) [V 0x649B70].
+    pub guests_due: [bool; 4],
+    /// The guest group's team has raced in a finished event of this rank
+    /// (profile +0x14 + rank index) [V 0x649B70].
+    pub guests_raced: [bool; 4],
+    /// The player's livery on each team car model (vehicle id -> livery
+    /// number), kept only for a livery a mod supplies (docs/MODS.md
+    /// section 5). [AUTHORED] port addition: the original has no mods;
+    /// without an entry the player races in the team livery.
+    pub mod_liveries: BTreeMap<i32, usize>,
+}
+
+/// What the leaderboard's Hire driver button does ([`Career::leaderboard_hire`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaderboardHire {
+    Unavailable,
+    Rejected,
+    InsufficientFunds,
+    Hire,
 }
 
 impl Career {
@@ -159,6 +181,7 @@ impl Career {
         Self {
             money: 0,
             reputation: [0; 5],
+            last_licence_region: None,
             season_number: 1,
             team_founded: false,
             team_name: String::new(),
@@ -179,6 +202,9 @@ impl Career {
             season: Vec::new(),
             previous_season: Vec::new(),
             lemans_refused: false,
+            guests_due: [false; 4],
+            guests_raced: [false; 4],
+            mod_liveries: BTreeMap::new(),
             head_to_heads: BTreeSet::new(),
             game_completed: false,
             races_won: 0,
@@ -305,10 +331,49 @@ impl Career {
         7 - earned as i32
     }
 
-    /// Licences held, as the "Licences: [VALUE] / [TOTAL]" fact [I]: 7 −
-    /// countdown out of 7.
+    /// Promotion licences earned after the three starter licences.
     pub fn licences(&self, catalogue: &Catalogue) -> i32 {
         7 - self.licence_countdown(catalogue)
+    }
+
+    /// The display count includes the three licences granted at team founding.
+    pub fn licences_held(&self, catalogue: &Catalogue) -> i32 {
+        if self.team_founded { 10 - self.licence_countdown(catalogue) } else { 0 }
+    }
+
+    fn add_reputation(&mut self, catalogue: &Catalogue, region: Region, amount: i64) {
+        let before = self.rank(catalogue, region);
+        self.reputation[region as usize] += amount;
+        let after = self.rank(catalogue, region);
+        if (1..=2).contains(&after) && after > before {
+            self.last_licence_region = Some(region);
+        }
+    }
+
+    /// Locale key for the most recent licence. Older saves can recover a
+    /// regional promotion if only one region has any promotion licences.
+    pub fn last_licence_key(&self, catalogue: &Catalogue) -> Option<String> {
+        if !self.team_founded {
+            return None;
+        }
+        match self.overall_rank(catalogue) {
+            0 => Some("license_rookie".into()),
+            3 => Some("license_international".into()),
+            _ => {
+                let region = self.last_licence_region.or_else(|| {
+                    let mut promoted = [Region::Europe, Region::UnitedStates, Region::Japan]
+                        .into_iter().filter(|&region| self.rank(catalogue, region) != 0);
+                    let only = promoted.next()?;
+                    promoted.next().is_none().then_some(only)
+                })?;
+                let tier = match self.rank(catalogue, region) {
+                    1 => "pro",
+                    2 => "expert",
+                    _ => return None,
+                };
+                Some(format!("license_{tier}_{}", region.key()))
+            }
+        }
     }
 
     /// Garages: 1, 2 after the first licence, 3 after the fourth (0x4DA640)
@@ -352,6 +417,26 @@ impl Career {
         };
         self.tier_open(catalogue, event.tier_id)
             && (!event.head_to_head || self.head_to_heads.contains(&event_id))
+    }
+
+    /// How many difficulty levels the Race Options offer, the
+    /// `unlockedDifficulty` data of every ScreenPreEventOptions screen,
+    /// career and Race Day alike (0x52EAE0 shows Ninja when 0x657280
+    /// returns more than 5) [V]: 5 (Basic..Extreme), and 6 (Ninja) once the
+    /// head-to-head under key (3, 3) of the career's head-to-head map +0x74
+    /// was won (record +0x64). The key is (rank index, region index), so
+    /// (3, 3) is the top rank's International tier (0x4DD090 fills the map
+    /// with ranks 0..2 for the three regions) [V].
+    pub fn unlocked_difficulties(&self, catalogue: &Catalogue) -> usize {
+        let top = catalogue.ranks.iter().map(|r| r.id).max();
+        let won = catalogue
+            .tiers
+            .iter()
+            .filter(|t| !t.driver_offers && t.region == Region::International && Some(t.rank_id) == top)
+            .flat_map(|t| catalogue.tier_events(t.id))
+            .filter(|e| e.head_to_head)
+            .any(|e| self.event_results.get(&e.id) == Some(&0));
+        5 + usize::from(won)
     }
 
     /// The driver offers on show (0x651480, 0x650FA0) [V partial]: three
@@ -666,6 +751,81 @@ impl Career {
         self.hire(h.driver_id, h.signing_fee, h.winnings_percentage)
     }
 
+    /// What the in-season Driver Rankings' Hire driver button
+    /// (`driver_leaderboard_purchase_driver`, button4, 0x546ED0) does for
+    /// the driver `driver_id` (a leaderboard id, [`super::leaderboard::PLAYER`]
+    /// for the player) [V]:
+    /// - [`LeaderboardHire::Unavailable`] for the player, the current team
+    ///   mate (0x4D6300) and before the team takes a team mate (0x4DBE90;
+    ///   [I] the port's [`Career::can_hire`]): the button is greyed and does
+    ///   nothing;
+    /// - [`LeaderboardHire::Rejected`] (`driver_cannot_be_hired`) unless the
+    ///   driver's `can_be_hired` is set, his rank and region rows exist and
+    ///   the player's rank in his region is at least his rank (0x4E1BC0);
+    /// - [`LeaderboardHire::InsufficientFunds`] when the money is below his
+    ///   `signing_fee` (0x4DA830);
+    /// - else [`LeaderboardHire::Hire`] (`hire_confirm`, the team mate
+    ///   screen with the driver chosen).
+    pub fn leaderboard_hire(&self, catalogue: &Catalogue, driver_id: i32) -> LeaderboardHire {
+        if driver_id == super::leaderboard::PLAYER
+            || self.team_mate.as_ref().is_some_and(|t| t.driver_id == driver_id)
+            || !self.can_hire(catalogue)
+        {
+            return LeaderboardHire::Unavailable;
+        }
+        let Some(h) = catalogue.hireable.iter().find(|h| h.driver_id == driver_id) else {
+            return LeaderboardHire::Rejected;
+        };
+        // The rank as its index in the career_rank table (rookie 0).
+        let rank = catalogue.ranks.iter().position(|r| r.id == h.rank_id);
+        let region = Region::from_id(h.region_id).ok();
+        match (rank, region) {
+            (Some(rank), Some(region)) if self.rank(catalogue, region) >= rank => {}
+            _ => return LeaderboardHire::Rejected,
+        }
+        if h.signing_fee > self.money {
+            return LeaderboardHire::InsufficientFunds;
+        }
+        LeaderboardHire::Hire
+    }
+
+    /// The rejection popup's line (`leaderboards_driver_not_hireable_subtitle%d`,
+    /// 0x547050) [V]: 1 once every licence is held (0x4DA670: countdown 0),
+    /// else `draw(1, 4)`, the original's `range` (upper bound exclusive) on
+    /// the career's generator.
+    pub fn rejection_line(&self, catalogue: &Catalogue, draw: impl FnOnce(u32, u32) -> u32) -> u32 {
+        if self.licence_countdown(catalogue) == 0 { 1 } else { draw(1, 4) }
+    }
+
+    /// The guest group races this own-team event (0x638FA0) [V]: the event
+    /// tier's career rank has the group due and the primary team has not
+    /// raced in a finished event of that rank yet.
+    pub fn guests_due_in(&self, catalogue: &Catalogue, event_id: i32) -> bool {
+        catalogue
+            .event(event_id)
+            .and_then(|e| catalogue.tier(e.tier_id))
+            .and_then(|t| catalogue.rank_index(t.rank_id))
+            .is_some_and(|r| self.guests_due[r] && !self.guests_raced[r])
+    }
+
+    /// The guest flags after a finished career event (0x649B70, called by
+    /// the post-event processing 0x676C70 for events, not driver offers)
+    /// [V]: the first finished event of a rank makes the group due; a later
+    /// one whose field had a car of a `primary_key` team (0x647370) marks
+    /// the rank raced.
+    pub fn update_guests(&mut self, catalogue: &Catalogue, rank_id: i32, races: &[RaceResult]) {
+        let Some(r) = catalogue.rank_index(rank_id) else {
+            return;
+        };
+        if !self.guests_due[r] {
+            self.guests_due[r] = true;
+        } else if races.iter().flat_map(|race| &race.order).any(|c| {
+            matches!(c.entrant, Entrant::Ai { team, .. } if catalogue.team_types.get(&team) == Some(&3))
+        }) {
+            self.guests_raced[r] = true;
+        }
+    }
+
     /// Takes a received offer off the car.
     pub fn remove_sponsor(&mut self, offer_id: i32) {
         if self.major_sponsor == Some(offer_id) {
@@ -870,6 +1030,31 @@ pub fn apply_event_in_classes(
     settings: &RaceSettings,
     class_of: &dyn Fn(Entrant) -> Option<i32>,
 ) -> Result<Payout, String> {
+    apply_event_outcome(catalogue, career, event_id, races, settings, class_of, false)
+}
+
+/// Settles completed rounds after Retire from Event. Native routine A skips
+/// placement rewards when called with the retirement flag (0x677A53), then
+/// still sums sponsorship and flashback bonuses (0x677F96).
+pub fn apply_retired_event(
+    catalogue: &Catalogue,
+    career: &mut Career,
+    event_id: i32,
+    races: &[RaceResult],
+    settings: &RaceSettings,
+) -> Result<Payout, String> {
+    apply_event_outcome(catalogue, career, event_id, races, settings, &|_| None, true)
+}
+
+fn apply_event_outcome(
+    catalogue: &Catalogue,
+    career: &mut Career,
+    event_id: i32,
+    races: &[RaceResult],
+    settings: &RaceSettings,
+    class_of: &dyn Fn(Entrant) -> Option<i32>,
+    retired: bool,
+) -> Result<Payout, String> {
     let event = catalogue
         .event(event_id)
         .ok_or(format!("event {event_id} absent"))?;
@@ -880,6 +1065,9 @@ pub fn apply_event_in_classes(
         region: Some(tier.region),
         ..Payout::default()
     };
+    // 0x676C70 → 0x649B70 after the rewards; the flags touch nothing the
+    // rewards read.
+    career.update_guests(catalogue, tier.rank_id, races);
 
     // Sponsors pay per race (0x66DB80, 0x652010) [V].
     for race in races {
@@ -930,7 +1118,7 @@ pub fn apply_event_in_classes(
         .get(&event.points_id)
         .cloned()
         .unwrap_or_default();
-    let table = rules::standings(&points, races);
+    let table = rules::event_standings(catalogue, event_id, &points, races);
     let routine_b = tier.region == Region::LeMans;
     let by_class = routine_b || event.use_lemans_selection;
     let rank_of = |who: Entrant| {
@@ -942,7 +1130,9 @@ pub fn apply_event_in_classes(
             .find(|s| s.entrant == who && s.races > 0)
             .map(|s| s.rank)
     };
-    payout.position = rank_of(Entrant::Player);
+    if !retired {
+        payout.position = rank_of(Entrant::Player);
+    }
     let mut team_mate_reputation = None;
     if let Some(pos) = payout.position {
         payout.prize = rules::prize(event, pos);
@@ -1002,7 +1192,7 @@ pub fn apply_event_in_classes(
         }
     }
     career.count_in_season(SeasonEntry::Event(event.id));
-    career.reputation[tier.region as usize] += payout.reputation();
+    career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();
     career.season_reputation += payout.reputation();
     career.season_event_wins += u32::from(payout.position == Some(0));
@@ -1049,7 +1239,7 @@ pub fn apply_driver_offer(
         payout.driver_offer_bonus = offer.objective_money_bonus;
         payout.driver_offer_reputation = offer.objective_reputation_bonus;
     }
-    career.reputation[tier.region as usize] += payout.reputation();
+    career.add_reputation(catalogue, tier.region, payout.reputation());
     career.completed_offers.insert(offer_id);
     career.count_in_season(SeasonEntry::DriverOffer(offer_id));
     career.season_earnings += payout.money();

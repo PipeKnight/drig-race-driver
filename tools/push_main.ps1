@@ -135,14 +135,19 @@ function Invoke-WithLogResolve([string]$Op, [string[]]$Start) {
 function Complete-LogFix([string]$What) {
     # check --fix on HEAD's commit and amend it (numbers, renumberings, indexes, message).
     # Returns $null or the failure reason. $script:renumbered collects since the caller reset it.
+    # Untracked files under log/ that were there before (a session's draft entry for its next
+    # item) are not part of the pushed commit: log_entry.py leaves them unnumbered and they are
+    # never staged here (F1118).
+    $before = @(Invoke-Git ls-files --others --exclude-standard -- log PROJECT_LOG.md)
     $fix = Invoke-LogFix
     if ($fix.Code -ne 0) { return "tools/log_entry.py check --fix failed on ${What}: $(($fix.Out | Where-Object { $_ -like 'FAIL*' }) -join ' | ')" }
-    $changed = @(Invoke-Git status --porcelain --untracked-files=all -- log PROJECT_LOG.md) + @(Invoke-Git status --porcelain --untracked-files=no)
+    $created = @(Invoke-Git ls-files --others --exclude-standard -- log PROJECT_LOG.md | Where-Object { $before -notcontains $_ })
+    $changed = @(Invoke-Git status --porcelain --untracked-files=no -- log PROJECT_LOG.md) + @($created) + @(Invoke-Git status --porcelain --untracked-files=no)
     $msg = (Invoke-Git log -1 --format=%B) -join "`n"
     $newMsg = $msg
     foreach ($n in $script:renumbered) { $newMsg = [regex]::Replace($newMsg, $n.Pattern, $n.New) }
     if ($changed.Count -or $newMsg -ne $msg) {
-        if ($changed.Count) { $null = Invoke-Git add -A -- log PROJECT_LOG.md; $null = Invoke-Git add -u }
+        if ($changed.Count) { $null = Invoke-Git add -u -- log PROJECT_LOG.md; if ($created.Count) { $null = Invoke-Git add -- @created }; $null = Invoke-Git add -u }
         $file = Join-Path ([IO.Path]::GetTempPath()) "push_main-msg-$PID.txt"
         [IO.File]::WriteAllText($file, $newMsg.TrimEnd() + "`n")
         try { $null = Invoke-Git @Owner commit --amend -q -F $file } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }

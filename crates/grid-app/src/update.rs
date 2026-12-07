@@ -3,9 +3,9 @@
 //! download beside the program and a swap with a health check and rollback
 //! after the menu closes. Never touches GRID's files.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -123,7 +123,7 @@ fn asset_name(version: Version, appimage: bool) -> Option<String> {
     if cfg!(windows) {
         Some(format!("DRIG-v{v}-windows-x86_64.exe"))
     } else if cfg!(target_os = "linux") && appimage {
-        Some(format!("DRIG-v{v}-linux-x86_64.AppImage"))
+        Some(format!("DRIG-v{v}-x86_64.AppImage"))
     } else {
         None
     }
@@ -348,6 +348,10 @@ pub fn tick(config: Option<&Config>, elapsed: f32) {
         println!("update_check save_failed error={error:?}");
     }
 }
+
+/// The question's text (Race Day and the career's main menu).
+pub const QUESTION: &str =
+    "Look for new DRIG versions on GitHub once a day? Only the request is sent; nothing installs without your choice.";
 
 /// True once per process when the menu should ask (mode `ask`).
 pub fn ask_due(config: &Config) -> bool {
@@ -623,6 +627,20 @@ pub fn after_exit(code: i32, args: &[String]) -> i32 {
     0
 }
 
+/// Linux refuses exec while any process still has the executable open for writing.
+fn spawn_updated(mut spawn: impl FnMut() -> io::Result<Child>) -> io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    for _ in 0..10 {
+        match spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
 /// Moves `<target>.download` into place, starts it and waits for its health
 /// file; on any failure the old file is back at `target` on return.
 pub fn swap(target: &Path, args: &[String], health: &Path, limit: Duration) -> Result<(), String> {
@@ -656,7 +674,9 @@ pub fn swap(target: &Path, args: &[String], health: &Path, limit: Duration) -> R
         }
     }
     println!("update_swap step=start file={}", target.display());
-    let mut child = match Command::new(target).args(args).env(HEALTH_ENV, health).env_remove(FAILED_ENV).spawn() {
+    let mut command = Command::new(target);
+    command.args(args).env(HEALTH_ENV, health).env_remove(FAILED_ENV);
+    let mut child = match spawn_updated(|| command.spawn()) {
         Ok(child) => child,
         Err(error) => return restore(format!("start: {error}")),
     };
@@ -724,7 +744,7 @@ mod tests {
         format!(
             r#"{{"tag_name":"{tag}","draft":false,"prerelease":false,"assets":[{},{},{},{}]}}"#,
             asset(&format!("DRIG-v{v}-windows-x86_64.exe")),
-            asset(&format!("DRIG-v{v}-linux-x86_64.AppImage")),
+            asset(&format!("DRIG-v{v}-x86_64.AppImage")),
             asset(&format!("DRIG-v{v}-linux-x86_64.tar.gz")),
             asset("SHA256SUMS.txt"),
         )
@@ -741,7 +761,7 @@ mod tests {
             assert_eq!(asset.unwrap().name, "DRIG-v0.2.0-windows-x86_64.exe");
         } else if cfg!(target_os = "linux") {
             let asset = asset.unwrap();
-            assert_eq!(asset.name, "DRIG-v0.2.0-linux-x86_64.AppImage");
+            assert_eq!(asset.name, "DRIG-v0.2.0-x86_64.AppImage");
             assert_eq!(asset.digest.as_deref(), Some("ab".repeat(32).as_str()));
             // tar.gz: no install, the release page instead.
             assert_eq!(parse_release(&api("v0.2.0", "v0.2.0"), false).unwrap().asset, None);
@@ -764,9 +784,9 @@ mod tests {
     fn sums_lines_give_the_hash() {
         let a = "0123456789abcdef".repeat(4);
         let b = "FEDCBA9876543210".repeat(4);
-        let sums = format!("{a} *DRIG-v0.2.0-windows-x86_64.exe\n{b}  DRIG-v0.2.0-linux-x86_64.AppImage\nshort *x\n");
+        let sums = format!("{a} *DRIG-v0.2.0-windows-x86_64.exe\n{b}  DRIG-v0.2.0-x86_64.AppImage\nshort *x\n");
         assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-windows-x86_64.exe"), Some(a));
-        assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-linux-x86_64.AppImage"), Some(b.to_ascii_lowercase()));
+        assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-x86_64.AppImage"), Some(b.to_ascii_lowercase()));
         assert_eq!(sums_entry(&sums, "x"), None);
         assert_eq!(sums_entry(&sums, "DRIG-v0.2.0-windows-x86_64"), None);
     }
@@ -823,6 +843,43 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         let path = dir.join(name);
         std::fs::copy(&shell, &path).ok()?;
         Some(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn updated_program_starts_after_a_writer_closes() {
+        let dir = scratch("retry-busy");
+        let binary = program(&dir, "drig").unwrap();
+        let mut writer = Some(std::fs::OpenOptions::new().write(true).open(&binary).unwrap());
+        let mut child = spawn_updated(|| {
+            let result = Command::new(&binary).args(["-c", "exit 0"]).spawn();
+            if writer.is_some() {
+                assert_eq!(result.as_ref().unwrap_err().kind(), io::ErrorKind::ExecutableFileBusy);
+                drop(writer.take());
+            }
+            result
+        }).unwrap();
+        assert!(child.wait().unwrap().success());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn swap_rolls_back_when_the_executable_stays_busy() {
+        let dir = scratch("rollback-busy");
+        let target = dir.join("drig");
+        std::fs::write(&target, b"old").unwrap();
+        let new = program(&dir, "drig.download").unwrap();
+        let writer = std::fs::OpenOptions::new().write(true).open(new).unwrap();
+        let health = dir.join("health");
+
+        let error = swap(&target, &[], &health, Duration::from_secs(1)).unwrap_err();
+        assert!(error.starts_with("start: "), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(with_suffix(&target, ".failed").is_file());
+        assert!(!with_suffix(&target, ".old").exists());
+        drop(writer);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

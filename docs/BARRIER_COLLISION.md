@@ -60,7 +60,9 @@ the original was not launched.
   (component lookup by name for either kind), and 0x7D8B80 (the cast to a basic instance).
 - Not traced: whether a basic entity's shape damage behaviour (35 templates, e.g. Le Mans
   `armco_02_main_section` with `bArmco` and four constrained pieces, Yokohama planks and
-  crates, Haruna signs) breaks in the original. The port keeps those shapes intact.
+  crates, Haruna signs) breaks in the original. The port keeps those shapes intact
+  ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164; L35 of
+  [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 - F357's reading "static ornaments have no collision data" (COLLISION_GAPS_RESEARCH.md B)
   was right for the ornaments themselves; it missed that 836 of Donington's 1,985 are the
   drawn copies of basic entities. The stand-ins were the authored substitute for exactly
@@ -122,7 +124,7 @@ and buildings). The remaining four: Istanbul Park route 2 1,318 m and Long Beach
 1,593 m (R10, both unchanged from before: through the road at speed, not a barrier), Yokohama
 route 1 823 m right (Lacetti, after 7 sheet contacts, ends 4.6 m on the track side: not a
 barrier pass, not traced), and the Le Mans jump of section 5.3. The body-event pool error
-remains on Donington route 0 (R10). Per-route table: section 6.
+remained on Donington route 0 (R10); it was fixed later in F697 (section 5.4). Per-route table: section 6.
 
 ## 5. Findings
 
@@ -280,10 +282,10 @@ hard hit. No pre-F653 baseline was rerun for these four.
 | Collision terrain ends before the sheet | Le Mans route 0 ~6,104 m right, Washington route 3 ~2,615 m | original data [O] | as original |
 | Static "away" flags (sheet faces away from the car) | Yokohama, Donington | not a defect: the sheet contact normal always pushes back to the track (measured mean normal ≈ −1.0) | none |
 | Deep crush into the sheet at high speed (2.25 m at 62 m/s) | Le Mans | port: deformation contact limit, fixed 16 ms step | row 10 |
-| Body event pool overflow ("unsupported body event pool or query ownership") | Donington routes 0/2 and Milan route 3, R10 | port robustness defect | open follow-up |
+| Body event pool overflow ("unsupported body event pool or query ownership") | Donington routes 0/2 and Milan route 3, R10 | port robustness defect | **fixed** (F697: the body events now use the solved contact count, not the sum of both collections after a wake; Donington chaos prop 80/80 seeds; these R10 branches were not swept again) |
 | Okutama does not load | 6 routes | port reader (row 82) | open |
 | Owner report "drove through the barrier" (row 117, F734) | Washington route 0, ~2,560 m, outer side | not a defect: a launch over a spinning AI car at 53 m/s, the armco breaking at the physics threshold, two rolls into the area behind the cushion row through the gap at its end; no barrier crossed, 38+38 impact branches with 0 crossings | none |
-| Basic-entity damage behaviours (breakable armco, planks, crates, signs) | 35 templates | not ported: intact fixed shapes | open |
+| Basic-entity damage behaviours (breakable armco, planks, crates, signs) | 35 templates | not ported: intact fixed shapes | open ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164) |
 
 ## 6. Per-route table
 

@@ -130,7 +130,7 @@ fn bmw_wheel_meshes_sit_on_its_source_wheel_anchors() {
     let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
     let root = Path::new(&root);
     let bmw = CarModel::new(grid_tools::car::BMW).unwrap();
-    let car = load(root, &Route::default(), (&bmw, 0), "LOD0_", false, false).unwrap();
+    let (car, _) = load(root, &Route::default(), (&bmw, 0), "LOD0_", false, false).unwrap();
     let runtime =
         grid_tools::source_vehicle::Runtime::load(root, &Route::default(), &bmw, "slot_00", 1)
             .unwrap();
@@ -273,12 +273,18 @@ fn purchased_route_splits_resolve_on_every_route() {
             let mut track_car = None;
             for r in 0..10 {
                 let route = Route::new(&format!("tracks/{region}/{track}/route_{r}")).unwrap();
-                if !grid_formats::game_fs::is_file(root.join(route.file("routesplit.pssg"))) {
+                let split_path = root.join(route.file("routesplit.pssg"));
+                if !grid_formats::game_fs::is_file(&split_path) {
                     continue;
                 }
+                let source = read(&split_path).unwrap();
+                let tree = pssg::read_tree(&source).unwrap();
+                let expected: std::collections::BTreeSet<_> = track_decals::materials(&tree)
+                    .unwrap().into_iter().map(|name| format!("route/{name}"))
+                    .collect();
                 let car = track_car.get_or_insert_with(|| {
                     let file = route.track_file("tracksplit.pssg");
-                    load_package(root, (&route, &model, 0), "LOD0_", true, false, &file, false)
+                    load_package(root, (&model, 0), "LOD0_", true, false, &file)
                         .unwrap()
                 });
                 let mut car = Car {
@@ -288,7 +294,9 @@ fn purchased_route_splits_resolve_on_every_route() {
                     decal_materials: Default::default(),
                     object_glass_materials: Default::default(),
                     object_two_sided_materials: Default::default(),
+                    object_reversed_csm_materials: Default::default(),
                     object_opaque_csm_materials: Default::default(),
+                    mapped_ornaments: Default::default(),
                     object_emissive_materials: Default::default(),
                     emissive_time: 0.,
                     center: car.center,
@@ -303,6 +311,7 @@ fn purchased_route_splits_resolve_on_every_route() {
                 };
                 append_route_split(root, &route, &model, &mut car)
                     .unwrap_or_else(|e| panic!("{}: {e}", route.path()));
+                assert_eq!(car.decal_materials, expected, "{}", route.path());
                 for part in &car.parts {
                     assert!(car.bindings.contains_key(&part.material), "{}", part.name);
                 }
@@ -324,7 +333,7 @@ fn purchased_route_splits_resolve_on_every_route() {
 fn source_wheel_joints_follow_physics_without_feedback() {
     let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
     let root = Path::new(&root);
-    let car = load(
+    let (car, _) = load(
         root,
         &Route::default(),
         (&CarModel::default(), 0),
@@ -454,7 +463,7 @@ fn deformation_dents_have_the_bits_of_whole_projections() {
         grid_tools::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS"))
             .unwrap(),
     );
-    let car = load(root, &Route::default(), (&CarModel::default(), 0), "LOD0_", false, false)
+    let (car, _) = load(root, &Route::default(), (&CarModel::default(), 0), "LOD0_", false, false)
         .unwrap();
     let selected: Vec<_> = car
         .parts
@@ -570,7 +579,7 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
             .unwrap(),
     );
     let initial = runtime.wheels().map(wheel_motion);
-    let car = load(
+    let (car, _) = load(
         root,
         &Route::default(),
         (&CarModel::default(), 0),
@@ -2016,7 +2025,7 @@ fn purchased_mixed_model_tread_sources_do_not_leak_keys_or_readiness() {
         CarModel::new("bmw").unwrap(),
         CarModel::new("stk").unwrap(),
     ];
-    let mut car = load(&root, &Route::default(), (&models[0], 0), "LOD0_", false, false).unwrap();
+    let (mut car, _) = load(&root, &Route::default(), (&models[0], 0), "LOD0_", false, false).unwrap();
     let bare = tread_sources(
         &car,
         &Field {

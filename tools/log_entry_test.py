@@ -11,6 +11,11 @@ log_entry.py, then checks:
                G entry G0001, deletes the new- files, replaces the token and the link in a
                CRLF doc (line endings kept) and in the other entry, stages everything, and
                `check` passes after the amend.
+  untracked    an untracked draft log/new-<slug>.md (a session's next entry, placeholder bullet
+               still in it) sits in the working tree during that push: `check --fix` passes with
+               a "not tracked" note, leaves the draft as it was and does not stage it, and the
+               check after the amend passes too (F1118).
+Entries are checked and numbered only once git tracks them, so the cases stage them first.
 Python standard library only.
 """
 
@@ -74,6 +79,7 @@ def main():
         first = f_new.read_text(encoding="utf-8").split("\n", 1)[0]
         if not first.startswith("Fnew-%s Push lock & merge queue! (" % slug):
             failures.append("new-file: header %r" % first)
+        git(a, "add", "--", out)
         r = tool(a, "check", "--no-fetch")
         if r.returncode == 0 or "placeholder" not in r.stdout:
             failures.append("new-file: check passed with the placeholder")
@@ -86,6 +92,7 @@ def main():
         f_new.write_text(first + "\n- see Gnew-%s; F1 stays.\n" % g_slug, encoding="utf-8")
         (a / "docs" / "a.md").write_bytes(
             ("# Doc\r\n\r\nSee Fnew-%s ([log](../log/new-%s.md)); not Fnew-%sx.\r\n" % (slug, slug, slug)).encode())
+        git(a, "add", "-A")
         r = tool(a, "check", "--no-fetch")
         if r.returncode != 0 or "gets its number at push" not in r.stdout:
             failures.append("new-file: check %d %s" % (r.returncode, r.stdout[-300:]))
@@ -102,6 +109,10 @@ def main():
 
         git(a, "add", "-A")
         git(a, "commit", "-qm", "work: Fnew-%s" % slug)
+        # untracked: the session's draft for its next item, not part of this commit
+        draft = a / "log" / "new-next-item-abcd.md"
+        draft_text = b"Fnew-next-item-abcd Next item (2026-11-03, test).\r\n- (write the bullets here)\r\n"
+        draft.write_bytes(draft_text)
 
         # another session pushes F0002 meanwhile
         (b / "log" / "F0002.md").write_text("F2 Other session (2026-11-02, test).\n- two\n", encoding="utf-8")
@@ -134,16 +145,29 @@ def main():
         for want in ("D\tlog/new-%s.md" % slug, "A\tlog/F0003.md", "A\tlog/G0001.md", "M\tdocs/a.md"):
             if want not in staged:
                 problems.append("not staged: %s" % want)
+        untracked = []
+        if "new-next-item-abcd.md is not tracked by git" not in r.stdout:
+            untracked.append("no 'not tracked' note")
+        if not draft.exists() or draft.read_bytes() != draft_text:
+            untracked.append("draft changed or gone")
+        if "new-next-item-abcd" in staged or list((a / "log").glob("F0004.md")):
+            untracked.append("draft numbered or staged: %r" % staged)
         if problems:
             failures.append("push: " + "; ".join(problems))
         else:
-            git(a, "add", "-A")
+            git(a, "add", "-u")
             git(a, "commit", "-q", "--amend", "-m", "work: F3")
             r = tool(a, "check", "--no-fetch")
             if r.returncode != 0:
                 failures.append("push: check after amend %s" % r.stdout[-300:])
             else:
                 done.append("push")
+                if "?? log/new-next-item-abcd.md" not in git(a, "status", "--porcelain").stdout:
+                    untracked.append("draft not left untracked after the amend")
+                if untracked:
+                    failures.append("untracked: " + "; ".join(untracked))
+                else:
+                    done.append("untracked")
     except RuntimeError as e:
         if str(e) != "stop":
             failures.append(str(e))
@@ -152,7 +176,7 @@ def main():
     if failures:
         print("log_entry_test: FAIL " + " | ".join(failures))
         return 1
-    print("log_entry_test: PASS %d/3: %s" % (len(done), ", ".join(done)))
+    print("log_entry_test: PASS %d/4: %s" % (len(done), ", ".join(done)))
     return 0
 
 

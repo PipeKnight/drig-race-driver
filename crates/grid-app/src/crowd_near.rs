@@ -20,7 +20,7 @@ mod budget;
 pub(super) mod flag_bank;
 #[path = "crowd_near/flag_rod.rs"]
 pub(super) mod flag_rod;
-pub(super) use budget::MAX_FRAME_VERTICES as NEAR_FRAME_VERTEX_LIMIT;
+pub(super) use budget::{MAX_FRAME_VERTICES as NEAR_FRAME_VERTEX_LIMIT, REGULAR_FRAME_VERTEX_LIMIT};
 
 type AnyResult<T> = Result<T, Box<dyn Error>>;
 const MAX_VARIANTS: usize = 24;
@@ -154,44 +154,90 @@ pub(super) fn bake(
     bank: &pssg::Tree<'_>,
     motion: Motion,
 ) -> AnyResult<Option<Baked>> {
+    Ok(bake_modifiers(root, template, metadata, library, bank, motion, None)?.pop())
+}
+
+pub(super) fn bake_standing(
+    root: &Path,
+    template: &Template,
+    metadata: &Metadata<'_, '_, '_, '_>,
+    library: &Library<'_>,
+    bank: &pssg::Tree<'_>,
+    slots: usize,
+) -> AnyResult<Vec<Baked>> {
+    bake_modifiers(root, template, metadata, library, bank, Motion::Standing, Some(slots))
+}
+
+fn bake_modifiers(
+    root: &Path,
+    template: &Template,
+    metadata: &Metadata<'_, '_, '_, '_>,
+    library: &Library<'_>,
+    bank: &pssg::Tree<'_>,
+    motion: Motion,
+    standing_slots: Option<usize>,
+) -> AnyResult<Vec<Baked>> {
     let Some(resource) = &template.mesh else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let bytes = grid_formats::game_fs::read(grid_tools::install::resolve_case(root, &resource.relative_path))?;
     let geometry = pssg::read_tree(&bytes)?;
     let catalogue = mesh::read_object_meshes(&geometry)?;
 
-    // Shipped spectator banks expose one source skin with several body detail
-    // variants. Choose the highest triangle-count body from its own modifiers.
-    // This port threshold is independent of source LOD policy.
+    // The skin's own modifiers supply the body detail variants. The regular
+    // standing loader retains the coarser authored suffix after sorting.
     let skins: Vec<_> = (0..geometry.nodes.len())
         .filter(|&node| geometry.name(node) == b"SKINNODE")
         .collect();
     let [skin] = skins.as_slice() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let skin_id = geometry.string(*skin, b"id")?;
     let skin = scene::read_skin(&geometry, &catalogue, skin_id)?;
-    let mut biggest = None;
-    for &(modifier, _, _) in &skin.instances {
-        if let Ok(candidate) = Source::read(&geometry, skin_id, modifier)
-            && biggest
-                .as_ref()
-                .is_none_or(|rig: &Source| rig.indices.len() < candidate.indices.len())
+    let mut rigs: Vec<_> = skin.instances.iter()
+        .filter_map(|&(modifier, _, _)| Source::read(&geometry, skin_id, modifier).ok())
+        .collect();
+    rigs.sort_by_key(|rig| std::cmp::Reverse(rig.indices.len()));
+    let Some(anchor_rig) = rigs.first() else { return Ok(Vec::new()) };
+    let policy = PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false };
+    let foot_offset = foot_offset(&anchor_rig.sample(&anchor_rig.saved_locals(), &[], policy)?)?;
+    let rigs = if let Some(slots) = standing_slots {
+        if slots == 0 || slots > rigs.len() || rigs.len() != skin.instances.len()
+            || rigs.windows(2).any(|pair| pair[0].indices.len() == pair[1].indices.len())
         {
-            biggest = Some(candidate);
+            return Ok(Vec::new());
         }
+        &rigs[rigs.len() - slots..]
+    } else {
+        &rigs[..1]
+    };
+    let mut bakes = Vec::with_capacity(rigs.len());
+    for rig in rigs {
+        let Some(bake) = bake_rig(&geometry, rig, metadata, template, library, bank, &motion, foot_offset)? else {
+            return Ok(Vec::new());
+        };
+        bakes.push(bake);
     }
-    let Some(rig) = biggest else { return Ok(None) };
-    let policy = || PosePolicy::AbsoluteLocalChannelsIgnoringSourceDelta { mirrored: false };
-    let prior = rig.saved_locals();
-    let neutral = rig.sample(&prior, &[], policy())?;
-    let foot_offset = foot_offset(&neutral)?;
+    Ok(bakes)
+}
 
-    let texture_bindings = grid_formats::material::read_texture_bindings(&geometry)?;
+#[allow(clippy::too_many_arguments)]
+fn bake_rig(
+    geometry: &pssg::Tree<'_>,
+    rig: &Source,
+    metadata: &Metadata<'_, '_, '_, '_>,
+    template: &Template,
+    library: &Library<'_>,
+    bank: &pssg::Tree<'_>,
+    motion: &Motion,
+    foot_offset: Vec3,
+) -> AnyResult<Option<Baked>> {
+    let prior = rig.saved_locals();
+
+    let texture_bindings = grid_formats::material::read_texture_bindings(geometry)?;
     let diffuse_id = shader_texture(&texture_bindings, &rig.material_shader, b"TDiffuseAlphaMap")?;
     let tint_id = shader_texture(&texture_bindings, &rig.material_shader, b"TTintMap")?;
-    let textures = texture::read_named(&geometry, &[diffuse_id, tint_id])?;
+    let textures = texture::read_named(geometry, &[diffuse_id, tint_id])?;
     let diffuse = unique_texture(&textures, diffuse_id)?.validated_dds().0;
     let tint = unique_texture(&textures, tint_id)?.validated_dds().0;
 
@@ -200,7 +246,7 @@ pub(super) fn bake(
         template,
         library,
         bank,
-        rig: &rig,
+        rig,
         prior: &prior,
     };
     let sample = |performance, require_motion, exclude| {

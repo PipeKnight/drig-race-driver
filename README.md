@@ -24,10 +24,10 @@
 <br>
 
 **[Download](https://github.com/PipeKnight/drig-race-driver/releases/latest)** ·
-**[Install](#download-and-play)** ·
+**[Install](https://github.com/PipeKnight/drig-race-driver#download-and-play)** ·
 **[Changelog](https://github.com/PipeKnight/drig-race-driver/releases)** ·
-**[Build from source](#developers-building-from-source)** ·
-**[Screenshots](#screenshots)** ·
+**[Build from source](https://github.com/PipeKnight/drig-race-driver#developers-building-from-source)** ·
+**[Screenshots](https://github.com/PipeKnight/drig-race-driver#screenshots)** ·
 **[Report an issue](https://github.com/PipeKnight/drig-race-driver/issues)** ·
 **[Sponsor](https://github.com/sponsors/PipeKnight)**
 
@@ -59,9 +59,9 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
 | RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ([docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md)) |
-| Linux | `DRIG-vX-linux-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
+| Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
-| Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](#android) |
+| Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](https://github.com/PipeKnight/drig-race-driver#android) |
 
 No game data is included. On desktop you need your own installed Steam or GOG copy of Race Driver: GRID (2008) for PC. DRIG checks your Steam libraries first and can also find a registered GOG installation on Windows. To choose GOG when both editions are installed, or to use a manually copied game folder, start DRIG with `--game-root "D:\Games\GRID"` (using your actual path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
@@ -132,7 +132,7 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
   - Windows 10 or 11 with a reasonably modern GPU;
   - Linux on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, SteamOS 3 or newer) and a working Vulkan driver. So far it was tested only in WSLg on Windows 11, not on native Linux hardware;
   - macOS on Apple Silicon;
-  - an arm64 phone with Android 12 or newer (experimental, see [Android](#android)).
+  - an arm64 phone with Android 12 or newer (experimental, see [Android](https://github.com/PipeKnight/drig-race-driver#android)).
 
 DRIG draws through [wgpu](https://wgpu.rs/), Bevy's graphics layer, which picks the API for your system:
 
@@ -147,7 +147,7 @@ DRIG draws through [wgpu](https://wgpu.rs/), Bevy's graphics layer, which picks 
 
 ### Players
 
-Download the release program and start it, as described in [Download and play](#download-and-play). You do not need Rust or any build tools.
+Download the release program and start it, as described in [Download and play](https://github.com/PipeKnight/drig-race-driver#download-and-play). You do not need Rust or any build tools.
 
 ### Developers: building from source
 
@@ -193,7 +193,7 @@ Files placed in a `mods` folder next to your settings (one subfolder per mod, ho
 
 ### Android
 
-The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own copy. See [docs/ANDROID.md](docs/ANDROID.md). From v0.1.1 the release carries a signed APK: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
+The Android build is experimental. It runs the same program on arm64 phones (Android 12+), using game files you import from your own Steam or supported GOG copy. See [docs/ANDROID.md](docs/ANDROID.md). From v0.1.1 the release carries a signed APK: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
 
 ### macOS
 
@@ -209,13 +209,13 @@ Testers are welcome, on any system and any hardware. Play a few events and tell 
 - your GPU, CPU, graphics driver version and resolution;
 - the event, track and car, and what you did just before the problem.
 
-For detailed diagnostics, build the developer version from source ([Developers](#developers-building-from-source)) and run it with `--help-dev` to see its options.
+For detailed diagnostics, build the developer version from source ([Developers](https://github.com/PipeKnight/drig-race-driver#developers-building-from-source)) and run it with `--help-dev` to see its options.
 
 ## Support DRIG
 
 DRIG is free and open source. If you would like to help it along, you can sponsor its development on [GitHub Sponsors](https://github.com/sponsors/PipeKnight), monthly or once. Sponsorship helps cover development tools and leaves more time for testing builds, tracking down bugs and improving race performance. It comes with no rewards, early access or release dates; every build stays free for everyone.
 
-Trying a build and reporting what happened ([Reporting bugs and testing](#reporting-bugs-and-testing)) helps just as much. Thank you.
+Trying a build and reporting what happened ([Reporting bugs and testing](https://github.com/PipeKnight/drig-race-driver#reporting-bugs-and-testing)) helps just as much. Thank you.
 
 ## How it is made
 

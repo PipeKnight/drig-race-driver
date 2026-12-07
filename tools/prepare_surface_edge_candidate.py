@@ -13,6 +13,8 @@ import struct
 import numpy as np
 from PIL import Image, __version__ as pillow_version
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from prepare_texture_candidate import encoded, linear
 
 

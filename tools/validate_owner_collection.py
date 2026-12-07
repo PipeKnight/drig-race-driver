@@ -6,6 +6,8 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_response_consumption import ROOT, ANALYSIS, digest
 from capture_reference_spawn import private, REFERENCE
 

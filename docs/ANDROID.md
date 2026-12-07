@@ -151,6 +151,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\package_android.ps1
    - Order of the steps: `zipalign -c -P 16 4` (4-byte and 16 KB page alignment), `apksigner sign` (v2 and v3 set explicitly; v1 and v4 off: minSdk 31 needs no JAR signature and no `.idsig` file is left beside the APK), `apksigner verify --print-certs`, then the content check again on the signed file.
    - `tools\release_playable.ps1` runs it with `-NoPrompt` in its APK worktree; `-NoPublicApk` skips it. Without the key or a stored password the draft says "Public APK: NOT BUILT" with the reason.
 
+**One APK for players** (row 133). A release has exactly one APK, this public one:
+- players get no separate developer, profile or bundled APK;
+- `package_android.ps1` and `package_desktop.ps1` stop with `fail` when the release folder holds any other `.apk`, so no second APK reaches `SHA256SUMS.txt` or the release;
+- the developer APKs stay developer tools under `local/android/apk`: `build_android.ps1` without `-Player` (default features, `dev-tools` on), `-Profile` and the PRIVATE `-BundleData` builds that `release_playable.ps1` makes for the owner's phones.
+
 **Release key (the owner's, once).** The keystore is the main checkout's ignored `local\android\signing\drig-release.p12` (PKCS12, alias `drig`, RSA 4096). Only the owner creates it and chooses its password:
 
 ```
@@ -192,10 +197,10 @@ Requirements: Android 12 (API 31) or newer and a 64-bit ARM phone; all three own
 
 ### What does not work yet
 
-- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Not yet tried on a phone. A Bluetooth keyboard may also work through GameActivity, but this is untested; GameActivity's text input listener takes key events before winit on the phone (F1027), so only Escape and the system Back key are known to reach the game (`PadBridge.systemKey`).
+- **Controls (P11):** tilt steering with on-screen pedals and buttons; see "Controls" below. Used in races on the owner's Xiaomi 13 Ultra (F540, F912). Tilt stopped working on a friend's phone running at 120 FPS; the code does not explain it and no log from that phone exists (F636). The 60 FPS default cap of F636 shows in the owner's log (`android_frame_cap hz=Some(60.0)`, F948), but tilt on the friend's phone was never rechecked (L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)). A Bluetooth keyboard may also work through GameActivity, but this is untested; GameActivity's text input listener takes key events before winit on the phone (F1027), so only Escape and the system Back key are known to reach the game (`PadBridge.systemKey`).
 - **Gamepads (P11b):** code since F404, see "Gamepads" below; not yet tried on a phone. A Bluetooth keyboard may work through winit, but this is untested (see Controls: only Escape and Back are forwarded, F1027).
-- **Data without the bundled APK:** since F405 the code-only APK imports the user's own GRID folder ("Importing the game data" below); adb still works. Not yet tried on a phone.
-- **Not measured yet:** frame rate (the counter below now shows it), thermal behaviour and memory on a phone (P12). Audio is not paused on suspend yet, so it may keep playing in the background [I].
+- **Data without the bundled APK:** since F405 the code-only APK imports the user's own GRID folder ("Importing the game data" below); adb still works. Tried on the owner's phone: the v0.1.0 APK imported 829 MB in 68 s and opened the event menu (F1018). The menu and the race run in one activity (F1025), and the system Back key works (F1027).
+- **Not measured yet:** memory on a phone (P12). Frame rate and throttling are measured on the owner's phone (F912, F933, F948; "Frame rate" below). Audio is not paused on suspend yet, so it may keep playing in the background [I].
 
 ## Frame rate
 
@@ -322,12 +327,14 @@ The phone starts in the event menu (Race Day, [EVENT_MENU.md](EVENT_MENU.md)). T
 
 The code-only APK (`tools\build_android.ps1` without `-BundleData`) carries no game data. On a start without data it explains what is needed and lets the user pick their own copy of the GRID folder. This is the path for anyone who owns the game: no PC tools, nothing proprietary in the APK.
 
-**What the user does.** Copy the GRID folder of the installation (Steam: `steamapps\common\Grid`) to the phone, for example over USB into `Documents/GRID`, start the app, tap **Choose GRID folder** and pick that folder (the one with `grid.exe`, or the folder above it). The whole folder (several GB) works; only the 1957 needed files (830 MB) are read. Afterwards the copy in Documents can be deleted. Android's picker cannot pick the storage root, `Download` itself or `Android/data` (Android 11+), so a sub-folder such as `Documents/GRID` is needed.
+**What the user does.** Copy the GRID folder of your Steam (`steamapps\common\Grid`) or GOG installation to the phone, for example over USB into `Documents/GRID`, start the app, tap **Choose GRID folder** and pick that folder (the one with `grid.exe`, or the folder above it). The whole folder (several GB) works; only the 1957 needed files (830 MB) are read. Afterwards the copy in Documents can be deleted. Android's picker cannot pick the storage root, `Download` itself or `Android/data` (Android 11+), so a sub-folder such as `Documents/GRID` is needed.
 
 **Flow** (`ImportFlow.java`, worker thread; the screens are plain Android views):
 1. **Start screen** with the steps, the needed and the free space, and **Choose GRID folder** / **Close**. The system picker (`ACTION_OPEN_DOCUMENT_TREE`, starting in Documents) returns a tree URI; the app takes a persistable read permission and remembers it, so an interrupted import can continue after a restart.
 2. **Find:** the picked folder itself when it holds `grid.exe`, else a folder directly inside it (a folder named Grid first). Names are matched ignoring case (a copy from Windows may differ in case); the copies get the manifest's spelling, which the game expects on Android's case-sensitive storage.
-3. **Check** against `import.txt` (committed: 1957 lines of size, SHA-256 and path, version 5221a740… since the public APK work; it had been stale since F615; the same subset `push_android_data.ps1` stages and the bundled APK carries): missing files and files of another size are listed on screen (up to 12, then "… and N more"), with **Choose another folder**. Then free space: the bytes still to copy + 64 MB.
+3. **Check** against `import.txt` (one row per required file, plus a GOG `grid.exe` alternative, version 5221a740… since the public APK work; it had been stale since F615; the same subset `push_android_data.ps1` stages and the bundled APK carries): missing files and files of another size are listed on screen (up to 12, then "… and N more"), with **Choose another folder**. The importer selects the Steam or GOG executable by size, verifies its
+   SHA-256 during copying and runs the same native executable check on both. The supported GOG
+   offline build is 50950840988584044. Then the importer checks free space: the bytes still to copy + 64 MB.
 4. **Copy** with a progress bar (MB done of total, current file) into `files/Grid/`, each file through `name.part`, hashed on the way. A file whose SHA-256 differs from the manifest is not copied; at the end they are listed with **Choose another folder** and **Use these files anyway** (copies them unverified; the game may then fail to start).
 5. **Resume:** each verified file is appended to `files/.import-progress` (`sha256<TAB>path`). A later run skips a file that is in the journal with the manifest's hash and has the right size. After a kill or a crash the next start shows **The last import did not finish** (copied X of Y MB) with **Continue** (same folder, while the permission is held) and **Choose GRID folder**.
 6. **Native check:** `NativeCheck.deriveTables` loads `libgrid_android.so` and derives CD01, BP01 and DF01 from the imported `grid.exe` exactly as the game does at start (`android_import.rs`, `grid_tools::private_parameters`), logging `import_derive kind=… sha256=…`. A failure is shown on screen.
@@ -341,7 +348,7 @@ The code-only APK (`tools\build_android.ps1` without `-BundleData`) carries no g
 
 **Errors:** on screen, and in `Download/GRID-Reassembly/import-<time>-<revision>.txt`; logcat tag `grid`, lines `import: …`.
 
-**Updating the manifest:** after changing the file list in `push_android_data.ps1`, run `powershell -NoProfile -File tools\make_import_manifest.ps1` (stages into the ignored `local/android/import-stage`, hashes, deletes the stage) and commit `import.txt`. `make_import_manifest.ps1 -Check` only compares (exit 1 when stale); `build_android.ps1 -Player` runs it. A new manifest version makes phones import again; only changed or new files are copied, since the journal keeps the hashes.
+**Updating the manifest:** after changing the file list in `push_android_data.ps1`, run `powershell -NoProfile -File tools\make_import_manifest.ps1` (stages into the ignored `local/android/import-stage`, hashes, deletes the stage) and commit `import.txt`. `make_import_manifest.ps1 -Check` only compares (exit 1 when stale); `build_android.ps1 -Player` runs it. A new manifest version makes phones import again; only changed or new files are copied, since the journal keeps the hashes. Adding a supported executable alternative leaves this version unchanged, so completed imports continue to work.
 
 **Checks [V]:** `GridImporterTest` (desktop JVM): manifest parsing rejects bad lines and paths; the GRID folder is found directly or inside the picked folder, any case; a copy keeps the manifest spelling and finishes with the marker and `settings.ini`; missing and wrong-size files are reported; an interrupted import resumes without copying finished files and copies a deleted one again; other contents are reported and copied only when accepted; an edited `settings.ini` stays; the committed manifest parses; with `GRID_GAME_ROOT` the owner's installation imports with every hash equal (about 3 s on the desktop). `cargo ndk … clippy -D warnings` clean. [N] Not tried on a phone: the picker, SAF read speed, the screens and pad focus.
 

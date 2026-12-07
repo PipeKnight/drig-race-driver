@@ -9,6 +9,8 @@ import struct
 import subprocess
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_mesh_contact_handoff as handoff
 import validate_shaped_physical_frame as shaped
 from validate_main_contact_response import uget, fget

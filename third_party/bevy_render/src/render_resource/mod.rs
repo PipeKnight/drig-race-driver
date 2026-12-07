@@ -6,6 +6,8 @@ mod bind_group_layout;
 mod bindless;
 mod buffer;
 mod buffer_vec;
+// DRIG patch (F1111 step 5): persistent pipeline cache.
+mod drig_pipeline_cache;
 mod gpu_array_buffer;
 mod pipeline;
 mod pipeline_cache;
@@ -23,6 +25,9 @@ pub use bind_group_layout::*;
 pub use bindless::*;
 pub use buffer::*;
 pub use buffer_vec::*;
+pub use drig_pipeline_cache::{
+    drig_pipeline_cache_saves, drig_pipeline_cache_status, drig_set_pipeline_cache_dir,
+};
 pub use gpu_array_buffer::*;
 pub use pipeline::*;
 pub use pipeline_cache::*;

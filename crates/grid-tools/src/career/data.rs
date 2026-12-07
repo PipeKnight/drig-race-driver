@@ -552,6 +552,32 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
+    /// The index of a career rank (0x62C280: the rank's place among the
+    /// `career_rank` rows, 0..3) [V].
+    pub fn rank_index(&self, rank_id: i32) -> Option<usize> {
+        self.ranks.iter().position(|r| r.id == rank_id).filter(|&i| i < 4)
+    }
+
+    /// The guest group (0x664310) [V]: the drivers of the career's first
+    /// team, in `driver` order. [I] The original's list head is the first
+    /// `team` row, the `primary_key` team (Ravenwest); the port takes the
+    /// first `primary_key` team, which is the same row in the shipped data.
+    pub fn guest_group(&self) -> (i32, Vec<i32>) {
+        let Some((&team, _)) = self.team_types.iter().find(|(_, t)| **t == 3) else {
+            return (0, Vec::new());
+        };
+        (team, self.drivers.values().filter(|d| d.team_id == team).map(|d| d.id).collect())
+    }
+
+    /// A vehicle's first livery whose file string contains `_hero`
+    /// (0x62BD60) [V]: the guest group's livery on that car.
+    pub fn hero_livery(&self, vehicle_id: i32) -> Option<i32> {
+        self.liveries
+            .iter()
+            .find(|(_, (v, file))| *v == vehicle_id && file.contains("_hero"))
+            .map(|(&id, _)| id)
+    }
+
     /// Reads `database/database.bin` and `gameconfig/rewards.xml` of an
     /// installation.
     pub fn load(root: &std::path::Path) -> std::result::Result<Self, Box<dyn std::error::Error>> {

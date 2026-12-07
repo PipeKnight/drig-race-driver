@@ -1,6 +1,8 @@
 //! Base RGBA filtering for native DLAA glazing with stock fallback.
 #[path = "native_glazing_pipeline.rs"]
 mod pipeline;
+#[path = "native_glazing_motion_material.rs"]
+mod motion;
 use bevy::{
     anti_alias::dlss::{Dlss, DlssPerfQualityMode, DlssSuperResolutionSupported},
     asset::{AssetEventSystems, AssetId, UntypedAssetId},
@@ -45,13 +47,6 @@ struct FilteredPane {
 pub(super) struct Sampling {
     zero: bool,
     variants: HashMap<AssetId<StandardMaterial>, Handle<Window>>,
-}
-
-pub(super) fn is_window(label: &str) -> bool {
-    crate::part_model(label).is_some()
-        && label
-            .split_once('/')
-            .is_some_and(|(_, material)| material == "Window Glass")
 }
 
 pub(super) fn install(
@@ -110,6 +105,9 @@ pub(super) fn install(
                 .after(RenderSystems::QueueMeshes)
                 .before(RenderSystems::QueueSweep),
         );
+    if crate::dev::var("GRID_DLAA_GLASS_MOTION").as_deref() != Ok("off") {
+        motion::install(app, zero)?;
+    }
     Ok(())
 }
 

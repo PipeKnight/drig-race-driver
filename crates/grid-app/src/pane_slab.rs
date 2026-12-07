@@ -44,6 +44,7 @@ use bevy::{
 };
 
 use crate::car_reflection_overlay::HasOverlay;
+use crate::car_reflection_overlay::lamp_linear_trial::Draw as AuthoredOptics;
 
 /// StandardMaterial with a placeholder bindless extension. An extended
 /// material is bindless only when both halves are, and it needs its own
@@ -142,7 +143,10 @@ fn pane_bindless(device: Option<Res<RenderDevice>>, mut known: Local<Option<bool
 }
 
 /// Overlaid parts whose material changed or that just got an overlay.
-type Reassigned = (With<HasOverlay>, Or<(Changed<MeshMaterial3d<StandardMaterial>>, Added<HasOverlay>)>);
+type Reassigned = (
+    With<HasOverlay>,
+    Or<(Changed<MeshMaterial3d<StandardMaterial>>, Added<HasOverlay>)>,
+);
 
 fn assign(
     mut commands: Commands,
@@ -206,8 +210,8 @@ fn follow(
 /// pane back at its own material. Only the GPU mesh building path resolves
 /// the binding after extraction; the CPU path keeps the source material.
 #[allow(clippy::too_many_arguments)]
-fn redirect(
-    drawn: Extract<Query<(Entity, &PaneDraw)>>,
+pub(crate) fn redirect(
+    drawn: Extract<Query<(Entity, &PaneDraw, Option<&AuthoredOptics>)>>,
     sources: Extract<Query<&MeshMaterial3d<StandardMaterial>>>,
     meshes: Res<RenderMeshInstances>,
     bindings: Res<RenderMaterialBindings>,
@@ -221,26 +225,31 @@ fn redirect(
         return;
     }
     now.clear();
-    let mut point = |entity: MainEntity, id: UntypedAssetId| {
+    let mut point = |entity: MainEntity, id: UntypedAssetId, keep: Option<UntypedAssetId>| {
         if let Some(instance) = instances.instances.get_mut(&entity)
             && instance.asset_id != id
+            && Some(instance.asset_id) != keep
         {
             instance.asset_id = id;
             dirty.changed_renderables.insert(entity);
             reextract.insert(entity);
         }
     };
-    for (entity, pane) in &drawn {
+    for (entity, pane, optics) in &drawn {
         let id = pane.0.id().untyped();
         // The source draws until the copy is prepared.
         if bindings.contains_key(&id) {
-            now.insert(MainEntity::from(entity));
-            point(MainEntity::from(entity), id);
+            let entity = MainEntity::from(entity);
+            now.insert(entity);
+            // The authored redirect runs next. Avoid invalidating and
+            // immediately rebuilding a prepared optic's phase every frame.
+            let keep = optics.map(AuthoredOptics::asset_id).filter(|id| bindings.contains_key(id));
+            point(entity, id, keep);
         }
     }
     for &entity in redirected.difference(&now) {
         if let Ok(source) = sources.get(*entity) {
-            point(entity, source.id().untyped());
+            point(entity, source.id().untyped(), None);
         }
     }
     std::mem::swap(&mut *redirected, &mut *now);

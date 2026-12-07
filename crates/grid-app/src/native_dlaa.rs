@@ -2,10 +2,14 @@
 //! Main camera only. Unsupported Vulkan devices/SDKs retain SMAA Ultra.
 use bevy::{
     anti_alias::{
+        AntiAliasPlugin,
+        contrast_adaptive_sharpening::CasPlugin,
         dlss::{
             Dlss, DlssInitPlugin, DlssPerfQualityMode, DlssProjectId, DlssSuperResolutionSupported,
         },
-        smaa::{Smaa, SmaaPreset},
+        fxaa::FxaaPlugin,
+        smaa::SmaaPlugin,
+        taa::TemporalAntiAliasPlugin,
     },
     app::PluginGroupBuilder,
     asset::uuid::Uuid,
@@ -24,6 +28,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[path = "native_background.rs"]
+mod background;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct BackgroundComposed;
+
 // Stable authored project UUID for NGX's custom-engine API; not a registered
 // NVIDIA numeric application ID. No account credential or SDK asset is embedded.
 const PROJECT_ID: u128 = 0x759b77c4_fa84_41d7_912d_542fe95449cf;
@@ -33,10 +43,54 @@ impl Plugin for ProjectIdentity {
         app.insert_resource(DlssProjectId(Uuid::from_u128(PROJECT_ID)));
     }
 }
-/// Every DefaultPlugins group, including menus, needs the ID before DLSS init.
-pub fn plugins(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+struct StandardAntiAlias;
+
+impl Plugin for StandardAntiAlias {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((FxaaPlugin, SmaaPlugin, TemporalAntiAliasPlugin, CasPlugin));
+    }
+}
+
+/// Configure the shared renderer for menus and races before it initializes.
+pub fn plugins(plugins: PluginGroupBuilder, scene: bool) -> PluginGroupBuilder {
+    if !scene || !runtime_available() {
+        // Bevy's AntiAliasPlugin itself adds the DLSS render plugin. Replace
+        // the parent while keeping the four standard techniques in place.
+        return plugins
+            .disable::<DlssInitPlugin>()
+            .disable::<AntiAliasPlugin>()
+            .add_before::<AntiAliasPlugin>(StandardAntiAlias);
+    }
     plugins.add_before::<DlssInitPlugin>(ProjectIdentity)
 }
+
+#[test]
+fn interface_plugin_group_keeps_standard_aa_without_dlss() {
+    use bevy::app::PluginGroup;
+
+    let group = plugins(DefaultPlugins.build(), false);
+    assert!(!group.enabled::<DlssInitPlugin>());
+    assert!(!group.enabled::<AntiAliasPlugin>());
+    assert!(group.enabled::<StandardAntiAlias>());
+}
+
+#[cfg(target_os = "windows")]
+fn runtime_available() -> bool {
+    const DLL: &str = "nvngx_dlss.dll";
+    std::env::current_exe().is_ok_and(|exe| exe.with_file_name(DLL).is_file())
+        || std::env::var_os("DLSS_SDK").is_some_and(|sdk| {
+            std::path::PathBuf::from(sdk)
+                .join("lib/Windows_x86_64/rel")
+                .join(DLL)
+                .is_file()
+        })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn runtime_available() -> bool {
+    true
+}
+
 #[derive(Component, Clone, ExtractComponent)]
 pub(super) struct DlaaView;
 #[derive(Resource, Clone, ExtractResource)]
@@ -53,7 +107,20 @@ impl State {
         self.failed.load(Ordering::Acquire)
     }
 }
-pub fn install(app: &mut App) {
+pub fn install(app: &mut App, rendered: bool, native_requested: bool) {
+    if rendered {
+        app.add_systems(PreStartup, resolve_aa);
+    }
+    if rendered && native_requested && background_enabled() {
+        background::install(app);
+    }
+    if rendered
+        && native_requested
+        && runtime_available()
+        && crate::dev::var("GRID_NATIVE_THIN_COMPANIONS").as_deref() != Ok("0")
+    {
+        crate::native_thin_geometry::install(app);
+    }
     app.insert_resource(State {
         ready: Arc::new(AtomicBool::new(true)),
         failed: Arc::default(),
@@ -72,6 +139,51 @@ pub fn install(app: &mut App) {
         render.add_systems(Render, report_prepared.in_set(RenderSystems::Cleanup));
     }
 }
+fn background_enabled() -> bool {
+    crate::dev::var("GRID_NATIVE_BACKGROUND_RECOVERY").as_deref() != Ok("off")
+}
+
+fn resolve_aa(
+    mut settings: ResMut<super::graphics::Settings>,
+    supported: Option<Res<DlssSuperResolutionSupported>>,
+) {
+    if settings.anti_aliasing == 3 && supported.is_none() {
+        // Bevy reports adapter support at plugin finish. Resolve the mode
+        // before Startup derives camera attachments and scene materials.
+        settings.anti_aliasing = 1;
+        println!(
+            "graphics_dlaa requested=true supported=false effective=smaa reason=runtime-sdk-or-device-unavailable"
+        );
+    }
+}
+
+#[test]
+fn effective_aa_is_resolved_before_scene_setup() {
+    let cases = [
+        (3, false, 1),
+        (3, true, 3),
+        (0, false, 0),
+        (1, false, 1),
+        (2, false, 2),
+    ];
+    for (requested, supported, expected) in cases {
+        let mut app = App::new();
+        app.insert_resource(super::graphics::Settings {
+            anti_aliasing: requested,
+            ..default()
+        });
+        if supported {
+            app.insert_resource(DlssSuperResolutionSupported);
+        }
+        app.add_systems(PreStartup, resolve_aa);
+        app.world_mut().run_schedule(PreStartup);
+        assert_eq!(
+            app.world().resource::<super::graphics::Settings>().anti_aliasing,
+            expected
+        );
+    }
+}
+
 fn activate(
     mut commands: Commands,
     settings: Res<super::graphics::Settings>,
@@ -79,32 +191,28 @@ fn activate(
     state: Res<State>,
     views: Query<Entity, With<super::ViewerCamera>>,
 ) {
-    if settings.anti_aliasing != 3 {
+    if settings.anti_aliasing != 3 || supported.is_none() {
         return;
     }
     state.forced_history_reset.store(settings.dlaa_reset_every_frame, Ordering::Release);
     for entity in &views {
-        if supported.is_some() {
-            state.ready.store(false, Ordering::Release);
-            commands.entity(entity).insert((
-                DlaaView,
-                Dlss {
-                    perf_quality_mode: DlssPerfQualityMode::Dlaa,
-                    reset: true,
-                    ..default()
-                },
-            ));
-            println!(
-                "graphics_dlaa requested=true supported=true effective=dlaa native_resolution=true sharpening=false dispatch_verified=false"
-            );
-        } else {
-            commands.entity(entity).insert(Smaa {
-                preset: SmaaPreset::Ultra,
-            });
-            println!(
-                "graphics_dlaa requested=true supported=false effective=smaa reason=runtime-sdk-or-device-unavailable"
-            );
+        state.ready.store(false, Ordering::Release);
+        commands.entity(entity).insert((
+            DlaaView,
+            Dlss {
+                perf_quality_mode: DlssPerfQualityMode::Dlaa,
+                reset: true,
+                ..default()
+            },
+        ));
+        if background_enabled() {
+            commands
+                .entity(entity)
+                .insert(bevy::core_pipeline::prepass::DepthPrepassDoubleBuffer);
         }
+        println!(
+            "graphics_dlaa requested=true supported=true effective=dlaa native_resolution=true sharpening=false dispatch_verified=false"
+        );
     }
 }
 fn report_prepared(

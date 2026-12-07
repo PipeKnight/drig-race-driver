@@ -132,6 +132,11 @@ $content = (& py -I (Join-Path $root 'tools\check_public_apk.py') $tmp | Out-Str
 if ($LASTEXITCODE -ne 0) { Write-Output $content; Remove-Item -LiteralPath $tmp -Force; Fail 'the signed APK failed check_public_apk.py' }
 Move-Item -LiteralPath $tmp -Destination $out -Force
 
+# One APK for players (row 133): the release folder holds only this public APK. A debug,
+# PRIVATE bundled or profile APK stays under local\android\apk and never reaches SHA256SUMS.
+$stray = @(Get-ChildItem -LiteralPath $OutDir -File -Filter '*.apk' | Where-Object { $_.Name -ne (Split-Path -Leaf $out) })
+if ($stray.Count) { Fail "the release folder holds another APK besides $(Split-Path -Leaf $out): $(($stray.Name) -join ', '); players get one APK, move it out of $OutDir" }
+
 # SHA256SUMS.txt lists every release file in the folder (package_desktop.ps1 writes the same list).
 $sums = Get-ChildItem -LiteralPath $OutDir -File |
     Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -in '.exe', '.txt', '.gz', '.AppImage', '.dmg', '.zip', '.apk' } |

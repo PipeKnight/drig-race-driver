@@ -101,6 +101,14 @@ on 2026-10-21. `run_ghidra_probe.ps1 -RuntimeImage` uses the captured runtime im
 holds runtime-initialised `.rdata`/`.data`, and its `.text` differs from the exe only in 16 bytes
 at 0xC883F0. The image is imported once without analysis into `local/re-cache/ghidra-runtime`.
 
+Tested on the master on 2 December 2026 (L04 of LEFTOVER_AUDIT_2026-12-02.md,
+F1118), each from a worktree, 9 to 18 s per run:
+`address_refs -Addresses 0060bef0` found the one call from 00611F7C, the same as
+`grid_re.py xrefs`; `field_stores -Offsets 0x1650` and `-AllOperands -FunctionRange
+009bb000-009bc000` wrote their TSVs with the OK marker; `loader_survey` reported
+`GRID_LOADER_SURVEY_OK strings=113 references=175 functions=32208`; `texture_survey` wrote
+its eight decompiled functions. All four are kept.
+
 ## Tools and versions
 
 - Python: any 3.12+ (`py -I` launcher 3.14.4, or the bundled 3.12.14); stdlib only, plus

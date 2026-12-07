@@ -25,6 +25,9 @@ use std::{
     path::Path,
 };
 
+pub(crate) mod surface;
+pub(crate) mod windscreen;
+
 /// Joint prefix of the cockpit's parts (each part's RENDERNODE follows).
 pub const JOINT: &str = "interior/";
 
@@ -39,6 +42,7 @@ pub const LAYER: usize = 28;
 pub struct Cockpit {
     pub active: Vec<String>,
     pub anchor: Mat4,
+    pub(crate) shadow_bounds: Option<scene::AuthoredBounds>,
     /// The interior clips (steering wheel, pedals, levers), when the
     /// cockpit has its animation set.
     pub interior: Option<crate::interior_anim::Interior>,
@@ -49,6 +53,7 @@ pub struct Cockpit {
     /// The gear and handbrake reaches (docs/COCKPIT.md "Gear and
     /// handbrake"), when the car has a `vehicle_interior` row and a driver.
     pub reach: Option<crate::reach::Reach>,
+    surface: surface::Prepared,
 }
 
 /// A cockpit part below a keyed interior node: the node and the part's
@@ -514,11 +519,22 @@ pub struct InteriorPart;
 /// texture keys under `car0/interior/`), placed by `anchor` like the body's
 /// parts. Draws of other shader groups than interior.fx, interior_alpha.fx,
 /// interior_windscreen.fx, mirror.fx, lcd_text.fx and motec.fx are skipped.
-pub fn append(root: &Path, stem: &str, car: &mut Car, anchor: Mat4, suit: Option<&crate::suit::Tints>) -> Result<Cockpit, Box<dyn Error>> {
+pub(crate) fn append(
+    root: &Path,
+    stem: &str,
+    car: &mut Car,
+    anchor: Mat4,
+    suit: Option<&crate::suit::Tints>,
+    exterior: &crate::shadow_layout::ExteriorBounds,
+) -> Result<Cockpit, Box<dyn Error>> {
     let file = |stem: &str, ext: &str| grid_tools::install::resolve_case(root, &format!("interiors/{stem}/int_{stem}.{ext}"));
     let stem = if file(stem, "pssg").is_file() { stem } else { "n12" };
     let bytes = read(&file(stem, "pssg"))?;
     let tree = pssg::read_tree(&bytes)?;
+    let surface = surface::Prepared::read(&tree, root).unwrap_or_else(|error| {
+        eprintln!("cockpit_surface stem={stem} unavailable: {error}");
+        surface::Prepared::default()
+    });
     let sources = mesh::read_static_meshes(&tree)?;
     let draws = scene::read_static_draws(&tree, &sources)?;
     let mut animated = crate::interior_anim::Interior::load(root, stem, &tree, anchor)?;
@@ -578,6 +594,7 @@ pub fn append(root: &Path, stem: &str, car: &mut Car, anchor: Mat4, suit: Option
         } else {
             geometry.insert_attribute(Mesh::ATTRIBUTE_NORMAL, source.normals.clone());
         }
+        surface.add_basis(&material, source, &mut geometry);
         if let Some(a) = &mut animated
             && let Some(render) = named(&tree, b"RENDERNODE", d.joint)
         {
@@ -604,6 +621,15 @@ pub fn append(root: &Path, stem: &str, car: &mut Car, anchor: Mat4, suit: Option
         return Err("cockpit diffuse texture unresolved".into());
     }
     let active = interior::read_active_nodes(&xml)?;
+    let shadow_bounds = if !active.is_empty() && exterior.named.is_empty() {
+        None
+    } else {
+        crate::shadow_layout::read_bounds(&tree, &format!("int_{stem}.pssg")).map(|interior| {
+            active.iter()
+                .filter_map(|name| exterior.named.get(name.as_bytes()))
+                .fold(interior, |interior, &active| interior.union(active))
+        })
+    };
     let active: Vec<String> = active.iter().map(|n| n.strip_prefix("x0_").unwrap_or(n).to_string()).collect();
     let steering = animated.as_ref().and_then(|a| a.clip("steering").map(|c| a.duration(c)));
     println!(
@@ -652,7 +678,7 @@ pub fn append(root: &Path, stem: &str, car: &mut Car, anchor: Mat4, suit: Option
             r.lengths,
         );
     }
-    Ok(Cockpit { active, anchor, interior: animated, dash, driver, reach })
+    Ok(Cockpit { active, anchor, shadow_bounds, interior: animated, dash, driver, reach, surface })
 }
 
 /// The first `kind` element whose id is `id`.

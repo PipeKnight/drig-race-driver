@@ -438,7 +438,7 @@ mod tests {
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn lacetti_reflector_frames_and_normal_resource() {
         let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
-        let mut car = super::super::load(
+        let (mut car, _) = super::super::load(
             std::path::Path::new(&root),
             &grid_tools::route::Route::default(),
             (&grid_tools::car::Car::default(), 0),

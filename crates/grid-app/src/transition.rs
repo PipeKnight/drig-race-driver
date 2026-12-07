@@ -376,6 +376,24 @@ impl Leave<'_> {
         }
     }
 
+    pub(crate) fn career_next_round(&mut self) {
+        let next = Next::Code(crate::career_screen::CAREER_NEXT_ROUND as u8);
+        if let Some(fade) = self.fade.as_mut() {
+            fade.leave(next, Speed::Normal, "career_next_round");
+        } else {
+            exit_with(next, &mut self.exit);
+        }
+    }
+
+    pub(crate) fn career_retire_event(&mut self) {
+        let next = Next::Code(crate::career_screen::CAREER_RETIRE_EVENT as u8);
+        if let Some(fade) = self.fade.as_mut() {
+            fade.leave(next, Speed::Normal, "career_retire_event");
+        } else {
+            exit_with(next, &mut self.exit);
+        }
+    }
+
     /// A fade out is running: menus take no more input.
     pub fn leaving(&self) -> bool {
         self.fade.as_ref().is_some_and(|f| f.leaving())
@@ -910,6 +928,14 @@ fn handoff_ready(mut frames: Local<u32>, mut window: Query<&mut Window, With<Pri
     *frames += 1;
     if *frames == SHOW_FRAME {
         for mut window in &mut window {
+            // The size and mode the player's window preferences gave
+            // (settings::window_shape, backlog row 147; the smokes read it).
+            let mode = if matches!(window.mode, bevy::window::WindowMode::Windowed) { "windowed" } else { "fullscreen" };
+            log_line!(
+                "screen_transition version=1 event=window_shown physical={}x{} mode={mode}",
+                window.physical_width(),
+                window.physical_height()
+            );
             if !window.visible {
                 window.visible = true;
                 window.focused = true;

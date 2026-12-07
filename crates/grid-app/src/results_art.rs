@@ -25,6 +25,7 @@ use bevy::{
     light::{Cascades, SimulationLightSystems},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    text::FontSize,
     transform::TransformSystems,
     ui_render::prelude::MaterialNode,
 };
@@ -1447,6 +1448,8 @@ struct Prepared {
     lights: fe3d::Lights,
 }
 
+const CONTINUE_ICONS: [&str; 2] = ["controller_icons_pc_enter", "controller_icons_xbox_a"];
+
 fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes: Vec<Vec<u8>> = PACKAGES.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
@@ -1459,11 +1462,12 @@ fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
     let mut images = layout_textures(&layouts, &bundle)?;
-    let ids = flags.iter().map(|name| name.as_bytes()).collect::<Vec<_>>();
-    if let Ok(flags) = texture::read_named(&bundle, &ids) {
-        for flag in flags {
-            if let Ok(image) = bundle_image(&bundle, &flag) {
-                images.insert(String::from_utf8_lossy(flag.id).into_owned(), image);
+    let ids = flags.iter().map(String::as_str).chain(CONTINUE_ICONS)
+        .map(str::as_bytes).collect::<Vec<_>>();
+    if let Ok(textures) = texture::read_named(&bundle, &ids) {
+        for texture in textures {
+            if let Ok(image) = bundle_image(&bundle, &texture) {
+                images.insert(String::from_utf8_lossy(texture.id).into_owned(), image);
             }
         }
     }
@@ -1781,7 +1785,7 @@ pub fn install(app: &mut App, root: &Path) {
     app.insert_resource(Loading(slot))
         .init_resource::<Ready>()
         .add_systems(Update, spawn)
-        .add_systems(PostUpdate, (update, resize).chain().before(TransformSystems::Propagate))
+        .add_systems(PostUpdate, (update, resize, continue_hint).chain().before(TransformSystems::Propagate))
         .add_systems(
             PostUpdate,
             drop_sun_cascades
@@ -1889,10 +1893,36 @@ struct Live {
     display: Handle<OsdDisplay>,
     window_size: UVec2,
     size: UVec2,
+    overlay: FrameOverlay,
     /// The board the entities were last set up for.
     board: Option<Board>,
     /// The event the drawn screen plays and how long it has run.
     play: Option<(Play, f32)>,
+}
+
+#[derive(Component)]
+struct ContinueHint([Handle<Image>; 2]);
+
+fn continue_hint(
+    post: Res<crate::post_race::PostRace>,
+    replay: Option<Res<crate::replay::Replay>>,
+    actions: Res<crate::input::Actions>,
+    mut hints: Query<(&ContinueHint, &mut Visibility, &Children)>,
+    mut icons: Query<&mut ImageNode>,
+) {
+    let visible = post.stage == crate::post_race::Stage::Results
+        && post.uses_generic_offline_results()
+        && !replay.is_some_and(|replay| replay.owns_input());
+    let device = usize::from(actions.menu_device() == crate::input::MenuDevice::Gamepad);
+    for (hint, mut visibility, children) in &mut hints {
+        visibility.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some(&child) = children.first()
+            && let Ok(mut icon) = icons.get_mut(child)
+            && icon.image != hint.0[device]
+        {
+            icon.image = hint.0[device].clone();
+        }
+    }
 }
 
 /// A white texel for a texture slot whose image the bundle lacks.
@@ -1916,6 +1946,7 @@ fn spawn(
     mut materials: ResMut<Assets<Fe3dMaterial>>,
     mut displays: ResMut<Assets<OsdDisplay>>,
     mut ready: ResMut<Ready>,
+    labels: Res<crate::pause_menu::Labels>,
 ) {
     let (Some(loading), Some(viewer)) = (loading, viewer.iter().next()) else {
         return;
@@ -2036,6 +2067,39 @@ fn spawn(
         Pickable::IGNORE,
         UiTargetCamera(viewer),
     )).id());
+    if let [Some(enter), Some(a)] = CONTINUE_ICONS.map(|name| named.get(name)) {
+        let (_, bottom, strip) = results_bands();
+        let key = "default_buttontext_continue";
+        let label = labels.get(key);
+        commands.spawn((
+            ContinueHint([enter.clone(), a.clone()]),
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: percent(bottom),
+                left: Val::Vh(2.73),
+                height: Val::Vh(strip),
+                align_items: AlignItems::Center,
+                column_gap: Val::Vh(0.6),
+                ..default()
+            },
+            Visibility::Hidden,
+            GlobalZIndex(10),
+            UiTargetCamera(viewer),
+            Pickable::IGNORE,
+        )).with_children(|row| {
+            row.spawn((
+                ImageNode::new(enter.clone()),
+                Node { width: Val::Vh(2.5), height: Val::Vh(2.5), ..default() },
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                Text::new(if label == key { "CONTINUE".to_owned() } else { label.to_uppercase() }),
+                TextFont { font_size: FontSize::Vh(1.43), ..default() },
+                TextColor(Color::srgb(0.93, 0.93, 0.93)),
+                Pickable::IGNORE,
+            ));
+        });
+    }
     let mut screens = Vec::new();
     for ((&screen, l), mesh_of) in SCREENS.iter().zip(&p.layouts).zip(&p.meshes) {
         let handles = handles_of(l);
@@ -2091,6 +2155,7 @@ fn spawn(
         display,
         window_size: UVec2::ZERO,
         size: UVec2::ZERO,
+        overlay: FrameOverlay::Fitted,
         board: None,
         play: None,
     });
@@ -2283,16 +2348,33 @@ fn results_frame(window: UVec2) -> UVec2 {
     UVec2::new(width as u32, height as u32)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameOverlay {
+    Fitted,
+    OrdinaryResults,
+    Replay,
+}
+
+/// Settled opaque bands plus the inner `scroller_bg` strips. The latter
+/// span 31 of the overlay camera's 951.722 units of vertical coverage.
+fn results_bands() -> (f32, f32, f32) {
+    let (top, bottom) = crate::transition::bar_shares(0.);
+    (top * 100., bottom * 100., 31. * 100. / 951.722)
+}
+
 /// Composite Results at its fitted size. Other post-race screens use their
 /// existing full-window view.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn resize(
     live: Option<ResMut<Live>>,
+    post: Res<crate::post_race::PostRace>,
+    replay: Option<Res<crate::replay::Replay>>,
     viewer: Query<&Camera, (With<crate::ViewerCamera>, Without<ResultsCamera>)>,
     ui: Query<&Camera, (With<IsDefaultUiCamera>, Without<ResultsCamera>)>,
     mut images: ResMut<Assets<Image>>,
     mut displays: ResMut<Assets<OsdDisplay>>,
     mut projection: Query<&mut Projection, With<ResultsCamera>>,
-    mut nodes: Query<(&mut Node, &mut Visibility)>,
+    mut nodes: Query<(&mut Node, &mut Visibility, Option<&mut BackgroundColor>)>,
 ) {
     let (Some(mut live), Some(camera)) = (live, ui.iter().next().or(viewer.iter().next())) else {
         return;
@@ -2305,25 +2387,56 @@ fn resize(
     } else {
         window_size
     };
-    if window_size == live.window_size && size == live.size {
+    let overlay = if post.shows_results() && post.uses_generic_offline_results() {
+        if replay.as_ref().is_some_and(|replay| replay.owns_input()) {
+            FrameOverlay::Replay
+        } else {
+            FrameOverlay::OrdinaryResults
+        }
+    } else {
+        FrameOverlay::Fitted
+    };
+    if window_size == live.window_size && size == live.size && overlay == live.overlay {
         return;
     }
     live.window_size = window_size;
+    live.overlay = overlay;
     let scale = 100. * size.as_vec2() / window_size.as_vec2();
     let margin = (Vec2::splat(100.) - scale) * 0.5;
-    if let Ok((mut node, _)) = nodes.get_mut(live.nodes[1]) {
+    if let Ok((mut node, ..)) = nodes.get_mut(live.nodes[1]) {
         node.left = percent(margin.x);
         node.top = percent(margin.y);
         node.width = percent(scale.x);
         node.height = percent(scale.y);
     }
-    for (entity, (left, top, width, height)) in live.matte.into_iter().zip([
-        (0., 0., 100., margin.y),
-        (0., 100. - margin.y, 100., margin.y),
-        (0., margin.y, margin.x, scale.y),
-        (100. - margin.x, margin.y, margin.x, scale.y),
-    ]) {
-        if let Ok((mut node, mut visibility)) = nodes.get_mut(entity) {
+    let (matte, dim_top, dim_bottom) = match overlay {
+        FrameOverlay::OrdinaryResults => {
+            let (top, bottom, strip) = results_bands();
+            ([
+                (0., 0., 100., top, 1.),
+                (0., top, 100., strip, 0.85),
+                (0., 100. - bottom - strip, 100., strip, 0.85),
+                (0., 100. - bottom, 100., bottom, 1.),
+            ], top + strip, bottom + strip)
+        }
+        FrameOverlay::Fitted => ([
+            (0., 0., 100., margin.y, 1.),
+            (0., 100. - margin.y, 100., margin.y, 1.),
+            (0., margin.y, margin.x, scale.y, 1.),
+            (100. - margin.x, margin.y, margin.x, scale.y, 1.),
+        ], 0., 0.),
+        FrameOverlay::Replay => ([(0., 0., 0., 0., 0.); 4], 0., 0.),
+    };
+    if let Ok((mut dim, ..)) = nodes.get_mut(live.nodes[0]) {
+        // The strips attenuate the world once, outside the board's dim.
+        dim.top = percent(dim_top);
+        dim.height = percent(100. - dim_top - dim_bottom);
+    }
+    for (entity, (left, top, width, height, alpha)) in live.matte.into_iter().zip(matte) {
+        if let Ok((mut node, mut visibility, colour)) = nodes.get_mut(entity) {
+            if let Some(mut colour) = colour {
+                colour.set_if_neq(BackgroundColor(Color::srgba(0., 0., 0., alpha)));
+            }
             node.left = percent(left);
             node.top = percent(top);
             node.width = percent(width);
@@ -2362,6 +2475,16 @@ fn drop_sun_cascades(art: Query<Entity, With<ResultsCamera>>, mut lights: Query<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_results_bands_match_the_reference_window() {
+        let (top, bottom, strip) = results_bands();
+        let pixels = |share| share * 1024. / 100.;
+        let edges = [top, top + strip, 100. - bottom - strip, 100. - bottom];
+        for (share, expected) in edges.into_iter().zip([141.75, 174.92, 838.21, 871.30]) {
+            assert!((pixels(share) - expected).abs() < 0.4);
+        }
+    }
     use crate::post_race::View;
 
     const ROW: &str = "gadget/list_items=0";

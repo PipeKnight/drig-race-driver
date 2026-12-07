@@ -5,15 +5,18 @@
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     ecs::system::SystemParamItem,
+    image::ImageSampler,
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
-        ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+        ExtendedMaterial, MaterialExtension, MaterialExtensionKey,
+        MaterialExtensionPipeline, MeshPipelineKey,
     },
     prelude::*,
     render::{
         render_resource::{
             AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, BindingType,
-            RenderPipelineDescriptor, ShaderStages, SpecializedMeshPipelineError,
+            BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites,
+            RenderPipelineDescriptor, ShaderStages, SpecializedMeshPipelineError, TextureFormat,
             UnpreparedBindGroup, VertexFormat,
         },
         renderer::RenderDevice,
@@ -21,9 +24,18 @@ use bevy::{
     },
     shader::{ShaderDefVal, ShaderRef},
 };
+use grid_formats::track_lighting::{Fog, Sun};
 use grid_formats::{material, mesh, pssg, scene, texture};
-use grid_tools::route::Route;
-use std::{collections::BTreeMap, path::Path};
+use grid_tools::{environment::Environment, route::Route, time_of_day::Mode};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+use super::{
+    effective_lighting::{EffectiveLighting, PackedLighting},
+    graphics::Phong,
+};
 
 /// Optional authored GGX base-F0 weighting; not the source Phong model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,7 +108,7 @@ fn fragment_textures_supported(device: &RenderDevice, optional: u32) -> bool {
     limits.max_sampled_textures_per_shader_stage >= standard_textures + VIEW_TEXTURE_BUDGET + 4 + optional
 }
 
-fn normal_layout_supported(device: &RenderDevice) -> bool {
+pub(crate) fn normal_layout_supported(device: &RenderDevice) -> bool {
     let limits = device.limits();
     limits.max_bindings_per_bind_group > NORMAL_BINDING
         && fragment_textures_supported(device, 1)
@@ -128,6 +140,7 @@ pub struct SourcePart(pub String);
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct Surface {
     bindings: SurfaceBindings,
+    alternate_colour: Option<[Handle<Image>; 3]>,
 }
 
 #[derive(AsBindGroup, Clone, Debug)]
@@ -185,6 +198,100 @@ pub(crate) struct SurfaceBindings {
     // specularDirection, toward the light.
     #[uniform(108)]
     phong_direction: Vec4,
+    #[uniform(108)]
+    infield_sun: Vec4,
+    #[uniform(108)]
+    infield_back: Vec4,
+    #[uniform(108)]
+    infield_ambient: Vec4,
+    #[uniform(108)]
+    infield_direction: Vec4,
+    #[uniform(108)]
+    infield_specular: Vec4,
+    #[uniform(108)]
+    infield_specular_direction: Vec4,
+    #[uniform(108)]
+    infield_fog: Vec4,
+}
+
+/// Lighting for the UV-mapped source terrain programs in display colour space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InfieldLight {
+    pub(crate) rgb: EffectiveLighting,
+    pub(crate) sun: Sun,
+    pub(crate) phong: Option<Phong>,
+    pub(crate) shadow_strength: f32,
+    pub(crate) fog: Option<Fog>,
+    pub(crate) emissive_time: f32,
+    pub(crate) weight: f32,
+}
+
+#[derive(Resource)]
+pub(crate) enum InfieldLighting {
+    Fixed(InfieldLight),
+    Timeline,
+}
+
+impl InfieldLight {
+    fn fixed(environment: &Environment) -> Option<Self> {
+        if environment.mode() != Mode::None {
+            return None;
+        }
+        let raw = &environment.lighting;
+        let [height_degrees, rotation_degrees] = raw.sun()?;
+        let sun = Sun { height_degrees, rotation_degrees };
+        let direction = sun.direction_to_light();
+        if !direction.iter().all(|axis| axis.is_finite()) || direction[1] <= 0. {
+            return None;
+        }
+        let (_, rgb) = PackedLighting::from_static(raw).ok()?.resolve(Mode::None, None, 0.).ok()?;
+        let unit = super::graphics::sun_reference(raw.rgb("backlight_suncolour")?, false);
+        let phong = Phong::from_lighting(raw, unit * std::f32::consts::PI, false);
+        let shadow_strength = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
+        let fog = Fog::from_lighting(raw).ok();
+        Some(Self { rgb, sun, phong, shadow_strength, fog, emissive_time: 0., weight: 1. })
+    }
+}
+
+impl Surface {
+    fn set_infield_light(&mut self, light: InfieldLight) {
+        let Some([first, second, macro_map]) = &mut self.alternate_colour else { return };
+        let bindings = &mut self.bindings;
+        if (bindings.infield_direction.w > 0.) != (light.weight > 0.) {
+            std::mem::swap(&mut bindings.first, first);
+            std::mem::swap(&mut bindings.second, second);
+            std::mem::swap(&mut bindings.macro_map, macro_map);
+        }
+        bindings.infield_sun = Vec3::from_array(light.rgb.sun).extend(light.shadow_strength);
+        bindings.infield_back = Vec3::from_array(light.rgb.back).extend(0.);
+        let density = light.fog.map_or(0., |fog| fog.density_cap);
+        bindings.infield_ambient = Vec3::from_array(light.rgb.ambient).extend(density);
+        bindings.infield_fog = light.fog.map_or(Vec4::ZERO, |fog|
+            (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance.recip()));
+
+        bindings.infield_direction = Vec3::from_array(light.sun.direction_to_light()).extend(light.weight);
+        let specular_scale = bindings.infield_specular.w;
+        let specular_colour = light.phong.map_or(Vec3::ZERO, |p| Vec3::from_array(p.colour));
+        bindings.infield_specular = specular_colour.extend(specular_scale);
+        bindings.infield_specular_direction =
+            light.phong.map_or(Vec4::ZERO, |p| Vec3::from_array(p.direction_to_light).extend(0.));
+    }
+}
+
+pub(crate) fn set_infield_light(
+    materials: &mut Assets<SurfaceMaterial>,
+    light: InfieldLight,
+) {
+    let eligible: Vec<_> = materials.iter()
+        .filter(|(_, material)| material.extension.alternate_colour.is_some())
+        .filter(|(_, material)| light.weight > 0. || material.extension.bindings.infield_direction.w > 0.)
+        .map(|(id, _)| id)
+        .collect();
+    for id in eligible {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.extension.set_infield_light(light);
+        }
+    }
 }
 
 impl AsBindGroup for Surface {
@@ -275,12 +382,15 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
         dynamic_ao_atlas:None,dynamic_ao_volumes:default(),
         scales:Vec4::ZERO,controls:Vec4::ZERO,skid_colour:Vec4::ZERO,skid_colour2:Vec4::ZERO,
         dry_ground:Vec4::ZERO,sampling:Vec4::ZERO,rgb_filter:Vec4::ZERO,phong:Vec4::ZERO,
         phong_light:Vec4::new(3.,2.,1.,strength),phong_direction:Vec4::new(0.2,0.8,0.1,0.),
+        infield_sun: Vec4::ZERO, infield_back: Vec4::ZERO, infield_ambient: Vec4::ZERO,
+        infield_direction: Vec4::ZERO, infield_specular: Vec4::ZERO, infield_specular_direction: Vec4::ZERO,
+        infield_fog: Vec4::ZERO,
     }}}
 }
 #[cfg(test)]
@@ -309,6 +419,33 @@ impl MaterialExtension for Surface {
             descriptor.vertex.shader_defs.iter()
                 .any(|value| matches!(value, ShaderDefVal::Bool(key, true) if key == name))
         };
+        let mesh_key = key.mesh_key;
+        if mesh_key.contains(MeshPipelineKey::MAIN_PASS_ZERO_ALPHA)
+            && !mesh_key.intersects(
+                MeshPipelineKey::DEFERRED_PREPASS
+                    | MeshPipelineKey::TEMPORAL_JITTER
+                    | MeshPipelineKey::READS_VIEW_TRANSMISSION_TEXTURE,
+            )
+            && matches!(
+                mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS),
+                MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE
+            )
+            && fragment.shader == SHADER
+            && !def("PREPASS_PIPELINE")
+            && let [Some(target)] = fragment.targets.as_mut_slice()
+            && target.format == TextureFormat::Rgba16Float
+            && target.write_mask.contains(ColorWrites::ALPHA)
+        {
+            // The authored MainColour pass clears destination alpha with
+            // separate ZERO/ZERO blending. The shader's alpha still feeds A2C.
+            let mut blend = target.blend.unwrap_or(BlendState::REPLACE);
+            blend.alpha = BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::Zero,
+                operation: BlendOperation::Add,
+            };
+            target.blend = Some(blend);
+        }
         if fragment.shader == SHADER && key.bind_group_data.1 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(AO_DEF.into());
         }
@@ -329,26 +466,53 @@ impl MaterialExtension for Surface {
         {
             return Ok(());
         }
-        let extra = layout.0.get_layout(&[
-            SOURCE_TANGENT.at_shader_location(8),
-            SOURCE_BINORMAL.at_shader_location(9),
-        ])?;
-        let Some(buffer) = descriptor.vertex.buffers.first_mut() else {
-            return Ok(());
-        };
-        if buffer.array_stride != extra.array_stride
-            || buffer.attributes.iter().any(|attribute| attribute.shader_location >= 8)
-        {
-            return Ok(());
+        if specialize_basis(&mut descriptor.vertex, layout)? {
+            fragment.shader_defs.push(NORMAL_DEF.into());
         }
-        buffer.attributes.extend(extra.attributes);
-        descriptor.vertex.shader = BASIS_SHADER;
-        fragment.shader_defs.push(NORMAL_DEF.into());
         Ok(())
     }
 }
 
+pub(crate) fn specialize_basis(
+    vertex: &mut bevy::render::render_resource::VertexState,
+    layout: &MeshVertexBufferLayoutRef,
+) -> Result<bool, SpecializedMeshPipelineError> {
+    let extra = layout.0.get_layout(&[
+        SOURCE_TANGENT.at_shader_location(8),
+        SOURCE_BINORMAL.at_shader_location(9),
+    ])?;
+    let Some(buffer) = vertex.buffers.first_mut() else {
+        return Ok(false);
+    };
+    if buffer.array_stride != extra.array_stride
+        || buffer.attributes.iter().any(|attribute| attribute.shader_location >= 8)
+    {
+        return Ok(false);
+    }
+    buffer.attributes.extend(extra.attributes);
+    vertex.shader = BASIS_SHADER;
+    Ok(true)
+}
+
+pub(crate) fn register_basis(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+    if shaders.get(BASIS_SHADER.id()).is_none() {
+        shaders.insert(
+            BASIS_SHADER.id(),
+            Shader::from_wgsl(include_str!("track_surface_basis.wgsl"), "grid_track_surface_basis.wgsl"),
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EncodedLighting {
+    Infield,
+    Road,
+}
+
 struct Definition {
+    encoded_lighting: Option<EncodedLighting>,
     dry_ground: Vec4,
     phong: Vec4,
     textures: [String; 4],
@@ -366,13 +530,13 @@ struct Draw {
 
 /// The nonreflective track_surface VS exports both authored vectors as-is.
 /// Do not reconstruct either via a cross product or infer handedness.
-struct NormalBasis {
+pub(crate) struct NormalBasis {
     tangent: Vec<[f32; 3]>,
     binormal: Vec<[f32; 3]>,
 }
 
 impl NormalBasis {
-    fn from_draw(
+    pub(crate) fn from_draw(
         source: &mesh::Mesh<'_>,
         vertices: std::ops::Range<usize>,
         transform: &[f32; 16],
@@ -394,6 +558,11 @@ impl NormalBasis {
             .flatten()
             .all(|component| component.is_finite());
         (finite_basis && !normal.is_empty()).then_some(Self { tangent, binormal })
+    }
+
+    pub(crate) fn insert(self, mesh: &mut Mesh) {
+        mesh.insert_attribute(SOURCE_TANGENT, self.tangent);
+        mesh.insert_attribute(SOURCE_BINORMAL, self.binormal);
     }
 }
 #[derive(Resource)]
@@ -585,6 +754,12 @@ fn read_surfaces(
             )
         };
         let definition = Definition {
+            encoded_lighting: match group_ref {
+                b"#track_infield.fx" => Some(EncodedLighting::Infield),
+                b"#track_surface_simple.fx" | b"#track_surface.fx"
+                    if crate::dev::var("GRID_SOURCE_ROAD_LIGHT").as_deref() != Ok("off") => Some(EncodedLighting::Road),
+                _ => None,
+            },
             phong,
             dry_ground: Vec4::new(
                 dry_ground_layer(&first, !skidded),
@@ -711,6 +886,7 @@ pub fn install(
     app: &mut App,
     root: &Path,
     route: &Route,
+    settings: &super::graphics::Settings,
     land: bool,
     rgb_overrides: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -731,6 +907,20 @@ pub fn install(
             .collect();
         super::surface_rgb::apply(manifest, &mut source.textures, &used)?;
     }
+    let forward = !matches!(settings.reflection_mode, 1 | 2);
+    let encoded_road_definitions = source.definitions.values()
+        .filter(|definition| definition.encoded_lighting == Some(EncodedLighting::Road)).count();
+    println!("track_surface source_road enabled={} definitions={encoded_road_definitions}",
+        forward && encoded_road_definitions != 0);
+    if forward && source.definitions.values().any(|definition| definition.encoded_lighting.is_some()) {
+        if app.world().contains_resource::<super::timeline_lighting::TimelineLighting>() {
+            app.insert_resource(InfieldLighting::Timeline);
+        } else if let Ok(environment) = Environment::for_route(root, route)
+            && let Some(light) = InfieldLight::fixed(&environment)
+        {
+            app.insert_resource(InfieldLighting::Fixed(light));
+        }
+    }
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -739,13 +929,7 @@ pub fn install(
         ),
     )?;
     if !source.normal_maps.is_empty() {
-        app.world_mut().resource_mut::<Assets<Shader>>().insert(
-            BASIS_SHADER.id(),
-            Shader::from_wgsl(
-                include_str!("track_surface_basis.wgsl"),
-                "grid_track_surface_basis.wgsl",
-            ),
-        )?;
+        register_basis(app)?;
     }
     app.insert_resource(source)
         .add_plugins(MaterialPlugin::<SurfaceMaterial>::default())
@@ -857,6 +1041,7 @@ pub(crate) fn attach(
     render_device: Option<Res<RenderDevice>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SurfaceMaterial>>,
+    infield_lighting: Option<Res<InfieldLighting>>,
 ) {
     // Refuse a no-target comparison before mutating meshes, images or materials.
     if settings.asphalt_roughness.is_some() || settings.asphalt_grazing_gain.is_some() {
@@ -881,6 +1066,24 @@ pub(crate) fn attach(
             (name.clone(), images.add(image))
         })
         .collect();
+    let mut encoded_infield = BTreeMap::new();
+    if infield_lighting.is_some() {
+        let mut sampler = settings.sampler(true);
+        if let ImageSampler::Descriptor(descriptor) = &mut sampler {
+            descriptor.anisotropy_clamp = 8;
+        }
+        let names: BTreeSet<_> = source.definitions.values()
+            .filter(|definition| definition.encoded_lighting.is_some())
+            .flat_map(|definition| &definition.textures[..3])
+            .collect();
+        for name in names {
+            let image = super::texture_upload::image_linear(
+                &source.textures[name], sampler.clone(), RenderAssetUsages::default(),
+            ).expect("validated encoded infield DDS");
+            encoded_infield.insert(name.as_str(), images.add(image));
+        }
+        println!("track_surface infield_source_light textures={} anisotropy=8", encoded_infield.len());
+    }
     // Skid red is a weight, not a color. Alpha in the macro map stays linear
     // even though its RGB color is decoded from sRGB by the GPU.
     let skid_textures: BTreeMap<_, _> = source
@@ -978,9 +1181,9 @@ pub(crate) fn attach(
                     roughness_materials += 1;
                 }
                 if grazing_gain.is_some() { grazing_materials += 1; }
-                materials.add(ExtendedMaterial {
-                    base,
-                    extension: Surface { bindings: SurfaceBindings {
+                let alternate_colour = (d.encoded_lighting.is_some() && infield_lighting.is_some())
+                    .then(|| std::array::from_fn(|index| encoded_infield[d.textures[index].as_str()].clone()));
+                let mut extension = Surface { alternate_colour, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
                         dynamic_ao_atlas: dynamic_ao.map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
@@ -1028,8 +1231,19 @@ pub(crate) fn attach(
                             d.dry_ground.z,
                             d.dry_ground.w,
                         ),
-                    }},
-                })
+                        infield_sun: Vec4::ZERO,
+                        infield_back: Vec4::ZERO,
+                        infield_ambient: Vec4::ZERO,
+                        infield_direction: Vec4::ZERO,
+                        // The authored road and infield programs share this specular gain.
+                        infield_specular: Vec4::W * d.encoded_lighting.map_or(0., |_| 4.),
+                        infield_specular_direction: Vec4::ZERO,
+                        infield_fog: Vec4::ZERO,
+                }};
+                if let Some(InfieldLighting::Fixed(light)) = infield_lighting.as_deref() {
+                    extension.set_infield_light(*light);
+                }
+                materials.add(ExtendedMaterial { base, extension })
             })
             .clone();
         commands

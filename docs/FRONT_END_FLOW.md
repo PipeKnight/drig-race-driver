@@ -302,7 +302,27 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   the first "next" (0x4DFAD0) wraps to the first shuffled fact.
 - The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
   returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
-  entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+   entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+- **Event History (slot 7)**: the installed English `fact_event_results_*` strings show
+  **Event History**, `[VALUE] entered` and `[VALUE] finished`. [D] `StateCurrentEventStart`
+  update (`0x59E470`) calls the entered writer (`0x5E94A0`) for a fresh own-team event.
+  `StateEndRace::enter` (`0x58E930`) calls `0x587870`, which reaches the finished writer
+  in `race_history_record_event` (`0x60A960`, write at `0x60AD17`). Confirmed whole-event
+  retirement takes `StateRetireEvent::enter` (`0x58DE30`); its counter effect still needs a
+  live check. [O] In an isolated Bay Bridge Trophy save, cold Main and Resume round two
+  both read 2 entered / 1 finished; Continue after the final DNF changed that to 2 / 2.
+  Neither DNF earned points. DRIG's best placement per distinct event cannot reconstruct
+  these lifetime counters. See [trace](../log/F1140.md).
+- **Last Licence (slot 29)** [V]: `0x6AF460` supplies the latest licence rank, region and
+  progression countdown from Career profile offsets `+0x168C/+0x1690/+0x1694`.
+  The rank check (`0x62C370`) accepts 0–3 and `0x4E634E` rejects countdowns above 7.
+  The builder uses `license_<rank>` for Rookie and International and
+  `license_<rank>_<region>` for Pro and Expert. It fills `fact_license_details` with
+  `10 − countdown` and `10` (`0x4E63E3–0x4E6468`). [O] A newly founded team in
+  Bay Bridge Trophy showed **Rookie, Licences: 3 / 10**. DRIG records the latest
+  regional promotion on awarding reputation. Saves without that field show the fact
+  when the last licence is recoverable; multiple promoted regions alone do not give
+  their order.
 - Animations [D pssg, F821/F1032]: the glyph's `Anim!1` (14.67 s; translation and rotation of the
   three helpers, `load_top#DiffuseColour`) is a strip of segments. Each `loading_N_in` FEEVENT jumps
   to a frame, triggers `parameters` and runs a `FEPLAYTOTRIGGERS` step 1.333 key seconds further
@@ -502,11 +522,11 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   game+0xA0 permits it. Otherwise it is `stats` (0xCD8E14). The link getter is 0x57BD20.
   `0x4C9910` moves the current phase into the previous slot before storing a new one.
   `StateLoading` writes garage 0 / race 1; `ScreenPressStart` writes 2.
-  [I] This predicts facts on the ordinary garage-to-race leg and possible standings on
-  the race-to-garage leg. The direct Career next-round route reaches this selector without
-  another `StateLoading` enter; `StateNextRace` does not directly set the phase. The preceding
-  garage phase may therefore still be in the previous slot on an uninterrupted championship.
-  These are graph predictions, pending original-game verification.
+  [O] The Bay Bridge Trophy trace below observed `1/0` on initial entry, `1/1`
+  on direct next round, and `0/1` on final return. [D] The direct route in the
+  installed graph bypasses `StateLoading(to_race)` and `StateNextRace` does not
+  directly write the phase. The trace establishes the effective phases at selection;
+  the writer responsible for the direct leg's previous phase is still unidentified.
   [V, F1033] `can_show_loading_standings` (0x4CA6A0) requires a nonzero
   first field, a zero dword at +0xC and clear bytes at +0x1C and +0x1F; if +0x11 is set it also
   requires `u32(+0x14) <= u32(+0x18)`. `populate_loading_event` (0x4EF3B0) resets the state,
@@ -522,6 +542,19 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   standings path instead joins the rewards entry; the other (`stats`) link goes directly there.
   A shared selector can therefore return a link, but the next screen still depends on the caller's
   flow node.
+- [D] Main's saved-event prompt (`load_event_confirm`) sends Yes through
+  `go_to_career_race` → `leave_to_career_race` → `c_enter` → `start_current_event`.
+  This uses `c_enter_state_loading_race` (`StateLoading type=to_race`) and the same
+  `c_enter_race_enter_load` selector as ordinary Career entry. The direct next-round
+  path stays under `c_ingame` and uses a separate route. The saved classification
+  alone therefore does not identify the native Resume page: the selector also
+  depends on the runtime phase before `StateLoading(to_race)`.
+- [O] In Bay Bridge Trophy, after advancing to round two, **Quit to Garage**
+  returned to Main (`0/1 → stats`). GRID World opened **Unfinished Event**;
+  accepting its default Yes chose `1/0 → stats` and relaunched round two in the
+  same process. Direct Continue from round one had chosen `1/1 → standings`.
+  A new process loading a copy of that saved event also chose `1/0 → stats`
+  and relaunched round two.
 - [O] `driver_event_standings` and `team_event_standings` are `ScreenLimboBase` screens backed by
   `screen/leaderboards=driver_standings` and `screen/leaderboards=team_standings` in the
   persistent database. They share the `leaderboards` glyph. Each has a vertical list with
@@ -555,6 +588,67 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   | `StateTriggerLoadingSpinner` | 0xCD71D0 (vtable 0xCC6EA0) |
   | `ScreenUnloadRace` | 0xCD71BC |
   | `StateRaceLoadCoordinator` | 0xCDDD10 |
+
+### First Career entry
+
+- [V] Main's `career` link enters `StateIsFirstCareerRace`. Its factory `0x5A8C10`
+  installs vtable `0xCD8BBC`; the handler `0x57B660` calls `0x4C7250`, which reads
+  the profile value `done_first_career_race`. A missing or zero value takes `yes`
+  to `leave_to_career_race`. A nonzero value takes `no` to `has_saved_event`,
+  whose `no` branch enters `career_entry`.
+- [V] The native setter `0x4C72C0` stores 1 in `done_first_career_race`.
+  [O] Founding an own team through the native wallet routine alone did not set
+  that value on the isolated Rookie profile: selecting GRID World still launched
+  the intro race (`current=1 previous=0`, `stats`).
+
+### Driver-offer entry and return
+
+- [O] With the first-race gate completed, the Hudson Tech offer (Quikshift DC
+  Challenge, Washington Park Circuit, Chevrolet Lacetti) goes from offer list
+  to event details, then Race Options. `Go to Race` selected `current=1 previous=0`
+  and `stats`. The visible card was **Driver Offers — 0 Completed — Earnings: $0**,
+  followed by the exterior race introduction and player reveal.
+- [O] Retire → Race Results → Continue selected `current=0 previous=1` and `stats`.
+  The spinner led to **Offer Update** (failed payment, failed bonus, total $0),
+  then **Bank Account** on the next Continue. These observations are from a
+  disposable profile seeded with the native team-founding and first-race routines;
+  they do not establish the selector behavior of an own-team event.
+
+### Own-team event: first entry, next round and final return
+
+- [O] The Lucas Oil Bay Bridge Trophy card under ARL Rookie Badge lists two
+  races and accepts the starter Mustang Boss 302. From the garage Race Options,
+  `Go to Race` selected `current=1 previous=0 → stats`. The loading world showed
+  **Event History** (1 entered, 0 finished), then **Favourite Discipline**
+  (Pro Muscle, 1 race), followed by the San Francisco race introduction.
+- [O] In round one, the Retire dialog distinguishes **Retire from Race** from
+  **Retire from Event**. Choosing the former and confirming produced a DNF
+  worth zero points and left the event active. Results → Continue selected
+  `current=1 previous=1 → standings`: Event Standings Drivers → Teams → round
+  two, in the same process, with no garage. Standings include the retired player.
+- [O] The final round's Retire dialog offered only **Retire from Race**.
+  Results → Continue selected `current=0 previous=1 → standings`: cumulative
+  Drivers → Teams → Bank Account (total $0) → GRID World garage. Both rounds
+  used confirmed race retirement; a normally finished classification and the
+  separate **Retire from Event** branch were not exercised in this capture.
+- [D] The alternate pause choice goes through `retire_event_confirm` to
+  `StateRetireEvent::enter` (`0x58DE30`). It calls the Career dispatcher
+  `0x67B910` with its first argument set to 1 (the normal end-of-event
+  caller passes 0), then clears the runtime event's active byte through
+  `0x65D0D0`. The ordinary payout routine's flag branch at `0x677A53`
+  bypasses placement rewards and rejoins the sponsor and flashback totals.
+- [D] The native Results points column writes `0` at `0x540452` when
+  the result is not finished (`0x4E1930` reads the row's `+0x11`) and
+  the discipline is not Stock Car (`0x4C88A7` returns discipline value 2).
+  Championship scoring is separate: the fold at `0x6702A5` can count an
+  unfinished row on the final race or when another event predicate permits
+  it. The fold reads a raw points-table index; the ordinary payout at
+  `0x677B18` checks the accumulated race count. [O] In Bay Bridge Trophy,
+  both DNF rows held index `0x0B`, but neither entered the scoring branch.
+  The player stayed in the final standings at zero points with zero
+  counted races and $0 in Bank Account. DRIG's ordinary circuit standings
+  keep such rows without adding points or counting the round, so an earlier
+  finish still contributes and an all-DNF entry has no placement reward.
 
 ## 4. Open
 
@@ -673,21 +767,53 @@ makes a new one on resume, bevy_winit removes and re-inserts the outer `RawHandl
 `follow_handle` removes and re-inserts the attached app's, so its renderer drops the old surface
 before it makes the new one (`front_end version=1 event=window_handle present=..`).
 
+**Main menu.** The desktop player start without flags (`run_main_menu`, F1091 leftover) and
+`--career` (`run_career`) use the same host as Race Day, with Career as the home screen: the
+career screen's garage zone 1 is the original's main menu (`g_main`: GRID World, Race Day,
+Exit; the other links say "unavailable"), GRID World is zone 2. Race Day (`CAREER_RACE_DAY`,
+23) attaches the event menu; under the main menu (`event_menu::UNDER_MAIN_MENU`) its Back
+leaves with success at once, without Exit Game, and the host rebuilds the main menu. A
+quick start (`--race`, `--track`) opens Race Day first, which takes it; its race returns to
+Race Day. The main menu runs the in-app update's health report, daily check and question
+(docs/UPDATES.md); a found update shows as a note and installs from Race Day's row.
+`--menu` (launchers' leave-to-menu, loop smokes) and Android keep Race Day as home and the top
+screen, whose Back asks Exit Game. `tools/career_loop_smoke.ps1` (default `-Entry menu`) starts
+without flags and checks main menu → GRID World → race → rewards → quit.
+
+**Menu subtitles [D].** The purchased PC `states.bin` declares five `subheader` text bindings
+for `g_main` and four for `career_menu`. Expanding the corresponding roots in
+`feNonPersistentDatabase.pssg` with `fePersistentDatabase.pssg` supplies six and four button
+headers respectively, plus one title each, but no `text=subheader` in either expanded tree.
+Other glyph roots do contain `text=subheader`; the shared `main_menu_button_root` focus
+animation targets the header's translation and the menu material's colour/glow. These
+resource observations do not establish whether the running PC menu presents the subtitle
+through another path or leaves those bindings unused. The retained PC recording shows
+Race Day highlighted at 27.000 s, with no subtitle even though that item has a binding;
+the bottom strip shows only Select. This confirms that focus state, not the inner GRID
+World screen. The port displays the bound headers and titles.
+
 **Career.** The desktop `--career` entry uses the same host as Race Day, with
 Career as the home screen. `CAREER_GO` (22) opens Loading then the race whose
 profile was written by GRID World; `BACK_TO_MENU` (21) opens Loading then
 rebuilds Career. The result is collected by the existing Career app on
 construction. The outer window owns the size and fullscreen mode throughout.
 
-For an eligible own-team points event, the same Loading app now presents the two installed
-`leaderboards` placements: drivers, then teams, each with a 12-row viewport and Select to
-continue. Race entry proceeds to the animated loading facts after the tables. Race exit adds the
-pending classification to a read-only standings snapshot before the new Career app can consume
-the result; after the tables, it goes directly to that app and does not repeat the driver list in
-the reward pages. If the event has more rounds, the destination is the existing in-progress
-event page. Race Day, driver offers and head-to-heads skip the standings. The shipped
+Career race entry from the garage or an accepted Resume prompt opens the animated loading facts.
+For eligible own-team points events, a direct next round presents the installed `leaderboards`
+placements using the accepted classification: drivers, then teams, each with a 12-row viewport
+and Select to continue. It then proceeds through facts into the race. Race exit adds the pending
+classification to a read-only standings snapshot before Career consumes it; after the tables it does not repeat the driver list
+in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
 Drift GP/touge stage predicate remains open until the career state holds the bracket's stage
 data. The optional Hall of Fame and sponsor/teammate loading screens remain open.
+
+Non-final ordinary events offer both **Retire from Race** and **Retire from
+Event**. The first classifies the current round as a DNF, and Results Continue
+accepts it before building the successor. The second tags the current event
+and round for settlement and returns through Career without submitting a race
+result. Career pays earned sponsor and flashback bonuses from collected races
+without assigning a championship position. Results Exit still preserves the
+unfinished round for Resume.
 
 **Grid start.** Desktop Career and Race Day conventional grid races play the installed
 `prerace` wait, `pause_root` camera pan and `startsequence` lead-in before decrementing the
@@ -751,6 +877,14 @@ static flow findings, pending special-discipline window checks.
   (`event_menu::supervise`, EVENT_MENU.md "Processes").
 - `--career-screen` and `GRID_FRONT_END=processes` keep the standalone career
   screen / process supervisor (`career_screen.rs`).
+- Their windows follow the player's window preferences like the host's (backlog row 147):
+  `settings::window_shape` turns `[video] window`/`resolution` and `--fullscreen`/`--windowed`/
+  `--resolution` into the window mode and size (1280x800 when no size is set) for the host, the
+  standalone `--career-screen` and `--menu-screen` windows and a race their supervisor starts
+  (`--from-menu` outside the host; other developer races keep their `[graphics]` size). The
+  supervisors and a launcher race's leave-to-menu pass the flags on (`settings::window_flags`).
+  They stay as diagnostic paths: the process-per-screen fade and hand-off are what the
+  launcher smokes compare the host against.
 - Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
   exist in the port yet; it would go Race → Loading → Race.
 

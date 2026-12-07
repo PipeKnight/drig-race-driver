@@ -111,7 +111,19 @@ fn receipts(car: &crate::Car) -> Result<Vec<Receipt>, String> {
     }
     Ok(all)
 }
-fn read_bank_dds(root: &Path, key: &BankKey) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bank_dds(root: &Path, key: &BankKey) -> Result<Vec<u8>, String> {
+    read_bank_dds_with(root, key, |texture| texture.validated_dds().0)
+}
+
+pub(crate) fn read_packed_light_dds(root: &Path, key: &BankKey) -> Result<Vec<u8>, String> {
+    read_bank_dds_with(root, key, crate::texture_upload::packed_lamp_dds)
+}
+
+fn read_bank_dds_with(
+    root: &Path,
+    key: &BankKey,
+    encode: impl FnOnce(&grid_formats::texture::Texture<'_>) -> Vec<u8>,
+) -> Result<Vec<u8>, String> {
     let bytes = crate::read(&root.join(&key.source)).map_err(|e| e.to_string())?;
     let tree = grid_formats::pssg::read_tree(&bytes).map_err(|e| e.to_string())?;
     let textures = grid_formats::texture::read_textures(&tree).map_err(|e| e.to_string())?;
@@ -125,7 +137,7 @@ fn read_bank_dds(root: &Path, key: &BankKey) -> Result<Vec<u8>, String> {
             key.source, key.resource
         ));
     };
-    Ok(texture.validated_dds().0)
+    Ok(encode(texture))
 }
 pub(crate) fn prepare(root: &Path, car: &crate::Car, slots: usize) -> Result<Prepared, String> {
     if slots == 0 {
@@ -358,7 +370,7 @@ mod tests {
             if !grid_formats::game_fs::is_file(root.join(model.file("_highLOD.pssg"))) {
                 continue;
             }
-            let mut car = crate::load(
+            let (mut car, _) = crate::load(
                 root,
                 &grid_tools::route::Route::default(),
                 (&model, 0),

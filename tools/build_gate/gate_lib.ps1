@@ -19,6 +19,20 @@ if ($LASTEXITCODE -eq 0 -and $gateCommon) {
 }
 $script:GateTicksPerSecond = 62.5
 
+# Holds a SystemRequired execution state on this thread until the process exits, so automatic
+# idle sleep cannot suspend a gate run: on 2026-12-04 the PC idle-slept at 06:03 for 2.6 h in
+# the L03 nightly, the two running races froze in one frame and timed out on resume (F1146). The display
+# may still turn off; a deliberate Sleep command still sleeps.
+function Enable-GateKeepAwake {
+    if (-not ('DrigGateAwake' -as [type])) {
+        Add-Type -Namespace '' -Name 'DrigGateAwake' -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
+    }
+    # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    if ([DrigGateAwake]::SetThreadExecutionState([uint32]2147483649) -eq 0) {
+        Write-Warning 'gate: SetThreadExecutionState failed; automatic sleep is not blocked'
+    } else { Write-Host 'gate_keep_awake system_required=on' }
+}
+
 # The private inputs (AI characteristics) live in local/ of the main checkout; a worktree's
 # local/ usually lacks them.
 function Get-GatePrivateDir {
@@ -233,7 +247,9 @@ function Update-GateLog {
                 continue
             }
             if ($line.Contains('drive_script_complete')) { $Run.Complete = $true }
-            if ($line.StartsWith('drive_race_result')) { $Run.RaceResult = $true }
+            # A race prints its classification; a solo event (drift, time trial) has none, so
+            # reaching the results screen also counts (F1146: drift-freestyle).
+            if ($line.StartsWith('drive_race_result') -or ($line.StartsWith('drive_post_race ') -and $line.Contains(' stage=Results'))) { $Run.RaceResult = $true }
             if ($line.StartsWith('dynamic_props event=break') -and $line -match ' bodies=([0-9]+)' -and [int]$Matches[1] -gt $Run.PropBodies) { $Run.PropBodies = [int]$Matches[1] }
             if ($line.Contains('driving paused')) {
                 if (-not $Run.Paused) { $Run.Paused = ($line -replace '^.*driving paused: ', '') }

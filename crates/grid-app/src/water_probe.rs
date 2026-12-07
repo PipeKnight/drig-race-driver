@@ -22,12 +22,16 @@
 //! `GRID_WATER_PROBE_DUMP=1` writes each cube as a PNG strip to the data
 //! directory's `graphics/`.
 use bevy::{
-    camera::{Exposure, Hdr, RenderTarget},
+    camera::{
+        Exposure, Hdr, RenderTarget,
+        visibility::{RenderLayers, VisibilitySystems, VisibleEntities},
+    },
     core_pipeline::tonemapping::Tonemapping,
     light::EnvironmentMapLight,
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
+        extract_component::ExtractComponentPlugin,
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         gpu_readback::{Readback, ReadbackComplete},
         render_asset::RenderAssets,
@@ -49,6 +53,8 @@ pub const FAR: f32 = 2000.;
 const NEAR: f32 = 0.1;
 /// The cube's clear colour (0x9853C0: 0.2, 0.2, 0.2, 1).
 const CLEAR: f32 = 0.2;
+const SCENERY_NEAR: f32 = 0.2;
+const SCENERY_CLEAR: f32 = 25. / 255.;
 /// Frames drawn without the warm-up's cover [authored].
 pub const FALLBACK_FRAMES: u32 = 120;
 /// Copies needed before a capture may end [authored].
@@ -62,6 +68,36 @@ pub struct WaterSurface;
 #[derive(Component)]
 struct Face;
 
+#[derive(Component)]
+struct SceneryFace;
+
+#[derive(Component)]
+pub(crate) struct RouteProbeDecal;
+
+#[derive(Component)]
+pub(crate) struct SceneryOrnament;
+
+pub(crate) fn authored_scenery_ornaments() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_ORNAMENTS").as_deref() != Ok("legacy")
+}
+
+pub(crate) const SCENERY_LAYER: usize = 26;
+
+pub(crate) fn authored_scenery_cheap() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_CHEAP").as_deref() == Ok("native")
+}
+
+pub(crate) fn scenery_cheap_trial() -> bool {
+    matches!(
+        crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_CHEAP").as_deref(),
+        Ok("legacy" | "native")
+    )
+}
+
+pub(crate) fn authored_scenery_sky() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_SKY").as_deref() != Ok("legacy")
+}
+
 /// The cubes and their faces' render targets.
 #[derive(Resource, Clone, ExtractResource)]
 pub struct Probes {
@@ -72,10 +108,6 @@ pub struct Probes {
     active: bool,
     copies: Arc<AtomicU64>,
 }
-
-/// The sky dome's centre while the probes draw (`sky::follow_camera`).
-#[derive(Resource, Default)]
-pub struct SkyCentre(pub Option<Vec3>);
 
 #[derive(Default, PartialEq, Eq, Debug, Clone, Copy)]
 enum Stage {
@@ -92,6 +124,7 @@ struct Capture {
     suns: Vec<Entity>,
     hidden: Vec<(Entity, Visibility)>,
     dump: bool,
+    cheap: bool,
 }
 
 /// One cube per origin, filled with the clear colour until drawn; returns
@@ -99,10 +132,27 @@ struct Capture {
 /// static map ([`crate::car_reflections::static_origin`]) are drawn by the
 /// same capture, as 0x64C9B0 draws every probe 0x9853C0 made.
 pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
+    install_cubes(app, origins, CLEAR)
+}
+
+pub(crate) fn install_scenery(app: &mut App, origin: Vec3) -> Handle<Image> {
+    let clear = if authored_scenery_camera() {
+        Color::srgb(SCENERY_CLEAR, SCENERY_CLEAR, SCENERY_CLEAR).to_linear().red
+    } else {
+        CLEAR
+    };
+    install_cubes(app, vec![origin], clear).remove(0)
+}
+
+fn authored_scenery_camera() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_CAMERA").as_deref() != Ok("legacy")
+}
+
+fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<Handle<Image>> {
     if origins.is_empty() {
         return Vec::new();
     }
-    let (cubes, faces) = allocate(app, origins.len());
+    let (cubes, faces) = allocate(app, origins.len(), initial_clear);
     println!(
         "water_probe probes={} size={SIZE} far={FAR} origins={:?}",
         origins.len(),
@@ -123,11 +173,13 @@ pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
     })
     .insert_resource(Capture {
         dump: crate::dev::var("GRID_WATER_PROBE_DUMP").is_ok_and(|v| v == "1"),
+        cheap: authored_scenery_cheap(),
         ..default()
     })
-    .init_resource::<SkyCentre>()
     .add_plugins(ExtractResourcePlugin::<Probes>::default())
-    .add_systems(Update, capture);
+    .add_systems(Update, capture)
+    .add_systems(PostUpdate, filter_scenery_faces.after(VisibilitySystems::CheckVisibility));
+    app.add_plugins(ExtractComponentPlugin::<bevy::pbr::StaticSceneryCheapMaterials>::default());
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(Render, copy_faces.in_set(RenderSystems::Cleanup));
     }
@@ -136,9 +188,9 @@ pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
 
 /// `count` grey cubes and their face targets.
 #[allow(clippy::type_complexity)]
-fn allocate(app: &mut App, count: usize) -> (Vec<Handle<Image>>, Vec<Vec<Handle<Image>>>) {
+fn allocate(app: &mut App, count: usize, initial_clear: f32) -> (Vec<Handle<Image>>, Vec<Vec<Handle<Image>>>) {
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-    let grey = half_bits(CLEAR).to_le_bytes();
+    let grey = half_bits(initial_clear).to_le_bytes();
     let one = half_bits(1.).to_le_bytes();
     let pixel = [grey[0], grey[1], grey[0], grey[1], grey[0], grey[1], one[0], one[1]];
     let mut cubes = Vec::new();
@@ -171,6 +223,33 @@ fn allocate(app: &mut App, count: usize) -> (Vec<Handle<Image>>, Vec<Vec<Handle<
     (cubes, faces)
 }
 
+#[expect(clippy::type_complexity)] // The two kinds of ground share one exclusion query.
+fn filter_scenery_faces(
+    mut faces: Query<&mut VisibleEntities, With<SceneryFace>>,
+    sky: Query<(), With<crate::sky::SkyDome>>,
+    loading_dome: Query<(), With<crate::sky::SceneryProbeDome>>,
+    levels: Option<Res<crate::ornament_lod::Lods>>,
+    ornaments: Query<&crate::ornament_lod::OrnamentLevel>,
+    // The static scenery pass omits the road and its decals. Water faces
+    // use their own admission and do not enter this query.
+    ground: Query<(), Or<(
+        With<RouteProbeDecal>,
+        With<MeshMaterial3d<crate::track_surface::SurfaceMaterial>>,
+    )>>,
+) {
+    let replace_sky = !loading_dome.is_empty();
+    let replace_ornaments = levels.as_deref().filter(|_| authored_scenery_ornaments());
+    for mut visibility in &mut faces {
+        visibility.get_mut(std::any::TypeId::of::<Mesh3d>()).retain(|&entity| {
+            !(ground.contains(entity)
+                || replace_sky && sky.contains(entity)
+                || replace_ornaments.is_some_and(|levels| {
+                    ornaments.get(entity).is_ok_and(|ornament| levels.is_route_ornament(ornament.instance))
+                }))
+        });
+    }
+}
+
 /// A positive normal f32 as half-float bits (truncated mantissa).
 fn half_bits(value: f32) -> u16 {
     let bits = value.to_bits();
@@ -185,13 +264,14 @@ fn capture(
     mut commands: Commands,
     mut state: ResMut<Capture>,
     mut probes: ResMut<Probes>,
-    mut sky: ResMut<SkyCentre>,
+    scenery: Option<Res<crate::car_reflections::SceneryEnvironment>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
     viewer: Query<
         (Option<&Exposure>, Option<&EnvironmentMapLight>, Option<&DistanceFog>),
         With<crate::ViewerCamera>,
     >,
     faces: Query<Entity, With<Face>>,
+    scenery_ornaments: Query<Entity, With<SceneryOrnament>>,
     mut suns: Query<(Entity, &mut DirectionalLight)>,
     mut water: Query<(Entity, &mut Visibility), With<WaterSurface>>,
 ) {
@@ -204,7 +284,28 @@ fn capture(
             let Ok((exposure, environment, fog)) = viewer.single() else {
                 return;
             };
+            let legacy_raster = crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_RASTER")
+                .as_deref() == Ok("legacy");
             for (probe, (origin, targets)) in probes.origins.iter().zip(&probes.faces).enumerate() {
+                let is_scenery = scenery.as_ref().is_some_and(|cube| cube.0 == probes.cubes[probe]);
+                let authored = is_scenery && authored_scenery_camera();
+                let (near, clear) = if authored {
+                    (SCENERY_NEAR, Color::srgb(SCENERY_CLEAR, SCENERY_CLEAR, SCENERY_CLEAR))
+                } else {
+                    (NEAR, Color::linear_rgb(CLEAR, CLEAR, CLEAR))
+                };
+                if is_scenery {
+                    println!("scenery_environment probe={probe} authored_camera={authored} near={near} clear={clear:?}");
+                    if scenery_cheap_trial() {
+                        println!("scenery_cheap route_probe={probe} native={}", state.cheap);
+                    }
+                }
+                // The authored scenery projection uses D3D9's integer pixel centers.
+                // Shift its raster by half a pixel to retain the same coverage on wgpu.
+                let raster = is_scenery && !legacy_raster;
+                if raster {
+                    println!("scenery_environment authored_raster=true offset_px=-0.5,-0.5 probe={probe}");
+                }
                 for (face, target) in targets.iter().enumerate() {
                     let mut camera = commands.spawn((
                         Face,
@@ -212,14 +313,19 @@ fn capture(
                         Camera3d::default(),
                         Camera {
                             order: -40 + (probe * 6 + face) as isize,
-                            clear_color: ClearColorConfig::Custom(Color::linear_rgb(CLEAR, CLEAR, CLEAR)),
+                            clear_color: ClearColorConfig::Custom(clear),
+                            sub_camera_view: raster.then_some(bevy::camera::SubCameraView {
+                                full_size: UVec2::splat(SIZE),
+                                offset: Vec2::splat(-0.5),
+                                size: UVec2::splat(SIZE),
+                            }),
                             ..default()
                         },
                         RenderTarget::Image(target.clone().into()),
                         Projection::Perspective(PerspectiveProjection {
                             fov: std::f32::consts::FRAC_PI_2,
                             aspect_ratio: 1.,
-                            near: NEAR,
+                            near,
                             far: FAR,
                             ..default()
                         }),
@@ -230,6 +336,24 @@ fn capture(
                         Msaa::Off,
                         bevy::light::cluster::ClusterConfig::Single,
                     ));
+                    if is_scenery {
+                        camera.insert(SceneryFace);
+                        if authored_scenery_sky() || authored_scenery_ornaments() {
+                            camera.insert(RenderLayers::layer(0).with(SCENERY_LAYER));
+                        }
+                        if state.cheap {
+                            camera.insert(bevy::pbr::StaticSceneryCheapMaterials::new::<
+                                crate::mapped_ornament::MappedMaterial,
+                                crate::foundation_backing::RawMaterial,
+                            >());
+                        } else {
+                            // Ambient objects do not depend on loading-light parameters.
+                            camera.insert(bevy::pbr::StaticSceneryCheapMaterials::new::<
+                                crate::mapped_ornament::MappedMaterial,
+                                crate::mapped_ornament::MappedMaterial,
+                            >());
+                        }
+                    }
                     if let Some(e) = environment {
                         camera.insert(e.clone());
                     }
@@ -248,7 +372,6 @@ fn capture(
                 state.hidden.push((entity, *visibility));
                 *visibility = Visibility::Hidden;
             }
-            sky.0 = probes.origins.first().copied();
             probes.active = true;
             state.stage = Stage::Capturing;
             println!(
@@ -272,6 +395,9 @@ fn capture(
             for face in &faces {
                 commands.entity(face).despawn();
             }
+            for ornament in &scenery_ornaments {
+                commands.entity(ornament).despawn();
+            }
             let restored = std::mem::take(&mut state.suns);
             for entity in &restored {
                 if let Ok((_, mut light)) = suns.get_mut(*entity) {
@@ -283,7 +409,6 @@ fn capture(
                     *shown = visibility;
                 }
             }
-            sky.0 = None;
             probes.active = false;
             state.stage = Stage::Done;
             println!(
@@ -292,7 +417,13 @@ fn capture(
                 restored.len()
             );
             if state.dump {
+                let raw_probe = crate::dev::var("GRID_DIAGNOSTIC_SCENERY_CUBE_RAW");
                 for (i, cube) in probes.cubes.iter().enumerate() {
+                    let raw = match raw_probe.as_deref() {
+                        Ok("all") => true,
+                        Ok("1") => scenery.as_ref().is_some_and(|route| route.0 == *cube),
+                        _ => false,
+                    };
                     commands.spawn(Readback::texture(cube.clone())).observe(
                         move |event: On<ReadbackComplete>, mut commands: Commands| {
                             commands.entity(event.entity).despawn();
@@ -300,7 +431,16 @@ fn capture(
                                 .join("graphics")
                                 .join(format!("water-probe-{i}.png"));
                             match crate::car_reflections::save_cube_strip(&event.data, SIZE as usize, &path) {
-                                Ok(()) => println!("water_probe dump={}", path.display()),
+                                Ok(()) => {
+                                    println!("water_probe dump={}", path.display());
+                                    if raw {
+                                        let raw_path = path.with_extension("rgba16f");
+                                        match std::fs::write(&raw_path, &event.data) {
+                                            Ok(()) => println!("scenery_cheap raw={}", raw_path.display()),
+                                            Err(error) => eprintln!("scenery_cheap raw_dump=failed {error}"),
+                                        }
+                                    }
+                                }
                                 Err(error) => eprintln!("water_probe dump=failed {error}"),
                             }
                         },

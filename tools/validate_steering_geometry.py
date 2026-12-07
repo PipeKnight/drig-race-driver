@@ -8,6 +8,8 @@ import random
 import struct
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_force_view import SNAPSHOTS
 from validate_wheel_geometry import layout
 from validate_binxml import decode

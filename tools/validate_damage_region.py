@@ -11,6 +11,8 @@ from pathlib import Path
 import random
 import struct
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from validate_cqtc_decode import sha, f32
 
 IMAGE = Path('local/compatibility/grid-unpacked.exe')

@@ -8,7 +8,7 @@ DRIG's own GitHub releases and never downloads or ships GRID files.
 
 | Rule | How |
 |---|---|
-| Ask first | The first menu start of a player build asks once: "Check for new DRIG versions?" Yes saves `[update] check = on`, No saves `off`, Back asks again next start. Nothing goes over the network before a Yes. |
+| Ask first | The first menu start of a player build asks once (on the main menu, or on Race Day when it opens first): "Check for new DRIG versions?" Yes saves `[update] check = on`, No saves `off`, Back asks again next start. Nothing goes over the network before a Yes. |
 | Only DRIG's releases | One fixed URL, `https://api.github.com/repos/PipeKnight/drig-race-driver/releases/latest` (drafts and pre-releases are never "latest"). Download URLs must start with `https://github.com/PipeKnight/drig-race-driver/releases/download/v<version>/`; anything else is refused. |
 | Anonymous | No account, no id, no settings or logs sent. GitHub sees the IP address and the `User-Agent: DRIG/<version>` header, as for a manual download. |
 | Rare and quiet | At most once a day (`[update] last_check`, Unix seconds), one request, 10 s timeout, in a background thread. Offline, a refused request or a bad answer only logs one `update_check` line; the menu stays as it is. |
@@ -32,6 +32,11 @@ DRIG's own GitHub releases and never downloads or ships GRID files.
 
 When the program's folder is not writable (for example under `Program Files`), the row offers the
 release page instead of the install.
+
+The AppImage is named `DRIG-vX-x86_64.AppImage` after v0.1.2 (the AppImage catalog warns on
+`linux` in the name; PR #94). v0.1.0 to v0.1.2 look for `DRIG-vX-linux-x86_64.AppImage`, do not
+find it in a later release and fall back to the release-page link, as for the tarball: those
+players download the next AppImage by hand once, and its updater finds later releases again.
 
 ## 3. Flow
 

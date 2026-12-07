@@ -157,10 +157,22 @@ pub struct Standing {
 }
 
 /// The event standings over the races run so far: per race
-/// `points += points_table[race position]` (0 past the table), sorted by
+/// `points += points_table[race position]` for ordinary circuit finishers
+/// (0 past the table), sorted by
 /// points. Ties share a dense rank [V]. AUTHORED: equal points keep the
 /// order of first appearance (the original's sort tie order is not traced).
 pub fn standings(points_table: &[i32], races: &[RaceResult]) -> Vec<Standing> {
+    fold_standings(points_table, races, false)
+}
+
+/// Career circuit events count only finishes. Retain the existing scoring
+/// for the other competition formats, whose native exceptions differ.
+pub fn event_standings(catalogue: &Catalogue, event_id: i32, points: &[i32], races: &[RaceResult]) -> Vec<Standing> {
+    let count_unfinished = catalogue.event(event_id).is_some_and(|event| event.competition_format_id != 1);
+    fold_standings(points, races, count_unfinished)
+}
+
+fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: bool) -> Vec<Standing> {
     let mut table: Vec<Standing> = Vec::new();
     for race in races {
         for (pos, c) in race.order.iter().enumerate() {
@@ -177,9 +189,13 @@ pub fn standings(points_table: &[i32], races: &[RaceResult]) -> Vec<Standing> {
                     table.last_mut().unwrap()
                 }
             };
-            line.points += points_table.get(pos).copied().unwrap_or(0);
-            line.races += 1;
-            line.wins += (pos == 0) as i32;
+            // Same row-creation order as 0x66FF70: a DNF stays visible even
+            // when the participation check skips its points and race count.
+            if c.finished || count_unfinished {
+                line.points += points_table.get(pos).copied().unwrap_or(0);
+                line.races += 1;
+                line.wins += (pos == 0) as i32;
+            }
         }
     }
     table.sort_by_key(|s| std::cmp::Reverse(s.points));

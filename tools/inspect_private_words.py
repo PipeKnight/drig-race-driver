@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from inspect_installation import inspect_pe
 
 ROOT = Path(__file__).resolve().parents[1]

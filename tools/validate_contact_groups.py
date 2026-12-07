@@ -1,6 +1,8 @@
 """Whole original cold active/contact group reconstruction versus independent Rust."""
 import argparse,copy,json,random,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import ANALYSIS,private
 from validate_contact_bias import compare,execute
 from validate_main_contact_response import uget,uput,fput

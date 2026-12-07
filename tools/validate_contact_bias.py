@@ -11,6 +11,8 @@ import random
 import struct
 import subprocess
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 from capture_reference_spawn import private, REFERENCE, ANALYSIS
 from check_collision_callback_controls import controls
 from validate_serial_callback import supplied, pack as serial_pack, PROBE as SERIAL

@@ -6,6 +6,8 @@ external, so this is a stage handoff, not whole AD8D70/frame equivalence.
 """
 import argparse,copy,json,random,struct
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_wheel_car_manager as w
 import validate_shaped_physical_frame as s
 from validate_main_contact_response import uget,uput,fput,fget

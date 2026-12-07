@@ -1,6 +1,9 @@
 """Whole selected control wrapper feeding the actual propulsion/force segment."""
 import struct
 import itertools
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_propulsion as base
 
 original_cases=base.cases

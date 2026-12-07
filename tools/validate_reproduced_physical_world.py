@@ -5,6 +5,8 @@ penetration requests and counts are authored controls, not geometry observations
 """
 import argparse,copy,json,struct,subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_wheel_physical_handoff as w
 import validate_shaped_physical_frame as s
 from validate_main_contact_response import uget,uput,fget

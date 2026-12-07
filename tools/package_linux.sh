@@ -4,7 +4,7 @@
 # Runs inside Linux from a clean source checkout on a Linux filesystem; on the build PC
 # tools/package_linux.ps1 syncs a commit into WSL2 and runs this under the build lock.
 #
-#   tools/package_linux.sh --version 0.1.1 --out DIR --tools DIR [--no-build] [--allow-dirty]
+#   tools/package_linux.sh --version 0.1.2 --out DIR --tools DIR [--no-build] [--allow-dirty]
 #                          [--cargo-args "ARGS"]
 #
 # --tools DIR caches the pinned appimagetool and AppImage runtime (downloaded from their official
@@ -99,6 +99,7 @@ required_glibc() {
 glibc=$(required_glibc "$binary")
 
 name="DRIG-v$version-linux-x86_64"
+# AppImage catalog convention: no "linux" in the name (docs/UPDATES.md section 2).
 appimage_name="DRIG-v$version-x86_64.AppImage"
 stage="$work/$name"
 mkdir -p "$stage"
@@ -212,7 +213,8 @@ touch "$sums"
 awk -v tarball="$name.tar.gz" -v image="$appimage_name" '$2 != tarball && $2 != image' "$sums" > "$work/sums"
 (cd "$out" && sha256sum "$name.tar.gz" "$appimage_name") >> "$work/sums"
 sort -k2 "$work/sums" > "$sums"
+if grep -qF "\"$appimage_name\"" recomplauncher.json; then launcher=ok; else launcher=stale; fi
 echo "built $revision dirty=$dirty min_glibc=${glibc#GLIBC_} appimagetool=$APPIMAGETOOL_VERSION runtime=$RUNTIME_VERSION"
 grep -F -e "$name.tar.gz" -e "$appimage_name" "$sums"
 ls -l "$tarball" "$appimage" | awk '{print $5, $NF}'
-echo "VERDICT pass out=$out"
+echo "VERDICT pass out=$out recomplauncher=$launcher"

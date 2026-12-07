@@ -55,10 +55,16 @@ was tested").
 
 ## Building
 
-### Build host (WSL2 on the build PC)
+### Build host
 
-Ubuntu 22.04 in WSL2. Build on the ext4 filesystem (`~/drig-build`), never on `/mnt/c`.
-Build on Ubuntu 22.04 to keep the AppImage and its XKB libraries compatible with glibc 2.35.
+Use Ubuntu 22.04 for the public AppImage to keep the executable and bundled XKB
+libraries compatible with glibc 2.35; `package_linux.sh` refuses a newer requirement. Install the
+distro packages `libxkbcommon-x11-0` and `libxcb-xkb1` in the build environment as well.
+Release packages are built by `.github/workflows/release-packages.yml` on `ubuntu-22.04`.
+
+Locally: Ubuntu 22.04 in WSL2 (`package_linux.ps1 -Distro`, default `Ubuntu-22.04`). Build on
+the ext4 filesystem (`~/drig-build`), never on `/mnt/c`. On 2026-12-07 the build PC had only
+`Ubuntu-24.04`, whose glibc 2.39 XKB libraries fail that check.
 
 ```sh
 sudo apt-get install build-essential pkg-config git curl ca-certificates file xz-utils \

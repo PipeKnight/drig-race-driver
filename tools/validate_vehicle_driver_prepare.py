@@ -6,6 +6,8 @@ import math
 import struct
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `py -I` leaves the script folder off sys.path
 import validate_vehicle_prepared as seeds
 import validate_vehicle_propulsion as base
 

@@ -276,7 +276,9 @@ Regression [V]: full workspace tests 380 passed, 0 failed after rebasing on dc2d
 ## 7. Not done / open
 
 - Wheel detachment is ported (F346, [WHEEL_DETACHMENT.md](WHEEL_DETACHMENT.md)); the loose wheel is not yet a
-  rigid body. Still open: the exhaust (0x1F) query for cars that have that part.
+  rigid body. Still open: the exhaust (0x1F) query for cars that have that part. The check F339 named
+  as next, whether the BMW 320si has an `exhaust` 0x1F part with a non-zero exhaust loss, is not done
+  (L12 of [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
 - The real dial graphics (`Osd/dial2.pssg` icon animation) and the OSD "Damage Icons" option.
 - Effects at a threshold of exactly 1.0 (gearbox, suspension, brake in Standard.hdm) reach 0/0 when a
   level caps at 1.0; the original also stores NaN there (COLLISION_DAMAGE_DISPATCH.md), while the port
