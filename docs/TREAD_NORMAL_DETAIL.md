@@ -22,6 +22,124 @@ Normal mip completeness, finer tyre texture resolution, original mask updates, s
 
 Follow-up: [clearcoat prepass repair](CLEARCOAT_PREPASS.md) resolves the low-angle washout with a matched stock/fixed GPU comparison. Latest source483941155483 retains tread normals and passes the same240tick motion/handling comparison. The problem was missing geometric coat-normal initialization in the active prepass path, so strength-only art tuning was insufficient. Private release manifest `validation-clearcoat01.json` records the final executable and images.
 
+### Original wheel shading versus the ordinary port
+
+The owner reported pale Lacetti tyres, rims and the outer and inner
+exhaust surfaces in a Le Mans chase view at 263 km/h. A census
+of the installed high/low model packages (44 each) finds two separate
+rubber materials, `Tyre Wall` and `Tyre Tread`, in `car.fx`. The low Supra
+package omits the separate tread instance. `Wheel` uses
+`carpaint_metallic.fx`, and `Discs` uses `car_light_pod.fx`; neither is rubber.
+
+#### Tyres: sidewall and tread
+
+The native Supra's actual main-colour draws on Jarama, Le Mans and
+Istanbul bind different selected programs: sidewall
+`fp_dustSpecmapOcclusion`, tread `fp_dustSpecmapOcclusionReflectiveNormal`,
+rim `fp_paintDustSpecmapOcclusionReflective`. Their captured bytecode
+matches the installed shaderpack byte for byte. The sidewall reads
+`TShadowMask` at S2 and tread at S4. Both apply its visibility to
+directional lighting and add its other light channels. Both also
+multiply the lit diffuse by `1 + scale × (packed_green − 1)`, with
+measured scale 0.51 for the sidewall and 0.49 for the tread in all
+three captured Supra views. Tread separately consumes the authored
+normal map and environment lobe; sidewall has no environment sampler.
+
+The ordinary port binds the model's colour maps and uses stock Bevy
+PBR for `Tyre Wall` and `Tyre Tread`. The optional tread normal binding
+does not pass the packed green term to that shader. The port can
+receive directional shadows, but the verified original's screen-mask
+lighting and rubber-specific multiplier are absent. The metallic
+finish adapter admits the rim by shader family; that adapter does not
+admit `car.fx` rubber. Darkening the shared `wheel_tm` atlas would also
+alter the rims, and changing exposure would also alter the scene.
+
+The registered LOD1 Supra renders report four tread parts with a valid
+normal texture and four missing tangents, so the optional normal map
+is inactive in those views. The same delivery EXE reports the Lacetti
+normal map active in its ordinary Jarama drive. Thus normal-map
+admission varies by model and LOD; a missing map cannot by itself
+explain a report about every car, and supplying it does not restore
+the occlusion and light terms.
+
+The Lacetti and Supra high general banks both ship `*_tread_tm_m1`
+and `*_wheel_tm_m1`. Independently decoded mip-zero green ranges for
+the tread maps are 16–24/255, giving a lit-diffuse multiplier of
+0.541–0.556 **if** the original draw samples those texels at the
+measured coefficient. This is the size of one missing shader term,
+not a prediction of the brightness ratio after the original finish
+passes. The wheel atlas spans rim and sidewall UV islands; a global
+median over it is not a measurement of rubber.
+
+#### Rims and brake discs
+
+The original binds the same S0 diffuse and the same packed texture for
+`Wheel` and `Tyre Wall` in all three retained frames. The packed texture
+is at S2 in `Wheel` and S1 in `Tyre Wall`; S1 in `Wheel` is the cubemap.
+The rim shader uses its packed texture's green for diffuse attenuation
+and alpha for reflection weight, with vertex controls and a screen
+shadow/light input at S3. In `scene_setup.rs`, metallic `Response.mask`
+comes from the per-car body `main_m1` staging, including `Wheel`; the
+wheel colour comes from `wheel_tm`. The rim therefore uses the wrong
+packed atlas before Type2 even though it already has a source finish.
+The mismatch can change both contrast and reflections; its sign and
+magnitude in the owner's view depend on the sampled UVs and lighting.
+
+The Jarama `Discs` draw (61295003, `x1_RDS336`, 48 vertices / 40
+triangles) has its own program `fp_dustSpecmapOcclusionReflectiveNormalEmisive`.
+It samples a normal map at S1, the packed map at S3 and the screen
+shadow/light mask at S6. It also reads the reflection, emissive and crack
+slots of the shared lamp-family program; the existence of those slots
+does not identify the brightness contribution on a disc. The port
+maps `Discs` to `lights` and uses a metallic Bevy material (layered:
+metallic 0.95 / roughness 0.48), without the dedicated source disc
+normal/occlusion lighting. The captured draw proves a different
+material path; no retained material mask establishes a bright brake
+disc in the owner's screenshot.
+
+#### Exhaust: inner opening and outer metal
+
+The Lacetti node `x0_exhaust_bl` has distinct `Shiny Metal` (122
+triangles) and `Matt` (22) sections at LOD0. LOD1 and LOD2 use
+`Bare Metal`. The reference Supra at LOD1 uses `Shiny Metal` instead;
+BMW samples have both `Matt` and `Bare Metal`, and the STK uses
+`Car Body Paint` on part of its exhaust. The same apparent location
+does not imply the same material across cars or LODs. A visible
+inside/outside pixel still needs to be joined to geometry in the
+specific chase frame; a `Matt` entry alone does not establish that
+the whole interior uses it.
+
+The four existing Supra exhaust masks compare the matched original and
+delivered F1164 final frames (1,249 sampled pixels; unchanged masks).
+Y′ and P90−P10 are measured on encoded RGB8:
+
+| Scene / region | Pixels | Median Y′ original → port | P90−P10 original → port | RGB8 MAE |
+|---|---:|---:|---:|---:|
+| Jarama interior | 221 | 2.000 → 2.000 | 2.000 → 2.000 | 0.015 |
+| Jarama lip | 188 | 5.715 → 5.787 | 7.715 → 7.715 | 0.060 |
+| Istanbul opening | 440 | 14.000 → 14.000 | 8.213 → 8.213 | 0.246 |
+| Le Mans opening | 400 | 18.000 → 18.000 | 6.715 → 6.213 | 0.020 |
+
+Fixed Supra shots do not reproduce the bright pipe. On Le Mans the
+residual is −7.485% contrast with the same median. An older Istanbul
+Shiny Metal probe on 343 original-owned fragments recorded 21.425 →
+24.642 Y′ in RGB10 before Type2; a diffuse-only diagnostic changed MAE
+from 2.321 to 1.572 RGB10. This shows the reflection lobe can move the
+residual there, but removing it overshot the median (19.369) and is
+not a validated fix. The bright outer barrel has no separate mask in
+these four comparisons; the Jarama lip only measures its visible edge.
+
+#### Follow-up
+
+Compare the same Lacetti LOD, chase camera, wheel rotation and light in
+the two runtimes, with a second car/LOD as a control. Join the winning
+fragments to the model's actual maps and separate sunlit and wheel-arch
+shadowed rubber, rim and brake, and outer barrel, lip and inner wall.
+Compare pre-Type2 and final images alongside road/body controls. Prefer
+using the selected original variant and its per-material/livery/LOD
+inputs in the shared player and opponent paths. The verified gaps are
+in the material stage; no change to exposure, renderer defaults or the
+accepted 59-mask suite was made.
 
 ## General model binding and explicit basis limits (3 November 2026, G353)
 
