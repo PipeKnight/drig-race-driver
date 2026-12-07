@@ -41,6 +41,95 @@ fn opaque_csm_group(group: &[u8]) -> bool {
     )
 }
 
+/// Read the unambiguous solid directional pass of each exact source object group.
+/// Other shadow programs retain their existing handling.
+fn source_csm_winding<'a>(
+    shaderpack: &pssg::Tree<'a>,
+) -> grid_formats::Result<BTreeMap<&'a [u8], bool>> {
+    let mut groups = BTreeMap::new();
+    for (index, group) in shaderpack.nodes.iter().enumerate() {
+        if shaderpack.name(index) != b"SHADERGROUP" {
+            continue;
+        }
+        let name = shaderpack.string(index, b"id")?;
+        if !name.starts_with(b"object_") {
+            continue;
+        }
+        let mut shadow = None;
+        for &child in &group.children {
+            if shaderpack.name(child) != b"SHADERGROUPPASS" {
+                continue;
+            }
+            let mask = shaderpack.integer(child, b"passConfigMask")?;
+            if mask & 4 == 0 {
+                continue;
+            }
+            if mask != 4 || shadow.replace(child).is_some() {
+                shadow = None;
+                break;
+            }
+        }
+        let Some(pass) = shadow else {
+            continue;
+        };
+        if shaderpack.string(pass, b"fragmentProgram")? != b"#csm_depth_opaque.psh.main"
+            || shaderpack.integer(pass, b"alphaTestEnable")? != 0
+            || shaderpack.integer(pass, b"depthMaskEnable")? != 1
+        {
+            continue;
+        }
+        let reversed = match shaderpack.string(pass, b"cullFaceType")? {
+            b"CCW" => true,
+            b"CW" => false,
+            _ => continue,
+        };
+        if groups.insert(name, reversed).is_some() {
+            return Err(grid_formats::Error {
+                offset: group.offset,
+                message: "duplicate source CSM shader group",
+            });
+        }
+    }
+    Ok(groups)
+}
+
+pub(crate) fn reversed_csm_materials(
+    tree: &pssg::Tree<'_>,
+    shaderpack: Option<&[u8]>,
+) -> grid_formats::Result<BTreeSet<String>> {
+    let authored = shaderpack
+        .map(|bytes| pssg::read_tree(bytes).and_then(|pack| source_csm_winding(&pack)))
+        .transpose()
+        .unwrap_or_else(|error| {
+            eprintln!("object_csm shaderpack fallback: {error}");
+            None
+        });
+    if let Some(groups) = &authored {
+        println!("source_csm shaderpack groups={}", groups.len());
+    }
+    let mut result = BTreeSet::new();
+    for i in 0..tree.nodes.len() {
+        if tree.name(i) != b"SHADERINSTANCE" {
+            continue;
+        }
+        let group = tree.string(i, b"shaderGroup")?;
+        let Some(group) = group.strip_prefix(b"#").and_then(|group| group.strip_suffix(b".fx")) else {
+            continue;
+        };
+        let base = [b"_instanced".as_slice(), b"_scenery", b"_skin"]
+            .into_iter().find_map(|suffix| group.strip_suffix(suffix)).unwrap_or(group);
+        let reversed = authored.as_ref().and_then(|groups| groups.get(group)).copied()
+            .unwrap_or(matches!(base,
+                b"object_simple" | b"object_simple_ao" | b"object_simple_dxt5nm"
+                    | b"object_simple_dxt5nm_ao" | b"object_lod"));
+        if reversed {
+            let id = String::from_utf8_lossy(tree.string(i, b"id")?);
+            result.insert(format!("objects/{id}"));
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn opaque_csm_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeSet<String>> {
     let mut materials = BTreeSet::new();
     for i in 0..tree.nodes.len() {

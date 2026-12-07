@@ -354,9 +354,10 @@ mod shadow_span {
                 beginning_of_pass_write_index: Some(*index),
                 end_of_pass_write_index: Some(index + 1),
             });
+            let signed = shadow_view.signed_depth_attachment(false).map(Some);
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some(&shadow_view.pass_name),
-                color_attachments: &[],
+                color_attachments: signed.as_slice(),
                 depth_stencil_attachment: Some(
                     shadow_view.depth_attachment.get_attachment(StoreOp::Store),
                 ),

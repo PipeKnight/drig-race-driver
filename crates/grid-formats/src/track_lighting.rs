@@ -71,7 +71,17 @@ fn parameters(bytes: &[u8]) -> Result<BTreeMap<String, String>> {
 }
 
 pub fn read_fog(bytes: &[u8]) -> Result<Fog> {
-    let values = parameters(bytes)?;
+    fog_from_parameters(&parameters(bytes)?)
+}
+
+impl Fog {
+    /// Use the lighting preset selected for the route, regardless of its storage format.
+    pub fn from_lighting(lighting: &crate::track_environment::Lighting) -> Result<Self> {
+        fog_from_parameters(&lighting.params)
+    }
+}
+
+fn fog_from_parameters(values: &BTreeMap<String, String>) -> Result<Fog> {
     let scalar = |name: &str| -> Result<f32> {
         let value = values
             .get(name)
@@ -413,6 +423,15 @@ mod tests {
         assert!(read_fog(b"<!DOCTYPE lighting><lighting/>").is_err());
         assert!(read_fog(&vec![b' '; 1024 * 1024 + 1]).is_err());
     }
+
+    #[test]
+    fn reads_fog_from_route_lighting_with_weather() {
+        let xml = XML.replace("</lighting>", "<WEATHER rainfall=\"1\"/></lighting>");
+        let lighting = crate::track_environment::read_lighting(xml.as_bytes()).unwrap();
+        assert_eq!(lighting.rainfall, Some(true));
+        assert_eq!(Fog::from_lighting(&lighting).unwrap(), read_fog(XML.as_bytes()).unwrap());
+    }
+
     #[test]
     fn sky_exponent_is_saved_value_and_malformed_controls_are_rejected() {
         let xml = r#"<lighting><param skyscale="0.8"/><param skygamma="0.7"/></lighting>"#;

@@ -35,7 +35,7 @@ use bevy_material::{
 use bevy_math::{
     ops,
     primitives::{HalfSpace, ViewFrustum},
-    Mat4, UVec4, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles,
+    Mat4, UVec4, Vec2, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles,
 };
 use bevy_mesh::{Mesh3d, MeshVertexBufferLayoutRef};
 use bevy_platform::collections::{HashMap, HashSet};
@@ -122,11 +122,54 @@ pub struct ExtractedDirectionalLight {
     pub cascade_shadow_config: CascadeShadowConfig,
     pub cascades: EntityHashMap<Vec<Cascade>>,
     pub frusta: EntityHashMap<Vec<Frustum>>,
+    first_cascade_raster_depth: FirstCascadeRasterDepth,
     pub soft_shadow_size: Option<f32>,
     /// True if this light is using two-phase occlusion culling.
     pub occlusion_culling: bool,
     pub sun_disk_angular_size: f32,
     pub sun_disk_intensity: f32,
+}
+
+impl ExtractedDirectionalLight {
+    /// The depth remap used to record this light's first raster subview.
+    pub fn first_cascade_raster_depth(&self) -> FirstCascadeRasterDepth {
+        self.first_cascade_raster_depth
+    }
+}
+
+/// Depth-only clip remap for the first directional cascade. Its original clip
+/// matrix still controls culling and receiver admission.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct FirstCascadeRasterDepth(Vec2);
+
+impl Default for FirstCascadeRasterDepth {
+    fn default() -> Self {
+        Self(Vec2::X)
+    }
+}
+
+impl FirstCascadeRasterDepth {
+    /// Maps the original NDC depth to the depth stored by the shadow raster.
+    pub fn new(scale: f32, bias: f32) -> Self {
+        Self(Vec2::new(scale, bias))
+    }
+
+    /// Scale and bias mapping the admitted clip depth to the raster depth.
+    pub fn coefficients(self) -> Vec2 {
+        self.0
+    }
+
+    /// Remaps the depth row while preserving the original X, Y and W rows.
+    pub fn project(self, mut clip: Mat4) -> Mat4 {
+        if self != Self::default() {
+            let row = self.0.x * clip.row(2) + self.0.y * clip.row(3);
+            clip.x_axis.z = row.x;
+            clip.y_axis.z = row.y;
+            clip.z_axis.z = row.z;
+            clip.w_axis.z = row.w;
+        }
+        clip
+    }
 }
 
 // NOTE: These must match the bit flags in bevy_pbr/src/render/mesh_view_types.wgsl!
@@ -149,6 +192,7 @@ pub struct GpuDirectionalCascade {
     clip_from_world: Mat4,
     texel_size: f32,
     far_bound: f32,
+    raster_depth: Vec2,
 }
 
 #[derive(Copy, Clone, ShaderType, Default, Debug)]
@@ -384,6 +428,7 @@ pub fn extract_lights(
                 Option<&VolumetricLight>,
                 Has<OcclusionCulling>,
                 Option<&SunDisk>,
+                Option<&FirstCascadeRasterDepth>,
             ),
             (
                 Without<SpotLight>,
@@ -399,6 +444,7 @@ pub fn extract_lights(
                     Changed<VolumetricLight>,
                     Changed<OcclusionCulling>,
                     Changed<SunDisk>,
+                    Changed<FirstCascadeRasterDepth>,
                 )>,
             ),
         >,
@@ -705,6 +751,7 @@ pub fn extract_lights(
         volumetric_light,
         occlusion_culling,
         sun_disk,
+        first_cascade_raster_depth,
     ) in &directional_lights
     {
         if !view_visibility.get() {
@@ -832,6 +879,7 @@ pub fn extract_lights(
             cascade_shadow_config: cascade_config.clone(),
             cascades: extracted_cascades,
             frusta: extracted_frusta,
+            first_cascade_raster_depth: first_cascade_raster_depth.copied().unwrap_or_default(),
             occlusion_culling,
             sun_disk_angular_size: sun_disk.unwrap_or_default().angular_size,
             sun_disk_intensity: sun_disk.unwrap_or_default().intensity,
@@ -954,7 +1002,35 @@ pub struct PointAndSpotLightViewEntities(Vec<Entity>);
 pub struct ShadowView {
     pub depth_attachment: DepthAttachment,
     pub pass_name: String,
+    signed_depth_witness: Option<TextureView>,
 }
+
+impl ShadowView {
+    pub fn signed_caster_depth(&self) -> Option<&TextureView> {
+        self.signed_depth_witness.as_ref()
+    }
+
+    /// The optional signed-depth colour attachment for either shadow pass.
+    pub fn signed_depth_attachment(&self, late: bool) -> Option<RenderPassColorAttachment<'_>> {
+        self.signed_depth_witness.as_ref().map(|view| RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: if late {
+                    LoadOp::Load
+                } else {
+                    LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                },
+                store: StoreOp::Store,
+            },
+        })
+    }
+}
+
+/// Publish signed and hardware caster depths together for the fitted car cascade.
+#[derive(Resource)]
+pub struct FirstCascadeSignedDepth;
 
 #[derive(Component)]
 pub struct ViewShadowBindings {
@@ -1010,6 +1086,7 @@ pub fn prepare_lights(
     (render_device, render_queue): (Res<RenderDevice>, Res<RenderQueue>),
     mut global_clusterable_object_meta: ResMut<GlobalClusterableObjectMeta>,
     mut light_meta: ResMut<LightMeta>,
+    signed_depth_witness: Option<Res<FirstCascadeSignedDepth>>,
     views: Query<
         (
             Entity,
@@ -1856,11 +1933,17 @@ pub fn prepare_lights(
             for (cascade_index, (((cascade, frustum), bound), view_light_entity)) in
                 iter.zip(light_view_entities.iter().copied()).enumerate()
             {
+                let raster_depth = if cascade_index == 0 {
+                    light.first_cascade_raster_depth
+                } else {
+                    FirstCascadeRasterDepth::default()
+                };
                 gpu_lights.directional_lights[light_index].cascades[cascade_index] =
                     GpuDirectionalCascade {
                         clip_from_world: cascade.clip_from_world,
                         texel_size: cascade.texel_size,
                         far_bound: *bound,
+                        raster_depth: raster_depth.0,
                     };
 
                 let depth_texture_view =
@@ -1882,6 +1965,33 @@ pub fn prepare_lights(
                 // However, for directional lights, we want a new depth attachment for each view,
                 // so that the view is cleared for each view.
                 let depth_attachment = DepthAttachment::new(depth_texture_view.clone(), Some(0.0));
+                let signed_usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+                let signed_depth_witness = (signed_depth_witness.is_some()
+                    && cascade_index == 0
+                    && raster_depth.0 != Vec2::X
+                    && TextureFormat::Rg32Float
+                        .guaranteed_format_features(render_device.features())
+                        .allowed_usages
+                        .contains(signed_usage))
+                    .then(|| {
+                        texture_cache.get(
+                            &render_device,
+                            TextureDescriptor {
+                                label: Some("GRID car caster signed and hardware depth"),
+                                size: Extent3d {
+                                    width: directional_light_depth_texture.texture.width(),
+                                    height: directional_light_depth_texture.texture.height(),
+                                    depth_or_array_layers: 1,
+                                },
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: TextureDimension::D2,
+                                format: TextureFormat::Rg32Float,
+                                usage: signed_usage,
+                                view_formats: &[],
+                            },
+                        ).default_view
+                    });
 
                 directional_depth_texture_array_index += 1;
 
@@ -1902,6 +2012,7 @@ pub fn prepare_lights(
                 commands.entity(view_light_entity).insert((
                     ShadowView {
                         depth_attachment,
+                        signed_depth_witness,
                         pass_name: format!(
                             "shadow_directional_light_{light_index}_cascade_{cascade_index}"
                         ),
@@ -1915,8 +2026,8 @@ pub fn prepare_lights(
                             directional_light_shadow_map.size as u32,
                         ),
                         world_from_view: GlobalTransform::from(cascade.world_from_cascade),
-                        clip_from_view: cascade.clip_from_cascade,
-                        clip_from_world: Some(cascade.clip_from_world),
+                        clip_from_view: raster_depth.project(cascade.clip_from_cascade),
+                        clip_from_world: Some(raster_depth.project(cascade.clip_from_world)),
                         target_format: CORE_3D_DEPTH_FORMAT,
                         color_grading: Default::default(),
                         invert_culling: false,
@@ -2104,6 +2215,7 @@ fn create_point_shadow_maps(
         commands.entity(view_light_entity).insert((
             ShadowView {
                 depth_attachment,
+                signed_depth_witness: None,
                 pass_name: format!(
                     "shadow_point_light_{}_{}",
                     light_index,
@@ -2196,6 +2308,7 @@ fn create_spot_shadow_map(
     commands.entity(view_light_entity).insert((
         ShadowView {
             depth_attachment,
+            signed_depth_witness: None,
             pass_name: format!("shadow_spot_light_{light_index}"),
         },
         ExtractedView {
@@ -2257,18 +2370,22 @@ pub struct SpecializedShadowMaterialViewPipelineCache {
 }
 
 pub fn check_views_lights_need_specialization(
-    view_light_entities: Query<(&LightEntity, &ExtractedView)>,
+    view_light_entities: Query<(&LightEntity, &ExtractedView, &ShadowView)>,
     shadow_render_phases: Res<ViewBinnedRenderPhases<Shadow>>,
     mut light_key_cache: ResMut<LightKeyCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
 ) {
-    for (light_entity, extracted_view_light) in &view_light_entities {
+    for (light_entity, extracted_view_light, shadow_view) in &view_light_entities {
         if !shadow_render_phases.contains_key(&extracted_view_light.retained_view_entity) {
             continue;
         }
 
         let is_directional_light = matches!(light_entity, LightEntity::Directional { .. });
         let mut light_key = MeshPipelineKey::DEPTH_PREPASS;
+        light_key.set(
+            MeshPipelineKey::FIRST_CASCADE_SIGNED_DEPTH_WITNESS,
+            shadow_view.signed_depth_witness.is_some(),
+        );
         light_key.set(
             MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC | MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO,
             is_directional_light,
@@ -2294,6 +2411,10 @@ pub fn check_views_lights_need_specialization(
         }
     }
 }
+
+/// Immutable per-section winding override for directional shadow views.
+#[derive(Component, Clone, Copy, bevy_render::extract_component::ExtractComponent)]
+pub struct ReverseDirectionalShadowCulling;
 
 pub(crate) struct ShadowSpecializationWorkItem {
     visible_entity: MainEntity,
@@ -2322,6 +2443,7 @@ pub(crate) struct SpecializeShadowsSystemParam<'w, 's> {
     view_light_entities: Query<'w, 's, (&'static LightEntity, &'static ExtractedView)>,
     shadow_map_visible_entities_query: Query<'w, 's, &'static RenderShadowMapVisibleEntities>,
     light_key_cache: Res<'w, LightKeyCache>,
+    reversed_casters: Query<'w, 's, (), With<ReverseDirectionalShadowCulling>>,
     specialized_shadow_material_pipeline_cache: ResMut<'w, SpecializedShadowMaterialPipelineCache>,
     pending_shadow_queues: ResMut<'w, PendingShadowQueues>,
     dirty_specializations: Res<'w, DirtySpecializations>,
@@ -2347,6 +2469,7 @@ pub(crate) fn specialize_shadows(
             view_light_entities,
             shadow_map_visible_entities_query,
             light_key_cache,
+            reversed_casters,
             mut specialized_shadow_material_pipeline_cache,
             mut pending_shadow_queues,
             dirty_specializations,
@@ -2458,6 +2581,13 @@ pub(crate) fn specialize_shadows(
 
                 let mut mesh_key =
                     *light_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits());
+                if matches!(light_entity, LightEntity::Directional { .. })
+                    && reversed_casters.contains(*render_entity)
+                {
+                    mesh_key.toggle(MeshPipelineKey::INVERT_CULLING);
+                    static REPORTED: std::sync::Once = std::sync::Once::new();
+                    REPORTED.call_once(|| println!("source directional shadow winding active"));
+                }
 
                 // Even though we don't use the lightmap in the shadow map, the
                 // `SetMeshBindGroup` render command will bind the data for it. So
@@ -2880,10 +3010,11 @@ fn view_shadow_pass<const IS_LATE: bool>(
     let _shadow_pass_span = info_span!("", "{}", view_light.pass_name).entered();
 
     let depth_stencil_attachment = Some(view_light.depth_attachment.get_attachment(StoreOp::Store));
+    let signed = view_light.signed_depth_attachment(IS_LATE).map(Some);
 
     let mut render_pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some(&view_light.pass_name),
-        color_attachments: &[],
+        color_attachments: signed.as_slice(),
         depth_stencil_attachment,
         timestamp_writes: None,
         occlusion_query_set: None,

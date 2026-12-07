@@ -8,7 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
-| [F1144](F1144.md) | 2026-12-05 | Convert loading-screen textures for devices without BC |
+| [F1147](F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
+| [F1146](F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
+| [F1145](F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
+| [F1144](F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
 | [F1143](F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 | [F1142](F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
 | [F1141](F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
@@ -1043,6 +1046,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G444](G0444.md) | 2026-12-07 | Stabilize aerials, glazing and background coverage in ordinary DLAA |
 | [G443](G0443.md) | 2026-12-04 | Resolve rendered fallback before configuring the camera |
 | [G442](G0442.md) | 2026-11-27 | Retain elapsed time between spectator flash attempts |
 | [G441](G0441.md) | 2026-11-27 | Restore the source Type2 softening sample phase |

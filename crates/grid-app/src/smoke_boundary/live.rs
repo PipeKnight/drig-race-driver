@@ -142,6 +142,17 @@ struct Routing {
     capability: Option<Capability>,
     reduced: Option<crate::smoke_reduced::Frame>,
 }
+
+#[cfg(feature = "dlaa")]
+pub(crate) fn current_optical_smoke(
+    world: &World,
+    view: RetainedViewEntity,
+    frame: u32,
+) -> Option<(&core::Frame, Option<&crate::smoke_reduced::Frame>)> {
+    let route = world.get_resource::<Routing>()?;
+    (route.prepared && route.view == Some(view) && route.clock.is_some_and(|clock| clock.0 == frame))
+        .then_some((&route.frame, route.reduced.as_ref()))
+}
 impl Routing {
     fn clean(&self) -> bool {
         self.view.is_none() && self.clock.is_none() && self.capability.is_none() && !self.prepared
@@ -239,6 +250,7 @@ fn install_kind(app:&mut App,kind:LiveKind,scope:&'static str)->std::io::Result<
         .add_systems(
             Render,
             prepare
+                .in_set(super::OpticalSmokePrepared)
                 .after(RenderSystems::PrepareBindGroups)
                 .before(RenderSystems::Render),
         )

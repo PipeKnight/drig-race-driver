@@ -36,6 +36,120 @@ const IDENTITY: [f32; 16] = [
     1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
 ];
 
+/// Baked, axis-aligned authored box in the PSSG package's model frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuthoredBounds {
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+impl AuthoredBounds {
+    pub fn corners(self) -> [[f32; 3]; 8] {
+        std::array::from_fn(|i| {
+            std::array::from_fn(|axis| {
+                if i & (1 << axis) == 0 { self.min[axis] } else { self.max[axis] }
+            })
+        })
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|i| self.min[i].min(other.min[i])),
+            max: std::array::from_fn(|i| self.max[i].max(other.max[i])),
+        }
+    }
+}
+
+/// Bake node-local boxes through their hierarchy (0xBA0FF0, 0x8FF1E0,
+/// 0x8FFF30). Geometry and LOD draw selection play no part in this traversal.
+pub fn read_authored_bounds(tree: &Tree<'_>) -> Result<Option<AuthoredBounds>> {
+    read_authored_bounds_with(tree, |_, _| {})
+}
+
+/// Also report each box's owning node and baked model-space endpoints. The
+/// cockpit loader uses exact exterior active-node IDs from its XML.
+pub fn read_authored_bounds_with(
+    tree: &Tree<'_>,
+    mut keep_node: impl FnMut(usize, AuthoredBounds),
+) -> Result<Option<AuthoredBounds>> {
+    let mut bounds: Option<AuthoredBounds> = None;
+    for (i, node) in tree.nodes.iter().enumerate() {
+        if tree.name(i) != b"BOUNDINGBOX" {
+            continue;
+        }
+        let Some(data) = node.data.filter(|data| data.len() == 24) else {
+            return fail(node.offset, "expected six-float authored bounds");
+        };
+        let values = data.as_chunks::<4>().0;
+        let min = std::array::from_fn(|axis| f32::from_be_bytes(values[axis]));
+        let max = std::array::from_fn(|axis| f32::from_be_bytes(values[axis + 3]));
+        if (0..3).any(|axis| !min[axis].is_finite() || !max[axis].is_finite() || min[axis] > max[axis]) {
+            return fail(node.offset, "invalid authored bounds");
+        }
+        let Some(owner) = node.parent else {
+            return fail(node.offset, "authored bounds have no owning node");
+        };
+        let mut transform = IDENTITY;
+        let mut ancestor = Some(owner);
+        while let Some(parent) = ancestor {
+            let owner = &tree.nodes[parent];
+            let mut transforms = owner
+                .children
+                .iter()
+                .copied()
+                .filter(|&j| tree.name(j) == b"TRANSFORM");
+            if let Some(first) = transforms.next() {
+                if transforms.next().is_some() {
+                    return fail(owner.offset, "duplicate authored bounds transform");
+                }
+                let t = &tree.nodes[first];
+                transform = compose(
+                    &transform,
+                    &decode_matrix(t.data.unwrap_or_default(), t.offset)?,
+                );
+            }
+            ancestor = owner.parent;
+        }
+        let corners = (AuthoredBounds { min, max }).corners().map(|p| transform_point(&transform, p));
+        if !corners.iter().flatten().all(|v| v.is_finite()) {
+            return fail(node.offset, "nonfinite transformed authored bounds");
+        }
+        let first = AuthoredBounds { min: corners[0], max: corners[0] };
+        let baked = corners[1..].iter().fold(first, |b, &p| b.union(AuthoredBounds { min: p, max: p }));
+        keep_node(owner, baked);
+        bounds = Some(bounds.map_or(baked, |previous| previous.union(baked)));
+    }
+    Ok(bounds)
+}
+
+#[cfg(test)]
+mod authored_bounds_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn authored_bounds_union_keeps_other_model_low_lod_and_independent_cockpit() {
+        let root = std::path::PathBuf::from(std::env::var("GRID_GAME_ROOT").unwrap());
+        let read = |file: &str| {
+            let bytes = crate::game_fs::read(root.join(file)).unwrap();
+            read_authored_bounds(&crate::pssg::read_tree(&bytes).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        let high = read("cars/bmw/bmw_highLOD.pssg");
+        let low = read("cars/bmw/bmw_lowLOD.pssg");
+        let all = high.union(low);
+        let cockpit = read("interiors/bmw/int_bmw.pssg");
+        // Independent installed-package census; the low-only nonzero extent
+        // must survive even when LOD0 supplies the presentation geometry.
+        assert!((all.min[1] - -1.267_894_1).abs() < 2e-6);
+        assert!((all.max[2] - 2.264_241_8).abs() < 2e-6);
+        assert!(all.min[1] < high.min[1] - 1.2);
+        assert!((cockpit.max[2] - 1.188_305_9).abs() < 2e-6);
+        assert_ne!(cockpit, all);
+    }
+}
+
 /// Whole-source static instances, separate from the car palette subset.
 pub fn read_static_draws<'a>(tree: &Tree<'a>, meshes: &[Mesh<'a>]) -> Result<Vec<Draw<'a>>> {
     read_scene_draws(tree, meshes, Subset::Static, None)

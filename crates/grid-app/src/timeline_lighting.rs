@@ -28,6 +28,7 @@ pub(crate) struct TimelineLighting {
     enhanced: bool,
     source_direction: bool,
     static_sun: [Option<f32>; 2],
+    static_fog: Option<grid_formats::track_lighting::Fog>,
     static_specular_sun: [Option<f32>; 2],
 }
 
@@ -40,6 +41,7 @@ pub(crate) struct Lights {
     pub sun_colour: [f32; 3],
     pub fill: graphics::Fill,
     pub phong_colour: [f32; 3],
+    pub(crate) material_specular_colour: [f32; 3],
 }
 
 impl TimelineLighting {
@@ -54,9 +56,40 @@ impl TimelineLighting {
         let unit = sun_lux / graphics::sun_reference(sun, false);
         Ok(Self {
             packed, specular, timeline, unit, last: None, enhanced: false, source_direction: true,
+            static_fog: grid_formats::track_lighting::Fog::from_lighting(lighting).ok(),
             static_sun: [lighting.scalar("heightangle"), lighting.scalar("rotationangle")],
             static_specular_sun: [lighting.scalar("spec_heightangle"), lighting.scalar("spec_rotationangle")],
         })
+    }
+
+    pub(crate) fn decal_shadow_strength(&self, time: f64, fallback: f32) -> f32 {
+        self.timeline.value("shadow_strength", time)
+            .filter(|value| value.is_finite())
+            .unwrap_or(fallback)
+            .clamp(0., 1.)
+    }
+
+    /// Packed cheap geometry reads the authored AO controls and EmissiveTime,
+    /// independently of the ordinary scene's shadow strength and day weight.
+    pub(crate) fn packed_writer_controls(&self, t: f64, authored: [f32; 2]) -> Option<[f32; 3]> {
+        let ao = self.timeline.value("objectao_scale", t).unwrap_or(authored[0]);
+        let fixed_ao = self.timeline.value("fixedao_scale", t).unwrap_or(authored[1]);
+        let emission = crate::object_materials::emissive_time(Mode::Timeline, Some(&self.timeline), t);
+        let result = [ao, fixed_ao, emission];
+        result.iter().all(|v| v.is_finite()).then_some(result)
+    }
+
+    pub(crate) fn fog(&self, t: f64) -> Option<grid_formats::track_lighting::Fog> {
+        let mut fog = self.static_fog?;
+        let param = |name, fallback| self.timeline.value(name, t)
+            .filter(|value| value.is_finite()).unwrap_or(fallback);
+        fog.distance = param("fogDistance", fog.distance);
+        fog.density_cap = param("fogDensityCap", fog.density_cap).clamp(0., 1.);
+        fog.brightness = param("fogColourBrightness", fog.brightness);
+        for (channel, name) in fog.colour.iter_mut().zip(["fogColour_R", "fogColour_G", "fogColour_B"]) {
+            *channel = param(name, *channel);
+        }
+        (fog.distance > 0. && fog.brightness >= 0.).then_some(fog)
     }
 
     /// The timeline's lighting at day fraction `t`, in the scene's unit
@@ -93,6 +126,7 @@ impl TimelineLighting {
                 .specular
                 .rgb(packed.families[0])
                 .map(|c| c.max(0.) * self.unit / std::f32::consts::PI),
+            material_specular_colour: self.specular.rgb(packed.families[0]),
         };
         Ok((source, lights))
     }
@@ -133,6 +167,7 @@ pub(crate) fn install(
     }
 }
 
+#[expect(clippy::too_many_arguments)] // Update the separate live material stores from the same clock.
 fn follow(
     mut follower: ResMut<TimelineLighting>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
@@ -142,15 +177,56 @@ fn follow(
         Has<source_light_trial::SourceSun>, Has<source_light_trial::SourceBack>,
     )>,
     mut materials: ResMut<Assets<track_surface::SurfaceMaterial>>,
+    mut ornaments: Option<ResMut<Assets<crate::mapped_ornament::MappedMaterial>>>,
+    mut meshes: Option<ResMut<Assets<crate::foundation_backing::RawMaterial>>>,
+    mut ambient_objects: Option<ResMut<Assets<crate::mapped_ornament::ambient_main::AmbientMaterial>>>,
+    mut cloth: Option<ResMut<Assets<crate::route_cloth_cache::colour::Material>>>,
+    mut previous_infield: Local<Option<track_surface::InfieldLight>>,
 ) {
     let t = event.as_ref().map_or_else(crate::sky::static_start, |e| e.time_of_day);
-    let (_, sample) = match follower.sample(t) {
+    let (rgb, sample) = match follower.sample(t) {
         Ok(sample) => sample,
         Err(error) => {
             eprintln!("timeline_lighting t={t}: {error}");
             return;
         }
     };
+    if let Some(sun) = sample.sun_direction {
+        let shadow = follower.timeline.value("shadow_strength", t)
+            .filter(|value| value.is_finite()).unwrap_or(0.).clamp(0., 1.);
+        // Match the infield against the existing night lighting at dusk and dawn.
+        let x = ((shadow - 0.1) / 0.5).clamp(0., 1.);
+        let light = track_surface::InfieldLight {
+            rgb,
+            sun,
+            phong: sample.phong_direction.map(|direction| graphics::Phong {
+                colour: sample.material_specular_colour,
+                direction_to_light: direction.direction_to_light(),
+            }),
+            shadow_strength: shadow,
+            fog: follower.fog(t),
+            emissive_time: crate::object_materials::emissive_time(Mode::Timeline, Some(&follower.timeline), t),
+            weight: x * x * (3. - 2. * x),
+        };
+        if *previous_infield != Some(light) {
+            if let Some(materials) = cloth.as_deref_mut() {
+                crate::route_cloth_cache::colour::apply_timeline(materials, light);
+            }
+            if let (Some(materials), Some(fog)) = (ambient_objects.as_deref_mut(), light.fog) {
+                crate::mapped_ornament::ambient_main::apply_fog(materials, fog);
+            }
+            if light.weight > 0. || previous_infield.is_some_and(|old| old.weight > 0.) {
+                track_surface::set_infield_light(&mut materials, light);
+                if let Some(ornaments) = ornaments.as_deref_mut() {
+                    crate::mapped_ornament::apply_timeline(ornaments, light);
+                }
+                if let Some(meshes) = meshes.as_deref_mut() {
+                    crate::foundation_backing::apply_timeline(meshes, light);
+                }
+            }
+            *previous_infield = Some(light);
+        }
+    }
     let previous = follower.last;
     if previous == Some(sample) {
         return;

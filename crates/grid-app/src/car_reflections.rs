@@ -131,6 +131,10 @@ pub struct Cube {
 /// Which meshes the probe draws: the original's reflection object selection
 /// (docs/TRACK_LOD.md 3.3) with the cube's centre as the eye, re-chosen when
 /// the centre has moved [`RESELECT`] metres.
+/// Reference-scene player mesh excluded from its own reflection.
+#[derive(Component)]
+pub(crate) struct StationaryVehicle;
+
 #[derive(Resource)]
 struct Selection {
     /// Smallest bounding radius over distance drawn (`refmap_obj_size`).
@@ -158,6 +162,8 @@ const REFMAP_DIST_MAX: f32 = 500.;
 /// `main_obj_size`, the main view's smallest object (0x64C070): ultra draws
 /// what the main view would.
 const MAIN_OBJ_SIZE: f32 = 0.004;
+
+pub(crate) mod packed_far;
 
 /// The route's `refmap_obj_size` and `refmap_dist` (`route_overrides.xml`
 /// `default`), else the engine defaults.
@@ -218,11 +224,17 @@ pub fn install(
     level: Level,
     root: &std::path::Path,
     route: &grid_tools::route::Route,
+    reference_vehicle: Option<Mat4>,
+    forward_track: bool,
 ) {
     match level {
         Level::Off => return,
         Level::Static => return install_static(app, root, route),
         _ => {}
+    }
+    let reference_centre = reference_vehicle.map(|pose| pose.transform_point3(Vec3::Y * CENTRE_HEIGHT));
+    if let Some(centre) = reference_centre {
+        println!("car_reflections static_reference_centre={:?}", centre.to_array());
     }
     let size = level.size();
     let per_frame = crate::dev::var("GRID_CAR_REFLECTIONS_FACES")
@@ -231,6 +243,24 @@ pub fn install(
         .unwrap_or(6usize)
         .clamp(1, 6);
     let (refmap_size, refmap_dist) = route_refmap(root, route);
+    let ordinary_packed = forward_track && level == Level::Original;
+    let route_mode = ordinary_packed
+        .then(|| grid_tools::time_of_day::Mode::for_route(root, route).ok())
+        .flatten();
+    let timeline = route_mode == Some(grid_tools::time_of_day::Mode::Timeline);
+    let current_frame = match route_mode {
+        Some(grid_tools::time_of_day::Mode::None) => {
+            crate::dev::var("GRID_VEHICLE_PACKED_CURRENT_FRAME").as_deref() == Ok("1")
+        }
+        Some(grid_tools::time_of_day::Mode::Timeline) => {
+            crate::dev::var("GRID_VEHICLE_PACKED_TIMELINE").as_deref() != Ok("writers")
+        }
+        _ => false,
+    };
+    packed_far::install(
+        app, size, per_frame, ordinary_packed, &root.join(route.file("track.vis")),
+        refmap_size, refmap_dist, current_frame, timeline,
+    );
     let (min_size, far) = match level {
         Level::Original => (refmap_size, refmap_dist),
         Level::High => (refmap_size / 4., refmap_dist),
@@ -262,7 +292,7 @@ pub fn install(
             images.add(face)
         })
         .collect();
-    app.insert_resource(crate::car_reflection_overlay::Environment(image.clone()))
+    app.insert_resource(crate::car_reflection_overlay::Environment::working(image.clone()))
     .insert_resource(Cube {
         image,
         size,
@@ -272,7 +302,7 @@ pub fn install(
     .insert_resource(Selection {
         min_size,
         far,
-        centre: None,
+        centre: reference_centre,
         chosen_at: None,
     })
     .insert_resource(Rotation {
@@ -321,14 +351,35 @@ pub fn install(
 fn install_static(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route) {
     let found = static_origin(root, route);
     let origin = found.unwrap_or(Vec3::ZERO);
-    let cube = crate::water_probe::install(app, vec![origin]).remove(0);
-    app.insert_resource(crate::car_reflection_overlay::Environment(cube));
+    let cube = scenery_cube(app, origin);
+    app.insert_resource(crate::car_reflection_overlay::Environment::working(cube));
     println!(
         "car_reflections level=static size={} origin={:?} node={}",
         crate::water_probe::SIZE,
         origin.to_array(),
         if found.is_some() { "static_env_map" } else { "none" }
     );
+}
+
+#[derive(Resource)]
+pub(crate) struct SceneryEnvironment(pub Handle<Image>);
+
+pub(crate) fn install_scenery(
+    app: &mut App,
+    root: &std::path::Path,
+    route: &grid_tools::route::Route,
+) {
+    if !app.world().contains_resource::<SceneryEnvironment>() {
+        let origin = static_origin(root, route).unwrap_or(Vec3::ZERO);
+        scenery_cube(app, origin);
+    }
+}
+
+fn scenery_cube(app: &mut App, origin: Vec3) -> Handle<Image> {
+    let cube = crate::water_probe::install_scenery(app, origin);
+    app.insert_resource(SceneryEnvironment(cube.clone()));
+    println!("scenery_environment static_origin={:?}", origin.to_array());
+    cube
 }
 
 /// Bevy's cube face directions (the environment map's sampling convention),
@@ -359,9 +410,13 @@ pub(crate) fn face_transform(face: usize, centre: Vec3) -> Transform {
 }
 
 /// The face cameras and the probe's sun, once the viewer camera exists.
+#[expect(clippy::too_many_arguments)] // Separate scene inputs and reflection render stores.
 fn spawn(
     mut commands: Commands,
     cube: Res<Cube>,
+    packed: Option<Res<packed_far::Producer>>,
+    sky: Option<Res<crate::sky::VehicleProbeSky>>,
+    geometry: Option<Res<packed_far::geometry::OrdinaryReady>>,
     cameras: Query<(), With<FaceCamera>>,
     viewer: Query<Option<&Exposure>, With<crate::ViewerCamera>>,
     mut done: Local<bool>,
@@ -395,10 +450,13 @@ fn spawn(
             exposure.cloned().unwrap_or_default(),
             Tonemapping::None,
             Msaa::Off,
-            RenderLayers::layer(LAYER),
+            RenderLayers::from_layers(&[LAYER, crate::sky::VEHICLE_SKY_LAYER]),
             // No point or spot lights reach the probe: one cluster (None fails GPU clustering).
             bevy::light::cluster::ClusterConfig::Single,
         ));
+    }
+    if let Some(packed) = packed {
+        packed_far::spawn_faces(&mut commands, &packed, sky.is_some(), geometry.is_some());
     }
     commands.spawn((
         ProbeSun,
@@ -423,6 +481,7 @@ fn assign_layers(
     mut commands: Commands,
     mut selection: ResMut<Selection>,
     mut removed: RemovedComponents<RenderLayers>,
+    sky: Option<Res<crate::sky::VehicleProbeSky>>,
     meshes: Query<
         (
             Entity,
@@ -431,6 +490,8 @@ fn assign_layers(
             &GlobalTransform,
             Option<&Aabb>,
             Has<crate::MovingPart>,
+            Has<StationaryVehicle>,
+            Has<crate::sky::SkyDome>,
             Has<crate::exterior_driver::PlayerDriver>,
             Option<&crate::car_batch::Batch>,
         ),
@@ -451,7 +512,7 @@ fn assign_layers(
     }
     // A mesh whose layers were removed is back on the default layer.
     let reset: bevy::platform::collections::HashSet<Entity> = removed.read().collect();
-    for (entity, mesh, layers, transform, aabb, own, driver, batch) in &meshes {
+    for (entity, mesh, layers, transform, aabb, own, stationary, is_sky, driver, batch) in &meshes {
         if !all
             && !mesh.is_added()
             && !layers.as_ref().is_some_and(Ref::is_changed)
@@ -459,7 +520,7 @@ fn assign_layers(
         {
             continue;
         }
-        let own = own || driver || batch.is_some_and(|b| b.car == 0);
+        let own = own || stationary || driver || batch.is_some_and(|b| b.car == 0);
         let current = layers.as_deref().cloned().unwrap_or_default();
         // Bounds not computed yet: drawn until the next choice.
         let big = aabb.is_none_or(|aabb| {
@@ -469,7 +530,8 @@ fn assign_layers(
             distance - radius <= selection.far
                 && radius >= selection.min_size * distance.max(f32::EPSILON)
         });
-        let wanted = if current.intersects(&RenderLayers::layer(0)) && !own && big {
+        let takes_sky = !is_sky || sky.is_none();
+        let wanted = if current.intersects(&RenderLayers::layer(0)) && !own && big && takes_sky {
             current.clone().with(LAYER)
         } else {
             current.clone().without(LAYER)
@@ -484,8 +546,9 @@ fn assign_layers(
 /// each cascade's casters on the CPU, whether or not the view takes that sun.
 /// The faces take none: drop theirs before the casters are found (4 cascades
 /// of 6 faces doubled the render schedule's CPU time).
+#[expect(clippy::type_complexity)] // The cascade exclusion covers both probe camera types.
 fn drop_cascades(
-    faces: Query<Entity, With<FaceCamera>>,
+    faces: Query<Entity, Or<(With<FaceCamera>, With<packed_far::Face>)>>,
     mut lights: Query<&mut bevy::light::Cascades>,
 ) {
     for mut cascades in &mut lights {
@@ -532,7 +595,8 @@ fn follow(
         .and_then(|s| s.cars.first())
         .map(|car| car.pose.to_mat4())
         .or_else(|| driving.as_deref().and_then(|d| d.shown_pose(0)));
-    let centre = pose.map(|p| p.transform_point3(Vec3::Y * CENTRE_HEIGHT));
+    let centre = pose.map(|p| p.transform_point3(Vec3::Y * CENTRE_HEIGHT))
+        .or(selection.centre);
     if centre.is_some() {
         selection.centre = centre;
     }

@@ -28,6 +28,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[path = "native_background.rs"]
+mod background;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct BackgroundComposed;
+
 // Stable authored project UUID for NGX's custom-engine API; not a registered
 // NVIDIA numeric application ID. No account credential or SDK asset is embedded.
 const PROJECT_ID: u128 = 0x759b77c4_fa84_41d7_912d_542fe95449cf;
@@ -101,9 +107,19 @@ impl State {
         self.failed.load(Ordering::Acquire)
     }
 }
-pub fn install(app: &mut App, rendered: bool) {
+pub fn install(app: &mut App, rendered: bool, native_requested: bool) {
     if rendered {
         app.add_systems(PreStartup, resolve_aa);
+    }
+    if rendered && native_requested && background_enabled() {
+        background::install(app);
+    }
+    if rendered
+        && native_requested
+        && runtime_available()
+        && crate::dev::var("GRID_NATIVE_THIN_COMPANIONS").as_deref() != Ok("0")
+    {
+        crate::native_thin_geometry::install(app);
     }
     app.insert_resource(State {
         ready: Arc::new(AtomicBool::new(true)),
@@ -123,6 +139,10 @@ pub fn install(app: &mut App, rendered: bool) {
         render.add_systems(Render, report_prepared.in_set(RenderSystems::Cleanup));
     }
 }
+fn background_enabled() -> bool {
+    crate::dev::var("GRID_NATIVE_BACKGROUND_RECOVERY").as_deref() != Ok("off")
+}
+
 fn resolve_aa(
     mut settings: ResMut<super::graphics::Settings>,
     supported: Option<Res<DlssSuperResolutionSupported>>,
@@ -185,6 +205,11 @@ fn activate(
                 ..default()
             },
         ));
+        if background_enabled() {
+            commands
+                .entity(entity)
+                .insert(bevy::core_pipeline::prepass::DepthPrepassDoubleBuffer);
+        }
         println!(
             "graphics_dlaa requested=true supported=true effective=dlaa native_resolution=true sharpening=false dispatch_verified=false"
         );

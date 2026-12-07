@@ -22,6 +22,11 @@ struct Vertex {
     @location(4) tangent: vec4<f32>,
 #endif
 #endif // NORMAL_PREPASS_OR_DEFERRED_PREPASS
+#ifdef GRID_SIGNED_CASTER_DEPTH
+#ifdef VERTEX_NORMALS
+    @location(3) normal: vec3f,
+#endif
+#endif
 
 #ifdef SKINNED
     @location(5) joint_indices: vec4<u32>,
@@ -76,10 +81,16 @@ struct VertexOutput {
 #ifdef VISIBILITY_RANGE_DITHER
     @location(9) @interpolate(flat) visibility_range_dither: i32,
 #endif  // VISIBILITY_RANGE_DITHER
+#ifdef GRID_SIGNED_CASTER_DEPTH
+    @location(10) @interpolate(linear, center) signed_caster_delta: f32,
+#endif
 }
 
 #ifdef PREPASS_FRAGMENT
 struct FragmentOutput {
+#ifdef GRID_SIGNED_CASTER_DEPTH
+    @location(0) caster_depths: vec2<f32>,
+#endif
 #ifdef NORMAL_PREPASS
     @location(0) normal: vec4<f32>,
 #endif

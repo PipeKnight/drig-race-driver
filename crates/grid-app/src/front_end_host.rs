@@ -411,6 +411,7 @@ mod host {
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
         ready: Vec<(Screen, App)>,
+        cloth_wind: Option<crate::route_cloth_live::SceneWind>,
         /// When the loading screen was attached.
         loading_since: Option<Instant>,
         /// The logical size the host last gave the window.
@@ -615,6 +616,7 @@ mod host {
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
+            cloth_wind: None,
             loading_since: None,
             adopted: size,
             fixed,
@@ -965,6 +967,7 @@ mod host {
             if app.world().contains_resource::<MainThreadExecutor>() {
                 app.insert_resource(MainThreadExecutor::new());
             }
+            crate::route_cloth_live::attach(&mut app, &mut self.cloth_wind);
             app.cleanup();
             let inner_world = app.world_mut();
             if let Some(holder) = inner_world.get::<RawHandleWrapperHolder>(inner) {

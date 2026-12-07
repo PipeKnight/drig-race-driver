@@ -394,6 +394,7 @@ impl PrepassPipeline {
         material_properties: &MaterialProperties,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
         let mut shader_defs = shader_defs;
+        let signed_caster_depth = mesh_key.contains(MeshPipelineKey::FIRST_CASCADE_SIGNED_DEPTH_WITNESS);
         let mut bind_group_layouts = vec![
             if mesh_key.contains(MeshPipelineKey::MOTION_VECTOR_PREPASS) {
                 self.view_layout_motion_vectors.clone()
@@ -502,6 +503,13 @@ impl PrepassPipeline {
                 vertex_attributes.push(Mesh::ATTRIBUTE_TANGENT.at_shader_location(4));
             }
         }
+        if signed_caster_depth {
+            shader_defs.push("GRID_SIGNED_CASTER_DEPTH".into());
+            if layout.0.contains(Mesh::ATTRIBUTE_NORMAL) {
+                shader_defs.push("VERTEX_NORMALS".into());
+                vertex_attributes.push(Mesh::ATTRIBUTE_NORMAL.at_shader_location(3));
+            }
+        }
         if mesh_key
             .intersects(MeshPipelineKey::MOTION_VECTOR_PREPASS | MeshPipelineKey::DEFERRED_PREPASS)
         {
@@ -576,9 +584,22 @@ impl PrepassPipeline {
                     .get_shader(PrepassFragmentShader)
                     .is_some());
 
-        let fragment = fragment_required.then(|| {
+        if signed_caster_depth {
+            if !fragment_required {
+                shader_defs.push("PREPASS_FRAGMENT".into());
+            }
+            targets.push(Some(ColorTargetState {
+                format: TextureFormat::Rg32Float,
+                blend: None,
+                write_mask: ColorWrites::RED | ColorWrites::GREEN,
+            }));
+        }
+
+        let fragment = (fragment_required || signed_caster_depth).then(|| {
             // Use the fragment shader from the material
-            let frag_shader_handle = if mesh_key.contains(MeshPipelineKey::DEFERRED_PREPASS) {
+            let frag_shader_handle = if !fragment_required {
+                self.default_prepass_shader.clone()
+            } else if mesh_key.contains(MeshPipelineKey::DEFERRED_PREPASS) {
                 match material_properties.get_shader(DeferredFragmentShader) {
                     Some(frag_shader_handle) => frag_shader_handle,
                     None => self.default_prepass_shader.clone(),

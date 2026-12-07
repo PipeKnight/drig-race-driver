@@ -1,16 +1,20 @@
 //! The route's source sky dome (`sky.pssg`, docs/SKY.md) with an independently
 //! authored background shader: `sky.fx` on every track, Le Mans' six-slot
 //! `nightsky.fx` blended by the time of day.
+use crate::car_reflections::packed_far;
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     camera::visibility::NoFrustumCulling,
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{NotShadowCaster, NotShadowReceiver},
     mesh::{Indices, PrimitiveTopology},
+    pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{
+        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, ColorWrites, RenderPipelineDescriptor,
+        SpecializedMeshPipelineError, TextureFormat,
+    },
     shader::ShaderRef,
-    transform::TransformSystems,
 };
 use grid_formats::pssg;
 use grid_tools::{
@@ -21,8 +25,17 @@ use std::path::Path;
 
 const SHADER: Handle<Shader> = uuid_handle!("90c5b5ee-1eb2-4cec-8499-b83994cc6df2");
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SkyRole {
+    SceneSingleMap,
+    Working,
+    PackedVehicleFar,
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(SkyRole)]
 pub(crate) struct SkyMaterial {
+    role: SkyRole,
     #[texture(0)]
     #[sampler(1)]
     first: Handle<Image>,
@@ -32,9 +45,53 @@ pub(crate) struct SkyMaterial {
     /// skyScaleAndInvGamma.xy, then the nightsky blend timeOfDay.z.
     #[uniform(2)]
     tone: Vec4,
+    #[uniform(5)]
+    // X is the authored cube gain; Y selects normalization for the
+    // route's display-domain cube instead of the vehicle's HDR radiance.
+    cube_radiance: Vec2,
+}
+
+impl From<&SkyMaterial> for SkyRole {
+    fn from(material: &SkyMaterial) -> Self {
+        material.role
+    }
 }
 
 impl Material for SkyMaterial {
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(fragment) = &mut descriptor.fragment
+            && let [Some(target)] = fragment.targets.as_mut_slice()
+        {
+            match key.bind_group_data {
+                SkyRole::PackedVehicleFar if target.format == TextureFormat::Rgba8Unorm => {
+                    // This view's alpha is the packed radiance divisor.
+                    fragment.shader_defs.push("GRID_PACKED_VEHICLE_FAR_SKY".into());
+                    target.blend = None;
+                    target.write_mask = ColorWrites::ALL;
+                }
+                SkyRole::SceneSingleMap
+                    if key.mesh_key.contains(MeshPipelineKey::MAIN_PASS_ZERO_ALPHA)
+                        && target.format == TextureFormat::Rgba16Float
+                        && let Some(blend) = &mut target.blend =>
+                {
+                    // sky_main writes opaque RGB and clears the scene's independent alpha.
+                    blend.alpha = BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::Zero,
+                        operation: BlendOperation::Add,
+                    };
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn vertex_shader() -> ShaderRef {
         SHADER.into()
     }
@@ -58,7 +115,20 @@ impl Material for SkyMaterial {
 }
 
 #[derive(Component)]
-struct SkyDome;
+pub(crate) struct SkyDome;
+
+#[derive(Component)]
+pub(crate) struct SceneryProbeDome;
+
+#[derive(Component)]
+struct VehicleProbeDome;
+
+#[derive(Resource)]
+pub(crate) struct VehicleProbeSky;
+
+pub(crate) const VEHICLE_SKY_LAYER: usize = 21;
+
+mod main_pass;
 
 /// Sky state at one time of day: slot pair, blend and tone.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +138,7 @@ struct Look {
     blend: f32,
     scale: f32,
     exponent: f32,
+    yaw: f32,
 }
 
 #[derive(Resource)]
@@ -76,10 +147,13 @@ struct SourceSky {
     /// Base-level DDS per slot (one, or six for nightsky.fx).
     dds: Vec<Vec<u8>>,
     environment: Option<Image>,
+    vehicle_hdr_range: Option<f32>,
     /// Le Mans: the daynight timeline drives slots and tone.
     timeline: Option<Timeline>,
     /// lighting.xml tone; `None` keeps the raw texture (`--sky-tone raw`).
     saved: Option<[f32; 2]>,
+    azimuth: f32,
+    display_transfer: bool,
     look: Look,
 }
 
@@ -96,12 +170,18 @@ impl SourceSky {
             scale = tl.value("skyScale", t).unwrap_or(scale);
             exponent = tl.value("skygamma", t).unwrap_or(exponent);
         }
+        let azimuth = self
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.value("rotationangle", t))
+            .unwrap_or(self.azimuth);
         Look {
             first,
             second,
             blend,
             scale: scale.clamp(0., 16.),
             exponent: exponent.clamp(0.01, 16.),
+            yaw: -(azimuth % 360.).to_radians(),
         }
     }
 }
@@ -149,14 +229,19 @@ pub fn install(
         mesh: Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()),
         dds,
         environment: None,
+        vehicle_hdr_range: environment.lighting.scalar("HDRRange")
+            .filter(|range| range.is_finite() && *range > 0.),
         timeline,
         saved,
+        azimuth: environment.lighting.scalar("rotationangle").unwrap_or(0.),
+        display_transfer: source_tone && crate::dev::var("GRID_SKY_DISPLAY_TRANSFER").as_deref() != Ok("off"),
         look: Look {
             first: 0,
             second: 0,
             blend: 0.,
             scale: 1.,
             exponent: 1.,
+            yaw: 0.,
         },
     };
     let start = static_start();
@@ -205,11 +290,8 @@ pub fn install(
     app.insert_resource(source)
         .add_plugins(MaterialPlugin::<SkyMaterial>::default())
         .add_systems(Startup, setup)
-        .add_systems(PostStartup, setup_environment)
-        .add_systems(
-            PostUpdate,
-            follow_camera.before(TransformSystems::Propagate),
-        );
+        .add_systems(PostStartup, setup_environment);
+    main_pass::install(app);
     if animated {
         app.add_systems(Update, follow_time_of_day);
     }
@@ -265,16 +347,25 @@ fn environment_dispatch_ready(
     }
 }
 
+#[expect(clippy::type_complexity)] // Read the primary camera's grade and optional atmosphere together.
 fn setup_environment(
     mut commands: Commands,
     source: Res<SourceSky>,
-    camera: Query<Entity, With<super::ViewerCamera>>,
+    mut camera: Query<
+        (Entity, Option<&mut bevy::pbr::AtmosphereSettings>, Has<crate::track_grade::TrackGrade>),
+        With<super::ViewerCamera>,
+    >,
     mut images: ResMut<Assets<Image>>,
 ) {
+    let Ok((camera, atmosphere, track_grade)) = camera.single_mut() else { return };
+    if track_grade && let Some(mut atmosphere) = atmosphere {
+        // The authored material passes already supply the GRID foreground haze.
+        atmosphere.aerial_perspective = false;
+        println!("source_sky atmospheric_composite=background_only");
+    }
     let Some(environment) = &source.environment else {
         return;
     };
-    let Ok(camera) = camera.single() else { return };
     commands
         .entity(camera)
         .remove::<bevy::light::AtmosphereEnvironmentMapLight>()
@@ -289,55 +380,140 @@ fn setup_environment(
 }
 
 #[derive(Resource)]
-struct SlotImages(Vec<Handle<Image>>);
+struct SlotImages {
+    scene: Vec<Handle<Image>>,
+    vehicle: Vec<Handle<Image>>,
+}
 
+#[expect(clippy::too_many_arguments)] // Separate scene inputs and sky asset stores.
 fn setup(
     mut commands: Commands,
     source: Res<SourceSky>,
+    vehicle_probe: Option<Res<crate::car_reflections::Cube>>,
+    packed: Option<Res<packed_far::Producer>>,
+    scenery_probe: Option<Res<crate::car_reflections::SceneryEnvironment>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
 ) {
-    let slots: Vec<_> = source
-        .dds
-        .iter()
-        .map(|dds| {
-            let image = super::texture_upload::image(
+    let load_slots = |images: &mut Assets<Image>, encoded| {
+        let upload = if encoded {
+            super::texture_upload::image_linear
+        } else {
+            super::texture_upload::image
+        };
+        source.dds.iter().map(|dds| {
+            let image = upload(
                 dds,
                 ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
                     ..ImageSamplerDescriptor::linear()
                 }),
                 RenderAssetUsages::default(),
-            )
-            .expect("validated source sky DDS");
+            ).expect("validated source sky DDS");
             images.add(image)
-        })
-        .collect();
+        }).collect::<Vec<_>>()
+    };
+    let slots = load_slots(&mut images, source.display_transfer);
+    let mesh = meshes.add(source.mesh.clone());
     let look = source.look;
+    let transfer = f32::from(source.display_transfer);
+    println!("source_sky model_translation=origin yaw_degrees={}", look.yaw.to_degrees());
+    println!("source_sky display_transfer={}", source.display_transfer);
     commands.spawn((
         SkyDome,
         Name::new("Source sky"),
         NoFrustumCulling,
         NotShadowCaster,
         NotShadowReceiver,
-        Mesh3d(meshes.add(source.mesh.clone())),
+        Mesh3d(mesh.clone()),
         MeshMaterial3d(materials.add(SkyMaterial {
+            role: if slots.len() == 1 { SkyRole::SceneSingleMap } else { SkyRole::Working },
             first: slots[look.first].clone(),
             second: slots[look.second].clone(),
-            tone: Vec4::new(look.scale, look.exponent, look.blend, 0.),
+            tone: Vec4::new(look.scale, look.exponent, look.blend, transfer),
+            cube_radiance: Vec2::ZERO,
         })),
-        Transform::default(),
+        Transform::from_rotation(Quat::from_rotation_y(look.yaw)),
     ));
-    commands.insert_resource(SlotImages(slots));
+    let mut vehicle = Vec::new();
+    if vehicle_probe.is_some() && let Some(range) = source.vehicle_hdr_range {
+        vehicle = if source.display_transfer { slots.clone() } else { load_slots(&mut images, true) };
+        let packed_dome = packed.as_ref().map(|_| {
+            (packed_far::SKY_LAYER, SkyRole::PackedVehicleFar, "Packed vehicle far sky")
+        });
+        for (layer, role, name) in
+            [(VEHICLE_SKY_LAYER, SkyRole::Working, "Vehicle reflection sky")]
+                .into_iter().chain(packed_dome)
+        {
+            commands.spawn((
+                VehicleProbeDome,
+                Name::new(name),
+                bevy::camera::visibility::RenderLayers::layer(layer),
+                NoFrustumCulling,
+                NotShadowCaster,
+                NotShadowReceiver,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(materials.add(SkyMaterial {
+                    role,
+                    first: vehicle[look.first].clone(),
+                    second: vehicle[look.second].clone(),
+                    tone: Vec4::new(look.scale, look.exponent, look.blend, 1.),
+                    cube_radiance: Vec2::new(range, 0.),
+                })),
+                Transform::from_rotation(Quat::from_rotation_y(look.yaw)),
+            ));
+        }
+        commands.insert_resource(VehicleProbeSky);
+        println!("source_sky vehicle_probe_range={range}");
+    }
+    if scenery_probe.is_some()
+        && super::water_probe::authored_scenery_sky()
+        && let Some(range) = source.vehicle_hdr_range
+    {
+        let encoded;
+        let loading_slots = if source.display_transfer {
+            &slots
+        } else if !vehicle.is_empty() {
+            &vehicle
+        } else {
+            encoded = load_slots(&mut images, true);
+            &encoded
+        };
+        let first = loading_slots[0].clone();
+        let second = loading_slots.get(1).cloned().unwrap_or_else(|| first.clone());
+        let [scale, exponent] = source.saved.unwrap_or([1., 1.]);
+        let rotation = Quat::from_rotation_y(-(source.azimuth % 360.).to_radians());
+        commands.spawn((
+            SceneryProbeDome,
+            Name::new("Loading sky for route reflections"),
+            bevy::camera::visibility::RenderLayers::layer(super::water_probe::SCENERY_LAYER),
+            NoFrustumCulling,
+            NotShadowCaster,
+            NotShadowReceiver,
+            Mesh3d(mesh),
+            MeshMaterial3d(materials.add(SkyMaterial {
+                role: SkyRole::Working,
+                first, second, tone: Vec4::new(scale, exponent, 0., 1.),
+                cube_radiance: Vec2::new(range, 1.),
+            })),
+            Transform::from_rotation(rotation),
+        ));
+        println!("source_sky scenery_probe_range={range} scale={scale} exponent={exponent} race_clock=false");
+    }
+    commands.insert_resource(SlotImages { scene: slots, vehicle });
 }
 
 /// Le Mans: follow the event's clock (15:00 outside a time-limited race).
+#[expect(clippy::type_complexity)] // Both dome kinds share one transform and material update.
 fn follow_time_of_day(
     event: Option<Res<super::le_mans_event::LeMansEvent>>,
     slots: Option<Res<SlotImages>>,
     mut source: ResMut<SourceSky>,
-    domes: Query<&MeshMaterial3d<SkyMaterial>, With<SkyDome>>,
+    mut domes: Query<
+        (&MeshMaterial3d<SkyMaterial>, &mut Transform, Has<VehicleProbeDome>),
+        Or<(With<SkyDome>, With<VehicleProbeDome>)>,
+    >,
     mut materials: ResMut<Assets<SkyMaterial>>,
 ) {
     let (Some(event), Some(slots)) = (event, slots) else {
@@ -347,32 +523,18 @@ fn follow_time_of_day(
     if look == source.look {
         return;
     }
+    let previous = source.look;
     source.look = look;
-    for handle in &domes {
-        if let Some(mut m) = materials.get_mut(&handle.0) {
-            m.first = slots.0[look.first].clone();
-            m.second = slots.0[look.second].clone();
-            m.tone = Vec4::new(look.scale, look.exponent, look.blend, 0.);
+    for (handle, mut transform, vehicle) in &mut domes {
+        if look.yaw != previous.yaw {
+            transform.rotation = Quat::from_rotation_y(look.yaw);
         }
-    }
-}
-
-/// The dome stays on the viewer, or on the water probe's centre while it
-/// draws (water_probe.rs).
-fn follow_camera(
-    camera: Query<&Transform, With<super::ViewerCamera>>,
-    probe: Option<Res<super::water_probe::SkyCentre>>,
-    mut skies: Query<&mut Transform, (With<SkyDome>, Without<super::ViewerCamera>)>,
-) {
-    let centre = match probe.and_then(|p| p.0) {
-        Some(centre) => centre,
-        None => match camera.single() {
-            Ok(camera) => camera.translation,
-            Err(_) => return,
-        },
-    };
-    for mut sky in &mut skies {
-        sky.translation = centre;
+        if let Some(mut m) = materials.get_mut(&handle.0) {
+            let images = if vehicle { &slots.vehicle } else { &slots.scene };
+            m.first = images[look.first].clone();
+            m.second = images[look.second].clone();
+            m.tone = Vec4::new(look.scale, look.exponent, look.blend, f32::from(vehicle || source.display_transfer));
+        }
     }
 }
 
@@ -398,9 +560,11 @@ mod tests {
             render::render_phase::{SortedPhaseItem, ViewRangefinder3d},
         };
         let material = SkyMaterial {
+            role: SkyRole::Working,
             first: Handle::default(),
             second: Handle::default(),
             tone: Vec4::ONE,
+            cube_radiance: Vec2::ZERO,
         };
         assert_eq!(material.alpha_mode(), AlphaMode::Blend);
         assert!(!SkyMaterial::enable_prepass());
@@ -475,14 +639,18 @@ mod tests {
             mesh: Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()),
             dds: vec![vec![]; 6],
             environment: None,
+            vehicle_hdr_range: None,
             timeline: Timeline::load(root, &route).unwrap(),
             saved: Some([1., 0.735]),
+            azimuth: 62.5,
+            display_transfer: true,
             look: Look {
                 first: 0,
                 second: 0,
                 blend: 0.,
                 scale: 1.,
                 exponent: 1.,
+                yaw: 0.,
             },
         };
         let day = source.look_at(15. / 24.);
@@ -490,6 +658,7 @@ mod tests {
         println!("le_mans 15:00 {day:?} 01:00 {night:?}");
         // skyTime 1/3 at 15:00: f = 2.0, slot 2 (sky_lemans_2) [V log].
         assert_eq!((day.first, day.second), (2, 3));
+        assert!((day.yaw.to_degrees() + 67.191_88).abs() < 0.001);
         assert_eq!(night.first, 5);
         assert!(night.scale < day.scale);
     }

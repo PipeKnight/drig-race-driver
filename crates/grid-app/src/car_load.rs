@@ -152,9 +152,9 @@ pub(crate) fn append_car(
     anchor: Mat4,
     model: &CarModel,
     m: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<shadow_layout::ExteriorBounds, Box<dyn std::error::Error>> {
     let prefix = model_prefix(m);
-    let mut source = load(root, &Route::default(), (model, 0), lod, false, false)?;
+    let (mut source, mut authored) = scene_load::load_field_car(root, model, lod)?;
     for part in &mut source.parts {
         part.material = format!("{prefix}{}", part.material);
         for matrix in &mut part.matrices {
@@ -191,8 +191,17 @@ pub(crate) fn append_car(
             .map_or(0, |i| i.len() / 3),
         low.parts.len()
     );
+    authored.union = match (authored.union, low.shadow_bounds) {
+        (Some(high), Some(low)) => Some(high.union(low)),
+        (Some(high), None)
+            if !grid_formats::game_fs::is_file(root.join(model.file("_lowLOD.pssg"))) =>
+        {
+            Some(high)
+        }
+        _ => None,
+    };
     car.low_lods[m] = low;
-    Ok(())
+    Ok(authored)
 }
 
 /// A model's low-detail file for its opponents (docs/CAR_LOD.md): levels 2..5
@@ -209,12 +218,14 @@ pub(crate) fn low_lod(
     bindings: &BTreeMap<String, String>,
 ) -> LowLod {
     let mut low = LowLod::default();
-    let Ok(bytes) = read(&root.join(model.file("_lowLOD.pssg"))) else {
+    let path = model.file("_lowLOD.pssg");
+    let Ok(bytes) = read(&root.join(&path)) else {
         return low;
     };
     let Ok(tree) = pssg::read_tree(&bytes) else {
         return low;
     };
+    low.shadow_bounds = shadow_layout::read_bounds(&tree, &path);
     low.lamp_association = Some(
         lamp_association::Package::read(
             &tree, &model.file("_lowLOD.pssg"),
@@ -231,6 +242,7 @@ pub(crate) fn low_lod(
     };
     let mut section_metadata = Vec::new();
     let mut section_errors = Vec::new();
+    let paint_normal_materials = car_reflection_overlay::paint_normal::materials(&tree);
     for level in 2..=5u8 {
         let bundle = format!("LOD{level}_");
         let draws = match scene::read_draws(&tree, &sources, bundle.as_bytes()) {
@@ -293,6 +305,14 @@ pub(crate) fn low_lod(
             }
             if let Some(controls) = car_materials::shader_controls(source, draw.vertices.clone()) {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, controls);
+            }
+            crate::car_reflection_overlay::lamp_linear_trial::retain_lamp_basis(
+                &mut mesh, source, draw.vertices.clone(), draw.material,
+            );
+            if paint_normal_materials.contains(draw.material) {
+                car_reflection_overlay::paint_normal::retain(
+                    &mut mesh, source, draw.vertices.clone(), car_reflection_overlay::paint_normal::LOW_AXIS,
+                );
             }
             if name == "Tyre Tread"
                 && let Some(tangents) = car_materials::tread_tangents(source, draw.vertices.clone())

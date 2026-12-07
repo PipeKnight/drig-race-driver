@@ -56,6 +56,33 @@ fn choose(bc: bool, etc2: bool, forced: Option<&str>) -> (u8, &'static str) {
     }
 }
 
+/// The same finalized colour texels and sampler, viewed as encoded UNORM data
+/// by an independent material consumer. Do not transcode the DDS a second time.
+pub(crate) fn encoded_colour_copy(image: &Image) -> Option<Image> {
+    let descriptor = &image.texture_descriptor;
+    if descriptor.dimension != bevy::render::render_resource::TextureDimension::D2
+        || descriptor.size.depth_or_array_layers != 1
+        || descriptor.sample_count != 1
+        || image.texture_view_descriptor.is_some()
+        || !descriptor.view_formats.is_empty()
+        || !image.data.as_ref().is_some_and(|bytes| !bytes.is_empty())
+    {
+        return None;
+    }
+    let format = match descriptor.format {
+        TextureFormat::Bc1RgbaUnormSrgb if PATH.load(Ordering::Relaxed) == BC => TextureFormat::Bc1RgbaUnorm,
+        TextureFormat::Bc3RgbaUnormSrgb if PATH.load(Ordering::Relaxed) == BC => TextureFormat::Bc3RgbaUnorm,
+        TextureFormat::Rgba8UnormSrgb => TextureFormat::Rgba8Unorm,
+        TextureFormat::Bgra8UnormSrgb => TextureFormat::Bgra8Unorm,
+        TextureFormat::Etc2Rgb8UnormSrgb => TextureFormat::Etc2Rgb8Unorm,
+        TextureFormat::Etc2Rgba8UnormSrgb => TextureFormat::Etc2Rgba8Unorm,
+        _ => return None,
+    };
+    let mut encoded = image.clone();
+    encoded.texture_descriptor.format = format;
+    Some(encoded)
+}
+
 /// The renderer's device settings. A forced `texture_fallback` also leaves
 /// `TEXTURE_COMPRESSION_BC` off the device, so a desktop GPU rejects every BC
 /// texture as a Mali or Xclipse phone does (F603: the OSD's 48 BC3 textures
@@ -202,6 +229,37 @@ pub(crate) fn crowd_billboard_dds(texture: &grid_formats::texture::Texture<'_>) 
         return base;
     }
 
+    rectangular_bc_prefix(texture).unwrap_or(base)
+}
+
+/// Vehicle packed-light banks in this allocation layout store the original
+/// sampler's tightly packed levels through 8×4 before the remaining bytes.
+pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> Vec<u8> {
+    use grid_formats::texture::Format::{Bc1, Bc2, Bc3, Bgra8};
+    let block_bytes = match texture.format {
+        Bc1 => 8,
+        Bc2 | Bc3 => 16,
+        Bgra8 => return texture.validated_dds().0,
+    };
+    if texture.height >= 8
+        && texture.width.is_power_of_two()
+        && texture.width / 2 == texture.height
+        && texture.declared_mip_levels == texture.width.ilog2()
+    {
+        let packed_size = (0..=texture.declared_mip_levels)
+            .map(|i| texture.format.level_size((texture.width >> i).max(1), (texture.height >> i).max(1)))
+            .sum::<usize>();
+        let allocation_tail = (texture.width as usize / 8 - 1) * block_bytes;
+        if texture.base_blocks.len() + texture.remaining_data.len() == packed_size + allocation_tail
+            && let Some(dds) = rectangular_bc_prefix(texture)
+        {
+            return dds;
+        }
+    }
+    texture.validated_dds().0
+}
+
+fn rectangular_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option<Vec<u8>> {
     let mut width = texture.width / 2;
     let mut height = texture.height / 2;
     let mut mip_levels = 0;
@@ -213,16 +271,16 @@ pub(crate) fn crowd_billboard_dds(texture: &grid_formats::texture::Texture<'_>) 
         height /= 2;
     }
     if mip_levels == 0 || texture.remaining_data.len() <= used {
-        return base;
+        return None;
     }
 
-    grid_formats::texture::Texture {
+    let (dds, levels) = grid_formats::texture::Texture {
         declared_mip_levels: mip_levels,
         remaining_data: &texture.remaining_data[..used],
         ..*texture
     }
-    .validated_dds()
-    .0
+    .validated_dds();
+    (levels == mip_levels + 1).then_some(dds)
 }
 
 #[test]

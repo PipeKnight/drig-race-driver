@@ -171,6 +171,9 @@ impl Prepared {
                         colour2: group.colours[2],
                         billboard_light: Default::default(),
                         source_sample_coverage: false,
+                        distance_fade: false,
+                        standing_coverage: false,
+                        standing_palettes: None,
                     },
                 })
             })

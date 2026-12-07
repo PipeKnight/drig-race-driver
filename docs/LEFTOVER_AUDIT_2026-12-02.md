@@ -56,7 +56,7 @@ Size: S up to a few hours, M up to a day or two, L more.
 |---|---|---|---|---|---|
 | L01 | `tools/disassemble_packed_grid_shader.py` imports `disassemble_grid_shader` without putting its folder on `sys.path`, so it fails under `py -I` | 11-05 camera session | agent | S | done (F1118) |
 | L02 | With a wrong game folder, `--list-tracks` and the event menu print nothing and exit 0; nothing checks the install | F909 | agent | S | done (F1118) |
-| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | scheduled 01:00 2026-12-03 under the gpu lock (F1118); result in a follow-up entry |
+| L03 | `tools\build_gate_nightly.ps1` never ran a full night (only the 19-minute repro) | F524 | agent | S | done (F1146): full 8 h night 2026-12-04 (108 runs, 28 failed, all classified; gate fixes for solo results and idle sleep; backlog rows 167, 168) |
 | L04 | The older Ghidra runners (address_refs, field_stores, loader_survey, texture_survey) were never tried on the master project: test them or retire them | RE base, 10-21 | agent | S | done (F1118) |
 | L05 | The daily disk cleanup has no free-space threshold (it did nothing at 6.7 GiB free) | 11-30 disk report | agent | S | partly done (F1118): rule in DISK_USAGE §13; the scheduled-task prompt (local/bundle-t/cleanup_prompt.md) needs the coordinator or owner to apply it |
 | L06 | Sessions build in the debug profile (63 of 137 GiB in `C:\cargo-build`); cause not found | 11-30 disk report | agent | S | done (F1118) |

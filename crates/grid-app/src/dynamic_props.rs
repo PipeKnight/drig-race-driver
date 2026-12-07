@@ -188,10 +188,14 @@ pub(crate) fn append_pieces(
                 }
                 let matrix =
                     Mat4::from_cols_array(&scene::compose(&draw.transform, &breakable.placement));
+                let mut mesh = draw_mesh(source, draw.indices);
+                if let Some(maps) = car.mapped_ornaments.get(&material) {
+                    maps.prepare_mesh(source, &mut mesh);
+                }
                 car.parts.push(Part {
                     name: format!("{PIECE}{b}/{s}/{}/{}", draw.source, String::from_utf8_lossy(draw.id)),
                     material,
-                    mesh: draw_mesh(source, draw.indices),
+                    mesh,
                     matrices: vec![matrix],
                     wheel: None,
                     joint: String::new(),

@@ -3024,6 +3024,10 @@ bitflags::bitflags! {
         const CONTACT_SHADOWS                   = 1 << 24;
         const LAST_FLAG                         = Self::CONTACT_SHADOWS.bits();
 
+        // Per-material forward specialization only; leave the packed fields
+        // and the shared view key layout intact.
+        const MAIN_PASS_ZERO_ALPHA              = 1 << 46;
+
         const ALL_PREPASS_BITS                  = Self::DEPTH_PREPASS.bits()
                                                 | Self::NORMAL_PREPASS.bits()
                                                 | Self::DEFERRED_PREPASS.bits()
@@ -3065,6 +3069,12 @@ bitflags::bitflags! {
         const SCREEN_SPACE_SPECULAR_TRANSMISSION_ULTRA  = 3 << Self::SCREEN_SPACE_SPECULAR_TRANSMISSION_SHIFT_BITS;
         const COLOR_TARGET_FORMAT_RESERVED_BITS = Self::COLOR_TARGET_FORMAT_MASK_BITS
             << Self::COLOR_TARGET_FORMAT_SHIFT_BITS;
+        // Per-material forward phase only. Bit 46 is reserved by the road alpha trial.
+        const STATIC_SCENERY_CHEAP = 1 << 47;
+        const MAIN_PASS_ENCODED_ENV_FILTER = 1 << 48;
+        const MAIN_PASS_AMBIENT_ORNAMENT = 1 << 49;
+        const FIRST_CASCADE_SIGNED_DEPTH_WITNESS = 1 << 50;
+
         const ALL_RESERVED_BITS =
             Self::BLEND_RESERVED_BITS.bits() |
             Self::MSAA_RESERVED_BITS.bits() |
@@ -3207,11 +3217,45 @@ const_assert_eq!(
     0
 );
 
+// Keep the isolated diagnostic bit outside the packed PBR fields.
+const_assert_eq!(
+    MeshPipelineKey::MAIN_PASS_ZERO_ALPHA.bits()
+        & (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1)
+            | MeshPipelineKey::ALL_RESERVED_BITS.bits()),
+    0
+);
+
 // Ensure that the bits of `BaseMeshPipelineKey` don't overlap with the bits of `MeshPipelineKey`
 // except the inherited bits.
 const_assert_eq!(
     BaseMeshPipelineKey::all().bits() & MeshPipelineKey::all().bits(),
     MeshPipelineKey::MORPH_TARGETS.bits()
+);
+
+const_assert_eq!(
+    MeshPipelineKey::STATIC_SCENERY_CHEAP.bits()
+        & (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1)
+            | MeshPipelineKey::ALL_RESERVED_BITS.bits() | (1 << 46)),
+    0
+);
+
+const_assert_eq!(
+    MeshPipelineKey::MAIN_PASS_ENCODED_ENV_FILTER.bits()
+        & (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1)
+            | MeshPipelineKey::ALL_RESERVED_BITS.bits()
+            | MeshPipelineKey::MAIN_PASS_ZERO_ALPHA.bits()
+            | MeshPipelineKey::STATIC_SCENERY_CHEAP.bits()),
+    0
+);
+
+const_assert_eq!(
+    MeshPipelineKey::MAIN_PASS_AMBIENT_ORNAMENT.bits()
+        & (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1)
+            | MeshPipelineKey::ALL_RESERVED_BITS.bits()
+            | MeshPipelineKey::MAIN_PASS_ZERO_ALPHA.bits()
+            | MeshPipelineKey::STATIC_SCENERY_CHEAP.bits()
+            | MeshPipelineKey::MAIN_PASS_ENCODED_ENV_FILTER.bits()),
+    0
 );
 
 fn is_skinned(layout: &MeshVertexBufferLayoutRef) -> bool {
@@ -3291,6 +3335,9 @@ impl SpecializedMeshPipeline for MeshPipeline {
 
         // Let the shader code know that it's running in a mesh pipeline.
         shader_defs.push("MESH_PIPELINE".into());
+        if self.view_layouts.day_shadow_mask() {
+            shader_defs.push("GRID_DAY_SHADOW_MASK".into());
+        }
 
         shader_defs.push("VERTEX_OUTPUT_INSTANCE_INDEX".into());
 
@@ -4184,23 +4231,27 @@ fn prepare_mesh_morph_target_bind_groups_for_phase_using_storage(
 
 pub struct SetMeshViewBindGroup<const I: usize>;
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshViewBindGroup<I> {
-    type Param = ();
-    type ViewQuery = (Read<MeshViewBindGroup>,);
+    type Param = SRes<FrameCount>;
+    type ViewQuery = (Read<MeshViewBindGroup>, Option<Read<DayShadowMaskFrame>>);
     type ItemQuery = ();
 
     #[inline]
     fn render<'w>(
         _item: &P,
-        (mesh_view_bind_group,): ROQueryItem<'w, '_, Self::ViewQuery>,
+        (mesh_view_bind_group, mask_frame): ROQueryItem<'w, '_, Self::ViewQuery>,
         _entity: Option<()>,
-        _: SystemParamItem<'w, '_, Self::Param>,
+        frame: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        pass.set_bind_group(
-            I,
-            &mesh_view_bind_group.main,
-            &mesh_view_bind_group.main_offsets,
-        );
+        let group = mesh_view_bind_group
+            .day_shadow_mask
+            .as_ref()
+            .filter(|_| {
+                mesh_view_bind_group.day_shadow_mask_frame == Some(frame.0)
+                    && mask_frame.is_some_and(|mask| mask.0 == frame.0)
+            })
+            .unwrap_or(&mesh_view_bind_group.main);
+        pass.set_bind_group(I, group, &mesh_view_bind_group.main_offsets);
 
         RenderCommandResult::Success
     }
