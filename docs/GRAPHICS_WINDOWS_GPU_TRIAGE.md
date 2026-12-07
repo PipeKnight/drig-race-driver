@@ -74,3 +74,15 @@ The Vulkan report had shadows Off and the DX12 report had shadows High. If resul
 | Vulkan exits in a driver DLL | Preserve the faulting module, version and exception. Compare the last successful startup marker before trying a driver change on the affected GPU. |
 
 For further pipeline tracing, use a Windows build with `dev-tools` and repeat just the failing row with `GRID_PIPELINE_TRACE=1`. The official release executables disable that feature. Compare the instrumented run to the original run because tracing can change timing.
+
+## Findings (2026-12-07, Fnew-amd-samplemask)
+
+- **Vulkan crash on Radeon, cause found and fixed in the shared path.**
+  - naga 29.0.4 declares `@builtin(sample_mask)` in SPIR-V as a scalar `u32`. Vulkan requires a one-element `u32` array (VUID-SampleMask-SampleMask-04359; upstream wgpu issue 7311).
+  - DRIG's only user of the built-in is the crowd card shader with `GRID_SOURCE_CARD_COVERAGE` (`crowd_preview.wgsl`). The race compiles that shader as soon as the field is visible.
+  - Offline, AMD's own shader compiler (RGA 2.15 `amdllpc`, gfx1201 = RX 9070) crashes on exactly those two of the 493 modules captured from the v0.1.2 race, in `lgc-frag-color-export`. The same modules with the array declaration compile.
+  - The vendored `third_party/naga` now writes the array form for every shader. NVIDIA accepted the scalar form, which is why only Radeon crashed.
+  - Not yet run on a Radeon.
+- **`WGPU_BACKEND=dx12` failed in player builds v0.1.0 to v0.1.2** with `Unable to find a GPU!` on PCs that also have a usable discrete Vulkan GPU, so the DX12 rows above could not run there. Fixed in the same change. On the reporter's PC DX12 was selected anyway, because its Vulkan probe found no top-ranked adapter.
+- **`Glass shard points unavailable`** is harmless. Open-cockpit cars such as `df3` ship no glass shard file. The warning is gone.
+- **The DX12 `DEVICE_HUNG` is still open.** The coverage shader reaches HLSL as `SV_Coverage` and is a candidate, nothing more. If a Radeon run of the fixed build still hangs on DX12, collect DRED data as described above.

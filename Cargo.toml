@@ -42,3 +42,6 @@ bevy_pbr = { path = "third_party/bevy_pbr" }
 # swapchain pre-rotation test switch, off by default (third_party/README.md).
 wgpu-hal = { path = "third_party/wgpu-hal" }
 bevy_core_pipeline = { path = "third_party/bevy_core_pipeline" }
+# DRIG patch (Fnew-amd-samplemask): naga 29.0.4 declares the SPIR-V SampleMask built-in as
+# an array, as Vulkan requires; AMD LLPC crashed on the scalar (third_party/README.md).
+naga = { path = "third_party/naga" }

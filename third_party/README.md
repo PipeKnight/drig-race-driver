@@ -257,3 +257,30 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   last pass); otherwise copy the new releases here and re-apply the marked changes
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
+
+## naga 29.0.4 (SPIR-V `SampleMask` as an array, Fnew-amd-samplemask)
+
+- Upstream: crates.io `naga` 29.0.4, crate sha256
+  `b2bf919621e7975acb27d881bae2fb993e0d45c8e0446e85e6272971e00dc8df` (the `Cargo.lock`
+  checksum), git commit `e99f5305ded96ff7006f0714d043a7f735bd45c2` of gfx-rs/wgpu, path `naga`
+  (`.cargo_vcs_info.json`). Licence: MIT or Apache-2.0 (`LICENSE.MIT`, `LICENSE.APACHE`).
+  `CHANGELOG.md`, `.cargo/`, `.gitignore` and `.gitattributes` of the crate are left out.
+- Copied unchanged from the registry source, then patched:
+  - `src/back/spv/mod.rs`: `Writer::sample_mask_vars` maps each `SampleMask` input or output
+    variable to the pointer type of its `u32` element.
+  - `src/back/spv/writer.rs`: `write_varying` declares a `BuiltIn SampleMask` variable as
+    `u32[1]` instead of the IR's scalar `u32`; `load_io_with_f16_polyfill` and
+    `store_io_with_f16_polyfill`, the only entry-point loads and stores of varyings, reach it
+    through `OpAccessChain` to element 0 (`sample_mask_element`). The map is reset with the writer.
+- Why: Vulkan requires the `SampleMask` built-in to be an array of 32-bit integers
+  (VUID-SampleMask-SampleMask-04359; upstream issue gfx-rs/wgpu#7311, still open on trunk). AMD's
+  LLPC compiler crashed (access violation in `lgc-frag-color-export`) on DRIG's crowd card fragment
+  shader, which writes `@builtin(sample_mask)` (`crowd_preview.wgsl`, `GRID_SOURCE_CARD_COVERAGE`),
+  as the first race frame compiled its pipelines: GitHub issue 103 on a Radeon RX 9070.
+  docs/GRAPHICS_WINDOWS_GPU_TRIAGE.md has the offline reproduction with AMD's own compiler.
+- Test: `crates/grid-app/tests/naga_sample_mask.rs` writes a fragment shader with the crowd cards'
+  output shape and a `sample_mask` input, and checks that both variables are one-element `u32`
+  arrays used only through element 0. No GPU needed.
+- Upgrading wgpu: drop the patch once upstream naga declares `SampleMask` as an array (check
+  `write_varying` in `naga/src/back/spv/writer.rs`); otherwise copy the new release here and
+  re-apply the marked changes.
