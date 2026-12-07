@@ -818,12 +818,14 @@ pub fn update(world: &mut World) {
                 .get_resource::<Actions>()
                 .is_some_and(|a| a.pressed(Action::ReplayJumpIn));
             // Diagnostics flashback_capture: one jump-in that far into the replay.
+            let mut diagnostic_press = false;
             if let Some(after) = crate::settings::diagnostics().flashback_capture
                 && !world.resource::<Flashback>().diagnostic
                 && world.get_resource::<Replay>().and_then(|r| r.session.as_ref()).is_some_and(|s| s.player.time - s.player.loop_from >= after)
             {
                 world.resource_mut::<Flashback>().diagnostic = true;
                 pressed = true;
+                diagnostic_press = true;
             }
             let in_replay = world
                 .get_resource::<Replay>()
@@ -832,7 +834,15 @@ pub fn update(world: &mut World) {
                 return;
             }
             match target {
-                Ok(tick) => jump_in(world, tick),
+                Ok(tick) => {
+                    jump_in(world, tick);
+                    // Diagnostics achievements_check: the script's end moves
+                    // on, so the resumed race reaches the finish.
+                    if diagnostic_press && crate::settings::diagnostics().achievements_check {
+                        let mut driving = world.resource_mut::<crate::Driving>();
+                        driving.scripted_ticks = driving.scripted_ticks.map(|n| n + 72_000);
+                    }
+                }
                 Err(reason) => {
                     let mut f = world.resource_mut::<Flashback>();
                     if f.refused != Some(reason) {

@@ -102,6 +102,11 @@ pub struct Diagnostics {
     /// Experimental: the results screen keeps the plain panel instead of the
     /// front-end art (before/after comparisons of row 69 only).
     pub results_art_off: bool,
+    /// Validation only: a scripted (`--drive-ticks`, autopilot) race records
+    /// achievements as a player race does, and the drive goes on after the
+    /// `flashback_capture` jump-in until the race finishes, so a live run in
+    /// a scratch data folder can unlock each one (docs/ACHIEVEMENTS.md).
+    pub achievements_check: bool,
     /// Experimental: the Team Branding page keeps its text rows only, without
     /// the 3D pill carousel (before/after comparisons, docs/LIVERY_CAROUSEL.md).
     pub livery_carousel_off: bool,
@@ -172,6 +177,7 @@ impl Default for Diagnostics {
             results_continue: None,
             results_shot: None,
             results_art_off: false,
+            achievements_check: false,
             livery_carousel_off: false,
             tick_delay_ms: None,
             max_ticks_per_frame: None,
@@ -215,6 +221,7 @@ impl Diagnostics {
             results_continue: text("GRID_RESULTS_CONTINUE").and_then(|v| v.parse().ok()),
             results_shot: text("GRID_RESULTS_SHOT").and_then(|v| v.parse().ok()),
             results_art_off: text("GRID_RESULTS_ART_OFF").is_some_and(|v| v == "1"),
+            achievements_check: text("GRID_ACHIEVEMENTS_CHECK").is_some_and(|v| v == "1"),
             livery_carousel_off: text("GRID_LIVERY_CAROUSEL_OFF").is_some_and(|v| v == "1"),
             tick_delay_ms: text("GRID_TICK_DELAY_MS").and_then(|v| v.parse().ok()),
             max_ticks_per_frame: text("GRID_MAX_TICKS_PER_FRAME").and_then(|v| v.parse().ok()),
@@ -260,6 +267,7 @@ impl Diagnostics {
             }
             "results_shot" => self.results_shot = Some(value.parse().map_err(|_| number(key))?),
             "results_art_off" => self.results_art_off = on(key, value)?,
+            "achievements_check" => self.achievements_check = on(key, value)?,
             "livery_carousel_off" => self.livery_carousel_off = on(key, value)?,
             "tick_delay_ms" => self.tick_delay_ms = Some(value.parse().map_err(|_| number(key))?),
             "max_ticks_per_frame" => {

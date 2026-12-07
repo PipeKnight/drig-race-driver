@@ -766,9 +766,11 @@ pub fn update(
         );
         post.on_finish();
         if post.results_mode != ResultsMode::Other
-            && driving.scripted_ticks.is_none()
             && let Some(opponents) = &driving.opponents
-            && opponents.autopilot.is_none()
+            // Scripted and autopilot races unlock nothing, except in the
+            // diagnostics achievements_check validation run.
+            && (crate::settings::diagnostics().achievements_check
+                || (driving.scripted_ticks.is_none() && opponents.autopilot.is_none()))
             && !opponents.drivers.is_empty()
             && opponents.standings.status(0) == Status::Finished
         {

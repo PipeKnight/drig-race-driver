@@ -71,7 +71,11 @@ Classified circuit results in Race Day and GRID World currently drive three loca
 The flow requires an actual classified finish against opponents and excludes scripted or
 autopilot sessions. DRIG records each first unlock under the active data directory, logs
 it, and shows its title at the end of the race. A Flashback victory requires that the
-player spend a rewind charge and then win. This slice still needs end-to-end playtesting.
+player spend a rewind charge and then win. A live check on 7 December 2026 (see the log
+entry "Live race check of the first DRIG achievements") unlocked all three in real Race Day
+races and showed none of them again in a later race. The check uses the diagnostics switch
+`GRID_ACHIEVEMENTS_CHECK=1` (docs/SETTINGS.md), which lets an autopilot race count as a
+player race; without it, scripted and autopilot races still unlock nothing.
 
 | Xbox reference | DRIG title | DRIG event ID |
 |---:|---|---|
