@@ -311,10 +311,17 @@ v7.0.2 `cf430e03`).
 
 Since F1157 (owner's request of 7 December 2026 to list
 DRIG on the decomp sites) the same job then uploads `report.json` to decmp.dev with
-`decmp/upload-action` v1.1.0 (pinned `ef3c6d68`), version `GRID_PC`, platform `win32`, title
+decmp's uploader v1.1.0, version `GRID_PC`, platform `win32`, title
 "Race Driver: GRID". decmp.dev verifies the run's GitHub OIDC token instead of a secret, so
 the job requests `id-token: write`; the first upload creates the project. The step runs only on
 pushes and may fail without failing the job (the artifact is the primary output).
+F1157 used the action form `decmp/upload-action@ef3c6d68` (v1.1.0). Every run failed at job
+set-up, artifact included: line 29 of the action's `action.yml` (v1.0.0 and v1.1.0) holds an
+unquoted `permissions: pull-requests: write` that GitHub's parser rejects. Since
+F1158 the step runs the same uploader as decmp's
+documented script release instead: it downloads `https://api.decmp.dev/action/v1.1.0.mjs`,
+checks SHA-256 `10fb0039…a5f8` (equal to `api.decmp.dev/action/manifest.json` and byte-identical
+to the tag's `dist/index.js`) and runs it with Node, with `DECMP_*` variables as inputs.
 
 ### Listing sites (researched 7 December 2026)
 

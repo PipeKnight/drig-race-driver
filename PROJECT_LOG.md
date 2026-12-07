@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1158](log/F1158.md) | 2026-12-07 | decmp.dev upload as pinned script |
 | [F1157](log/F1157.md) | 2026-12-07 | objdiff report upload to decmp.dev |
 | [F1156](log/F1156.md) | 2026-12-07 | Choose the texture upload path in every app for devices without BC |
 | [F1155](log/F1155.md) | 2026-12-07 | objdiff report over the Neon engine, listing sites and CI artifact |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1101](log/F1101.md) | 2026-12-02 | Leftover audit of all sessions and log entries |
 | [F1100](log/F1100.md) | 2026-12-02 | minisign release key for DRIG updates |
 | [F1099](log/F1099.md) | 2026-12-02 | Owner queue: Q4 and Q5 leftovers back in progress, waiting-on-owner rule |
-| [F1098](log/F1098.md) | 2026-12-02 | dirt-d3d9-sortmodes v0.3.0 published with the cpu_cores option |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
