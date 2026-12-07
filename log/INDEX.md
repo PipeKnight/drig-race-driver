@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1147](F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
 | [F1146](F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
 | [F1145](F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
 | [F1144](F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
