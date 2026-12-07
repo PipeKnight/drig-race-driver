@@ -91,8 +91,8 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L23 | Nobody listened to the impact work: the three-impacts-at-once limit in a 12-car race (F490), crash ducking (F496), gravel and grass kick-ups (F498). Replay sound (row 65) and the `wrap_oal` resampler (row 72) also have no listening check. Add them to the owner's listening checklist after measuring against captures where possible | F490, F496, F498 | agent, then owner | S | done (F1146: measured against six original captures, AUDIO_RESEARCH §46; start-pack limit, light hits, replay sound and the resampler settled; the Crashed duck and gravel/grass kick-ups could not be matched and are points 4–5 of the owner's checklist §47) |
-| L24 | The original's 120-voice pool and voice stealing are not ported (AUDIO_RESEARCH §25) | F586, F589 | agent | M | done (F1146: AUDIO_RESEARCH §45; engines, tyres and collisions through the shared pool, differences listed there) |
+| L23 | Nobody listened to the impact work: the three-impacts-at-once limit in a 12-car race (F490), crash ducking (F496), gravel and grass kick-ups (F498). Replay sound (row 65) and the `wrap_oal` resampler (row 72) also have no listening check. Add them to the owner's listening checklist after measuring against captures where possible | F490, F496, F498 | agent, then owner | S | done (F1149: measured against six original captures, AUDIO_RESEARCH §46; start-pack limit, light hits, replay sound and the resampler settled; the Crashed duck and gravel/grass kick-ups could not be matched and are points 4–5 of the owner's checklist §47) |
+| L24 | The original's 120-voice pool and voice stealing are not ported (AUDIO_RESEARCH §25) | F586, F589 | agent | M | done (F1149: AUDIO_RESEARCH §45; engines, tyres and collisions through the shared pool, differences listed there) |
 
 ### Phone performance (bundle P)
 

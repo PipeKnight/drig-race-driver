@@ -89,7 +89,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F493/F496/F500). Spatial: listener as drawn (F1089), Car listener, reverb zones, stereo to 7.1
   panning, recorded check (F1092); optional HRTF headphone mode and the treble filter measured
   on the original backend (F1127); the 120-voice pool and impacts measured against the original
-  (F1146); owner listening checklist open (AUDIO_RESEARCH §47).
+  (F1149); owner listening checklist open (AUDIO_RESEARCH §47).
 - Open: gear clunk, backfire, whine and turbo (researched in F529, next for car-series,
   `local/handoff/car-series.md`); wind, crowd, beeps, speech, music (row 70); engine still sounds
   artificial to the owner (row 72); never compared by ear on this build.
