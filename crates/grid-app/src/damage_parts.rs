@@ -710,10 +710,14 @@ pub(crate) fn install(
                 return;
             }
         };
-        let shards = grid_formats::game_fs::read(root.join(model.file(".ppts")))
-            .map_err(|e| e.to_string())
-            .and_then(|b| read_ppts(&b))
-            .unwrap_or_else(|error| {
+        // Open-cockpit cars (b05, cre, df3, fmj, lc7) ship no .ppts: they have
+        // no glass to shatter, so a missing file is the normal case, not a
+        // fault (GitHub issue 103 reported the warning).
+        let shards = match grid_formats::game_fs::read(root.join(model.file(".ppts"))) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            read => read.map_err(|e| e.to_string()).and_then(|b| read_ppts(&b)),
+        }
+        .unwrap_or_else(|error| {
                 warn!("Glass shard points unavailable: {error}");
                 BTreeMap::new()
             });

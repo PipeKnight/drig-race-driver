@@ -143,14 +143,22 @@ fn pipeline_cache_dir(var: Option<&str>) -> Option<std::path::PathBuf> {
 /// an adapter exists. `WGPU_BACKEND`, `WGPU_ADAPTER_NAME` and
 /// `WGPU_VALIDATION_INDIRECT_CALL` keep Bevy's behaviour, and debug builds
 /// keep the validation.
+///
+/// Those three are wgpu's own variables, which Bevy reads in every build, so
+/// they are read here directly and not through `crate::dev`, which hides
+/// developer variables in player builds. Through `crate::dev`, a player's
+/// `WGPU_BACKEND=dx12` on a PC with a discrete Vulkan GPU removed the only
+/// backend and the game stopped with "Unable to find a GPU" (GitHub issue 103).
+/// DX12 also stays whenever Vulkan is not among the backends.
 fn drop_unreachable_dx12(settings: &mut bevy::render::settings::WgpuSettings) {
     use wgpu::{Backends, InstanceFlags};
     let Some(backends) = settings.backends else {
         return;
     };
-    let env_set = |name| crate::dev::var_os(name).is_some();
+    let env_set = |name| std::env::var_os(name).is_some();
     if cfg!(debug_assertions)
         || !backends.contains(Backends::DX12)
+        || !backends.contains(Backends::VULKAN)
         || env_set("WGPU_BACKEND")
         || env_set("WGPU_ADAPTER_NAME")
         || env_set("WGPU_VALIDATION_INDIRECT_CALL")
@@ -936,6 +944,29 @@ mod tests {
         assert!(vulkan_cannot_lose(&[Cpu], None));
         assert!(!vulkan_cannot_lose(&[], None));
         assert!(!vulkan_cannot_lose(&[], HighPerformance));
+    }
+
+    /// A player's `WGPU_BACKEND=dx12` makes Bevy ask for DX12 alone. Dropping
+    /// DX12 then left no backend and no GPU (GitHub issue 103); a backend set
+    /// without Vulkan must come back unchanged, whatever the Vulkan probe finds.
+    #[test]
+    fn dx12_stays_when_vulkan_is_not_among_the_backends() {
+        use bevy::render::settings::WgpuSettings;
+        use wgpu::{Backends, InstanceFlags};
+        for backends in [Backends::DX12, Backends::DX12 | Backends::GL] {
+            let mut settings = WgpuSettings {
+                backends: Some(backends),
+                instance_flags: InstanceFlags::VALIDATION_INDIRECT_CALL,
+                ..Default::default()
+            };
+            drop_unreachable_dx12(&mut settings);
+            assert_eq!(settings.backends, Some(backends));
+            assert!(
+                settings
+                    .instance_flags
+                    .contains(InstanceFlags::VALIDATION_INDIRECT_CALL)
+            );
+        }
     }
 
     #[test]

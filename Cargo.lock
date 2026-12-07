@@ -3016,6 +3016,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "minisign-verify",
+ "naga",
  "ndk-sys",
  "sdl3",
  "serde_json",
@@ -3671,8 +3672,6 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "29.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2bf919621e7975acb27d881bae2fb993e0d45c8e0446e85e6272971e00dc8df"
 dependencies = [
  "arrayvec",
  "bit-set",

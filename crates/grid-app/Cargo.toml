@@ -71,3 +71,8 @@ ndk-sys = "0.6"
 [target.'cfg(target_os = "macos")'.dependencies]
 # SDL's gamepad mappings and HID drivers, without a runtime SDL installation.
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+
+# The vendored naga patch check (tests/naga_sample_mask.rs); the features the
+# Vulkan backend and WGSL shaders already enable.
+[dev-dependencies]
+naga = { version = "29.0.4", features = ["wgsl-in", "spv-out"] }

@@ -194,6 +194,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
 | [F1179](log/F1179.md) | 2026-12-07 | Neon and EGO: why the docs say Neon |
 | [F1178](log/F1178.md) | 2026-12-07 | RecompLauncher achievements: owner instruction |
@@ -253,7 +254,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
 | [F1123](log/F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
 | [F1122](log/F1122.md) | 2026-12-02 | Frame hitch counters for the shared main and render stall (F1111 step 1) |
-| [F1121](log/F1121.md) | 2026-12-02 | Identify the native first Career race gate |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
