@@ -46,6 +46,48 @@ struct Terms {
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> light: Terms;
+
+#ifdef GRID_SHARED_TIMELINE
+// Timeline lighting shared by every mapped material (mapped_ornament.rs
+// TimelineLight). extra: 1/fog distance, emissive time. flags: applied,
+// fog seen, phong seen.
+struct TimelineLight {
+    sun: vec4<f32>,
+    direction: vec4<f32>,
+    ambient: vec4<f32>,
+    back: vec4<f32>,
+    specular: vec4<f32>,
+    specular_direction: vec4<f32>,
+    fog: vec4<f32>,
+    extra: vec4<f32>,
+    flags: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> timeline: TimelineLight;
+#endif
+
+// The per-material terms with the shared timeline sample applied, exactly
+// as Terms::apply_timeline would write them into the material.
+fn timeline_terms() -> Terms {
+    var terms = light;
+#ifdef GRID_SHARED_TIMELINE
+    if timeline.flags.x > 0.5 {
+        terms.night.y = timeline.extra.y;
+        terms.sun = timeline.sun;
+        terms.back = timeline.back;
+        terms.ambient = timeline.ambient;
+        terms.direction = timeline.direction;
+        if timeline.flags.y > 0.5 {
+            terms.fog = timeline.fog;
+            terms.controls.x = timeline.extra.x;
+        }
+        if timeline.flags.z > 0.5 {
+            terms.specular = timeline.specular;
+            terms.specular_direction = timeline.specular_direction;
+        }
+    }
+#endif
+    return terms;
+}
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var normal_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var ao_map: texture_2d<f32>;
@@ -199,8 +241,9 @@ fn fragment(
 #ifdef VISIBILITY_RANGE_DITHER
     visibility_range_dither(input.position, input.visibility_range_dither);
 #endif
+    let terms = timeline_terms();
     var receiver = pbr_input_from_standard_material(input, front);
-    if light.night.w > 0.5 && receiver.material.base_color.a <= 127.0 / 255.0 { discard; }
+    if terms.night.w > 0.5 && receiver.material.base_color.a <= 127.0 / 255.0 { discard; }
     let opacity = saturate(receiver.material.base_color.a);
 #ifdef GRID_SCENERY_GLASS_ENCODED
     receiver.material.specular_transmission = 0.;
@@ -210,23 +253,23 @@ fn fragment(
     var output: FragmentOutput;
     // The width/height selector is private to the verified capture. Cube
     // faces are separately sized and still receive the original shading.
-    if light.night.x < 0. && all(view.viewport.zw == -light.night.xy) {
+    if terms.night.x < 0. && all(view.viewport.zw == -terms.night.xy) {
         output.color = vec4(0.125, 0.375, 0.875, receiver.material.base_color.a);
         return mapped_output(output);
     }
     apply_decals(&receiver);
 #ifdef GRID_SOURCE_ORNAMENT_LIGHT
-    let weight = light.direction.w;
+    let weight = terms.direction.w;
     if weight <= 0. {
         output.color = main_pass_post_lighting_processing(receiver, apply_pbr_lighting(receiver));
         output.color = compose_colour(input, output.color, opacity);
         return mapped_output(output);
     }
-    let barrier = light.controls.w < 0.;
+    let barrier = terms.controls.w < 0.;
     var normal = select(receiver.N, receiver.world_normal, barrier);
 #ifdef GRID_MAIN_PASS_ENCODED_ENV_FILTER
     // Opaque reflective AO uses the interpolated vertex normal directly.
-    if light.night.z < 0. {
+    if terms.night.z < 0. {
         normal = receiver.world_normal;
     }
 #endif
@@ -238,7 +281,7 @@ fn fragment(
     let mapped = (transform * vec4(local_basis, 0.)).xyz + z * input.world_normal;
     normal = select(receiver.N, normalize(mapped), dot(mapped, mapped) > 1e-12);
 #endif
-    let angle = dot(normal, light.direction.xyz);
+    let angle = dot(normal, terms.direction.xyz);
     var screen_light = vec4f(0.);
     if barrier {
         screen_light = barrier_screen_light(receiver);
@@ -247,7 +290,7 @@ fn fragment(
     }
     var visibility = screen_light.r;
 #ifdef DEPTH_PREPASS
-    if light.night.z > 0.5 {
+    if terms.night.z > 0.5 {
         let depth = prepass_depth(input.position, 0u);
         if depth > 0.0 && depth < input.position.z {
             var backing = receiver;
@@ -257,36 +300,36 @@ fn fragment(
         }
     }
 #endif
-    let direct = light.sun.rgb * saturate(angle) * mix(1., visibility, light.sun.w);
-    let fill = light.ambient.rgb + light.back.rgb * (0.5 * (1. - angle));
+    let direct = terms.sun.rgb * saturate(angle) * mix(1., visibility, terms.sun.w);
+    let fill = terms.ambient.rgb + terms.back.rgb * (0.5 * (1. - angle));
     var ao = 1.;
 #ifdef VERTEX_UVS_B
     ao = textureSample(ao_map, ao_sampler, input.uv_b).g;
 #endif
-    let irradiance = select(direct + fill * light.controls.z,
-        (direct + fill) * mix(1., ao, light.controls.y), light.controls.w > 0.5);
-    let mask = textureSample(specular_map, specular_sampler, input.uv).g * light.lobe.w;
+    let irradiance = select(direct + fill * terms.controls.z,
+        (direct + fill) * mix(1., ao, terms.controls.y), terms.controls.w > 0.5);
+    let mask = textureSample(specular_map, specular_sampler, input.uv).g * terms.lobe.w;
     let reflected = reflect(-receiver.V, normal);
-    let highlight = light.specular.rgb * light.lobe.z * mask * visibility
-        * pow(saturate(dot(reflected, light.specular_direction.xyz)), mix(light.lobe.x, light.lobe.y, mask));
+    let highlight = terms.specular.rgb * terms.lobe.z * mask * visibility
+        * pow(saturate(dot(reflected, terms.specular_direction.xyz)), mix(terms.lobe.x, terms.lobe.y, mask));
     var emission = vec3(0.);
-    if light.night.w > 0.5 && light.night.y > 0.0 {
+    if terms.night.w > 0.5 && terms.night.y > 0.0 {
         emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb
-                   * (light.night.x * light.night.y / 3.0);
+                   * (terms.night.x * terms.night.y / 3.0);
     }
     var environment = vec3(0.);
-    if light.environment.w > 0.5 {
+    if terms.environment.w > 0.5 {
         let grazing = saturate(1. - dot(receiver.V, normal));
         let reflectivity = (0.4 + 0.5 * grazing) * saturate(mask - 0.5);
-        let ao_weight = select(1., mix(1., ao, light.controls.y), light.controls.w > 0.5);
+        let ao_weight = select(1., mix(1., ao, terms.controls.y), terms.controls.w > 0.5);
         let sample = source_cube_rgb(vec3(reflected.xy, -reflected.z));
-        environment = light.environment.rgb * sample * reflectivity * ao_weight * (1. + emission.r);
+        environment = terms.environment.rgb * sample * reflectivity * ao_weight * (1. + emission.r);
     }
     let diffuse = select(to_display(receiver.material.base_color.rgb), receiver.material.base_color.rgb, barrier);
     let colour = diffuse * (irradiance + screen_light.gba) + highlight + environment + emission;
     let range = length(receiver.world_position.xyz - view.world_position.xyz);
-    let fog = saturate((range - 30.) * light.controls.x) * light.fog.w;
-    let source = vec4(to_linear(mix(colour, light.fog.rgb, fog)), receiver.material.base_color.a);
+    let fog = saturate((range - 30.) * terms.controls.x) * terms.fog.w;
+    let source = vec4(to_linear(mix(colour, terms.fog.rgb, fog)), receiver.material.base_color.a);
     var ordinary = vec4(0.);
     if weight < 1. {
         ordinary = main_pass_post_lighting_processing(receiver, apply_pbr_lighting(receiver));

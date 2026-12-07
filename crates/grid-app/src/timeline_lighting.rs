@@ -181,6 +181,9 @@ fn follow(
     mut meshes: Option<ResMut<Assets<crate::foundation_backing::RawMaterial>>>,
     mut ambient_objects: Option<ResMut<Assets<crate::mapped_ornament::ambient_main::AmbientMaterial>>>,
     mut cloth: Option<ResMut<Assets<crate::route_cloth_cache::colour::Material>>>,
+    mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
+    mut shared: Option<ResMut<crate::mapped_ornament::SharedTimeline>>,
+    mut shared_infield: Option<ResMut<track_surface::SharedInfield>>,
     mut previous_infield: Local<Option<track_surface::InfieldLight>>,
 ) {
     let t = event.as_ref().map_or_else(crate::sky::static_start, |e| e.time_of_day);
@@ -216,9 +219,9 @@ fn follow(
                 crate::mapped_ornament::ambient_main::apply_fog(materials, fog);
             }
             if light.weight > 0. || previous_infield.is_some_and(|old| old.weight > 0.) {
-                track_surface::set_infield_light(&mut materials, light);
-                if let Some(ornaments) = ornaments.as_deref_mut() {
-                    crate::mapped_ornament::apply_timeline(ornaments, light);
+                track_surface::set_infield_light(&mut materials, &mut buffers, shared_infield.as_deref_mut(), light);
+                if let (Some(ornaments), Some(shared)) = (ornaments.as_deref_mut(), shared.as_deref_mut()) {
+                    crate::mapped_ornament::apply_timeline(ornaments, &mut buffers, shared, light);
                 }
                 if let Some(meshes) = meshes.as_deref_mut() {
                     crate::foundation_backing::apply_timeline(meshes, light);

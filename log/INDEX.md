@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1183](F1183.md) | 2026-12-07 | Shared timeline light buffers: Le Mans 24 from 17–22 to 47–50 FPS |
 | [F1182](F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
 | [F1181](F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |

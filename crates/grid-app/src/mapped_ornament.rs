@@ -5,15 +5,18 @@ use std::{collections::BTreeMap, path::Path};
 
 use bevy::{
     asset::{AssetId, RenderAssetUsages, uuid_handle},
+    ecs::system::SystemParamItem,
     mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey},
     prelude::*,
     render::{
         render_resource::{
-            AsBindGroup, ColorWrites, CompareFunction, Face, RenderPipelineDescriptor, ShaderType,
-            SpecializedMeshPipelineError, TextureFormat,
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry, ColorWrites,
+            CompareFunction, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+            TextureFormat, UnpreparedBindGroup,
         },
         renderer::RenderDevice,
+        storage::ShaderBuffer,
     },
     shader::{ShaderDefVal, ShaderRef},
 };
@@ -30,7 +33,12 @@ use crate::{
 
 const CHEAP_SHADER: Handle<Shader> = uuid_handle!("de268293-c7d3-4063-b614-0b0fb6cfba98");
 const SHADER: Handle<Shader> = uuid_handle!("50249a56-fc4b-4d0d-a389-b938de714448");
-pub(crate) type MappedMaterial = ExtendedMaterial<StandardMaterial, MappedLight>;
+pub(crate) type MappedMaterial = ExtendedMaterial<StandardMaterial, MappedExtension>;
+/// One buffer of timeline lighting shared by every mapped ornament material.
+/// Rewriting it in place leaves the material bind groups valid, so a running
+/// clock no longer re-prepares each material every frame.
+const TIMELINE_LIGHT: Handle<ShaderBuffer> = uuid_handle!("8d0b6b1e-4f0c-4a52-9c39-6c1f6c3b2a71");
+const TIMELINE_BINDING: u32 = 113;
 
 #[derive(Default)]
 pub(crate) struct Maps {
@@ -422,7 +430,7 @@ pub(crate) fn specialize_cheap(
     true
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[derive(AsBindGroup, Clone, Debug)]
 #[bind_group_data(CheapProgram)]
 pub(crate) struct MappedLight {
     #[uniform(100, visibility(fragment))]
@@ -450,9 +458,68 @@ pub(crate) struct MappedLight {
     loading: LoadingLight,
     #[uniform(112, visibility(fragment))]
     ambient_addend: Vec4,
+    // Binding equals TIMELINE_BINDING; stripped where the device lacks
+    // fragment storage buffers.
+    #[storage(113, read_only, visibility(fragment))]
+    timeline: Handle<ShaderBuffer>,
 }
 
-impl MaterialExtension for MappedLight {
+/// Material extension: the authored terms plus whether the shared timeline
+/// buffer is bound. Without it the shader reads only the per-material terms
+/// and the timeline rewrites each material as before.
+#[derive(Asset, TypePath, Clone, Debug)]
+pub(crate) struct MappedExtension {
+    light: MappedLight,
+    shared_timeline: bool,
+}
+
+/// Same storage budget as the dynamic AO volumes of the track surface.
+pub(crate) fn timeline_layout_supported(device: &RenderDevice) -> bool {
+    timeline_limits_supported(&device.limits())
+}
+
+fn timeline_limits_supported(limits: &bevy::render::settings::WgpuLimits) -> bool {
+    limits.max_bindings_per_bind_group > TIMELINE_BINDING
+        && limits.max_storage_buffers_per_shader_stage >= 8
+}
+
+impl AsBindGroup for MappedExtension {
+    type Data = (CheapProgram, bool);
+    type Param = <MappedLight as AsBindGroup>::Param;
+
+    fn label() -> &'static str { "MappedLight" }
+
+    fn bind_group_data(&self) -> Self::Data {
+        (self.light.bind_group_data(), self.shared_timeline)
+    }
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        let mut bindings = self.light.unprepared_bind_group(layout, device, param, force_no_bindless)?;
+        if !timeline_layout_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != TIMELINE_BINDING);
+        }
+        Ok(bindings)
+    }
+
+    fn bind_group_layout_entries(
+        device: &RenderDevice,
+        force_no_bindless: bool,
+    ) -> Vec<BindGroupLayoutEntry> {
+        let mut entries = MappedLight::bind_group_layout_entries(device, force_no_bindless);
+        if !timeline_layout_supported(device) {
+            entries.retain(|entry| entry.binding != TIMELINE_BINDING);
+        }
+        entries
+    }
+}
+
+impl MaterialExtension for MappedExtension {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }
@@ -463,7 +530,8 @@ impl MaterialExtension for MappedLight {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let program = match key.bind_group_data {
+        let (cheap_program, shared_timeline) = key.bind_group_data;
+        let program = match cheap_program {
             CheapProgram::None => None,
             CheapProgram::Simple => Some("GRID_SCENERY_CHEAP_SIMPLE"),
             CheapProgram::Ao => Some("GRID_SCENERY_CHEAP_AO"),
@@ -472,7 +540,7 @@ impl MaterialExtension for MappedLight {
         let cheap = program.is_some_and(|program| {
             specialize_cheap(descriptor, key.mesh_key, &SHADER, Some(Face::Back), program)
         });
-        if matches!(key.bind_group_data, CheapProgram::Ambient) {
+        if matches!(cheap_program, CheapProgram::Ambient) {
             let fragment = descriptor.fragment.as_ref();
             println!(
                 "scenery_cheap ambient_pipeline admitted={cheap} key={:?} depth={:?} samples={:?} matches_shader={} defines={:?} targets={:?}",
@@ -487,7 +555,7 @@ impl MaterialExtension for MappedLight {
         if cheap {
             static SIMPLE: std::sync::Once = std::sync::Once::new();
             static AO: std::sync::Once = std::sync::Once::new();
-            match key.bind_group_data {
+            match cheap_program {
                 CheapProgram::Simple => SIMPLE.call_once(|| println!("scenery_mask16 rigid_program=Simple")),
                 CheapProgram::Ao => AO.call_once(|| println!("scenery_mask16 rigid_program=Ao")),
                 _ => {}
@@ -511,6 +579,9 @@ impl MaterialExtension for MappedLight {
         // equation, including the explicitly composited glass backing path.
         // The cheap probe technique already returned with an RGBA replace.
         crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
+        if shared_timeline {
+            fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
+        }
         if reads_backing {
             fragment.shader_defs.push("GRID_SCENERY_GLASS_ENCODED".into());
         }
@@ -739,6 +810,7 @@ pub(crate) fn install(
                 cheap_program,
                 loading,
                 ambient_addend: Vec4::ZERO,
+                timeline: TIMELINE_LIGHT,
             });
         }
     }
@@ -821,6 +893,7 @@ pub(crate) fn install(
                     cheap_program,
                     loading: loading.filter(|_| legacy_trial).unwrap_or_default(),
                     ambient_addend: maps.cheap_ambient.unwrap_or_default().extend(0.),
+                    timeline: TIMELINE_LIGHT,
                 },
             ))
         })
@@ -841,7 +914,12 @@ pub(crate) fn install(
             "grid_mapped_ornament.wgsl",
         ),
     )?;
+    app.world_mut().resource_mut::<Assets<ShaderBuffer>>().insert(
+        TIMELINE_LIGHT.id(),
+        ShaderBuffer::from(TimelineLight::default()),
+    )?;
     app.insert_resource(Bindings { ordinary: bindings, route_cheap })
+        .init_resource::<SharedTimeline>()
         .add_plugins(MaterialPlugin::<MappedMaterial>::default())
         .init_resource::<NightEmissionCopies>()
         .add_systems(PostStartup, attach)
@@ -859,6 +937,7 @@ pub(crate) fn attach(
     standard: Res<Assets<StandardMaterial>>,
     mut mapped: ResMut<Assets<MappedMaterial>>,
     mut night: ResMut<NightEmissionCopies>,
+    mut shared: ResMut<SharedTimeline>,
     parts: Query<(
         Entity,
         &SourcePart,
@@ -872,6 +951,7 @@ pub(crate) fn attach(
         println!("mapped_ornament skipped device layout limits");
         return;
     }
+    shared.supported = timeline_layout_supported(&device);
     let mut handles = BTreeMap::new();
     let mut count = 0;
     let mut matched = 0;
@@ -959,6 +1039,7 @@ pub(crate) fn attach(
                 extension.light.night.y = -(height as f32);
                 println!("ornament_phase_witness selected={} material={}", name.unwrap().as_str(), source.0);
             }
+            let extension = MappedExtension { light: extension, shared_timeline: shared.supported };
             let handle = mapped.add(MappedMaterial { base, extension });
             if is_night_emissive {
                 night.0.insert(material.0.id(), handle.clone());
@@ -984,8 +1065,9 @@ pub(crate) fn attach(
         println!("scenery_cheap ambient_clones={cheap_ambient_clones}");
     }
     println!(
-        "mapped_ornament attached_draws={count} materials={} matched={matched} missing_basis={missing_basis} simple_draws={simple} source_night_emissive_draws={night_emissive} source_glass_draws={glass} bound_reflective_ao={reflective_ao}",
-        handles.len()
+        "mapped_ornament attached_draws={count} materials={} matched={matched} missing_basis={missing_basis} simple_draws={simple} source_night_emissive_draws={night_emissive} source_glass_draws={glass} bound_reflective_ao={reflective_ao} shared_timeline={}",
+        handles.len(),
+        shared.supported,
     );
 }
 
@@ -1027,8 +1109,159 @@ impl Terms {
     }
 }
 
-pub(crate) fn apply_timeline(materials: &mut Assets<MappedMaterial>, sample: InfieldLight) {
-    for (_, material) in materials.iter_mut() {
-        material.extension.light.apply_timeline(sample);
+/// Timeline terms shared by every mapped material; WGSL `TimelineLight`.
+/// `extra` holds 1/fog distance and the emissive time. `flags` holds
+/// whether a sample was applied and whether fog and phong were ever seen,
+/// which keeps the sticky per-material semantics of `Terms::apply_timeline`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub(crate) struct TimelineLight {
+    sun: Vec4,
+    direction: Vec4,
+    ambient: Vec4,
+    back: Vec4,
+    specular: Vec4,
+    specular_direction: Vec4,
+    fog: Vec4,
+    extra: Vec4,
+    flags: Vec4,
+}
+
+impl TimelineLight {
+    fn apply(&mut self, sample: InfieldLight) {
+        let mut terms = Terms {
+            fog: self.fog,
+            controls: Vec4::new(self.extra.x, 0., 0., 0.),
+            specular: self.specular,
+            specular_direction: self.specular_direction,
+            ..default()
+        };
+        terms.apply_timeline(sample);
+        *self = Self {
+            sun: terms.sun,
+            direction: terms.direction,
+            ambient: terms.ambient,
+            back: terms.back,
+            specular: terms.specular,
+            specular_direction: terms.specular_direction,
+            fog: terms.fog,
+            extra: Vec4::new(terms.controls.x, terms.night.y, 0., 0.),
+            flags: Vec4::new(
+                1.,
+                f32::from(self.flags.y > 0.5 || sample.fog.is_some()),
+                f32::from(self.flags.z > 0.5 || sample.phong.is_some()),
+                0.,
+            ),
+        };
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct SharedTimeline {
+    supported: bool,
+    value: TimelineLight,
+}
+
+/// Applies a timeline sample to every mapped material. Where the device
+/// binds the shared buffer, only that buffer changes, and only when the
+/// sample does; otherwise each material is rewritten as before.
+pub(crate) fn apply_timeline(
+    materials: &mut Assets<MappedMaterial>,
+    buffers: &mut Assets<ShaderBuffer>,
+    shared: &mut SharedTimeline,
+    sample: InfieldLight,
+) {
+    if !shared.supported {
+        for (_, material) in materials.iter_mut() {
+            material.extension.light.light.apply_timeline(sample);
+        }
+        return;
+    }
+    let mut value = shared.value;
+    value.apply(sample);
+    if value != shared.value
+        && let Some(mut buffer) = buffers.get_mut(&TIMELINE_LIGHT)
+    {
+        buffer.set_data(value);
+        shared.value = value;
+    }
+}
+
+#[cfg(test)]
+mod shared_timeline_tests {
+    use bevy::{math::Vec4, render::settings::WgpuLimits};
+    use grid_formats::track_lighting::{Fog, Sun};
+
+    use super::{InfieldLight, Terms, TimelineLight, timeline_limits_supported};
+    use crate::{effective_lighting::EffectiveLighting, graphics::Phong};
+
+    /// CPU copy of `timeline_terms` in mapped_ornament.wgsl.
+    fn merged(base: &Terms, timeline: &TimelineLight) -> Terms {
+        let mut terms = base.clone();
+        if timeline.flags.x > 0.5 {
+            terms.night.y = timeline.extra.y;
+            terms.sun = timeline.sun;
+            terms.back = timeline.back;
+            terms.ambient = timeline.ambient;
+            terms.direction = timeline.direction;
+            if timeline.flags.y > 0.5 {
+                terms.fog = timeline.fog;
+                terms.controls.x = timeline.extra.x;
+            }
+            if timeline.flags.z > 0.5 {
+                terms.specular = timeline.specular;
+                terms.specular_direction = timeline.specular_direction;
+            }
+        }
+        terms
+    }
+
+    fn fields(t: &Terms) -> [Vec4; 11] {
+        [t.sun, t.direction, t.ambient, t.back, t.specular, t.specular_direction, t.lobe, t.fog,
+            t.controls, t.environment, t.night]
+    }
+
+    fn sample(i: f32, fog: bool, phong: bool) -> InfieldLight {
+        InfieldLight {
+            rgb: EffectiveLighting { sun: [i, 0.5, 0.25], back: [0.1, i, 0.2], ambient: [0.3, 0.2, i] },
+            sun: Sun { height_degrees: 10. * i, rotation_degrees: 40. + i },
+            phong: phong.then_some(Phong { colour: [i, 1., 0.5], direction_to_light: [0., 1., i] }),
+            shadow_strength: 0.1 * i,
+            fog: fog.then_some(Fog {
+                base_height: 0., top_height: 10., distance: 100. + i, density_cap: 0.5,
+                colour: [0.2, 0.3, i], brightness: 2.,
+            }),
+            emissive_time: 0.25 * i,
+            weight: 0.2 * i,
+        }
+    }
+
+    /// The shared buffer gives every material the terms the old
+    /// per-material write produced, including the sticky fog and phong.
+    #[test]
+    fn shared_merge_matches_per_material_write() {
+        let base = Terms {
+            sun: Vec4::splat(9.), direction: Vec4::new(0., 1., 0., 0.), lobe: Vec4::new(8., 32., 1., 1.),
+            fog: Vec4::splat(7.), controls: Vec4::new(0.01, 0.5, 1., 1.), environment: Vec4::new(1., 1., 1., 1.),
+            night: Vec4::new(-1280., -800., 0.5, 1.), specular: Vec4::splat(6.), ..Terms::default()
+        };
+        let mut material = base.clone();
+        let mut shared = TimelineLight::default();
+        assert_eq!(fields(&merged(&base, &shared)), fields(&base));
+        for (i, (fog, phong)) in [(false, false), (true, false), (false, true), (false, false), (true, true)]
+            .into_iter().enumerate()
+        {
+            let sample = sample(i as f32 + 1., fog, phong);
+            material.apply_timeline(sample);
+            shared.apply(sample);
+            assert_eq!(fields(&merged(&base, &shared)), fields(&material), "step {i}");
+        }
+    }
+
+    #[test]
+    fn shared_timeline_needs_fragment_storage() {
+        assert!(timeline_limits_supported(&WgpuLimits::default()));
+        assert!(!timeline_limits_supported(&WgpuLimits::downlevel_webgl2_defaults()));
+        let small = WgpuLimits { max_storage_buffers_per_shader_stage: 4, ..WgpuLimits::default() };
+        assert!(!timeline_limits_supported(&small));
     }
 }

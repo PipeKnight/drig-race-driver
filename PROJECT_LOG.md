@@ -195,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1183](log/F1183.md) | 2026-12-07 | Shared timeline light buffers: Le Mans 24 from 17–22 to 47–50 FPS |
 | [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
 | [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
@@ -254,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
 | [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 | [F1124](log/F1124.md) | 2026-12-03 | Disk cleanup: idle worktrees archived, their evidence moved to E |
-| [F1123](log/F1123.md) | 2026-12-02 | Hitch-robust refresh pacing and dynres, pacing a presentation-limited countdown (F1111 steps 2-4) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

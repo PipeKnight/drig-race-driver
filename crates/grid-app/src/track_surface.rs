@@ -90,6 +90,10 @@ const NORMAL_BINDING: u32 = 109;
 const AO_TEXTURE_BINDING: u32 = 111;
 const AO_BUFFER_BINDING: u32 = 112;
 const AO_DEF: &str = "GRID_TRACK_DYNAMIC_AO";
+const INFIELD_BINDING: u32 = 113;
+const INFIELD_DEF: &str = "GRID_SHARED_INFIELD";
+/// Timeline infield lighting shared by every infield surface material.
+const INFIELD_LIGHT: Handle<ShaderBuffer> = uuid_handle!("3f6a2c1e-9b7d-4e58-a1c4-5d2e8f0b7c93");
 const NORMAL_DEF: &str = "GRID_TRACK_SOURCE_NORMAL";
 
 fn fragment_textures_supported(device: &RenderDevice, optional: u32) -> bool {
@@ -123,6 +127,16 @@ fn dynamic_ao_layout_supported(device: &RenderDevice) -> bool {
         && limits.max_storage_buffers_per_shader_stage >= 8
         && fragment_textures_supported(device, 2)
 }
+
+fn shared_infield_limits_supported(limits: &bevy::render::settings::WgpuLimits, dynamic_ao: bool) -> bool {
+    // The vehicle AO volumes take one storage slot when bound.
+    limits.max_bindings_per_bind_group > INFIELD_BINDING
+        && limits.max_storage_buffers_per_shader_stage >= 8 + u32::from(dynamic_ao)
+}
+
+fn shared_infield_supported(device: &RenderDevice) -> bool {
+    shared_infield_limits_supported(&device.limits(), dynamic_ao_layout_supported(device))
+}
 pub(crate) type SurfaceMaterial = ExtendedMaterial<StandardMaterial, Surface>;
 
 /// Source track directions are placed in world space before static batching.
@@ -141,6 +155,9 @@ pub struct SourcePart(pub String);
 pub(crate) struct Surface {
     bindings: SurfaceBindings,
     alternate_colour: Option<[Handle<Image>; 3]>,
+    /// Reads the timeline terms from the shared INFIELD_LIGHT buffer while
+    /// its own infield weight is positive (GRID_SHARED_INFIELD).
+    shared_infield: bool,
 }
 
 #[derive(AsBindGroup, Clone, Debug)]
@@ -163,6 +180,8 @@ pub(crate) struct SurfaceBindings {
     dynamic_ao_atlas: Option<Handle<Image>>,
     #[storage(112, read_only, visibility(fragment))]
     dynamic_ao_volumes: Handle<ShaderBuffer>,
+    #[storage(113, read_only, visibility(fragment))]
+    infield_light: Handle<ShaderBuffer>,
     // AsBindGroup packs fields at binding 108 in declaration order. Keep
     // SurfaceUniforms in track_surface.wgsl in sync. Separate buffers here can
     // exhaust the Metal vertex-stage slots, even though only the fragment
@@ -253,6 +272,46 @@ impl InfieldLight {
     }
 }
 
+/// The infield terms of one lighting sample; WGSL `SharedInfield`. Every
+/// material writes the same values except its own specular scale
+/// (`specular.w`, left 0 here). `flags.x` marks an applied sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq, bevy::render::render_resource::ShaderType)]
+pub(crate) struct SharedInfieldLight {
+    sun: Vec4,
+    back: Vec4,
+    ambient: Vec4,
+    direction: Vec4,
+    specular: Vec4,
+    specular_direction: Vec4,
+    fog: Vec4,
+    flags: Vec4,
+}
+
+impl SharedInfieldLight {
+    fn new(light: InfieldLight) -> Self {
+        let density = light.fog.map_or(0., |fog| fog.density_cap);
+        Self {
+            sun: Vec3::from_array(light.rgb.sun).extend(light.shadow_strength),
+            back: Vec3::from_array(light.rgb.back).extend(0.),
+            ambient: Vec3::from_array(light.rgb.ambient).extend(density),
+            direction: Vec3::from_array(light.sun.direction_to_light()).extend(light.weight),
+            specular: light.phong.map_or(Vec3::ZERO, |p| Vec3::from_array(p.colour)).extend(0.),
+            specular_direction:
+                light.phong.map_or(Vec4::ZERO, |p| Vec3::from_array(p.direction_to_light).extend(0.)),
+            fog: light.fog.map_or(Vec4::ZERO, |fog|
+                (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance.recip())),
+            flags: Vec4::X,
+        }
+    }
+}
+
+/// Whether the device binds INFIELD_LIGHT, and the sample it holds.
+#[derive(Resource, Default)]
+pub(crate) struct SharedInfield {
+    supported: bool,
+    value: SharedInfieldLight,
+}
+
 impl Surface {
     fn set_infield_light(&mut self, light: InfieldLight) {
         let Some([first, second, macro_map]) = &mut self.alternate_colour else { return };
@@ -262,29 +321,38 @@ impl Surface {
             std::mem::swap(&mut bindings.second, second);
             std::mem::swap(&mut bindings.macro_map, macro_map);
         }
-        bindings.infield_sun = Vec3::from_array(light.rgb.sun).extend(light.shadow_strength);
-        bindings.infield_back = Vec3::from_array(light.rgb.back).extend(0.);
-        let density = light.fog.map_or(0., |fog| fog.density_cap);
-        bindings.infield_ambient = Vec3::from_array(light.rgb.ambient).extend(density);
-        bindings.infield_fog = light.fog.map_or(Vec4::ZERO, |fog|
-            (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance.recip()));
-
-        bindings.infield_direction = Vec3::from_array(light.sun.direction_to_light()).extend(light.weight);
-        let specular_scale = bindings.infield_specular.w;
-        let specular_colour = light.phong.map_or(Vec3::ZERO, |p| Vec3::from_array(p.colour));
-        bindings.infield_specular = specular_colour.extend(specular_scale);
-        bindings.infield_specular_direction =
-            light.phong.map_or(Vec4::ZERO, |p| Vec3::from_array(p.direction_to_light).extend(0.));
+        let terms = SharedInfieldLight::new(light);
+        bindings.infield_sun = terms.sun;
+        bindings.infield_back = terms.back;
+        bindings.infield_ambient = terms.ambient;
+        bindings.infield_fog = terms.fog;
+        bindings.infield_direction = terms.direction;
+        bindings.infield_specular = terms.specular.truncate().extend(bindings.infield_specular.w);
+        bindings.infield_specular_direction = terms.specular_direction;
     }
 }
 
+/// Applies a timeline sample. With the shared buffer, a material is written
+/// (and so re-prepared) only when its weight crosses zero, which swaps its
+/// colour maps; the values in between reach the shader through INFIELD_LIGHT.
 pub(crate) fn set_infield_light(
     materials: &mut Assets<SurfaceMaterial>,
+    buffers: &mut Assets<ShaderBuffer>,
+    shared: Option<&mut SharedInfield>,
     light: InfieldLight,
 ) {
+    let shared = shared.filter(|shared| shared.supported);
+    let crossing_only = shared.is_some();
     let eligible: Vec<_> = materials.iter()
         .filter(|(_, material)| material.extension.alternate_colour.is_some())
-        .filter(|(_, material)| light.weight > 0. || material.extension.bindings.infield_direction.w > 0.)
+        .filter(|(_, material)| {
+            let active = material.extension.bindings.infield_direction.w > 0.;
+            if crossing_only && material.extension.shared_infield {
+                active != (light.weight > 0.)
+            } else {
+                light.weight > 0. || active
+            }
+        })
         .map(|(id, _)| id)
         .collect();
     for id in eligible {
@@ -292,16 +360,25 @@ pub(crate) fn set_infield_light(
             material.extension.set_infield_light(light);
         }
     }
+    if let Some(shared) = shared {
+        let value = SharedInfieldLight::new(light);
+        if value != shared.value
+            && let Some(mut buffer) = buffers.get_mut(&INFIELD_LIGHT)
+        {
+            buffer.set_data(value);
+            shared.value = value;
+        }
+    }
 }
 
 impl AsBindGroup for Surface {
-    type Data = (bool, bool);
+    type Data = (bool, bool, bool);
     type Param = <SurfaceBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "Surface" }
 
     fn bind_group_data(&self) -> Self::Data {
-        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some())
+        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(), self.shared_infield)
     }
 
     fn unprepared_bind_group(
@@ -320,6 +397,9 @@ impl AsBindGroup for Surface {
         if !dynamic_ao_layout_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| !matches!(*slot, AO_TEXTURE_BINDING | AO_BUFFER_BINDING));
         }
+        if !shared_infield_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != INFIELD_BINDING);
+        }
         Ok(bindings)
     }
 
@@ -333,6 +413,9 @@ impl AsBindGroup for Surface {
         }
         if !dynamic_ao_layout_supported(device) {
             entries.retain(|entry| !matches!(entry.binding, AO_TEXTURE_BINDING | AO_BUFFER_BINDING));
+        }
+        if !shared_infield_supported(device) {
+            entries.retain(|entry| entry.binding != INFIELD_BINDING);
         }
         entries
     }
@@ -382,9 +465,9 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, shared_infield: false, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
-        dynamic_ao_atlas:None,dynamic_ao_volumes:default(),
+        dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),
         scales:Vec4::ZERO,controls:Vec4::ZERO,skid_colour:Vec4::ZERO,skid_colour2:Vec4::ZERO,
         dry_ground:Vec4::ZERO,sampling:Vec4::ZERO,rgb_filter:Vec4::ZERO,phong:Vec4::ZERO,
         phong_light:Vec4::new(3.,2.,1.,strength),phong_direction:Vec4::new(0.2,0.8,0.1,0.),
@@ -448,6 +531,9 @@ impl MaterialExtension for Surface {
         }
         if fragment.shader == SHADER && key.bind_group_data.1 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(AO_DEF.into());
+        }
+        if fragment.shader == SHADER && key.bind_group_data.2 {
+            fragment.shader_defs.push(INFIELD_DEF.into());
         }
         // Default depth, shadow, normal and motion prepasses use their stock
         // fragment handle. The deferred color pass keeps its prepass IO.
@@ -931,7 +1017,12 @@ pub fn install(
     if !source.normal_maps.is_empty() {
         register_basis(app)?;
     }
+    app.world_mut().resource_mut::<Assets<ShaderBuffer>>().insert(
+        INFIELD_LIGHT.id(),
+        ShaderBuffer::from(SharedInfieldLight::default()),
+    )?;
     app.insert_resource(source)
+        .init_resource::<SharedInfield>()
         .add_plugins(MaterialPlugin::<SurfaceMaterial>::default())
         .add_systems(PostStartup, attach)
         .add_systems(FixedUpdate, update_asphalt_softness.after(super::drive_tick));
@@ -1042,7 +1133,14 @@ pub(crate) fn attach(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SurfaceMaterial>>,
     infield_lighting: Option<Res<InfieldLighting>>,
+    mut shared_infield: Option<ResMut<SharedInfield>>,
 ) {
+    let shared_supported = render_device.as_deref().is_some_and(shared_infield_supported)
+        && matches!(infield_lighting.as_deref(), Some(InfieldLighting::Timeline));
+    if let Some(shared) = shared_infield.as_deref_mut() {
+        shared.supported = shared_supported;
+    }
+    let shared_supported = shared_infield.as_deref().is_some_and(|shared| shared.supported);
     // Refuse a no-target comparison before mutating meshes, images or materials.
     if settings.asphalt_roughness.is_some() || settings.asphalt_grazing_gain.is_some() {
         let eligible = query.iter().any(|(_, name, identity, mesh, _)| {
@@ -1082,7 +1180,7 @@ pub(crate) fn attach(
             ).expect("validated encoded infield DDS");
             encoded_infield.insert(name.as_str(), images.add(image));
         }
-        println!("track_surface infield_source_light textures={} anisotropy=8", encoded_infield.len());
+        println!("track_surface infield_source_light textures={} anisotropy=8 shared_infield={shared_supported}", encoded_infield.len());
     }
     // Skid red is a weight, not a color. Alpha in the macro map stays linear
     // even though its RGB color is decoded from sRGB by the GPU.
@@ -1183,10 +1281,12 @@ pub(crate) fn attach(
                 if grazing_gain.is_some() { grazing_materials += 1; }
                 let alternate_colour = (d.encoded_lighting.is_some() && infield_lighting.is_some())
                     .then(|| std::array::from_fn(|index| encoded_infield[d.textures[index].as_str()].clone()));
-                let mut extension = Surface { alternate_colour, bindings: SurfaceBindings {
+                let shared_infield = shared_supported && alternate_colour.is_some();
+                let mut extension = Surface { alternate_colour, shared_infield, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
                         dynamic_ao_atlas: dynamic_ao.map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
+                        infield_light: INFIELD_LIGHT,
                         first: textures[&d.textures[0]].clone(),
                         second: textures[&d.textures[1]].clone(),
                         macro_map: textures[&d.textures[2]].clone(),
@@ -1501,5 +1601,78 @@ mod tests {
         assert!(surface.definitions.is_empty());
         assert!(surface.draws.is_empty());
         assert!(surface.textures.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod shared_infield_tests {
+    use bevy::{math::Vec4, render::settings::WgpuLimits};
+    use grid_formats::track_lighting::{Fog, Sun};
+
+    use super::{InfieldLight, SharedInfieldLight, shared_infield_limits_supported, trial_fixture};
+    use crate::{effective_lighting::EffectiveLighting, graphics::Phong};
+
+    fn sample(scale: f32, weight: f32) -> InfieldLight {
+        InfieldLight {
+            rgb: EffectiveLighting { sun: [0.9 * scale, 0.8, 0.7], back: [0.1, 0.2 * scale, 0.3],
+                ambient: [0.2, 0.25, 0.3 * scale] },
+            sun: Sun { height_degrees: 30. * scale, rotation_degrees: 40. },
+            phong: Some(Phong { colour: [scale, 0.5, 0.25], direction_to_light: [0., 1., 0.] }),
+            shadow_strength: 0.6,
+            fog: Some(Fog { base_height: 0., top_height: 10., distance: 900., density_cap: 0.4,
+                colour: [0.5, 0.6, 0.7], brightness: scale }),
+            emissive_time: 0.,
+            weight,
+        }
+    }
+
+    /// CPU copy of `infield_terms` in track_surface.wgsl.
+    fn merged(own: [Vec4; 7], shared: &SharedInfieldLight) -> [Vec4; 7] {
+        if shared.flags.x > 0.5 && own[3].w > 0. {
+            [shared.sun, shared.back, shared.ambient, shared.direction,
+             shared.specular.truncate().extend(own[4].w), shared.specular_direction, shared.fog]
+        } else {
+            own
+        }
+    }
+
+    fn terms(material: &super::Surface) -> [Vec4; 7] {
+        let b = &material.bindings;
+        [b.infield_sun, b.infield_back, b.infield_ambient, b.infield_direction,
+         b.infield_specular, b.infield_specular_direction, b.infield_fog]
+    }
+
+    #[test]
+    fn shared_merge_matches_per_material_write() {
+        let mut material = trial_fixture().extension;
+        material.alternate_colour = Some(Default::default());
+        material.bindings.infield_specular.w = 4.;
+        // The crossing write the shared path still performs per material.
+        material.set_infield_light(sample(1., 0.3));
+        let after_crossing = terms(&material);
+        let next = sample(1.7, 0.8);
+        let mut expected = material.clone();
+        expected.set_infield_light(next);
+        assert_eq!(merged(after_crossing, &SharedInfieldLight::new(next)), terms(&expected));
+        // Unapplied buffer and inactive materials keep their own values.
+        assert_eq!(merged(after_crossing, &SharedInfieldLight::default()), after_crossing);
+        let mut off = after_crossing;
+        off[3].w = 0.;
+        assert_eq!(merged(off, &SharedInfieldLight::new(next)), off);
+    }
+
+    #[test]
+    fn shared_infield_needs_a_free_storage_slot() {
+        let mut limits = WgpuLimits {
+            max_bindings_per_bind_group: 1000,
+            max_storage_buffers_per_shader_stage: 8,
+            ..WgpuLimits::default()
+        };
+        assert!(shared_infield_limits_supported(&limits, false));
+        assert!(!shared_infield_limits_supported(&limits, true));
+        limits.max_storage_buffers_per_shader_stage = 9;
+        assert!(shared_infield_limits_supported(&limits, true));
+        limits.max_bindings_per_bind_group = 113;
+        assert!(!shared_infield_limits_supported(&limits, false));
     }
 }

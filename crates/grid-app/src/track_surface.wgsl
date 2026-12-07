@@ -37,6 +37,49 @@ struct SurfaceUniforms {
     infield_fog: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> surface: SurfaceUniforms;
+// The infield lighting terms after the shared timeline sample is applied
+// (track_surface.rs SharedInfieldLight). Each material keeps its own
+// specular scale and its own weight sign, which follows its colour maps.
+struct InfieldTerms {
+    sun: vec4<f32>,
+    back: vec4<f32>,
+    ambient: vec4<f32>,
+    direction: vec4<f32>,
+    specular: vec4<f32>,
+    specular_direction: vec4<f32>,
+    fog: vec4<f32>,
+}
+#ifdef GRID_SHARED_INFIELD
+struct SharedInfield {
+    sun: vec4<f32>,
+    back: vec4<f32>,
+    ambient: vec4<f32>,
+    direction: vec4<f32>,
+    specular: vec4<f32>,
+    specular_direction: vec4<f32>,
+    fog: vec4<f32>,
+    flags: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> shared_infield: SharedInfield;
+#endif
+var<private> infield: InfieldTerms;
+fn infield_terms() -> InfieldTerms {
+    var terms = InfieldTerms(surface.infield_sun, surface.infield_back, surface.infield_ambient,
+        surface.infield_direction, surface.infield_specular, surface.infield_specular_direction,
+        surface.infield_fog);
+#ifdef GRID_SHARED_INFIELD
+    if shared_infield.flags.x > 0.5 && surface.infield_direction.w > 0.0 {
+        terms.sun = shared_infield.sun;
+        terms.back = shared_infield.back;
+        terms.ambient = shared_infield.ambient;
+        terms.direction = shared_infield.direction;
+        terms.specular = vec4(shared_infield.specular.rgb, surface.infield_specular.w);
+        terms.specular_direction = shared_infield.specular_direction;
+        terms.fog = shared_infield.fog;
+    }
+#endif
+    return terms;
+}
 #ifdef GRID_TRACK_SOURCE_NORMAL
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var source_normal: texture_2d<f32>;
 #endif
@@ -101,7 +144,7 @@ fn phong_lobe(pbr: PbrInput, direction: vec3<f32>) -> f32 {
 }
 
 fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3<f32> {
-    let direction = surface.infield_direction.xyz;
+    let direction = infield.direction.xyz;
     var shadow = 1.0;
     if (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u {
         for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
@@ -115,15 +158,15 @@ fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3
         }
     }
     let cosine = dot(pbr.N, direction);
-    let visibility = mix(1.0, shadow, surface.infield_sun.w);
-    let sun = surface.infield_sun.rgb * saturate(cosine) * visibility;
-    let back = surface.infield_back.rgb * (0.5 * (1.0 - cosine));
+    let visibility = mix(1.0, shadow, infield.sun.w);
+    let sun = infield.sun.rgb * saturate(cosine) * visibility;
+    let back = infield.back.rgb * (0.5 * (1.0 - cosine));
     var highlight = vec3(0.0);
     if surface.phong.x > 0.0 && surface.phong.z > 0.0 {
-        let lobe = phong_lobe(pbr, surface.infield_specular_direction.xyz);
-        highlight = lobe * surface.infield_specular.rgb * alpha * surface.infield_specular.w * visibility;
+        let lobe = phong_lobe(pbr, infield.specular_direction.xyz);
+        highlight = lobe * infield.specular.rgb * alpha * infield.specular.w * visibility;
     }
-    return to_linear(max((albedo * (sun + back + surface.infield_ambient.rgb) + highlight) * ao, vec3(0.0)));
+    return to_linear(max((albedo * (sun + back + infield.ambient.rgb) + highlight) * ao, vec3(0.0)));
 }
 
 // track_surface_simple.cg.fp (and the infield programs): the direct specular
@@ -172,6 +215,7 @@ fn fragment(
     @location(11) source_binormal: vec3<f32>,
 #endif
 ) -> FragmentOutput {
+    infield = infield_terms();
     var pbr = pbr_input_from_standard_material(in, is_front);
     let mip_bias = select(0.0, view.mip_bias, surface.sampling.x > 0.5);
 #ifdef GRID_TRACK_SOURCE_NORMAL
@@ -226,7 +270,7 @@ fn fragment(
     // controls.z < 0: the material saves no macro map (no blend, no AO).
     let macro_weight = select(in.color.g, 0.0, surface.controls.z < 0.0);
     var albedo = mix(layer.rgb, macro_sample.rgb, macro_weight);
-    let infield_weight = surface.infield_direction.w;
+    let infield_weight = infield.direction.w;
     if infield_weight > 0.0 {
         // The infield colour maps contain display values so their filtering and
         // layer combination precede the source lighting. Only the PBR fallback
@@ -295,11 +339,11 @@ fn fragment(
         let marked = mix(road, surface.skid_colour.rgb, skid_a);
         let colour = mix(marked, surface.skid_colour2.rgb, skid_b);
         let day = infield_colour(pbr, colour, clamp(layer.a, 0.0, 1.0), ao);
-        if surface.infield_fog.w > 0.0 {
+        if infield.fog.w > 0.0 {
             let range = distance(pbr.world_position.xyz, view.world_position.xyz);
-            let haze = saturate((range - 30.0) * surface.infield_fog.w) * surface.infield_ambient.w;
+            let haze = saturate((range - 30.0) * infield.fog.w) * infield.ambient.w;
             let day_code = to_display(day) * contact;
-            let colour = to_linear(mix(day_code, surface.infield_fog.rgb, haze));
+            let colour = to_linear(mix(day_code, infield.fog.rgb, haze));
             var source = pbr;
             source.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
             let source_output = main_pass_post_lighting_processing(source, vec4(colour, out.color.a));
