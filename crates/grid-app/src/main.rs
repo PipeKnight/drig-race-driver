@@ -4413,13 +4413,7 @@ fn scene_app(
         // each frame (0x63AEB0); it shows through gaps in the ground data
         // (Detroit, docs/GRAPHICS_AUDIT.md). sRGB reading [I], as the cockpit.
         .insert_resource(ClearColor(Color::srgb(0.14, 0.11, 0.06)))
-        // The upload path, then the BC images made while the app was built
-        // (the OSD scene) and any added later on it (F603).
-        .add_systems(
-            PreStartup,
-            (texture_upload::configure, texture_upload::convert_existing).chain(),
-        )
-        .add_systems(Last, texture_upload::convert_added)
+        // The texture upload path comes from `with_profile` (UploadPlugin).
         .add_systems(Startup, setup)
         .add_systems(Update, object_materials::update_night_emissive);
     if let Some(camera) = garage_camera {
@@ -4487,6 +4481,9 @@ fn with_profile(
     plugins: bevy::app::PluginGroupBuilder,
     _temporal_scene: bool,
 ) -> bevy::app::PluginGroupBuilder {
+    // Every app the game opens uploads its BC textures on the path its own
+    // device takes (GitHub issue 102).
+    let plugins = plugins.add(texture_upload::UploadPlugin);
     #[cfg(feature = "dlaa")]
     let plugins = native_dlaa::plugins(plugins, _temporal_scene);
     #[cfg(feature = "profile")]

@@ -385,11 +385,10 @@ pub fn install(
                         };
                         let image = match found {
                             Some((dds, wrap)) => {
-                                let image = crate::texture_upload::deferred_ui_image(
+                                let image = crate::texture_upload::image_ui(
                                     &dds,
                                     crate::osd_scene::sampler(wrap),
                                     RenderAssetUsages::RENDER_WORLD,
-                                    true,
                                 )
                                 .map_err(|e| format!("{name}: {e}"))?;
                                 Some(world.resource_mut::<Assets<Image>>().add(image))

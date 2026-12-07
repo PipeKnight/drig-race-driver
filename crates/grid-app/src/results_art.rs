@@ -1461,12 +1461,12 @@ fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     let layouts: Vec<Layout> = SCREENS.iter().map(|s| layout(&refs, s.def())).collect::<Result<_, _>>()?;
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
-    let mut images = layout_textures(&layouts, &bundle, false)?;
+    let mut images = layout_textures(&layouts, &bundle)?;
     let ids = flags.iter().map(String::as_str).chain(CONTINUE_ICONS)
         .map(str::as_bytes).collect::<Vec<_>>();
     if let Ok(textures) = texture::read_named(&bundle, &ids) {
         for texture in textures {
-            if let Ok(image) = bundle_image(&bundle, &texture, false) {
+            if let Ok(image) = bundle_image(&bundle, &texture) {
                 images.insert(String::from_utf8_lossy(texture.id).into_owned(), image);
             }
         }
@@ -1490,11 +1490,7 @@ fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     Ok(Prepared { layouts, images, cubes, fonts, meshes, lights })
 }
 
-fn layout_textures(
-    layouts: &[Layout],
-    bundle: &pssg::Tree<'_>,
-    defer_upload: bool,
-) -> Result<HashMap<String, Image>, String> {
+fn layout_textures(layouts: &[Layout], bundle: &pssg::Tree<'_>) -> Result<HashMap<String, Image>, String> {
     let wanted: HashSet<&str> = layouts
         .iter()
         .flat_map(|l| &l.materials)
@@ -1504,29 +1500,16 @@ fn layout_textures(
     let ids: Vec<&[u8]> = wanted.iter().map(|w| w.as_bytes()).collect();
     let mut images = HashMap::new();
     for t in texture::read_named(bundle, &ids).map_err(|e| format!("{BUNDLE}: {e}"))? {
-        images.insert(
-            String::from_utf8_lossy(t.id).into_owned(),
-            bundle_image(bundle, &t, defer_upload)?,
-        );
+        images.insert(String::from_utf8_lossy(t.id).into_owned(), bundle_image(bundle, &t)?);
     }
     Ok(images)
 }
 
-fn bundle_image(
-    bundle: &pssg::Tree<'_>,
-    texture: &texture::Texture<'_>,
-    defer_upload: bool,
-) -> Result<Image, String> {
+fn bundle_image(bundle: &pssg::Tree<'_>, texture: &texture::Texture<'_>) -> Result<Image, String> {
     let wrap = texture::wrap(bundle, texture.id).unwrap_or([texture::Wrap::Repeat; 2]);
     let (dds, _) = texture.validated_dds();
-    let sampler = osd_scene::sampler(wrap);
-    let usage = RenderAssetUsages::RENDER_WORLD;
-    let image = if defer_upload {
-        crate::texture_upload::deferred_ui_image(&dds, sampler, usage, false)
-    } else {
-        crate::texture_upload::image_linear_ui(&dds, sampler, usage)
-    };
-    image.map_err(|e| format!("{}: {e}", String::from_utf8_lossy(texture.id)))
+    crate::texture_upload::image_linear_ui(&dds, osd_scene::sampler(wrap), RenderAssetUsages::RENDER_WORLD)
+        .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(texture.id)))
 }
 
 fn layout_fonts(root: &Path, layouts: &[Layout]) -> Result<HashMap<String, osd_scene::Font>, String> {
@@ -1568,7 +1551,7 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     let layouts = loading_layouts(&scene).unwrap();
     let bytes = grid_formats::game_fs::read(root.join(BUNDLE)).unwrap();
     let bundle = pssg::read_tree(&bytes).unwrap();
-    let _ = layout_textures(&layouts, &bundle, true).unwrap();
+    let _ = layout_textures(&layouts, &bundle).unwrap();
     let _ = layout_fonts(&root, &layouts).unwrap();
     let loading_root = scene.node("loading_root").unwrap();
     let position = |name| {
@@ -1608,7 +1591,7 @@ pub(crate) fn install_loading_boards(
     views: &[crate::post_race::View; 2],
 ) -> Result<[crate::loading_screen::BoardTiming; 2], String> {
     let layouts = loading_layouts(&assets.scene)?;
-    let images = layout_textures(&layouts, &assets.bundle, true)?;
+    let images = layout_textures(&layouts, &assets.bundle)?;
     let fonts = layout_fonts(root, &layouts)?;
     let spec = &crate::fe_world::LOADING;
     let cubes = osd::read_cubemaps(&assets.bundle).map_err(|e| e.to_string())?;
