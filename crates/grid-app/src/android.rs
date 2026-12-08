@@ -203,6 +203,24 @@ pub fn data_dir() -> Option<PathBuf> {
         .and_then(|app| app.external_data_path())
 }
 
+/// The optional achievement channel sent by RecompLauncher in the launch intent.
+pub fn launcher_session() -> Option<String> {
+    with_activity(|env, activity| {
+        let intent = env.call_method(activity, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
+        let key = env.new_string("RL_SESSION")?;
+        let value = env.call_method(
+            &intent, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(key.as_ref())],
+        )?.l()?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let value = jni::objects::JString::from(value);
+        let text = env.get_string(&value)?;
+        Ok(Some(text.into()))
+    }).flatten()
+}
+
 /// Whether the device has a finger touch screen (AConfiguration
 /// `ACONFIGURATION_TOUCHSCREEN_FINGER` = 3): `[input] touch=auto` turns the
 /// phone controls on then (P11).

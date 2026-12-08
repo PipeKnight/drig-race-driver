@@ -4,7 +4,7 @@ The Xbox 360 release has 50 base achievements (1,000 G) and four more in the 8 B
 (100 G). The [complete GameFAQs list](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements)
 and [TrueAchievements list](https://www.trueachievements.com/game/grid-xbox-360/achievements)
 provide the original titles and conditions. Numbers below follow GameFAQs, which makes it
-possible to compare each item with the reference without using its title or artwork in DRIG.
+possible to compare each item with the reference and identify the original titles.
 Where summaries differ, use the more specific conditions as research leads rather than as
 verified trigger logic.
 
@@ -79,12 +79,12 @@ player race; without it, scripted and autopilot races still unlock nothing.
 
 | Xbox reference | DRIG title | DRIG event ID |
 |---:|---|---|
-| 10 | Across the Stripe | `first-classified-finish` |
-| 44 | Clear Air | `first-circuit-win` |
-| 22 | Second Chance | `flashback-circuit-win` |
+| 10 | New Kid on the Block | `first-classified-finish` |
+| 44 | First Win! | `first-circuit-win` |
+| 22 | Flashback & Win | `flashback-circuit-win` |
 
-The IDs and display titles are authored for DRIG. The trigger ideas come from the numbered
-Xbox reference above. The initial trigger scope is ordinary circuit races. Other disciplines
+The event IDs are stable DRIG identifiers. The display titles come from the original Xbox
+reference above. The initial trigger scope is ordinary circuit races. Other disciplines
 should be added after checking where the original grants credit.
 
 ## Implementation plan
@@ -129,7 +129,8 @@ The existing end-of-race notifications should stay tied to new unlocks.
 ### 4. Integrate with RecompLauncher
 
 Use the [Recomp Achievements event format](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
-Map stable DRIG event names to a versioned `source: events` list for `drig-race-driver`.
+The first three events are mapped in the [RecompLauncher list](recomplauncher-achievements.json).
+Confirm the first compatible release in the hub after testing the integration.
 Keep the engine's unlock logic and local save independent of the launcher. Forward eligible
 live events when a launcher session is active, and handle an absent or disconnected launcher
 without interrupting play or losing the local unlock. Imported or historical progress

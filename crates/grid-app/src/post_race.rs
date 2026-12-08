@@ -778,6 +778,8 @@ pub fn update(
                 crate::settings::data_dir(),
                 opponents.standings.position(0),
                 flashback.as_ref().is_some_and(|flashback| flashback.manager.used > 0),
+                // The autoplay validation switch only grants local unlocks.
+                (!crate::settings::diagnostics().achievements_check).then_some(driving.runtime.ticks),
             );
         }
     }

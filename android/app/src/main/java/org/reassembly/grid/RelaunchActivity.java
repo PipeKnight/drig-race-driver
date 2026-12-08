@@ -51,11 +51,13 @@ public class RelaunchActivity extends Activity {
         black.setBackgroundColor(Color.BLACK);
         setContentView(black);
         int pid = getIntent().getIntExtra(EXTRA_PID, 0);
+        String recompSession = getIntent().getStringExtra(LauncherActivity.EXTRA_RECOMP_SESSION);
         new Thread(() -> {
             endGameProcess(pid);
             runOnUiThread(() -> {
                 startActivity(new Intent(this, LauncherActivity.class)
                         .putExtra(EXTRA_RELAUNCHED, true)
+                        .putExtra(LauncherActivity.EXTRA_RECOMP_SESSION, recompSession)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 // This small process stays cached until Android reclaims it.
                 finish();

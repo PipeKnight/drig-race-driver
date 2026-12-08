@@ -34,6 +34,7 @@ import java.nio.charset.StandardCharsets;
  */
 public class LauncherActivity extends Activity {
     private static final String TAG = "grid";
+    static final String EXTRA_RECOMP_SESSION = "RL_SESSION";
     /** One copy per process, even if the activity is recreated meanwhile. */
     private static Thread worker;
     private static LauncherActivity shown;
@@ -208,6 +209,7 @@ public class LauncherActivity extends Activity {
             return;
         }
         gameStarted = true;
+        String recompSession = getIntent().getStringExtra(EXTRA_RECOMP_SESSION);
         if (MainActivity.alive) {
             // The game runs in this process (a second launcher intent, e.g.
             // from a shortcut): MainActivity is singleTask, so this start
@@ -222,13 +224,15 @@ public class LauncherActivity extends Activity {
                 Log.w(TAG, "startGame: this process already ran the game; restarting it");
                 startActivity(new Intent(this, RelaunchActivity.class)
                         .putExtra(RelaunchActivity.EXTRA_PID, Process.myPid())
+                        .putExtra(EXTRA_RECOMP_SESSION, recompSession)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 finish();
                 return;
             }
             Log.e(TAG, "startGame: the relaunched start is still in the old game process");
         }
-        startActivity(new Intent(this, MainActivity.class));
+        startActivity(new Intent(this, MainActivity.class)
+                .putExtra(EXTRA_RECOMP_SESSION, recompSession));
         finish();
     }
 
