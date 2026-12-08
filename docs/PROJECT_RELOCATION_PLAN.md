@@ -1,136 +1,133 @@
-# План переноса проекта из OneDrive — 16 октября 2026
+# Plan to move the project out of OneDrive (16 October 2026)
 
-**Статус: выполнено 17 октября 2026 по команде владельца (Claude, шаги 1–4, 6–7).** Проект теперь в `C:\Dev\Reassembly`. Как прошло на деле — раздел 7. Открытые шаги владельца и Codex: 5 (Codex перенастраивает себя), 6 (новая сессия Claude в новой папке), 8 (OneDrive).
+The project moved to `C:\Dev\Reassembly` on 17 October 2026 with the owner's approval. Claude completed steps 1–4 and the relevant parts of steps 6–7. Section 7 records what happened. Step 5 still required Codex to reconfigure its project, step 6 required the owner to open a new Claude session, and step 8 covered OneDrive.
 
-Ниже исходный план. Владелец координирует Claude Code и Codex. Каждый шаг помечен исполнителем, и исполнитель не переходит к следующему шагу без подтверждения владельца.
+This is the original plan. The owner coordinates Claude Code and Codex. Each step identifies who performs it and requires confirmation before the next step.
 
-## 1. Зачем
+## 1. Why move the project?
 
-- Проект лежит в `C:\Users\debros\OneDrive\Документы\Reassembly`. OneDrive следит за каждым изменением в нём: коде, `local\` (десятки ГБ записей и рендеров), `.claude\worktrees` (папки параллельных сессий Claude Code), логах. В диспетчере задач 16.10 OneDrive занимал около 5% CPU и постоянно писал на диск.
-- Кириллица в пути (`Документы`) уже приводила к ошибкам экранирования в инструментах: PowerShell, git в bash, Python.
-- Сборка Rust уже вынесена в `C:\cargo-build` (F328), но остальное по-прежнему в OneDrive.
-- **Цель:** `C:\Dev\Reassembly`. Путь только из ASCII, вне OneDrive, на том же диске C:.
+- The project is in `Reassembly` under the Windows Documents known folder, redirected to OneDrive. OneDrive tracks changes to code, `local\` (tens of GB of captures and renders), `.claude\worktrees` (parallel Claude Code checkouts), and logs. On 16 October, Task Manager showed about 5% CPU use and continuous disk writes from OneDrive.
+- The Cyrillic name of the Documents directory had already caused escaping issues in PowerShell, Git in Bash, and Python.
+- Rust build intermediates already use `C:\cargo-build` (F328). The remaining files are still under OneDrive.
+- **Destination.** `C:\Dev\Reassembly` is an ASCII path outside OneDrive on the same C: volume.
 
-## 2. Что зависит от текущего пути (инвентаризация 16.10)
+## 2. Dependencies on the existing path (16 October inventory)
 
-| Что | Как зависит | Что делать |
+| Item | Path dependency | Action |
 |---|---|---|
-| Основная копия репозитория | сама папка | перенести |
-| Код, `tools\`, `.cmd`, `.cargo\`, `Cargo.toml`, `AGENTS.md` | Поиск 16.10: абсолютных путей к проекту нет. Ярлыки используют `%~dp0`. | ничего |
-| Рабочие папки Claude Code `.claude\worktrees\*` (на 16.10 их 9) | Git worktree с абсолютными путями. Ими управляет Claude Desktop. | До переноса закончить и архивировать сессии, удалить worktree (`git worktree remove`). Не переносить. |
-| Worktree Codex `C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly`, ветка `codex/grid-graphics` | Его файл `.git` содержит `gitdir: C:/Users/debros/OneDrive/Документы/Reassembly/.git/worktrees/Reassembly` | После переноса `git worktree repair` (шаг 5). Сама папка Codex не двигается. |
-| Временные worktree сессий в `%TEMP%\claude\...` | записи в `.git\worktrees` | `git worktree prune` |
-| Папки сборки cargo `C:\cargo-build\<хеш пути>` | Хеш зависит от пути проекта. В новом месте будет новая папка. | Засеять из старой (`tools\seed_build_dir.ps1 -Source <старая>`) или пересобрать. Старые удалить после проверки. |
-| `target\` основной копии с прототипом `target\release\grid-app.exe` | внутри проекта | Не копировать. После переноса пересобрать прототип через `tools\update_prototype.ps1`. |
-| Память Claude Code `C:\Users\debros\.claude\projects\C--Users-debros-OneDrive-----------Reassembly\memory\` | Ключ папки — путь проекта | Скопировать файлы памяти в папку нового ключа (появится после первой сессии в `C:\Dev\Reassembly`). |
-| Сессии Claude Desktop | У каждой зафиксирована рабочая папка | Старые сессии не переносятся. Владелец открывает `C:\Dev\Reassembly` как проект и начинает новую сессию-координатор. Старые архивируются. |
-| Плановая задача «Reassembly: еженедельный отчёт о диске» | В тексте задачи путь проекта | Обновить путь (Claude, `update_scheduled_task`). |
-| Настройки самого Codex (путь проекта в приложении) | Неизвестно, как Codex хранит путь | Codex проверяет и перенастраивает сам. |
-| Записи в `PROJECT_LOG.md` и `docs\` с абсолютными путями к доказательствам | Это исторические ссылки | Не переписывать. Одна строка в журнале о переносе: «пути до даты X читать с заменой префикса». |
-| `local\behavior` — дубли схлопнуты в жёсткие ссылки (D001, `tools\dedup_hardlinks.py`) | **robocopy не сохраняет жёсткие ссылки.** Копирование развернёт их обратно, это около +68 ГБ. | Переносить перемещением в пределах диска C: (жёсткие ссылки сохраняются) или после копирования снова запустить `dedup_hardlinks.py --apply`. |
-| Steam, `C:\Users\debros\Tools`, `C:\Users\debros\.cargo`, `.rustup` | не зависят | ничего |
-| Защитник Windows | Если владелец добавит исключения, то путь `target` проекта поменяется | Обновить исключение на новый путь (делает владелец). |
+| Main repository checkout | The directory itself | Move |
+| Code, `tools\`, `.cmd`, `.cargo\`, `Cargo.toml`, and `AGENTS.md` | The 16 October search found no absolute project paths. Shortcuts use `%~dp0`. | No changes needed |
+| Claude Code worktrees under `.claude\worktrees\*` (nine on 16 October) | Claude Desktop manages Git worktrees with absolute paths. | Finish and archive sessions, then remove the worktrees with `git worktree remove` before the move. |
+| Codex worktree at `C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly` on `codex/grid-graphics` | Its `.git` file points to `Reassembly/.git/worktrees/Reassembly` inside the redirected Documents folder. | Run `git worktree repair` after the move (step 5). Keep the Codex directory where it is. |
+| Temporary session worktrees under `%TEMP%\claude\...` | Entries under `.git\worktrees` | Run `git worktree prune`. |
+| Cargo build directories under `C:\cargo-build\<path hash>` | The hash depends on the checkout path, so the move gets a new directory. | Seed it from the old directory with `tools\seed_build_dir.ps1 -Source <old directory>` or rebuild. Remove obsolete directories after verification. |
+| Main checkout `target\`, including `target\release\grid-app.exe` | Inside the project | Skip the directory during a copy. After the move, rebuild with `tools\update_prototype.ps1`. |
+| Claude Code memory at `C:\Users\debros\.claude\projects\C--Users-debros-OneDrive-----------Reassembly\memory\` | The project path is the directory key. | Copy the memory files to the new key after the first session in `C:\Dev\Reassembly`. |
+| Claude Desktop sessions | Each has a fixed working directory. | Archive old sessions. The owner opens `C:\Dev\Reassembly` as a project and starts a new coordinator session. |
+| Scheduled task “Reassembly: weekly disk report” | Contains the project path. | Claude updates the path with `update_scheduled_task`. |
+| Codex settings (project path in the app) | How Codex stores the path was unknown. | Codex checks and reconfigures its own project. |
+| `PROJECT_LOG.md` and `docs\` entries with absolute evidence paths | Historical references | Preserve the records. Add a log entry explaining which prefix to substitute for paths recorded before the move. |
+| `local\behavior` hard links (D001, `tools\dedup_hardlinks.py`) | **Robocopy expands hard links into individual copies**, adding about 68 GB. | Move within C: to preserve the links, or run `dedup_hardlinks.py --apply` after copying. |
+| Steam, `C:\Users\debros\Tools`, `C:\Users\debros\.cargo`, and `.rustup` | Independent of the project path. | No changes needed |
+| Windows Defender | Any existing exclusion for the project's `target` will point to the old path. | The owner updates the exclusion if one exists. |
 
-Облачных заглушек OneDrive (Files On-Demand) в папке проекта на 16.10 нет: 0 файлов. Значит, все данные лежат на диске локально.
+On 16 October, the project tree had zero OneDrive Files On-Demand placeholders. All the data was available locally.
 
-## 3. Порядок действий
+## 3. Procedure
 
-### Шаг 0. Заморозка — владелец
+### Step 0. Pause work (owner)
 
-1. Владелец объявляет перенос Claude и Codex.
-2. **Claude:** новых сессий не запускает. Ждёт, пока текущие сессии закончат и отправят работу в `main`, затем архивирует их. Незаконченные останавливает в чистом состоянии: всё закоммичено и отправлено в ветку.
-3. **Codex:** коммитит и отправляет `codex/grid-graphics`, затем останавливается. Решает, что делать с локальной веткой `codex/f269-timed-lap-draft` (черновик F269 из stash): забрать, отправить на GitHub или оставить. Строки G001/G002 в рабочей копии `PROJECT_LOG.md` основной папки — тоже его решение: закоммитить в своей ветке или оставить незакоммиченными, они переедут вместе с папкой.
-4. Владелец ставит синхронизацию OneDrive на паузу (значок в трее → «Приостановить синхронизацию» → 24 часа) и закрывает игру и прототип.
+1. The owner tells Claude and Codex about the move.
+2. **Claude** waits for active sessions to finish and push to `main`, then archives them. For unfinished sessions, save and push their work to branches before stopping. Keep new sessions queued until the move is complete.
+3. **Codex** commits and pushes `codex/grid-graphics`, then stops. Codex decides whether to take, push, or leave the local `codex/f269-timed-lap-draft` branch (the F269 draft from a stash). Codex also decides whether to commit its G001/G002 lines from the main checkout's `PROJECT_LOG.md` to its branch or leave them uncommitted for the move.
+4. The owner pauses OneDrive for 24 hours from the tray icon under **Pause syncing** and closes the game and prototype.
 
-### Шаг 1. Проверка перед переносом — Claude
+### Step 1. Check before moving (Claude)
 
-- `git worktree list`, затем `git status` во всех worktree. Незакоммиченное есть только там, где владелец сознательно его оставил (строки Codex, отчёт `AI_CHOREOGRAPHER_CATCHUP_RESEARCH.md`).
-- `git stash list` записать. Тайники лежат в `.git` и переедут вместе с папкой.
-- `git push` всех нужных веток. Сверить `git log origin/main..main` (должно быть пусто).
-- Удалить worktree архивированных сессий Claude (`git worktree remove`) и `git worktree prune`.
-- Размер переносимого: `tools\disk_report.ps1`. Свободное место на C: (16.10: 127 ГБ).
-- Нет запущенных `cargo`, `rustc`, `grid-app` и `grid`.
+- Run `git worktree list`, then `git status` in each worktree. Only deliberately retained changes should remain, including the Codex lines and `AI_CHOREOGRAPHER_CATCHUP_RESEARCH.md`.
+- Record `git stash list`. Stashes are under `.git` and move with the checkout.
+- Push all required branches. Verify that `git log origin/main..main` is empty.
+- Remove archived Claude worktrees with `git worktree remove` and run `git worktree prune`.
+- Measure the project and free space with `tools\disk_report.ps1`. On 16 October, C: had 127 GB free.
+- Ensure that `cargo`, `rustc`, `grid-app`, and `grid` are stopped.
 
-### Шаг 2. Перенос — Claude, после «да» владельца
+### Step 2. Move the project (Claude, after owner approval)
 
-- **Вариант A (рекомендую): перемещение в пределах диска C:.**
-  - `Move-Item "C:\Users\debros\OneDrive\Документы\Reassembly" "C:\Dev\Reassembly"`. В пределах одного тома это переименование: мгновенно, жёсткие ссылки сохраняются.
-  - Перед этим создать `C:\Dev`. Папка `target\` переедет как есть, удалить её можно позже.
-  - **Следствие для облака:** когда синхронизация возобновится, OneDrive увидит, что папка исчезла, и удалит облачную копию. Она попадёт в корзину OneDrive, где хранится около 30 дней.
-  - Код при этом остаётся на GitHub. Закрытые данные `local\` в облаке не нужны: это проприетарные материалы, их лучше там не хранить. Если владельцу нужна резервная копия `local\`, её делают отдельно до шага 2.
-- **Вариант B: копия с проверкой.**
-  - `robocopy` в `C:\Dev\Reassembly` (`/E /COPY:DAT /DCOPY:T`, без `.claude\worktrees` и `target`), затем `dedup_hardlinks.py --apply` на новом месте.
-  - Старая папка остаётся нетронутой до шага 8.
-  - Нужно на время примерно столько же свободного места, сколько занимает проект, плюс развёрнутые дубли.
+- **Option A (recommended). Move within C:.**
+  - Run `Move-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Reassembly') -Destination 'C:\Dev\Reassembly'`. Moving within one volume is a rename. It is immediate and preserves hard links.
+  - Create `C:\Dev` first. The `target\` directory moves with the rest of the checkout and can be removed later.
+  - When sync resumes, OneDrive will see that the directory is gone and move the cloud copy to its recycle bin, where it stays for about 30 days.
+  - GitHub retains the source. Keep proprietary `local\` files out of cloud storage. If the owner wants a separate backup of `local\`, make it before step 2.
+- **Option B. Copy and verify.**
+  - Copy to `C:\Dev\Reassembly` with `robocopy /E /COPY:DAT /DCOPY:T`, excluding `.claude\worktrees` and `target`. Run `dedup_hardlinks.py --apply` at the new location.
+  - Keep the old directory until step 8.
+  - Allow temporary free space for about one project copy plus the expanded duplicates.
 
-### Шаг 3. Git на новом месте — Claude
+### Step 3. Repair Git at the new location (Claude)
 
-- `git -C C:\Dev\Reassembly worktree prune`, затем `git -C C:\Dev\Reassembly worktree repair "C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly"`.
-- Проверить:
-  - `git -C "C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly" status`;
-  - в файле `.git` этой папки теперь `gitdir: C:/Dev/Reassembly/.git/worktrees/Reassembly`;
-  - `git worktree list`.
+- Run `git -C C:\Dev\Reassembly worktree prune`, then `git -C C:\Dev\Reassembly worktree repair "C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly"`.
+- Check `git -C "C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly" status`, confirm that its `.git` file now contains `gitdir: C:/Dev/Reassembly/.git/worktrees/Reassembly`, and run `git worktree list`.
 
-### Шаг 4. Сборка — Claude
+### Step 4. Build (Claude)
 
-- В `C:\Dev\Reassembly` выполнить `cargo metadata`. Там будет новый `build_directory`.
-- Засеять его из старой папки сборки основной копии (`tools\seed_build_dir.ps1 -Source C:\cargo-build\6c\ca670ce8604e98`, если она к тому времени полная) или просто собрать заново.
-- Запустить `tools\update_prototype.ps1`. Прототип собирается в `C:\Dev\Reassembly\target\release`, ярлыки работают из новой папки.
-- Проверить: `cargo t -- --include-ignored` с абсолютными путями `GRID_*` к `C:\Dev\Reassembly\local\...`, сольные круги, `grid-soak quick`.
+- Run `cargo metadata` in `C:\Dev\Reassembly` to find the new `build_directory`.
+- Seed it from the previous main-checkout build directory with `tools\seed_build_dir.ps1 -Source C:\cargo-build\6c\ca670ce8604e98` if that build is complete. Otherwise rebuild.
+- Run `tools\update_prototype.ps1`. The prototype builds into `C:\Dev\Reassembly\target\release` and its shortcuts use the new path.
+- Run `cargo t -- --include-ignored` with absolute `GRID_*` paths under `C:\Dev\Reassembly\local\...`, run solo laps, and run `grid-soak quick`.
 
-### Шаг 5. Codex — Codex
+### Step 5. Reconfigure Codex (Codex)
 
-- Перенастроить проект в приложении Codex на `C:\Dev\Reassembly`.
-- Проверить свой worktree после `repair`: `git status`, `git fetch`, сборку, `launchers/Play GRID Graphics.cmd`.
-- Отчитаться владельцу.
+- Point the project in the Codex app at `C:\Dev\Reassembly`.
+- After `repair`, check the Codex worktree with `git status`, `git fetch`, a build, and `launchers/Play GRID Graphics.cmd`.
+- Report to the owner.
 
-### Шаг 6. Claude Code — владелец и Claude
+### Step 6. Reconfigure Claude Code (owner and Claude)
 
-- Владелец открывает `C:\Dev\Reassembly` в Claude Desktop и начинает новую сессию.
-- Claude переносит память: копирует файлы из `...\projects\C--Users-debros-OneDrive-----------Reassembly\memory\` в папку памяти нового проекта и правит пути в заметках.
-- Claude обновляет путь в плановой задаче отчёта о диске.
-- Старые сессии Claude архивируются.
-- Общая папка заметок сессий `C:\Users\debros\AppData\Roaming\Claude\side-session-notes` не зависит от пути проекта.
+- The owner opens `C:\Dev\Reassembly` in Claude Desktop and starts a new session.
+- Claude copies memory from `...\projects\C--Users-debros-OneDrive-----------Reassembly\memory\` to the new project's memory and corrects paths in the notes.
+- Claude updates the scheduled disk report to use the new path.
+- Archive the old Claude sessions.
+- The shared notes directory at `C:\Users\debros\AppData\Roaming\Claude\side-session-notes` is independent of the project location.
 
-### Шаг 7. Запись и уборка — Claude
+### Step 7. Record the move and clean up (Claude)
 
-- Запись в `PROJECT_LOG.md`: дата, новый путь, правило чтения старых абсолютных путей, результаты проверок.
-- Удалить старые папки `C:\cargo-build\<хеш>`, которые больше никому не принадлежат (`tools\disk_report.ps1 -Children C:\cargo-build`).
-- Если владелец добавлял исключения Защитника для `target` по старому пути, он заменяет их на новый.
+- Record the date, new path, prefix substitution for old paths, and verification results in `PROJECT_LOG.md`.
+- Remove unowned `C:\cargo-build\<hash>` directories after identifying them with `tools\disk_report.ps1 -Children C:\cargo-build`.
+- If the owner excluded the old `target` path in Defender, the owner updates the exclusion.
 
-### Шаг 8. OneDrive — владелец
+### Step 8. Resume OneDrive (owner)
 
-- **Вариант A:** возобновить синхронизацию. Облачная копия проекта уйдёт в корзину OneDrive.
-- **Вариант B:** через несколько дней работы в новой папке удалить старую. Затем возобновить синхронизацию.
+- **Option A.** Resume syncing. The cloud project copy moves to OneDrive's recycle bin.
+- **Option B.** Work in the new directory for several days, then remove the old one and resume syncing.
 
-## 4. Откат
+## 4. Rollback
 
-- **До шага 2** ничего не меняется.
-- **Вариант A:** вернуть папку обратно (`Move-Item` назад), повторить `git worktree repair` для worktree Codex, заново открыть старую папку в Claude Desktop. Корзина OneDrive хранит облачную копию около 30 дней.
-- **Вариант B:** старая папка остаётся рабочей до шага 8, можно просто вернуться к ней.
+- Before step 2, the project remains in its starting location.
+- For option A, move the directory back, repeat `git worktree repair` for the Codex worktree, and reopen the old project in Claude Desktop. The OneDrive recycle bin retains the cloud copy for about 30 days.
+- For option B, switch back to the old directory any time before step 8.
 
-## 5. Риски
+## 5. Risks
 
-| Риск | Мера |
+| Risk | Mitigation |
 |---|---|
-| Незакоммиченная работа сессии теряется | Шаг 0: перенос только после завершения или чистой остановки всех сессий. Шаг 1 проверяет `git status` везде. |
-| Worktree Codex «теряет» репозиторий | Шаг 3, `git worktree repair`. Сама папка Codex не двигается. |
-| Дубли в `local\behavior` разворачиваются при копировании, +68 ГБ | Вариант A (перемещение) или повторный `dedup_hardlinks.py` в варианте B |
-| Файлы заблокированы OneDrive, Защитником или запущенным процессом | Пауза OneDrive, закрытые игра и прототип, нет запущенных `cargo` |
-| Ссылки на доказательства в журнале указывают на старый путь | Правило замены префикса в записи журнала. Сами файлы не теряются. |
-| Новая сессия Claude не видит старую память | Шаг 6: перенос файлов памяти |
+| Uncommitted session work could be lost. | Move only after all sessions finish or stop cleanly (step 0). Check `git status` everywhere (step 1). |
+| The Codex worktree could lose its repository pointer. | Run `git worktree repair` in step 3. The Codex directory itself stays in place. |
+| Copying could expand `local\behavior` duplicates by about 68 GB. | Use option A, or rerun `dedup_hardlinks.py` with option B. |
+| OneDrive, Defender or another process may hold files open. | Pause OneDrive, close both games, and confirm Cargo is stopped. |
+| Evidence links in the journal still point to the old path. | Record the prefix substitution in the journal. Keep the underlying files. |
+| The new Claude session might miss the previous memory. | Copy the memory files in step 6. |
 
-## 6. Оценка времени
+## 6. Estimated time
 
-- Подготовка (шаги 0–1): зависит от того, когда закончат текущие сессии, плюс около 15 минут проверок.
-- Перенос и восстановление (шаги 2–6): около 30–60 минут, в основном это пересборка и тесты.
-- Вариант B добавляет время копирования десятков гигабайт.
+- Preparation (steps 0–1) depends on when current sessions finish, plus about 15 minutes of checks.
+- Moving and recovery (steps 2–6) take about 30–60 minutes, mostly rebuilding and testing.
+- Option B adds the time needed to copy tens of gigabytes.
 
-## 7. Как прошло на деле — 17 октября 2026
+## 7. What happened on 17 October 2026
 
-- **Шаг 0–1.** Все сессии Claude закончили и архивированы. Их worktree удалены (`git worktree remove`; одна папка удалилась только через `robocopy /MIR` из-за слишком длинного пути, другую держали зависшие циклы ожидания закончившейся сессии, их завершили). Незакоммиченный черновик старой папки `second-circuit-03a7ea` (7 файлов) сохранён коммитом `7ecd58f` в локальной ветке `claude/second-circuit-03a7ea`, не собирался и не проверялся. `main` = `origin/main` = `5f7932a`. Владелец поставил OneDrive на паузу, остановил Codex, закрыл игру и прототип.
-- **Шаг 2, вариант A с поправкой.** Корневую папку целиком переместить нельзя: сессия-координатор Claude работала внутри неё (рабочая папка процесса). Поэтому перемещено её содержимое: каждый элемент верхнего уровня через `[IO.Directory]::Move` / `[IO.File]::Move` в пределах диска C:. Для `.git` и `local` Windows отказал (`Access denied`, открытые дескрипторы каталогов), их перенесли тем же способом поэлементно, рекурсивно. В итоге в старой папке 0 файлов, остались только пустые каталоги `.git`, `.git\refs`, `.git\worktrees`, `local`, `local\behavior`, `local\behavior\wheel-carried-world-debug-20261011-draft-01`. Жёсткие ссылки сохранены (переименование в пределах тома), свободно на C: 193,5 ГБ.
-- **Шаг 3.** `git worktree repair` для обоих worktree Codex (`grid-graphics`, `grid-graphics-integration`), их `.git` теперь указывают на `C:/Dev/Reassembly/.git/worktrees/...`. `git worktree prune`. 8 тайников на месте. `git fsck --connectivity-only`: только обычные висячие объекты.
-- **Шаг 4.** Новая папка сборки `C:\cargo-build\d3\8f5365618e7e50` засеяна из старой `6c\ca670ce8604e98` за 2 с (2,4 ГБ). `tools\update_prototype.ps1` с проверками — 83 с, проверки физики и Bevy прошли; `cargo t -- --include-ignored` с путями `GRID_*` в `C:\Dev\Reassembly\local` — см. запись в журнале.
-- **Шаг 6 (частично).** Память Claude скопирована в `C:\Users\debros\.claude\projects\C--Dev-Reassembly\memory`, путь в плановой задаче отчёта о диске обновлён. Новую сессию в `C:\Dev\Reassembly` открывает владелец.
-- **Ещё не сделано:** шаг 5 (Codex), удаление пустой старой папки (после закрытия старой сессии Claude), удаление старых папок `C:\cargo-build`, шаг 8 (OneDrive).
+- **Steps 0–1.** All Claude sessions finished and were archived. The worktrees were removed with `git worktree remove`. One required `robocopy /MIR` because its path was too long. Another was held open by stale wait loops from an ended session, which were stopped. The seven-file draft in the old `second-circuit-03a7ea` was preserved as commit `7ecd58f` on local branch `claude/second-circuit-03a7ea`, without a build or test run. `main` and `origin/main` both pointed to `5f7932a`. The owner paused OneDrive, stopped Codex and closed the game and prototype.
+- **Step 2, adjusted option A.** The coordinator's Claude process was using the old directory as its working directory, so the root could not be moved as a unit. Each top-level item was moved within C: using `[IO.Directory]::Move` or `[IO.File]::Move`. Windows denied access to `.git` and `local` because directory handles were open. Their contents were moved with the same method, recursively. The old directory ended with zero files and only the empty directories `.git`, `.git\refs`, `.git\worktrees`, `local`, `local\behavior` and `local\behavior\wheel-carried-world-debug-20261011-draft-01`. Same-volume renames preserved the hard links. C: had 193.5 GB free.
+- **Step 3.** Ran `git worktree repair` for both Codex worktrees (`grid-graphics` and `grid-graphics-integration`). Their `.git` files now point to `C:/Dev/Reassembly/.git/worktrees/...`. Ran `git worktree prune`. All eight stashes remained. `git fsck --connectivity-only` reported only ordinary dangling objects.
+- **Step 4.** Seeded `C:\cargo-build\d3\8f5365618e7e50` from `6c\ca670ce8604e98` in two seconds (2.4 GB). `tools\update_prototype.ps1` with checks took 83 seconds. The physics and Bevy checks passed. See the log entry for `cargo t -- --include-ignored` with `GRID_*` paths under `C:\Dev\Reassembly\local`.
+- **Step 6 (partial).** Copied Claude's memory to `C:\Users\debros\.claude\projects\C--Dev-Reassembly\memory` and updated the scheduled disk report. Opening a new Claude session from `C:\Dev\Reassembly` was left to the owner.
+- **Pending.** Step 5 (Codex), removal of the empty old directory after closing the old Claude session, removal of obsolete `C:\cargo-build` directories, and step 8 (OneDrive).

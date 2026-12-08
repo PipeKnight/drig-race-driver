@@ -1013,7 +1013,7 @@ Interpretation [I]:
 - **MSAA 4× costs about 5.8 ms at 720 rows** (23.6 → 18.0 ms), more than halving the pixels saves.
 - **The rest is the scene behind the menu.** With only the player's car drawn the menu reaches 60 FPS, and the six parts the switches remove (shadows, foliage, grass, effects, HUD, logging) together give only about 3 FPS. So the remaining cost is the other cars and the track and prop meshes in view. With 17,785 mesh entities (Nürburgring), that is most likely per-draw GPU and driver work at 4 MSAA samples. No profile build ran this time, so the split between CPU and GPU is not confirmed.
 
-**F555 preset** (owner, 2026-10-22: "картинка стала очень плохой … обойтись только понижением разрешения"):
+**F555 preset** (owner, 2026-10-22: "The image quality has become very poor. Can we get by with lowering only the resolution?" (translated)):
 - Only the 720-row render and the compute threads remain.
 - Shadows, small-prop shadows and the draw distance, and the grass distance are as on the desktop again.
 
@@ -1974,7 +1974,7 @@ only with a proof.
 ## Demolition derby frame rate and parallel debris (F568)
 
 Owner (24 October 2026, playable 7360a4865f54 with F563-F566, Detroit route_8 derby, 12 stk, 2560 x 1369,
-RTX 4070, i7-12700): "FPS стало заметно меньше. Мы распределяем операции между ядрами процессора?"
+RTX 4070, i7-12700): "FPS has dropped noticeably. Are we distributing work across CPU cores?" (translated)
 
 **The owner's two derby logs [O]:**
 - `local/r33/manual-24447-19896.log` (main checkout; F561-era build, logged `revision=unversioned`):

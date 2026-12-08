@@ -1,9 +1,8 @@
 # Pipeline warm-up: objects missing while their pipeline compiles (row 113)
 
 Status: 2026-11-03, Claude Code (session nervous-chaplygin). Owner's report on prototype
-170678e6ce36 (Washington race start): "иногда кадр словно моргает, я не понял это из-за
-обновления объектов или из-за чего" (sometimes the frame seems to blink; not clear whether it is
-the objects updating or something else). Port: `crates/grid-app/src/pipeline_warmup.rs`.
+170678e6ce36 (Washington race start): the frame sometimes seemed to blink. The owner was unsure
+whether object updates were responsible. Port: `crates/grid-app/src/pipeline_warmup.rs`.
 
 ## 1. Mechanism
 
@@ -72,8 +71,8 @@ queue, so no pipeline; section 2.6).
 
 ### 2.1 Shadow variants built mid-race (row 115, F740)
 
-Owner retest after F726 (prototype e66e1c24963c): "отдельные объекты иногда моргают ... по мере
-приближения к ним и довольно редко".
+In the owner's retest after F726 (prototype e66e1c24963c), individual objects still blinked
+occasionally as the player approached them.
 
 - Trace [V] (`GRID_PIPELINE_TRACE=1`, silent autopilot windows at 2560 × 1369, 120 s, Washington,
   Spa, Shibuya and Le Mans): after the warm-up, 3 to 6 new pipelines per run, each waiting 1 to 2
