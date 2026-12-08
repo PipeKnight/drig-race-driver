@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1192](F1192.md) | 2026-12-08 | Soak memory cap raised to 6144 MB by owner decision |
 | [F1191](F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
 | [F1189](F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |

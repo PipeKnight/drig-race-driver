@@ -195,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1192](log/F1192.md) | 2026-12-08 | Soak memory cap raised to 6144 MB by owner decision |
 | [F1191](log/F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](log/F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
 | [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
@@ -254,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
 | [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
 | [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
-| [F1132](log/F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

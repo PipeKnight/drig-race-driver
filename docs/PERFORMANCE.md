@@ -3906,6 +3906,10 @@ the causes apart, `frame_stats` ends its lap fields with the process counters of
   shared pages. macOS prints `-`. Unlike the other counters they are printed in every window, the
   first included, so a soak log shows where its memory grows.
 
+Owner rule (2026-12-08): desktop RAM up to 6 GB of private bytes is acceptable, because players have 8 GB
+or more and most have 16–32 GB; the soak and nightly gates default to `-MemoryCapMB` 6144. The rule does
+not cover VRAM or Android.
+
 Same work, longer stages and neither counter up points to slower cores (power or thermal state).
 `tools/frame_dips.py` prints them with each worst window.
 

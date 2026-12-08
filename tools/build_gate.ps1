@@ -27,7 +27,7 @@ param(
     # A settings profile: a path, or a name in settings\ (default tools\build_gate\memory-race.ini).
     [string]$MemoryProfile,
     [double]$SlopeLimit = 1.0,
-    [double]$MemoryCapMB = 4096,
+    [double]$MemoryCapMB = 6144,
     # Gross only: four gate windows share the GPU (full-3: a run at 13 FPS kept real time).
     [double]$FpsFloor = 10,
     [double]$RealtimeFloor = 56,
