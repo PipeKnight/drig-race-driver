@@ -8,9 +8,16 @@ DRIG saves achievements in the player's data directory and shows new unlocks on 
 
 The [complete JSON catalogue](recomplauncher-achievements.json) contains 54 entries in GameFAQs
 order, including the original titles, descriptions, and Xbox gamerscore. The [CSV](gamefaqs-achievements/achievements.csv)
-maps all 54 entries to the original PNGs preserved in this repository. The catalogue is not an
-upload file: it includes 51 events DRIG does not yet emit and point values (such as 15, 20, and 40)
-that RecompLauncher format 1 does not accept. Format 1 also uses a standard star instead of the PNGs.
+maps all 54 entries to the original PNGs preserved in this repository. Format 1 uses a standard
+star instead of the PNGs.
+
+The [full format-1 JSON](recomplauncher-achievements-format1.json) keeps the 54 IDs, event names,
+titles and descriptions, but rounds the Xbox score to the closest of **5, 10, 25, or 50**.
+The changes are 15 → 10, 20 → 25, 30 → 25, 35 → 25 and 40 → 50; no score in this
+catalogue is exactly between two allowed values. The Xbox reference is unchanged.
+
+**Do not publish the full list yet.** DRIG only emits three of the listed events, so the other
+51 cannot unlock today. Use the three-entry smoke-test payload for a playable draft.
 
 ## Upload the test set
 

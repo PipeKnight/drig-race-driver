@@ -17,8 +17,9 @@ base game (1,000 G); entries 51–54 are from the 8-Ball Pack (100 G).
 
 The DRIG status column is not part of the original description. It tracks implementation
 separately. Only the three implemented events belong in the [launcher smoke-test list](recomplauncher-achievements-smoke.json).
-Xbox gamerscore and RecompLauncher format 1 use different point scales; format 1 also displays
-a standard star instead of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md).
+The [full format-1 list](recomplauncher-achievements-format1.json) rounds Xbox gamerscore to the
+launcher scale without changing the source catalogue. Format 1 displays a standard star instead
+of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md).
 
 | Xbox | Original title | DRIG event | Xbox G | GameFAQs description | DRIG trigger proposal | DRIG status or dependency | Xbox icon |
 |---:|---|---|---:|---|---|---|---|
