@@ -6,10 +6,16 @@ mod flag_render;
 use near::{NEAR_FRAME_VERTEX_LIMIT, REGULAR_FRAME_VERTEX_LIMIT};
 use super::{
     crowd_population as population,
-    crowd_preview::{self, Batch, BillboardLight, CrowdMaterial, Spec, Tint},
+    crowd_preview::{
+        self, Batch, BillboardLight, CARD_LIGHT, CrowdMaterial, DEFAULT_LIGHT, STANDING_LIGHT,
+        Spec, Tint,
+    },
     effective_lighting::{EffectiveLighting, PackedLighting},
     le_mans_event::LeMansEvent,
-    timeline_lighting::TimelineLighting,
+    timeline_lighting::{
+        TimelineLighting,
+        shared_uniform::{self, Shared},
+    },
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -18,6 +24,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     pbr::{ExtendedMaterial, MaterialPlugin},
     prelude::*,
+    render::storage::ShaderBuffer,
 };
 use grid_formats::{
     binxml,
@@ -885,18 +892,21 @@ fn spawn(
                     double_sided: true,
                     ..default()
                 },
-                extension: Tint {
-                    map: m.clone(),
-                    colour0: s.colours[0],
-                    colour1: s.colours[1],
-                    colour2: s.colours[2],
-                    billboard_light: source_light.as_deref()
-                        .map_or(BillboardLight::default(), |light| light.initial),
-                    source_sample_coverage,
-                    distance_fade: true,
-                    standing_coverage: false,
-                    standing_palettes: palettes.clone(),
-                },
+                extension: Shared::new(
+                    Tint {
+                        map: m.clone(),
+                        colour0: s.colours[0],
+                        colour1: s.colours[1],
+                        colour2: s.colours[2],
+                        billboard_light: source_light.as_deref()
+                            .map_or(BillboardLight::default(), |light| light.initial),
+                        source_sample_coverage,
+                        distance_fade: true,
+                        standing_coverage: false,
+                        standing_palettes: palettes.clone(),
+                    },
+                    if source_light.is_some() { CARD_LIGHT } else { DEFAULT_LIGHT },
+                ),
             })
         })
         .collect();
@@ -1006,13 +1016,7 @@ fn spawn(
         })
         .collect::<Vec<_>>();
     if source_light.as_ref().is_some_and(|light| light.timeline) {
-        let mut handles = handles;
-        handles.extend(models.iter().flatten().flatten().filter_map(|level| {
-            materials.get(&level.material)
-                .filter(|material| material.extension.standing_coverage)
-                .map(|_| level.material.clone())
-        }));
-        commands.insert_resource(TimelineCards { handles });
+        commands.insert_resource(TimelineCards);
     }
     println!(
         "crowd_animated_templates={}",
@@ -1086,17 +1090,20 @@ fn upload_near_material(
             double_sided: true,
             ..default()
         },
-        extension: Tint {
-            map: images.add(tint),
-            colour0: colours[0],
-            colour1: colours[1],
-            colour2: colours[2],
-            billboard_light: standing_light.unwrap_or_default(),
-            source_sample_coverage: false,
-            distance_fade: false,
-            standing_coverage,
-            standing_palettes,
-        },
+        extension: Shared::new(
+            Tint {
+                map: images.add(tint),
+                colour0: colours[0],
+                colour1: colours[1],
+                colour2: colours[2],
+                billboard_light: standing_light.unwrap_or_default(),
+                source_sample_coverage: false,
+                distance_fade: false,
+                standing_coverage,
+                standing_palettes,
+            },
+            if standing_light.is_some() { STANDING_LIGHT } else { DEFAULT_LIGHT },
+        ),
     }))
 }
 
@@ -2015,10 +2022,10 @@ struct CardLighting {
     timeline: bool,
 }
 
+/// Present when the card lights follow the race clock. The card and standing materials
+/// bind [`CARD_LIGHT`] and [`STANDING_LIGHT`], so the clock writes those two buffers only.
 #[derive(Resource)]
-struct TimelineCards {
-    handles: Vec<Handle<CrowdMaterial>>,
-}
+struct TimelineCards;
 
 fn set_card_sun(
     mut light: BillboardLight,
@@ -2085,6 +2092,9 @@ fn install_card_lighting(
         let source = app.world().resource::<TimelineLighting>();
         standing.sun.w = source.decal_shadow_strength(super::sky::static_start(), initial.sun.w);
     }
+    let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
+    buffers.insert(CARD_LIGHT.id(), shared_uniform::buffer(&initial))?;
+    buffers.insert(STANDING_LIGHT.id(), shared_uniform::buffer(&standing))?;
     app.insert_resource(CardLighting { initial, standing, timeline });
     if timeline {
         app.add_systems(PostUpdate, follow_card_lighting);
@@ -2109,10 +2119,12 @@ fn follow_card_lighting(
     source: Res<TimelineLighting>,
     initial: Res<CardLighting>,
     event: Option<Res<LeMansEvent>>,
-    mut materials: ResMut<Assets<CrowdMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut last_time: Local<Option<f64>>,
 ) {
-    let Some(cards) = cards else { return };
+    if cards.is_none() {
+        return;
+    }
     let time = event.as_deref().map_or_else(super::sky::static_start, |event| event.time_of_day);
     if *last_time == Some(time) {
         return;
@@ -2126,15 +2138,8 @@ fn follow_card_lighting(
     }
     let mut standing = light;
     standing.sun.w = source.decal_shadow_strength(time, initial.standing.sun.w);
-    for handle in &cards.handles {
-        let Some(material) = materials.get(handle) else { continue };
-        let next = if material.extension.standing_coverage { standing } else { light };
-        if material.extension.billboard_light != next
-            && let Some(mut material) = materials.get_mut(handle)
-        {
-            material.extension.billboard_light = next;
-        }
-    }
+    shared_uniform::set(&mut buffers, &CARD_LIGHT, &light);
+    shared_uniform::set(&mut buffers, &STANDING_LIGHT, &standing);
 }
 
 pub(crate) fn install_route(app: &mut App, root: &Path, route: &Route) -> AnyResult<()> {

@@ -155,7 +155,7 @@ Sources and limits:
 
 | rank | bottleneck | cost (ms per frame) | evidence | fix | risk | expected gain |
 |---:|---|---:|---|---|---|---|
-| 1 | Other timeline materials still rewritten every frame while the clock runs (details below) | 2.1 of prepare, plus their share of `prepare_material_bind_groups` (about 1) | `p1-le-mans-24`, per-material `prepare_erased_assets` spans | Same pattern as binding 113: one shared storage buffer per family, written only on a change; per-material fallback where storage slots run out | Low to medium: one shader per family, matched crops at two hours | About 3 ms render on every timeline track |
+| 1 | Other timeline materials still rewritten every frame while the clock runs (details below) | 2.1 of prepare, plus their share of `prepare_material_bind_groups` (about 1) | `p1-le-mans-24`, per-material `prepare_erased_assets` spans | **Done (F1189)** for cloth, cockpit, decals, crowd and fog: one shared uniform buffer per family, written only on a change | Low: matched captures 0 of 18 frames changed | Measured: Le Mans 24 render 22.4 to 18.6–20.0 ms, 42.5 to 47–51 FPS |
 | 2 | Remaining `r_meshes` gap: 6.8 against 1.1 ms after the fix. Pre-fix profile candidates (A minus B): `prepared_mesh_producer` +0.7, `write_current_input_buffers` +0.55, `collect_meshes_for_gpu_building` +0.26, `AssetChanged<Mesh3d>` entity scan +0.17 | up to 5.7 | `x3a3`/`x3a4` against `x3a3-race-le-mans`, stage medians | Profile the fixed build first. Then find which meshes change every frame (cloth flags and wreck debris change on both tracks, so the clock or the 24-hour layout is the suspect) | Unknown until profiled | Up to 5 ms render |
 | 3 | `calculate_bounds`: `AssetChanged<Mesh3d>` `Aabb` par_for_each on the main schedule | 3.3 (0.16 on race-le-mans) | spandiff `p1` | Same mesh churn as rank 2; if the meshes must change, keep a per-mesh bound and skip unchanged AABBs | Low | 3 ms main; main 8.6 to about 5.5 ms |
 | 4 | `drive_tick` | 2.3 against 0.4 | spandiff `p1` | The 24-hour grid runs more cars; profile `drive_tick` children (AI, contacts) before touching it. Physics and the damage model stay as they are | Medium | Up to 1.9 ms main |
@@ -172,6 +172,8 @@ Rank 1, the writers and their profile cost:
 - `StandardMaterial` (`ambient_main::apply_fog`): 0.12;
 - less than 0.1 each: the car finish overlay (`car_reflection_overlay::update_finish_light`) and the packed-far `PackedTimeline` (`prepare_light`).
 
+F1189 moved cloth, cockpit, track decals, crowd and fog to shared uniform buffers (`timeline_lighting::shared_uniform`). `CoverFacing`, `RawPass`, sky, the finish overlay and `PackedTimeline` (0.11–0.13 ms each, less than 0.1 for the last two) still write per material. After the change, Le Mans 24 `r_meshes` is 5.4–5.8 ms against 1.2–1.3 ms on race-le-mans (runs `x4a2`, `x4a3`), so about 4.3 ms of rank 2 remains.
+
 **Reaching 100–120 FPS on Le Mans 24.**
 - Ranks 1 and 2 are needed to bring the render thread from 20.3 ms to about 10 ms.
 - Ranks 3 and 4 keep the main schedule under 10 ms. It is 8.6 ms now and becomes the limit as soon as the render thread gets there.
@@ -180,6 +182,6 @@ Rank 1, the writers and their profile cost:
 
 **Not covered.**
 - The F1146 memory class: Le Mans runs at 4.4–5.2 GB, over the 4096 MB soak cap.
-  - The perf logs carry no process-memory figure, so this analysis has no measurement for it.
-  - It needs a working-set sample per window, or the soak's own memory column, per asset family.
+  - Before F1190 the perf logs carried no process-memory figure. Each `frame_stats` window now ends with `ws_mb` and `priv_mb` (docs/PERFORMANCE.md, "Process counters per window"); the first readings are in that entry.
+  - Attribution per asset family is still open.
 - The 60 Hz presentation pace seen between 19:47 and 20:13 (section 4) came from outside the app. Uncapped runs before and after it show none.

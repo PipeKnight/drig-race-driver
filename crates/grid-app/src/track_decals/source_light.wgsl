@@ -15,7 +15,6 @@ struct Light {
     fog_scale: vec4<f32>,
     specular: vec4<f32>,
     specular_direction: vec4<f32>,
-    fresnel: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> light: Light;
@@ -25,6 +24,7 @@ struct Light {
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var specular_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> material_fresnel: vec4<f32>;
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
@@ -64,7 +64,7 @@ fn fragment(
     let incident = -pbr.V;
     let reflection = reflect(incident, normal);
     let incident_angle = saturate(1.0 + dot(incident, normal));
-    let fresnel = mix(light.fresnel.x, light.fresnel.y, pow(incident_angle, light.fresnel.z));
+    let fresnel = mix(material_fresnel.x, material_fresnel.y, pow(incident_angle, material_fresnel.z));
     let map_specular = textureSample(specular_map, specular_sampler, in.uv).g;
     let lobe = saturate(dot(reflection, light.specular_direction.xyz));
     let lobe_squared = lobe * lobe;

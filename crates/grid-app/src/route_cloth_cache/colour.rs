@@ -6,7 +6,7 @@ use bevy::{
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::{render_resource::{AsBindGroup, ShaderType}, storage::ShaderBuffer},
     shader::ShaderRef,
 };
 use grid_formats::track_lighting::{Fog, Sun};
@@ -15,12 +15,15 @@ use grid_tools::{environment::Environment, route::Route, time_of_day::Mode};
 use crate::{
     effective_lighting::{EffectiveLighting, PackedLighting},
     texture_upload,
+    timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
     track_surface::{InfieldLight, SourcePart},
 };
 
 use super::ColourMaterials;
 
 const SHADER: Handle<Shader> = uuid_handle!("448224c3-264b-497e-a7f3-a96b8aa9a16f");
+/// The light every cloth material binds (`shared_uniform`): the timeline writes this buffer only.
+const LIGHT: Handle<ShaderBuffer> = uuid_handle!("5b0e2f63-1a7d-4c86-9f3e-2d8c41a7e915");
 
 #[derive(Clone, Copy, PartialEq, Resource, ShaderType)]
 struct Light {
@@ -55,7 +58,11 @@ pub(crate) struct SourceColour {
     diffuse: Handle<Image>,
 }
 
-pub(crate) type Material = ExtendedMaterial<StandardMaterial, SourceColour>;
+impl SharedSlot for SourceColour {
+    const SLOT: u32 = 100;
+}
+
+pub(crate) type Material = ExtendedMaterial<StandardMaterial, Shared<SourceColour>>;
 
 impl MaterialExtension for SourceColour {
     fn vertex_shader() -> ShaderRef {
@@ -91,6 +98,9 @@ pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), B
         SHADER.id(),
         Shader::from_wgsl(include_str!("colour.wgsl"), "grid_route_cloth_colour.wgsl"),
     )?;
+    app.world_mut()
+        .resource_mut::<Assets<ShaderBuffer>>()
+        .insert(LIGHT.id(), shared_uniform::buffer(&light))?;
     app.insert_resource(light)
         .add_plugins(MaterialPlugin::<Material>::default())
         .add_systems(PostStartup, attach);
@@ -145,7 +155,7 @@ fn attach(
             base.base_color_texture = Some(diffuse.clone());
             Some(materials.add(Material {
                 base,
-                extension: SourceColour { light: *light, diffuse },
+                extension: Shared::new(SourceColour { light: *light, diffuse }, LIGHT),
             }))
         });
         if let Some(material) = material {
@@ -162,9 +172,9 @@ fn attach(
     );
 }
 
-pub(crate) fn apply_timeline(materials: &mut Assets<Material>, light: InfieldLight) {
+/// Writes the timeline light into the buffer every cloth material binds; the
+/// materials themselves stay unchanged, so none is prepared again.
+pub(crate) fn apply_timeline(buffers: &mut Assets<ShaderBuffer>, light: InfieldLight) {
     let source = Light::new(light.rgb, light.sun, light.shadow_strength, light.fog);
-    for (_, material) in materials.iter_mut() {
-        material.extension.light = source;
-    }
+    shared_uniform::set(buffers, &LIGHT, &source);
 }

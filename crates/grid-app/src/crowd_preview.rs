@@ -8,9 +8,13 @@ use bevy::{
     mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError},
+    render::{
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError},
+        storage::ShaderBuffer,
+    },
     shader::ShaderRef,
 };
+use crate::timeline_lighting::shared_uniform::{self, Shared, SharedSlot};
 use grid_formats::{binxml, crowd_placements, pssg, texture};
 use grid_tools::route::Route;
 use super::crowd_population;
@@ -606,7 +610,17 @@ pub(crate) fn flash_fixture_anchors(
 }
 
 pub(crate) const SHADER: Handle<Shader> = uuid_handle!("3f1983b1-35cd-4ea7-986e-22b81999f3a2");
-pub(crate) type CrowdMaterial = ExtendedMaterial<StandardMaterial, Tint>;
+pub(crate) type CrowdMaterial = ExtendedMaterial<StandardMaterial, Shared<Tint>>;
+/// Card light shared by every material that takes no source light (all zero).
+pub(crate) const DEFAULT_LIGHT: Handle<ShaderBuffer> = uuid_handle!("0e6a93c4-5b1f-4d28-8a7e-c2f45d9b1063");
+/// Light shared by the source-lit billboard cards; the race clock rewrites it (F1183).
+pub(crate) const CARD_LIGHT: Handle<ShaderBuffer> = uuid_handle!("7f2c18d5-a4e3-4b96-91c0-3e8d6b5a2f47");
+/// Light shared by the source-lit standing near models; the race clock rewrites it.
+pub(crate) const STANDING_LIGHT: Handle<ShaderBuffer> = uuid_handle!("b5d84e1a-2c7f-4e63-a019-8f3c6d2b7e95");
+
+impl SharedSlot for Tint {
+    const SLOT: u32 = 105;
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub(crate) struct BillboardLight {
@@ -770,6 +784,12 @@ pub(crate) fn install_shader(app: &mut App) -> AnyResult<()> {
             "grid_crowd_preview.wgsl",
         ),
     )?;
+    let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
+    for handle in [DEFAULT_LIGHT, CARD_LIGHT, STANDING_LIGHT] {
+        if !buffers.contains(handle.id()) {
+            buffers.insert(handle.id(), shared_uniform::buffer(&BillboardLight::default()))?;
+        }
+    }
     Ok(())
 }
 pub fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
@@ -933,7 +953,7 @@ fn spawn(
                     double_sided: true,
                     ..default()
                 },
-                extension: Tint {
+                extension: Shared::new(Tint {
                     map: tint.clone(),
                     colour0: s.colours[0],
                     colour1: s.colours[1],
@@ -943,7 +963,7 @@ fn spawn(
                     distance_fade: false,
                     standing_coverage: false,
                     standing_palettes: None,
-                },
+                }, DEFAULT_LIGHT),
             })
         })
         .collect();

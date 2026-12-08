@@ -22,7 +22,10 @@
 //!   for the same work is told apart: more faults (memory pressure), more
 //!   involuntary switches (another process took the cores), or neither
 //!   (slower cores: power or thermal state). Voluntary switches (`vcsw`,
-//!   Unix) count waits: locks, the GPU, the disk.
+//!   Unix) count waits: locks, the GPU, the disk. Memory at the end of the
+//!   window: resident (`ws_mb`) and private (`priv_mb`, Windows private
+//!   bytes, the figure the soak memory cap reads), `-` where the system
+//!   gives none (row 176).
 //! - Hitches: a `frame_hitch` line for each main frame of `HITCH_NS` or more
 //!   (at most `HITCH_LINES` per run) with that frame's split, the main and
 //!   render threads' CPU time beside their wall time, and the process
@@ -1678,6 +1681,17 @@ fn usage_fields() -> String {
     )
 }
 
+/// Resident and private memory of the process now, MB (`-` where the
+/// system gives none). Printed every window so a soak log shows where its
+/// memory grows.
+fn memory_fields(memory: Option<crate::fixed_ticks::ProcessMemory>) -> String {
+    let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+    match memory {
+        Some(m) => format!(" ws_mb={:.0} priv_mb={:.0}", mb(m.resident), mb(m.private)),
+        None => " ws_mb=- priv_mb=-".into(),
+    }
+}
+
 /// `b - a` of an optional counter, `-` where it is missing.
 fn delta(b: Option<u64>, a: Option<u64>) -> String {
     a.zip(b).map_or("-".into(), |(a, b)| b.saturating_sub(a).to_string())
@@ -1836,6 +1850,7 @@ pub fn window_report(seconds: f64) -> (String, Vec<String>) {
             );
         }
         s += &usage_fields();
+        s += &memory_fields(crate::fixed_ticks::process_memory());
         let ms = |v: &[u64; lap::N], n: u32| -> String {
             v.iter().map(|&x| format!("{:.1}", per(x, n))).collect::<Vec<_>>().join("/")
         };
@@ -2114,6 +2129,17 @@ mod tests {
         let s = h.fields();
         assert!(s.contains(" main_cpu=- ") && s.contains(" r_ms=- r_cpu=- rstages=- "), "{s}");
         assert!(s.contains(" cpu_load=- faults=- major=- ivcsw=- vcsw=- "), "{s}");
+    }
+
+    #[test]
+    fn memory_fields_print_megabytes_or_dashes() {
+        let m = crate::fixed_ticks::ProcessMemory { faults: 7, resident: 3 << 30, private: 4_400 << 20 };
+        assert_eq!(memory_fields(Some(m)), " ws_mb=3072 priv_mb=4400");
+        assert_eq!(memory_fields(None), " ws_mb=- priv_mb=-");
+        // The running process reports itself where the system counts memory.
+        if let Some(m) = crate::fixed_ticks::process_memory() {
+            assert!(m.resident > 0 && m.private > 0, "{m:?}");
+        }
     }
 
     #[test]

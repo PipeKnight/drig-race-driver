@@ -422,9 +422,22 @@ pub fn report() -> String {
         .map_or(String::new(), |w| format!(" {}", w.fields("fixed_worst_")))
 }
 
-/// Page faults of this process so far (soft and hard).
+/// Memory counters of this process now, bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ProcessMemory {
+    /// Page faults so far (soft and hard).
+    pub faults: u64,
+    /// Resident memory (Windows working set, Linux `VmRSS`).
+    pub resident: u64,
+    /// Memory the process owns alone: Windows private bytes (commit
+    /// charge, the figure the soak memory cap reads), Linux resident minus
+    /// shared pages.
+    pub private: u64,
+}
+
+/// Memory counters of this process now.
 #[cfg(windows)]
-pub(crate) fn page_faults() -> Option<u64> {
+pub(crate) fn process_memory() -> Option<ProcessMemory> {
     #[repr(C)]
     #[derive(Default)]
     // Same layout as front_end_host.rs (PROCESS_MEMORY_COUNTERS_EX), so
@@ -454,7 +467,46 @@ pub(crate) fn page_faults() -> Option<u64> {
     // SAFETY: this process's pseudo handle and an out-pointer to a local of
     // the size the call is given (PROCESS_MEMORY_COUNTERS_EX).
     let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
-    (ok != 0).then_some(u64::from(counters.page_fault_count))
+    (ok != 0).then_some(ProcessMemory {
+        faults: u64::from(counters.page_fault_count),
+        resident: counters.working_set_size as u64,
+        private: counters.private_usage as u64,
+    })
+}
+
+/// Memory counters of this process now: page faults from `getrusage`,
+/// resident and shared pages from `/proc/self/statm` (Linux and Android;
+/// elsewhere, macOS included, the memory figures are missing).
+#[cfg(unix)]
+pub(crate) fn process_memory() -> Option<ProcessMemory> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    // SAFETY: sysconf has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+    let (resident, shared) = statm_pages(&statm)?;
+    Some(ProcessMemory {
+        faults: page_faults()?,
+        resident: resident * page,
+        private: resident.saturating_sub(shared) * page,
+    })
+}
+
+/// Resident and shared pages, the second and third fields of
+/// `/proc/self/statm`.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn statm_pages(statm: &str) -> Option<(u64, u64)> {
+    let mut fields = statm.split_ascii_whitespace().skip(1);
+    Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+}
+
+#[cfg(not(any(windows, unix)))]
+pub(crate) fn process_memory() -> Option<ProcessMemory> {
+    None
+}
+
+/// Page faults of this process so far (soft and hard).
+#[cfg(windows)]
+pub(crate) fn page_faults() -> Option<u64> {
+    process_memory().map(|m| m.faults)
 }
 
 /// Page faults of this process so far (minor and major).
@@ -529,6 +581,13 @@ mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn statm_gives_resident_and_shared_pages() {
+        assert_eq!(statm_pages("120000 80000 9000 300 0 70000 0\n"), Some((80000, 9000)));
+        assert_eq!(statm_pages("120000"), None);
+        assert_eq!(statm_pages("a b c"), None);
+    }
 
     #[derive(Resource, Default)]
     struct Order(Vec<&'static str>);

@@ -1,7 +1,8 @@
 //! The flag officials use the same admitted body and rigid rod sample.
 use super::{AnyResult, near};
 use crate::{
-    crowd_preview::{CrowdMaterial, Tint},
+    crowd_preview::{CrowdMaterial, DEFAULT_LIGHT, Tint},
+    timeline_lighting::shared_uniform::Shared,
     graphics,
     replay::{Replay, flag_demand, flag_phase},
     texture_upload,
@@ -164,7 +165,7 @@ impl Prepared {
                         double_sided: true,
                         ..default()
                     },
-                    extension: Tint {
+                    extension: Shared::new(Tint {
                         map: tint.clone(),
                         colour0: group.colours[0],
                         colour1: group.colours[1],
@@ -174,7 +175,7 @@ impl Prepared {
                         distance_fade: false,
                         standing_coverage: false,
                         standing_palettes: None,
-                    },
+                    }, DEFAULT_LIGHT),
                 })
             })
             .collect();

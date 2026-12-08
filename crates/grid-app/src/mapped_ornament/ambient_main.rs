@@ -21,6 +21,7 @@ use bevy::{
             SpecializedMeshPipelineError, TextureFormat,
         },
         renderer::RenderDevice,
+        storage::ShaderBuffer,
     },
     shader::ShaderDefVal,
 };
@@ -29,29 +30,49 @@ use grid_formats::{pssg, texture, track_lighting::Fog};
 use super::{Maps, ShadowBase, Terms};
 use crate::{
     ViewerCamera,
+    timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
     track_surface::{self, SourcePart},
     water_probe::SceneryOrnament,
 };
 
 const SHADER: Handle<Shader> = uuid_handle!("35a0de42-f2a2-49e1-9df5-8acf6c42cc57");
 const GROUPS: [&str; 2] = ["object_simple_ambient", "object_simple_ambient_instanced"];
-pub(crate) type AmbientMaterial = ExtendedMaterial<StandardMaterial, AmbientMain>;
+pub(crate) type AmbientMaterial = ExtendedMaterial<StandardMaterial, Shared<AmbientMain>>;
+/// The fog every ambient ornament shares; the race clock rewrites this one buffer (F1183).
+const FOG: Handle<ShaderBuffer> = uuid_handle!("4a7e1c92-d36b-4f05-8e2a-91b5c07d6f38");
 
 #[derive(Clone, Copy, Debug, ShaderType)]
 struct Inputs {
-    // c16.xyz: encoded EnvironmentColour; w: c25.z (inverse fog distance).
-    addend_and_inverse_range: Vec4,
     // c24.xyz: encoded fog colour; w: c25.w (density cap).
     fog: Vec4,
+    // x: c25.z (inverse fog distance).
+    range: Vec4,
+}
+
+impl Inputs {
+    fn new(fog: Fog) -> Self {
+        Self {
+            fog: (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.density_cap),
+            range: Vec4::new(fog.distance.recip(), 0., 0., 0.),
+        }
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub(crate) struct AmbientMain {
+    /// Shared: see [`FOG`].
     #[uniform(100, visibility(fragment))]
     inputs: Inputs,
+    /// c16.xyz: encoded EnvironmentColour of this material.
+    #[uniform(103, visibility(fragment))]
+    addend: Vec4,
     #[texture(101, visibility(fragment))]
     #[sampler(102, visibility(fragment))]
     encoded_diffuse: Handle<Image>,
+}
+
+impl SharedSlot for AmbientMain {
+    const SLOT: u32 = 100;
 }
 
 impl MaterialExtension for AmbientMain {
@@ -205,7 +226,7 @@ fn main_passes_match(pack: &pssg::Tree<'_>) -> bool {
 }
 
 struct Binding {
-    extension: AmbientMain,
+    extension: Shared<AmbientMain>,
     source_texture: String,
 }
 
@@ -289,6 +310,7 @@ pub(super) fn install(
             }
         }
     }
+    let inputs = Inputs { fog: terms.fog, range: Vec4::new(terms.controls.x, 0., 0., 0.) };
     let bindings: BTreeMap<_, _> = maps
         .iter()
         .filter_map(|(name, map)| {
@@ -298,13 +320,14 @@ pub(super) fn install(
             Some((
                 name.clone(),
                 Binding {
-                    extension: AmbientMain {
-                        inputs: Inputs {
-                            addend_and_inverse_range: addend.extend(terms.controls.x),
-                            fog: terms.fog,
+                    extension: Shared::new(
+                        AmbientMain {
+                            inputs,
+                            addend: addend.extend(0.),
+                            encoded_diffuse: diffuse.clone(),
                         },
-                        encoded_diffuse: diffuse.clone(),
-                    },
+                        FOG,
+                    ),
                     source_texture: format!("objectstextures.pssg#{id}"),
                 },
             ))
@@ -323,6 +346,9 @@ pub(super) fn install(
     )?;
     // The extension does not override StandardMaterial's shader generally.
     // Only the type-matched forward view can request the fragment replacement.
+    app.world_mut()
+        .resource_mut::<Assets<ShaderBuffer>>()
+        .insert(FOG.id(), shared_uniform::buffer(&inputs))?;
     app.insert_resource(AmbientBindings(bindings))
         .add_plugins((
             MaterialPlugin::<AmbientMaterial>::default(),
@@ -422,10 +448,6 @@ pub(crate) fn attach(
     );
 }
 
-pub(crate) fn apply_fog(materials: &mut Assets<AmbientMaterial>, fog: Fog) {
-    for (_, material) in materials.iter_mut() {
-        let inputs = &mut material.extension.inputs;
-        inputs.fog = (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.density_cap);
-        inputs.addend_and_inverse_range.w = fog.distance.recip();
-    }
+pub(crate) fn apply_fog(buffers: &mut Assets<ShaderBuffer>, fog: Fog) {
+    shared_uniform::set(buffers, &FOG, &Inputs::new(fog));
 }

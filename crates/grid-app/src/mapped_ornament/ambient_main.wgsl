@@ -7,13 +7,15 @@
 #endif
 
 struct Inputs {
-    addend_and_inverse_range: vec4f,
     fog: vec4f,
+    range: vec4f,
 }
 
+// Shared by every ambient ornament; the addend is per material.
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> inputs: Inputs;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var encoded_diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var diffuse_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var<uniform> addend: vec4f;
 
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
@@ -25,8 +27,8 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         discard;
     }
     let range = distance(in.world_position.xyz, view.world_position.xyz);
-    let fog = saturate((range - 30.0) * inputs.addend_and_inverse_range.w) * inputs.fog.w;
-    let colour = mix(diffuse.rgb + inputs.addend_and_inverse_range.rgb, inputs.fog.rgb, fog);
+    let fog = saturate((range - 30.0) * inputs.range.x) * inputs.fog.w;
+    let colour = mix(diffuse.rgb + addend.rgb, inputs.fog.rgb, fog);
     // The HDR target is linear; diffuse alpha is passed to the native blend equation.
     return FragmentOutput(vec4f(srgb_to_linear(clamp(colour, vec3f(0.0), vec3f(1.0))), diffuse.a));
 }

@@ -195,6 +195,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1191](log/F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
+| [F1190](log/F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
 | [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
 | [F1188](log/F1188.md) | 2026-12-08 | Add the full RecompLauncher format-1 catalogue |
 | [F1187](log/F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
@@ -253,8 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
 | [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
 | [F1132](log/F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
-| [F1131](log/F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
-| [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

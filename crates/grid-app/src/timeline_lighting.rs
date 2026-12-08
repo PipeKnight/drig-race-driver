@@ -14,6 +14,8 @@ use crate::{
 };
 use bevy::prelude::*;
 use grid_formats::track_lighting::Sun;
+
+pub(crate) mod shared_uniform;
 use grid_tools::time_of_day::{Mode, Timeline};
 
 #[derive(Resource)]
@@ -179,8 +181,8 @@ fn follow(
     mut materials: ResMut<Assets<track_surface::SurfaceMaterial>>,
     mut ornaments: Option<ResMut<Assets<crate::mapped_ornament::MappedMaterial>>>,
     mut meshes: Option<ResMut<Assets<crate::foundation_backing::RawMaterial>>>,
-    mut ambient_objects: Option<ResMut<Assets<crate::mapped_ornament::ambient_main::AmbientMaterial>>>,
-    mut cloth: Option<ResMut<Assets<crate::route_cloth_cache::colour::Material>>>,
+    ambient_objects: Option<Res<Assets<crate::mapped_ornament::ambient_main::AmbientMaterial>>>,
+    cloth: Option<Res<Assets<crate::route_cloth_cache::colour::Material>>>,
     mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     mut shared: Option<ResMut<crate::mapped_ornament::SharedTimeline>>,
     mut shared_infield: Option<ResMut<track_surface::SharedInfield>>,
@@ -212,11 +214,11 @@ fn follow(
             weight: x * x * (3. - 2. * x),
         };
         if *previous_infield != Some(light) {
-            if let Some(materials) = cloth.as_deref_mut() {
-                crate::route_cloth_cache::colour::apply_timeline(materials, light);
+            if cloth.is_some() {
+                crate::route_cloth_cache::colour::apply_timeline(&mut buffers, light);
             }
-            if let (Some(materials), Some(fog)) = (ambient_objects.as_deref_mut(), light.fog) {
-                crate::mapped_ornament::ambient_main::apply_fog(materials, fog);
+            if let (Some(_), Some(fog)) = (ambient_objects.as_deref(), light.fog) {
+                crate::mapped_ornament::ambient_main::apply_fog(&mut buffers, fog);
             }
             if light.weight > 0. || previous_infield.is_some_and(|old| old.weight > 0.) {
                 track_surface::set_infield_light(&mut materials, &mut buffers, shared_infield.as_deref_mut(), light);

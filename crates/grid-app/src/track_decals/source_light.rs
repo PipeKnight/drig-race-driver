@@ -1,13 +1,23 @@
 //! Authored road-decal lighting with the renderer's transparent blend.
-use crate::{effective_lighting, sky, texture_upload, timeline_lighting, track_surface};
+use crate::{
+    effective_lighting, sky, texture_upload,
+    timeline_lighting::{
+        self,
+        shared_uniform::{self, Shared, SharedSlot},
+    },
+    track_surface,
+};
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     image::{ImageSampler, ImageSamplerDescriptor},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    render::{
+        render_resource::{
+            AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        },
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
@@ -21,7 +31,9 @@ use std::{
 };
 
 pub(crate) const SHADER: Handle<Shader> = uuid_handle!("61b8f705-df43-4d48-95bd-b1ea53b63533");
-pub(crate) type DecalMaterial = ExtendedMaterial<StandardMaterial, DecalLight>;
+/// The light every decal shares; the race clock rewrites this one buffer (F1183).
+const LIGHT: Handle<ShaderBuffer> = uuid_handle!("d24f6b8e-93a1-4c07-b5e2-6f81c3a9d470");
+pub(crate) type DecalMaterial = ExtendedMaterial<StandardMaterial, Shared<DecalLight>>;
 
 #[derive(Clone, Copy, Debug, ShaderType)]
 struct Light {
@@ -32,13 +44,15 @@ struct Light {
     fog_scale: Vec4,
     specular: Vec4,
     specular_direction: Vec4,
-    fresnel: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub(crate) struct DecalLight {
     #[uniform(100)]
     light: Light,
+    /// Per-material Fresnel terms; the light at 100 is shared.
+    #[uniform(107)]
+    fresnel: Vec4,
     #[texture(101, visibility(fragment))]
     #[sampler(102, visibility(fragment))]
     diffuse: Handle<Image>,
@@ -48,6 +62,10 @@ pub(crate) struct DecalLight {
     #[texture(105, visibility(fragment))]
     #[sampler(106, visibility(fragment))]
     specular: Handle<Image>,
+}
+
+impl SharedSlot for DecalLight {
+    const SLOT: u32 = 100;
 }
 
 impl MaterialExtension for DecalLight {
@@ -291,7 +309,6 @@ pub(crate) fn install(
         fog_scale: (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance),
         specular: Vec3::from_array(specular).extend(0.),
         specular_direction: Vec3::from_array(specular_direction).extend(0.),
-        fresnel: Vec4::ZERO,
     };
     // The source colour map uses 2x anisotropy and the auxiliary maps are trilinear.
     let filter = |anisotropy| {
@@ -350,6 +367,9 @@ pub(crate) fn install(
         materials.len(),
         diffuse.len() + auxiliary.len()
     );
+    app.world_mut()
+        .resource_mut::<Assets<ShaderBuffer>>()
+        .insert(LIGHT.id(), shared_uniform::buffer(&common))?;
     app.insert_resource(Prepared {
         common,
         default_fog,
@@ -369,7 +389,7 @@ fn follow_clock(
     prepared: Res<Prepared>,
     clock: Option<Res<timeline_lighting::TimelineLighting>>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
-    mut materials: ResMut<Assets<DecalMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut last_time: Local<Option<f64>>,
 ) {
     let (Some(clock), Some(event)) = (clock, event) else {
@@ -392,16 +412,16 @@ fn follow_clock(
         .map_or(direction, |specular| specular.direction_to_light());
     let fog = clock.fog(time).unwrap_or(prepared.default_fog);
     let shadow_strength = clock.decal_shadow_strength(time, prepared.shadow_strength);
-    for (_, material) in materials.iter_mut() {
-        let light = &mut material.extension.light;
-        light.sun = Vec3::from_array(rgb.sun).extend(shadow_strength);
-        light.back = Vec3::from_array(rgb.back).extend(0.);
-        light.ambient = Vec3::from_array(rgb.ambient).extend(light.ambient.w);
-        light.direction = Vec3::from_array(direction).extend(fog.density_cap);
-        light.specular = Vec3::from_array(sample.material_specular_colour).extend(0.);
-        light.specular_direction = Vec3::from_array(specular_direction).extend(0.);
-        light.fog_scale = (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance);
-    }
+    let light = Light {
+        sun: Vec3::from_array(rgb.sun).extend(shadow_strength),
+        back: Vec3::from_array(rgb.back).extend(0.),
+        ambient: Vec3::from_array(rgb.ambient).extend(prepared.common.ambient.w),
+        direction: Vec3::from_array(direction).extend(fog.density_cap),
+        specular: Vec3::from_array(sample.material_specular_colour).extend(0.),
+        specular_direction: Vec3::from_array(specular_direction).extend(0.),
+        fog_scale: (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance),
+    };
+    shared_uniform::set(&mut buffers, &LIGHT, &light);
 }
 
 fn attach(
@@ -446,15 +466,16 @@ fn attach(
             let fresnel = definition.fresnel;
             output.add(DecalMaterial {
                 base: base_material.clone(),
-                extension: DecalLight {
-                    light: Light {
+                extension: Shared::new(
+                    DecalLight {
+                        light: prepared.common,
                         fresnel,
-                        ..prepared.common
+                        diffuse,
+                        normal,
+                        specular,
                     },
-                    diffuse,
-                    normal,
-                    specular,
-                },
+                    LIGHT,
+                ),
             })
         });
         commands

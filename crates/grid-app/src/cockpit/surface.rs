@@ -2,7 +2,9 @@
 //! Other cockpit programs retain their own materials.
 use crate::{
     car_reflection_overlay::{SourceFinishLight, Tuning, finish_light_at},
-    effective_lighting, exterior_driver::body, track_surface,
+    effective_lighting, exterior_driver::body,
+    timeline_lighting::shared_uniform::{self, Shared, SharedSlot},
+    track_surface,
 };
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
@@ -13,9 +15,13 @@ use bevy::{
         MaterialPlugin,
     },
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-        TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    render::{
+        render_resource::{
+            AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType,
+            SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+            TextureViewDimension,
+        },
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
@@ -30,6 +36,9 @@ use std::{
 };
 
 const SHADER: Handle<Shader> = uuid_handle!("e61e650e-3724-45ee-a750-1f5f75bbe1c4");
+/// One light uniform shared by every cockpit surface, so a time-of-day step
+/// rewrites one buffer instead of re-preparing every material (F1183).
+const LIGHT: Handle<ShaderBuffer> = uuid_handle!("8c3d7a41-6e2b-4f95-a0d8-17b4c9e2f356");
 
 #[derive(Clone, Copy, PartialEq, ShaderType)]
 struct Inputs {
@@ -280,7 +289,11 @@ pub(crate) struct SurfaceExtension {
     cube: Handle<Image>,
 }
 
-pub(crate) type Material = ExtendedMaterial<StandardMaterial, SurfaceExtension>;
+impl SharedSlot for SurfaceExtension {
+    const SLOT: u32 = 101;
+}
+
+pub(crate) type Material = ExtendedMaterial<StandardMaterial, Shared<SurfaceExtension>>;
 
 impl MaterialExtension for SurfaceExtension {
     fn vertex_shader() -> ShaderRef {
@@ -385,7 +398,7 @@ pub(crate) fn prepare(
                 opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
                 ..default()
             },
-            extension: SurfaceExtension {
+            extension: Shared::new(SurfaceExtension {
                 inputs: Inputs {
                     phong: surface.phong,
                     fresnel_ao: surface.fresnel_ao,
@@ -401,7 +414,7 @@ pub(crate) fn prepare(
                 specular,
                 occlusion,
                 cube,
-            },
+            }, LIGHT),
         });
         result.insert(name.clone(), handle);
     }
@@ -417,7 +430,7 @@ fn update(
     timeline: Res<crate::timeline_lighting::TimelineLighting>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
     mut scene: ResMut<Scene>,
-    mut materials: ResMut<Assets<Material>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut previous: Local<Option<f64>>,
     driver: Option<ResMut<body::Scene>>,
 ) {
@@ -434,9 +447,7 @@ fn update(
     {
         driver.follow(light, &timeline, t);
     }
-    for (_, material) in materials.iter_mut() {
-        material.extension.light = scene.current;
-    }
+    shared_uniform::set(&mut buffers, &LIGHT, &scene.current);
 }
 
 pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn Error>> {
@@ -472,6 +483,9 @@ pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), B
         SHADER.id(),
         Shader::from_wgsl(include_str!("surface.wgsl"), "grid_opaque_cockpit.wgsl"),
     )?;
+    app.world_mut()
+        .resource_mut::<Assets<ShaderBuffer>>()
+        .insert(LIGHT.id(), shared_uniform::buffer(&scene.current))?;
     app.add_plugins(MaterialPlugin::<Material>::default())
         .insert_resource(scene);
     Ok(())

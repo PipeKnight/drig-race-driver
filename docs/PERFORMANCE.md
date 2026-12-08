@@ -3900,6 +3900,11 @@ the causes apart, `frame_stats` ends its lap fields with the process counters of
 - `ivcsw`: involuntary context switches (Unix; `-` on Windows): another process took the cores.
 - `vcsw` (F1111 follow-up): voluntary context switches (Unix; `-` on Windows): the process waited
   (a lock, the GPU, the disk).
+- `ws_mb` and `priv_mb` (backlog row 176): process memory at the end of the window, MB. `ws_mb` is the
+  resident set (Windows working set, Linux and Android `VmRSS`). `priv_mb` is Windows private bytes,
+  the figure the soak gate compares with `-MemoryCapMB`; on Linux and Android it is resident minus
+  shared pages. macOS prints `-`. Unlike the other counters they are printed in every window, the
+  first included, so a soak log shows where its memory grows.
 
 Same work, longer stages and neither counter up points to slower cores (power or thermal state).
 `tools/frame_dips.py` prints them with each worst window.
