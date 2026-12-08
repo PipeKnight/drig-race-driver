@@ -823,6 +823,7 @@ fn scene_app(
         shadow_quality: profile.shadows.unwrap_or_else(|| shadow_layout::Quality::default_for(mobile::enabled())),
         ..default()
     };
+    let mut grade_choice = None;
     let mut source_haze = false;
     let mut sun_authored = false;
     let mut reflection_calibration = false;
@@ -949,12 +950,16 @@ fn scene_app(
                 }
             }
             "--grade" => {
-                graphics.track_grade = match args.next().as_deref() {
+                grade_choice = Some(match args.next().as_deref() {
                     Some("authored") => false,
                     Some("track") => true,
                     _ => return Err("--grade needs authored or track".into()),
-                }
+                });
             }
+            "--no-type2" => grade_choice = Some(false),
+            "--no-tint" => graphics.postprocess.no_tint = true,
+            "--no-bloom" => graphics.postprocess.no_bloom = true,
+            "--no-vignette" => graphics.postprocess.no_vignette = true,
             "--benchmark-frames" => {
                 let count = args
                     .next()
@@ -1675,14 +1680,14 @@ fn scene_app(
                 println!("--crowd-flash-preview off|control|frozen-pulse: default-off authored three-anchor static Detroit crowd flash diagnostic; requires --crowd-preview static-billboards, baseline MSAA4, --reflections sky and bounded rendered reference. No source clock or scene lights.");
                 println!("--car-transparent-sort off|current: default-off bounded rendered drive diagnostic for current car0 StandardMaterial blend sort centres; glass-pilot must be off.");
                 println!("--window-phase-audit tick:N|frame:N: default-off one-main-view transparent-order log before batching; rendered LOD0 reference or bounded drive on supported cars/routes; writes CAPTURE-window-phase.txt under ignored local/.");
-                println!("--motion-shutter 0..0.5: 0 disables directional blur and selects NoBlur for track grade. Positive override requires enhanced non-collision driving (Type2 velocity scale or authored motion-blur shutter). Track grade otherwise follows the installed blur setting (default on).");
+                println!("--motion-shutter 0..0.5: 0 disables directional blur and selects NoBlur for Type2. Positive override requires non-collision driving with Type2 or enhanced graphics. Type2 otherwise follows the installed blur setting (default on).");
                 println!("--surface-mip-bias off|view: default-off diagnostic; source surface samples follow the camera mip bias.");
                 println!("--body-occlusion off|source-ambient: optional source green paint mask adapted to PBR ambient occlusion; off default, not the original full lighting model.");
                 println!(
                     "--numbers source|off: compose saved per-livery race numbers in enhanced graphics; off default.\n--race-number DIGITS: override the player's number with 1..3 decimal digits; leading zeroes are preserved."
                 );
                 println!(
-                    "--grade authored|track: enhanced color treatment; track reads saved exterior controls, with an authored display-domain mapping (not 1:1 original postprocessing)."
+                    "--no-type2: disable source race postprocessing (the default in a playable race). --no-tint, --no-bloom, --no-vignette: disable individual effects. --grade authored|track: explicitly select the display path for diagnostic captures."
                 );
                 println!(
                     "--benchmark-frames 1..3600: main-schedule wall intervals after 240 warmup frames; requires --render; stops scripted driving early at benchmark completion. Not GPU/presentation FPS."
@@ -1781,6 +1786,7 @@ fn scene_app(
         println!("{}", event.log_line());
     }
     let player_livery = choose_player_livery(&root, &player_car, wanted_livery);
+    graphics.select_grade(grade_choice, drive && output.is_none() && !headless && !collision);
     // Persisted play preferences never configure controlled tools, captures or probes.
     // This uses parsed mode state, not car/route/profile identity or a filename whitelist.
     let display_research = reference || smoke_policy_explicit || native_smoke_arm.is_some()
@@ -2410,9 +2416,6 @@ fn scene_app(
         graphics.saved_fog = Some(grid_formats::track_lighting::Fog::from_lighting(&environment.lighting)?);
     }
     if graphics.track_grade {
-        if !graphics.enhanced() {
-            return Err("--grade track requires --graphics enhanced".into());
-        }
         graphics.saved_grade = Some(track_grade::load(&root, &route)?);
         if graphics.motion_shutter.is_none() && !graphics.type2_zero_motion {
             graphics.type2_motion_blur = track_grade::load_motion_blur(&root)?;
@@ -4001,7 +4004,7 @@ fn scene_app(
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
             replay::install(&mut app, &root, &route);
-            flashback::install(&mut app, ai_settings.difficulty, &root);
+            flashback::install(&mut app, ai_settings.difficulty, &root, graphics.postprocess);
             replay_effects::install(&mut app);
         }
     }

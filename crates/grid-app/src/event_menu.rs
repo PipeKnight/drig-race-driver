@@ -1300,12 +1300,7 @@ pub fn menu_after(flags: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 /// The menu's flags after a launcher's race: the launcher's, without its
 /// race profile (the menu reads its own saved choice).
 pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
-    let mut flags: Vec<String> = passed_on(args)
-        .chunks(2)
-        .filter(|pair| pair[0] != "--settings")
-        .flatten()
-        .cloned()
-        .collect();
+    let mut flags = forwarded_flags(args, false);
     // The player's window flags (the menu's window follows them).
     flags.extend(crate::settings::window_flags(args));
     flags
@@ -1313,10 +1308,17 @@ pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
 
 /// The flags a supervised child gets from the supervisor's own arguments.
 pub(crate) fn passed_on(args: &[String]) -> Vec<String> {
+    forwarded_flags(args, true)
+}
+
+fn forwarded_flags(args: &[String], keep_settings: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if matches!(
+        if crate::player::POSTPROCESS_SWITCHES.contains(&args[i].as_str()) {
+            out.push(args[i].clone());
+            i += 1;
+        } else if matches!(
             args[i].as_str(),
             "--game-root" | "--data-dir" | "--settings" | "--aa" | "--tone-map" | "--post-saturation"
                 | "--graphics" | "--grade" | "--motion-shutter" | "--lamp-signals"
@@ -1324,7 +1326,9 @@ pub(crate) fn passed_on(args: &[String]) -> Vec<String> {
                 | "--render-height" | "--quality"
         ) && i + 1 < args.len()
         {
-            out.extend_from_slice(&args[i..i + 2]);
+            if keep_settings || args[i] != "--settings" {
+                out.extend_from_slice(&args[i..i + 2]);
+            }
             i += 2;
         } else {
             i += 1;
@@ -2675,5 +2679,22 @@ mod shared_display_forwarding_tests {
         let expected = display.map(String::from);
         assert_eq!(super::passed_on(&args), expected);
         assert_eq!(super::launcher_menu_flags(&args), expected);
+    }
+
+    #[test]
+    fn type2_opt_outs_round_trip_through_menu_and_launchers() {
+        let args = ["--no-tint", "--settings", "race.ini", "--no-bloom", "--aa", "off",
+                    "--no-vignette", "--no-type2"].map(String::from);
+        let menu = ["--no-tint", "--no-bloom", "--aa", "off", "--no-vignette", "--no-type2"]
+            .map(String::from);
+        assert_eq!(super::passed_on(&args), args);
+        assert_eq!(super::launcher_menu_flags(&args), menu);
+        assert_eq!(super::passed_on(&menu), menu);
+        let player_flags = crate::player::POSTPROCESS_SWITCHES.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        assert!(crate::player::refusal(&player_flags, false).is_none());
+        assert_eq!(crate::player::start(&player_flags), crate::player::Start::Menu);
+        for flag in player_flags {
+            assert!(crate::player::help().contains(&flag));
+        }
     }
 }

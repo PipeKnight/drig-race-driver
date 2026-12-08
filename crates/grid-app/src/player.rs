@@ -37,6 +37,9 @@ const SWITCHES: &[&str] = &[
     "--version",
 ];
 
+pub(crate) const POSTPROCESS_SWITCHES: &[&str] =
+    &["--no-type2", "--no-tint", "--no-bloom", "--no-vignette"];
+
 pub fn help() -> String {
     format!(
         "DRIG {VERSION} - an independent open-source engine for Race Driver: GRID (2008).
@@ -63,6 +66,10 @@ With no flags the main menu opens: GRID World (the career), Race Day and Exit.
   --list-tracks         print the routes the menu offers
   --career              open GRID World (the career) directly
   --skip-intro          accepted; DRIG has no intro yet
+  --no-type2            use authored display processing instead of source Type2
+  --no-tint             disable the source colour tint
+  --no-bloom            disable bloom
+  --no-vignette         disable vignette
   --version             print the version
   --help                print this text
 
@@ -102,7 +109,10 @@ fn first_non_player(args: &[String]) -> Option<(&str, bool)> {
                 return Some((a, true));
             }
             i += 2;
-        } else if SWITCHES.contains(&a) || a.starts_with("-psn_") {
+        } else if SWITCHES.contains(&a)
+            || POSTPROCESS_SWITCHES.contains(&a)
+            || a.starts_with("-psn_")
+        {
             // `-psn_…`: the process serial number older macOS Finder adds.
             i += 1;
         } else {

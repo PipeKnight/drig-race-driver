@@ -425,14 +425,17 @@ uses that factor to scale its limits before computing exposure. The renderer
 initializes the prior 1×1 luminance to (0.5, 0.5, 0.5, 1), and bloom history to
 black at one eighth size.
 
-Select the Type2 display pass via `grid-app --menu --graphics enhanced --grade track`.
-Race Day forwards the selection when starting the race and returning to the
-menu. The standard launchers keep the authored display settings. A zero motion
-shutter selects FinalMergeNoBlur. A positive shutter selects CheapFinalMerge
-and keeps Bevy motion samples. The camera retains float headroom to the
-source final merge. Original MainColourTarget selects an 8- or 10-bit integer
-path by capability. The Shibuya trace below verifies one native sRGB path.
-Original optical blur sampling remains open.
+Playable races use Type2 by default in both Baseline and Enhanced. The menu,
+career and direct launchers use the same race view. `--no-type2` selects the
+authored display path; `--no-tint`, `--no-bloom` and `--no-vignette` suppress
+individual effects without replacing the merge. Source values still vary with
+camera and time of day; a source value of zero is left at zero. Diagnostic
+captures can choose `--grade track` or `--grade authored` explicitly.
+A zero motion shutter selects FinalMergeNoBlur. A positive shutter selects
+CheapFinalMerge and keeps Bevy motion samples. The camera retains float
+headroom to the source final merge. Original MainColourTarget selects an
+8- or 10-bit integer path by capability. The Shibuya trace below verifies one
+native sRGB path. Original optical blur sampling remains open.
 
 The source renderer selects integer format 0x0C or 0x12 in 0x605CB0.
 The format names indexed at 0xBB0F40 from table 0xD47338 identify those

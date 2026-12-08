@@ -554,13 +554,21 @@ fn grade(world: &mut World, balance: Option<Balance>) {
     }
 }
 
-pub fn install(app: &mut App, ai_difficulty: f32, root: &std::path::Path) {
+pub fn install(
+    app: &mut App,
+    ai_difficulty: f32,
+    root: &std::path::Path,
+    postprocess: crate::graphics::PostprocessOptions,
+) {
     let path = root.join("postprocess/effects.xml");
     match grid_formats::game_fs::read(&path)
         .map_err(|e| e.to_string())
         .and_then(|b| Effects::read(&b).map_err(|e| format!("{e:?}")))
     {
-        Ok(effects) => {
+        Ok(mut effects) => {
+            postprocess.filter_balance(&mut effects.whiteout);
+            postprocess.filter_balance(&mut effects.flashback);
+            postprocess.filter_balance(&mut effects.terminal);
             log_line!(
                 "drive_flashback version=1 event=effects source=postprocess/effects.xml whiteout={:?} flashback={:?} terminal={:?}",
                 effects.whiteout,

@@ -102,6 +102,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
 - Per-wheel brake heat now drives the positive disc emission at the recovered stock strength. The matched Lacetti LOD1 replay confirms localised glow after pedal release in both binding modes, zero qualifying response in cold wheel crops, and the same **56/59** registered masks. Exact native Lacetti chase coverage and matched native hot pixels remain open.
+- Ordinary playable races use [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md) by default, including track/camera/time-specific tint, bloom and vignette. Direct and hosted windows verify default live Swig and the opt-outs. The registered Enhanced gate retains **56/59**; the Baseline Jarama image improves against the original with Type2, with a larger remaining final-frame difference than Enhanced.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -197,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1222](log/F1222.md) | 2026-12-08 | Enable source race postprocessing by default |
 | [F1221](log/F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
 | [F1220](log/F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
 | [F1219](log/F1219.md) | 2026-12-08 | Two drift-soak retirements examined (L32) |
@@ -256,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1165](log/F1165.md) | 2026-12-07 | Audit wheel shading against the original renderer |
 | [F1164](log/F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
 | [F1163](log/F1163.md) | 2026-12-02 | Check installed GRID data in RecompLauncher setup |
-| [F1162](log/F1162.md) | 2026-12-07 | objdiff matching-rate trial: 36 Neon functions, 22 exact, rate and 5% forecast |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

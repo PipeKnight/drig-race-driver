@@ -142,6 +142,7 @@ pub struct Settings {
     pub smooth_tyres: bool,
     pub track_grade: bool,
     pub saved_grade: Option<grid_formats::race_postprocess::RaceEffects>,
+    pub postprocess: PostprocessOptions,
     /// Opt-in distance-only adaptation of saved source fog; height formula unknown.
     pub saved_fog: Option<grid_formats::track_lighting::Fog>,
     pub benchmark_frames: Option<u32>,
@@ -238,6 +239,7 @@ impl Default for Settings {
             smooth_tyres: true,
             track_grade: false,
             saved_grade: None,
+            postprocess: PostprocessOptions::default(),
             saved_fog: None,
             benchmark_frames: None,
             capture_timeout_seconds: None,
@@ -419,7 +421,35 @@ pub(crate) fn source_sun_transform(sun: grid_formats::track_lighting::Sun) -> Tr
     Transform::from_translation(direction).looking_at(Vec3::ZERO, up)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PostprocessOptions {
+    pub no_tint: bool,
+    pub no_bloom: bool,
+    pub no_vignette: bool,
+}
+
+impl PostprocessOptions {
+    pub fn filter_balance(self, balance: &mut grid_formats::graphics_grade::Balance) {
+        if self.no_tint {
+            balance.tint_amount = 0.;
+        }
+        if self.no_vignette {
+            balance.vignette_amount = 0.;
+        }
+    }
+}
+
 impl Settings {
+    pub fn select_grade(&mut self, choice: Option<bool>, playable_race: bool) {
+        // Explicit authored display overrides keep their former path. Controlled
+        // reference captures retain their explicit selection.
+        self.track_grade = choice.unwrap_or(
+            playable_race
+                && self.tone_map_override.is_none()
+                && self.post_saturation_override.is_none(),
+        );
+    }
+
     pub fn type2_motion_scale(&self) -> Option<f32> {
         self.saved_grade?;
         if self.type2_zero_motion {
@@ -435,9 +465,9 @@ impl Settings {
 
     pub fn validate_motion_shutter(&self, drive: bool, collision: bool) -> Result<(), &'static str> {
         if self.motion_shutter.is_some_and(|shutter| shutter > 0.)
-            && (!self.enhanced() || !drive || collision)
+            && (!(self.enhanced() || self.track_grade) || !drive || collision)
         {
-            return Err("--motion-shutter requires enhanced non-collision driving");
+            return Err("--motion-shutter requires non-collision driving with Type2 or enhanced graphics");
         }
         Ok(())
     }
@@ -691,6 +721,7 @@ pub fn configure(
             ));
             println!("graphics_aa mode=3 hdr=true msaa=off depth_prepass=true motion_prepass=true scope=main-view baseline_display=preserved");
         }
+        configure_type2(commands, camera, settings);
         configure_display(commands, camera, settings);
         return;
     }
@@ -727,16 +758,12 @@ pub fn configure(
         // Authored restrained warm grade; original GRID's LUT is not recovered.
         ColorGrading {
             global: ColorGradingGlobal {
-                temperature: if settings.track_grade { 0.0 } else { 0.012 },
-                tint: if settings.track_grade { 0.0 } else { -0.003 },
+                temperature: if settings.track_grade || settings.postprocess.no_tint { 0.0 } else { 0.012 },
+                tint: if settings.track_grade || settings.postprocess.no_tint { 0.0 } else { -0.003 },
                 post_saturation: settings.post_saturation_override.unwrap_or(if settings.track_grade { 1.0 } else { 0.9 }),
                 ..default()
             },
             ..default()
-        },
-        Bloom {
-            intensity: 0.04,
-            ..Bloom::NATURAL
         },
         AtmosphereSettings::default(),
         AtmosphereEnvironmentMapLight::default(),
@@ -744,6 +771,12 @@ pub fn configure(
         bevy::core_pipeline::prepass::MotionVectorPrepass,
         ShadowFilteringMethod::Gaussian,
     ));
+    if settings.saved_grade.is_none() && !settings.postprocess.no_bloom {
+        commands.entity(camera).insert(Bloom {
+            intensity: 0.04,
+            ..Bloom::NATURAL
+        });
+    }
     let type2_motion_scale = settings.type2_motion_scale();
     let shutter = settings.motion_shutter.unwrap_or_default();
     if shutter > 0. && type2_motion_scale.is_none() {
@@ -816,22 +849,33 @@ pub fn configure(
             settings.ssr_thickness
         );
     }
+    configure_type2(commands, camera, settings);
     configure_display(commands, camera, settings);
+}
+
+fn configure_type2(commands: &mut Commands, camera: Entity, settings: &Settings) {
     if let Some(grade) = settings.saved_grade {
-        commands.entity(camera).insert(Tonemapping::None);
+        let type2_motion_scale = settings.type2_motion_scale();
         commands
             .entity(camera)
             .remove::<Bloom>()
-            .insert(super::track_grade::TrackGrade::new(grade, type2_motion_scale));
+            .insert((
+                Hdr,
+                Tonemapping::None,
+                super::track_grade::TrackGrade::new(grade, type2_motion_scale, settings.postprocess),
+            ));
         use bevy::pbr::MainPassZeroAlphaMaterial;
         if type2_motion_scale.is_some() {
-            commands.entity(camera).insert(
+            // Swig reads the main view's signed, single-sample motion buffer.
+            commands.entity(camera).insert((
+                Msaa::Off,
+                bevy::core_pipeline::prepass::MotionVectorPrepass,
                 MainPassZeroAlphaMaterial::new::<super::sky::SkyMaterial>()
                     .with::<super::track_surface::SurfaceMaterial>()
                     .with::<super::mapped_ornament::MappedMaterial>()
                     .with::<super::track_decals::source_light::DecalMaterial>()
                     .with::<super::crowd_preview::CrowdMaterial>(),
-            );
+            ));
         } else if std::env::var("GRID_DIAGNOSTIC_ROAD_ALPHA").as_deref() == Ok("clear")
             && settings.layered_track
             && matches!(settings.anti_aliasing, 1 | 2)
@@ -841,6 +885,12 @@ pub fn configure(
                 MainPassZeroAlphaMaterial::new::<super::track_surface::SurfaceMaterial>(),
             );
         }
+        println!(
+            "graphics_type2 tint={} bloom={} vignette={}",
+            !settings.postprocess.no_tint,
+            !settings.postprocess.no_bloom,
+            !settings.postprocess.no_vignette
+        );
     }
 }
 

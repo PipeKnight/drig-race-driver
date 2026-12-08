@@ -206,6 +206,10 @@ These flags are the stable player command line. `--help` prints them, and third-
 | `--career` | open GRID World (the career) directly instead of the main menu | - |
 | `--list-tracks` | print the menu's routes (`menu_route route=… venue=… events=…`) | - |
 | `--skip-intro` | accepted for launchers; DRIG has no intro | - |
+| `--no-type2` | use the authored race display path instead of source Type2 | - |
+| `--no-tint` | disable colour tint | - |
+| `--no-bloom` | disable bloom | - |
+| `--no-vignette` | disable vignette | - |
 | `--version`, `--help` | print the version or the help | - |
 
 The window, resolution, render-height and quality flags are applied after the settings files as an override layer (`player::overrides`, applied by `settings::load`). They therefore reach every screen and race the menu starts, and they are not written to `settings.ini`. `--race` and `--track` use the menu's normal start: the event menu presses Continue at once with the saved event and the route replaced. The race then writes `event-menu.ini` like a menu start, and leaving the race returns to the menu.
@@ -242,6 +246,14 @@ One mechanism for Windows, Linux and macOS, in both builds (`player::setup_outpu
 
 ## Shared main-view display preferences (G360)
 
+Playable races use source Type2 on both Baseline and Enhanced. The source
+race/camera/timeline values control tint, bloom and vignette. `--no-type2`
+restores the authored display path. `--no-tint`, `--no-bloom` and
+`--no-vignette` disable individual effects; tint and vignette controls also
+apply to Flashback and terminal transitions. An explicit `--grade authored`
+still selects the authored path. Diagnostic captures keep their explicit
+display selection and can choose `--grade track` on either quality preset.
+
 The working normal-display path accepts --tone-map agx|reinhard and
 --post-saturation 0..2 without enabling the enhanced profile. Explicit baseline
 display processing opts the main camera into HDR, preserving its existing
@@ -257,21 +269,20 @@ tone_map = reinhard
 post_saturation = 0.9
 ```
 
-Each explicit CLI field wins independently. Stored display preferences apply
-only to ordinary interactive driving; captures, scripted/headless tools and
-parsed research/probe contexts retain controlled defaults. Captures can request
-the two CLI fields explicitly. Invalid settings syntax still errors. Existing
-video-save operations retain these keys, and the shared menu/career supervisor
-forwards both valued CLI options to the race. No new display UI selector is
-implied. Saturation0.9 is the original preferred enhanced value, not an additional
-recent reduction.
+Each explicit CLI field wins independently and selects the authored path
+unless `--grade track` is explicitly requested, in which case mixing the
+two paths is rejected. Stored display preferences apply to ordinary interactive
+driving on the authored path (`--no-type2`); captures, scripted/headless tools
+and parsed research/probe contexts retain controlled defaults. Captures can
+request the two CLI fields explicitly. Invalid settings syntax still errors.
+Existing video-save operations retain these keys, and the shared menu/career
+supervisor forwards both valued CLI options to the race.
 
 The common automatic smoke selector remains unchanged, including HDR/MSAA4 and
 DLAA/HDR1 attachment domains. Explicit native research profiles keep their own
 narrow admission. Source-only policy/CPU controls do not establish GPU rendering
 or visual equivalence: see G360 for actual gate and representative A/B outcomes.
-Normal launchers/Play GRID.cmd and launchers/Play GRID DLAA.cmd keep the baseline display defaults;
-no Reinhard or saturation override is forced. The owner preferred that image in
-the matched comparison (G362). The two optional display controls remain available
-for deliberate experiments. Their exact settings alone do not reproduce the
-older enhanced EV13 lighting/grade screenshot.
+Normal `launchers/Play GRID.cmd` and `launchers/Play GRID DLAA.cmd` do not
+force Reinhard or a saturation override. The authored display controls remain
+available for deliberate experiments; their settings alone do not reproduce
+the older enhanced EV13 lighting/grade screenshot.

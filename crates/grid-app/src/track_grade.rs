@@ -109,15 +109,21 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
 #[derive(Component, Clone, Copy)]
 pub struct TrackGrade {
     effects: RaceEffects,
+    postprocess: crate::graphics::PostprocessOptions,
     /// None selects FinalMergeNoBlur. Some(0) is the zero-vector Swig diagnostic.
     swig_motion_scale: Option<f32>,
 }
 
 impl TrackGrade {
-    pub fn new(effects: RaceEffects, swig_motion_scale: Option<f32>) -> Self {
+    pub fn new(
+        effects: RaceEffects,
+        swig_motion_scale: Option<f32>,
+        postprocess: crate::graphics::PostprocessOptions,
+    ) -> Self {
         Self {
             effects,
             swig_motion_scale,
+            postprocess,
         }
     }
 }
@@ -337,10 +343,14 @@ fn set_effect(
         let (effect, scale) = current_timeline.map_or((saved, 1.), |(timeline, day_fraction)| {
             timeline_effect(saved, timeline, day_fraction, head_camera)
         });
-        let effect = effects
+        let mut effect = effects
             .effects
             .pause
             .map_or(effect, |pause| pause.blend(effect, *share));
+        effects.postprocess.filter_balance(&mut effect.balance);
+        if effects.postprocess.no_bloom {
+            effect.bloom_amount = 0.;
+        }
         let mut value = EffectUniform::from(effect);
         value.rotation.w = scale;
         value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
@@ -1110,6 +1120,60 @@ mod motion_mode_tests {
     }
 
     #[test]
+    fn type2_default_and_individual_effects_reach_the_baseline_camera() {
+        use crate::graphics::PostprocessOptions;
+        use bevy::{
+            camera::Hdr,
+            core_pipeline::{prepass::MotionVectorPrepass, tonemapping::Tonemapping},
+            post_process::bloom::Bloom,
+        };
+
+        let mut data = race_effects();
+        data.exterior.balance.tint_rgb = [1., 0.9, 0.7];
+        data.exterior.balance.tint_amount = 0.5;
+        data.exterior.balance.vignette_amount = 0.4;
+        let cases = [
+            PostprocessOptions::default(),
+            PostprocessOptions { no_tint: true, ..default() },
+            PostprocessOptions { no_bloom: true, ..default() },
+            PostprocessOptions { no_vignette: true, ..default() },
+        ];
+        for postprocess in cases {
+            let mut settings = Settings { postprocess, ..default() };
+            settings.select_grade(None, true);
+            assert!(settings.track_grade);
+            settings.saved_grade = Some(data);
+            let mut app = App::new();
+            let camera = configure_and_prepare_uniform(settings, &mut app);
+            let view = app.world().entity(camera);
+            assert!(view.contains::<Hdr>());
+            assert!(!view.contains::<Bloom>());
+            assert_eq!(view.get::<Tonemapping>(), Some(&Tonemapping::None));
+            assert_eq!(view.get::<Msaa>(), Some(&Msaa::Off));
+            assert!(view.contains::<MotionVectorPrepass>());
+            let fx = view.get::<EffectUniform>().unwrap();
+            let rgb = if postprocess.no_tint { Vec3::ONE } else { Vec3::new(1., 0.95, 0.85) };
+            assert!((fx.tint.truncate() - rgb).abs().max_element() < 1e-6);
+            assert_eq!(fx.tint.w, if postprocess.no_vignette { 0. } else { 0.4 });
+            assert_eq!(fx.mix_amounts.y, if postprocess.no_bloom { 0. } else { 1. });
+            assert_eq!(fx.motion.z, 0.05);
+        }
+
+        let mut settings = Settings::default();
+        settings.select_grade(Some(false), true);
+        let mut app = App::new();
+        let camera = configure_and_prepare_uniform(settings, &mut app);
+        assert!(!app.world().entity(camera).contains::<TrackGrade>());
+        settings.select_grade(None, false);
+        assert!(!settings.track_grade);
+        settings.tone_map("agx").unwrap();
+        settings.select_grade(None, true);
+        assert!(!settings.track_grade);
+        settings.select_grade(Some(true), true);
+        assert!(settings.track_grade);
+    }
+
+    #[test]
     fn authored_camera_still_uses_only_the_explicit_bevy_motion_shutter() {
         use bevy::post_process::motion_blur::MotionBlur;
         for shutter in [None, Some(0.), Some(0.25)] {
@@ -1180,7 +1244,7 @@ mod timeline_tests {
                     Options::default(),
                 ))
                 .add_systems(Last, set_effect);
-            let camera = app.world_mut().spawn(TrackGrade::new(data, None)).id();
+            let camera = app.world_mut().spawn(TrackGrade::new(data, None, Default::default())).id();
             let sample = |app: &mut App, millis| {
                 app.world_mut()
                     .resource_mut::<Time<Real>>()
@@ -1261,7 +1325,7 @@ mod timeline_tests {
                 day_fraction: 15. / 24.,
             })
             .add_systems(Last, set_effect);
-        let camera = app.world_mut().spawn(TrackGrade::new(data, Some(0.05))).id();
+        let camera = app.world_mut().spawn(TrackGrade::new(data, Some(0.05), Default::default())).id();
 
         app.update();
         let standalone = app.world().get::<EffectUniform>(camera).unwrap();
