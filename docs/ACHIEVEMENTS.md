@@ -8,62 +8,75 @@ possible to compare each item with the reference and identify the original title
 Where summaries differ, use the more specific conditions as research leads rather than as
 verified trigger logic.
 
-| No. | Reference milestone | DRIG evidence or dependency |
-|---:|---|---|
-| 1 | Win after spinning a full turn | Orientation history and classified win |
-| 2 | Stay off the ground for longer than a second | Wheel contact timer |
-| 3 | Take part in a multi-car pileup | Group collision by time and participants |
-| 4 | Cause severe damage to the player car | Confirm damage threshold |
-| 5 | Reach a 50× drift chain | Combo counter |
-| 6 | Drive the full original car roster | Per-car history and confirmed base roster |
-| 7 | Drive for a team in every region | Career offers and region IDs |
-| 8 | Enter a Hall of Fame ranking | Career rankings |
-| 9 | Unlock the license above the regional tiers | Career license transition |
-| 10 | Finish a first race | Initial DRIG milestone, ordinary circuit races |
-| 11 | Purchase a first vehicle | Career transaction |
-| 12 | Maximize reputation in a race | Career payout and difficulty; confirm difficulty requirement |
-| 13 | Fill the sponsorship slots | Career sponsorship state |
-| 14 | Win with manual shifting | Classification and gearbox setting for the run |
-| 15 | Win a whole event without touching rivals | Event result and contacts across rounds |
-| 16 | Win a twelve-car race from the last grid slot | Starting slot and classified win |
-| 17 | Cover 750 mi in one vehicle | Per-car odometer |
-| 18 | Cover 500 mi across vehicles | Total odometer |
-| 19 | Reach 1,000 mi total | Total odometer |
-| 20 | Win the first head-to-head contest | Career event subtype and classification |
-| 21 | Upgrade to a better-ranked teammate | Compare contracts at the recruitment transition |
-| 22 | Recover with Flashback and go on to win | Implemented for ordinary circuit races |
-| 23 | Accumulate twenty rollovers | Debounced rollover count |
-| 24 | Finish a full lap ahead of the field | Race progress at finish |
-| 25 | Put a competitor a lap down | Progress comparison during live racing |
-| 26 | Outlast all rivals in the derby | Derby elimination and event result |
-| 27 | Finish a Le Mans 24-hour event | Le Mans event completion |
-| 28 | Keep a drift going for five seconds | Continuous drift duration |
-| 29 | Afford the Murciélago GTR | Career bank balance and new-car price |
-| 30 | Make a profit on a vehicle sale | Actual purchase and sale prices |
-| 31 | Race at all venues | Venue set and career/race history |
-| 32 | Lead the individual career rankings | Driver standings |
-| 33 | Lead the team rankings | Team standings |
-| 34 | Go below 1:30 on the full Okatama layout | Exact route and legal lap time |
-| 35 | Win the complete set of event trophies | Career event flags and scope |
-| 36 | Race at each city venue | City venue set and race history |
-| 37 | Put both teammates in the top two at the global tier | Career tier and team results |
-| 38 | Beat the benchmark lap | Authored benchmark and valid lap |
-| 39 | Reach 200 mph in a career race | Validated player speed and career mode |
-| 40 | Win Touge on the highest difficulty | Two-run classification and difficulty |
-| 41 | Take the finish in reverse while leading | Signed vehicle speed/gear and position at crossing |
-| 42 | Win all rounds of a multi-race event | Per-round classifications |
-| 43 | Win the Le Mans endurance race in Pro Mode | Le Mans result and Pro Mode support |
-| 44 | Take a first race victory | Initial DRIG milestone, ordinary circuit races |
-| 45 | Secure the team's first event victory | Career team result |
-| 46 | Reach Elite in ranked online racing | Requires a DRIG multiplayer ranking equivalent |
-| 47 | Reach the top rank online | Requires a DRIG multiplayer ranking equivalent |
-| 48 | Defeat a developer or a player who inherited the marker | Requires multiplayer and a new lineage design |
-| 49 | Record a first ranked online win | Requires ranked multiplayer |
-| 50 | Log five ranked online wins | Requires ranked multiplayer |
-| 51 | Reach a 99× drift chain in an 8 Ball Pack vehicle | DLC vehicle IDs and combo counter |
-| 52 | Cover more than 250 mi in one car from that pack | DLC vehicle IDs and per-car odometer |
-| 53 | Win from the rear in a pack car while driving cleanly | DLC vehicle, starting slot, contacts and result |
-| 54 | Win online in every vehicle from the pack | Requires multiplayer and the DLC roster |
+## Xbox 360 reference and DRIG events
+
+The Xbox numbers follow the GameFAQs list order. Each **Xbox** link opens the original title and
+condition in that list, and each **Icon** link points to its image reference. The artwork can also
+be browsed in the [XboxAchievements gallery](https://www.xboxachievements.com/game/race-driver-grid/achievements/)
+or the [Exophase listing](https://www.exophase.com/game/grid-xbox-360/achievements/).
+
+The first 50 entries are from the base game (1,000 G). Entries 51–54 are from the 8 Ball Pack
+(100 G). Xbox gamerscore and RecompLauncher points use separate scales. The three implemented
+events are in the [RecompLauncher test set](recomplauncher-achievements.json). Planned event
+names and titles are for DRIG's implementation. Format 1 of RecompLauncher displays a standard
+star for each achievement. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md).
+
+| Xbox | DRIG title | DRIG event | Xbox G | Unlock condition | DRIG status or dependency | Xbox icon |
+|---:|---|---|---:|---|---|---|
+| [1](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Spin%20%26%20Win) | Spin Recovery | `win-after-full-spin` | 10 | Win after spinning a full turn | Planned. Orientation history and classified win | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/1.png) |
+| [2](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Airborne) | One Second Clear | `airtime-one-second` | 15 | Stay off the ground for longer than a second | Planned. Wheel contact timer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/2.png) |
+| [3](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Road%20Block) | Chain Reaction | `multi-car-pileup` | 10 | Take part in a multi-car pileup | Planned. Group collision by time and participants | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/3.png) |
+| [4](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Car%20Wreck) | Beyond Repair | `severe-car-damage` | 5 | Cause severe damage to the player car | Planned. Confirm damage threshold | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/4.png) |
+| [5](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Combo%20King) | Fifty Deep | `drift-chain-50` | 20 | Reach a 50× drift chain | Planned. Combo counter | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/5.png) |
+| [6](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gotta%20Drive%20%27Em%20All) | Full Garage Tour | `drive-base-roster` | 30 | Drive the full original car roster | Planned. Per-car history and confirmed base roster | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/6.png) |
+| [7](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Driver%20for%20Hire) | Three Regions, Three Teams | `race-for-teams-in-every-region` | 10 | Drive for a team in every region | Planned. Career offers and region IDs | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/7.png) |
+| [8](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=When%20Will%20I%20Be%20Famous%3F) | Hall of Fame Debut | `enter-hall-of-fame` | 20 | Enter a Hall of Fame ranking | Planned. Career rankings | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/8.png) |
+| [9](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Global%20License) | International Clearance | `unlock-global-license` | 20 | Unlock the license above the regional tiers | Planned. Career license transition | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/9.png) |
+| [10](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=New%20Kid%20on%20the%20Block) | New Kid on the Block | `first-classified-finish` | 5 | Finish a first race | Implemented for ordinary circuit races | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/10.png) |
+| [11](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Wheels) | Keys in Hand | `first-career-car-purchase` | 5 | Purchase a first vehicle | Planned. Career transaction | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/11.png) |
+| [12](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Full%20Rep) | Maximum Reputation | `max-race-reputation` | 10 | Maximize reputation in a race | Planned. Career payout and difficulty; confirm difficulty requirement | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/12.png) |
+| [13](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Corporate%20Power) | Sponsor Roster Filled | `fill-sponsor-slots` | 10 | Fill the sponsorship slots | Planned. Career sponsorship state | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/13.png) |
+| [14](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Stick%20Shift) | Manual Mode Victory | `win-with-manual-gears` | 10 | Win with manual shifting | Planned. Classification and gearbox setting for the run | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/14.png) |
+| [15](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gentleman%20Driver) | Contact-Free Event Win | `win-event-without-rival-contact` | 30 | Win a whole event without touching rivals | Planned. Event result and contacts across rounds | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/15.png) |
+| [16](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hard%20Charger) | Twelfth to First | `win-from-last-in-twelve-car-grid` | 20 | Win a twelve-car race from the last grid slot | Planned. Starting slot and classified win | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/16.png) |
+| [17](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=High%20Mileage) | One Car, 750 Miles | `drive-750-miles-in-one-car` | 30 | Cover 750 mi in one vehicle | Planned. Per-car odometer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/17.png) |
+| [18](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Short%20Haul) | Across 500 Miles | `drive-500-miles-total` | 30 | Cover 500 mi across vehicles | Planned. Total odometer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/18.png) |
+| [19](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Long%20Haul) | Across 1,000 Miles | `drive-1000-miles-total` | 40 | Reach 1,000 mi total | Planned. Total odometer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/19.png) |
+| [20](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Head%202%20Head) | First Duel Victory | `first-career-head-to-head-win` | 30 | Win the first head-to-head contest | Planned. Career event subtype and classification | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/20.png) |
+| [21](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hire%20%26%20Fire) | Teammate Upgrade | `hire-higher-ranked-teammate` | 10 | Upgrade to a better-ranked teammate | Planned. Compare contracts at the recruitment transition | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/21.png) |
+| [22](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Flashback%20%26%20Win) | Flashback & Win | `flashback-circuit-win` | 5 | Recover with Flashback and go on to win | Implemented for ordinary circuit races | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/22.png) |
+| [23](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Rolling) | Twenty Rollovers | `roll-over-20-times` | 10 | Accumulate twenty rollovers | Planned. Debounced rollover count | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/23.png) |
+| [24](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Sunday%20Drivers) | A Lap Ahead | `win-a-lap-clear` | 30 | Finish a full lap ahead of the field | Planned. Race progress at finish | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/24.png) |
+| [25](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=You%20Again%3F) | Put a Rival a Lap Down | `lap-a-rival` | 20 | Put a competitor a lap down | Planned. Progress comparison during live racing | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/25.png) |
+| [26](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Last%20Man%20Standing) | Derby Survivor | `win-demolition-derby` | 20 | Outlast all rivals in the derby | Planned. Derby elimination and event result | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/26.png) |
+| [27](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Rookie) | Le Mans Finisher | `finish-le-mans-endurance` | 15 | Finish a Le Mans 24-hour event | Planned. Le Mans event completion | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/27.png) |
+| [28](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Drifting) | Five-Second Slide | `drift-five-seconds` | 10 | Keep a drift going for five seconds | Planned. Continuous drift duration | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/28.png) |
+| [29](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Filthy%20Rich) | Murciélago Within Reach | `afford-murcielago-gtr` | 25 | Afford the Murciélago GTR | Planned. Career bank balance and new-car price | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/29.png) |
+| [30](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Power%20Seller) | Sell for a Profit | `sell-car-for-profit` | 25 | Make a profit on a vehicle sale | Planned. Actual purchase and sale prices | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/30.png) |
+| [31](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Globe%20Hopper) | Every Venue | `race-at-every-venue` | 30 | Race at all venues | Planned. Venue set and career/race history | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/31.png) |
+| [32](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20the%20Tree) | Lead the Driver Standings | `lead-career-driver-standings` | 35 | Lead the individual career rankings | Planned. Driver standings | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/32.png) |
+| [33](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20Team%20Leaderboard) | Lead the Team Standings | `lead-career-team-standings` | 35 | Lead the team rankings | Planned. Team standings | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/33.png) |
+| [34](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Record%20Breaker) | Okatama Under 1:30 | `okatama-full-under-90-seconds` | 10 | Go below 1:30 on the full Okatama layout | Planned. Exact route and legal lap time | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/34.png) |
+| [35](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Seasoned%20Pro) | Complete Trophy Cabinet | `win-all-career-event-trophies` | 30 | Win the complete set of event trophies | Planned. Career event flags and scope | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/35.png) |
+| [36](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=City%20Slicker) | Every City Circuit | `race-at-every-city-venue` | 20 | Race at each city venue | Planned. City venue set and race history | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/36.png) |
+| [37](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=1st%20and%202nd%20at%20Global) | Global Team One-Two | `finish-team-one-two-at-global-tier` | 25 | Put both teammates in the top two at the global tier | Planned. Career tier and team results | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/37.png) |
+| [38](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hot%20Lap) | Beat the Benchmark | `beat-authored-lap-benchmark` | 20 | Beat the benchmark lap | Planned. Authored benchmark and valid lap | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/38.png) |
+| [39](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Speed%20Demon) | 200 mph in Career | `career-reach-200-mph` | 10 | Reach 200 mph in a career race | Planned. Validated player speed and career mode | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/39.png) |
+| [40](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Touge%20King) | Highest-Difficulty Touge Win | `win-touge-on-highest-difficulty` | 20 | Win Touge on the highest difficulty | Planned. Two-run classification and difficulty | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/40.png) |
+| [41](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Back%20To%20Front) | Win in Reverse | `win-crossing-line-in-reverse` | 10 | Take the finish in reverse while leading | Planned. Signed vehicle speed/gear and position at crossing | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/41.png) |
+| [42](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Winning%20Streak) | Clean Sweep of Rounds | `win-every-event-round` | 15 | Win all rounds of a multi-race event | Planned. Per-round classifications | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/42.png) |
+| [43](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Legend) | Le Mans Pro Victory | `win-le-mans-in-pro-mode` | 30 | Win the Le Mans endurance race in Pro Mode | Blocked on Pro Mode. Le Mans result and Pro Mode support | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/43.png) |
+| [44](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Win%21) | First Win! | `first-circuit-win` | 10 | Take a first race victory | Implemented for ordinary circuit races | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/44.png) |
+| [45](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Team%20Win) | Team's First Event Win | `first-career-team-event-win` | 20 | Secure the team's first event victory | Planned. Career team result | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/45.png) |
+| [46](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Online%20Elite) | Elite Online Rank | `reach-elite-online-rank` | 30 | Reach Elite in ranked online racing | Blocked on multiplayer. Requires a DRIG multiplayer ranking equivalent | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/46.png) |
+| [47](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Online%20Legend) | Online Ranking Summit | `reach-top-online-rank` | 50 | Reach the top rank online | Blocked on multiplayer. Requires a DRIG multiplayer ranking equivalent | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/47.png) |
+| [48](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Beat%20Codies) | Defeat a Marked Rival | `beat-marked-online-opponent` | 30 | Defeat a developer or a player who inherited the marker | Blocked on multiplayer. Requires multiplayer and a new lineage design | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/48.png) |
+| [49](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Xbox%20LIVE%20Win) | Ranked Win Debut | `first-ranked-online-win` | 10 | Record a first ranked online win | Blocked on multiplayer. Requires ranked multiplayer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/49.png) |
+| [50](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Five%20Xbox%20LIVE%20Wins) | Five Ranked Victories | `five-ranked-online-wins` | 30 | Log five ranked online wins | Blocked on multiplayer. Requires ranked multiplayer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/50.png) |
+| [51](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Drift%20Master) | 8 Ball: 99× Combo | `8-ball-drift-chain-99` | 25 | Reach a 99× drift chain in an 8 Ball Pack vehicle | Planned, 8 Ball Pack. DLC vehicle IDs and combo counter | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/51.png) |
+| [52](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gas%20Guzzler) | 8 Ball: 250 Miles in One Car | `8-ball-drive-over-250-miles-in-one-car` | 25 | Cover more than 250 mi in one car from that pack | Planned, 8 Ball Pack. DLC vehicle IDs and per-car odometer | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/52.png) |
+| [53](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Clean%20Passing) | 8 Ball: Clean Win from the Back | `8-ball-clean-win-from-last` | 25 | Win from the rear in a pack car while driving cleanly | Planned, 8 Ball Pack. DLC vehicle, starting slot, contacts and result | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/53.png) |
+| [54](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Jack%20of%20All%20Trades) | 8 Ball: Online Roster Sweep | `8-ball-win-online-in-every-car` | 25 | Win online in every vehicle from the pack | Blocked on multiplayer. Requires multiplayer and the DLC roster | [Icon](https://gamefaqs.gamespot.com/a/achievement/47717/54.png) |
 
 ## Current implementation
 

@@ -195,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1185](log/F1185.md) | 2026-12-08 | Document the 54 Xbox achievement references |
 | [F1184](log/F1184.md) | 2026-12-08 | Connect DRIG achievements to RecompLauncher |
 | [F1183](log/F1183.md) | 2026-12-07 | Shared timeline light buffers: Le Mans 24 from 17–22 to 47–50 FPS |
 | [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
@@ -254,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1128](log/F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
 | [F1127](log/F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 | [F1126](log/F1126.md) | 2026-12-03 | Build lock queue under PowerShell 7 |
-| [F1125](log/F1125.md) | 2026-12-02 | Run GPU tests alone under nextest |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
