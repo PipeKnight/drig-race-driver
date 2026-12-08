@@ -1608,6 +1608,7 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     let _ = DATA_DIR.set(dir);
     let _ = DIAGNOSTICS.set(settings.diagnostics.clone());
     let _ = MODS_DIR.set(settings.mods.clone());
+    crate::achievements::launcher::start(data_dir());
     Ok(settings)
 }
 

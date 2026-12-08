@@ -1,53 +1,45 @@
 # DRIG achievements in RecompLauncher
 
-Use the RecompStore developer hub to publish the achievement list on DRIG's RecompLauncher page. See step 4 of the [achievement plan](ACHIEVEMENTS.md) for the Xbox 360 reference and integration plan.
+Use the RecompStore developer hub to publish the achievement list on DRIG's RecompLauncher page.
 
-## Current support
+DRIG saves achievements in the player's data directory and shows new unlocks on the race results screen. When launched from RecompLauncher, DRIG also sends the events over the `RL_SESSION` channel. The transport is a named pipe on Windows, a Unix socket on macOS and Linux, and a loopback TCP connection authenticated with the key in the launch intent on Android.
 
-- DRIG awards three achievements in circuit races, saves them locally, and shows new unlocks on the results screen.
-- RecompLauncher passes the `RL_SESSION` channel when it launches a game. The game must connect and send events before the launcher can award the listed achievements. The [game-side integration](https://github.com/PipeKnight/drig-race-driver/pull/107) is in review. See the [RecompAchievements specification](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
-- RecompLauncher's achievement service is currently in alpha.
+## Reference catalogue
 
-## Developer hub setup
+The [complete JSON catalogue](recomplauncher-achievements.json) contains 54 entries in GameFAQs
+order, including the original titles, descriptions, and Xbox gamerscore. The [CSV](gamefaqs-achievements/achievements.csv)
+maps all 54 entries to the original PNGs preserved in this repository. Format 1 uses a standard
+star instead of the PNGs.
 
-1. Sign in to the [RecompStore developer hub](https://recompstore.com/hub).
-2. Claim DRIG using the project ID `drig-race-driver`.
-3. Open **PC recomps → Achievements** and create a draft list.
-4. Use the JSON from the integration branch when testing a build from that branch. The example below documents the three original DRIG milestones. If the form asks for fields individually, enter the numeric ID and event string separately.
-5. The owner recorded permission to use the original Xbox titles, descriptions and icons. See the [Xbox reference and implementation plan](ACHIEVEMENTS.md). Format 1 of RecompLauncher uses one standard star for achievements.
-6. Test the list with a compatible build before submitting it for review. If the hub has no Achievements section, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or its Discord.
-7. Once published, confirm that three achievements appear on DRIG's RecompLauncher page.
+The [full format-1 JSON](recomplauncher-achievements-format1.json) keeps the 54 IDs, event names,
+titles and descriptions, but rounds the Xbox score to the closest of **5, 10, 25, or 50**.
+The changes are 15 → 10, 20 → 25, 30 → 25, 35 → 25 and 40 → 50; no score in this
+catalogue is exactly between two allowed values. The Xbox reference is unchanged.
 
-## Example event list
+**Do not publish the full list yet.** DRIG only emits three of the listed events, so the other
+51 cannot unlock today. Use the three-entry smoke-test payload for a playable draft.
 
-```json
-{
-  "format": 1,
-  "game": "drig-race-driver",
-  "source": "events",
-  "achievements": [
-    { "id": 1, "event": "first-classified-finish", "title": "Across the Stripe",
-      "description": "Finish a circuit race classified against opponents.", "points": 10 },
-    { "id": 2, "event": "first-circuit-win", "title": "Clear Air",
-      "description": "Win a circuit race.", "points": 25 },
-    { "id": 3, "event": "flashback-circuit-win", "title": "Second Chance",
-      "description": "Win a circuit race after using a Flashback.", "points": 25 }
-  ]
-}
-```
+## Upload the test set
 
-| ID | Event | Title | Unlock condition | Points |
+RecompLauncher's achievement service is currently in alpha.
+
+1. Sign in to the [RecompStore developer hub](https://recompstore.com/hub) and claim `drig-race-driver`.
+2. Under **PC recomps → Achievements**, create a list, paste the [DRIG test JSON](recomplauncher-achievements-smoke.json), and save it as a draft. If the section is unavailable, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or the project's Discord.
+3. Test the draft with a DRIG build that supports `RL_SESSION`. After testing, set `versions` to the version of the first public release that includes the client and submit the list for review. The draft JSON omits `versions` so it can be tested with local builds.
+4. After publication, confirm that all three entries appear in the **Achievements** tab for DRIG.
+
+RecompLauncher stores unlocks by numeric `id`. DRIG sends the string in `event`. Keep both stable after publication. The three titles and point values follow the [Xbox 360 reference](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements), and their descriptions reflect the race conditions implemented in DRIG. The project owner recorded permission to use the Xbox achievement names, descriptions and icons. Format 1 uses the same star for every achievement. The [full 54-entry reference](ACHIEVEMENTS.md#xbox-360-reference-and-drig-events) also records the planned events and links the archived original icons. The [RecompAchievements specification](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md) defines the upload format and channel.
+
+| ID | Title | Event | DRIG unlock condition | Points |
 |---:|---|---|---|---:|
-| 1 | `first-classified-finish` | Across the Stripe | First classified finish in a circuit race against opponents | 10 |
-| 2 | `first-circuit-win` | Clear Air | First circuit race win | 25 |
-| 3 | `flashback-circuit-win` | Second Chance | Win a circuit race after using Flashback | 25 |
+| 1 | New Kid on the Block | `first-classified-finish` | Finish a circuit race against opponents with a classified result | 5 |
+| 2 | First Win! | `first-circuit-win` | Win a circuit race against opponents | 10 |
+| 3 | Flashback & Win | `flashback-circuit-win` | Win a circuit race against opponents after using Flashback | 5 |
 
-The specification allows 5, 10, 25 or 50 points. Descriptions and points can be adjusted. Keep published numeric IDs and event strings stable. The hub may ask for additional fields.
+## Test in game
 
-## For players
-
-Launch a compatible DRIG build from RecompLauncher to use the integration. A standalone launch still awards and stores local achievements.
-
-## Verification
-
-Test the game with the launcher, without the launcher, and after a dropped connection. Step 5 of the [achievement plan](ACHIEVEMENTS.md) describes the verification. Give new achievements their own numeric IDs and event strings.
+- Use a separate player profile. Launch DRIG from RecompLauncher and finish a regular Race Day circuit race against opponents. For a test with one new unlock per race, finish the first race below first place, win the next race without using Flashback, then win after using Flashback. Check the unlocks against the table.
+- Launch DRIG directly with the same data directory and check that local achievements still work. When that directory is used in the next launcher session, existing unlocks are imported as **Casual**. A new qualifying finish in a live session can promote an unlock to **Ranked** under the launcher's rules.
+- To test a dropped connection, stop the test channel, finish a qualifying race, then reopen the channel at the same endpoint. DRIG saves the unlock locally and retries queued events when the connection resumes in the same process. If the game exits first, the saved unlock is imported in the next session.
+- Use `GRID_ACHIEVEMENTS_CHECK=1` for local diagnostics. Races run with this switch award local achievements and send no live unlocks to RecompLauncher.
+- On Android, use a RecompLauncher build with achievements support and start DRIG from a closed state so it receives the channel in its launch intent. Test both a fresh launch and relaunching after closing the game.
