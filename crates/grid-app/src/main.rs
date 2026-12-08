@@ -1474,8 +1474,8 @@ fn scene_app(
                 geometry_pixel = Some(pixel);
             }
             "--car-reflections" => {
-                graphics.car_reflections = car_reflections::Level::parse(&args.next().unwrap_or_default())
-                    .ok_or("--car-reflections needs off, static, original, high or ultra")?;
+                graphics.car_reflections = Some(car_reflections::Level::parse(&args.next().unwrap_or_default())
+                    .ok_or("--car-reflections needs off, static, original, high or ultra")?);
             }
             "--probe-update" => {
                 graphics.moving_probe = match args.next().as_deref() {
@@ -3183,16 +3183,20 @@ fn scene_app(
         body_occlusion::prepare(&car, &field)?
     } else { body_occlusion::Prepared::default() };
     // The track's static map is drawn with the track, as the water's cubes;
-    // the opt-in local probe and the paint pilot replace it.
+    // the opt-in local probe and the paint pilot replace it. A race that names
+    // no level takes the adapter's default there (owner, 7 December 2026),
+    // and none elsewhere; a headless run has no adapter and keeps the map.
+    let track_cube = track
+        && !collision
+        && graphics.source_land
+        && graphics.reflection_mode != 3
+        && graphics.paint_environment <= 0.;
     let car_reflections_level = match graphics.car_reflections {
-        car_reflections::Level::Static
-            if !(track && !collision && graphics.source_land)
-                || graphics.reflection_mode == 3
-                || graphics.paint_environment > 0. =>
-        {
-            car_reflections::Level::Off
-        }
-        level => level,
+        None if !track_cube => car_reflections::Level::Off,
+        None if headless => car_reflections::Level::Static,
+        None => car_reflections::Level::automatic(),
+        Some(car_reflections::Level::Static) if !track_cube => car_reflections::Level::Off,
+        Some(level) => level,
     };
     let reflection_masks = if car_reflections_level != car_reflections::Level::Off {
         car_reflection_overlay::Masks::prepare(&root, &car, &field)
@@ -4101,6 +4105,9 @@ fn scene_app(
     car_reflections::install(
         &mut app, car_reflections_level, &root, &route, reference_vehicle, forward_track,
     );
+    if graphics.car_reflections.is_none() && track_cube && !headless {
+        app.add_systems(Startup, car_reflections::report_adapter);
+    }
     if car_reflections_level != car_reflections::Level::Off {
         let source_route = (track && !collision && !headless && graphics.enhanced() && graphics.track_grade)
             .then_some((root.as_path(), &route));

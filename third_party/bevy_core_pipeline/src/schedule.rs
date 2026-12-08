@@ -16,6 +16,8 @@ use bevy_ecs::{
     entity::EntityHashSet,
     prelude::*,
     schedule::{InternedScheduleLabel, IntoScheduleConfigs, Schedule, ScheduleLabel, SystemSet},
+    // DRIG patch (CAR_REFLECTIONS 4.7)
+    schedule::SingleThreadedExecutor,
 };
 #[cfg(feature = "trace")]
 use bevy_log::info_span;
@@ -27,6 +29,8 @@ use bevy_render::{
         RenderPassDescriptor, StoreOp,
     },
     renderer::{CurrentView, PendingCommandBuffers, RenderDevice, RenderQueue},
+    // DRIG patch (CAR_REFLECTIONS 4.7)
+    renderer::{view_encoder_enabled, ViewEncoder},
     view::ExtractedWindows,
 };
 
@@ -62,6 +66,11 @@ impl Core3d {
             auto_insert_apply_deferred: false,
             ..Default::default()
         });
+        // DRIG patch (CAR_REFLECTIONS 4.7): the shared view encoder needs the
+        // systems to run in their apply order.
+        if view_encoder_enabled() {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        }
 
         schedule.configure_sets((Prepass, MainPass, EarlyPostProcess, PostProcess).chain());
 
@@ -101,6 +110,11 @@ impl Core2d {
             auto_insert_apply_deferred: false,
             ..Default::default()
         });
+        // DRIG patch (CAR_REFLECTIONS 4.7): the shared view encoder needs the
+        // systems to run in their apply order.
+        if view_encoder_enabled() {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        }
 
         schedule.configure_sets((Prepass, MainPass, EarlyPostProcess, PostProcess).chain());
 
@@ -197,7 +211,24 @@ pub fn camera_driver(world: &mut World) {
             let _span =
                 bevy_log::info_span!("camera_schedule", camera = root_view.to_string()).entered();
 
+            // DRIG patch (CAR_REFLECTIONS 4.7): one shared command encoder
+            // for the camera's render systems, only in the core schedules,
+            // which then run their systems one by one in their apply order
+            // (single-threaded executor, `base_schedule`).
+            let shared = view_encoder_enabled()
+                && (schedule == Core3d.intern() || schedule == Core2d.intern())
+                && world.contains_resource::<ViewEncoder>();
+            if shared {
+                world.resource::<ViewEncoder>().begin();
+            }
+
             world.run_schedule(schedule);
+
+            if shared {
+                world.resource_scope(|world, mut pending: Mut<PendingCommandBuffers>| {
+                    world.resource::<ViewEncoder>().end(&mut pending);
+                });
+            }
         }
     }
     world.remove_resource::<CurrentView>();

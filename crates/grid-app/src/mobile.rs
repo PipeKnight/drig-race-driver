@@ -187,15 +187,21 @@ pub fn init_threads() {
     if split || forced.is_some() || threads != bevy_compute_threads(cores) {
         log_line!("mobile_threads version=1 cores={cores} compute={threads}");
     }
-    // The preset finishes the render systems' command encoders together on
-    // the compute pool (phone pair 6, F965: render thread 25.8 -> 21.6 ms,
-    // FPS median 35 -> 40, docs/ANDROID_CPU.md 5);
-    // `GRID_BEVY_PARALLEL_FINISH=0` turns it off, `=1` on the desktop.
-    bevy::render::renderer::set_parallel_finish_default(enabled());
-    if enabled() {
-        let on = bevy::render::renderer::parallel_finish_enabled();
-        log_line!("parallel_finish version=1 on={on}");
-    }
+    // Every platform finishes the render systems' command encoders together
+    // on the compute pool: phone pair 6 (F965: render thread 25.8 -> 21.6 ms,
+    // FPS median 35 -> 40, docs/ANDROID_CPU.md 5) and the desktop
+    // (CAR_REFLECTIONS 4.6: RTX 4070 Donington static 106 -> 133 FPS,
+    // pixel-identical frames); `GRID_BEVY_PARALLEL_FINISH=0` turns it off.
+    bevy::render::renderer::set_parallel_finish_default(true);
+    let on = bevy::render::renderer::parallel_finish_enabled();
+    log_line!("parallel_finish version=1 on={on}");
+    // Every platform records each camera's render systems into one command
+    // encoder (CAR_REFLECTIONS 4.7: about fourteen encoders per view became
+    // one); Core3d and Core2d then run single-threaded, which the phone
+    // already chose (F983). `GRID_BEVY_VIEW_ENCODER=0` turns it off.
+    bevy::render::renderer::set_view_encoder_default(true);
+    let shared = bevy::render::renderer::view_encoder_enabled();
+    log_line!("view_encoder version=1 on={shared}");
 }
 
 fn init_compute_pool(threads: usize) {

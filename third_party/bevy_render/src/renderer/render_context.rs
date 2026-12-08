@@ -142,6 +142,95 @@ struct RenderContextStateInner {
     command_encoder: Option<CommandEncoder>,
     command_buffers: Vec<CommandBuffer>,
     render_device: Option<RenderDevice>,
+    // DRIG patch (CAR_REFLECTIONS 4.7): `command_encoder` is the view's shared
+    // encoder, taken from [`ViewEncoder`] for this run of the system.
+    borrowed: bool,
+}
+
+/// DRIG patch (CAR_REFLECTIONS 4.7): whether the render systems of one
+/// camera schedule record into one shared command encoder (see
+/// [`ViewEncoder`]): `GRID_BEVY_VIEW_ENCODER`, read once; `1` means on, any
+/// other value off. Without the variable the value of
+/// [`set_view_encoder_default`] applies, off unless the app set it.
+pub fn view_encoder_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("GRID_BEVY_VIEW_ENCODER") {
+        Ok(value) => value.trim() == "1",
+        Err(_) => VIEW_ENCODER_DEFAULT.load(std::sync::atomic::Ordering::Relaxed),
+    })
+}
+
+static VIEW_ENCODER_DEFAULT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// DRIG patch (CAR_REFLECTIONS 4.7): the shared view encoder when
+/// `GRID_BEVY_VIEW_ENCODER` is not set. Call it before the render app runs.
+pub fn set_view_encoder_default(on: bool) {
+    VIEW_ENCODER_DEFAULT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[derive(Default)]
+struct ViewEncoderInner {
+    active: bool,
+    open: Option<CommandEncoder>,
+    items: Vec<PendingItem>,
+}
+
+/// DRIG patch (CAR_REFLECTIONS 4.7): one command encoder for all render
+/// systems of a camera schedule. Upstream gives every render system its own
+/// encoder, so each view costs about fourteen encoders, finishes and
+/// submitted command buffers, each with wgpu's fixed per-buffer work. While
+/// [`ViewEncoder::begin`] is in force, [`RenderContext`] records into the
+/// view's open encoder and hands it back when the system returns;
+/// [`RenderContext::add_command_buffer`] closes it in front of the added
+/// buffer, so the order of commands is upstream's as long as the systems run
+/// in their apply order: the camera driver begins it only for a schedule with
+/// the single-threaded executor. [`ViewEncoder::end`] queues the view's
+/// commands for submission.
+#[derive(Resource)]
+pub struct ViewEncoder(WgpuWrapper<std::sync::Mutex<ViewEncoderInner>>);
+
+impl Default for ViewEncoder {
+    fn default() -> Self {
+        Self(WgpuWrapper::new(std::sync::Mutex::default()))
+    }
+}
+
+impl ViewEncoder {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ViewEncoderInner> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts a camera schedule's shared encoder.
+    pub fn begin(&self) {
+        self.lock().active = true;
+    }
+
+    /// Whether a camera schedule's shared encoder is in force.
+    pub fn is_active(&self) -> bool {
+        self.lock().active
+    }
+
+    /// Ends the shared encoder and queues its commands in order.
+    pub fn end(&self, pending: &mut PendingCommandBuffers) {
+        let mut inner = self.lock();
+        inner.active = false;
+        let open = inner.open.take();
+        let mut items = core::mem::take(&mut inner.items);
+        drop(inner);
+        if let Some(encoder) = open {
+            items.push(PendingItem::Encoder(encoder));
+        }
+        for item in items {
+            match item {
+                PendingItem::Buffer(buffer) => pending.push([buffer]),
+                PendingItem::Encoder(encoder) if parallel_finish_enabled() => {
+                    pending.push_unfinished(encoder);
+                }
+                PendingItem::Encoder(encoder) => pending.push([encoder.finish()]),
+            }
+        }
+    }
 }
 
 /// A resource that holds the current render context state, including command encoder and command buffers.
@@ -221,12 +310,39 @@ pub struct RenderContext<'w, 's> {
     state: Deferred<'s, RenderContextState>,
     render_device: Res<'w, RenderDevice>,
     diagnostics_recorder: Option<Res<'w, DiagnosticsRecorder>>,
+    // DRIG patch (CAR_REFLECTIONS 4.7)
+    view_encoder: Option<Res<'w, ViewEncoder>>,
+}
+
+// DRIG patch (CAR_REFLECTIONS 4.7): a system's borrowed view encoder goes
+// back to the view when the system returns.
+impl Drop for RenderContext<'_, '_> {
+    fn drop(&mut self) {
+        if !self.state.0.borrowed {
+            return;
+        }
+        self.state.0.borrowed = false;
+        let encoder = self.state.0.command_encoder.take();
+        if let Some(view) = &self.view_encoder {
+            view.lock().open = encoder;
+        }
+    }
 }
 
 impl<'w, 's> RenderContext<'w, 's> {
     fn ensure_device(&mut self) {
         if self.state.0.render_device.is_none() {
             self.state.0.render_device = Some(self.render_device.clone());
+        }
+        // DRIG patch (CAR_REFLECTIONS 4.7): borrow the view's encoder.
+        if !self.state.0.borrowed && self.state.0.command_encoder.is_none() {
+            if let Some(view) = &self.view_encoder {
+                let mut inner = view.lock();
+                if inner.active {
+                    self.state.0.command_encoder = inner.open.take();
+                    self.state.0.borrowed = true;
+                }
+            }
         }
     }
 
@@ -264,6 +380,21 @@ impl<'w, 's> RenderContext<'w, 's> {
 
     /// Adds a finished command buffer to be submitted later.
     pub fn add_command_buffer(&mut self, command_buffer: CommandBuffer) {
+        // DRIG patch (CAR_REFLECTIONS 4.7): with a view encoder in force the
+        // open encoder closes in front of the buffer, in the view's order.
+        self.ensure_device();
+        if self.state.0.borrowed {
+            self.state.0.borrowed = false;
+            let encoder = self.state.0.command_encoder.take();
+            if let Some(view) = &self.view_encoder {
+                let mut inner = view.lock();
+                if let Some(encoder) = encoder {
+                    inner.items.push(PendingItem::Encoder(encoder));
+                }
+                inner.items.push(PendingItem::Buffer(command_buffer));
+            }
+            return;
+        }
         self.state.flush_encoder();
         self.state.0.command_buffers.push(command_buffer);
     }

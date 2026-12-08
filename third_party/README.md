@@ -103,6 +103,30 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   - Upgrading Bevy: drop it if upstream passes a persistent pipeline cache itself; otherwise
     re-apply the module and the five `pipeline_cache.rs` changes listed above (`drig_disk`,
     `drig_finished`, `drig_cache`).
+- Patched again (CAR_REFLECTIONS 4.7): one command encoder per camera schedule (`ViewEncoder`).
+  - `src/renderer/render_context.rs`: the `ViewEncoder` resource (initialised in `src/lib.rs`,
+    re-exported from `src/renderer/mod.rs` with `view_encoder_enabled` and
+    `set_view_encoder_default`). Between `begin` and `end`, `RenderContext` borrows the view's open
+    encoder on first use (`ensure_device`) and hands it back when the system parameter drops;
+    `add_command_buffer` closes the borrowed encoder in front of the added buffer, in the view's
+    item list, so the command order stays upstream's. `end` queues the items in order (encoders
+    unfinished when the parallel finish is on). `view_encoder_enabled` reads
+    `GRID_BEVY_VIEW_ENCODER` once (`1` on, any other value off; without it the value given to
+    `set_view_encoder_default`, off unless the app sets it; DRIG turns it on on every platform).
+  - `bevy_core_pipeline/src/schedule.rs`: while the switch is on, `Core3d` and `Core2d` run with
+    the single-threaded executor (their systems then run in apply order, as on the phone since
+    F983), and `camera_driver` wraps each run of those two schedules in `begin` and `end`.
+  - Why: upstream gives every render system its own encoder, so each view costs about fourteen
+    encoders, finishes and submitted command buffers, each with wgpu's fixed per-buffer work
+    (an internal transit buffer and tracker merge per submitted buffer). With `original` car
+    reflections a frame has 17 views and about 256 command buffers (21 with the static map).
+  - Test: `crates/grid-app/tests/view_encoder.rs` runs nine chained `RenderContext` systems that
+    mix encoder steps with added buffers, once shared and once upstream, and checks on the GPU that
+    every step ran right after the previous one, with 8 buffers instead of 13. It needs a GPU and
+    runs in prepush's full tier.
+  - Upgrading Bevy: drop it if upstream shares encoders between a view's render systems itself;
+    otherwise re-apply it and check that no render system inside a camera schedule pushes to
+    `PendingCommandBuffers` directly (such a buffer would jump ahead of the view's commands).
 
 ## wgpu-core 29.0.4
 

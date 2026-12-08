@@ -8,11 +8,12 @@
 //! faces are copied into one cube texture.
 //!
 //! Levels as a setting ([`Level`]): the original's 256 per face, 512 and 1024.
-//! Common build; the default is the original's low setting instead, the
-//! track's static map ([`Level::Static`], drawn once at load), unless
-//! `--car-reflections` or `GRID_CAR_REFLECTIONS` names a level (until the
-//! owner has compared them; the shipped hardware_settings_config.xml asks for
-//! six faces of 256).
+//! `--car-reflections` or `GRID_CAR_REFLECTIONS` names a level; without one a
+//! track race takes [`Level::automatic`] (owner, 7 December 2026): the
+//! original's six faces of 256 ([`Level::Original`], what the shipped
+//! hardware_settings_config.xml asks for) on a discrete GPU, the track's
+//! static map ([`Level::Static`], the original's low setting, drawn once at
+//! load) on any other adapter, on Android and on macOS.
 //!
 //! AUTHORED: the downward face is drawn with its objects (the original's face
 //! 3 has no visibility list); the focused car is the player's; the probe
@@ -109,6 +110,89 @@ impl Level {
     }
 }
 
+impl Level {
+    /// The level a track race takes when none is named: [`default_for`] the
+    /// adapter the renderer will pick ([`expected_adapter`]). Decided once per
+    /// process and logged with its reason; [`report_adapter`] logs the
+    /// renderer's actual adapter at startup.
+    pub fn automatic() -> Self {
+        AUTOMATIC
+            .get_or_init(|| {
+                let (adapter, source) = expected_adapter();
+                let level = default_for(adapter);
+                println!(
+                    "car_reflections default={} adapter_type={} source={source}",
+                    level.name(),
+                    adapter.map_or("unknown".into(), |t| format!("{t:?}"))
+                );
+                (level, adapter)
+            })
+            .0
+    }
+}
+
+/// [`Level::automatic`]'s choice and the adapter type it assumed.
+static AUTOMATIC: std::sync::OnceLock<(Level, Option<wgpu::DeviceType>)> = std::sync::OnceLock::new();
+
+/// The default level for a render adapter of this type (owner, 7 December
+/// 2026): the original's dynamic cube on a discrete GPU, the static map on an
+/// integrated, virtual, software or unknown one.
+pub fn default_for(adapter: Option<wgpu::DeviceType>) -> Level {
+    match adapter {
+        Some(wgpu::DeviceType::DiscreteGpu) => Level::Original,
+        _ => Level::Static,
+    }
+}
+
+/// The device type of the adapter the renderer will pick, when it is certain
+/// before the app is built (the race app installs its level while it is
+/// built, before the render device exists in its world), and where that came
+/// from. Android and macOS keep the static map until measured otherwise. The
+/// `WGPU_*` variables that change Bevy's adapter choice leave it unknown;
+/// otherwise the shared Vulkan probe ([`crate::texture_upload`]) answers.
+fn expected_adapter() -> (Option<wgpu::DeviceType>, &'static str) {
+    if cfg!(any(target_os = "android", target_os = "macos", target_os = "ios")) {
+        return (None, "platform");
+    }
+    // Bevy and wgpu read these in every build, so the player build does too.
+    if ["WGPU_BACKEND", "WGPU_ADAPTER_NAME", "WGPU_FORCE_FALLBACK_ADAPTER"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return (None, "wgpu-environment");
+    }
+    let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
+    match crate::texture_upload::certain_vulkan_choice(crate::texture_upload::vulkan_adapter_types(), power) {
+        Some(adapter) => (Some(adapter), "vulkan-probe"),
+        None => (None, "vulkan-probe-uncertain"),
+    }
+}
+
+/// Logs the renderer's actual adapter once the render device exists, and
+/// whether [`Level::automatic`]'s choice fits it (a player report then shows
+/// both). Added for races that take the automatic level.
+pub fn report_adapter(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>) {
+    let (Some(info), Some(&(level, assumed))) = (info, AUTOMATIC.get()) else {
+        return;
+    };
+    let fits = default_for(Some(info.device_type)) == level;
+    println!(
+        "car_reflections adapter=\"{}\" type={:?} backend={:?} default={} assumed={} fits={fits}",
+        info.name,
+        info.device_type,
+        info.backend,
+        level.name(),
+        assumed.map_or("unknown".into(), |t| format!("{t:?}"))
+    );
+    if !fits {
+        eprintln!(
+            "car_reflections: the default {} does not fit this {:?} adapter; --car-reflections names a level",
+            level.name(),
+            info.device_type
+        );
+    }
+}
+
 /// One face camera; the face index in Bevy's cube order (+X, −X, +Y, −Y,
 /// +Z, −Z).
 #[derive(Component, Clone, Copy)]
@@ -153,6 +237,8 @@ const RESELECT: f32 = 2.;
 struct Rotation {
     per_frame: usize,
     frame: usize,
+    /// Face choice by motion (`GRID_REFL_ORDER=motion`) and cut detection.
+    scheduler: slice::Scheduler,
 }
 /// `route_overrides.xml` defaults when the route sets none (0x64C070), and
 /// the clamp of `refmap_dist` (0x62E680).
@@ -164,6 +250,7 @@ const REFMAP_DIST_MAX: f32 = 500.;
 const MAIN_OBJ_SIZE: f32 = 0.004;
 
 pub(crate) mod packed_far;
+pub(crate) mod slice;
 
 /// The route's `refmap_obj_size` and `refmap_dist` (`route_overrides.xml`
 /// `default`), else the engine defaults.
@@ -257,9 +344,12 @@ pub fn install(
         }
         _ => false,
     };
+    let levers = slice::Levers::from_env();
+    levers.log();
+    app.insert_resource(levers);
     packed_far::install(
         app, size, per_frame, ordinary_packed, &root.join(route.file("track.vis")),
-        refmap_size, refmap_dist, current_frame, timeline,
+        refmap_size, refmap_dist, current_frame, timeline, levers,
     );
     let (min_size, far) = match level {
         Level::Original => (refmap_size, refmap_dist),
@@ -308,6 +398,8 @@ pub fn install(
     .insert_resource(Rotation {
         per_frame,
         frame: 0,
+        // The working cube's downward face sees the road.
+        scheduler: slice::Scheduler::new(0.5),
     })
     .add_plugins(ExtractResourcePlugin::<Cube>::default())
     .add_systems(Update, spawn)
@@ -584,9 +676,15 @@ fn follow(
     mut selection: ResMut<Selection>,
     mut rotation: ResMut<Rotation>,
     test: Option<Res<crate::perf_test::PerfTest>>,
+    environment: Res<crate::car_reflection_overlay::Environment>,
+    levers: Res<slice::Levers>,
 ) {
     // The Performance test's `reflections` switch: no face is drawn.
     let off = test.is_some_and(|t| t.active().reflections);
+    // `GRID_REFL_WORKING_IDLE`: nothing samples the working cube while the
+    // materials read the packed near cube alone (packed_far::activate_receiver
+    // wakes these faces in the frame it falls back to them).
+    let idle = levers.working_idle && environment.packed && environment.current_packed.is_none();
     // A replay presents snapshot poses while the live runtime is paused.
     let pose = replay
         .as_deref()
@@ -603,8 +701,17 @@ fn follow(
     let view = viewer.single().ok();
     let frame = rotation.frame;
     rotation.frame += 1;
+    let per_frame = rotation.per_frame;
+    let (step, cut) = rotation.scheduler.moved(centre);
+    let mask = if per_frame < 6 && levers.motion_order {
+        rotation.scheduler.pick(per_frame, step, cut)
+    } else if cut {
+        0b111111
+    } else {
+        (0..6).filter(|&face| drawn(face, frame, per_frame)).fold(0, |mask, face| mask | 1 << face)
+    };
     for (entity, face, mut camera, mut transform, mut exposure) in &mut faces {
-        let drawn = !off && drawn(face.0, frame, rotation.per_frame);
+        let drawn = !off && !idle && mask & 1 << face.0 != 0;
         if camera.is_active != drawn {
             camera.is_active = drawn;
         }
@@ -821,6 +928,16 @@ mod tests {
         assert_eq!(Level::parse("static").map(Level::size), Some(128));
         assert_eq!(Level::default(), Level::Static);
         assert_eq!(Level::parse("2048"), None);
+    }
+
+    #[test]
+    fn a_discrete_gpu_takes_the_original_cube() {
+        use wgpu::DeviceType::*;
+        assert_eq!(default_for(Some(DiscreteGpu)), Level::Original);
+        for other in [IntegratedGpu, VirtualGpu, Cpu, Other] {
+            assert_eq!(default_for(Some(other)), Level::Static, "{other:?}");
+        }
+        assert_eq!(default_for(None), Level::Static);
     }
 
     #[test]

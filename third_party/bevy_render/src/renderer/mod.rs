@@ -9,6 +9,8 @@ pub use render_context::{
 };
 // DRIG patch (F935)
 pub use render_context::{parallel_finish_enabled, set_parallel_finish_default};
+// DRIG patch (CAR_REFLECTIONS 4.7)
+pub use render_context::{set_view_encoder_default, view_encoder_enabled, ViewEncoder};
 pub use render_device::*;
 pub use wgpu_wrapper::WgpuWrapper;
 

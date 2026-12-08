@@ -166,7 +166,7 @@ fn drop_unreachable_dx12(settings: &mut bevy::render::settings::WgpuSettings) {
         return;
     }
     let started = std::time::Instant::now();
-    if cfg!(windows) && !vulkan_cannot_lose(&vulkan_adapter_types(), settings.power_preference) {
+    if cfg!(windows) && !vulkan_cannot_lose(vulkan_adapter_types(), settings.power_preference) {
         println!("render backends: no top-ranked Vulkan adapter, DX12 and indirect-call validation kept");
         return;
     }
@@ -182,15 +182,39 @@ fn drop_unreachable_dx12(settings: &mut bevy::render::settings::WgpuSettings) {
     }
 }
 
-/// Device types of this machine's Vulkan adapters.
-fn vulkan_adapter_types() -> Vec<wgpu::DeviceType> {
-    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-    desc.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(desc);
-    bevy::tasks::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
-        .iter()
-        .map(|a| a.get_info().device_type)
-        .collect()
+/// Device types of this machine's Vulkan adapters, in wgpu's enumeration
+/// order; probed once per process (the backend choice above and the car
+/// reflections' default level, [`crate::car_reflections::Level::automatic`]).
+pub(crate) fn vulkan_adapter_types() -> &'static [wgpu::DeviceType] {
+    static TYPES: std::sync::OnceLock<Vec<wgpu::DeviceType>> = std::sync::OnceLock::new();
+    TYPES.get_or_init(|| {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(desc);
+        bevy::tasks::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
+            .iter()
+            .map(|a| a.get_info().device_type)
+            .collect()
+    })
+}
+
+/// The device type of the adapter `request_adapter` picks when a Vulkan
+/// adapter wins whatever the later backends offer ([`vulkan_cannot_lose`]):
+/// the type ranked first for the power preference, or the first adapter for
+/// `None`. Otherwise another backend may win, and the type is not certain.
+pub(crate) fn certain_vulkan_choice(
+    vulkan: &[wgpu::DeviceType],
+    power: wgpu::PowerPreference,
+) -> Option<wgpu::DeviceType> {
+    use wgpu::{DeviceType, PowerPreference};
+    if !vulkan_cannot_lose(vulkan, power) {
+        return None;
+    }
+    match power {
+        PowerPreference::None => vulkan.first().copied(),
+        PowerPreference::HighPerformance => Some(DeviceType::DiscreteGpu),
+        PowerPreference::LowPower => Some(DeviceType::IntegratedGpu),
+    }
 }
 
 /// wgpu-core `Instance::request_adapter` without a surface lists Vulkan
@@ -944,6 +968,11 @@ mod tests {
         assert!(vulkan_cannot_lose(&[Cpu], None));
         assert!(!vulkan_cannot_lose(&[], None));
         assert!(!vulkan_cannot_lose(&[], HighPerformance));
+        assert_eq!(certain_vulkan_choice(&[IntegratedGpu, DiscreteGpu], HighPerformance), Some(DiscreteGpu));
+        assert_eq!(certain_vulkan_choice(&[IntegratedGpu], HighPerformance), Option::None);
+        assert_eq!(certain_vulkan_choice(&[DiscreteGpu, IntegratedGpu], LowPower), Some(IntegratedGpu));
+        assert_eq!(certain_vulkan_choice(&[Cpu, DiscreteGpu], None), Some(Cpu));
+        assert_eq!(certain_vulkan_choice(&[], None), Option::None);
     }
 
     /// A player's `WGPU_BACKEND=dx12` makes Bevy ask for DX12 alone. Dropping

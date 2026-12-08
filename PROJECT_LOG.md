@@ -195,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
 | [F1188](log/F1188.md) | 2026-12-08 | Add the full RecompLauncher format-1 catalogue |
 | [F1187](log/F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
 | [F1186](log/F1186.md) | 2026-12-08 | Use English for repository documentation |
@@ -254,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1132](log/F1132.md) | 2026-12-02 | Enable macOS Game Mode for DRIG bundles |
 | [F1131](log/F1131.md) | 2026-12-03 | bin_buffer_upload driver crash |
 | [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
-| [F1129](log/F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

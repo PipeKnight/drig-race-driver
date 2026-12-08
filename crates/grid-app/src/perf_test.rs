@@ -475,6 +475,12 @@ fn render_schedules() -> [InternedScheduleLabel; 4] {
 fn set_executors(schedules: &mut Schedules, labels: &[InternedScheduleLabel], single: bool) -> usize {
     let mut changed = 0;
     for &label in labels {
+        // The shared view encoder (CAR_REFLECTIONS 4.7) keeps the core
+        // schedules single-threaded: it needs the systems' apply order.
+        let core = label == bevy::core_pipeline::Core3d.intern() || label == bevy::core_pipeline::Core2d.intern();
+        if !single && core && bevy::render::renderer::view_encoder_enabled() {
+            continue;
+        }
         if let Some(schedule) = schedules.get_mut(label) {
             if single {
                 schedule.set_executor(SingleThreadedExecutor::new());

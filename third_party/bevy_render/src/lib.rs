@@ -392,6 +392,8 @@ impl Plugin for RenderPlugin {
             render_app.init_resource::<RenderScheduleOrder>();
             render_app.init_resource::<RenderAssetBytesPerFrameLimiter>();
             render_app.init_gpu_resource::<renderer::PendingCommandBuffers>();
+            // DRIG patch (CAR_REFLECTIONS 4.7)
+            render_app.init_resource::<renderer::ViewEncoder>();
             render_app.insert_resource(sender);
             render_app.insert_resource(asset_server);
             render_app.insert_resource(RenderState::Initializing);

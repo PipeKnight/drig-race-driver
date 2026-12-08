@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1189](F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
 | [F1188](F1188.md) | 2026-12-08 | Add the full RecompLauncher format-1 catalogue |
 | [F1187](F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
 | [F1186](F1186.md) | 2026-12-08 | Use English for repository documentation |

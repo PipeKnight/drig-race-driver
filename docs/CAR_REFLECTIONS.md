@@ -441,3 +441,111 @@ AUTHORED: the cars on the grid are in the static map (they are in the scene whil
 
 **Next.** The rule needs one of: (1) the per-view render cost cut first (4.3 open items: one encoder per view, indirect parameters built once), then `original` on a discrete GPU; (2) a cheaper dynamic default on a discrete GPU now, such as `original` at 1 or 2 faces per frame (≈73 FPS at 1280x800 on this PC); (3) `static` stays until (1).
 
+
+**Outcome (8 December 2026).** Option (2) and then (1): section 4.6 cuts the views drawn per frame, and 4.7 cuts the cost of each view. The discrete-GPU rule from this section is now the default.
+
+### 4.6 Cheaper dynamic reflections: the levers (8 December 2026)
+
+**Request.** Owner, 8 December 2026: dynamic reflections must not cost this much performance. Apply several optimisations at once that do not visibly worsen the picture. Coordinator's targets on the RTX 4070:
+- Donington 1280x800: the dynamic default within 10–15% of static.
+- Washington: no worse than static minus 15%.
+
+**Where the cost was.** Section 4.3 still applies: `original` draws 17 views per frame:
+- six working cube faces;
+- six packed near faces (`ordinary_packed`);
+- five packed far faces (`packed_far`).
+
+Each view costs a fixed amount of render-schedule CPU, so the cost does not depend on resolution (4.3, 4.5).
+
+**Levers.** Code: `crates/grid-app/src/car_reflections/slice.rs`. Each lever has its own development variable; `0` or `turn` switches that lever alone off.
+
+| Lever (brief) | Setting | Default | What it does |
+|---|---|---|---|
+| 4 fewer views | `GRID_REFL_WORKING_IDLE` | `1` | The six working faces stay idle while the materials sample the packed near cube. They wake in the same frame the receiver falls back to them. |
+| 1 slicing | `GRID_REFL_NEAR_PER_FRAME` | `1` | Packed near faces redrawn per frame (6 is unsliced). The motion scheduler picks the face whose content changed most. |
+| 1, 5 slicing and reuse | `GRID_REFL_FAR_EVERY` | `3` | One packed far face every N frames, so a full far round takes 15 frames. All faces of a round use the heading latched when the round began. |
+| 1 order | `GRID_REFL_ORDER` | `motion` | With fewer than six working faces per frame (`GRID_CAR_REFLECTIONS_FACES`): motion order instead of plain round robin. |
+
+- A sliced cube redraws every face at once when its centre jumps more than 8 m in one frame: a replay seek, a restart, or a change of focused car.
+- The render thread's parallel encoder finish (F935/F965, `GRID_BEVY_PARALLEL_FINISH`) was on only on the phone. It is now on on every platform (`mobile.rs` `init_threads`), because every extra view adds encoders to finish.
+- Levers 3 (less geometry) and 6 (low resolution with mips) are not used:
+  - Resolution does not change the cost (4.5).
+  - The views already draw only the selected objects (4.3).
+
+**FPS.** Same setup as 4.5: release exe, windowed, `auto_no_vsync`, native render height, autopilot, 3000 ticks, two runs in alternating order under the exclusive gpu lock. The table gives median race FPS. Private logs: `local/refl-cheap/fps1`, `fps2`, `fps3`.
+
+| Variant | Donington 1280x800 | Washington 1280x800 |
+|---|---|---|
+| static, no parallel finish (old default) | 94–108 | 85 |
+| original, unsliced (old) | 29–31 | 25 |
+| original + parallel finish | 48 | 38 |
+| + working idle | 44 | 37 |
+| + near 2/frame | 54–55 | 46 |
+| + near 2, far every 2 | 80 | 67 |
+| + near 1, far every 3 | 89–90 | 74 |
+| near 2, far 2, parallel finish | 104 | 100 (one run) |
+| **static + parallel finish** (fps2) | 133 | 104–106 |
+| **default: near 1, far 3, parallel finish** (fps2) | 114 (−14%) | 94–95 (−9%) |
+| near 2, far 2, parallel finish (fps2) | 101–105 (−22%) | 88 (−16%) |
+| final exe, default (fps3) | 96–111 | 93–96 |
+| final exe, static (fps3) | 113–125 | 84–99 |
+| final exe, unsliced original (fps3) | 36–41 | 36–38 |
+
+- Observation: the default reaches the targets in the fps2 pair, at −14% on Donington and −9% on Washington.
+- fps3 ran on the final exe while other agents' jobs were busy on the PC. Its run-to-run spread is ±10%, so its ratios are less reliable than fps2's.
+
+**Look.** All comparisons use matched frames: the same exe, seed, camera and tick.
+- Still crops: private `local/refl-cheap/shots/fin-{don,was,har}-3000-*-{orig,default,static}.png` and the sheets in `local/refl-cheap/sheets/`.
+- Motion: `--motion-capture` of 300 frames at a fixed 60 fps of the chase camera from tick 2800 (`--render-fps 60`), shown every second frame at 30 fps (5 s). Animated WebPs place the variants side by side, the full frame and a car crop:
+  - `local/refl-cheap/anim/{don,was}-full.webp`: original, default, static;
+  - `local/refl-cheap/anim/{don,was}-car.webp`: original, default, static, near 2 + far 2, near 2.
+- Car crop against `original`, mean absolute difference on the 0–255 scale:
+
+  | Variant | Donington mean (max) | Washington mean (max) |
+  |---|---|---|
+  | default | 0.20 (0.29) | 0.07 (0.13) |
+  | near 2 + far 2 | 0.18 | 0.06 |
+  | near 2 | 0.07 | 0.02 |
+  | static | 4.4 | 2.8 |
+
+- Popping: the frame-to-frame change of each variant minus that of `original`, maximum over the sequence. The default stays at or below 0.03 on both tracks; static reaches 0.36. No lag or popping is visible in the WebPs.
+- Verdict: the sliced default looks like `original` in motion. It is more than twenty times closer to it than `static` is.
+
+**Default.** When a race names no level, a discrete GPU takes `original` with these levers (the 4.5 rule); any other adapter, Android and macOS take `static`. `--car-reflections` and `GRID_CAR_REFLECTIONS` always win.
+
+### 4.7 One command encoder per view (8 December 2026)
+
+**Request.** Owner, 8 December 2026: cut the per-view cost first.
+
+**The cost.** Upstream Bevy 0.19 gives every render system in a camera schedule its own wgpu command encoder. Each encoder is finished and submitted as its own command buffer, and wgpu does fixed work for each buffer: wgpu-core opens an internal transit buffer and merges the trackers. With `original` unsliced, one frame has 17 views and 256 command buffers; the static map has 21.
+
+**The change.** It is a vendored patch, described in `third_party/README.md` under bevy_render, "CAR_REFLECTIONS 4.7".
+- `ViewEncoder` gives all render systems of one `Core3d` or `Core2d` run a single open encoder.
+- A system that adds a finished buffer closes the encoder in front of that buffer, so the command order is upstream's.
+- Those two schedules run single-threaded while the switch is on, as on the phone since F983, so the systems run in their apply order.
+- On by default on every platform (`mobile.rs` `init_threads`); `GRID_BEVY_VIEW_ENCODER=0` restores upstream.
+
+**Test.** `crates/grid-app/tests/view_encoder.rs` runs nine chained render systems that mix encoder steps with added buffers. It checks on the GPU that every step ran right after the one before it, and that the shared run makes 8 buffers where upstream makes 13. It passes on the RTX 4070.
+
+**Pixels.** Shots of the encoder on against off at the same tick and seed: 0 differing pixels in all five pairs (Donington: unsliced original, default, static; Washington: unsliced original, default). Private: `local/refl-cheap/shots/ve-*`.
+
+**Cost.** Release exe sha256 `3978563771f0…`, same setup as 4.6; private logs `local/refl-cheap/fps4`.
+- The table gives the median render-schedule CPU per frame (ms) and the command buffers per frame.
+- Several runs in this set were held at exactly 60 FPS by a cap outside the game: the display is 165 Hz and the present mode had no vsync. That is most likely the driver's frame cap for a background window while the PC was in use. Its FPS figures are therefore given only for runs that were not capped.
+
+| Variant | Donington render ms (buffers) | Washington render ms (buffers) | FPS, uncapped runs |
+|---|---|---|---|
+| unsliced original, upstream encoders | 22.1–24.8 (256) | 29.7–33.5 (260) | Don 39–43, Was 29–33 |
+| unsliced original, one encoder per view | 12.0–13.8 (23) | 18.5–20.7 (23) | Don 76, Was 45–51 |
+| default levers, upstream encoders | 10.6–11.3 (40) | 12.9–13.3 (42) | Don 82–87, Was 71 |
+| default levers, one encoder per view | 10.5–10.7 (7) | 11.0–12.6 (7) | Don 85–87, Was 73–84 |
+| static, upstream encoders | 8.6–8.9 (21) | 10.8–11.8 (23) | Was 77 |
+| static, one encoder per view | 8.6–9.7 (6) | 10.7–12.5 (6) | Don 91, Was 73 |
+
+- Observation: one encoder per view almost halves the unsliced original's render CPU, `r_encode` 10 → 3.3 ms and `r_submit` 5.8 → 3.4 ms on Donington.
+- For the default and static it is neutral to slightly better, within the run spread. With the levers on, few views remain to share an encoder.
+- With fewer, longer encoders the parallel finish has less to spread, so `r_submit` rises (default 1.8 → 2.8 ms) while `r_encode` falls (3.1 → 1.9 ms).
+- Lazy transit buffers (`GRID_WGPU_LAZY_TRANSIT=1`, F943) on top: Donington render 9.7–10.0 ms against 10.5–10.7; the Washington runs were capped. It stays off and was not measured further.
+- Defaults kept: the motion check in 4.6 shows the levers at 0.2/255 of the unsliced cube. Unsliced, still 2–3 ms of render CPU more than the default even with one encoder per view, would buy no visible gain.
+
+**Still per view.** Clearing the indirect metadata and building the indirect parameters still walk every view's batches once per view (4.3). The next cut would build them once per frame.

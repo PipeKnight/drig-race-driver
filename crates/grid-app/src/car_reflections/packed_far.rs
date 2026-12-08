@@ -69,6 +69,21 @@ pub(crate) struct Producer {
     timeline: bool,
     published: Arc<AtomicBool>,
     current_frame: Option<CurrentFrame>,
+    /// The views are drawn over several frames (super::slice): the render
+    /// world keeps its capture state between frames and publishes each near
+    /// face as it is drawn.
+    sliced: bool,
+}
+
+/// The main world's choice of packed views to draw (super::slice).
+#[derive(Resource)]
+struct Slicing {
+    near: super::slice::Scheduler,
+    far: super::slice::FarRound,
+    near_per_frame: usize,
+    far_every: usize,
+    /// The views were drawn last frame; after a pause all are redrawn.
+    was_active: bool,
 }
 
 #[derive(Clone)]
@@ -152,6 +167,7 @@ pub(super) fn install(
     refmap_dist: f32,
     current_frame: bool,
     timeline: bool,
+    levers: super::slice::Levers,
 ) {
     let after = crate::dev::var("GRID_VEHICLE_PACKED_FAR_DUMP")
         .ok()
@@ -262,6 +278,22 @@ pub(super) fn install(
             )
         })
         .collect();
+    // Same-frame validity and timeline routes keep drawing every view.
+    let sliced = levers.packed_sliced() && ordinary && !timeline && !current_frame && after.is_none();
+    if sliced {
+        app.insert_resource(Slicing {
+            // The downward near face holds the sky alone.
+            near: super::slice::Scheduler::new(0.1),
+            far: super::slice::FarRound::default(),
+            near_per_frame: levers.near_per_frame,
+            far_every: levers.far_every,
+            was_active: false,
+        });
+    }
+    println!(
+        "vehicle_packed_slicing sliced={sliced} near_per_frame={} far_every={}",
+        levers.near_per_frame, levers.far_every
+    );
     app.insert_resource(Producer {
         array,
         pair,
@@ -275,6 +307,7 @@ pub(super) fn install(
         timeline: ordinary && timeline,
         published: Arc::default(),
         current_frame: current,
+        sliced,
     })
     .add_plugins((
         ExtractComponentPlugin::<Face>::default(),
@@ -315,17 +348,30 @@ pub(super) fn install(
         .add_systems(Render, reset_faces.in_set(RenderSystems::Cleanup));
 }
 
+#[allow(clippy::type_complexity)]
 fn activate_receiver(
     producer: Res<Producer>,
     fallback: Res<super::Cube>,
     faces: Query<&Camera, With<Face>>,
+    mut working: Query<&mut Camera, (With<super::FaceCamera>, Without<Face>)>,
+    test: Option<Res<crate::perf_test::PerfTest>>,
     mut environment: ResMut<crate::car_reflection_overlay::Environment>,
 ) {
     let Some(cube) = producer.near_cube.as_ref() else { return };
+    // Back to the working cube: draw its faces this frame, also when they
+    // were idle (GRID_REFL_WORKING_IDLE).
+    let mut fall_back = |environment: &mut crate::car_reflection_overlay::Environment| {
+        *environment = crate::car_reflection_overlay::Environment::working(fallback.image.clone());
+        if !test.as_ref().is_some_and(|t| t.active().reflections) {
+            for mut camera in &mut working {
+                camera.is_active = true;
+            }
+        }
+    };
     // A timeline cube may only reach materials through same-frame validity.
     if producer.timeline && producer.current_frame.is_none() {
         if environment.packed || environment.current_packed.is_some() {
-            *environment = crate::car_reflection_overlay::Environment::working(fallback.image.clone());
+            fall_back(&mut environment);
         }
         return;
     }
@@ -349,7 +395,7 @@ fn activate_receiver(
         environment.packed = true;
         println!("vehicle_packed_receiver sampling=near_cube rgba_after_filter=true");
     } else if !ready && environment.packed {
-        *environment = crate::car_reflection_overlay::Environment::working(fallback.image.clone());
+        fall_back(&mut environment);
     }
 }
 
@@ -461,6 +507,7 @@ fn follow(
     >,
     test: Option<Res<crate::perf_test::PerfTest>>,
     timeline: Option<Res<geometry::timeline::Witness>>,
+    mut slicing: Option<ResMut<Slicing>>,
 ) {
     let off = test.is_some_and(|t| t.active().reflections)
         || (producer.timeline && timeline.is_none_or(|timeline| !timeline.ready()));
@@ -475,8 +522,32 @@ fn follow(
         .filter(|axis| axis.length_squared() > 1e-8)
         .and_then(Vec2::try_normalize);
     let pose = selection.centre.filter(|p| p.is_finite()).zip(heading);
+    // The near faces as a mask; the far ones as none, all, or one of five,
+    // with the heading of their round.
+    let (near, far, heading) = match (slicing.as_deref_mut(), pose) {
+        (Some(slicing), Some((centre, heading))) => {
+            let (step, cut) = slicing.near.moved(Some(centre));
+            let all = cut || !slicing.was_active || !producer.published.load(Ordering::Acquire);
+            slicing.was_active = true;
+            let near = slicing.near.pick(slicing.near_per_frame, step, all);
+            let (far, heading) = slicing.far.step(slicing.far_every, heading, all);
+            (near, far, heading)
+        }
+        (slicing, pose) => {
+            if let Some(slicing) = slicing {
+                slicing.was_active = false;
+            }
+            (ALL_FACES, Some(None), pose.map_or(Vec2::X, |(_, heading)| heading))
+        }
+    };
+    let pose = pose.map(|(centre, _)| (centre, heading));
     for (mut face, mut camera, mut transform, mut projection) in &mut views {
-        let active = pose.is_some();
+        let drawn = if face.near {
+            near & 1 << face.index != 0
+        } else {
+            far.is_some_and(|far| far.is_none_or(|i| SKY_FACES[i] == face.index))
+        };
+        let active = pose.is_some() && drawn;
         if camera.is_active != active {
             camera.is_active = active;
         }
@@ -671,12 +742,14 @@ fn capture_pair(
     copy: Res<copy::CopyPipeline>,
     gpu: (Res<PipelineCache>, Res<RenderQueue>),
     mut ctx: RenderContext,
-    written: Res<WrittenFaces>,
+    mut written: ResMut<WrittenFaces>,
     mut capture: ResMut<Capture>,
 ) {
     let face = view.into_inner();
     let live = producer.near_cube.is_some();
-    if face.near || (!live && capture.done) || capture.active || written.0 != SKY_MASK {
+    // Sliced, the far faces of a round gather over several frames and each
+    // complete round replaces the backgrounds.
+    if face.near || (!live && capture.done) || (capture.active && !producer.sliced) || written.0 != SKY_MASK {
         return;
     }
     let complete = producer.copies.load(Ordering::Relaxed) + 1;
@@ -695,6 +768,9 @@ fn capture_pair(
             return;
         }
         capture.active = true;
+        if producer.sliced {
+            written.0 = 0;
+        }
         if Some(complete) == producer.after {
             println!(
                 "vehicle_packed_pair frame={complete} heading_bits={:08x},{:08x} near_copy_mask={SKY_MASK:06b}",
@@ -800,6 +876,19 @@ fn capture_near(
         final_face,
         face_extent(producer.size),
     );
+    // Sliced, each face reaches the sampled cube as it is drawn; the rest
+    // keep their last image.
+    if producer.sliced
+        && let Some(near) = producer.near_cube.as_ref().and_then(|near| images.get(near))
+    {
+        let mut layer = near.texture.as_image_copy();
+        layer.origin.z = face.index as u32;
+        ctx.command_encoder().copy_texture_to_texture(
+            source.as_image_copy(),
+            layer,
+            face_extent(producer.size),
+        );
+    }
     capture.final_faces |= 1 << face.index;
     if capture.final_faces == ALL_FACES {
         let complete = producer.copies.load(Ordering::Relaxed) + 1;
@@ -816,7 +905,9 @@ fn capture_near(
             None
         };
         let encoder = ctx.command_encoder();
-        if let Some(near) = &producer.near_cube {
+        if let Some(near) = &producer.near_cube
+            && !producer.sliced
+        {
             let Some(near) = images.get(near) else { return };
             let mut final_layers = pair.texture.as_image_copy();
             final_layers.origin.z = 12;
@@ -830,9 +921,6 @@ fn capture_near(
                 one.origin.x = 1;
                 encoder.copy_texture_to_texture(one, validity.texture.as_image_copy(), face_extent(1));
             }
-            if complete == 1 {
-                println!("vehicle_packed_receiver publication=before-main-scene face_mask={ALL_FACES:06b}");
-            }
         }
         if Some(complete) == producer.after {
             if let Some(snapshot) = snapshot {
@@ -844,7 +932,13 @@ fn capture_near(
             }
             capture.done = true;
         }
+        if producer.near_cube.is_some() && complete == 1 {
+            println!("vehicle_packed_receiver publication=before-main-scene face_mask={ALL_FACES:06b} sliced={}", producer.sliced);
+        }
         capture.published = true;
+        if producer.sliced {
+            capture.final_faces = 0;
+        }
         producer.copies.store(complete, Ordering::Release);
     }
 }
@@ -868,9 +962,12 @@ fn reset_faces(producer: Res<Producer>, mut written: ResMut<WrittenFaces>, mut c
         );
     }
     producer.published.store(capture.published, Ordering::Release);
+    capture.backgrounds = 0;
+    if producer.sliced {
+        return;
+    }
     written.0 = 0;
     capture.active = false;
-    capture.backgrounds = 0;
     capture.final_faces = 0;
     capture.published = false;
 }
