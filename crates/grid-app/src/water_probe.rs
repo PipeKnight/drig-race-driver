@@ -178,7 +178,13 @@ fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<H
     })
     .add_plugins(ExtractResourcePlugin::<Probes>::default())
     .add_systems(Update, capture)
-    .add_systems(PostUpdate, filter_scenery_faces.after(VisibilitySystems::CheckVisibility));
+    .add_systems(
+        PostUpdate,
+        (filter_scenery_faces, env_pass_trees)
+            .chain()
+            .after(VisibilitySystems::CheckVisibility)
+            .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+    );
     app.add_plugins(ExtractComponentPlugin::<bevy::pbr::StaticSceneryCheapMaterials>::default());
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(Render, copy_faces.in_set(RenderSystems::Cleanup));
@@ -247,6 +253,89 @@ fn filter_scenery_faces(
                     ornaments.get(entity).is_ok_and(|ornament| levels.is_route_ornament(ornament.instance))
                 }))
         });
+    }
+}
+
+struct RuleOnce(bool);
+impl Default for RuleOnce {
+    fn default() -> Self {
+        Self(crate::source_trees::env_pass_rule())
+    }
+}
+
+/// The probes are env-map passes (0x5C1880), which draw only the shader
+/// passes of mask 0x10: of the trees, only the impostor cards, faced to the
+/// cube centre ([`crate::source_trees::has_env_pass`]). Every face drops the
+/// tree parts without that pass and draws each card from a twin faced to the
+/// face's own centre, shared by the six faces of a probe and kept on a layer
+/// no camera draws. A twin made this frame draws from the next one (the cube
+/// is redrawn every frame of the capture); the twins go with the faces.
+#[allow(clippy::type_complexity)]
+fn env_pass_trees(
+    mut commands: Commands,
+    mut faces: Query<(&GlobalTransform, &mut VisibleEntities), With<Face>>,
+    excluded: Query<(), With<crate::source_trees::NoEnvPass>>,
+    cards: Query<(
+        &crate::source_trees::Facing,
+        &Mesh3d,
+        &Transform,
+        Option<&bevy::camera::primitives::Aabb>,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<crate::tree_cards::CardMaterial>>,
+    )>,
+    mut seen: Query<&mut ViewVisibility, With<crate::source_trees::TwinOf>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    (mut twins, rule): (Local<std::collections::HashMap<(Entity, [u32; 3]), Option<Entity>>>, Local<RuleOnce>),
+) {
+    if faces.is_empty() || !rule.0 {
+        for twin in twins.drain().filter_map(|(_, twin)| twin) {
+            commands.entity(twin).despawn();
+        }
+        return;
+    }
+    for (centre, mut visible) in &mut faces {
+        let eye = centre.translation();
+        let key = eye.to_array().map(f32::to_bits);
+        let list = visible.get_mut(std::any::TypeId::of::<Mesh3d>());
+        let mut swapped = false;
+        list.retain_mut(|entity| {
+            if excluded.contains(*entity) {
+                return false;
+            }
+            let Ok((facing, mesh, transform, aabb, standard, card)) = cards.get(*entity) else {
+                return true;
+            };
+            if !facing.is_card() {
+                return true;
+            }
+            match twins.get(&(*entity, key)) {
+                Some(Some(twin)) => {
+                    if let Ok(mut view) = seen.get_mut(*twin) {
+                        bevy::camera::visibility::SetViewVisibility::set_visible(&mut view);
+                        *entity = *twin;
+                        swapped = true;
+                    }
+                }
+                Some(None) => {}
+                None => {
+                    if let Some(faced) = meshes.get(&mesh.0).map(|m| crate::source_trees::eye_faced(facing, m, eye)) {
+                        let twin = crate::source_trees::spawn_twin(
+                            &mut commands,
+                            ("probe card twin", crate::car_batch::hidden_layer()),
+                            meshes.add(faced),
+                            (transform, aabb),
+                            (standard, card),
+                        );
+                        twins.insert((*entity, key), twin);
+                    }
+                }
+            }
+            true
+        });
+        if swapped {
+            list.sort_unstable();
+            list.dedup();
+        }
     }
 }
 
@@ -492,6 +581,57 @@ fn copy_faces(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_faces_draw_cards_faced_to_their_centre_and_no_other_tree() {
+        use crate::source_trees::{FacingSource, NoEnvPass, ShadowTwin, TwinOf};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(PostUpdate, env_pass_trees);
+        let source = crate::source_trees::census_tests::card_quad();
+        let world = Mat4::from_translation(Vec3::new(120., 0., 40.));
+        let facing = FacingSource::from_mesh("trees/card/x2", &source).unwrap().placed(world);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(source.clone());
+        let material = MeshMaterial3d::<StandardMaterial>(Handle::default());
+        let card = app.world_mut().spawn((facing, Mesh3d(mesh), Transform::from_matrix(world), material)).id();
+        let full = app.world_mut().spawn((NoEnvPass, Transform::IDENTITY)).id();
+        let wall = app.world_mut().spawn(Transform::IDENTITY).id();
+        let centre = Vec3::new(-30., 4., 10.);
+        let face = app.world_mut().spawn((Face, GlobalTransform::from_translation(centre), VisibleEntities::default())).id();
+        let fill = |app: &mut App| {
+            let mut list = vec![card, full, wall];
+            list.sort_unstable();
+            *app.world_mut().get_mut::<VisibleEntities>(face).unwrap().get_mut(std::any::TypeId::of::<Mesh3d>()) = list;
+        };
+        let list = |app: &App| app.world().get::<VisibleEntities>(face).unwrap().get(std::any::TypeId::of::<Mesh3d>()).to_vec();
+        // First frame: the full tree is dropped, the card's twin is made.
+        fill(&mut app);
+        app.update();
+        let mut kept = vec![card, wall];
+        kept.sort_unstable();
+        assert_eq!(list(&app), kept);
+        let twin = app.world_mut().query_filtered::<Entity, With<TwinOf>>().single(app.world()).unwrap();
+        assert!(app.world().get::<ShadowTwin>(card).is_none());
+        assert_eq!(app.world().get::<RenderLayers>(twin), Some(&crate::car_batch::hidden_layer()));
+        app.world_mut().entity_mut(twin).insert(ViewVisibility::default());
+        // Next frames: the twin draws in the card's place, faced to the centre.
+        fill(&mut app);
+        app.update();
+        let mut drawn = vec![twin, wall];
+        drawn.sort_unstable();
+        assert_eq!(list(&app), drawn);
+        assert!(app.world().get::<ViewVisibility>(twin).unwrap().get());
+        let handle = app.world().get::<Mesh3d>(twin).unwrap().0.clone();
+        let facing = FacingSource::from_mesh("trees/card/x2", &source).unwrap().placed(world);
+        let expected = crate::source_trees::eye_faced(&facing, &source, centre);
+        assert_eq!(
+            app.world().resource::<Assets<Mesh>>().get(&handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).map(|a| format!("{a:?}")),
+            expected.attribute(Mesh::ATTRIBUTE_POSITION).map(|a| format!("{a:?}")),
+        );
+        // The twins go with the faces.
+        app.world_mut().entity_mut(face).despawn();
+        app.update();
+        assert!(app.world().get_entity(twin).is_err());
+    }
 
     #[test]
     fn the_clear_fill_is_grey_in_half_floats() {

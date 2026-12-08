@@ -122,7 +122,7 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L39 | Reflection views still turn facing foliage toward the main camera | F747 | agent | S-M | open |
+| L39 | Reflection views still turn facing foliage toward the main camera | F747 | agent | S-M | done (F1207: original rule, env maps draw only cards faced to the probe centre) |
 | L40 | Tree impostor cards show small alpha holes at distance (brightness fixed in F721/F722) | F718, F719 | agent (crops) | S | open |
 | L41 | One common lamp optical fix, checked on BMW, Lacetti and Challenger (asked in G465/G473; last word G471 "pending exact native material inputs") | Codex thread | owner: Codex or Claude, then agent | M | open |
 

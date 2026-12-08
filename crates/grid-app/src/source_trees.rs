@@ -731,12 +731,41 @@ pub fn casts_sun_shadow(part_name: &str) -> bool {
     !part_name.starts_with("trees/sheet/")
 }
 
+/// Whether a tree part is drawn in the original's environment maps. Every
+/// env-map pass is built by 0x5C1880 (`env_map_pass_ctor`: the cars' "env
+/// map" and "far map", and the static and water probes of 0x5FBA30), which
+/// draws the shader passes of mask 0x10 only. In shaderpack.pssg the tree
+/// groups `tree_facing`, `tree_foliage`, `tree_trunk` (and their `_x1` and
+/// `_shadowed` forms) have masks 1, 2 and 4, `tree_sheet` 1 and 2; only
+/// `tree_lowlod` (the `_x2` impostor cards) has a mask-0x10 pass
+/// (`tree_lowlod.cg.vp`, `tree_lowlod.cg.fp_envmap`). So a reflection holds
+/// a tree's impostor card, faced to that pass's own eye, and no full tree,
+/// facing quad or distant sheet [O pass table; that a group without the
+/// mask draws nothing there is inferred, as for [`casts_sun_shadow`]]
+/// (docs/SOURCE_VEGETATION.md "Trees in reflections").
+pub fn has_env_pass(part_name: &str) -> bool {
+    !part_name.starts_with("trees/") || part_name.starts_with("trees/card/")
+}
+
+/// A tree part with no env-map pass ([`has_env_pass`]): no reflection view
+/// draws it.
+#[derive(Component)]
+pub struct NoEnvPass;
+
+/// Whether reflections follow [`has_env_pass`]; `GRID_DIAGNOSTIC_ENV_TREES=legacy`
+/// draws every tree part there, faced to the main camera (before L39).
+pub fn env_pass_rule() -> bool {
+    crate::dev::var("GRID_DIAGNOSTIC_ENV_TREES").as_deref() != Ok("legacy")
+}
+
 /// Source-facing foliage stores repeated centres and signed offsets in UV1.
 /// The zero-wind original VS expands those offsets along inverse-view X/Y,
 /// after applying the source instance scale, in every pass: in the sun's
-/// shadow pass they face the sun. This CPU adaptation faces the drawn mesh to
-/// the main camera, and each placement's sun shadow comes from a twin faced to
-/// the sun ([`ShadowTwin`], row 122); reflection views are not 1:1 yet.
+/// shadow pass they face the sun, in an env-map pass a card faces the cube
+/// centre. This CPU adaptation faces the drawn mesh to the main camera; each
+/// placement's sun shadow comes from a twin faced to the sun ([`ShadowTwin`],
+/// row 122), and the probes draw cards from twins faced to their centres
+/// ([`eye_faced`]).
 #[derive(Clone)]
 pub struct FacingSource {
     cylindrical: bool,
@@ -829,6 +858,12 @@ pub struct Facing {
     /// Packed vertex buffer with this placement's normals.
     vertices: Vec<u8>,
 }
+impl Facing {
+    /// An impostor card (`tree_lowlod`), the only tree drawn in reflections.
+    pub(crate) fn is_card(&self) -> bool {
+        self.source.atlas.is_some()
+    }
+}
 fn expanded(center: Vec3, offset: Vec2, right: Vec3, up: Vec3, inverse: Mat4, scale: f32) -> Vec3 {
     center + inverse.transform_vector3((right * offset.x + up * offset.y) * scale)
 }
@@ -890,9 +925,21 @@ fn sun_basis(light: &GlobalTransform) -> (Vec3, Vec3, Vec3) {
 
 /// `mesh` (the placement's source asset) with its quads faced to the sun.
 pub(crate) fn sun_faced(facing: &Facing, mesh: &Mesh, right: Vec3, up: Vec3, forward: Vec3) -> Mesh {
-    let source = &facing.source;
     // An eye far up the light: the view the shadow pass has of the tree.
     let eye = facing.world.w_axis.truncate() - forward * 1e4;
+    faced(facing, mesh, eye, right, up)
+}
+
+/// `mesh` (the placement's source asset) faced to a view at `eye` looking at
+/// the placement: the view a probe face centred on `eye` has of it.
+pub(crate) fn eye_faced(facing: &Facing, mesh: &Mesh, eye: Vec3) -> Mesh {
+    let forward = (facing.world.w_axis.truncate() - eye).try_normalize().unwrap_or(Vec3::NEG_Z);
+    let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    faced(facing, mesh, eye, right, right.cross(forward))
+}
+
+fn faced(facing: &Facing, mesh: &Mesh, eye: Vec3, right: Vec3, up: Vec3) -> Mesh {
+    let source = &facing.source;
     let mut mesh = mesh.clone();
     let positions: Vec<[f32; 3]> = source
         .centers
@@ -956,36 +1003,62 @@ fn shadow_twins(
             }
             Some(_) => {}
             None => {
-                let material = (standard.map(|m| m.0.clone()), card.map(|m| m.0.clone()));
-                if material.0.is_none() && material.1.is_none() {
+                if standard.is_none() && card.is_none() {
                     continue;
                 }
                 let Some(faced) = meshes.get(&mesh.0).map(|source| sun_faced(facing, source, right, up, forward)) else {
                     continue;
                 };
                 let handle = meshes.add(faced);
-                let mut entity = commands.spawn((
-                    Name::new("shadow twin"),
-                    TwinOf,
-                    Mesh3d(handle.clone()),
-                    *transform,
-                    GlobalTransform::from(*transform),
-                    bevy::camera::visibility::NoAutoAabb,
-                    super::car_batch::shadow_layer(),
-                ));
-                if let Some(aabb) = aabb {
-                    entity.insert(*aabb);
-                }
-                match material {
-                    (Some(m), _) => entity.insert(MeshMaterial3d(m)),
-                    (None, Some(m)) => entity.insert(MeshMaterial3d(m)),
-                    _ => unreachable!(),
+                let Some(id) = spawn_twin(
+                    &mut commands,
+                    ("shadow twin", super::car_batch::shadow_layer()),
+                    handle.clone(),
+                    (transform, aabb),
+                    (standard, card),
+                ) else {
+                    continue;
                 };
-                let id = entity.id();
                 commands.entity(part).insert(ShadowTwin { entity: id, mesh: handle });
             }
         }
     }
+}
+
+/// A twin of a facing part: `mesh` drawn with the part's transform, bounds
+/// and material on `layers` (shadow twins, probe card twins). `None` when the
+/// part has neither material.
+pub(crate) fn spawn_twin(
+    commands: &mut Commands,
+    (name, layers): (&'static str, bevy::camera::visibility::RenderLayers),
+    mesh: Handle<Mesh>,
+    (transform, aabb): (&Transform, Option<&bevy::camera::primitives::Aabb>),
+    (standard, card): (
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<super::tree_cards::CardMaterial>>,
+    ),
+) -> Option<Entity> {
+    if standard.is_none() && card.is_none() {
+        return None;
+    }
+    let mut entity = commands.spawn((
+        Name::new(name),
+        TwinOf,
+        Mesh3d(mesh),
+        *transform,
+        GlobalTransform::from(*transform),
+        bevy::camera::visibility::NoAutoAabb,
+        layers,
+    ));
+    if let Some(aabb) = aabb {
+        entity.insert(*aabb);
+    }
+    match (standard, card) {
+        (Some(m), _) => entity.insert(m.clone()),
+        (None, Some(m)) => entity.insert(m.clone()),
+        _ => unreachable!(),
+    };
+    Some(entity.id())
 }
 
 /// In every sun cascade list a facing placement's twin casts in its place,
@@ -1164,7 +1237,7 @@ impl FacingCensus {
 }
 
 #[cfg(test)]
-mod census_tests {
+pub(crate) mod census_tests {
     use super::*;
 
     fn mesh() -> Mesh {
@@ -1183,6 +1256,53 @@ mod census_tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 5., 0.]; 4]);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]]);
         mesh
+    }
+
+    /// [`quad`] as an impostor card: UV0 in the atlas's first view.
+    pub(crate) fn card_quad() -> Mesh {
+        let mut mesh = quad();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 1.], [0.125, 1.], [0.125, 0.], [0., 0.]]);
+        mesh
+    }
+
+    #[test]
+    fn reflections_draw_only_the_impostor_cards() {
+        // Only tree_lowlod has a mask-0x10 (env map) pass in the shaderpack.
+        assert!(has_env_pass("trees/card/tree01_x2"));
+        for name in ["trees/facing/tree01", "trees/sheet/distant_tree02", "trees/leaf/maple", "trees/bark/maple", "trees/trunk01"] {
+            assert!(!has_env_pass(name), "{name}");
+        }
+        assert!(has_env_pass("track/wall01"));
+    }
+
+    #[test]
+    fn eye_faced_cards_turn_to_the_probe_centre() {
+        let source = card_quad();
+        let world = Mat4::from_rotation_y(0.4);
+        let facing = FacingSource::from_mesh("trees/card/twin", &source).unwrap().placed(world);
+        for eye in [Vec3::new(300., 2., 0.), Vec3::new(-40., 30., 250.), Vec3::new(5., -1., -600.)] {
+            let faced = eye_faced(&facing, &source, eye);
+            let Some(VertexAttributeValues::Float32x3(corners)) = faced.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                panic!("positions");
+            };
+            // About world Y towards the eye: every corner in the vertical
+            // plane through the centre across the horizontal eye direction.
+            let toward = Vec3::new(eye.x, 0., eye.z).normalize();
+            for p in corners {
+                let d = world.transform_point3(Vec3::from_array(*p)) - world.transform_point3(Vec3::new(0., 5., 0.));
+                assert!(d.dot(toward).abs() < 1e-3, "corner {p:?} not across {eye}");
+            }
+            // The atlas view is the one seen from the eye.
+            let (view, weight) = atlas_view(world, eye);
+            let Some(VertexAttributeValues::Float32x2(uv)) = faced.attribute(Mesh::ATTRIBUTE_UV_0) else {
+                panic!("uv0");
+            };
+            assert!((uv[0][0] - view as f32 / 8.).abs() < 1e-6, "{eye}");
+            let Some(VertexAttributeValues::Float32x2(blend)) = faced.attribute(Mesh::ATTRIBUTE_UV_1) else {
+                panic!("uv1");
+            };
+            assert_eq!(blend[0], [weight, 0.]);
+        }
     }
 
     #[test]

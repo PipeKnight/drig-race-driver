@@ -41,6 +41,8 @@ Composition, traced statically in F801 [O structure, I meaning]: `env_map_face_b
 
 The port renders one cube with the far map's ranges (or `refmap_dist`). It has no separate near pass and no background composite. The difference this makes on screen is not measured.
 
+What the env passes draw: 0x5C1880 sets the pass mask at +0xA8 to 0x10 [D], and a draw uses the shaderpack pass of that mask. The static probes use the same class: `renderer_render_static_env_maps` (0x5FBA30) builds a temporary 0x5C1880 pass before `static_env_probes_render` (0x64C9B0). Among the trees only `tree_lowlod` (the distant cards) has a mask-16 pass, so the reflections show the cards, faced to the cube centre, and no other tree part [I, docs/SOURCE_VEGETATION.md "Trees in reflections (L39)"]. A separate pass named `reflections` is built by `reflections_pass_ctor` (0x5F7B40): mask 0x20, near 0.2 m, far 500 m, cull 200 m. Groups such as `object_simple` have a mask-32 pass, no tree group has one. What it renders into is not traced; the rear view mirror is a different pass (0x5F73F0, docs/COCKPIT.md).
+
 ### 1.2 Settings
 
 `system/hardware_settings_options.xml`, category `reflections` [O]:

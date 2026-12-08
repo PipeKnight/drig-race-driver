@@ -23,7 +23,7 @@ The 6cc686b pilot rendered the recovered historical chase-camera view at native 
 
 Static source evidence establishes the missing vertex operation. Facing-foliage buffers contain four repeated centre positions per leaf quad, intentionally nonfinite saved normals, diffuse UV0 and signed corner offsets in UV1. `facing_foliage.fx` materials map to this distinct family. The installed shaderpack's `tree_facing.tree_facing.cg.vp`, disassembled with the existing D3DDisassemble helper, expands the offsets along inverse-view right/up after instance scale when wind is zero. Evidence: `foliage-shader-survey.json`, `tree-facing-vp.asm` and its pinned metadata; no shader bytecode/disassembly is published. The ordinary `tree_foliage` program is different and does not justify treating all trees as billboards.
 
-The adaptation tags only the four facing source draws. Each placed facing draw owns a mutable mesh; CPU presentation expands its original centres using UV1 and the current main camera, maps the world offset back into local space, and uses source radial normals. Conservative source bounds include the maximum corner radius. A rotated/scaled-camera math test and the purchased forest test pass; actual facing placements are verified orthogonal/uniform-scale. Wind remains zero. This is not exact original wind, wrapped lighting, or per-reflection-view facing (reflection views use main-camera geometry). Sun shadows (row 122, F747): the original faces each pass to its own view, so in the shadow pass the quads face the sun. Cast from the camera-facing mesh, tree shadows turned with the camera and nearly vanished from views where the quads stood edge-on to the sun (owner report on b6eaecae). Each facing placement (`trees/facing`, `trees/sheet`, `trees/card`) now has a sun-facing shadow twin (`source_trees::ShadowTwin`): the same centres expanded along the sun's right/up, or about world Y towards the sun for sheets and cards, with the atlas view seen from the sun for cards. The twin is rewritten only when the sun turns, sits on `car_batch::shadow_layer()`, and replaces its part in every sun cascade list (`swap_shadow_twins`, after Bevy's light check and before `shadow_cull`), so it casts when and where the part would. Bevy's render-world shadow queue drops meshes whose layers the light does not see, so a twin on the hidden layer would cast nothing. Keep the pilot opt-in until new images are inspected.
+The adaptation tags only the four facing source draws. Each placed facing draw owns a mutable mesh; CPU presentation expands its original centres using UV1 and the current main camera, maps the world offset back into local space, and uses source radial normals. Conservative source bounds include the maximum corner radius. A rotated/scaled-camera math test and the purchased forest test pass; actual facing placements are verified orthogonal/uniform-scale. Wind remains zero. This is not exact original wind or wrapped lighting. Reflection views follow the original's env-map pass rule since L39 (section "Trees in reflections (L39)" below). Sun shadows (row 122, F747): the original faces each pass to its own view, so in the shadow pass the quads face the sun. Cast from the camera-facing mesh, tree shadows turned with the camera and nearly vanished from views where the quads stood edge-on to the sun (owner report on b6eaecae). Each facing placement (`trees/facing`, `trees/sheet`, `trees/card`) now has a sun-facing shadow twin (`source_trees::ShadowTwin`): the same centres expanded along the sun's right/up, or about world Y towards the sun for sheets and cards, with the atlas view seen from the sun for cards. The twin is rewritten only when the sun turns, sits on `car_batch::shadow_layer()`, and replaces its part in every sun cascade list (`swap_shadow_twins`, after Bevy's light check and before `shadow_cull`), so it casts when and where the part would. Bevy's render-world shadow queue drops meshes whose layers the light does not see, so a twin on the hidden layer would cast nothing. Keep the pilot opt-in until new images are inspected.
 
 Checks on 6cc686b before this correction: 454 workspace tests passed, workspace all-target release Clippy passed in 18.26 s, solo output exactly matches the baseline (a4a35f899a490c36, two laps 88.42029812185638/86.28228501935392). Quick soak repeats the known F342/F345 marker-board fall: seed12, tick3003, 1/12 failures, 58003ticks. Not an all-green soak result. Changed-app facing tests: 2 passed, zero ignored; app all-target release Clippy 5.03 s.
 
@@ -262,3 +262,46 @@ leaves expanded about world up, and their shadows fell as hard vertical bands on
 front of them (Le Mans, Spa forests; docs/GRAPHICS_AUDIT.md). `source_trees::casts_sun_shadow`
 now keeps `trees/sheet/` parts out of the shadow (`NotShadowCaster` at spawn, no twin); the ornament
 fade proxies already skip shadowless parts. Test `tree_sheets_cast_no_sun_shadow`.
+
+### Trees in reflections (L39)
+
+Every env-map pass of the original is built by `env_map_pass_ctor` 0x5C1880, which sets the pass
+mask at +0xA8 to 0x10 [D]. It builds the dynamic `env map` and `far map` passes, and
+`renderer_render_static_env_maps` 0x5FBA30 builds a temporary one ("base scene renderer", far
+2000 m) before `static_env_probes_render` 0x64C9B0, so the static probes use mask 0x10 too.
+In `shaderpack.pssg` [O] the tree groups have these passConfigMasks:
+
+| Group | Masks |
+|---|---|
+| `tree_facing`, `tree_foliage`, `tree_trunk` (and `_x1`, `_shadowed`) | 1, 2, 4 |
+| `tree_sheet`, `tree_sheet_shadowed` | 1, 2 |
+| `tree_lowlod`, `tree_lowlod_shadowed` | 1, 2, 4, 16 (`tree_lowlod.cg.vp` with `tree_lowlod.cg.fp_envmap`) |
+
+So the env maps draw the distant tree cards only, each faced to the pass eye (the cube centre),
+and no facing quads, sheets, mesh foliage or trunks [I: that a group without a mask-16 pass draws
+nothing in that pass is read from the pass table, as for the shadow pass in F781]. Tree LOD is
+chosen per main camera, so near full trees are in no reflection; only the cards beyond about
+127 m remain [I: how the original picks the LOD inside a pass is not traced]. The separate
+`reflections` pass 0x5F7B40 (mask 0x20, near 0.2 m, far 500 m, cull 200 m) draws groups such as
+`object_simple`; no tree group has a mask-32 pass. Its role is not traced (docs/CAR_REFLECTIONS.md
+1.1).
+
+The port, before L39, drew every tree part in every reflection view with the geometry faced to the
+main camera (F747 left this open). Now:
+
+- `source_trees::has_env_pass` keeps only `trees/card/` parts; every other tree part gets
+  `NoEnvPass` at spawn.
+- Dynamic car-reflection faces: `car_reflections::assign_layers` leaves `NoEnvPass` entities off
+  the reflection layer. Cards keep the main camera's facing there: the faces sit a few metres from
+  the car and the cards are at least about 127 m away, so the angle error is about 2 degrees.
+- Static probe cubes (water and scenery, `water_probe::Face`): `water_probe::env_pass_trees` runs
+  between Bevy's `CheckVisibility` and `MarkNewlyHiddenEntitiesInvisible`, drops `NoEnvPass`
+  entities from each face's list and swaps each card for a twin faced to that probe's centre
+  (`source_trees::eye_faced`, the atlas view seen from the centre). Twins sit on
+  `car_batch::hidden_layer()`, so no other camera or light draws them, are built once per probe
+  centre and are despawned with the last face.
+- `GRID_DIAGNOSTIC_ENV_TREES=legacy` restores the old behaviour, for matched comparisons.
+
+Tests: `reflections_draw_only_the_impostor_cards`, `eye_faced_cards_turn_to_the_probe_centre`,
+`probe_faces_draw_cards_faced_to_their_centre_and_no_other_tree`. Crops and frame times: the L39
+log entry. The packed near/far reflection pass draws no foliage at all; that is a separate gap.

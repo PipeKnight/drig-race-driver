@@ -586,6 +586,7 @@ fn assign_layers(
             Has<crate::sky::SkyDome>,
             Has<crate::exterior_driver::PlayerDriver>,
             Option<&crate::car_batch::Batch>,
+            Has<crate::source_trees::NoEnvPass>,
         ),
         (
             Without<FaceCamera>,
@@ -604,7 +605,7 @@ fn assign_layers(
     }
     // A mesh whose layers were removed is back on the default layer.
     let reset: bevy::platform::collections::HashSet<Entity> = removed.read().collect();
-    for (entity, mesh, layers, transform, aabb, own, stationary, is_sky, driver, batch) in &meshes {
+    for (entity, mesh, layers, transform, aabb, own, stationary, is_sky, driver, batch, no_env) in &meshes {
         if !all
             && !mesh.is_added()
             && !layers.as_ref().is_some_and(Ref::is_changed)
@@ -612,7 +613,8 @@ fn assign_layers(
         {
             continue;
         }
-        let own = own || stationary || driver || batch.is_some_and(|b| b.car == 0);
+        // Trees without an env-map pass are in no reflection (source_trees::has_env_pass).
+        let own = own || stationary || driver || batch.is_some_and(|b| b.car == 0) || no_env;
         let current = layers.as_deref().cloned().unwrap_or_default();
         // Bounds not computed yet: drawn until the next choice.
         let big = aabb.is_none_or(|aabb| {

@@ -157,6 +157,7 @@ pub(crate) fn setup(
             "object coverage target absent: refusing misleading control/candidate");
     }
     let decal_materials = car.decal_materials.clone();
+    let env_pass_rule = source_trees::env_pass_rule();
     let object_glass_materials = car.object_glass_materials.clone();
     let object_two_sided_materials = car.object_two_sided_materials.clone();
     let source_csm_winding = crate::dev::var("GRID_DIAGNOSTIC_DIRECTIONAL_WINDING").as_deref() != Ok("legacy");
@@ -487,6 +488,9 @@ pub(crate) fn setup(
                 && let Some(entity) = &mut entity
             {
                 entity.insert(bevy::light::NotShadowCaster);
+            }
+            if env_pass_rule && !source_trees::has_env_pass(&part.name) && let Some(entity) = &mut entity {
+                entity.insert(source_trees::NoEnvPass);
             }
             if track && let Some(entity) = &mut entity {
                 entity.insert(track_surface::SourcePart(part.material.clone()));

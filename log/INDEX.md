@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1208](F1208.md) | 2026-12-08 | L39 trees in reflections |
 | [F1207](F1207.md) | 2026-12-08 | Race-side achievements |
 | [F1206](F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |
 | [F1205](F1205.md) | 2026-12-08 | Spatial audio: label the Shift cockpit recipe as an unsourced AI-generated hypothesis |
