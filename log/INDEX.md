@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1203](F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
 | [F1202](F1202.md) | 2026-12-08 | Spatial audio: NFS Shift cockpit recipe assessed against sources and the original |
 | [F1201](F1201.md) | 2026-12-08 | Spatial audio realism second pass |
 | [F1200](F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |

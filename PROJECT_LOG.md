@@ -196,6 +196,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1203](log/F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
 | [F1202](log/F1202.md) | 2026-12-08 | Spatial audio: NFS Shift cockpit recipe assessed against sources and the original |
 | [F1201](log/F1201.md) | 2026-12-08 | Spatial audio realism second pass |
 | [F1200](log/F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |
@@ -255,7 +256,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
 | [F1145](log/F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
 | [F1144](log/F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
-| [F1143](log/F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
