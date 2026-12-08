@@ -103,6 +103,49 @@ normal/occlusion lighting. The captured draw proves a different
 material path; no retained material mask establishes a bright brake
 disc in the owner's screenshot.
 
+#### Diffuse addressing in the wheel and brake programs
+
+The Jarama replay reports linear minification, magnification and mip
+filtering, anisotropy 1, sRGB off and repeat addressing in both axes for
+S0 of the rim, sidewall, tread and brake disc. The first compiled wheel
+candidate converts S0 to encoded UNORM correctly but applies the existing
+paint clamp/4× sampler. This can change the input colour even before
+lighting: among the installed LOD1 triangles, 148/200 Lacetti tread
+triangles, 200/200 Supra tread triangles and 24/3,776 BMW rim triangles
+have saved UVs outside `[0,1]`. Eight of 28 Lacetti LOD2 brake-disc
+triangles do as well. These are geometry counts, not counts of visible
+pixels in a frame.
+
+For four installed diffuse atlases, a mip-zero bilinear hold at the atlas
+boundary differs under repeat and clamp. The largest differences in one
+8-bit channel are 8 for Lacetti tread, 13 for Supra tread, 33 for the BMW
+wheel and 111.5 for the Lacetti low-detail lights atlas. The same
+address-only hold at the selected mesh triangle centroids shows no
+change. The boundary test establishes where addressed texels can differ;
+it does not measure a naturally visible seam, mip selection or the
+brightness correction.
+
+The sampler follow-up separates the wheel/lights diffuse interpretation
+from the paint interpretation in the shared encoded-image cache. A
+material that consumes the same diffuse image with a different sampler
+gets a separate encoded view of the same colour data. This preserves
+authored mips and keeps the sRGB conversion after lighting. The isolated
+sampler build retains the original **56/59** passing masks. Its Lacetti
+and Supra close-ups confirm the new trilinear repeat/1× runtime binding
+and a separate clamp/4× body diffuse control. Average RGB8 changes on
+the projected rim interiors are 0.499 (Lacetti) and 0.341 (Supra); tread,
+sidewall and disc changes are smaller. Neither close-up has a changed
+pixel in the sampled exhaust, arch or control road regions. The
+separate low-detail diffuse-bank correction remains open.
+
+The Jarama render-device state gives a different contract for the two
+body-atlas programs in the exhaust investigation: the `Matt` and `Shiny
+Metal` diffuse maps use clamp and anisotropy 4×. Their normal, scratch
+and packed maps use trilinear repeat with anisotropy 1. The source finish
+already binds the first three with those policies, but the body packed
+map (`_main_m1`) still inherits the port's generic texture sampler.
+Keep the diffuse policy separate from the packed-map correction.
+
 #### Exhaust: inner opening and outer metal
 
 The Lacetti node `x0_exhaust_bl` has distinct `Shiny Metal` (122
@@ -146,6 +189,126 @@ using the selected original variant and its per-material/livery/LOD
 inputs in the shared player and opponent paths. The verified gaps are
 in the material stage; no change to exposure, renderer defaults or the
 accepted 59-mask suite was made.
+
+#### Shared lighting implementation and rendered qualification
+
+The shared vehicle finish now selects the model and LOD's linear packed
+map for the rim, sidewall, tread and brake disc. `Discs` uses its own lights
+normal map and the reflective, non-metallic-tint lighting equation. A
+registered cold disc draw writes zero part state; this implementation does
+not yet reconstruct hot emission or crack state. The accepted vehicle
+settings remain the baseline for the comparison.
+
+`Matt` uses the nonreflective source family with its car's body packed
+map, the saved normal basis and the general-bank scratch map. Metallic
+finishes sample the same kind of scratch input and use its alpha with the
+vertex damage control for the diffuse blend and reflection gate. The
+metallic fit still needs matched chase evidence: the 343 Istanbul Supra
+opening samples have scratch control zero, so adding this operand cannot
+explain a brightness difference on those particular clean pixels.
+
+Release `75ed1fb8…` passed 1,018 app tests and retained **56/59**, with
+the same passing membership. Two Lacetti Le Mans chase A/B pairs have
+equal tick-766 pose and velocity at 236.317 km/h, one pair at LOD0 and
+one at LOD1. Both window tests reached GO with the ordinary lighting
+path (default bindless behavior and explicitly nonbindless). This
+drive does not reproduce the owner's 263 km/h reference.
+
+The fixed Le Mans close-ups use the same camera and light for each
+port-to-port pair and CPU-project the installed car triangles with
+eroded interiors. Final RGB8 luma inside visible regions:
+
+| Region, statistic | Lacetti LOD0 before → after | Supra LOD1 before → after |
+|---|---:|---:|
+| Sidewall, median Y′ | 39.57 → 23.14 | 33.28 → 22.07 |
+| Tread, median Y′ | 36.07 → 23.86 | 22.14 → 18.07 |
+| Rim highlights, P99 Y′ | 143.45 → 107.00 | 169.80 → 104.29 |
+| Brake disc, median Y′ | 61.64 → 32.36 | 72.13 → 28.14 |
+| Road control, median Y′ | 44.00 → 44.07 | 41.21 → 41.42 |
+
+The Lacetti's rim median increases (70.22 → 76.02) while the prominent
+highlights dim. The matte wheel-liner cohort falls from 68.84 to 16.00
+Y′; the sampled Bare Metal liner stays at 21.07. The Supra's small
+liner sample has only painted geometry and stays near 21.3. On the
+Lacetti exhaust, the visible matte section falls from 137.76 to 68.29
+Y′, while the nearby Shiny Metal section stays near 59.4. The four
+registered Supra exhaust regions retain the original accepted
+measurements exactly. These are final-frame controls and projected
+asset footprints; they do not prove matched original coverage on the
+Lacetti's pipe wall, lip or inner surface.
+
+#### Body packed-map sampling
+
+The original sets repeat, linear minification/magnification and linear
+mip filtering at 1× on `_main_m1`. This is S3 on `Matt` and S4 on
+`Car Body Paint`, `Bare Metal` and `Shiny Metal`. Retained Jarama draws
+`61295046/69/92` and `61295125`, Le Mans draws `182456737/60` and
+Istanbul paint draw `247086105` agree. Their diffuse map is a separate
+clamp/4× binding. The port's source finish should use the same
+repeat/trilinear policy for the body packed map as for the wheel packed
+maps; the settings-driven ordinary colour and optional ambient-only
+occlusion samplers are separate. The packed-only candidate retains
+**56/59** with repeat/trilinear/1× verified in the uploaded body map.
+Projected exhaust MAE against the previous port is **0.017** RGB8 on
+Lacetti and **0.005** on Supra; wheel/tyre/brake and road controls are
+byte-identical. The original-relative Supra exhaust brightness holds
+on all four registered regions. Correcting this input does not account
+for a large brightness difference on the remaining Lacetti pipe views.
+
+#### Ordinary launcher profile
+
+The qualified original-grade cases above use Enhanced. With the grade
+off, the normal launcher now installs the same route light for the
+supported wheel, brake, matte and metallic programs. Full-grade paint,
+glazing and optical admission remain separate. The launcher-profile
+build binds the new material path in both window modes, with one window
+through GO and no shader errors; its graded controls retain **56/59**.
+In the ungraded Lacetti close-up the sidewall median falls
+**68.94→8.43** Y′ and the projected exhaust **132.79→42.09**; the paired
+road control stays at **29.93**. The different display path makes these
+port-to-port measurements, not a match to the graded original.
+
+#### Chase geometry and low-detail diffuse inputs
+
+The default DRIG drive loads the focus car's LOD0. The original's race LOD
+bands normally select LOD1 for the focus car in a chase view
+([CAR_LOD.md](CAR_LOD.md#selection-per-frame-0x9f42a0)). This changes
+which Lacetti exhaust triangles and material the shader sees. A comparison
+of the default DRIG chase before and after the shader change holds LOD0
+constant; matching a native chase requires checking its actual LOD and
+setting the same one in the controlled port render.
+
+On Lacetti LOD1 all three exhaust surfaces are `Bare Metal`. A matched
+ungraded port pair at 2560×2048 isolates the outer barrel, lip and liner
+using two-pixel erosion of the projected visible geometry. RGB8 luma
+medians are **118.38→28.08** (7,314 outer pixels), **142.01→52.30** (449
+lip pixels) and **84.65→7.36** (9,397 liner pixels). This isolates the
+material change on the LOD1 geometry; matching the original's moving
+Lacetti draw remains a separate check.
+
+The candidate selects the low-detail packed, normal and scratch banks.
+The low opponent entities still inherit the high-detail standard colour
+handles. Comparing all 44 installed models at the same mip dimensions,
+the low `_lights` and livery-00 `_wheel_tm` and `_main` differ from their
+high counterparts in 44/44 models each. For Lacetti and Supra, low lights
+start at 512×256 and low wheel colour at 256×256, and both differ from the
+corresponding high mip. In contrast, the Lacetti and Supra `_tread_tm` and
+`_main_m1` low chains match their high counterparts. The warm BMW original
+race used only low model/texture packages for the opponent
+([separate dependency capture](REFERENCE_DEPENDENCIES.md)). Low-detail
+diffuse selection remains a separate input correction; comparing a low
+normal or packed-map binding does not validate the diffuse binding.
+
+The low diffuse follow-up selects `lights` and `tread_tm` from each model's
+`gen_low` for the authored brake and tread programs. Its rim, sidewall and
+body-atlas programs use the individual opponent's low `wheel_tm` and `main`
+from the sibling of its selected livery. An active generated team livery,
+race-number composite, or explicit texture override retains its current
+colour input. The image selection follows the existing low mesh or merged
+batch level; the focus car's high-detail bindings are separate. The
+moving Donington BMW/Lacetti field verifies the low bindings at LOD2–3,
+all six opponent livery uploads and a matched simulation endpoint.
+Solo graded controls still pass **56/59** with unchanged membership.
 
 ## General model binding and explicit basis limits (3 November 2026, G353)
 

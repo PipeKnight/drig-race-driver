@@ -100,6 +100,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
+- The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field. Exact native Lacetti chase coverage and the playback-qualified hot brake follow-up remain open.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -195,6 +196,12 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1198](log/F1198.md) | 2026-12-08 | Integrate verified vehicle finish inputs |
+| [F1197](log/F1197.md) | 2026-12-07 | Restore authored wheel material lighting and bindings |
+| [F1196](log/F1196.md) | 2026-12-07 | Match native wheel diffuse sampling |
+| [F1195](log/F1195.md) | 2026-12-08 | Match native body packed-map sampling |
+| [F1194](log/F1194.md) | 2026-12-08 | Bind opponent source finish to its low diffuse atlases |
+| [F1193](log/F1193.md) | 2026-12-08 | Admit authored wheel lighting in ordinary launcher graphics |
 | [F1192](log/F1192.md) | 2026-12-08 | Soak memory cap raised to 6144 MB by owner decision |
 | [F1191](log/F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](log/F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
@@ -249,12 +256,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
 | [F1140](log/F1140.md) | 2026-12-03 | Trace native Event History across Resume and DNF |
 | [F1139](log/F1139.md) | 2026-12-03 | Restore the Last Licence loading fact |
-| [F1138](log/F1138.md) | 2026-12-03 | Restore Career pause Quit to Garage |
-| [F1137](log/F1137.md) | 2026-12-02 | Keep DRIG README links clickable in RecompLauncher |
-| [F1136](log/F1136.md) | 2026-12-03 | Trace the native Career Resume loading route |
-| [F1135](log/F1135.md) | 2026-12-03 | Exclude ordinary Career DNFs from championship scoring |
-| [F1134](log/F1134.md) | 2026-12-03 | Career bundle C: Ninja unlock, leaderboard hire, guest cars, season run, mod liveries |
-| [F1133](log/F1133.md) | 2026-12-02 | Retry Linux updater launch while the executable is briefly busy |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

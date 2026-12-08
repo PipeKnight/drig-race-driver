@@ -78,7 +78,62 @@ pub struct Controls {
     pub floors: Vec2,
     /// The tuned sun terms of a paint or window glass program part.
     pub lighting: Option<Lighting>,
+    source_surface: Option<SourceSurface>,
+    diffuse_sampler: DiffuseSampler,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DiffuseSampler {
+    Paint,
+    RepeatTrilinear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceSurface {
+    Sidewall,
+    Tread,
+    Disc,
+    Matte,
+}
+
+impl SourceSurface {
+    fn for_material(name: &str, group: &[u8]) -> Option<Self> {
+        match (name.trim(), group) {
+            ("Tyre Wall", b"car.fx") => Some(Self::Sidewall),
+            ("Tyre Tread", b"car.fx") => Some(Self::Tread),
+            ("Discs", b"car_light_pod.fx") => Some(Self::Disc),
+            ("Matt", b"car.fx") => Some(Self::Matte),
+            _ => None,
+        }
+    }
+
+    fn program(self) -> f32 {
+        match self {
+            Self::Sidewall => 3.,
+            Self::Tread => 4.,
+            Self::Disc => 5.,
+            Self::Matte => 6.,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GeneralMap {
+    WheelPacked,
+    TreadPacked,
+    TreadNormal,
+    DiscPacked,
+    DiscNormal,
+    Scratch,
+    LowTreadDiffuse,
+    LowDiscDiffuse,
+}
+
+const GENERAL_MAPS: [&str; 8] = [
+    "wheel_tm_m1", "tread_tm_m1", "tread_tm_nm", "lights_m1", "lights_nm", "main_sc",
+    "tread_tm", "lights",
+];
+pub(crate) type GeneralBanks<T> = Vec<[[Option<T>; 2]; GENERAL_MAPS.len()]>;
 
 /// A tuned material's sun terms (0x9E7360 submits them from its record):
 /// the paint program (`carpaint_metallic`) and the window glass program
@@ -248,6 +303,75 @@ fn paint_override() -> Option<Vec4> {
 }
 
 impl Controls {
+    pub(crate) fn for_material(
+        name: &str,
+        group: &[u8],
+        values: &std::collections::BTreeMap<&[u8], Vec<f32>>,
+        tuning: Option<[f32; 9]>,
+    ) -> Option<Self> {
+        let Some(surface) = SourceSurface::for_material(name, group) else {
+            let mut controls = Self::from_constants(group, values, tuning)?;
+            if group == b"carpaint_metallic.fx" && name.trim() == "Wheel" {
+                controls.diffuse_sampler = DiffuseSampler::RepeatTrilinear;
+            }
+            return Some(controls);
+        };
+        let record = tuning?;
+        let colour = match values.get(b"EnvironmentColour".as_slice()).map(Vec::as_slice) {
+            Some([r, g, b, ..]) => Vec3::new(*r, *g, *b),
+            _ => Vec3::ZERO,
+        };
+        Some(Self {
+            colour,
+            power: record[6],
+            min: record[7],
+            max: record[8],
+            paint: Some(record[5]),
+            floors: FLOORS,
+            lighting: Some(Lighting {
+                specular: Vec2::new(record[0], record[1]),
+                metallic: Vec3::ZERO,
+            }),
+            source_surface: Some(surface),
+            diffuse_sampler: match surface {
+                SourceSurface::Sidewall | SourceSurface::Tread | SourceSurface::Disc =>
+                    DiffuseSampler::RepeatTrilinear,
+                SourceSurface::Matte => DiffuseSampler::Paint,
+            },
+        })
+    }
+
+    pub(crate) fn general_packed_map(self, name: &str) -> Option<GeneralMap> {
+        match self.source_surface {
+            Some(SourceSurface::Sidewall) => Some(GeneralMap::WheelPacked),
+            Some(SourceSurface::Tread) => Some(GeneralMap::TreadPacked),
+            Some(SourceSurface::Disc) => Some(GeneralMap::DiscPacked),
+            None if self.paint.is_some() && name.trim() == "Wheel" => Some(GeneralMap::WheelPacked),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn general_normal_map(self, tread_normals: bool) -> Option<GeneralMap> {
+        match self.source_surface {
+            Some(SourceSurface::Tread) if tread_normals => Some(GeneralMap::TreadNormal),
+            Some(SourceSurface::Disc) => Some(GeneralMap::DiscNormal),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ordinary_source_finish(self, role: &str) -> bool {
+        self.source_surface.is_some()
+            || (self.paint.is_some() && matches!(role.trim(), "Wheel" | "Bare Metal" | "Shiny Metal"))
+    }
+
+    pub(crate) fn low_general_diffuse(self) -> Option<GeneralMap> {
+        match self.source_surface {
+            Some(SourceSurface::Tread) => Some(GeneralMap::LowTreadDiffuse),
+            Some(SourceSurface::Disc) => Some(GeneralMap::LowDiscDiffuse),
+            _ => None,
+        }
+    }
+
     /// From a shader instance's constants and, for a tuned material, its
     /// [`Tuning`] record; `None` when it does not reflect.
     pub fn from_constants(
@@ -277,6 +401,8 @@ impl Controls {
                     specular: Vec2::new(r[0], r[1]),
                     metallic: Vec3::new(r[2], r[3], r[4]),
                 }),
+                source_surface: None,
+                diffuse_sampler: DiffuseSampler::Paint,
             },
             None => Self {
                 colour,
@@ -287,6 +413,8 @@ impl Controls {
                 paint: paint.then(|| scalar(b"OcclusionMapScale").unwrap_or(1.)),
                 floors: Vec2::ZERO,
                 lighting: None,
+                source_surface: None,
+                diffuse_sampler: DiffuseSampler::Paint,
             },
         };
         (controls.colour.max_element() > 0. && controls.min.max(controls.max) > 0.)
@@ -313,10 +441,134 @@ pub struct Response {
     pub controls: Controls,
     /// The part's alpha weighs its reflection (glass).
     pub glass: bool,
-    /// Its car's packed paint map, linear.
+    /// Validated source programs that also run without the full track grade.
+    pub(crate) ordinary_source: bool,
+    /// Its car's packed body paint map, linear.
     pub mask: Option<Handle<Image>>,
+    /// Wheel/lights packed maps from the model's high and low general banks.
+    pub(crate) general_masks: Option<[Option<Handle<Image>>; 2]>,
+    pub(crate) scratch_maps: [Option<Handle<Image>>; 2],
     /// General-bank S1 atlases of this material's model, high then low.
     pub(crate) paint_normals: [Option<Handle<Image>>; 2],
+    /// Encoded S0 atlas from the low model or this opponent's own low livery.
+    pub(crate) low_diffuse: Option<Handle<Image>>,
+}
+
+impl Response {
+    fn packed_map(&self, low: bool) -> Option<Handle<Image>> {
+        match &self.general_masks {
+            Some(banks) => banks[usize::from(low)].clone(),
+            None => self.mask.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wheel_programs_route_their_own_packed_maps() {
+    let values = std::collections::BTreeMap::new();
+    let mut tuning = FALLBACK;
+    tuning[5] = 0.49;
+    let tread = Controls::for_material("Tyre Tread", b"car.fx", &values, Some(tuning)).unwrap();
+    let wall = Controls::for_material("Tyre Wall", b"car.fx", &values, Some(tuning)).unwrap();
+    assert_eq!(tread.paint, Some(0.49));
+    let disc = Controls::for_material("Discs", b"car_light_pod.fx", &values, Some(tuning)).unwrap();
+    let matte = Controls::for_material("Matt", b"car.fx", &values, Some(tuning)).unwrap();
+    let name = |map: Option<GeneralMap>| map.map(|slot| GENERAL_MAPS[slot as usize]);
+    assert_eq!(name(tread.general_packed_map("Tyre Tread")), Some("tread_tm_m1"));
+    assert_eq!(name(wall.general_packed_map("Tyre Wall")), Some("wheel_tm_m1"));
+    assert_eq!(name(disc.general_packed_map("Discs")), Some("lights_m1"));
+    assert_eq!(name(disc.general_normal_map(false)), Some("lights_nm"));
+    assert_eq!(name(tread.low_general_diffuse()), Some("tread_tm"));
+    assert_eq!(name(disc.low_general_diffuse()), Some("lights"));
+    assert_eq!(name(wall.low_general_diffuse()), None);
+    assert_eq!(name(matte.general_packed_map("Matt")), None);
+    assert_eq!(name(wall.general_normal_map(true)), None);
+    assert!(Controls::for_material("Tyre Tread", b"custom.fx", &values, Some(tuning)).is_none());
+    assert!(tread.ordinary_source_finish("Tyre Tread"));
+    assert!(matte.ordinary_source_finish("Matt"));
+    let paint_values = std::collections::BTreeMap::from([(b"EnvironmentColour".as_slice(), vec![1.; 3])]);
+    tuning[8] = 0.1;
+    let metallic = Controls::for_material("Wheel", b"carpaint_metallic.fx", &paint_values, Some(tuning)).unwrap();
+    assert!(metallic.ordinary_source_finish("Wheel"));
+    assert!(metallic.ordinary_source_finish("Bare Metal"));
+    assert!(!metallic.ordinary_source_finish("Car Body Paint"));
+
+    let mut images = Assets::<Image>::default();
+    let body = images.add(Image::default());
+    let high = images.add(Image::default());
+    let low = images.add(Image::default());
+    let mut response = Response {
+        controls: wall,
+        glass: false,
+        ordinary_source: true,
+        mask: Some(body),
+        general_masks: Some([Some(high.clone()), Some(low.clone())]),
+        scratch_maps: [None, None],
+        paint_normals: [None, None],
+        low_diffuse: None,
+    };
+    assert_eq!(response.packed_map(false), Some(high));
+    assert_eq!(response.packed_map(true), Some(low));
+    response.general_masks.as_mut().unwrap()[1] = None;
+    assert_eq!(response.packed_map(true), None);
+}
+
+#[cfg(test)]
+#[test]
+fn shared_diffuse_image_keeps_the_materials_sampler() {
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::TextureFormat;
+
+    let values = std::collections::BTreeMap::from([(
+        b"EnvironmentColour".as_slice(),
+        vec![0.5; 3],
+    )]);
+    for (name, group) in [
+        ("Wheel", b"carpaint_metallic.fx".as_slice()),
+        ("Tyre Wall", b"car.fx".as_slice()),
+        ("Tyre Tread", b"car.fx".as_slice()),
+        ("Discs", b"car_light_pod.fx".as_slice()),
+    ] {
+        let controls = Controls::for_material(name, group, &values, Some(FALLBACK)).unwrap();
+        assert_eq!(controls.diffuse_sampler, DiffuseSampler::RepeatTrilinear);
+    }
+
+    let mut textures = Assets::<Image>::default();
+    let mut source = Image {
+        data: Some(vec![127; 4]),
+        sampler: ImageSampler::Descriptor(ImageSamplerDescriptor {
+            anisotropy_clamp: 16,
+            ..ImageSamplerDescriptor::linear()
+        }),
+        ..Default::default()
+    };
+    source.texture_descriptor.format = TextureFormat::Rgba8UnormSrgb;
+    let original = textures.add(source);
+    let mut cache = OverlayCache::default();
+    let mut encoded = |sampling| encoded_diffuse(&mut cache.encoded, &mut textures, &original, sampling).unwrap();
+    let paint = encoded(DiffuseSampler::Paint);
+    let wheel = encoded(DiffuseSampler::RepeatTrilinear);
+    assert_eq!(wheel, encoded(DiffuseSampler::RepeatTrilinear));
+    assert_ne!(paint, wheel);
+    assert_eq!(textures.get(&original).unwrap().texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+    for (handle, address, anisotropy) in [
+        (paint, ImageAddressMode::ClampToEdge, 4),
+        (wheel, ImageAddressMode::Repeat, 1),
+    ] {
+        let image = textures.get(&handle).unwrap();
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(image.data.as_deref(), Some([127; 4].as_slice()));
+        let ImageSampler::Descriptor(sampler) = &image.sampler else {
+            panic!("native diffuse sampling was not assigned");
+        };
+        assert_eq!(sampler.address_mode_u, address);
+        assert_eq!(sampler.address_mode_v, address);
+        assert_eq!(sampler.anisotropy_clamp, anisotropy);
+        assert_eq!(sampler.min_filter, ImageFilterMode::Linear);
+        assert_eq!(sampler.mag_filter, ImageFilterMode::Linear);
+        assert_eq!(sampler.mipmap_filter, ImageFilterMode::Linear);
+    }
 }
 
 /// Exterior cabin glass uses the window program also used by the native DLAA filter.
@@ -360,11 +612,37 @@ pub struct Reflective(pub HashMap<AssetId<StandardMaterial>, Response>);
 /// Each car's packed paint map (`main_m1`) staged at load by car index. Green
 /// and alpha keep their place; the shared re-encoding swaps red and blue.
 #[derive(Resource, Default)]
-pub struct Masks(crate::body_occlusion::Prepared, paint_normal::Banks);
+pub struct Masks {
+    body: crate::body_occlusion::Prepared,
+    normals: paint_normal::Banks,
+    general: GeneralBanks<Vec<u8>>,
+    low_liveries: Vec<std::collections::BTreeMap<String, Vec<u8>>>,
+}
+
+fn limit_body_diffuse_sampler(sampler: &mut bevy::image::ImageSampler) {
+    if let bevy::image::ImageSampler::Descriptor(descriptor) = sampler {
+        descriptor.address_mode_u = bevy::image::ImageAddressMode::ClampToEdge;
+        descriptor.address_mode_v = bevy::image::ImageAddressMode::ClampToEdge;
+        descriptor.anisotropy_clamp = descriptor.anisotropy_clamp.min(4);
+    }
+}
+
+fn repeat_trilinear_sampler() -> bevy::image::ImageSampler {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+
+    let mut sampler = ImageSamplerDescriptor::linear();
+    sampler.set_address_mode(ImageAddressMode::Repeat);
+    ImageSampler::Descriptor(sampler)
+}
 
 impl Masks {
     /// Every car's own map; none (the paint gates open) when one is missing.
-    pub fn prepare(root: &std::path::Path, car: &crate::Car, field: &crate::Field) -> Self {
+    pub fn prepare(
+        root: &std::path::Path,
+        car: &crate::Car,
+        field: &crate::Field,
+        livery_origins: &[crate::car_load::LiveryOrigin],
+    ) -> Self {
         let raw = |dds: &[u8]| crate::body_occlusion::derive_with(dds, |p| p);
         let packed = match crate::body_occlusion::prepare_with(car, field, raw) {
             Ok(prepared) => prepared,
@@ -373,19 +651,112 @@ impl Masks {
                 Default::default()
             }
         };
-        Self(packed, paint_normal::Banks::prepare(root, field))
+        let low_liveries = livery_origins.iter().enumerate().map(|(i, origin)| {
+            let model = field.car_model[i + 1];
+            if car.low_lods.get(model).is_none_or(|lod| lod.parts.is_empty()) {
+                return Default::default();
+            }
+            origin.low_diffuse(root, &field.models[model], model, &car.liveries[i])
+                .unwrap_or_else(|error| {
+                    eprintln!("source_vehicle_diffuse low_livery_unavailable car={}: {error}", i + 1);
+                    Default::default()
+                })
+        }).collect();
+        Self {
+            body: packed,
+            normals: paint_normal::Banks::prepare(root, field),
+            general: Self::prepare_general(root, car, field),
+            low_liveries,
+        }
     }
 
     pub(crate) fn upload_normals(&mut self, images: &mut Assets<Image>) -> Vec<[Option<Handle<Image>>; 2]> {
-        self.1.upload(images)
+        self.normals.upload(images)
     }
 
+    fn prepare_general(
+        root: &std::path::Path,
+        car: &crate::Car,
+        field: &crate::Field,
+    ) -> GeneralBanks<Vec<u8>> {
+        use grid_formats::{pssg, texture};
+
+        field.models.iter().enumerate().map(|(index, model)| {
+            let ids = GENERAL_MAPS.map(|suffix| model.texture(suffix));
+            let low = car.low_lods.get(index).filter(|lod| !lod.parts.is_empty()).and_then(|_| {
+                crate::read(&root.join(model.file("_gen_low.pssg"))).ok()
+            });
+            let low = low.as_deref().and_then(|bytes| pssg::read_tree(bytes).ok())
+                .and_then(|tree| {
+                    let names = ids.each_ref().map(|id| id.as_bytes());
+                    let textures = texture::read_named(&tree, &names).ok()?;
+                    Some(ids.each_ref().map(|id| {
+                        let mut matches = textures.iter().filter(|texture| texture.id == id.as_bytes());
+                        let map = matches.next()?;
+                        matches.next().is_none().then(|| map.validated_dds().0)
+                    }))
+                }).unwrap_or_default();
+            let mut low = low.into_iter();
+            std::array::from_fn(|slot| {
+                let id = &ids[slot];
+                let key = if car.track {
+                    format!("{}{id}", crate::car_load::model_prefix(index))
+                } else {
+                    id.clone()
+                };
+                let high = if slot < GeneralMap::LowTreadDiffuse as usize {
+                    car.textures.get(&key).cloned()
+                } else {
+                    None
+                };
+                [high, low.next().flatten()]
+            })
+        }).collect()
+    }
+
+    pub(crate) fn upload_general(&mut self, images: &mut Assets<Image>) -> GeneralBanks<Handle<Image>> {
+        let sampler = repeat_trilinear_sampler();
+        std::mem::take(&mut self.general).into_iter().map(|maps| {
+            maps.map(|tiers| tiers.map(|dds| {
+                let image = crate::texture_upload::image_linear(
+                    &dds?, sampler.clone(), bevy::asset::RenderAssetUsages::RENDER_WORLD,
+                ).ok()?;
+                Some(images.add(image))
+            }))
+        }).collect()
+    }
+
+    pub(crate) fn upload_low_liveries(
+        &mut self,
+        images: &mut Assets<Image>,
+        mut body_sampler: bevy::image::ImageSampler,
+    ) -> Vec<std::collections::BTreeMap<String, Handle<Image>>> {
+        limit_body_diffuse_sampler(&mut body_sampler);
+        let wheel_sampler = repeat_trilinear_sampler();
+        std::mem::take(&mut self.low_liveries).into_iter().enumerate().map(|(i, bank)| {
+            bank.into_iter().filter_map(|(key, dds)| {
+                let sampler = if key.ends_with("_wheel_tm.tga") { &wheel_sampler } else { &body_sampler };
+                let image = crate::texture_upload::image_linear(
+                    &dds, sampler.clone(), bevy::asset::RenderAssetUsages::RENDER_WORLD,
+                ).ok()?;
+                let info = &image.texture_descriptor;
+                println!(
+                    "source_vehicle_diffuse low_livery car={} key={key} format={:?} mips={} extent={:?}",
+                    i + 1, info.format, info.mip_level_count, info.size
+                );
+                Some((key, images.add(image)))
+            }).collect()
+        }).collect()
+    }
+
+    /// Upload the per-car body packed map with the same linear-data sampler as
+    /// the general maps. Its D3D9 sampler is independent of the livery diffuse.
     pub fn upload(
         &mut self,
         images: &mut Assets<Image>,
-        sampler: bevy::image::ImageSampler,
     ) -> std::collections::BTreeMap<usize, Handle<Image>> {
-        self.0
+        let sampler = repeat_trilinear_sampler();
+        self.body
             .drain()
             .into_iter()
             .filter_map(|(car, dds)| {
@@ -396,6 +767,12 @@ impl Masks {
                     bevy::asset::RenderAssetUsages::RENDER_WORLD,
                 )
                 .ok()?;
+                println!(
+                    "car_reflections authored_packed car={car} format={:?} mips={} sampler={:?}",
+                    image.texture_descriptor.format,
+                    image.texture_descriptor.mip_level_count,
+                    image.sampler
+                );
                 Some((car, images.add(image)))
             })
             .collect()
@@ -409,6 +786,9 @@ pub(crate) struct SourceFinishLight {
     ambient: Vec4,
     direction: Vec4,
 }
+
+#[derive(Resource)]
+struct FullSourceFinish;
 
 impl SourceFinishLight {
     fn new(rgb: crate::effective_lighting::EffectiveLighting, direction: [f32; 3],
@@ -442,7 +822,7 @@ impl SourceFinishLight {
 /// buffers instead. Without bindless support the same fields bind as one
 /// uniform and separate texture/sampler bindings.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[data(0, OverlayUniform, binding_array(14))]
+#[data(0, OverlayUniform, binding_array(16))]
 #[bindless]
 #[bind_group_data(u8)]
 pub struct Overlay {
@@ -468,6 +848,9 @@ pub struct Overlay {
     #[texture(12)]
     #[sampler(13)]
     paint_normal_low: Option<Handle<Image>>,
+    #[texture(14)]
+    #[sampler(15)]
+    scratch_map: Option<Handle<Image>>,
     paint: Vec4,
     /// `SpecularValues` x, y and `MetallicSpecularValues` x, y.
     sun_terms: Vec4,
@@ -477,6 +860,7 @@ pub struct Overlay {
     /// `GhostCarValues`.
     ghost: Vec4,
     source_light: SourceFinishLight,
+    has_scratch: f32,
     /// The transparent phase's sort bias (`Material::depth_bias`).
     bias: f32,
 }
@@ -491,6 +875,7 @@ pub struct OverlayUniform {
     sun_program: Vec4,
     ghost: Vec4,
     source_light: SourceFinishLight,
+    has_scratch: f32,
 }
 
 impl From<&Overlay> for OverlayUniform {
@@ -503,6 +888,7 @@ impl From<&Overlay> for OverlayUniform {
             sun_program: o.sun_program,
             ghost: o.ghost,
             source_light: o.source_light,
+            has_scratch: o.has_scratch,
         }
     }
 }
@@ -618,12 +1004,13 @@ fn update_finish_light(
     mut materials: ResMut<Assets<Overlay>>,
     mut clock: Local<Option<f64>>,
     mut driver: Option<ResMut<crate::exterior_driver::body::Scene>>,
+    full: Option<Res<FullSourceFinish>>,
 ) {
     let time = event.as_ref().map_or_else(crate::sky::static_start, |event| event.time_of_day);
     if *clock == Some(time) { return }
     *clock = Some(time);
     let Some(light) = finish_light_at(&timeline, time) else { return };
-    if let Some(driver) = driver.as_mut() {
+    if full.is_some() && let Some(driver) = driver.as_mut() {
         driver.follow(light, &timeline, time);
     }
     if *current == light { return }
@@ -637,7 +1024,7 @@ fn update_finish_light(
     }
 }
 
-fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route)
+fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route, full: bool)
     -> Result<Option<grid_formats::track_lighting::Fog>, Box<dyn std::error::Error>> {
     use grid_tools::{environment::Environment, time_of_day::Mode};
     let environment = Environment::for_route(root, route)?;
@@ -656,7 +1043,7 @@ fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tool
     println!("source_vehicle_light mode=authored scope=opaque-finish live={light:?}");
     app.insert_resource(light);
     let fog = grid_formats::track_lighting::Fog::from_lighting(raw).ok();
-    if let Some(mut driver) = crate::exterior_driver::body::Scene::new(raw, light, fog, true) {
+    if full && let Some(mut driver) = crate::exterior_driver::body::Scene::new(raw, light, fog, true) {
         if let Some(timeline) = app.world().get_resource::<crate::timeline_lighting::TimelineLighting>() {
             driver.follow(light, timeline, crate::sky::static_start());
         }
@@ -668,6 +1055,7 @@ fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tool
 pub fn install(
     app: &mut App,
     source_route: Option<(&std::path::Path, &grid_tools::route::Route)>,
+    full_source: bool,
     source_windows: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
@@ -678,8 +1066,12 @@ pub fn install(
         ),
     )?;
     if let Some((root, route)) = source_route {
-        match install_finish_light(app, root, route) {
-            Ok(fog) => lamp_linear_trial::install(app, root, source_windows, fog)?,
+        match install_finish_light(app, root, route, full_source) {
+            Ok(fog) if full_source => {
+                app.insert_resource(FullSourceFinish);
+                lamp_linear_trial::install(app, root, source_windows, fog)?;
+            }
+            Ok(_) => {}
             Err(error) => eprintln!("source vehicle finish unavailable: {error}"),
         }
     }
@@ -748,29 +1140,29 @@ impl Environment {
 
 #[derive(Default)]
 struct OverlayCache {
-    materials: HashMap<AssetId<StandardMaterial>, Handle<Overlay>>,
-    encoded: HashMap<AssetId<Image>, Option<Handle<Image>>>,
+    materials: HashMap<(AssetId<StandardMaterial>, bool), Handle<Overlay>>,
+    encoded: HashMap<(AssetId<Image>, DiffuseSampler), Option<Handle<Image>>>,
 }
 
 fn encoded_diffuse(
-    cache: &mut HashMap<AssetId<Image>, Option<Handle<Image>>>,
+    cache: &mut HashMap<(AssetId<Image>, DiffuseSampler), Option<Handle<Image>>>,
     images: &mut Assets<Image>,
     base: &Handle<Image>,
+    sampling: DiffuseSampler,
 ) -> Option<Handle<Image>> {
     images.get(base)?;
-    cache.entry(base.id()).or_insert_with(|| {
+    cache.entry((base.id(), sampling)).or_insert_with(|| {
         let stock = images.get(base)?;
         let Some(mut encoded) = crate::texture_upload::encoded_colour_copy(stock) else {
             eprintln!("source_vehicle_diffuse encoded_unavailable image={:?} format={:?}",
                       base.id(), stock.texture_descriptor.format);
             return None;
         };
-        // The original opaque paint program's S0 caps anisotropic filtering
-        // at four samples and clamps its UVs. Keep lower quality limits.
-        if let bevy::image::ImageSampler::Descriptor(sampler) = &mut encoded.sampler {
-            sampler.address_mode_u = bevy::image::ImageAddressMode::ClampToEdge;
-            sampler.address_mode_v = bevy::image::ImageAddressMode::ClampToEdge;
-            sampler.anisotropy_clamp = sampler.anisotropy_clamp.min(4);
+        match sampling {
+            // Wheel, Tyre Wall, Tyre Tread and Discs use filtered encoded
+            // texels with repeat addressing and no anisotropy on S0.
+            DiffuseSampler::RepeatTrilinear => encoded.sampler = repeat_trilinear_sampler(),
+            DiffuseSampler::Paint => limit_body_diffuse_sampler(&mut encoded.sampler),
         }
         let source_format = stock.texture_descriptor.format;
         let target = &encoded.texture_descriptor;
@@ -788,6 +1180,7 @@ fn follow(
     reflective: Res<Reflective>,
     cube: Option<Res<Environment>>,
     source_light: Option<Res<SourceFinishLight>>,
+    full_source: Option<Res<FullSourceFinish>>,
     changed: Query<
         Entity,
         (
@@ -808,6 +1201,8 @@ fn follow(
             Option<&RenderLayers>,
             Option<&HasOverlay>,
             Option<&crate::damage_parts::Original>,
+            Has<crate::car_batch::LodPart>,
+            Option<&crate::car_batch::Batch>,
         ),
         Without<OverlayOf>,
     >,
@@ -827,11 +1222,11 @@ fn follow(
     };
     if cube.is_changed() {
         cache.materials.clear();
-        todo.extend(parts.iter().filter_map(|(entity, _, _, _, overlay, _)| overlay.map(|_| entity)));
+        todo.extend(parts.iter().filter_map(|(entity, _, _, _, overlay, _, _, _)| overlay.map(|_| entity)));
     }
     todo.sort_unstable();
     todo.dedup();
-    for (entity, material, mesh, layers, existing, original) in parts.iter_many(&todo) {
+    for (entity, material, mesh, layers, existing, original, loose_low, batch) in parts.iter_many(&todo) {
         // A cracked pane's material is a copy of its intact one with the
         // crack map (damage_parts).
         let source = original.map_or(material.id(), |o| o.0.id());
@@ -844,9 +1239,24 @@ fn follow(
         };
         let (controls, glass) = (response.controls, response.glass);
         let cracked = original.is_some();
+        let low_bank = (loose_low || batch.is_some_and(|batch| batch.level > 0))
+            && (response.low_diffuse.is_some() || response.general_masks.is_some()
+                || response.scratch_maps.iter().any(Option::is_some));
+        let packed_map = response.packed_map(low_bank);
+        let stock = standard.get(material.id());
+        if controls.source_surface.is_some()
+            && (packed_map.is_none() || source_light.is_none()
+                || !stock.is_some_and(|part| part.alpha_mode == AlphaMode::Opaque))
+        {
+            if let Some(HasOverlay(child)) = existing {
+                commands.entity(*child).despawn();
+                commands.entity(entity).remove::<HasOverlay>();
+            }
+            continue;
+        }
         let OverlayCache { materials, encoded } = &mut *cache;
         let handle = materials
-            .entry(material.id())
+            .entry((material.id(), low_bank))
             .or_insert_with(|| {
                 if controls.lighting.is_some()
                     && let Some(mut part) = standard.get_mut(material.id())
@@ -854,17 +1264,25 @@ fn follow(
                     unlit_specular(&mut part);
                 }
                 let part = standard.get(material.id());
-                let finish = if !glass && controls.paint.is_some()
+                let source_enabled = full_source.is_some() || (response.ordinary_source && packed_map.is_some());
+                let finish = if source_enabled && !glass && controls.paint.is_some()
                     && part.is_some_and(|p| p.alpha_mode == AlphaMode::Opaque) {
                     source_light.as_deref().copied().unwrap_or_default()
                 } else { SourceFinishLight::default() };
                 let mut base = part.and_then(|m| m.base_color_texture.clone());
                 let mut encoded_sample = false;
+                let mut scratch_map = None;
                 if finish.direction.w > 0. {
-                    println!("source_vehicle_finish material_bound=true");
-                    if let Some(stock) = base.as_ref()
-                        && let Some(image) = encoded_diffuse(encoded, &mut images, stock)
-                    {
+                    scratch_map = response.scratch_maps[usize::from(low_bank)].clone();
+                    let low_diffuse = response.low_diffuse.as_ref().filter(|_| low_bank).cloned();
+                    println!(
+                        "source_vehicle_finish material_bound=true full_source={} surface={:?} low_bank={low_bank} low_diffuse={}",
+                        full_source.is_some(), controls.source_surface, low_diffuse.is_some()
+                    );
+                    let image = low_diffuse.or_else(|| {
+                        encoded_diffuse(encoded, &mut images, base.as_ref()?, controls.diffuse_sampler)
+                    });
+                    if let Some(image) = image {
                         base = Some(image);
                         encoded_sample = true;
                     }
@@ -879,11 +1297,13 @@ fn follow(
                     ),
                     cube: cube.image.clone(),
                     base,
-                    mask: response.mask.clone(),
+                    mask: packed_map,
                     packed_cube: cube.current_packed.as_ref().map(|packed| packed.cube.clone()),
                     packed_validity: cube.current_packed.as_ref().map(|packed| packed.validity.clone()),
                     paint_normal_high: response.paint_normals[0].clone().filter(|_| finish.direction.w > 0.),
                     paint_normal_low: response.paint_normals[1].clone().filter(|_| finish.direction.w > 0.),
+                    has_scratch: f32::from(u8::from(scratch_map.is_some())),
+                    scratch_map,
                     // Glass takes only the floors (its occlusion term has no
                     // map, so only the shadow floor acts).
                     paint: controls.paint.map_or(
@@ -898,11 +1318,11 @@ fn follow(
                     }),
                     sun_program: Vec4::new(
                         controls.lighting.map_or(0., |l| l.metallic.z),
-                        match (controls.lighting, controls.paint) {
+                        controls.source_surface.map_or_else(|| match (controls.lighting, controls.paint) {
                             (None, _) => 0.,
                             (Some(_), Some(_)) => 1.,
                             (Some(_), None) => 2.,
-                        },
+                        }, SourceSurface::program),
                         DIRT_LEVEL,
                         cube.cube_mode() as f32,
                     ),
@@ -983,8 +1403,13 @@ mod tests {
             paint: Some(1.),
             floors: Vec2::ZERO,
             lighting: None,
+            source_surface: None,
+            diffuse_sampler: DiffuseSampler::Paint,
         };
-        let response = Response { controls, glass: false, mask: None, paint_normals: [None, None] };
+        let response = Response {
+            controls, glass: false, ordinary_source: false, mask: None, general_masks: None, low_diffuse: None,
+            scratch_maps: [None, None], paint_normals: [None, None],
+        };
         app.world_mut().resource_mut::<Reflective>().0.insert(material.id(), response);
         let hidden = crate::car_batch::hidden_layer();
         let part = app
@@ -1166,11 +1591,17 @@ mod tests {
                     paint,
                     floors: if lighting.is_some() { FLOORS } else { Vec2::ZERO },
                     lighting,
+                    source_surface: None,
+                    diffuse_sampler: DiffuseSampler::Paint,
                 };
                 let response = Response {
                     controls,
                     glass: paint.is_none(),
+                    ordinary_source: false,
+                    low_diffuse: None,
                     mask: None,
+                    general_masks: None,
+                    scratch_maps: [None, None],
                     paint_normals: [None, None],
                 };
                 app.world_mut()
@@ -1264,9 +1695,15 @@ mod tests {
                 paint: None,
                 floors: Vec2::ZERO,
                 lighting: None,
+                source_surface: None,
+                diffuse_sampler: DiffuseSampler::Paint,
             },
             glass: true,
+            ordinary_source: false,
+            low_diffuse: None,
             mask: Some(mask),
+            general_masks: None,
+            scratch_maps: [None, None],
             paint_normals: [None, None],
         };
         app.world_mut()

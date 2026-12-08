@@ -117,6 +117,8 @@ fn restore(mut demoted: ResMut<Demoted>, parts: Query<Option<&RenderLayers>>, mu
 pub struct Batch {
     /// The car, 0 the player's.
     pub car: usize,
+    /// Selects the same general texture bank as the source parts.
+    pub(crate) level: u8,
 }
 
 /// Opponent `car`'s shadow caster: its model's coarsest level.
@@ -1020,7 +1022,7 @@ fn rebuild(
                     MeshMaterial3d(group.material.clone()),
                     pose.map_or_else(Transform::default, Transform::from_matrix),
                     bounds,
-                    Batch { car: group.car },
+                    Batch { car: group.car, level: group.level },
                     NoAutoAabb,
                     used,
                 ));

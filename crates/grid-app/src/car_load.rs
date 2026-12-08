@@ -421,6 +421,103 @@ pub(crate) fn load_livery(
     Ok(out)
 }
 
+/// Source of the opponent's diffuse atlases before any dynamic compositing.
+pub(crate) struct LiveryOrigin {
+    index: usize,
+    diffuse: BTreeMap<String, [u8; 32]>,
+}
+
+impl LiveryOrigin {
+    pub(crate) fn capture(
+        model: &CarModel,
+        namespace: usize,
+        index: usize,
+        high: &BTreeMap<String, Vec<u8>>,
+    ) -> Self {
+        let diffuse = ["main", "wheel_tm"].into_iter().filter_map(|suffix| {
+            let key = format!("{}{}", model_prefix(namespace), model.texture(suffix));
+            let dds = high.get(&key)?;
+            Some((key, grid_tools::private_parameters::sha256(dds)))
+        }).collect();
+        Self { index, diffuse }
+    }
+
+    fn still_shipped(&self, key: &str, high: &BTreeMap<String, Vec<u8>>) -> bool {
+        self.diffuse.get(key).zip(high.get(key)).is_some_and(|(digest, dds)| {
+            *digest == grid_tools::private_parameters::sha256(dds)
+        })
+    }
+
+    /// Keep a generated team livery or race number on the high input for now.
+    /// Only substitute stock low art where the corresponding high art is intact.
+    pub(crate) fn low_diffuse(
+        &self,
+        root: &Path,
+        model: &CarModel,
+        namespace: usize,
+        high: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
+        let prefix = model_prefix(namespace);
+        let names: Vec<_> = self.diffuse.keys()
+            .filter(|key| self.still_shipped(key, high))
+            .filter_map(|key| key.strip_prefix(&prefix).map(str::as_bytes))
+            .collect();
+        let path = grid_formats::game_fs::lod_sibling(&model.livery(self.index))
+            .ok_or("opponent livery has no low package path")?;
+        if names.is_empty() || !grid_formats::game_fs::is_file(root.join(&path)) {
+            return Ok(BTreeMap::new());
+        }
+        let bytes = read(&root.join(path))?;
+        let tree = pssg::read_tree(&bytes)?;
+        texture::read_named(&tree, &names)?.into_iter().map(|texture| {
+            let id = std::str::from_utf8(texture.id)?;
+            Ok((format!("{prefix}{id}"), texture.validated_dds().0))
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn low_livery_does_not_replace_composited_high_art() {
+    let model = CarModel::new("lac").unwrap();
+    let body = format!("{}{}", model_prefix(1), model.texture("main"));
+    let wheel = format!("{}{}", model_prefix(1), model.texture("wheel_tm"));
+    let mut high = BTreeMap::from([(body.clone(), vec![1]), (wheel.clone(), vec![2])]);
+    let origin = LiveryOrigin::capture(&model, 1, 0, &high);
+    assert!(origin.still_shipped(&body, &high));
+    high.insert(body.clone(), vec![3]);
+    assert!(!origin.still_shipped(&body, &high));
+    assert!(origin.still_shipped(&wheel, &high));
+    assert!(!origin.still_shipped(&format!("car0/{}", model.texture("wheel_tm")), &high));
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the installed GRID liveries"]
+fn low_livery_selects_installed_model_and_livery() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+    let atlas = |bank: &BTreeMap<String, Vec<u8>>, key: &str| {
+        u32::from_le_bytes(bank[key][16..20].try_into().unwrap())
+    };
+    for (stem, namespace, index) in [("lac", 0, 1), ("bmw", 1, 2)] {
+        let model = CarModel::new(stem).unwrap();
+        let mut high = load_livery(&root, &model, namespace, index).unwrap();
+        let origin = LiveryOrigin::capture(&model, namespace, index, &high);
+        let body = format!("{}{}", model_prefix(namespace), model.texture("main"));
+        let wheel = format!("{}{}", model_prefix(namespace), model.texture("wheel_tm"));
+        let low = origin.low_diffuse(&root, &model, namespace, &high).unwrap();
+        assert_eq!(low.len(), 2);
+        assert!(atlas(&low, &body) < atlas(&high, &body));
+        assert!(atlas(&low, &wheel) < atlas(&high, &wheel));
+        let stock_body = high.get_mut(&body).unwrap();
+        let last = stock_body.last_mut().unwrap();
+        *last ^= 1;
+        let composited = origin.low_diffuse(&root, &model, namespace, &high).unwrap();
+        assert!(!composited.contains_key(&body));
+        assert_eq!(composited[&wheel], low[&wheel]);
+    }
+}
+
 /// NED-to-physical translation of a runtime's car model: model wheel
 /// coordinates are NED coordinates and the constructor shifts them into its
 /// local physical frame.

@@ -1,10 +1,18 @@
 //! Authored circular interpolation of tyre surfaces, exclusively for rendering.
 //! Physics radii, wheel anchors, motion and deformation kernels are unchanged.
+use crate::{
+    car_reflection_overlay::paint_normal::AXES,
+    track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT},
+};
 use bevy::{
-    mesh::{Indices, VertexAttributeValues},
+    mesh::{Indices, MeshVertexAttribute, VertexAttributeValues},
     prelude::*,
+    render::render_resource::VertexFormat,
 };
 use std::collections::BTreeMap;
+
+const SAVED_BASIS_ATTRIBUTES: [MeshVertexAttribute; 4] =
+    [SOURCE_TANGENT, SOURCE_BINORMAL, AXES[0], AXES[1]];
 
 pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
     let supported = [
@@ -14,10 +22,12 @@ pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
         Mesh::ATTRIBUTE_UV_1.id,
         Mesh::ATTRIBUTE_TANGENT.id,
     ];
-    if mesh
-        .attributes()
-        .any(|(attr, _)| !supported.contains(&attr.id))
-    {
+    if mesh.attributes().any(|(attr, _)| {
+        !supported.contains(&attr.id)
+            && !SAVED_BASIS_ATTRIBUTES
+                .iter()
+                .any(|basis| basis.id == attr.id)
+    }) {
         return Err("unsupported tyre attribute");
     }
     let Some(VertexAttributeValues::Float32x3(source)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -76,6 +86,7 @@ pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
         }
         _ => return Err("invalid tyre tangent stream"),
     };
+    let mut saved_basis = saved_basis(mesh, positions.len())?;
     if positions.iter().chain(&normals).any(|v| !v.is_finite())
         || uvs.iter().any(|v| !v.is_finite())
     {
@@ -152,6 +163,26 @@ pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
                     if let (Some(ts), Some(t)) = (&mut tangents, tangent) {
                         ts.push(t)
                     }
+                    for (_, stream) in &mut saved_basis {
+                        // The material interpolates its saved basis as-is.
+                        // Keep the new vertex on that interpolation, including
+                        // the normal's validity lane.
+                        match stream {
+                            VertexAttributeValues::Float32x3(values) => values.push(
+                                ((Vec3::from_array(values[a as usize])
+                                    + Vec3::from_array(values[b as usize]))
+                                    * 0.5)
+                                    .to_array(),
+                            ),
+                            VertexAttributeValues::Float32x4(values) => values.push(
+                                ((Vec4::from_array(values[a as usize])
+                                    + Vec4::from_array(values[b as usize]))
+                                    * 0.5)
+                                    .to_array(),
+                            ),
+                            _ => unreachable!("checked tyre basis format"),
+                        }
+                    }
                     i
                 });
             }
@@ -196,7 +227,36 @@ pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
                 .collect::<Vec<_>>(),
         );
     }
+    for (attribute, values) in saved_basis {
+        mesh.insert_attribute(attribute, values);
+    }
     Ok((before, after))
+}
+
+fn saved_basis(
+    mesh: &Mesh,
+    vertices: usize,
+) -> Result<Vec<(MeshVertexAttribute, VertexAttributeValues)>, &'static str> {
+    let mut basis = Vec::new();
+    for attribute in SAVED_BASIS_ATTRIBUTES {
+        let Some(stream) = mesh.attribute(attribute) else {
+            continue;
+        };
+        let finite = match (attribute.format, stream) {
+            (VertexFormat::Float32x3, VertexAttributeValues::Float32x3(values)) => {
+                values.iter().flatten().all(|v| v.is_finite())
+            }
+            (VertexFormat::Float32x4, VertexAttributeValues::Float32x4(values)) => {
+                values.iter().flatten().all(|v| v.is_finite())
+            }
+            _ => false,
+        };
+        if stream.len() != vertices || !finite {
+            return Err("invalid tyre saved basis");
+        }
+        basis.push((attribute, stream.clone()));
+    }
+    Ok(basis)
 }
 
 #[cfg(test)]
@@ -231,6 +291,7 @@ mod tests {
                     .unwrap()
                     .clone();
                 let source_controls = part.mesh.attribute(Mesh::ATTRIBUTE_UV_1).cloned();
+                let source_basis = saved_basis(&part.mesh, before.len()).unwrap();
                 let (a, b) = refine(&mut part.mesh).unwrap();
                 assert_eq!(b, a * 16);
                 let VertexAttributeValues::Float32x3(original) = before else {
@@ -244,6 +305,30 @@ mod tests {
                 assert_eq!(&refined[..original.len()], original.as_slice());
                 for (attribute, values) in part.mesh.attributes() {
                     assert_eq!(values.len(), refined.len(), "stream {}", attribute.name);
+                }
+                for (attribute, source) in source_basis {
+                    let refined = part.mesh.attribute(attribute).unwrap();
+                    match (source, refined) {
+                        (
+                            VertexAttributeValues::Float32x3(source),
+                            VertexAttributeValues::Float32x3(refined),
+                        ) => assert_eq!(
+                            &refined[..source.len()],
+                            source.as_slice(),
+                            "{}",
+                            attribute.name
+                        ),
+                        (
+                            VertexAttributeValues::Float32x4(source),
+                            VertexAttributeValues::Float32x4(refined),
+                        ) => assert_eq!(
+                            &refined[..source.len()],
+                            source.as_slice(),
+                            "{}",
+                            attribute.name
+                        ),
+                        _ => panic!("refined tyre changed {} format", attribute.name),
+                    }
                 }
                 assert!(
                     part.mesh
@@ -325,6 +410,10 @@ mod tests {
         let source_controls: Vec<_> = uv.iter().map(|&[u, v]| [u * 2., v + 0.125]).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, source_controls.clone());
+        let saved_tangents = (0..18).map(|i| [i as f32, 2., 4.]).collect::<Vec<_>>();
+        let saved_normals = (0..18).map(|i| [0., i as f32, 3., 1.]).collect::<Vec<_>>();
+        mesh.insert_attribute(SOURCE_TANGENT, saved_tangents.clone());
+        mesh.insert_attribute(AXES[0], saved_normals.clone());
         mesh.insert_indices(Indices::U32(ix));
         assert_eq!(refine(&mut mesh).unwrap(), (16, 256));
         let VertexAttributeValues::Float32x3(p) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
@@ -350,6 +439,18 @@ mod tests {
         );
         // First new vertex is the midpoint of source edge 0–1.
         assert_eq!(controls[source_controls.len()], [0.125, 0.125]);
+        let Some(VertexAttributeValues::Float32x3(saved)) = mesh.attribute(SOURCE_TANGENT) else {
+            panic!("refined tyre omitted saved tangents")
+        };
+        assert_eq!(saved.len(), p.len());
+        assert_eq!(&saved[..saved_tangents.len()], &saved_tangents);
+        assert_eq!(saved[saved_tangents.len()], [0.5, 2., 4.]);
+        let Some(VertexAttributeValues::Float32x4(saved)) = mesh.attribute(AXES[0]) else {
+            panic!("refined tyre omitted saved normals")
+        };
+        assert_eq!(saved.len(), p.len());
+        assert_eq!(&saved[..saved_normals.len()], &saved_normals);
+        assert_eq!(saved[saved_normals.len()], [0., 0.5, 3., 1.]);
         assert!(mesh.indices().unwrap().iter().all(|i| i < p.len()));
         assert_eq!(mesh.count_vertices(), p.len());
         assert_eq!(uv[0], [0., 0.]);

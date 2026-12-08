@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1198](F1198.md) | 2026-12-08 | Integrate verified vehicle finish inputs |
+| [F1197](F1197.md) | 2026-12-07 | Restore authored wheel material lighting and bindings |
+| [F1196](F1196.md) | 2026-12-07 | Match native wheel diffuse sampling |
+| [F1195](F1195.md) | 2026-12-08 | Match native body packed-map sampling |
+| [F1194](F1194.md) | 2026-12-08 | Bind opponent source finish to its low diffuse atlases |
+| [F1193](F1193.md) | 2026-12-08 | Admit authored wheel lighting in ordinary launcher graphics |
 | [F1192](F1192.md) | 2026-12-08 | Soak memory cap raised to 6144 MB by owner decision |
 | [F1191](F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |

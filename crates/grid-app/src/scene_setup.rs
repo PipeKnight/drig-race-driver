@@ -109,8 +109,10 @@ pub(crate) fn setup(
     let mut source_cutout_sampler = None;
     let mut source_coverage_parts = 0usize;
     let body_occlusion_handles = body_occlusion::upload(&mut paint_masks.occlusion, &mut images, graphics.sampler(false));
-    let reflection_masks = paint_masks.reflection.upload(&mut images, graphics.sampler(false));
+    let reflection_masks = paint_masks.reflection.upload(&mut images);
     let reflection_normals = paint_masks.reflection.upload_normals(&mut images);
+    let reflection_general = paint_masks.reflection.upload_general(&mut images);
+    let reflection_low_liveries = paint_masks.reflection.upload_low_liveries(&mut images, graphics.sampler(false));
     #[cfg(feature = "paint-specular")]
     let body_specular_handles = body_specular::upload(&mut paint_masks.specular, &mut images, graphics.sampler(false));
     let mut occluded_liveries = BTreeMap::new();
@@ -833,19 +835,46 @@ pub(crate) fn setup(
             let glass = materials
                 .get(handle)
                 .is_some_and(|m| matches!(m.alpha_mode, AlphaMode::Blend));
-            let mask = controls.paint.and_then(|_| reflection_masks.get(&k).cloned());
-            // S1 is model-and-tier-owned, including for the per-car diffuse
-            // variants above. Mesh layout picks the bank, not the first draw
-            // that populates the overlay cache for this material handle.
             let role = key.rsplit('/').next().unwrap_or(key);
-            let paint_normals = if controls.paint.is_some() && !glass
-                && car_reflection_overlay::paint_normal::body_atlas_role(role.as_bytes())
-            {
-                reflection_normals.get(part_model(key).unwrap_or(0)).cloned().unwrap_or_default()
+            let model = part_model(key).unwrap_or(0);
+            let general = |map: car_reflection_overlay::GeneralMap| {
+                reflection_general.get(model).map(|bank| bank[map as usize].clone()).unwrap_or_default()
+            };
+            let general_masks = controls.general_packed_map(role).map(general);
+            let mask = controls.paint.filter(|_| general_masks.is_none())
+                .and_then(|_| reflection_masks.get(&k).cloned());
+            let body_surface = controls.paint.is_some() && !glass
+                && car_reflection_overlay::paint_normal::body_atlas_role(role.as_bytes());
+            let scratch_maps = if body_surface {
+                general(car_reflection_overlay::GeneralMap::Scratch)
             } else {
                 [None, None]
             };
-            Some((handle.id(), car_reflection_overlay::Response { controls, glass, mask, paint_normals }))
+            // S1 is model-and-tier-owned, including for the per-car diffuse
+            // variants above. Mesh layout picks the bank, not the first draw
+            // that populates the overlay cache for this material handle.
+            let paint_normals = if let Some(map) = controls.general_normal_map(graphics.tread_normals) {
+                general(map)
+            } else if body_surface {
+                reflection_normals.get(model).cloned().unwrap_or_default()
+            } else {
+                [None, None]
+            };
+            let texture = bindings.get(key);
+            let explicit_override = texture.is_some_and(|name| overrides.as_ref().is_some_and(|o| o.0.contains(name)));
+            let low_diffuse = if explicit_override {
+                None
+            } else if let Some(map) = controls.low_general_diffuse() {
+                general(map)[1].clone()
+            } else {
+                k.checked_sub(1).and_then(|opponent| {
+                    reflection_low_liveries.get(opponent)?.get(texture?).cloned()
+                })
+            };
+            Some((handle.id(), car_reflection_overlay::Response {
+                controls, glass, ordinary_source: controls.ordinary_source_finish(role),
+                mask, general_masks, scratch_maps, paint_normals, low_diffuse,
+            }))
         })
         .collect();
     commands.insert_resource(car_reflection_overlay::Reflective(reflective));

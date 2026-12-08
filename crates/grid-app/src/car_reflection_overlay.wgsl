@@ -43,7 +43,7 @@ struct OverlayConstants {
     // (strength), MetallicSpecularValues x (tint power) and y (tint scale).
     sun_terms: vec4<f32>,
     // MetallicSpecularValues z (falloff), the program (0 none, 1 paint, 2
-    // window glass), the car's dirtLevel (0 at the start of a race), and the
+    // window glass, 3 sidewall, 4 tread, 5 disc, 6 matte), the car's dirtLevel, and the
     // cube mode (0 working, 1 legacy packed, 2 GPU-selected).
     sun_program: vec4<f32>,
     // GhostCarValues: x scales the output alpha, z sets how far the glass
@@ -51,6 +51,7 @@ struct OverlayConstants {
     // shadow.
     ghost: vec4<f32>,
     source_light: SourceFinishLight,
+    has_scratch: f32,
 }
 
 #ifdef BINDLESS
@@ -61,7 +62,7 @@ struct OverlayIndices {
     cube_sampler: u32,
     base: u32,
     base_sampler: u32,
-    // The car's packed paint map (main_m1, linear); white when absent.
+    // The material's packed map (linear); white when absent.
     mask: u32,
     mask_sampler: u32,
     packed_cube: u32,
@@ -71,21 +72,25 @@ struct OverlayIndices {
     normal_high_sampler: u32,
     normal_low: u32,
     normal_low_sampler: u32,
+    scratch: u32,
+    scratch_sampler: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage> overlay_indices: array<OverlayIndices>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(14) var<storage> overlay_constants: array<OverlayConstants>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(16) var<storage> overlay_constants: array<OverlayConstants>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> overlay_constants: OverlayConstants;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var cube: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var cube_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var base: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var base_sampler: sampler;
-// The car's packed paint map (main_m1, linear); white when absent.
+// The material's packed map (linear); white when absent.
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var mask: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var mask_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var packed_cube: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var packed_cube_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var packed_validity: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(14) var scratch_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(15) var scratch_sampler: sampler;
 #ifdef GRID_PAINT_SAVED_BASIS
 #ifdef GRID_PAINT_LOW_BANK
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var paint_normal: texture_2d<f32>;
@@ -306,7 +311,23 @@ fn fragment(
 #else
     let texel = vec4(1.0);
 #endif
-    let window = sun_program.y > 1.5;
+    let program = sun_program.y;
+    let window = program == 2.0;
+    let standard_surface = program >= 3.0;
+    var scratch = vec4f(0.0);
+#ifdef VERTEX_UVS_A
+    let scratch_dx = dpdx(uv);
+    let scratch_dy = dpdy(uv);
+    if k.has_scratch > 0.0 {
+#ifdef BINDLESS
+        scratch = textureSampleGrad(bindless_textures_2d[ix.scratch],
+            bindless_samplers_filtering[ix.scratch_sampler], uv, scratch_dx, scratch_dy);
+#else
+        scratch = textureSampleGrad(scratch_map, scratch_sampler, uv, scratch_dx, scratch_dy);
+#endif
+    }
+#endif
+    let scratched = scratch.a * controls.y;
     if !window {
         weight *= mix(1.0, texel.a, fresnel.z);
     }
@@ -340,7 +361,6 @@ fn fragment(
         sampled = textureSampleLevel(cube, cube_sampler, cube_direction, 0.0);
 #endif
     }
-    let program = sun_program.y;
     var code_probe = vec3f(0.0);
     var linear_probe = sampled.rgb;
     if packed {
@@ -364,8 +384,8 @@ fn fragment(
         }
 #endif
         // The glass program lights a back face as unshadowed.
-        if front || program < 1.5 {
-            shadow = max(sun_shadow(in, geometric, authored && paint.x > 0.0 && program < 1.5), ghost.w);
+        if front || !window {
+            shadow = max(sun_shadow(in, geometric, authored && paint.x > 0.0 && !window), ghost.w);
         }
     }
     // Dust: the packed map's red times the dirt level (white for glass, whose
@@ -376,14 +396,14 @@ fn fragment(
     if paint.x > 0.0 {
         // paint.x: the share of the alpha gate applied (1 = the program's).
         weight *= mix(1.0, saturate(2.0 * m1.a), saturate(paint.x));
-        // The dust gate, the scratch gate (AUTHORED: the scratch map is not
-        // bound and counts as fully scratched where the vertex says so) and
-        // the vertex damage gate, which cuts red-free vertices to 0.1.
-        weight *= dust_gate * (1.0 - controls.y) * saturate(1.1 - controls.x);
+        // The sampled scratch alpha weighs the saved damage control.
+        // Legacy finishes without a scratch map keep their prior response.
+        let reflection_scratch = select(controls.y, scratched, k.has_scratch > 0.0);
+        weight *= dust_gate * (1.0 - reflection_scratch) * saturate(1.1 - controls.x);
         diffuse_occlusion = saturate(1.0 + paint.y * (m1.g - 1.0) + paint.z);
         env *= diffuse_occlusion;
         env *= saturate(shadow + paint.w);
-    } else if program > 1.5 {
+    } else if window {
         // The window glass program: the same shadow floor (its occlusion
         // term is 1 + SpecularValues.z, saturated: no occlusion map).
         env *= saturate(shadow + paint.w);
@@ -409,11 +429,21 @@ fn fragment(
         let ndotl = dot(n, source_light.direction.xyz);
         let direct = source_light.sun.rgb * saturate(ndotl) * mix(1.0, shadow, source_light.sun.w);
         let back = source_light.back.rgb * (0.5 * (1.0 - ndotl));
-        var diffuse = albedo * (direct + back + source_light.ambient.rgb) * ao;
+        let diffuse_light = direct + back + source_light.ambient.rgb;
+        var diffuse = albedo * diffuse_light * ao;
         var metal_tint = vec3(0.0);
         var highlight = vec3(0.0);
         var metal_weight = 0.0;
-        if program > 0.0 {
+        if standard_surface {
+            let gate = shadow * m1.a * dust_gate;
+            let lr = max(saturate(dot(source_light.direction.xyz, r)), 1e-6);
+            highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
+            // Sidewall and matte have no environment lobe. Tread and the
+            // cold disc share the unscratchable reflective variant's gate.
+            // Disc emissive/crack weights are zero without a live part state.
+            weight = select(0.0, mix(fresnel.x, fresnel.y, t) * saturate(2.0 * m1.a) * dust_gate,
+                program == 4.0 || program == 5.0);
+        } else if program > 0.0 {
             let metal = saturate((m1.a - 0.3) * 8.0);
             diffuse *= mix(1.0, saturate(dot(n, v) + sun_program.x), metal);
             let lr = max(saturate(dot(source_light.direction.xyz, r)), 1e-6);
@@ -421,6 +451,9 @@ fn fragment(
             metal_weight = saturate(pow(lr, sun_terms.z) * gate);
             metal_tint = source_light.sun.rgb * (albedo * sun_terms.w + 0.5) * metal;
             highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
+        }
+        if scratched > 0.0 {
+            diffuse = mix(diffuse, scratch.rgb * diffuse_light * ao, scratched);
         }
         let reflected = code_probe * environment.rgb * saturate(ao + paint.z) * saturate(shadow + paint.w);
         let lit = mix(diffuse, reflected, weight);

@@ -431,7 +431,7 @@ fn read_package(
             let name = String::from_utf8_lossy(shader.shader);
             let tuned = tuning.as_ref().and_then(|t| t.record(&name));
             if let Some(controls) =
-                car_reflection_overlay::Controls::from_constants(shader.group, &shader.values, tuned)
+                car_reflection_overlay::Controls::for_material(&name, shader.group, &shader.values, tuned)
             {
                 car.reflections
                     .insert(String::from_utf8(shader.shader.to_vec())?, controls);

@@ -2933,6 +2933,7 @@ fn scene_app(
     if start_view && !track {
         return Err("start view requires a track scene".into());
     }
+    let mut livery_origins = Vec::new();
     let (mut car, route_cloth) = if collision {
         (
             load_collision(&root, &route)?,
@@ -3122,7 +3123,9 @@ fn scene_app(
                 let m = field.car_model[k];
                 let model = &field.models[m];
                 let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
-                car.liveries.push(load_livery(&root, model, m, index)?);
+                let high = load_livery(&root, model, m, index)?;
+                livery_origins.push(car_load::LiveryOrigin::capture(model, m, index, &high));
+                car.liveries.push(high);
             }
             println!(
                 "drive_opponent_liveries count={} models={}",
@@ -3199,7 +3202,7 @@ fn scene_app(
         Some(level) => level,
     };
     let reflection_masks = if car_reflections_level != car_reflections::Level::Off {
-        car_reflection_overlay::Masks::prepare(&root, &car, &field)
+        car_reflection_overlay::Masks::prepare(&root, &car, &field, &livery_origins)
     } else {
         car_reflection_overlay::Masks::default()
     };
@@ -4109,11 +4112,12 @@ fn scene_app(
         app.add_systems(Startup, car_reflections::report_adapter);
     }
     if car_reflections_level != car_reflections::Level::Off {
-        let source_route = (track && !collision && !headless && graphics.enhanced() && graphics.track_grade)
+        let source_route = (track && !collision && !headless)
             .then_some((root.as_path(), &route));
+        let full_source = graphics.enhanced() && graphics.track_grade;
         let source_windows = matches!(graphics.anti_aliasing, 1 | 2)
             && graphics.window_pilot == window_response::Mode::Off;
-        car_reflection_overlay::install(&mut app, source_route, source_windows)?;
+        car_reflection_overlay::install(&mut app, source_route, full_source, source_windows)?;
         pane_slab::install(&mut app);
     }
     if graphics.paint_environment > 0. {
