@@ -43,13 +43,26 @@ Baseline from the original (AUDIO_RESEARCH §35, §39, §40, §43; observed in t
 - **[S]** Wiswell (FM5) treats the player car as the "lead actor" and gives it a centre-channel role like dialogue. FM5 was prototyped in Nuendo and built in FMOD Studio. Source: [Designing Sound 2014](https://designingsound.org/2014/08/11/vehicle-engine-design-project-cars-forza-motorsport-5-and-rev/).
 
 ### Gran Turismo 7 (Polyphony)
-Second pass: both GT7 sources below were read in full from the owner's copies (§8). The two Polyphony slide PDFs return HTTP 403 to automated fetches.
+Second pass: both GT7 sources below were read in full from the owner's copies (§8). Third pass: the two Polyphony slide PDFs, which return HTTP 403 to automated fetches, were read from the owner's copies (§9).
 - **[S] Recording and cabin IR (ASJ 2026 talk via GTPlanet).**
   - Polyphony records the engine on a hub dyno where possible, on a chassis dyno (tyre noise gets in) or, for race cars, on track with the recorder inside.
   - Microphones sit at the intake, in the engine bay, in the cabin, and at the exhaust at about 30 cm and about 5 m; the exhaust sound blends the two distances.
   - A cabin impulse response is measured per car (a sweep when possible, otherwise a balloon pop). The player car is convolved with it so the engine sounds muffled and coloured as in that cabin.
   - Playback (GTES) crossfades pitch-shifted RPM loops per microphone target. Each target has its own EQ driven by "property curves" (throttle, load) and is placed in the surround field according to the camera (cockpit, chase, roof).
   - Source: [GTPlanet 2026-09-25](https://www.gtplanet.net/polyphony-digital-explains-how-gran-turismo-7-engine-sounds-work-reveals-lotus-evora-and-amg-one-20260925/), owner's saved copy.
+- **[S] ASJ 2026 slide deck (third pass, primary source for the item above).** The deck is the Polyphony invited talk at the 156th Acoustical Society of Japan meeting. Its slide text is vector glyphs, so the pages were rendered locally and read as images.
+  - Recording targets: intake box, engine room, interior, exhaust close (about 30 cm) and far (about 5 m), other effects.
+  - The cabin impulse response is used when mixing the player's own car, for an in-cabin feel. It is measured with an exponential sine sweep when time and equipment allow, otherwise with a balloon. A dry/wet demo is shown.
+  - GTES signal chain:
+    - car state (RPM, throttle, engine load) → property curves → effect parameters;
+    - tracks → audio effects → sound panner, which receives the camera viewpoint → EQ and IR → output.
+  - So the cabin EQ and IR are the last stage of the player-car chain, after the panner, and they follow the camera. One slide is titled sound design per camera view.
+  - Late reverb uses two methods:
+    - outdoors, convolution with recorded outdoor impulse responses;
+    - in enclosed spaces such as tunnels, an artificial directional reverb whose reverb-time parameters reuse the image-source information; the output is 1st-order Ambisonics.
+  - The engine synthesiser diagram shows up to 16 cylinder pulse generators, DC cut, delay, low-pass, a flow-noise generator, a crossover, an all-pass, a resonator and a digital waveguide. It is usable as one GTES track.
+  - No numeric EQ, IR or reverb values are given.
+  - Source: [asj2026_gt_sound.pdf](https://s3.amazonaws.com/gran-turismo.com/pdi_publications/asj2026_gt_sound.pdf), owner's copy.
 - **[S] GDC 2024 talk (Kimura, Takeuchi, Minagawa), owner's video copy, slides read from frames.**
   - The balloon-pop cabin IR recording is shown; the mixing tool has a mix adjustment "for each camera view" (around 0:08–0:16).
   - The 3D sound engine outputs two kinds of bus: Ambisonics and channel-based (CBA).
@@ -71,11 +84,28 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
     - each virtual loudspeaker gets its own reverb time, computed by projecting the listener→image-source vectors onto its axis and averaging;
     - this gives anisotropic reverb in tunnels.
   - Source: [GDC Vault, GT7 sound](https://gdcvault.com/play/1034189/-Gran-Turismo-7-Sound), owner's local video (frames at 7:44, 32:56–49:24).
+- **[S] GDC 2024 slide deck (third pass).** It confirms everything read from the video frames above and adds:
+  - **Microphones:** intake DPA 4062, engine bay RODE NT5, exhaust close DPA 4011, exhaust mid Sony 100U, exhaust far Soyuz 013, interior Sennheiser AMBEO. Over 50 microphones were tested in 2015–19. Recording grew to 16 channels, on two synchronised Zoom F8 recorders.
+  - **Mixing:** a harmonic enhancer or saturator only when a recording sounds dull, and no excessive effects. The implementation is adjusted per viewpoint, for replays and for custom parts.
+  - **Bus trial:** the first trial put the player engine on 3rd-order Ambisonics.
+  - **Image-source steps:**
+    1. take the midpoint between listener and car;
+    2. find the collision model there;
+    3. take the spatial attributes from its normal and a filter from the wall material.
+  - **DFDN:**
+    - chain: input gains → delay lines → attenuation filters → feedback matrix → 1st-order Ambisonics encoder (after Alary et al. 2019 and ICASSP 2020);
+    - per-direction RT: a coefficient times the mean projection of the listener→image-source vectors onto each octahedron axis;
+    - motivation: anisotropic decay is audible (Alary 2021, JASA);
+    - target spaces: tunnels.
+  - **Engine synthesis:** an exhaust-pulse plus waveguide model of about 0.2 MB per sound, used since GT6.
+  - Like the ASJ deck, it gives no RT coefficient, filter or EQ values.
+  - Source: [GDC_2024_GT7_SOUND.pdf](https://s3.amazonaws.com/gran-turismo.com/pdi_publications/GDC_2024_GT7_SOUND.pdf), owner's copy.
 - **[S]** GT7 renders to 360-degree virtual speakers with third-order Ambisonics on PS5. Source: [PlayStation editorial](https://www.playstation.com/en-gb/editorial/how-gran-turismo-7-harnesses-the-power-of-ps5/).
 - **[I] Lesson for DRIG.**
   - Do not run the player car through the coarse spatial path. Polyphony kept it on a fixed channel mix with per-camera settings and gave the 3D path to opponents and the environment.
   - This matches the original GRID routing: the player engine has no per-view treble change and is positioned by the game itself (baseline).
   - It argues against binauralising the player engine through the 24-speaker HRTF without a check (P6).
+  - The ASJ chain puts the camera-dependent EQ and IR after the panner. So the cabin colouring belongs at the end of the player bus, chosen per camera (P3) [I based on S].
 
 ### Project CARS (Slightly Mad Studios)
 - **[S]** The helmet camera uses comb and low-pass filtering to imitate what the driver hears. The audio director says many players found this less exciting, even though it is accurate.
@@ -120,6 +150,23 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
 - **[S] Codemasters microphone practice.**
   - DiRT Rally: DPA omni and cardioid mics on engine, exhaust, intake and gearbox, plus a cabin mic ([Audio Media International](https://audiomediainternational.com/codemasters-records-dirt-rally-audio-with-dpa-microphones/)).
   - Chris Jojo: an Ambisonic mic plus close mics, a cabin mic near the driver, folded down to 7.1 ([Sennheiser interview](https://www.sennheiser.com/en-gb/stories/pro-talk/chris-jojo)).
+- **[S] Chris Jojo, DiRT recording practice (third pass, archived 2020 copy read in full).** Jojo is a Codemasters senior sound designer.
+  - **Cabin capture:**
+    - an AMBEO VR (Ambisonic) mic in the cabin, about 30 recording sessions a year;
+    - a DPA 4011 close mic beside it for transients;
+    - the cabin mic sits in a sweet spot as close to the driver's position as possible, where it also catches the transmission.
+  - **Separating sources:**
+    - impulse responses taken on the elevated cabin mics help separate the sources;
+    - discrete mics per facet (engine bay, exhaust, induction), so each can be mixed or left out;
+    - 20–40 dB pads on exhaust mics;
+    - mainly DPA 4007, with MD 421-II and MKE 440 for exhaust detail.
+  - **Output:** the Ambisonic material is kept inside a 7.1 matrix and folded down.
+  - **Listeners:** younger players mostly use headphones; most others use a stereo TV or a soundbar; 7.1 is the best way to play.
+  - Source: [Sennheiser Pro Talk, Wayback 2020-09-25](https://web.archive.org/web/20200925154138/https://en-us.sennheiser.com/protalkarticles-chris-jojo).
+  - **[I] For DRIG:**
+    - Codemasters, like Polyphony, builds the cockpit sound from an in-cabin recording plus a cabin IR, not from a generic filter;
+    - DRIG has neither for GRID's cars, so P3/P5 stay a synthetic stand-in;
+    - the mix must hold up on headphones, a stereo TV and a soundbar (P1).
 - **[S]** GRID (2008) used Ambisonics on PS3/360. Source: [Wikipedia](https://en.wikipedia.org/wiki/Race_Driver:_Grid).
 - **[I]** The PC build we reference uses EAX/OpenAL and does not do that.
 
@@ -128,7 +175,11 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
 - **[S]** Arma Reforger has a vehicle "coverage" variable (0..1) that drives how muffled the outside is from inside a vehicle. Source: [Arma Reforger: Audio occlusion](https://community.bistudio.com/wiki/Arma_Reforger:Audio:_Occlusion).
 - **[S]** BeamNG users report voice-budget problems when 8+ cars run full audio. Source: [BeamNG forum](https://www.beamng.com/goto/post?id=1019163).
 - **NFS Shift (2009) / Shift 2 (2011), Slightly Mad Studios.**
-  - **[S2]** Both games are listed as using FMOD ([PCGamingWiki, Shift](https://www.pcgamingwiki.com/wiki/Need_for_Speed:_Shift); [PCGamingWiki, Shift 2](https://www.pcgamingwiki.com/wiki/Shift_2_Unleashed); 403 to fetch).
+  - **[S] Middleware (third pass, owner's copies of both pages).**
+    - Shift runs on the Madness Engine with FMOD API 4.28, PhysX and Bink 1.9n.
+    - Shift 2 runs on the Madness Engine with FMOD API 4.32, and has separate Master, Vehicle, SFX, Speech and Music volume controls.
+    - This confirms the middleware only. It says nothing about the cockpit DSP.
+    - Sources: [PCGamingWiki, Shift](https://www.pcgamingwiki.com/wiki/Need_for_Speed:_Shift); [PCGamingWiki, Shift 2](https://www.pcgamingwiki.com/wiki/Shift_2_Unleashed).
   - **[S]** A review calls the helmet-cam engine "muffled" ([Game Rant](https://gamerant.com/shift-2-unleashed-reviews/)).
   - **[I]** The closest technical statement is the same audio director's later Project CARS helmet cam (comb plus low-pass, above). Applying it to Shift is my inference.
   - **[S]** For Project CARS 2, the audio team names balaclava, radio earplugs and a full-face helmet as changing both the level and the frequency range a driver hears ([MCV interview](https://mcvuk.com/development-news/heard-about-project-cars-2/)).
@@ -231,6 +282,18 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
       - (a) keep the HRTF full-band but drive the lows from the object's own ITD rather than from the speaker sum;
       - (b) a bass-management-style split at about 100–120 Hz (4th-order Linkwitz–Riley, which sums flat). The low band is then delayed per ear by the source's ITD, not sent true mono, and gain-matched to the HRTF's DC gain.
     - The first pass's 150–250 Hz guess has no source behind it and is withdrawn.
+- **[S] MagLS cut-on (Schörkhuber, Zaunschirm & Höldrich, IEM, DAGA 2018; third pass, owner's copy).**
+  - Method: the binaural decoder fits the HRTFs with phase (least squares) below a cut-on frequency, and magnitude only above it, with a smooth transition.
+  - MUSHRA-like test, 7 listeners:
+    - frontal sources showed no significant difference from the reference with a cut-on above 1.5 kHz;
+    - lateral sources needed at least 2 kHz;
+    - by signal: speech 2 kHz, drums 3 kHz, pulsed noise 4 kHz.
+  - The authors conclude that 2 kHz suffices for natural signals, consistent with duplex theory.
+  - Source: [DAGA 2018](https://pub.dega-akustik.de/DAGA_2018/data/articles/000301.pdf).
+  - **[I] For DRIG:**
+    - this is the phase/magnitude boundary of an Ambisonics or virtual-speaker-to-binaural decode, a different boundary from the 100–120 Hz bass split above;
+    - if the 24-speaker sum is ever replaced by a spherical-harmonic decode, use MagLS with a cut-on of about 2 kHz;
+    - raise it to 3–4 kHz if impacts and other impulsive sounds lose their direction.
 - **[S] Externalisation.** Early reflections roughly 20–80 ms after the direct sound help sounds appear outside the head, the contralateral ear most. Spectral detail matters in the direct path but much less in the reverberant part. Sources: [DAGA 2019](https://pub.dega-akustik.de/DAGA_2019/data/articles/000396.pdf); [Applied Sciences 2019](https://www.mdpi.com/2076-3417/9/3/460); [Meta Reality Labs, room divergence pilot](https://research.facebook.com/file/1268695427274070/Towards-determining-thresholds-for-room-divergence--A-pilot-study-on-perceived-externalization.pdf); [PMC review](https://pmc.ncbi.nlm.nih.gov/articles/PMC3846779).
 - **[S] Steam Audio** offers SphereITD/full-phase options and a "spatial blend" toward a flat response (§2). The blend is the mechanism for in-cabin diffuseness.
 ### 4.1 Headphone and HRTF equalisation (second pass)
@@ -260,7 +323,16 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
   - It depends on range only below about 5 radii (44 cm).
   - ITD grows at most about 26% (≈146 µs), so ITD is a weak range cue.
   - Source: [eScholarship](https://escholarship.org/uc/item/48m5k072).
-- **[S2]** Brungart & Rabinowitz (JASA 1999): for lateral sources, ILD rises strongly inside 1 m even at low frequencies. Kan, Jin & van Schaik (JASA 2009): a sphere-model distance filter beat plain level scaling up to about 60 cm. URLs are listed in "Sources that could not be reached".
+- **[S] Brungart & Rabinowitz, "Head-Related Transfer Functions in the Near Field" (AFRL-HE-WP-TR-2001-0171, DTIC ADA399561; third pass, owner's copy).** KEMAR measurements at 0.12, 0.25, 0.5 and 1 m, plus a sphere model:
+  - **ILD:** rises sharply for lateral sources inside 1 m, most of all inside 0.5 m.
+    - A lateral source at 0.12 m gets more than 10 dB of low-frequency gain at the near ear and about 5 dB of loss at the far ear.
+    - With an ILD JND of about 0.8 dB, the change from 1 m to 0.125 m spans up to about 15 JNDs at 500 Hz and 30 or more at 3 kHz.
+  - **ITD:** stays roughly constant, about +100 µs from 1 m to 0.12 m.
+  - **Monaural HRTFs:** change by at most about 1 dB between 1 and 10 m, and fast inside 0.5 m. The pinna part does not depend on distance.
+  - **Spectrum:** as a source approaches, lows rise faster than highs, so a close source sounds low-passed.
+  - This report is the source of the earlier [S2] JASA 1999 claim and confirms it.
+  - Source: [DTIC ADA399561](https://apps.dtic.mil/sti/citations/ADA399561).
+- **[S2]** Kan, Jin & van Schaik (JASA 2009): a sphere-model distance filter beat plain level scaling up to about 60 cm. The URL is listed in "Sources that could not be reached".
 - **[S] Resonance Audio near-field.**
   - Below 1.0 m (minimum 0.1 m) it adds a near-field gain of 1/d − 1, capped at ×9.
   - The gain is applied through the pan gains, with a +6 dB low shelf below 1 kHz on that path.
@@ -269,7 +341,7 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
 - **[S] Other renderers.**
   - Meta applies near-field below about 0.5–1 m: a per-ear HRTF lookup plus a head-shadow filter. No numbers are published ([Meta blog](https://developers.meta.com/horizon/blog/near-field-3d-audio-explained/)).
   - Steam Audio has no near-field code (hrtf_database.cpp above).
-- **[I] Relevance.** In a racing game only cockpit sources (driver-side window, mirrors, intercom) are this close. The player's own car is better kept off the HRTF path (GT7 lesson, §1), so near-field modelling is low priority.
+- **[I] Relevance.** In a racing game only cockpit sources (driver-side window, mirrors, intercom) are this close. The player's own car is better kept off the HRTF path (GT7 lesson, §1), so near-field modelling is low priority. The DTIC data agree: inside 0.5 m only the lateral ILD and the low-frequency balance change, and ITD needs no change.
 
 ---
 
@@ -383,6 +455,7 @@ Rules for all proposals:
   - look-ahead 2–5 ms, attack equal to the look-ahead, release 50–150 ms with program dependence [I];
   - stereo- or multichannel-linked gain, so the image does not shift.
 - **Loudness:** pre-limiter gain staging toward about −24 LUFS integrated for desktop and −18 LUFS for the phone build [S ASWG-R001: −24 ±2 home, −18 ±2 portable, ≤ −1 dBTP]. Validate over a 30-minute representative session, as ASWG-R001 asks [S]. The limiter is a safety net and should not be working constantly [I]. Add a debug meter (momentary and short-term LUFS, gain reduction) to the audio diagnostics so it can be checked.
+- **Playback devices (third pass) [S Jojo, I check]:** Codemasters balances its mix for headphones, stereo TVs and soundbars, with 7.1 as the best case. Check the limiter and the LUFS targets on all three, not only on studio headphones.
 - **Baseline note:** the original has no limiter; OpenAL simply clips. Adding one does not change the intended mix below the ceiling.
 
 ### P2. Distance model: absorption, gain floor, max distance, virtual voices (fixes distant opponents at 500–1300 m and choppiness)
@@ -407,6 +480,11 @@ Rules for all proposals:
   - −18 dB at 3.2 kHz;
   - about −22 dB at 6 kHz and above.
   This is the light, race-car end of the §6 data [I based on S data]. Implement as a low-shelf/high-shelf pair or a 2-pole low-pass at about 1.2 kHz plus a high shelf. Scale the dB values by `cabin_coverage`.
+- **Where the stage sits (third pass):**
+  - GT7 applies a per-car cabin IR and EQ at the end of the player-car chain, after the panner, chosen per camera view [S ASJ 2026 deck].
+  - DiRT Rally applies a rally-car interior IR in the cabin view [S PC Perspective].
+  - So in DRIG the transmission filter and the P5 cabin layer run as the last per-camera stage of each bus, after panning, rather than per voice before it [I]. One filter per bus is also cheaper than one per voice.
+  - Neither deck gives curve values, so the numbers above stay [I].
 - **Second-pass check of the curve against sources:**
   - *Below 400 Hz, 0 dB: kept.* Interior and exterior SPL match there [S Putra].
   - *Total size: kept as a race-car upper bound.* The Group C cockpit removed only 5–13 dB broadband [S NIOSH-cited study].
@@ -444,18 +522,27 @@ Rules for all proposals:
     - *second pass:* the booming region is wider. Booming in road cars sits between 20 and 300 Hz, with engine 2nd-order peaks near 53/67 Hz, panel modes near 60 and 128 Hz, and up to +6/+8 dB(A) at the rear seat [S Gupta 2014];
     - so use two gentle peaks, about +2 dB at 60 Hz and +3 dB at 120 Hz with Q 1.5–2. Scale them by coverage, and tie the lower one to engine-RPM 2nd order only if a later listening test asks for it [I];
   - no long tail, since cabin T60 is very short [S].
-- **Option for later:** a generic convolution cabin impulse response. Not per car, because GRID has no recordings. GT7 convolves a per-car cabin IR [S GDC 2024], but DRIG has no per-car IRs, so it stays one generic IR per car class [I].
-- **Option for exterior views [I based on S GT7]:** first-order image-source reflections from nearby collision geometry (walls, barriers, buildings) near the listener–car midpoint. Give each reflection its own pan, delay, attenuation and material filter, smooth all of them, and randomise the start offset of looped sources against combing [S GDC 2024]. It uses the track collision mesh, so it is general for all tracks. It is costlier than the rest of P5, so it comes after P1–P4.
+- **Option for later:** a generic convolution cabin impulse response. Not per car, because GRID has no recordings.
+  - GT7 convolves a per-car cabin IR, measured with an exponential sine sweep or a balloon [S ASJ 2026, GDC 2024].
+  - Codemasters also takes IRs in the cabin [S Jojo].
+  - DRIG has no per-car IRs, so it stays one generic IR per car class [I].
+- **Option for exterior views [I based on S GT7]:** first-order image-source reflections from nearby collision geometry (walls, barriers, buildings).
+  - Recipe [S GDC 2024 slides]:
+    1. take the listener–car midpoint;
+    2. find the collision geometry there;
+    3. take the reflection direction from its normal and a filter from its surface material.
+  - Give each reflection its own pan, delay, attenuation, Doppler and directivity cone, smooth all of them, and randomise the start offset of looped sources against combing [S GDC 2024]. It uses the track collision mesh, so it is general for all tracks. It is costlier than the rest of P5, so it comes after P1–P4.
 
 ### P6. Binaural quality fixes (HRTF mode)
 - **Keep the player car off the coarse path (GT7 lesson) [I based on S]:**
-  - GT7 moved the player car to a channel-based bus because Ambisonics made it "blurry"; NPC cars stay on Ambisonics [S GDC 2024];
+  - GT7 first put the player engine on 3rd-order Ambisonics, then moved the player car to a channel-based bus because that made it "blurry"; NPC cars stay on Ambisonics [S GDC 2024 video and slides];
   - the original GRID player engine also sits on its own routing with Treble 0 [O];
   - so in HRTF mode, render the player car's own sources with a direct pair of HRTF filters (or plain stereo in cockpit), not through the 24-virtual-speaker sum. Opponents keep the sum.
 - **Low-frequency handling (revised) [I based on S]:**
   - *first pass:* a 200 Hz bypass to mono, now withdrawn (no source);
   - *source finding:* no open renderer bypasses the HRTF for lows. Object renderers keep the lows inside the HRTF with a separate ITD; bass management splits at 100 Hz with Linkwitz–Riley filters [S Steam Audio, 3D Tune-In, IEM; §4];
   - *proposal:* a 4th-order Linkwitz–Riley split at 100–120 Hz. Send the low band per ear with the source's own ITD and the HRTF's DC gain, not through the speaker sum; the high band goes through the existing path. This removes the bottom-end comb colouring of the 24-speaker sum without moving the image. Bypass setting for A/B.
+- **Decoder cut-on (third pass) [S MagLS, I for DRIG]:** keep any virtual-speaker or spherical-harmonic decode phase-accurate below about 2 kHz and magnitude-only above it (§4). This is separate from the 100–120 Hz split, which stays [I].
 - **ITD interpolation:** per-sample fractional-delay interpolation, never jumps [S MATS 5–9 µs]. Spectral band gains crossfade linearly over one block (≤ 10 ms) [S equivalence of output crossfade and filter interpolation; I duration].
 - **Externalisation in exterior views:**
   - a light early-reflection set at 20–60 ms, −15 to −20 dB, slightly decorrelated per ear, stronger toward the far (contralateral) ear [S range, I levels];
@@ -465,12 +552,22 @@ Rules for all proposals:
   - diffuse-field-equalise the HRTF set once, offline, and normalise the frontal RMS so mono and binaural levels match [S §4.1: SAF, Steam Audio, Schärer & Lindau];
   - no Harman target on top: listeners preferred a flat headphone for binaural content and Harman only for stereo [S Engel 2020 in §4.1];
   - a per-headphone EQ stays a later user option. Game SDKs only level-normalise and ship no headphone EQ [S §4.1].
-- **Near-field [I], low priority:** only the codriver, HUD and helmet sounds sit inside 1 m, and they are not spatialised. If needed later, use Resonance's scheme: near-field gain 1/d − 1 capped at ×9, with a +6 dB shelf below 1 kHz [S §4.2].
+- **Near-field [I], low priority:** only the codriver, HUD and helmet sounds sit inside 1 m, and they are not spatialised.
+  - If needed later, use Resonance's scheme: near-field gain 1/d − 1 capped at ×9, with a +6 dB shelf below 1 kHz [S §4.2].
+  - Third pass: the DTIC measurements show that only the lateral ILD changes inside 0.5 m (near ear up, far ear down, lows most), while ITD stays constant [S §4.2]. So a lateral low-frequency ILD term is enough and the ITD model needs no near-field change [I].
 
 ### P7. Reverb zone crossfade (optional realism over the original)
 - **[O]** The original switches zone presets instantly.
 - **[I]** Option: crossfade between the old and new reverb parameter sets over 300–500 ms, or run two reverb instances and crossfade their outputs. Default stays `original` (instant), so the reference A/B keeps the original's sound.
-- **[I based on S] Later:** GT7 drives a directional late reverb (FDN with 6 virtual directions, each RT from image-source projections) [S GDC 2024]. A cheap general version for tunnels and street canyons: weight the reverb return toward the directions where collision geometry is close. Left for after P1–P6.
+- **[I based on S] Later:** GT7 uses two late-reverb methods [S ASJ 2026 and GDC 2024 slides]:
+  - outdoors, convolution with recorded outdoor impulse responses;
+  - in tunnels, a directional FDN with 6 octahedron directions and a 1st-order Ambisonics output. Each direction's RT is a coefficient times the mean projection of the image-source vectors on that axis.
+- **[I] For DRIG:**
+  - the original's zone presets play the role of the outdoor reverb and stay;
+  - a directional variant is worth it only for tunnels and street canyons;
+  - drive it from the same collision probes as the P5 image sources, so it is general for all tracks;
+  - cheap version: weight the reverb return toward the directions where geometry is close;
+  - left for after P1–P6.
 
 ### P8. Optional impact shock on top of the original crash duck (owner-supplied idea)
 - **[O] Baseline:** the `Crashed` row: −24 dB on the car groups, hold about 0.05 s, return about 0.15 s. It stays unchanged and is the default.
@@ -500,9 +597,28 @@ The owner supplied these files in the machine-local research folder (`local/rese
 | FMOD "Managing resources" and "Glossary" (HTML) | §2 | Not usable: both are 453-byte shells. The page content loads by script. |
 
 Still missing, for the owner to fetch by hand if wanted:
-- The two Polyphony slide decks: [GDC_2024_GT7_SOUND.pdf](https://s3.amazonaws.com/gran-turismo.com/pdi_publications/GDC_2024_GT7_SOUND.pdf) and [asj2026_gt_sound.pdf](https://s3.amazonaws.com/gran-turismo.com/pdi_publications/asj2026_gt_sound.pdf). Both return HTTP 403 to automated fetches; a browser download should work. They would give exact slide text (the directional FDN equations and the use-case table).
+- The two Polyphony slide decks: resolved in the third pass (§9). They give the method but no equations with values.
 - The FMOD pages saved as "Web page, complete", or printed to PDF from a browser after the page has rendered. A shell copy contains no text.
 - A transcript of the GDC talk is optional. The slides already cover the technical content.
+
+## 9. Owner materials (third pass, 2026-12-08)
+
+The owner supplied eight files from the fetch list in `local/research/spatial-audio/owner-2026-12-08b/` (machine-local, never committed). This doc keeps only summaries.
+
+| File | Used for | Result |
+|---|---|---|
+| GDC 2024 GT7 sound slides (PDF) | §1 GT7, P5, P6, P7 | Text extracted. Gives the microphone set, the bus trial, the 3-step image-source recipe, the DFDN chain and its RT rule. No numeric values. |
+| ASJ 2026 GT sound slides (PDF) | §1 GT7, P3, P5, P7 | Slide text is vector glyphs without a text layer. Pages rendered locally with the built-in Windows PDF API, nothing installed. Gives the camera-dependent EQ/IR stage at the end of the GTES chain, cabin IR by sweep or balloon, and the outdoor-convolution vs tunnel-DFDN split. |
+| Schörkhuber et al., DAGA 2018, MagLS (PDF) | §4, P6 | Text read. Gives the cut-on: 1.5 kHz front, 2 kHz lateral, 2–4 kHz by signal. |
+| DTIC ADA399561, Brungart & Rabinowitz (PDF) | §4.2, P6 | Text read. Gives the near-field ILD/ITD behaviour; replaces the [S2] JASA 1999 claim. |
+| PCGamingWiki, Shift and Shift 2 (HTML) | §1 Shift | Read. FMOD 4.28 and 4.32 on the Madness Engine: [S2] becomes [S] for the middleware only. |
+| Sennheiser Pro Talk, Chris Jojo (archived HTML) | §1 Codemasters, P1, P5 | Read in full. Gives Codemasters' cabin recording practice, the cabin IRs, the 7.1 fold-down and the target playback devices. |
+| "Race car damage/reverb sound study" video (MP4, 256 s; possibly the Vimeo item) | none | Watched as frames, and the audio was measured per 2 s (level, bands, L/R correlation). It is a comparison reel of several games' damage and reverb sounds, with unknown capture chains. The game sections range from nearly mono (L/R correlation 0.99) to wide (0.1–0.2). Useful only for listening; no numbers carry over. |
+
+Still missing after the third pass:
+- GT7's actual values: the RT coefficient, the material filters, and the per-camera EQ and cabin IR curves. Neither deck gives them.
+- Cockpit DSP specifics for Shift (FMOD is confirmed, the filter chain is not), Forza and Codemasters. No cabin filter values from any racing game.
+- The GDC talk's audio examples. They could be heard but give no numbers.
 
 ### Sources that could not be reached or verified
 - GTPlanet GT7 article (2026-09-25): HTTP 403 to fetch; resolved by the owner's copy (§8 table).
@@ -518,13 +634,11 @@ Still missing, for the owner to fetch by hand if wanted:
   - car-racing helmet insertion loss (motorcycle data used);
   - cockpit DSP parameters of any shipped racing game.
 - Owner could fetch (paywalled, refused automated access, or text not extractable here):
-  - [PCGamingWiki, Shift](https://www.pcgamingwiki.com/wiki/Need_for_Speed:_Shift) and [Shift 2](https://www.pcgamingwiki.com/wiki/Shift_2_Unleashed): HTTP 403 (middleware confirmation);
+  - resolved in the third pass (§9): PCGamingWiki Shift and Shift 2, DTIC ADA399561, MagLS (DAGA 2018), the archived Chris Jojo interview, and both Polyphony slide decks;
   - the Studio 397 sound-authoring guide as a PDF export, and its forum thread;
   - all audiokinetic.com pages: HTTP 403;
   - AES e-library papers 8322, 14762, 16768, 17042 (headphone EQ, near-field), and Heller et al., "Is my decoder Ambisonic?" (AES 2008);
-  - JASA: Brungart & Rabinowitz 1999, Kan, Jin & van Schaik 2009, Kulkarni et al. 1999, Zaunschirm et al. 2018, Kennedy et al. (doi 10.1121/1.3595512);
-  - [DTIC ADA399561](https://apps.dtic.mil/sti/citations/ADA399561);
+  - JASA: Brungart & Rabinowitz 1999 (its content is now covered by the DTIC report), Kan, Jin & van Schaik 2009, Kulkarni et al. 1999, Zaunschirm et al. 2018, Kennedy et al. (doi 10.1121/1.3595512);
   - Kardous & Morata 2010 (Noise Control Eng. J.), the Młyński & Kozłowski 2009 full text, SAE 950045;
   - the White Rose (Leeds) motorcycle-helmet noise PDFs;
-  - [Schörkhuber et al., DAGA 2018 (MagLS)](https://pub.dega-akustik.de/DAGA_2018/data/articles/000301.pdf): public, but its text did not extract;
-  - a [Shift 2-era Vimeo video](https://vimeo.com/26145971) and the [archived Sennheiser interview with Chris Jojo](https://web.archive.org/web/20200925154138/https://en-us.sennheiser.com/protalkarticles-chris-jojo) (DiRT recording practice).
+  - the [Shift 2-era Vimeo video](https://vimeo.com/26145971): the owner's video file may be this item, but its title does not say so.
