@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn hub_list_maps_the_local_achievements_to_numeric_ids() {
         let list: Value = serde_json::from_str(include_str!(
-            "../../../../docs/recomplauncher-achievements.json"
+            "../../../../docs/recomplauncher-achievements-smoke.json"
         ))
         .unwrap();
         assert_eq!(list["format"], 1);

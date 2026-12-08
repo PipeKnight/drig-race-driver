@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1187](F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
 | [F1186](F1186.md) | 2026-12-08 | Use English for repository documentation |
 | [F1185](F1185.md) | 2026-12-08 | Document the 54 Xbox achievement references |
 | [F1184](F1184.md) | 2026-12-08 | Connect DRIG achievements to RecompLauncher |

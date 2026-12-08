@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "game": "drig-race-driver",
+  "source": "events",
+  "achievements": [
+    {
+      "id": 1,
+      "event": "first-classified-finish",
+      "title": "New Kid on the Block",
+      "description": "Finish a circuit race against opponents with a classified result.",
+      "points": 5
+    },
+    {
+      "id": 2,
+      "event": "first-circuit-win",
+      "title": "First Win!",
+      "description": "Win a circuit race against opponents.",
+      "points": 10
+    },
+    {
+      "id": 3,
+      "event": "flashback-circuit-win",
+      "title": "Flashback & Win",
+      "description": "Use a Flashback and go on to win a circuit race against opponents.",
+      "points": 5
+    }
+  ]
+}

@@ -195,6 +195,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1187](log/F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
 | [F1186](log/F1186.md) | 2026-12-08 | Use English for repository documentation |
 | [F1185](log/F1185.md) | 2026-12-08 | Document the 54 Xbox achievement references |
 | [F1184](log/F1184.md) | 2026-12-08 | Connect DRIG achievements to RecompLauncher |
@@ -254,7 +255,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1130](log/F1130.md) | 2026-12-02 | Match native Career loading and race retirement |
 | [F1129](log/F1129.md) | 2026-12-03 | Show zero points for ordinary Career DNFs |
 | [F1128](log/F1128.md) | 2026-12-03 | Persistent pipeline cache (F1111 step 5) |
-| [F1127](log/F1127.md) | 2026-12-02 | HRTF headphone mode and OpenAL backend measurement |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

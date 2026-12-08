@@ -4,16 +4,24 @@ Use the RecompStore developer hub to publish the achievement list on DRIG's Reco
 
 DRIG saves achievements in the player's data directory and shows new unlocks on the race results screen. When launched from RecompLauncher, DRIG also sends the events over the `RL_SESSION` channel. The transport is a named pipe on Windows, a Unix socket on macOS and Linux, and a loopback TCP connection authenticated with the key in the launch intent on Android.
 
+## Reference catalogue
+
+The [complete JSON catalogue](recomplauncher-achievements.json) contains 54 entries in GameFAQs
+order, including the original titles, descriptions, and Xbox gamerscore. The [CSV](gamefaqs-achievements/achievements.csv)
+maps all 54 entries to the original PNGs preserved in this repository. The catalogue is not an
+upload file: it includes 51 events DRIG does not yet emit and point values (such as 15, 20, and 40)
+that RecompLauncher format 1 does not accept. Format 1 also uses a standard star instead of the PNGs.
+
 ## Upload the test set
 
 RecompLauncher's achievement service is currently in alpha.
 
 1. Sign in to the [RecompStore developer hub](https://recompstore.com/hub) and claim `drig-race-driver`.
-2. Under **PC recomps → Achievements**, create a list, paste the [DRIG test JSON](recomplauncher-achievements.json), and save it as a draft. If the section is unavailable, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or the project's Discord.
+2. Under **PC recomps → Achievements**, create a list, paste the [DRIG test JSON](recomplauncher-achievements-smoke.json), and save it as a draft. If the section is unavailable, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or the project's Discord.
 3. Test the draft with a DRIG build that supports `RL_SESSION`. After testing, set `versions` to the version of the first public release that includes the client and submit the list for review. The draft JSON omits `versions` so it can be tested with local builds.
 4. After publication, confirm that all three entries appear in the **Achievements** tab for DRIG.
 
-RecompLauncher stores unlocks by numeric `id`. DRIG sends the string in `event`. Keep both stable after publication. The three titles and point values follow the [Xbox 360 reference](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements), and their descriptions reflect the race conditions implemented in DRIG. The project owner recorded permission to use the Xbox achievement names, descriptions and icons. Format 1 uses the same star for every achievement. The [full 54-entry reference](ACHIEVEMENTS.md#xbox-360-reference-and-drig-events) includes the proposed events and sources for the original icons. The [RecompAchievements specification](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md) defines the upload format and channel.
+RecompLauncher stores unlocks by numeric `id`. DRIG sends the string in `event`. Keep both stable after publication. The three titles and point values follow the [Xbox 360 reference](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements), and their descriptions reflect the race conditions implemented in DRIG. The project owner recorded permission to use the Xbox achievement names, descriptions and icons. Format 1 uses the same star for every achievement. The [full 54-entry reference](ACHIEVEMENTS.md#xbox-360-reference-and-drig-events) also records the planned events and links the archived original icons. The [RecompAchievements specification](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md) defines the upload format and channel.
 
 | ID | Title | Event | DRIG unlock condition | Points |
 |---:|---|---|---|---:|
