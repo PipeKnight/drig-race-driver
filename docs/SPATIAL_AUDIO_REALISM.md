@@ -189,7 +189,11 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
     - Shift 2 blurs the cockpit as speed rises; this is a visual effect ([PlayStation Blog 2011](https://blog.playstation.com/archive/2011/04/01/need-for-speed-shift-2-unleashed-designer-interview/)).
     - **[S2]** A GamesRadar review snippet says a crash leaves the ears ringing. The page did not load, and it may be about Shift 2.
     - EA's audio director describes distortion and synth "sweeteners" in the Shift cinematics, not in the in-game car mix ([Designing Sound 2010](https://designingsound.org/2010/02/23/charles-deenen-special-need-for-speed-exclusive-interview/)).
-  - **Owner-supplied "Shift cockpit recipe" (2026-12-08), assessed [I].** The owner found a step-by-step mixing recipe for a Shift-like cockpit. It names no source, and none of its numbers could be confirmed for Shift. Each step against the sources and the original:
+  - **"Shift cockpit recipe" (2026-12-08): an unsourced AI-generated hypothesis, assessed [I].**
+    - The owner reports that another AI model wrote this step-by-step mixing recipe for a Shift-like cockpit; it was not taken from any source.
+    - Its steps and numbers carry no weight as evidence about Shift or any other game, and none could be confirmed.
+    - It is kept here only as a checklist of ideas. Each verdict below rests on DRIG's own data: the original [O], or the cited measurements [S].
+    - Each step against the sources and the original:
     - *Separate layers, exhaust down, intake up, loud gearbox in the cockpit.* The original already does this through per-camera group levels: in Internal view the exhaust is 3 dB lower, the engine 5 dB higher and the gearbox 13 dB higher than in Chase [O]. Nothing to add.
     - *Low-pass at 3.5–5 kHz, 12 dB/octave, on exterior sounds.* This leaves 0.4–3 kHz untouched, where real cabins already lose 6–20 dB [S Putra, Esposito & Freeman]. It is closer to a helmet-free race car than to a road car. The P3 curve follows the measured shape; the lighter P3 preset covers the same ground.
     - *A +3–5 dB "boxy" peak at 150–250 Hz, with a cut at 400–500 Hz.* The measured cabin modes and booming sit lower, at 53–130 Hz [S COMSOL, Gupta]. P5 keeps 60/120 Hz.
@@ -569,11 +573,14 @@ Rules for all proposals:
   - cheap version: weight the reverb return toward the directions where geometry is close;
   - left for after P1–P6.
 
-### P8. Optional impact shock on top of the original crash duck (owner-supplied idea)
+### P8. Optional impact shock on top of the original crash duck (idea from an unsourced AI-generated recipe)
 - **[O] Baseline:** the `Crashed` row: −24 dB on the car groups, hold about 0.05 s, return about 0.15 s. It stays unchanged and is the default.
 - **[I] Option, off by default:** on a hit above the original's crash threshold, add a master low-pass that drops to about 400–800 Hz and opens again over 0.5–1.5 s. Scale its depth and length with the collision impulse, so that it is general for all cars and tracks. Codriver and HUD stay unfiltered.
 - **[I] Not proposed:** a tinnitus tone and a sub-bass drop. They have no source for any racing game, and the ringing is only an [S2] review snippet. Add them only if the owner wants them after an A/B test.
-- **Sources:** Shift 1 crash presentation [S Wikipedia]; ringing [S2 GamesRadar]; the values come from the owner-supplied recipe and have no source.
+- **Sources:**
+  - Shift 1 crash presentation [S Wikipedia];
+  - ringing [S2 GamesRadar];
+  - the values come from the AI-generated recipe in §1 and have no source. They are starting points for an A/B test only [I].
 
 ### Validation plan [I]
 - **Fixtures:** for each proposal, record matched clips per camera (chase vs cockpit) on 3 representative tracks: a street circuit with buildings, an open circuit, and one with a tunnel. Use 3 cars: a road car, a GT and an open-wheel or prototype.

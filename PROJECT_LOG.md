@@ -196,6 +196,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1205](log/F1205.md) | 2026-12-08 | Spatial audio: label the Shift cockpit recipe as an unsourced AI-generated hypothesis |
 | [F1204](log/F1204.md) | 2026-12-08 | Spatial audio third pass: GT7 primary slides, MagLS, near-field HRTF, Shift FMOD, Codemasters recording |
 | [F1203](log/F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
 | [F1202](log/F1202.md) | 2026-12-08 | Spatial audio: NFS Shift cockpit recipe assessed against sources and the original |
@@ -255,7 +256,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
 | [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
 | [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
-| [F1145](log/F1145.md) | 2026-12-07 | Integrate the owner-accepted ordinary graphics release |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
