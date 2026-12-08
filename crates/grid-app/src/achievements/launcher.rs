@@ -291,15 +291,21 @@ mod tests {
 
     #[test]
     fn hub_list_maps_the_local_achievements_to_numeric_ids() {
-        let list: Value = serde_json::from_str(include_str!(
+        // The full catalogue holds every event DRIG emits; the smoke list is a
+        // subset of it with the same numeric IDs.
+        let parse = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+        let full = parse(include_str!(
+            "../../../../docs/recomplauncher-achievements-format1.json"
+        ));
+        let smoke = parse(include_str!(
             "../../../../docs/recomplauncher-achievements-smoke.json"
-        ))
-        .unwrap();
-        assert_eq!(list["format"], 1);
-        assert_eq!(list["game"], "drig-race-driver");
-        assert_eq!(list["source"], "events");
-        let entries = list["achievements"].as_array().unwrap();
-        assert_eq!(entries.len(), Achievement::ALL.len());
+        ));
+        for list in [&full, &smoke] {
+            assert_eq!(list["format"], 1);
+            assert_eq!(list["game"], "drig-race-driver");
+            assert_eq!(list["source"], "events");
+        }
+        let entries = full["achievements"].as_array().unwrap();
         let mut ids = HashSet::new();
         for achievement in Achievement::ALL {
             let item = entries
@@ -309,6 +315,12 @@ mod tests {
             assert!(ids.insert(item["id"].as_u64().unwrap()));
             assert_eq!(item["title"], achievement.title());
             assert!(matches!(item["points"].as_u64(), Some(5 | 10 | 25 | 50)));
+        }
+        for row in smoke["achievements"].as_array().unwrap() {
+            assert!(Achievement::ALL.iter().any(|a| row["event"] == a.id()));
+            let item = entries.iter().find(|i| i["event"] == row["event"]).unwrap();
+            assert_eq!(item["id"], row["id"]);
+            assert_eq!(item["title"], row["title"]);
         }
     }
 

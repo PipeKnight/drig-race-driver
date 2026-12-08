@@ -11,7 +11,7 @@
       "description": "You spun your car 360º and still won the race",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/01.png"
     },
     {
@@ -22,7 +22,7 @@
       "description": "You took to the air for more than 1 second!",
       "points": 15,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/02.png"
     },
     {
@@ -33,7 +33,7 @@
       "description": "You were in a pile-up with over 3 cars!",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/03.png"
     },
     {
@@ -44,7 +44,7 @@
       "description": "You have caused insane damage to your car",
       "points": 5,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/04.png"
     },
     {
@@ -55,7 +55,7 @@
       "description": "You achieved a x50 drift multiplier",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/05.png"
     },
     {
@@ -154,7 +154,7 @@
       "description": "You won a race using manual gears!",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/14.png"
     },
     {
@@ -165,7 +165,7 @@
       "description": "You won an entire Event having made no contact with other cars",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/15.png"
     },
     {
@@ -176,7 +176,7 @@
       "description": "You won a race starting from the back of the pack!",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/16.png"
     },
     {
@@ -187,7 +187,7 @@
       "description": "You've driven 1200km/750 miles in a single car",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/17.png"
     },
     {
@@ -198,7 +198,7 @@
       "description": "You’ve driven 800km/500 miles",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/18.png"
     },
     {
@@ -209,7 +209,7 @@
       "description": "You’ve driven 1,600km/1,000 miles",
       "points": 40,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/19.png"
     },
     {
@@ -253,7 +253,7 @@
       "description": "You have rolled your car a total of 20 times",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/23.png"
     },
     {
@@ -264,7 +264,7 @@
       "description": "You lapped the entire field",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/24.png"
     },
     {
@@ -275,7 +275,7 @@
       "description": "You lapped an opposing car!",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/25.png"
     },
     {
@@ -286,7 +286,7 @@
       "description": "You managed to be the sole survivor in a Demolition Derby",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/26.png"
     },
     {
@@ -297,7 +297,7 @@
       "description": "You have completed your first Le Mans 24 hour race",
       "points": 15,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/27.png"
     },
     {
@@ -308,7 +308,7 @@
       "description": "You executed a 5 second drift",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/28.png"
     },
     {
@@ -429,7 +429,7 @@
       "description": "You topped 200mph",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/39.png"
     },
     {
@@ -451,7 +451,7 @@
       "description": "You crossed the finish line in reverse",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/41.png"
     },
     {
@@ -462,7 +462,7 @@
       "description": "You have won all races in an Event!",
       "points": 15,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/42.png"
     },
     {

@@ -1333,18 +1333,28 @@ pub struct ResultPath {
     path: PathBuf,
     /// Round captured when the race starts, before the next host changes the save.
     next_round: Option<(i32, usize)>,
+    /// This race's round of a career event (event id, zero-based round);
+    /// `None` for a driver offer or a race outside the career.
+    round: Option<(i32, usize)>,
 }
 
 impl ResultPath {
     pub(crate) fn new(path: PathBuf) -> Self {
-        let next_round = (path.file_name().and_then(|name| name.to_str()) == Some(RESULT))
+        let event = (path.file_name().and_then(|name| name.to_str()) == Some(RESULT))
             .then(|| path.with_file_name(EVENT))
             .and_then(|event| grid_formats::game_fs::read_to_string(event).ok())
             .and_then(|text| InProgress::read(&text).ok())
-            .filter(|event| event.offer.is_none() && event.lemans.is_none()
-                && event.results.len() + 1 < event.races.len())
+            .filter(|event| event.offer.is_none() && event.results.len() < event.races.len());
+        let round = event.as_ref().map(|event| (event.event_id, event.results.len()));
+        let next_round = event
+            .filter(|event| event.lemans.is_none() && event.results.len() + 1 < event.races.len())
             .map(|event| (event.event_id, event.results.len()));
-        Self { path, next_round }
+        Self { path, next_round, round }
+    }
+
+    /// This race's round of a career event (race-side achievements).
+    pub(crate) fn round(&self) -> Option<(i32, usize)> {
+        self.round
     }
 
     pub(crate) fn has_next_round(&self) -> bool {
@@ -3224,6 +3234,9 @@ impl Screen {
         } else {
             apply_event_in_classes(cat, &mut self.career, e.event_id, &e.results, &settings, &class_of)?
         };
+        // The event achievements of its recorded rounds (Gentleman Driver,
+        // Winning Streak).
+        crate::achievements::race::event_paid(e.event_id, e.results.len(), !retired && payout.position == Some(0));
         let ebay = self.ebay_lines();
         self.save()?;
         let _ = std::fs::remove_file(&event_path);

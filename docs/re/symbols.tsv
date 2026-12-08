@@ -194,7 +194,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00423BB0		func	not ported	docs/ENGINE_AUDIO_RESEARCH.md:88				Fresh Ghidra 12.1.4 / JDK 21.0.9 surveys identify original INI loader 423BB0
 0x00423BD6	Settings	label	crates/grid-tools/src/engine_audio_shift.rs:7 grid-tools::engine_audio_shift::Settings	docs/AUDIO_RESEARCH.md:1067		[O]		inside 0x00423BB0; engine.ini `[Physics]` keys of the shift effects, read by 423BD6 through
 0x004244B0	voice_number	func	crates/grid-tools/src/speech.rs:218 grid-tools::speech::voice_number	docs/SPEECH_AUDIO_RESEARCH.md:725	F614	[O]		0x4244B0: a `nationality_voice.voice` name as `teammateNumber`; 0 for any other name (the
-0x00424650	total_damage_percent	func	crates/grid-tools/src/speech.rs:1435 grid-tools::speech::total	docs/SPEECH_AUDIO_RESEARCH.md:248 ; docs/MECHANICAL_DAMAGE.md:122	F599 F596 F595	[O]	ai_total_percent body_sides total	The car's total damage percentage of 0x424650: [`Car::total`] for the player's car,
+0x00424650	total_damage_percent	func	crates/grid-tools/src/speech.rs:1435 grid-tools::speech::total	docs/SPEECH_AUDIO_RESEARCH.md:248 ; docs/MECHANICAL_DAMAGE.md:122 ; docs/re/ACHIEVEMENTS_RE.md:42	F599 F596 F595	[O]	ai_total_percent body_sides total	The car's total damage percentage of 0x424650: [`Car::total`] for the player's car,
 0x00424780	info_collector_damage	func	crates/grid-tools/src/speech.rs:2286 grid-tools::speech (in frame)	docs/SPEECH_AUDIO_RESEARCH.md:248	F614 F611 F596	[O]		0x431200 and 0x424780 on this frame's car.
 0x00424B60		func	crates/grid-app/src/crowd_sound.rs:158 grid-app::crowd_sound (in tick)	docs/AUDIO_RESEARCH.md:409				not a function entry in the master analysis; The ReactiveCrowd events since the last tick (0x424B60 → 0x41F2D0).
 0x00424B90		func	not ported	docs/AUDIO_RESEARCH.md:2060		[O]		not a function entry in the master analysis; message handler 0x424B90 (likely the intro skip).
@@ -797,6 +797,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004EFE40		func	not ported	docs/FRONT_END_FLOW.md:577		[V]		[V] The string `FileStreamThreadHighPriorityHack` is registered by FUN_004EFE40, beside
 0x004F0FF0	wrapper_eq	func	not ported	docs/CAREER_RESEARCH.md:682		[V]		comparison wrapper (==) used by the licence checks (§14.1).
 0x004F10B0	is_test_offer	func	crates/grid-tools/src/career/rules.rs:355 grid-tools::career::rules::is_test_offer			[V]		appearance fee (0x4F10B0, 0x674940) [V].
+0x004F11D0	race_context_ctor	func		docs/re/ACHIEVEMENTS_RE.md:17		[D]		The race context that the race-side checks read (grid, positions, even
 0x004F2300	build_front_end_event_message	func	not ported	docs/FRONT_END_FLOW.md:452		[D]		zoom overrides. The named event constructor is `0x4F2300`. The distance cue dispatch
 0x004F23E0		func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
 0x004F2440		func	not ported	docs/TEAM_LIVERY.md:25	F798	[V]		the pattern is `livery_pattern.livery_image_name` (0x5E9060 → 0x4F2440,
@@ -1057,6 +1058,15 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005B6340		func	crates/grid-tools/src/career/field.rs:277 grid-tools::career::field::grid	docs/CAREER_RESEARCH.md:654 ; docs/SERIES.md:531				field order (AUTHORED: the ranking 0x5B6340's tie order is not traced).
 0x005B6E00		func	not ported	docs/TRACK_LOD.md:192 ; docs/TYRE_SMOKE_RESEARCH.md:508				For the observed `0x5B6E00` world call, the selected index uses descriptor lists
 0x005B71A0		func	not ported	docs/TRACK_LOD.md:285				not a function entry in the master analysis; 6. Push: main scene task interface (+0x5A4, slot 1 = 0x5B71A0) gets (world cull, world clip);
+0x005B7DE0	achievement_unlock	func		docs/re/ACHIEVEMENTS_RE.md:18		[D]		The one generic unlock: (index, 1) on the platform's achievement inter
+0x005B7ED0	achievement_unlock_0x19	func		docs/re/ACHIEVEMENTS_RE.md:19		[D]		Wrapper that unlocks index 0x19.
+0x005B80D0	achievement_clear_flag	func		docs/re/ACHIEVEMENTS_RE.md:23		[D]		Clears it.
+0x005B80E0	achievement_unlock_0x41	func		docs/re/ACHIEVEMENTS_RE.md:20		[D]		Wrapper that unlocks index 0x41.
+0x005B8170	achievement_unlock_0x2b	func		docs/re/ACHIEVEMENTS_RE.md:21		[D]		Wrapper that unlocks index 0x2b.
+0x005B81F0	achievement_set_flag	func		docs/re/ACHIEVEMENTS_RE.md:22		[D]		Sets a per-achievement progress flag.
+0x005B8230	achievement_config_load	func		docs/re/ACHIEVEMENTS_RE.md:15		[D]		Reads the achievement thresholds from the game configuration (the tabl
+0x005B8440	achievement_counter_add	func		docs/re/ACHIEVEMENTS_RE.md:24		[D]		Adds to a saved progress counter.
+0x005B8470	achievement_counter_get	func		docs/re/ACHIEVEMENTS_RE.md:25		[D]		Reads one.
 0x005B9680		func	not ported	docs/AUTOSAVE_INPUT.md:29				At `0x005b9680` and `0x005b9750`, disassembly confirms a call through IAT `0x00c8936c` with folder argument **5 (Documents)**. Referenced path components app...
 0x005B9750		func	not ported	docs/AUTOSAVE_INPUT.md:29				At `0x005b9680` and `0x005b9750`, disassembly confirms a call through IAT `0x00c8936c` with folder argument **5 (Documents)**. Referenced path components app...
 0x005BA1D0	csm_bind_depth_and_mask_resources	func	not ported	docs/SUN_SHADOWS.md:23	F652	[D]		`hardware_settings_read_graphics` reads `shadows size` into renderer +0xF48 and clamps it to 128..8192 (0x602137..0x602154); a missing key gives 0x400. (The ...
@@ -1081,7 +1091,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005C2E48		label	crates/grid-tools/src/career/data.rs:192 grid-tools::career::data			[V]		inside 0x005C2D30; The grid key's skill (0x5C2E48) [V].
 0x005C36C0		func	not ported	docs/RACE_HUD.md:467		[D]		through 0x5D0BE0) checks each completed lap in 0x5C3890: PB through 0x5C36C0 against its PB lap
 0x005C3790		func	not ported	docs/RACE_HUD.md:468		[D]		(+0x3c), WR through 0x5C3790 against its WR lap (+0x38), which posts `NewWorldRecordMessage`
-0x005C3890	WorldRecord	func	crates/grid-app/src/race_hud.rs:368 grid-app::race_hud::WorldRecord	docs/RACE_HUD.md:467	F777	[D]	vehicle_grade_id	grade (0x5C3890 [D]), or the lap that beat that row earlier this
+0x005C3890	WorldRecord	func	crates/grid-app/src/race_hud.rs:368 grid-app::race_hud::WorldRecord	docs/RACE_HUD.md:467 ; docs/re/ACHIEVEMENTS_RE.md:38	F777	[D]	vehicle_grade_id lap_record_check	grade (0x5C3890 [D]), or the lap that beat that row earlier this
+0x005C42C0	achievement_manager_ctor	func		docs/re/ACHIEVEMENTS_RE.md:16		[D]		Builds the achievement object (0x108 bytes), kept at app+0x2280.
+0x005C47B0	event_end_achievements	func		docs/re/ACHIEVEMENTS_RE.md:37		[D]		When an event ends. Gentleman Driver (index 0x23): the event was won a
 0x005C5000		label	not ported	docs/AI_CHOREOGRAPHER_PORT.md:68				inside 0x005C47B0; | Catch-up (catchup.xml, 0x90A000–0x917000, race manager 0x5C5000) | Engine torque factor per AI from its gap to the player, clamped 0.1–2.0, written to engi...
 0x005C5B50		func	crates/grid-tools/src/ai_pacing.rs:632 grid-tools::ai_pacing (in tick)	docs/AI_MISTAKES_PACING_RESEARCH.md:84		[V]		Catch-up (0x911590) and application (0x5C5B50, 0x408710).
 0x005C63C0		func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:69				| 4 | 1 | 1 | 1 | Automatic option, AI packet reset value (0x7EF820), race restart (5C63C0/5F8940/60DB40/A0A370) |
@@ -1113,8 +1125,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005CFB30	entity_manager_load	func	not ported	docs/BODY_SLEEPING.md:182	F548	[D]		not a function entry in the master analysis; +0x640 is the entity buffer its load method **5CFB30** (slot 4) allocates. So parking runs in
 0x005D0000		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:372				not a function entry in the master analysis; The setter's caller was not found in 0x401000–0x40C000 or 0x5B0000–0x5D0000.
 0x005D0BE0		func	not ported	docs/RACE_HUD.md:467		[D]		through 0x5D0BE0) checks each completed lap in 0x5C3890: PB through 0x5C36C0 against its PB lap
+0x005D0EF0	race_achievement_tick	func	crates/grid-app/src/achievements/race.rs:54 grid-app::achievements::race::HARD_CHARGER_GRID	docs/re/ACHIEVEMENTS_RE.md:35		[D]		Per race tick. Back To Front: the gear is reverse (gear index 9) when 
 0x005D1A60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:38				| 0x005D1A60 | `app_exit_message_handler` | Handles the exit message and ends the main loop. |
 0x005D5530	race_day_catch_up	func	crates/grid-app/src/event_menu.rs:601 grid-app::event_menu::AI_TOUGE ; crates/grid-tools/src/ai_pacing.rs:45 grid-tools::ai_pacing::race_day_catch_up	docs/AI_CHOREOGRAPHER_PORT.md:19	F439 G130	[V]	AI_TOUGE	Touge formats use the `_touge` catch-up configs (0x5D5530, F439).
+0x005D5F00	race_finish_achievements	func		docs/re/ACHIEVEMENTS_RE.md:36		[D]		At the player's finish. Index 0x5b counts won races with no contact fl
 0x005D7050		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:42				| 0x005D7050 | `app_shutdown` | Application shutdown; signals the task quit event. |
 0x005D7630		func	crates/grid-app/src/settings.rs:1610 grid-app::settings::GridOption	docs/SERIES.md:502 ; docs/SCREEN_FLOW.md:116		[V]		0x5D7630 -> 0x5B60F0 (docs/SERIES.md "Grid", [V]): 0 front, 1 back,
 0x005D8290		func	not ported	docs/LOADER_RESEARCH.md:23 ; docs/UTF8_CODEPAGE_STARTUP_CRASH.md:37				| 0x005D8290 | `app_init_bind_messages` | Application initialisation; binds the exit message. |
@@ -1450,6 +1464,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00653360	generate	func	crates/grid-tools/src/career/ebay.rs:185 grid-tools::career::ebay::UsedCar	docs/CAREER_RESEARCH.md:746	F487	[D]	UsedCar	fixed price, generated from a per-model seed (0x668BB0, 0x653360); the
 0x006536C2		label	crates/grid-tools/src/career/ebay.rs:485 grid-tools::career::ebay (in generate)			[V]		inside 0x00653360; [V 0x6536C2..0x653710], kept.
 0x00653B10	ebay_reset	func	crates/grid-tools/src/career/ebay.rs:292 grid-tools::career::ebay::reset				new reset	Reset 0x653B10.
+0x00653B60	sell_car_achievement	func		docs/re/ACHIEVEMENTS_RE.md:39		[D]		A sale above the purchase price unlocks 0x35 (Power Seller, career).
 0x00654190		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:48				| 0x00654190 | `update_task_shutdown` | Update-task shutdown; calls the broadcaster teardown. |
 0x00654C20	assists_apply	func	crates/grid-app/src/input.rs:1363 grid-app::input::tune ; crates/grid-tools/src/source_vehicle/assists.rs:155 grid-tools::source_vehicle::assists::apply ; crates/grid-world/src/mechanical_damage.rs:11 grid-world::mechanical_damage::Damage	docs/MECHANICAL_DAMAGE.md:21 ; docs/FORCE_FEEDBACK.md:243 ; docs/PLATFORMS_AND_INPUT_RESEARCH.md:322	F598 F333 F325	[D]	Damage apply input_tune mode tune	654C20: the Advanced Controls overrides go to every binding of
 0x00655330		func	not ported	docs/FLASHBACK.md:277 ; docs/RACE_HUD.md:1106	F1083 F794	[D]		branch (`0x584AF0`) and clears only this round's result through `0x655330`.
@@ -1461,7 +1476,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00655C80		func	crates/grid-app/src/career_screen.rs:772 grid-app::career_screen ; crates/grid-tools/src/career/rules.rs:314 grid-tools::career::rules::offer_objective_met	docs/CAREER_RESEARCH.md:421		[V]		once per frame, the original's +0x28 is per result [V 0x655C80]).
 0x00655D20		func	crates/grid-tools/src/career/rules.rs:314 grid-tools::career::rules::offer_objective_met	docs/CAREER_RESEARCH.md:420		[V]		0x655C80, 0x655D20) [V].
 0x00655F60		func	crates/grid-tools/src/career/ebay.rs:642 grid-tools::career::ebay (in ebay_after_event)	docs/CAREER_RESEARCH.md:778				0x655F60.
-0x00656100		func	crates/grid-tools/src/career/state.rs:260 grid-tools::career::state::add_money	docs/CAREER_RESEARCH.md:115				`initial_vehicle_id` car (0x66F640, 0x656100). Returns true when the
+0x00656100	add_money	func	crates/grid-tools/src/career/state.rs:260 grid-tools::career::state::add_money	docs/CAREER_RESEARCH.md:115 ; docs/re/ACHIEVEMENTS_RE.md:40				`initial_vehicle_id` car (0x66F640, 0x656100). Returns true when the
 0x006566AE		label	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:45		[D]		inside 0x006565E0; when the options are applied and at race set-up (callers 57AD79, 6566AE, 65B897) [D]:
 0x00656760		func	crates/grid-tools/src/career/state.rs:546 grid-tools::career::state::end_season	docs/CAREER_RESEARCH.md:149		[V]		Ends an ended season (0x4DBB20, 0x656760) [V]: archives it and
 0x006569C0		func	not ported	docs/CAREER_RESEARCH.md:350				Buying** (0x6569C0): `vehicle.purchase_price` from the bank, only if it is affordable.
@@ -1849,6 +1864,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0070558E		func	not ported	docs/MECHANICAL_DAMAGE.md:203	F340			not a function entry in the master analysis; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.
 0x0070574E		label	not ported	docs/MECHANICAL_DAMAGE.md:203				inside 0x00705690; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.
 0x007068F0		func	not ported	docs/TRACK_LOD.md:393	F713	[I]		| 0x00CF089C | vtable whose slot 0x120 reads +0xCC8 (constructors 0x6FC700, 0x6FC7D0, 0x7068F0); [I] the object 0x5FAD10 writes |
+0x00709000	online_race_achievements	func		docs/re/ACHIEVEMENTS_RE.md:41		[D]		Online indexes 0x4f, 0x51, 0x4c, 0x4d.
 0x0070A030		label	not ported	docs/DIRT1_STUDY.md:140	F1097	[O]		inside 0x0070A020; The hardware-info writer `FUN_007471c0` writes `cores` (string at `0x00aae4b0`). It halves the count only when `FUN_0070a030` returns true. `FUN_0070a030` is...
 0x0070B030		func	not ported	docs/RACE_RULES_RESEARCH.md:332		[V]		not a function entry in the master analysis; `TerminalDamageMessage` (0x44C670, 0x6006E0, 0x6EBDF0, 0x70B030).
 0x0070D316		label	not ported	docs/MECHANICAL_DAMAGE.md:203				inside 0x0070D0E0; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.

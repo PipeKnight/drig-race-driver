@@ -571,6 +571,15 @@ impl PostRace {
         self.wreck_rest = None;
     }
 
+    /// Achievements to show on the stats and results screens, once each.
+    fn add_achievements(&mut self, earned: Vec<crate::achievements::Achievement>) {
+        for a in earned {
+            if !self.new_achievements.contains(&a) {
+                self.new_achievements.push(a);
+            }
+        }
+    }
+
     pub fn reset(&mut self, segment: u64) {
         let (repeat, drift, finish_replay, results_mode) =
             (self.repeat, self.drift, self.finish_replay, self.results_mode);
@@ -689,6 +698,9 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
     let mut post = PostRace::new(variant);
     post.finish_replay = finish_replay;
     post.results_mode = results_mode;
+    // The race-side achievements (achievements/race.rs): the classified
+    // circuit races decide wins.
+    crate::achievements::race::install(app, results_mode != ResultsMode::Other);
     app.insert_resource(post)
         .add_systems(
             Update,
@@ -735,6 +747,7 @@ pub fn update(
     flashback: Option<Res<crate::flashback::Flashback>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
+    race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
 ) {
     // A replay owns the input; its exit returns here. Nothing more after
@@ -774,14 +787,20 @@ pub fn update(
             && !opponents.drivers.is_empty()
             && opponents.standings.status(0) == Status::Finished
         {
-            post.new_achievements = crate::achievements::record_circuit_finish(
+            let earned = crate::achievements::record_circuit_finish(
                 crate::settings::data_dir(),
                 opponents.standings.position(0),
                 flashback.as_ref().is_some_and(|flashback| flashback.manager.used > 0),
                 // The autoplay validation switch only grants local unlocks.
                 (!crate::settings::diagnostics().achievements_check).then_some(driving.runtime.ticks),
             );
+            post.add_achievements(earned);
         }
+    }
+    // Unlocked by the race itself (achievements/race.rs).
+    if let Some(mut race) = race {
+        let earned = race.take_new(driving.segment);
+        post.add_achievements(earned);
     }
     // A disqualified player (Demolition Derby) goes to the results.
     if driving.runtime.disqualified() && post.stage == Stage::Hidden {

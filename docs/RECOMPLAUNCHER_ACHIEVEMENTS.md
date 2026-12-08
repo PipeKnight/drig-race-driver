@@ -16,8 +16,9 @@ titles and descriptions, but rounds the Xbox score to the closest of **5, 10, 25
 The changes are 15 → 10, 20 → 25, 30 → 25, 35 → 25 and 40 → 50; no score in this
 catalogue is exactly between two allowed values. The Xbox reference is unchanged.
 
-**Do not publish the full list yet.** DRIG only emits three of the listed events, so the other
-51 cannot unlock today. Use the three-entry smoke-test payload for a playable draft.
+**Do not publish the full list yet.** DRIG emits 23 of the listed events (the entries with
+`"implemented": true`); the other 31 cannot unlock today. Use the three-entry smoke-test
+payload for a playable draft.
 
 ## Upload the test set
 
