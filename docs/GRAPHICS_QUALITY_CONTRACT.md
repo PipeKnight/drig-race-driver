@@ -26,6 +26,8 @@ G301's two matched static rear views show a stronger saturated red with optional
 
 ## DLSS paths and remaining preparation
 
+The [implementation roadmap](GRAPHICS_ADVANCED_RENDERING.md) defines the sequence and acceptance gates for DLSS Super Resolution, hybrid ray tracing and path tracing.
+
 Native-resolution DLAA is integrated as an optional feature through Bevy0.19.1/dlss_wgpu4.0.0 with pinned NVIDIA SDK/DLL310.5.3.0; actual native GPU runs and resource checks are documented in [NATIVE_DLAA.md](NATIVE_DLAA.md). It is not evidence that Super Resolution upscaling, Frame Generation or Ray Reconstruction is implemented. Keep native rendering and the optional reconstruction path. Separate internal render resolution from output/HUD resolution. Preserve camera jitter, current/previous view-projection, linear depth, exposure, scene color and object/deformation motion. Reset history on cuts, teleport/reset, resolution changes and invalid scene history. Wheels need previous rotation; dents need previous vertex positions, not only a previous rigid transform.
 
 Motion/depth and paired HDR readbacks now support bounded diagnostics of motion vectors, disocclusion, reset and exposure. Maintain these checks when changing the integration; they do not prove every scene pixel correct. Existing native validation uses Vulkan/RTX4070; it does not establish another backend/device or a future SDK release. Revalidate resource access, synchronization and lifetimes for each additional path. Treat Super Resolution, Frame Generation and Ray Reconstruction as separate integrations with separate resource contracts and support checks. Keep UI at output resolution and retain a HUD-free scene buffer for later features.
