@@ -195,9 +195,10 @@ accepted 59-mask suite was made.
 The shared vehicle finish now selects the model and LOD's linear packed
 map for the rim, sidewall, tread and brake disc. `Discs` uses its own lights
 normal map and the reflective, non-metallic-tint lighting equation. A
-registered cold disc draw writes zero part state; this implementation does
-not yet reconstruct hot emission or crack state. The accepted vehicle
-settings remain the baseline for the comparison.
+registered cold disc draw writes zero part state. See [brake disc
+temperature and emission](#brake-disc-temperature-and-emission) for the
+positive state. The accepted vehicle settings remain the baseline for
+the comparison.
 
 `Matt` uses the nonreflective source family with its car's body packed
 map, the saved normal basis and the general-bank scratch map. Metallic
@@ -267,6 +268,49 @@ In the ungraded Lacetti close-up the sidewall median falls
 **68.94→8.43** Y′ and the projected exhaust **132.79→42.09**; the paired
 road control stays at **29.93**. The different display path makes these
 port-to-port measurements, not a match to the graded original.
+
+#### Brake disc temperature and emission
+
+The original converts each wheel's brake-temperature field from Kelvin
+to Celsius in `0x009975D0`. The four-disc loop in `0x009024C0` passes
+the wheel records at `vehicle + 0x1990` with stride `0x150`; the getter
+reads wheel `+0x13C`, which the port already updates in
+[`vehicle_post_force.rs`](../crates/grid-world/src/vehicle_post_force.rs).
+Under normal rendering the per-disc positive state ramps from zero at
+200 °C to 0.3 at 500 °C, before the state is packed by palette identity.
+The pixel program multiplies the sampled emissive RGB by this state
+and adds it before fog. The negative state is a separate crack blend.
+
+The filtered three-venue trace retains 16 cold Supra-shaped disc draws
+and a nonzero draw at `235692504`. Its palette IDs and draw counts
+identify the Skyline LOD2 discs. The captured weights **0.1008979,
+0.1055508, 0.1205348, 0.1205348** correspond to roughly **301–321 °C**
+under the recovered transfer; this is an inversion of the uploaded
+weights, without a simultaneous read of physics memory.
+
+The port maps the authored `disc_*` joint to the same wheel slot that
+supplies its motion, for both the player and opponents. The `Discs`
+material also occurs on wheel, lamp, bumper, and body joints; the material
+alone does not identify a heated disc. Each disc instance receives its
+own weight and the shared material uses encoded `_lights_on` from the
+matching high or low general bank, with mips and repeat/trilinear sampling.
+The positive weight is applied before fog and postprocessing. A stationary
+viewer without physics has zero disc state. The negative crack blend
+remains open.
+
+On the Le Mans Lacetti LOD1 replay, a 60-tick braking interval produces
+visible orange emission through both near-side rims even after brake release.
+At tick 764, the default and nonbindless runs each show **1,233** front-wheel
+pixels and **3,475** rear-wheel pixels with a red-channel increase greater
+than four codes and at least three codes above the green increase. Both
+reach 32 codes of red increase. The cold rolling wheel crops have zero
+pixels that meet that criterion; the nearby door and road sample rectangles
+are pixel-identical before and after in both poses. The strict rolling
+full-frame comparison has background flag differences and sparse small
+wheel-region differences. All three static registered images are
+byte-identical and retain **56/59** with unchanged membership. The test
+measures the port's response under matched inputs, without claiming native
+pixel parity for the hot Skyline draw.
 
 #### Chase geometry and low-detail diffuse inputs
 

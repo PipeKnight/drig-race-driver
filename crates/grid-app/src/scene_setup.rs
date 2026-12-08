@@ -568,6 +568,7 @@ pub(crate) fn setup(
                     },
                     damage_parts::Joint::new(&part.joint),
                 ));
+                car_reflection_overlay::DiscWheel::attach(entity, 0, &part.joint);
                 if interior {
                     entity.insert((
                         cockpit::InteriorPart,
@@ -671,6 +672,7 @@ pub(crate) fn setup(
                         },
                         damage_parts::Joint::new(&part.joint),
                     ));
+                    car_reflection_overlay::DiscWheel::attach(&mut opponent, car, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut opponent, &part.material);
                     if car_reflection_overlay::is_exterior_window(&part.material) {
                         opponent.insert(car_reflection_overlay::ExteriorWindow);
@@ -791,6 +793,7 @@ pub(crate) fn setup(
                         car_batch::hidden_layer(),
                         bevy::light::NotShadowCaster,
                     ));
+                    car_reflection_overlay::DiscWheel::attach(&mut entity, k, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut entity, &part.material);
                     if car_reflection_overlay::is_exterior_window(&part.material) {
                         entity.insert(car_reflection_overlay::ExteriorWindow);
@@ -845,7 +848,9 @@ pub(crate) fn setup(
                 .and_then(|_| reflection_masks.get(&k).cloned());
             let body_surface = controls.paint.is_some() && !glass
                 && car_reflection_overlay::paint_normal::body_atlas_role(role.as_bytes());
-            let scratch_maps = if body_surface {
+            let detail_maps = if let Some(map) = controls.disc_emissive_map() {
+                general(map)
+            } else if body_surface {
                 general(car_reflection_overlay::GeneralMap::Scratch)
             } else {
                 [None, None]
@@ -873,7 +878,7 @@ pub(crate) fn setup(
             };
             Some((handle.id(), car_reflection_overlay::Response {
                 controls, glass, ordinary_source: controls.ordinary_source_finish(role),
-                mask, general_masks, scratch_maps, paint_normals, low_diffuse,
+                mask, general_masks, detail_maps, paint_normals, low_diffuse,
             }))
         })
         .collect();

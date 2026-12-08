@@ -100,7 +100,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
-- The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field. Exact native Lacetti chase coverage and the playback-qualified hot brake follow-up remain open.
+- The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
+- Per-wheel brake heat now drives the positive disc emission at the recovered stock strength. The matched Lacetti LOD1 replay confirms localised glow after pedal release in both binding modes, zero qualifying response in cold wheel crops, and the same **56/59** registered masks. Exact native Lacetti chase coverage and matched native hot pixels remain open.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -196,6 +197,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1206](log/F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |
 | [F1205](log/F1205.md) | 2026-12-08 | Spatial audio: label the Shift cockpit recipe as an unsourced AI-generated hypothesis |
 | [F1204](log/F1204.md) | 2026-12-08 | Spatial audio third pass: GT7 primary slides, MagLS, near-field HRTF, Shift FMOD, Codemasters recording |
 | [F1203](log/F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
@@ -255,7 +257,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1149](log/F1149.md) | 2026-12-02 | Voice pool and impact measurements |
 | [F1148](log/F1148.md) | 2026-12-07 | Build dir size cap: C:\cargo-build is kept under 150 GiB for all agents, on lock acquisition and hourly |
 | [F1147](log/F1147.md) | 2026-12-02 | Verify a Windows x86 objdiff pilot on macOS |
-| [F1146](log/F1146.md) | 2026-12-07 | L03 night gate follow-up: 28 failures classified, gate keeps the PC awake and counts solo results |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

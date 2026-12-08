@@ -227,6 +227,12 @@ impl Runtime {
         self.state.car.owner.vehicle[0xd234 / 4] == 4
     }
 
+    /// Brake temperatures in Kelvin, in the same source-wheel order as `wheels`.
+    pub fn brake_temperatures(&self) -> [f32; 4] {
+        let body = &self.state.car.owner.vehicle;
+        std::array::from_fn(|i| f32::from_bits(body[(0x1990 + i * 0x150 + 0x13c) / 4]))
+    }
+
     pub fn wheels(&self) -> [WheelPose; 4] {
         let b = &self.state.car.owner.vehicle;
         let f = |o: usize| f32::from_bits(b[o / 4]);

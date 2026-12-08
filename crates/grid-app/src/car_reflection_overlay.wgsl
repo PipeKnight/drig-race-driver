@@ -52,6 +52,7 @@ struct OverlayConstants {
     ghost: vec4<f32>,
     source_light: SourceFinishLight,
     has_scratch: f32,
+    has_disc_emissive: f32,
 }
 
 #ifdef BINDLESS
@@ -72,8 +73,8 @@ struct OverlayIndices {
     normal_high_sampler: u32,
     normal_low: u32,
     normal_low_sampler: u32,
-    scratch: u32,
-    scratch_sampler: u32,
+    detail: u32,
+    detail_sampler: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage> overlay_indices: array<OverlayIndices>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(16) var<storage> overlay_constants: array<OverlayConstants>;
@@ -89,8 +90,8 @@ struct OverlayIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var packed_cube: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var packed_cube_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var packed_validity: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(14) var scratch_map: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(15) var scratch_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(14) var detail_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(15) var detail_sampler: sampler;
 #ifdef GRID_PAINT_SAVED_BASIS
 #ifdef GRID_PAINT_LOW_BANK
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var paint_normal: texture_2d<f32>;
@@ -314,20 +315,28 @@ fn fragment(
     let program = sun_program.y;
     let window = program == 2.0;
     let standard_surface = program >= 3.0;
-    var scratch = vec4f(0.0);
+    // The overlay instance belongs to one rigid disc and carries its wheel's
+    // positive part state independently of the shared material and atlas.
+    var emission = 0.0;
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    if k.has_disc_emissive > 0.0 {
+        emission = bitcast<f32>(mesh[in.instance_index].tag);
+    }
+#endif
+    var detail = vec4f(0.0);
 #ifdef VERTEX_UVS_A
-    let scratch_dx = dpdx(uv);
-    let scratch_dy = dpdy(uv);
-    if k.has_scratch > 0.0 {
+    let detail_dx = dpdx(uv);
+    let detail_dy = dpdy(uv);
+    if k.has_scratch > 0.0 || emission > 0.0 {
 #ifdef BINDLESS
-        scratch = textureSampleGrad(bindless_textures_2d[ix.scratch],
-            bindless_samplers_filtering[ix.scratch_sampler], uv, scratch_dx, scratch_dy);
+        detail = textureSampleGrad(bindless_textures_2d[ix.detail],
+            bindless_samplers_filtering[ix.detail_sampler], uv, detail_dx, detail_dy);
 #else
-        scratch = textureSampleGrad(scratch_map, scratch_sampler, uv, scratch_dx, scratch_dy);
+        detail = textureSampleGrad(detail_map, detail_sampler, uv, detail_dx, detail_dy);
 #endif
     }
 #endif
-    let scratched = scratch.a * controls.y;
+    let scratched = detail.a * controls.y * k.has_scratch;
     if !window {
         weight *= mix(1.0, texel.a, fresnel.z);
     }
@@ -439,8 +448,7 @@ fn fragment(
             let lr = max(saturate(dot(source_light.direction.xyz, r)), 1e-6);
             highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
             // Sidewall and matte have no environment lobe. Tread and the
-            // cold disc share the unscratchable reflective variant's gate.
-            // Disc emissive/crack weights are zero without a live part state.
+            // disc share the unscratchable reflective variant's gate.
             weight = select(0.0, mix(fresnel.x, fresnel.y, t) * saturate(2.0 * m1.a) * dust_gate,
                 program == 4.0 || program == 5.0);
         } else if program > 0.0 {
@@ -453,11 +461,12 @@ fn fragment(
             highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
         }
         if scratched > 0.0 {
-            diffuse = mix(diffuse, scratch.rgb * diffuse_light * ao, scratched);
+            diffuse = mix(diffuse, detail.rgb * diffuse_light * ao, scratched);
         }
         let reflected = code_probe * environment.rgb * saturate(ao + paint.z) * saturate(shadow + paint.w);
         let lit = mix(diffuse, reflected, weight);
-        colour = finish_transfer::srgb_to_linear(saturate(mix(lit, metal_tint, metal_weight) + highlight));
+        let lit_with_emission = mix(lit, metal_tint, metal_weight) + highlight + detail.rgb * emission;
+        colour = finish_transfer::srgb_to_linear(saturate(lit_with_emission));
         keep = 0.0;
     } else if program > 0.0 && lights.n_directional_lights > 0u {
         let sun_light = lights.directional_lights[sun_index()];

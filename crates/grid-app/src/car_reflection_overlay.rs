@@ -125,13 +125,14 @@ pub(crate) enum GeneralMap {
     DiscPacked,
     DiscNormal,
     Scratch,
+    DiscEmissive,
     LowTreadDiffuse,
     LowDiscDiffuse,
 }
 
-const GENERAL_MAPS: [&str; 8] = [
+const GENERAL_MAPS: [&str; 9] = [
     "wheel_tm_m1", "tread_tm_m1", "tread_tm_nm", "lights_m1", "lights_nm", "main_sc",
-    "tread_tm", "lights",
+    "lights_on", "tread_tm", "lights",
 ];
 pub(crate) type GeneralBanks<T> = Vec<[[Option<T>; 2]; GENERAL_MAPS.len()]>;
 
@@ -303,6 +304,10 @@ fn paint_override() -> Option<Vec4> {
 }
 
 impl Controls {
+    pub(crate) fn disc_emissive_map(&self) -> Option<GeneralMap> {
+        (self.source_surface == Some(SourceSurface::Disc)).then_some(GeneralMap::DiscEmissive)
+    }
+
     pub(crate) fn for_material(
         name: &str,
         group: &[u8],
@@ -447,7 +452,8 @@ pub struct Response {
     pub mask: Option<Handle<Image>>,
     /// Wheel/lights packed maps from the model's high and low general banks.
     pub(crate) general_masks: Option<[Option<Handle<Image>>; 2]>,
-    pub(crate) scratch_maps: [Option<Handle<Image>>; 2],
+    /// Body scratch or disc emission atlas (mutually exclusive), high then low.
+    pub(crate) detail_maps: [Option<Handle<Image>>; 2],
     /// General-bank S1 atlases of this material's model, high then low.
     pub(crate) paint_normals: [Option<Handle<Image>>; 2],
     /// Encoded S0 atlas from the low model or this opponent's own low livery.
@@ -479,6 +485,8 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert_eq!(name(wall.general_packed_map("Tyre Wall")), Some("wheel_tm_m1"));
     assert_eq!(name(disc.general_packed_map("Discs")), Some("lights_m1"));
     assert_eq!(name(disc.general_normal_map(false)), Some("lights_nm"));
+    assert_eq!(name(disc.disc_emissive_map()), Some("lights_on"));
+    assert_eq!(name(tread.disc_emissive_map()), None);
     assert_eq!(name(tread.low_general_diffuse()), Some("tread_tm"));
     assert_eq!(name(disc.low_general_diffuse()), Some("lights"));
     assert_eq!(name(wall.low_general_diffuse()), None);
@@ -504,7 +512,7 @@ fn wheel_programs_route_their_own_packed_maps() {
         ordinary_source: true,
         mask: Some(body),
         general_masks: Some([Some(high.clone()), Some(low.clone())]),
-        scratch_maps: [None, None],
+        detail_maps: [None, None],
         paint_normals: [None, None],
         low_diffuse: None,
     };
@@ -850,7 +858,7 @@ pub struct Overlay {
     paint_normal_low: Option<Handle<Image>>,
     #[texture(14)]
     #[sampler(15)]
-    scratch_map: Option<Handle<Image>>,
+    detail_map: Option<Handle<Image>>,
     paint: Vec4,
     /// `SpecularValues` x, y and `MetallicSpecularValues` x, y.
     sun_terms: Vec4,
@@ -861,6 +869,7 @@ pub struct Overlay {
     ghost: Vec4,
     source_light: SourceFinishLight,
     has_scratch: f32,
+    has_disc_emissive: f32,
     /// The transparent phase's sort bias (`Material::depth_bias`).
     bias: f32,
 }
@@ -876,6 +885,7 @@ pub struct OverlayUniform {
     ghost: Vec4,
     source_light: SourceFinishLight,
     has_scratch: f32,
+    has_disc_emissive: f32,
 }
 
 impl From<&Overlay> for OverlayUniform {
@@ -889,6 +899,7 @@ impl From<&Overlay> for OverlayUniform {
             ghost: o.ghost,
             source_light: o.source_light,
             has_scratch: o.has_scratch,
+            has_disc_emissive: o.has_disc_emissive,
         }
     }
 }
@@ -1088,12 +1099,60 @@ pub fn install(
             PostUpdate,
             (
                 follow,
+                update_disc_heat.after(follow),
                 follow_bounds.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
                 .in_set(Systems)
                 .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
         );
     Ok(())
+}
+
+#[derive(Component, Clone, Copy)]
+pub(crate) struct DiscWheel {
+    car: usize,
+    wheel: usize,
+}
+
+impl DiscWheel {
+    pub(crate) fn from_joint(car: usize, joint: &str) -> Option<Self> {
+        let (_, part) = joint.split_once('_')?;
+        // Some wheel and lamp joints also use the `Discs` material.
+        // The native temperature writer only addresses the disc joints.
+        part.strip_prefix("disc_")?;
+        Some(Self { car, wheel: crate::driving_state::wheel_joint(joint.as_bytes())? })
+    }
+
+    pub(crate) fn attach(entity: &mut bevy::ecs::system::EntityCommands<'_>, car: usize, joint: &str) {
+        if let Some(disc) = Self::from_joint(car, joint) {
+            entity.insert(disc);
+        }
+    }
+}
+
+fn disc_emission(kelvin: f32) -> f32 {
+    // 0x009024C0 takes Celsius from 0x009975D0 and rounds after the ramp.
+    let celsius = f64::from(kelvin) - f64::from(273.15_f32);
+    let raw = (celsius - 200.) * f64::from(0.0033333334_f32) * f64::from(0.3_f32);
+    if raw > 0. { (raw as f32).min(0.3) } else { 0. }
+}
+
+fn update_disc_heat(
+    driving: Option<Res<crate::Driving>>,
+    mut discs: Query<(&DiscWheel, &mut bevy::mesh::MeshTag), With<OverlayOf>>,
+) {
+    let temperatures = |car| {
+        let driving = driving.as_deref()?;
+        let runtime = match car {
+            0 => &driving.runtime,
+            k => driving.opponents.as_ref()?.multi.cars.get(k)?,
+        };
+        Some(runtime.brake_temperatures())
+    };
+    for (disc, mut tag) in &mut discs {
+        let emission = temperatures(disc.car).map_or(0., |wheels| disc_emission(wheels[disc.wheel]));
+        tag.set_if_neq(bevy::mesh::MeshTag(emission.to_bits()));
+    }
 }
 
 /// The overlay draws its part's mesh in the part's frame, so it takes the
@@ -1203,6 +1262,7 @@ fn follow(
             Option<&crate::damage_parts::Original>,
             Has<crate::car_batch::LodPart>,
             Option<&crate::car_batch::Batch>,
+            Option<&DiscWheel>,
         ),
         Without<OverlayOf>,
     >,
@@ -1222,11 +1282,11 @@ fn follow(
     };
     if cube.is_changed() {
         cache.materials.clear();
-        todo.extend(parts.iter().filter_map(|(entity, _, _, _, overlay, _, _, _)| overlay.map(|_| entity)));
+        todo.extend(parts.iter().filter_map(|(entity, _, _, _, overlay, ..)| overlay.map(|_| entity)));
     }
     todo.sort_unstable();
     todo.dedup();
-    for (entity, material, mesh, layers, existing, original, loose_low, batch) in parts.iter_many(&todo) {
+    for (entity, material, mesh, layers, existing, original, loose_low, batch, disc_wheel) in parts.iter_many(&todo) {
         // A cracked pane's material is a copy of its intact one with the
         // crack map (damage_parts).
         let source = original.map_or(material.id(), |o| o.0.id());
@@ -1241,7 +1301,7 @@ fn follow(
         let cracked = original.is_some();
         let low_bank = (loose_low || batch.is_some_and(|batch| batch.level > 0))
             && (response.low_diffuse.is_some() || response.general_masks.is_some()
-                || response.scratch_maps.iter().any(Option::is_some));
+                 || response.detail_maps.iter().any(Option::is_some));
         let packed_map = response.packed_map(low_bank);
         let stock = standard.get(material.id());
         if controls.source_surface.is_some()
@@ -1271,9 +1331,9 @@ fn follow(
                 } else { SourceFinishLight::default() };
                 let mut base = part.and_then(|m| m.base_color_texture.clone());
                 let mut encoded_sample = false;
-                let mut scratch_map = None;
+                let mut detail_map = None;
                 if finish.direction.w > 0. {
-                    scratch_map = response.scratch_maps[usize::from(low_bank)].clone();
+                    detail_map = response.detail_maps[usize::from(low_bank)].clone();
                     let low_diffuse = response.low_diffuse.as_ref().filter(|_| low_bank).cloned();
                     println!(
                         "source_vehicle_finish material_bound=true full_source={} surface={:?} low_bank={low_bank} low_diffuse={}",
@@ -1302,8 +1362,13 @@ fn follow(
                     packed_validity: cube.current_packed.as_ref().map(|packed| packed.validity.clone()),
                     paint_normal_high: response.paint_normals[0].clone().filter(|_| finish.direction.w > 0.),
                     paint_normal_low: response.paint_normals[1].clone().filter(|_| finish.direction.w > 0.),
-                    has_scratch: f32::from(u8::from(scratch_map.is_some())),
-                    scratch_map,
+                    has_scratch: f32::from(u8::from(
+                        detail_map.is_some() && controls.source_surface != Some(SourceSurface::Disc),
+                    )),
+                    has_disc_emissive: f32::from(u8::from(
+                        detail_map.is_some() && controls.source_surface == Some(SourceSurface::Disc),
+                    )),
+                    detail_map,
                     // Glass takes only the floors (its occlusion term has no
                     // map, so only the shadow floor acts).
                     paint: controls.paint.map_or(
@@ -1337,14 +1402,16 @@ fn follow(
             .cloned()
             .unwrap_or_default()
             .without(crate::car_reflections::LAYER);
+        let disc = overlays.get(&handle).is_some_and(|overlay| overlay.has_disc_emissive > 0.);
         let components = (
             Mesh3d(mesh.0.clone()),
             MeshMaterial3d(handle),
             layers,
         );
-        match existing {
+        let child = match existing {
             Some(HasOverlay(child)) => {
                 commands.entity(*child).insert(components);
+                *child
             }
             None => {
                 let child = commands
@@ -1359,7 +1426,14 @@ fn follow(
                     ))
                     .id();
                 commands.entity(entity).insert(HasOverlay(child));
+                child
             }
+        };
+        // Wheel-relative parts stay loose at every LOD (car_batch).
+        if let Some(wheel) = disc_wheel.filter(|_| disc) {
+            commands.entity(child).insert((*wheel, bevy::mesh::MeshTag(0)));
+        } else if existing.is_some() {
+            commands.entity(child).remove::<(DiscWheel, bevy::mesh::MeshTag)>();
         }
     }
 }
@@ -1367,6 +1441,29 @@ fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disc_emission_uses_temperature_and_matches_native_weights() {
+        assert_eq!(disc_emission(293.15), 0.);
+        assert_eq!(disc_emission(473.15), 0.);
+        assert_eq!(disc_emission(773.15), 0.3);
+        assert_eq!(disc_emission(923.15), 0.3);
+        // Native draw 235692504; temperatures inverted from its positive weights.
+        for (celsius, expected) in [(300.8979, 0.1008979), (305.5508, 0.1055508), (320.5348, 0.1205348)] {
+            assert!((disc_emission(celsius + 273.15) - expected).abs() < 4e-7);
+        }
+    }
+
+    #[test]
+    fn disc_temperature_only_attaches_to_disc_joints() {
+        for (corner, wheel) in [("bl", 0), ("br", 1), ("fl", 2), ("fr", 3)] {
+            let disc = DiscWheel::from_joint(7, &format!("x2_disc_{corner}")).unwrap();
+            assert_eq!((disc.car, disc.wheel), (7, wheel));
+        }
+        for joint in ["x2_wheel_fr", "x1_light_brake_glass_bl", "x2_main_body", "x2_disc_unknown"] {
+            assert!(DiscWheel::from_joint(7, joint).is_none());
+        }
+    }
 
     #[test]
     fn an_opaque_part_reflects_before_the_glass_over_it() {
@@ -1408,7 +1505,7 @@ mod tests {
         };
         let response = Response {
             controls, glass: false, ordinary_source: false, mask: None, general_masks: None, low_diffuse: None,
-            scratch_maps: [None, None], paint_normals: [None, None],
+            detail_maps: [None, None], paint_normals: [None, None],
         };
         app.world_mut().resource_mut::<Reflective>().0.insert(material.id(), response);
         let hidden = crate::car_batch::hidden_layer();
@@ -1601,7 +1698,7 @@ mod tests {
                     low_diffuse: None,
                     mask: None,
                     general_masks: None,
-                    scratch_maps: [None, None],
+                    detail_maps: [None, None],
                     paint_normals: [None, None],
                 };
                 app.world_mut()
@@ -1703,7 +1800,7 @@ mod tests {
             low_diffuse: None,
             mask: Some(mask),
             general_masks: None,
-            scratch_maps: [None, None],
+            detail_maps: [None, None],
             paint_normals: [None, None],
         };
         app.world_mut()
