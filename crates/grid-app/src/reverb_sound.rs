@@ -7,6 +7,7 @@ use bevy::{
     prelude::*,
 };
 use grid_tools::{
+    audio_mix,
     reverb::{self, Preset, Presets, Reverb, Tracker, Zone},
     speaker_pan::{Layout, MAX_CHANNELS},
 };
@@ -116,6 +117,7 @@ pub(crate) struct ReverbSound {
     segment: Option<u64>,
     applied: Option<String>,
     messages: Sender<Option<Preset>>,
+    filter: audio_mix::CameraFilter,
 }
 #[derive(Resource)]
 struct PendingSource(Option<ReverbSource>);
@@ -131,7 +133,7 @@ pub(crate) fn install_systems(app: &mut App, presets: Presets, zones: Vec<Zone>)
     let (messages, receiver) = channel();
     let tracker = Tracker::new(&zones);
     println!("reverb_audio version=1 event=loaded zones={} presets={}", zones.len(), presets.0.len());
-    app.insert_resource(ReverbSound { zones, presets, tracker, segment: None, applied: None, messages })
+    app.insert_resource(ReverbSound { zones, presets, tracker, segment: None, applied: None, messages, filter: Default::default() })
         .insert_resource(PendingSource(Some(ReverbSource { messages: Mutex::new(Some(receiver)) })))
         .add_systems(Startup, start)
         .add_systems(Update, track);
@@ -150,7 +152,12 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 
 /// Every frame: the player's car against the boxes (0x9139C0, 0x908A20), then the camera's
 /// override (0x43E200). A restart sets DefaultReverb again (the original reloads the level).
-fn track(mut sound: ResMut<ReverbSound>, driving: Res<super::Driving>, listening: super::engine_sound::Listening) {
+fn track(
+    mut sound: ResMut<ReverbSound>,
+    driving: Res<super::Driving>,
+    listening: super::engine_sound::Listening,
+    damage: Option<Res<super::damage_parts::DamageParts>>,
+) {
     let sound = &mut *sound;
     if sound.segment != Some(driving.segment) {
         sound.segment = Some(driving.segment);
@@ -163,6 +170,15 @@ fn track(mut sound: ResMut<ReverbSound>, driving: Res<super::Driving>, listening
     .unwrap_or_else(|| Mat4::from_cols_array(&driving.runtime.pose()));
     let zone = sound.tracker.update(&sound.zones, pose.w_axis.truncate().to_array());
     let name = reverb::effective(zone, listening.camera());
+    // 0x43E200: the camera filter groups follow the cockpit view, the smashed windows and the
+    // zone, every frame.
+    let in_car = sound.presets.get(reverb::IN_CAR).map_or(0., |p| p.treble_db);
+    let window = audio_mix::window_factor(damage.map_or([false; 6], |d| d.smashed_windows(0)));
+    let zone_treble = sound.presets.get(zone).map(|p| p.treble_db);
+    sound.filter.update(listening.camera() == audio_mix::Camera::Internal, in_car, window, zone_treble);
+    for group in [voice_out::FilterGroup::Main, voice_out::FilterGroup::InCar] {
+        voice_out::set_group_gain_hf(group, sound.filter.gain_hf(group));
+    }
     if sound.applied.as_deref() == Some(name) {
         return;
     }

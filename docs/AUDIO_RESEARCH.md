@@ -2962,6 +2962,140 @@ sound in traffic, chase camera) is fixed. So these cuts were measured, not judge
   Hysteresis would change which voices play compared with the original, and the measurement gives
   no reason for it.
 
+## 49. The owner's first HRTF listening test: gain, DC, the camera filter and the voice log (2026-12-08, row 142 follow-up)
+
+The owner's first listening test of the headphone mode (§43) on Milan failed: constant low
+vibration and hiss, choppy and torn sound, hits, braking and revving while standing still in
+the last 30 s with no car near, and no difference between the cockpit and outside cameras.
+This section measures each complaint against the original, fixes the shared causes, and adds a
+voice log so that a recording can say which voice made which sound.
+
+- **Measures.** `tools/audio_health_check.py` gives per-window peak, the share of samples over
+  full scale, RMS, the slow DC (50 ms mean) and dropouts. `tools/audio_voice_check.py` matches
+  the recording's energy to the voice rows (below). The original's captures are §46's l23 clips
+  (machine-local), read at scale 100.
+- **The owner's recording [O]** (144 s, HRTF on, `local/audio/owner-hrtf-milan`):
+
+  | Window | Peak | Over full scale | RMS dBFS | DC |
+  |---|---|---|---|---|
+  | Racing, 10–100 s | 1.73–3.46 | 0.3–5.0 % | −10.2 … −5.9 | 0.06–0.29 |
+  | Standing, 110–144 s | 0.34–0.73 | 0 | −24.1 … −18.8 | 0.010–0.016 |
+  | Original c1, c2, c6 (whole clip) | 1.01–1.02 | 0.001 % | −16.1 … −17.5 | 0.03–0.05 |
+
+  Band levels (RBJ filters, 20–40 s, dB): the port is about 6 dB hotter than the original in the
+  full band and below 150 Hz, and not hotter above 6 kHz (owner −9.1 full, −17.3 at 40–150 Hz,
+  −36.7 above 6 kHz; original c1 −15.4, −25.7, −35.4).
+- **Interpretation [I].** The "hiss" and the "torn" sound are clipping: up to 5 % of the samples
+  are over full scale, which the device clamps, and the clamping adds the broadband buzz the
+  high bands do not show as extra level. The "low vibration" is the DC and the bass excess: the
+  slow mean reaches 0.29 (six times the original's) and the 40–150 Hz band is 8 dB up.
+- **Causes and fixes (shared paths, every track, car and layout):**
+  - *Centre gain.* The original pans a centred voice at −3 dB on each side (§44); the port
+    played it at 0 dB. `speaker_pan` now uses the −3 dB centre for every layout.
+  - *Equal-power panning in the HRTF bus.* The binaural renderer's virtual speakers summed
+    equal-power gains, so low frequencies, which add in phase at both ears, came out up to 3 dB
+    hot. `binaural` now pans linearly between the virtual speakers.
+  - *DC.* Every 3D and bed voice now has a 10 Hz one-pole DC blocker (`audio_mix::DcBlock`,
+    0.6 dB at 25 Hz, nothing above 60 Hz), and the master stage has one on each channel.
+  - *No master stage.* The voices summed in the device mixer with no master gain, so loud
+    moments went over full scale in every layout and the device clamped them. Every layout
+    (stereo, quad, 5.1, 7.1 and the headphone mode) now ends in the same master stage
+    (`voice_out::master`): the voices add their frames to a master bus and play silence, and
+    one master voice plays the sum through the DC blocker and a linked look-ahead true-peak
+    limiter (`audio_mix::Limiter`): ceiling −1 dBTP (0.891), true peak estimated by
+    Catmull–Rom interpolation at ¼, ½ and ¾ between samples, 1.5 ms look-ahead, gain the
+    moving average of the look-ahead minimum, 100 ms release. No sample can pass the ceiling,
+    the gain has no steps, and below the ceiling it does nothing. In the headphone mode the
+    renderer's two ears are one stereo voice on that bus. The bus adds 21 ms of output
+    latency (its LATENCY of 1024 frames) [I]. With GRID_AUDIO_RECORD the stage writes a
+    `master GAIN_DB PEAK_IN` row per half second, and `audio_voice_check.py` reports the
+    deepest reduction (`limiter_db=`).
+  - *No camera filter.* The original's InCar filter (0x43E200, once per frame) was not ported. It
+    sets the Treble of two filter groups (0x4283C0): with the cockpit camera MainFilter (engines,
+    crowd, ambience, opponents) takes the InCar preset's Treble (−13 dB) times the window factor
+    (0x410600: 0.6 rear, 0.7 rear sides, 0.5 front, 0.7 front sides, multiplied over the smashed
+    windows, car +0x5B88), and InCarFilter (collisions and the player's wheels) half of that;
+    any other camera takes a quarter of the zone preset's Treble (0 in most zones, −3.6 dB in a
+    tunnel). The applied value moves half way to the target each frame. Each voice's direct path
+    gets AL_LOWPASS_GAINHF = 10^(Treble/40) from its group (0xEBEE28 offset by the voice's filter
+    bit, A27780); the reverb send stays unfiltered [I]. Ported as `audio_mix::CameraFilter`, run
+    by `reverb_sound::track`, applied per voice by `voice_out::Out::group`.
+- **Standing still.** While the owner stood still the opponents were 543–1330 m away, and no
+  impact rows were logged after 105 s, yet the recording has +5–6 dB bursts at 110–111 s and
+  120–123 s. The old recording logs only the opponents and the impacts, so it cannot say which
+  voice made them (`audio_voice_check.py` gives NO_DATA there). Distance culling holds for the
+  voices that log a distance: engines are silent beyond 175 m, tyres beyond 50 m, and the mech
+  sounds inside the engine mixer beyond their bank's 4–40 m (`audio_mix::distance_db` returns
+  none at the maximum distance, A23B70).
+- **The voice log.** With GRID_AUDIO_RECORD every voice writes rows to the recording's geometry
+  TSV: `voice_start ID LABEL`, every half second while it is audible `voice ID LABEL CAR
+  DISTANCE MAX_DISTANCE ENERGY_DB PEAK DC` (ENERGY_DB after its gain, pan, DC blocker and camera
+  filter, summed over its channels; CAR 0 is the player, −1 no car), and `voice_stop ID`. A
+  culled or silent voice writes no `voice` rows. `audio_voice_check.py` splits the recording into
+  half-second windows, sums the logged energy, and fails a window whose sound is more than 3 dB
+  above what the logged voices explain, or any voice beyond its maximum distance that still has
+  energy above −80 dB. In the headphone mode the 3D voices feed the renderer, so the renderer's
+  row stands for them. Limits: one row per voice, not per sample (the engine voice carries its
+  mech layers, the collision voice its one-shots), and no bank or sample name yet.
+- **The voice log's distance.** An engine voice is culled per emitter (exhaust and engine bay,
+  up to 4 m from the car's centre), a tyre voice per wheel, so a row carries the nearest
+  emitter's distance, the one the level is culled on. A row's energy covers the half second
+  before it, so the far check counts a row only when the voice's previous row was beyond the
+  maximum too. Logging the car's centre instead gave false far rows at 176–183 m.
+- **A/B after the fixes [O]** (build 85109d2a; muted, 11 opponents, autopilot on Donington
+  route 0 for 4000 ticks, standing still on the Milan grid for 6000 ticks; recordings under
+  ignored `local/audio/hrtf-ab-85109d2a/`):
+
+  | Run | Peak | Over full scale | RMS (0.5 s) max | DC | Voice check |
+  |---|---|---|---|---|---|
+  | stereo, head-cam | 1.24 | 0.023% | −13.4 dB | 0.031 | PASS (28 coherent windows) |
+  | HRTF, head-cam | 1.07 | 0.010% | −12.4 dB | 0.018 | PASS |
+  | stereo, chase | 1.62 | 0.386% | −10.8 dB | — | PASS (10 coherent) |
+  | HRTF, chase | 1.09 | 0.014% | — | 0.017 | PASS |
+  | HRTF, standing (Milan) | 1.01 | 0 | −14.8 dB | — | PASS |
+  | stereo, standing (Milan) | 1.35 | 0.049% | — | 0.022 | PASS (10 coherent) |
+
+  The owner's recording peaked at 3.46 with 0.3–5% of the samples over full scale and DC up
+  to 0.29. In that build what was left over full scale fell in the first 10 s, the grid start.
+- **A/B with the master stage [O]** (build cdd4bd35, same runs; `local/audio/hrtf-ab-cdd4bd35/`).
+  Every run has its peak at 0.89 (−1 dBFS) and no sample over full scale. `limiter_db` is the
+  master's deepest gain reduction; "start" is the first 10 s.
+
+  | Run | Peak | Over | RMS max | DC | Clicks/s | Limiter, start | Limiter, rest | Voice check |
+  |---|---|---|---|---|---|---|---|---|
+  | stereo, head-cam | 0.89 | 0 | −13.2 dB | 0.018 | 5.7 | 0 | −3.4 dB at 25.8 s | PASS (29 coherent) |
+  | HRTF, head-cam | 0.89 | 0 | −12.8 dB | 0.014 | 0.1 | −2.1 dB | −2.8 dB at 16.8 s | PASS |
+  | stereo, chase | 0.89 | 0 | −12.3 dB | 0.009 | 0.1 | −5.5 dB at 5.3 s | −2.4 dB | PASS (10 coherent) |
+  | HRTF, chase | 0.89 | 0 | −11.6 dB | 0.010 | 0.1 | −4.9 dB at 5.8 s | −2.2 dB | PASS |
+  | HRTF, standing (Milan) | 0.89 | 0 | −14.7 dB | 0.012 | 0.2 | −1.3 dB | −0.2 dB | PASS |
+  | stereo, standing (Milan) | 0.89 | 0 | −13.2 dB | 0.010 | 3.0 | −3.8 dB at 4.3 s | −0.2 dB | PASS (10 coherent) |
+
+  The limiter reduces more than 0.1 dB in 1–15% of the half seconds, all of them in the first
+  27 s (the start and the first corners); after that it stays at 0 dB. The stereo click rates (5.7 and 3.0 per second) were the same before the
+  master stage (5.9 and 1.6 on 85109d2a) and are absent in the HRTF runs, so they come from
+  the stereo voice mix, not the limiter [I]; they are open.
+- **Coherent grid engines [O].** At the start, eleven opponents with the same engine bank idle
+  at the same RPM. Their voices add in phase, 9–10 dB above the sum of their energies (the
+  checker's `coherent` windows). Before the master stage that was what went over full scale in
+  stereo. The limiter now catches it: at the start it turns the whole mix down by up to 5.5 dB
+  (stereo chase, input peak 1.67) and 3.8 dB (stereo standing), for 5 s out of the first 10,
+  and nothing reaches full scale. It hides the overs, not the stacking: the stacked idle still
+  sits 9–10 dB above the energy sum, and the rest of the mix ducks with it while it lasts. The
+  original's sources have no propagation delay either, so it probably shares the stacking [I].
+  Queued: per-car decorrelation (propagation delay or a start offset), checked by recording;
+  the owner's listen-test-2 says whether the ducked start is audible.
+- **Standing still [O].** After the start (30 s on), the standing runs hear only the crowd
+  (−25 to −34 dB), the player's idle (−27 to −32 dB) and the reverb return. No opponent voice
+  has energy, and there are no hits. The bursts in the owner's standing segment are not
+  reproduced; his next recording has voice rows that name their source.
+- **Bands against the original [O], not matched.** Mono RMS, 0–40 s, the original's c1/c2
+  (Lacetti, keyboard driving, scale 100) against the port's Donington runs (autopilot, the
+  `--drive` car): full −16.7/−16.3 dB against −13.3 to −15.0; 40–150 Hz −26.9/−26.0 against
+  −20.0 to −21.3; above 6 kHz −37.9/−37.7 against −41.8 to −48.0. The port sits about 2 dB
+  louder, with relatively 5–6 dB more low bass and 4–10 dB less treble. The car, driving and
+  camera differ, so this is a lead, not a finding. Queued: a car- and camera-matched band
+  comparison.
+
 ## Ordinary replay crowd updates (G386)
 
 The active audio-manager frame function 0x4549F0 reaches Ambience at

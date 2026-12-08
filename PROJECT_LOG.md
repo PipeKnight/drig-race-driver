@@ -197,6 +197,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1211](log/F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
 | [F1210](log/F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
 | [F1209](log/F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |
 | [F1208](log/F1208.md) | 2026-12-08 | L39 trees in reflections |
@@ -256,7 +257,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1154](log/F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
 | [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 | [F1152](log/F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
-| [F1151](log/F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

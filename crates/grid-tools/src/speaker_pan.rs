@@ -5,8 +5,9 @@
 //! and two speakers sound as before); the other layouts pan pairwise at equal power between
 //! the two speakers around the voice's azimuth [I: the device's own multichannel pan law
 //! is not in the game; this is the usual one]. The LFE channel stays silent, as OpenAL's
-//! 3D voices leave it. Every layout keeps a voice's total power at 2, the stereo centre's
-//! (1² + 1²), so switching layouts does not change the loudness.
+//! 3D voices leave it. Every layout keeps a voice's total power at 1: the original's
+//! Generic Software device plays a centred 3D voice at [`CENTRE_GAIN`] (−3 dB) on each
+//! front speaker [O: §44, §49], and switching layouts does not change the loudness.
 //!
 //! [`Layout::Binaural`] is not a device layout: the optional headphone mode (row 142 item 5,
 //! §43) pans the voices to `binaural`'s virtual speakers and renders those to two ears.
@@ -33,6 +34,12 @@ const _: () = assert!(MAX_CHANNELS >= 8);
 
 /// A voice's gain per output channel (the first `Layout::channels` are used).
 pub type Gains = [f32; MAX_CHANNELS];
+
+/// The gain of a centred 3D voice on each front speaker: the original measured −3.03 dB
+/// per channel at its Generic Software device (docs/AUDIO_RESEARCH.md §44, §49 [O]).
+/// `audio_mix::pan_gains` and `binaural::gains` keep unit gain at the centre; every layout
+/// scales them by this.
+pub const CENTRE_GAIN: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// Stereo gains as [`Gains`] (the front pair).
 pub fn front(stereo: [f32; 2]) -> Gains {
@@ -79,8 +86,12 @@ impl Layout {
     }
     /// The channel gains of a voice at `listener` (listener space: x right, y up, z ahead;
     /// the same space as `audio_mix::pan_gains`). Unused channels are 0. A voice at the
-    /// listener (no horizontal direction) is spread evenly.
+    /// listener (no horizontal direction) is spread evenly. Total power 1 ([`CENTRE_GAIN`]).
     pub fn gains(self, listener: [f32; 3]) -> [f32; MAX_CHANNELS] {
+        self.unit_gains(listener).map(|g| g * CENTRE_GAIN)
+    }
+    /// [`Self::gains`] at total power 2 (the stereo centre at gain 1 on each speaker).
+    fn unit_gains(self, listener: [f32; 3]) -> [f32; MAX_CHANNELS] {
         let mut out = [0.; MAX_CHANNELS];
         if self == Self::Stereo {
             let [l, r] = crate::audio_mix::pan_gains(listener);
@@ -169,7 +180,7 @@ mod tests {
     fn stereo_is_the_existing_pan_law() {
         for p in [[3., 0., 4.], [-2., 1., -1.], [0., 0., 0.]] {
             let g = Layout::Stereo.gains(p);
-            assert_eq!(g[..2], crate::audio_mix::pan_gains(p));
+            assert_eq!(g[..2], crate::audio_mix::pan_gains(p).map(|v| v * CENTRE_GAIN));
             assert!(g[2..].iter().all(|&g| g == 0.));
         }
     }
@@ -178,13 +189,13 @@ mod tests {
         for layout in [Layout::Quad, Layout::Surround51, Layout::Surround71] {
             for degrees in (-180..=180).step_by(7) {
                 let g = layout.gains(at(degrees as f32));
-                assert!((power(&g) - 2.).abs() < 1e-4, "{layout:?} {degrees}: {g:?}");
+                assert!((power(&g) - 1.).abs() < 1e-4, "{layout:?} {degrees}: {g:?}");
                 for (gain, azimuth) in g.iter().zip(layout.azimuths()) {
                     assert!(azimuth.is_some() || *gain == 0.);
                 }
                 assert!(g[layout.channels()..].iter().all(|&g| g == 0.));
             }
-            assert!((power(&layout.gains([0.; 3])) - 2.).abs() < 1e-4);
+            assert!((power(&layout.gains([0.; 3])) - 1.).abs() < 1e-4);
         }
     }
     #[test]
@@ -193,14 +204,28 @@ mod tests {
             for (channel, azimuth) in layout.azimuths().iter().enumerate() {
                 let Some(azimuth) = azimuth else { continue };
                 let g = layout.gains(at(*azimuth));
-                assert!((g[channel] - std::f32::consts::SQRT_2).abs() < 1e-3, "{layout:?} {azimuth}: {g:?}");
+                assert!((g[channel] - 1.).abs() < 1e-3, "{layout:?} {azimuth}: {g:?}");
             }
         }
         // 5.1: straight behind is between the two surrounds; hard left between FL and BL.
         let g = Layout::Surround51.gains(at(180.));
-        assert!((g[4] - g[5]).abs() < 1e-4 && g[4] > 0.9);
+        assert!((g[4] - g[5]).abs() < 1e-4 && g[4] > 0.65);
         let g = Layout::Surround51.gains(at(-90.));
         assert!(g[0] > 0. && g[4] > 0. && g[1] == 0. && g[5] == 0. && g[2] == 0.);
+    }
+    #[test]
+    fn a_centred_voice_is_3_db_down_on_each_front_speaker_as_in_the_original() {
+        // §44: the original's Generic Software device, a relative source straight ahead.
+        let g = Layout::Stereo.gains([0., 0., 1.]);
+        for v in &g[..2] {
+            assert!((20. * v.log10() + 3.01).abs() < 0.02, "{g:?}");
+        }
+        // Power 1 on the centre speaker; the headphone mode's renderer halves the power of
+        // its front speaker into the two ears (binaural.rs), so each ear is 3 dB down too.
+        let g = Layout::Surround51.gains([0., 0., 1.]);
+        assert!((g[2] - 1.).abs() < 1e-4, "{g:?}");
+        let g = Layout::Binaural.gains([0., 0., 1.]);
+        assert!((g[crate::binaural::FRONT] - 1.).abs() < 1e-4, "{g:?}");
     }
     #[test]
     fn device_channel_counts_pick_a_layout() {

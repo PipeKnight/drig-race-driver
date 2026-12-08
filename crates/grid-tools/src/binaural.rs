@@ -15,9 +15,13 @@
 //!   +5 dB around 8 kHz above and a −4 dB treble shelf below.
 //!
 //! A voice at its virtual speaker sounds as that speaker; between two speakers it is panned
-//! at equal power, so a source between two speakers of different delay is slightly coloured
-//! (the usual virtual-speaker trade-off). A voice straight ahead is as loud at each ear as the
-//! stereo centre.
+//! linearly (the gains sum to a constant), so a source between two speakers of different delay
+//! is slightly coloured (the usual virtual-speaker trade-off). Linear, not equal-power: two
+//! neighbouring speakers' chains are nearly identical below about 1 kHz (the interaural delays
+//! differ by a fraction of a period), so their outputs add as amplitudes there, and an
+//! equal-power pan lifted the bass of a voice between speakers by up to 3 dB and made a moving
+//! voice swell and dip (docs/AUDIO_RESEARCH.md §49). A voice straight ahead is as loud at each
+//! ear as the stereo centre.
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, SQRT_2, TAU};
 
 /// Virtual speakers.
@@ -82,8 +86,8 @@ pub const AZIMUTHS: [Option<f32>; CHANNELS] = {
     out
 };
 
-/// Pans at equal power between the two neighbours of `azimuth` on `ring`, at total power
-/// `weight²`.
+/// Pans linearly between the two neighbours of `azimuth` on `ring`, the two gains summing to
+/// `weight`.
 fn ring(out: &mut [f32; CHANNELS], ring: &[usize], azimuth: f32, weight: f32) {
     let wrap = |d: f32| d.rem_euclid(360.);
     for k in 0..ring.len() {
@@ -92,18 +96,18 @@ fn ring(out: &mut [f32; CHANNELS], ring: &[usize], azimuth: f32, weight: f32) {
         let span = wrap(SPEAKERS[b].azimuth - SPEAKERS[a].azimuth);
         let into = wrap(azimuth - from);
         if into <= span {
-            let angle = into / span * FRAC_PI_2;
-            out[a] += weight * angle.cos();
-            out[b] += weight * angle.sin();
+            let u = into / span;
+            out[a] += weight * (1. - u);
+            out[b] += weight * u;
             return;
         }
     }
 }
 
 /// The virtual-speaker gains of a voice at `listener` (listener space: x right, y up, z
-/// ahead). The voice pans on the ear-height ring and, by its elevation, at equal power
-/// towards the upper or lower ring (fully on it from ±45°). Total power 2, the stereo
-/// centre's. A voice at the listener plays from straight ahead.
+/// ahead). The voice pans on the ear-height ring and, by its elevation, linearly towards the
+/// upper or lower ring (fully on it from ±45°). The gains sum to √2: on a single speaker that
+/// is the stereo centre's total power 2. A voice at the listener plays from straight ahead.
 pub fn gains(listener: [f32; 3]) -> [f32; CHANNELS] {
     let mut out = [0.; CHANNELS];
     let [x, y, z] = listener;
@@ -114,14 +118,14 @@ pub fn gains(listener: [f32; 3]) -> [f32; CHANNELS] {
     }
     let azimuth = x.atan2(z).to_degrees();
     let elevation = y.atan2(horizontal).to_degrees();
-    let t = (elevation.abs() / RING_ELEVATION).min(1.) * FRAC_PI_2;
-    if t.cos() > 1e-6 {
-        ring(&mut out, &MIDDLE, azimuth, SQRT_2 * t.cos());
+    let s = (elevation.abs() / RING_ELEVATION).min(1.);
+    if s < 1. {
+        ring(&mut out, &MIDDLE, azimuth, SQRT_2 * (1. - s));
     }
-    if t > 0. {
-        ring(&mut out, if elevation > 0. { &UPPER } else { &LOWER }, azimuth, SQRT_2 * t.sin());
+    if s > 0. {
+        ring(&mut out, if elevation > 0. { &UPPER } else { &LOWER }, azimuth, SQRT_2 * s);
     }
-    // A rounding residue (cos 90 degrees in f32) would wake a whole speaker chain for nothing.
+    // A rounding residue would wake a whole speaker chain for nothing.
     out.map(|g| if g.abs() < 1e-6 { 0. } else { g })
 }
 
@@ -353,12 +357,13 @@ mod tests {
     }
 
     #[test]
-    fn gains_keep_the_power_and_use_the_rings() {
+    fn gains_sum_to_root_two_and_use_the_rings() {
         for azimuth in (0..360).step_by(7) {
             for elevation in [-80., -45., -20., 0., 10., 30., 45., 70.] {
                 let g = gains(dir(azimuth as f32, elevation));
-                let power: f32 = g.iter().map(|v| v * v).sum();
-                assert!((power - 2.).abs() < 1e-4, "{azimuth} {elevation}: {power}");
+                let sum: f32 = g.iter().sum();
+                assert!((sum - SQRT_2).abs() < 1e-4, "{azimuth} {elevation}: {sum}");
+                assert!(g.iter().all(|v| *v >= 0.));
             }
         }
         // On a speaker: that speaker only.

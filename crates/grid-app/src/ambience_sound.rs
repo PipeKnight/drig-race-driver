@@ -97,7 +97,7 @@ impl Decodable for AmbienceSource {
             mixer: super::voice_out::with_channels(Mixer::new(self.play.sounds.clone(), RATE), Mixer::set_channels),
             messages: self.messages.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            out: super::voice_out::Out::spatial(),
+            out: super::voice_out::Out::spatial("ambience").group(super::voice_out::FilterGroup::Main),
         }
     }
 }

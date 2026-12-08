@@ -260,6 +260,8 @@ pub(crate) struct Decoder {
     reported_failure: bool,
     treble: Arc<AtomicU32>,
     pool: Arc<PoolLink>,
+    /// The mixer's clipped samples at the last GRID_AUDIO_TRACE report.
+    reported_clips: u64,
 }
 impl Iterator for Decoder {
     type Item = f32;
@@ -293,7 +295,16 @@ impl Iterator for Decoder {
             if let Some(mech) = &self.mech {
                 self.mixer.mech_levels = mech_audio::Levels::from_bits(mech.each_ref().map(|a| a.load(Ordering::Relaxed)));
             }
-            self.mixer.treble.set(f32::from_bits(self.treble.load(Ordering::Relaxed)), RATE as f32);
+            // Its own Treble plus the Main filter group's (0x43E200): GAINHF values multiply.
+            let group = super::voice_out::group_gain_hf(super::voice_out::FilterGroup::Main);
+            self.mixer.treble.set(f32::from_bits(self.treble.load(Ordering::Relaxed)) * group, RATE as f32);
+            if ListenerTrace::enabled() && self.count.is_multiple_of(5 * RATE as usize) {
+                let clipped = self.mixer.diagnostics.clipped_samples;
+                if clipped > self.reported_clips {
+                    println!("audio_engine_clip version=1 player={} clipped={}", self.mixer.player, clipped - self.reported_clips);
+                }
+                self.reported_clips = clipped;
+            }
             self.mixer.mask = self.pool.mask.load(Ordering::Relaxed);
             for (rank, level) in self.pool.levels.iter().zip(self.mixer.levels) {
                 rank.store(grid_tools::voice_pool::rank(level), Ordering::Relaxed);
@@ -398,6 +409,7 @@ impl Decodable for EngineSource {
                 reported_failure: false,
                 treble: self.treble.clone(),
                 pool: self.pool.clone(),
+                reported_clips: 0,
             };
         match &self.doppler {
             Some(doppler) => Stereo::with_doppler(decoder, self.pan.clone(), RATE, doppler.clone()),
@@ -875,6 +887,7 @@ fn update(
     sound
         .pan
         .set(grid_tools::speaker_pan::power_mix(&player_gains, &player_db).unwrap_or_else(super::voice_out::centre));
+    sound.pan.locate(0, 0., ENGINE_DISTANCE.1);
     // The player's clunk (Gearbox), backfire (Exhaust), turbo loops (Turbo),
     // turbo dump and pip (Engine) and handbrake (Other Mech) at the GearBox,
     // Exhaust, EngineBay and Cockpit emitters.
@@ -948,6 +961,9 @@ fn update(
             engine.treble.store(audio_mix::treble_gain_hf(treble).to_bits(), Ordering::Relaxed);
             let at = Mat4::from_cols_array(&pose);
             let distances = distances(at, engine.model, ear);
+            // The voice rows carry the nearer emitter's distance: the one `bus_levels` culls on
+            // (A23B70 per source), up to 4 m short of the car's centre.
+            engine.pan.locate(engine.car as i32, distances[0].min(distances[1]), ENGINE_DISTANCE.1);
             // Its backfire and whine: the AI group (4223D0: 0x11 for all of an
             // opponent's groups) at its GearBox, Exhaust and EngineBay.
             let (gearbox, cockpit) =

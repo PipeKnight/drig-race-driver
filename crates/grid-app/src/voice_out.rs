@@ -15,15 +15,22 @@
 //! (row 142 item 5, §43): the 3D voices pan to `grid_tools::binaural`'s virtual speakers on
 //! the [`BINAURAL`] bus instead of the device's channels, and one renderer voice
 //! ([`binaural`]) turns that bus into the two ear signals.
+//!
+//! Every layout ends in the same master stage ([`master`], docs/AUDIO_RESEARCH.md §49): the
+//! voices add their frames to the [`MASTER`] bus and play silence, and one master voice plays
+//! the sum through a DC blocker and a look-ahead true-peak limiter (-1 dBTP), so the output
+//! never passes full scale (row 177). It records what it plays.
 use bevy::audio::{ChannelCount, SampleRate, Source};
+pub(crate) use grid_tools::audio_mix::FilterGroup;
 use grid_tools::{
     audio_bus::{Bus, Cursor},
+    audio_mix::Lowpass,
     speaker_pan::{Layout, MAX_CHANNELS},
 };
 use std::{
     sync::{
         LazyLock,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -112,6 +119,9 @@ pub(crate) static WET: LazyLock<Bus> = LazyLock::new(|| Bus::new(1));
 pub(crate) static RECORD: LazyLock<Option<Bus>> =
     LazyLock::new(|| crate::dev::var("GRID_AUDIO_RECORD").ok().map(|_| Bus::new(output_layout().channels())));
 
+/// The master bus, in the output's channels: every voice's frames, played by [`master`].
+pub(crate) static MASTER: LazyLock<Bus> = LazyLock::new(|| Bus::new(output_layout().channels()));
+
 /// The headphone mode's virtual-speaker bus: the 3D voices' frames, rendered by [`binaural`].
 pub(crate) static BINAURAL: LazyLock<Bus> = LazyLock::new(|| Bus::new(grid_tools::binaural::CHANNELS));
 
@@ -127,12 +137,176 @@ pub(crate) struct Out {
     next: usize,
     wet: Cursor,
     record: Cursor,
+    master: Cursor,
+    /// Whether this frame plays on the voice itself: the master voice does not run yet, or
+    /// the frame does not fit the output (a mono or wider voice).
+    direct: bool,
+    /// The DC blocker of a 3D or bed voice ([`Dc`]); none for the stereo HUD, speech and music.
+    dc: Option<Box<Dc>>,
+    /// The camera filter group's low-pass on the frame ([`Out::group`]).
+    filter: Option<Box<GroupFilter>>,
 }
+
+/// 0x43E200's filter groups' AL_LOWPASS_GAINHF (f32 bits of
+/// `grid_tools::audio_mix::CameraFilter::gain_hf`), set once per frame by
+/// `reverb_sound::track`; 1 (no filter) until then.
+static GROUP_GAIN_HF: [AtomicU32; 2] = [AtomicU32::new(0x3F80_0000), AtomicU32::new(0x3F80_0000)];
+pub(crate) fn set_group_gain_hf(group: FilterGroup, gain_hf: f32) {
+    GROUP_GAIN_HF[group as usize].store(gain_hf.to_bits(), Ordering::Relaxed);
+}
+pub(crate) fn group_gain_hf(group: FilterGroup) -> f32 {
+    f32::from_bits(GROUP_GAIN_HF[group as usize].load(Ordering::Relaxed))
+}
+
+/// A voice's camera filter: the group's Treble added to the voice's own (0 here) gives its
+/// direct path's AL_LOWPASS_GAINHF (0xEBEE28 offset by the voice's filter bit, A27780;
+/// docs/AUDIO_RESEARCH.md §49). The reverb send stays unfiltered [I].
+struct GroupFilter {
+    group: FilterGroup,
+    lowpass: [Lowpass; MAX_CHANNELS],
+    frames: u32,
+}
+impl GroupFilter {
+    fn process(&mut self, frame: &mut [f32]) {
+        if self.frames.is_multiple_of(64) {
+            let gain_hf = group_gain_hf(self.group);
+            for f in &mut self.lowpass {
+                f.set(gain_hf, RATE as f32);
+            }
+        }
+        self.frames = self.frames.wrapping_add(1);
+        for (f, v) in self.lowpass.iter_mut().zip(frame.iter_mut()) {
+            *v = f.process(*v);
+        }
+    }
+}
+
+/// A voice's per-channel DC blocker (`grid_tools::audio_mix::DcBlock`, docs/AUDIO_RESEARCH.md
+/// §49; 3D and bed voices only: the original's output carries no DC, the port's voices could
+/// carry a one-sided swell of a second or so) and its level monitor, on every voice.
+///
+/// With GRID_AUDIO_RECORD the monitor writes the voice to the geometry TSV: `voice_start ID
+/// LABEL`, every half second of sound `voice ID LABEL CAR DISTANCE MAX_DISTANCE ENERGY_DB PEAK
+/// DC` (ENERGY_DB the mean square summed over the voice's channels after its filters, so the
+/// rows of one window add up to about the recording's energy; CAR 0 the player, -1 no car;
+/// DISTANCE -1 unknown; rows only while the voice is above -100 dB, so a culled or silent voice
+/// has none) and `voice_stop ID`. Without a recording, GRID_AUDIO_TRACE=1 prints the same
+/// values every five seconds as `audio_voice version=2 ...` lines.
+struct Dc {
+    blocks: [grid_tools::audio_mix::DcBlock; MAX_CHANNELS],
+    r: f32,
+    block: bool,
+    label: &'static str,
+    id: u32,
+    car: i32,
+    distance: f32,
+    max_distance: f32,
+    started: bool,
+    /// The removed part's slow mean (a 2 Hz one-pole) and its largest size in this window.
+    mean: f32,
+    peak: f32,
+    /// The window's output energy (summed over channels) and peak.
+    energy: f64,
+    level: f32,
+    frames: u32,
+}
+static VOICE_IDS: AtomicU32 = AtomicU32::new(0);
+/// `Stereo<grid_app::engine_sound::Decoder>` and the like: the module names the voice.
+fn short_label(label: &'static str) -> &'static str {
+    if label.contains("::") { label.trim_end_matches('>').rsplit("::").nth(1).unwrap_or(label) } else { label }
+}
+impl Dc {
+    fn new(label: &'static str, block: bool) -> Box<Self> {
+        Box::new(Self {
+            blocks: [grid_tools::audio_mix::DcBlock::default(); MAX_CHANNELS],
+            r: grid_tools::audio_mix::DcBlock::pole(grid_tools::audio_mix::DC_BLOCK_HZ, RATE as f32),
+            block,
+            label: short_label(label),
+            id: VOICE_IDS.fetch_add(1, Ordering::Relaxed),
+            car: -1,
+            distance: -1.,
+            max_distance: f32::INFINITY,
+            started: false,
+            mean: 0.,
+            peak: 0.,
+            energy: 0.,
+            level: 0.,
+            frames: 0,
+        })
+    }
+    /// The DC blocker, before the voice's filters.
+    fn process(&mut self, frame: &mut [f32]) {
+        if !self.block {
+            return;
+        }
+        let mut removed = 0f32;
+        for (block, v) in self.blocks.iter_mut().zip(frame.iter_mut()) {
+            let y = block.process(*v, self.r);
+            removed += *v - y;
+            *v = y;
+        }
+        let k = std::f32::consts::TAU * 2. / RATE as f32;
+        self.mean += k * (removed - self.mean);
+        self.peak = self.peak.max(self.mean.abs());
+    }
+    /// The level monitor, on the voice's final frame.
+    fn measure(&mut self, frame: &[f32]) {
+        let recording = record::active();
+        if !recording && !crate::engine_sound::ListenerTrace::enabled() {
+            return;
+        }
+        if recording && !self.started {
+            self.started = true;
+            record::note_text("voice_start", &format!("{}\t{}", self.id, self.label));
+        }
+        for v in frame {
+            self.energy += f64::from(*v * *v);
+            self.level = self.level.max(v.abs());
+        }
+        self.frames += 1;
+        let window = if recording { RATE / 2 } else { 5 * RATE };
+        if self.frames < window {
+            return;
+        }
+        let energy = self.energy / f64::from(self.frames);
+        if energy > 1e-10 {
+            let values = format!(
+                "{}\t{}\t{}\t{:.1}\t{:.0}\t{:.1}\t{:.3}\t{:.3}",
+                self.id,
+                self.label,
+                self.car,
+                self.distance,
+                self.max_distance.min(1e6),
+                10. * energy.log10(),
+                self.level,
+                self.peak
+            );
+            if recording {
+                record::note_text("voice", &values);
+            } else {
+                println!("audio_voice version=2 {}", values.replace('\t', " "));
+            }
+        }
+        self.peak = 0.;
+        self.energy = 0.;
+        self.level = 0.;
+        self.frames = 0;
+    }
+}
+impl Drop for Dc {
+    fn drop(&mut self) {
+        if self.started {
+            record::note_text("voice_stop", &self.id.to_string());
+        }
+    }
+}
+
 impl Out {
-    /// A 3D voice in the panned layout.
-    pub(crate) fn spatial() -> Self {
+    /// A 3D voice in the panned layout; `label` names it in the GRID_AUDIO_TRACE DC report.
+    pub(crate) fn spatial(label: &'static str) -> Self {
         let layout = layout();
         let mut out = Self::with_channels(layout.channels());
+        out.dc = Some(Dc::new(label, true));
         if layout == Layout::Binaural {
             out.outputs = output_layout().channels();
             out.next = out.outputs;
@@ -140,10 +314,17 @@ impl Out {
         }
         out
     }
+    /// The voice in a camera filter group (0x43E200): its frames take the group's low-pass.
+    pub(crate) fn group(mut self, group: FilterGroup) -> Self {
+        self.filter = Some(Box::new(GroupFilter { group, lowpass: [Lowpass::default(); MAX_CHANNELS], frames: 0 }));
+        self
+    }
     /// A voice played in the device's layout, not panned to the headphone mode's virtual
     /// speakers (the reverb's return).
     pub(crate) fn bed() -> Self {
-        Self::with_channels(output_layout().channels())
+        let mut out = Self::with_channels(output_layout().channels());
+        out.dc = Some(Dc::new("reverb", true));
+        out
     }
     /// A voice with its own channel count (stereo HUD, speech and music).
     pub(crate) fn with_channels(channels: usize) -> Self {
@@ -156,6 +337,23 @@ impl Out {
             next: channels,
             wet: Cursor::default(),
             record: Cursor::default(),
+            master: Cursor::default(),
+            direct: true,
+            dc: Some(Dc::new("2d", false)),
+            filter: None,
+        }
+    }
+    /// Names the voice in the voice rows (`Dc`).
+    pub(crate) fn named(mut self, label: &'static str) -> Self {
+        if let Some(dc) = &mut self.dc {
+            dc.label = short_label(label);
+        }
+        self
+    }
+    /// The voice's owner and distance for the voice rows (`stereo::Pan::locate`).
+    pub(crate) fn locate(&mut self, car: i32, distance: f32, max_distance: f32) {
+        if let Some(dc) = &mut self.dc {
+            (dc.car, dc.distance, dc.max_distance) = (car, distance, max_distance);
         }
     }
     /// The frame's channels.
@@ -177,17 +375,33 @@ impl Out {
             let (values, wet) = frame()?;
             self.frame = values.map(|v| if v.is_finite() { v } else { 0. });
             self.next = 0;
+            if let Some(dc) = &mut self.dc {
+                dc.process(&mut self.frame[..self.channels]);
+            }
+            if let Some(filter) = &mut self.filter {
+                filter.process(&mut self.frame[..self.channels]);
+            }
+            if let Some(dc) = &mut self.dc {
+                dc.measure(&self.frame[..self.channels]);
+            }
             if wet != 0. {
                 WET.add(&mut self.wet, &[wet]);
             }
+            self.direct = false;
             if let Some(cursor) = &mut self.binaural {
-                // The renderer voice plays (and records) it.
+                // The renderer voice plays it, through the master voice.
                 BINAURAL.add(cursor, &self.frame[..self.channels]);
-            } else if let Some(record) = &*RECORD {
-                record.add(&mut self.record, &self.frame[..self.channels]);
+            } else if MASTER.reading() && (2..=MASTER.channels()).contains(&self.channels) {
+                // The master voice plays (and records) it.
+                MASTER.add(&mut self.master, &self.frame[..self.channels]);
+            } else {
+                self.direct = true;
+                if let Some(record) = &*RECORD {
+                    record.add(&mut self.record, &self.frame[..self.channels]);
+                }
             }
         }
-        let value = if self.binaural.is_some() { 0. } else { self.frame[self.next] };
+        let value = if self.direct { self.frame[self.next] } else { 0. };
         self.next += 1;
         Some(value)
     }
@@ -205,7 +419,7 @@ pub(crate) struct Tapped<S> {
 }
 impl<S: Source> Tapped<S> {
     pub(crate) fn new(inner: S) -> Self {
-        let out = Out::with_channels(inner.channels().get().into());
+        let out = Out::with_channels(inner.channels().get().into()).named(std::any::type_name::<S>());
         Self { inner, out }
     }
 }
@@ -306,6 +520,13 @@ pub(crate) mod record {
     /// sound reaches the recording at (the bus position plus the bus latency).
     static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+    /// Frames from a voice's frame to the recording: the recording bus's latency, plus the
+    /// master bus's while the master voice runs, plus the virtual-speaker bus's for a 3D
+    /// voice in the headphone mode.
+    fn delay() -> u64 {
+        let buses = 1 + u64::from(MASTER.reading()) + u64::from(layout() == Layout::Binaural);
+        buses * grid_tools::audio_bus::LATENCY
+    }
     /// Whether the recorder runs (callers skip building notes otherwise).
     pub(crate) fn active() -> bool {
         RECORD.is_some()
@@ -313,13 +534,22 @@ pub(crate) mod record {
     /// One geometry row: `kind` and its values (see docs/AUDIO_RESEARCH.md §41).
     pub(crate) fn note(kind: &str, values: &[f32]) {
         let Some(bus) = &*RECORD else { return };
-        let frame = bus.position() + grid_tools::audio_bus::LATENCY;
+        let frame = bus.position() + delay();
         let mut line = format!("{frame}\t{kind}");
         for v in values {
             line.push_str(&format!("\t{v:.3}"));
         }
         if let Ok(mut notes) = NOTES.lock() {
             notes.push(line);
+        }
+    }
+    /// A geometry row with text fields (the voice rows, `Dc`); the audio thread stamps it like
+    /// [`note`], within the bus latency (21 ms) of its sound.
+    pub(crate) fn note_text(kind: &str, fields: &str) {
+        let Some(bus) = &*RECORD else { return };
+        let frame = bus.position() + delay();
+        if let Ok(mut notes) = NOTES.lock() {
+            notes.push(format!("{frame}\t{kind}\t{fields}"));
         }
     }
 
@@ -441,11 +671,114 @@ mod tests {
     }
 }
 
-/// Installs the output stage's own voices: the recorder (GRID_AUDIO_RECORD) and, in the
-/// headphone mode, the binaural renderer.
+/// Installs the output stage's own voices: the master voice, the recorder (GRID_AUDIO_RECORD)
+/// and, in the headphone mode, the binaural renderer.
 pub(crate) fn install(app: &mut bevy::prelude::App) {
+    master::install(app);
     record::install(app);
     binaural::install(app);
+}
+
+/// The master voice, the last stage of every layout: takes the [`MASTER`] bus, blocks DC on
+/// each channel and limits the frame to -1 dBTP (`grid_tools::audio_mix::Limiter`, a linked
+/// look-ahead true-peak limiter, docs/AUDIO_RESEARCH.md §49), plays it and records it. The
+/// voices sum without a master gain, so a loud moment (a grid of identical engines in phase
+/// at the start) would otherwise pass full scale and clip on the device (row 177).
+/// With GRID_AUDIO_RECORD it writes `master GAIN_DB PEAK_IN` rows every half second: the
+/// deepest gain reduction and the highest input peak of that half second.
+pub(crate) mod master {
+    use super::*;
+    use bevy::{audio::AddAudioSource, prelude::*};
+    use grid_tools::audio_mix::{DC_BLOCK_HZ, DcBlock, LIMIT_CHANNELS, Limiter};
+
+    #[derive(Asset, TypePath)]
+    pub(crate) struct Master;
+    pub(crate) struct Decoder {
+        channels: usize,
+        dc: [DcBlock; LIMIT_CHANNELS],
+        limiter: Limiter,
+        frame: [f32; LIMIT_CHANNELS],
+        next: usize,
+        record: Cursor,
+        frames: u32,
+        peak: f32,
+    }
+    impl Iterator for Decoder {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            if self.next == self.channels {
+                self.next = 0;
+                let n = self.channels;
+                let mut frame = [0.; LIMIT_CHANNELS];
+                MASTER.take(&mut frame[..n]);
+                let pole = DcBlock::pole(DC_BLOCK_HZ, RATE as f32);
+                for (dc, v) in self.dc.iter_mut().zip(frame.iter_mut()).take(n) {
+                    *v = dc.process(*v, pole);
+                    self.peak = self.peak.max(v.abs());
+                }
+                self.limiter.process(&mut frame[..n]);
+                self.frame = frame;
+                if let Some(record) = &*RECORD {
+                    record.add(&mut self.record, &self.frame[..n]);
+                }
+                self.frames += 1;
+                if self.frames >= RATE / 2 {
+                    self.frames = 0;
+                    let gain = self.limiter.take_least_gain();
+                    let peak = std::mem::take(&mut self.peak);
+                    if record::active() {
+                        record::note_text("master", &format!("{:.2}\t{peak:.3}", 20. * gain.max(1e-6).log10()));
+                    }
+                }
+            }
+            let value = self.frame[self.next];
+            self.next += 1;
+            Some(value)
+        }
+    }
+    impl Source for Decoder {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+        fn channels(&self) -> ChannelCount {
+            ChannelCount::new(self.channels as u16).unwrap()
+        }
+        fn sample_rate(&self) -> SampleRate {
+            sample_rate()
+        }
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+    impl Drop for Decoder {
+        fn drop(&mut self) {
+            MASTER.stop();
+        }
+    }
+    impl Decodable for Master {
+        type Decoder = Decoder;
+        fn decoder(&self) -> Decoder {
+            let channels = MASTER.channels().min(LIMIT_CHANNELS);
+            Decoder {
+                channels,
+                dc: [DcBlock::default(); LIMIT_CHANNELS],
+                limiter: Limiter::new(RATE as f32, channels),
+                frame: [0.; LIMIT_CHANNELS],
+                next: channels,
+                record: Cursor::default(),
+                frames: 0,
+                peak: 0.,
+            }
+        }
+    }
+
+    /// Starts the master voice (every layout).
+    pub(crate) fn install(app: &mut App) {
+        app.add_audio_source::<Master>().add_systems(Startup, |mut commands: Commands, mut assets: ResMut<Assets<Master>>| {
+            commands.spawn((AudioPlayer(assets.add(Master)), PlaybackSettings::ONCE));
+        });
+        println!("audio_output version=1 master=on channels={} ceiling_dbtp=-1 rate={RATE}", MASTER.channels());
+    }
 }
 
 /// The headphone mode's renderer voice: takes the [`BINAURAL`] bus and plays
@@ -459,19 +792,31 @@ pub(crate) mod binaural {
 
     #[derive(Asset, TypePath)]
     pub(crate) struct Headphones;
+    /// The renderer; its two ears go to the [`MASTER`] bus like any stereo voice, where the
+    /// master voice blocks DC and limits the sum with the 2D voices and the reverb return.
     pub(crate) struct Decoder {
         renderer: Renderer,
         out: Out,
     }
+    impl Decoder {
+        fn new() -> Self {
+            Self { renderer: Renderer::new(RATE as f32), out: Out::with_channels(2).named("binaural") }
+        }
+        /// One frame of virtual-speaker values to the two ears.
+        fn ears(&mut self, speakers: &[f32]) -> [f32; 2] {
+            self.renderer.process(speakers)
+        }
+    }
     impl Iterator for Decoder {
         type Item = f32;
         fn next(&mut self) -> Option<f32> {
-            let Self { renderer, out } = self;
-            out.sample(|| {
-                let mut speakers = [0.; SPEAKERS];
-                BINAURAL.take(&mut speakers);
-                Some((grid_tools::speaker_pan::front(renderer.process(&speakers)), 0.))
-            })
+            if !self.out.frame_due() {
+                return self.out.sample(|| None);
+            }
+            let mut speakers = [0.; SPEAKERS];
+            BINAURAL.take(&mut speakers);
+            let ears = self.ears(&speakers);
+            self.out.sample(|| Some((grid_tools::speaker_pan::front(ears), 0.)))
         }
     }
     impl Source for Decoder {
@@ -496,7 +841,7 @@ pub(crate) mod binaural {
     impl Decodable for Headphones {
         type Decoder = Decoder;
         fn decoder(&self) -> Decoder {
-            Decoder { renderer: Renderer::new(RATE as f32), out: Out::with_channels(2) }
+            Decoder::new()
         }
     }
 

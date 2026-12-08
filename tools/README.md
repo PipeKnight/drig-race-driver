@@ -253,7 +253,9 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 
 | File | What it does | Doc |
 |---|---|---|
+| [audio_health_check.py](audio_health_check.py) | Check a recorded mix for overs, DC, clicks and dropouts; prints a verdict per file. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [audio_spatial_check.py](audio_spatial_check.py) | Check a GRID_AUDIO_RECORD capture: placement of opponents and impacts, and choppiness. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
+| [audio_voice_check.py](audio_voice_check.py) | Match a grid-app recording's energy to the voices it logged; prints a verdict per recording. | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | [validate_audio_car_setup.py](validate_audio_car_setup.py) | Independent selected source metadata and malformed semantic controls. |  |
 | [validate_continuous_engine.py](validate_continuous_engine.py) | Repeatability, clipping and pause/reset checks; audible fidelity needs listening. |  |
 | [validate_engine_mixer.py](validate_engine_mixer.py) | Audit private deterministic RPM mixer renders; not native mixing fidelity. |  |

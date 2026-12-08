@@ -104,7 +104,7 @@ impl Decodable for CrowdSource {
             mixer: super::voice_out::with_channels(Mixer::new(self.sounds.clone(), RATE), Mixer::set_channels),
             messages: self.messages.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            out: super::voice_out::Out::spatial(),
+            out: super::voice_out::Out::spatial("crowd").group(super::voice_out::FilterGroup::Main),
         }
     }
 }

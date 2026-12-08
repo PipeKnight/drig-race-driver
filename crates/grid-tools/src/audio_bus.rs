@@ -78,6 +78,10 @@ impl Bus {
             *value = f32::from_bits(slot.swap(0, Ordering::Relaxed));
         }
     }
+    /// Whether a reader takes the bus (writers' frames reach it).
+    pub fn reading(&self) -> bool {
+        self.reading.load(Ordering::Relaxed)
+    }
     /// Frames the reader has taken (a recording's length so far).
     pub fn position(&self) -> u64 {
         self.read.load(Ordering::Relaxed)

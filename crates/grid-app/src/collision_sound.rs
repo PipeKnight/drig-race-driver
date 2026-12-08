@@ -166,7 +166,7 @@ impl Decodable for CollisionSource {
             mixer: super::voice_out::with_channels(Mixer::new(self.bank.clone(), RATE), Mixer::set_channels),
             starts: self.starts.lock().ok().and_then(|mut s| s.take()),
             count: 0,
-            out: super::voice_out::Out::spatial(),
+            out: super::voice_out::Out::spatial("collision").group(super::voice_out::FilterGroup::InCar),
         }
     }
 }

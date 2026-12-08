@@ -546,6 +546,203 @@ pub fn lowpass_pole(gain_hf: f32, rate: f32) -> f32 {
     ((p - (p * p - (1. - g2).powi(2)).max(0.).sqrt()) / (1. - g2)) as f32
 }
 
+/// The two filter groups of 0x4283C0 (docs/AUDIO_RESEARCH.md §39, §49): MainFilter carries
+/// Exhaust, Engine, Turbo, Gearbox, Crowd, Ambience and AI; InCarFilter the panel and world
+/// collisions, wheels, skids, displacement and other mechanical sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterGroup {
+    Main = 0,
+    InCar = 1,
+}
+
+/// 0x410600: the cockpit muffling's factor per smashed window, in `loose_parts::WINDOWS`
+/// order (rear, rear left, rear right, front, front left, front right) [O]. The factors of
+/// all smashed windows multiply (car +0x5B88), so a broken window lets more treble in.
+pub const WINDOW_TREBLE_FACTORS: [f32; 6] = [0.6, 0.7, 0.7, 0.5, 0.7, 0.7];
+
+/// The player's car's window factor (+0x5B88) for its smashed windows.
+pub fn window_factor(smashed: [bool; 6]) -> f32 {
+    smashed.iter().zip(WINDOW_TREBLE_FACTORS).filter(|(s, _)| **s).map(|(_, f)| f).product()
+}
+
+/// 0x43E200's camera filter, run once per frame: the Treble (dB) of the two filter groups.
+/// - Internal (cockpit) camera: MainFilter gets the InCar preset's Treble (−13 dB) times the
+///   window factor, InCarFilter half of that: the engine is muffled by the cabin, the car's
+///   own wheels and knocks less [O].
+/// - Any other camera: both get a quarter of the zone preset's Treble (0 in most zones, −3.6
+///   dB in a Tunnel); without a zone preset the last values stay [O]. (A manager mode +0x8C
+///   == 2 that zeroes both is not identified and not ported.)
+/// - Each frame the applied values move half way to these targets (+0xA8, +0xAC) [O].
+///
+/// [`Self::gain_hf`] gives each group's AL_LOWPASS_GAINHF through [`treble_gain_hf`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraFilter {
+    target: [f32; 2],
+    applied: [f32; 2],
+}
+impl CameraFilter {
+    pub fn update(&mut self, internal: bool, in_car_treble_db: f32, window: f32, zone_treble_db: Option<f32>) {
+        if internal {
+            let main = in_car_treble_db * window;
+            self.target = [main, main * 0.5];
+        } else if let Some(zone) = zone_treble_db {
+            self.target = [zone * 0.25; 2];
+        }
+        for (applied, target) in self.applied.iter_mut().zip(self.target) {
+            *applied += (target - *applied) * 0.5;
+        }
+    }
+    pub fn treble_db(&self, group: FilterGroup) -> f32 {
+        self.applied[group as usize]
+    }
+    pub fn gain_hf(&self, group: FilterGroup) -> f32 {
+        treble_gain_hf(self.treble_db(group))
+    }
+}
+
+/// Corner of [`DcBlock`]: below the lowest engine firing rate the port plays (an idling
+/// four-cylinder fires at about 25 Hz), so it costs 0.6 dB there and nothing above 60 Hz.
+pub const DC_BLOCK_HZ: f32 = 10.;
+
+/// One-pole DC blocker y = x − x₋₁ + R·y₋₁, R = 1 − 2π·fc/rate. The original's output has
+/// no DC (50 ms means under 0.05 at unity, docs/AUDIO_RESEARCH.md §49) [O]; the port's
+/// engine layers can carry a one-sided swell lasting about a second while the throttle
+/// moves, which a listener hears as a low rumble and which eats the headroom (§49). The
+/// blocker removes it without touching the audible band [I]. A fresh blocker fed silence
+/// stays at exactly 0.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DcBlock {
+    x: f32,
+    y: f32,
+}
+impl DcBlock {
+    /// R for a corner `hz` at sample rate `rate`.
+    pub fn pole(hz: f32, rate: f32) -> f32 {
+        (1. - std::f32::consts::TAU * hz / rate.max(1.)).clamp(0., 1.)
+    }
+    pub fn process(&mut self, x: f32, r: f32) -> f32 {
+        let y = x - self.x + r * self.y;
+        self.x = x;
+        self.y = if y.is_finite() && y.abs() > 1e-7 { y } else { 0. };
+        self.y
+    }
+}
+
+/// Ceiling of [`Limiter`], dB true peak: the usual delivery limit (-1 dBTP, docs/AUDIO_RESEARCH.md
+/// §49); 0.891 linear.
+pub const LIMIT_CEILING_DBTP: f32 = -1.;
+/// Look-ahead of [`Limiter`], seconds: the gain is down before a peak arrives.
+pub const LIMIT_LOOKAHEAD_S: f32 = 0.0015;
+/// Release time constant of [`Limiter`], seconds.
+pub const LIMIT_RELEASE_S: f32 = 0.1;
+/// Channels [`Limiter`] takes (7.1).
+pub const LIMIT_CHANNELS: usize = 8;
+
+/// The output stage's linked look-ahead true-peak limiter, the last stage of every layout
+/// (stereo, multichannel and the headphone mode). The original plays a full race without a
+/// sample over full scale (§49) [O]; the port sums its voices without a master gain, so this
+/// keeps loud moments under the ceiling instead of clipping [I]. It does nothing while the
+/// peaks stay under the ceiling.
+///
+/// Each frame's need is `ceiling / peak`, the peak taken over the channels and the
+/// Catmull-Rom interpolation at 1/4, 1/2 and 3/4 between samples (a 4x true-peak estimate [I]).
+/// The gain is the moving average, over the look-ahead L, of the need's minimum over the
+/// last L frames (released at [`LIMIT_RELEASE_S`]); the frames leave L frames late, so every
+/// value of that average is at most the need of the frame it scales: no sample passes the
+/// ceiling, and the gain moves smoothly (no step, no click).
+#[derive(Clone, Debug)]
+pub struct Limiter {
+    channels: usize,
+    ceiling: f32,
+    len: usize,
+    /// The last three input frames (oldest first), for the interpolation.
+    past: [[f32; LIMIT_CHANNELS]; 3],
+    /// The delay ring of frames, with their needs and held needs, `len` long.
+    delay: Vec<[f32; LIMIT_CHANNELS]>,
+    need: Vec<f32>,
+    hold: Vec<f32>,
+    sum: f64,
+    at: usize,
+    held: f32,
+    release: f32,
+    least: f32,
+}
+impl Limiter {
+    pub fn new(rate: f32, channels: usize) -> Self {
+        let rate = rate.max(1.);
+        let len = ((LIMIT_LOOKAHEAD_S * rate).round() as usize).max(2);
+        Self {
+            channels: channels.clamp(1, LIMIT_CHANNELS),
+            ceiling: 10f32.powf(LIMIT_CEILING_DBTP / 20.),
+            len,
+            past: [[0.; LIMIT_CHANNELS]; 3],
+            delay: vec![[0.; LIMIT_CHANNELS]; len],
+            need: vec![1.; len],
+            hold: vec![1.; len],
+            sum: len as f64,
+            at: 0,
+            held: 1.,
+            release: (-1. / (LIMIT_RELEASE_S * rate)).exp(),
+            least: 1.,
+        }
+    }
+    /// Frames between a frame going in and coming out.
+    pub fn latency(&self) -> usize {
+        self.len + 1
+    }
+    /// The linear ceiling.
+    pub fn ceiling(&self) -> f32 {
+        self.ceiling
+    }
+    /// The smallest gain applied since the last call (1: no reduction).
+    pub fn take_least_gain(&mut self) -> f32 {
+        std::mem::replace(&mut self.least, 1.)
+    }
+    /// Limits one frame in place (its first `channels` values); it comes back
+    /// [`Limiter::latency`] frames later.
+    pub fn process(&mut self, frame: &mut [f32]) {
+        let n = self.channels.min(frame.len());
+        let [p0, p1, p2] = self.past;
+        let mut x = [0.; LIMIT_CHANNELS];
+        for (c, v) in frame.iter().take(n).enumerate() {
+            x[c] = if v.is_finite() { *v } else { 0. };
+        }
+        // The segment p1..p2 (with p0 and x around it) belongs to frame p2.
+        let mut peak = 0f32;
+        for (((&a, &b), &d), &e) in p0.iter().zip(&p1).zip(&p2).zip(&x).take(n) {
+            peak = peak.max(b.abs()).max(d.abs());
+            for t in [0.25, 0.5, 0.75] {
+                peak = peak.max(catmull_rom([a, b, d, e], t).abs());
+            }
+        }
+        self.past = [p1, p2, x];
+        let need = if peak > self.ceiling { self.ceiling / peak } else { 1. };
+        // The frame p2 enters the delay ring; the oldest leaves.
+        let out = std::mem::replace(&mut self.delay[self.at], p2);
+        // The average of the last `len` holds: each of them covers `out`'s need.
+        let gain = ((self.sum / self.len as f64) as f32).min(1.);
+        self.need[self.at] = need;
+        let least = self.need.iter().copied().fold(1f32, f32::min);
+        self.held = if least < self.held { least } else { least - (least - self.held) * self.release };
+        self.sum += f64::from(self.held) - f64::from(self.hold[self.at]);
+        self.hold[self.at] = self.held;
+        self.at = (self.at + 1) % self.len;
+        if self.at == 0 {
+            self.sum = self.hold.iter().map(|&h| f64::from(h)).sum();
+        }
+        self.least = self.least.min(gain);
+        for (c, v) in frame.iter_mut().take(n).enumerate() {
+            *v = (out[c] * gain).clamp(-self.ceiling, self.ceiling);
+        }
+    }
+}
+
+/// The Catmull-Rom spline through `p` at `t` between `p[1]` and `p[2]`.
+pub fn catmull_rom(p: [f32; 4], t: f32) -> f32 {
+    let [a, b, d, e] = p;
+    0.5 * (2. * b + (-a + d) * t + (2. * a - 5. * b + 4. * d - e) * t * t + (-a + 3. * b - 3. * d + e) * t * t * t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -812,5 +1009,114 @@ mod tests {
         // Paused refuses a crash.
         mix.set(PAUSED);
         assert!(!mix.set_for(&t, CRASHED, CRASH_SECONDS));
+    }
+
+    #[test]
+    fn the_dc_blocker_removes_a_swell_and_keeps_the_engine_band() {
+        let rate = 44_100.;
+        let r = DcBlock::pole(DC_BLOCK_HZ, rate);
+        // Silence stays exactly silent.
+        let mut b = DcBlock::default();
+        assert!((0..1000).all(|_| b.process(0., r) == 0.));
+        // A held offset decays to nothing within half a second.
+        let mut b = DcBlock::default();
+        let tail = (0..22_050).map(|_| b.process(0.25, r)).last().unwrap();
+        assert!(tail.abs() < 1e-3, "{tail}");
+        // Gain at f, from the steady-state RMS of a sine.
+        let gain = |f: f32| {
+            let mut b = DcBlock::default();
+            let (mut i, mut o) = (0f64, 0f64);
+            for n in 0..88_200 {
+                let x = (std::f32::consts::TAU * f * n as f32 / rate).sin();
+                let y = b.process(x, r);
+                if n >= 44_100 {
+                    i += (x * x) as f64;
+                    o += (y * y) as f64;
+                }
+            }
+            10. * (o / i).log10()
+        };
+        assert!(gain(1.) < -18., "{}", gain(1.));
+        assert!(gain(26.) > -0.8, "{}", gain(26.));
+        assert!(gain(100.) > -0.1, "{}", gain(100.));
+    }
+
+    #[test]
+    fn the_camera_filter_follows_0x43e200() {
+        let mut f = CameraFilter::default();
+        // Cockpit, intact windows: −13 dB on Main, −6.5 on InCar, eased half way per frame.
+        f.update(true, -13., 1., Some(0.));
+        assert_eq!((f.treble_db(FilterGroup::Main), f.treble_db(FilterGroup::InCar)), (-6.5, -3.25));
+        for _ in 0..30 {
+            f.update(true, -13., 1., Some(0.));
+        }
+        assert!((f.treble_db(FilterGroup::Main) + 13.).abs() < 1e-4);
+        assert!((f.gain_hf(FilterGroup::Main) - 10f32.powf(-13. / 40.)).abs() < 1e-4);
+        // A smashed windscreen and front-left window: 0.5 · 0.7.
+        assert!((window_factor([false, false, false, true, true, false]) - 0.35).abs() < 1e-6);
+        assert_eq!(window_factor([false; 6]), 1.);
+        // Outside: a quarter of the zone's Treble on both; no zone keeps the last target.
+        for _ in 0..30 {
+            f.update(false, -13., 1., Some(-14.5));
+        }
+        assert!((f.treble_db(FilterGroup::InCar) + 3.625).abs() < 1e-4);
+        f.update(false, -13., 1., None);
+        assert!((f.treble_db(FilterGroup::Main) + 3.625).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_limiter_holds_the_true_peak_ceiling_and_lets_quiet_frames_through() {
+        let rate = 48_000.;
+        let mut l = Limiter::new(rate, 2);
+        let lat = l.latency();
+        assert_eq!(lat, 73);
+        let ceiling = l.ceiling();
+        assert!((ceiling - 0.891_25).abs() < 1e-4);
+        // Quiet frames come back unchanged, `latency` frames late.
+        let input: Vec<[f32; 2]> = (0..400).map(|i| [0.5 * (i as f32 * 0.05).sin(), -0.3]).collect();
+        let mut got = Vec::new();
+        for f in &input {
+            let mut f = *f;
+            l.process(&mut f);
+            got.push(f);
+        }
+        for (i, (g, f)) in got.iter().skip(lat).zip(&input).enumerate() {
+            assert_eq!(g, f, "{i}");
+        }
+        assert_eq!(l.take_least_gain(), 1.);
+        // A burst at 3x full scale (a 997 Hz sine, linked across the pair): no sample and no
+        // interpolated point over the ceiling.
+        let wave = |i: usize| (i as f32 * std::f32::consts::TAU * 997. / rate).sin();
+        let mut out = Vec::new();
+        for i in 0..72_000 {
+            let v = if (4_800..14_400).contains(&i) { 3. } else { 0.2 } * wave(i);
+            let mut f = [v, v * 0.5];
+            l.process(&mut f);
+            out.push(f);
+        }
+        let worst = out.iter().map(|f| f[0].abs()).fold(0f32, f32::max);
+        assert!(worst <= ceiling + 1e-6, "{worst}");
+        for w in out.windows(4) {
+            for t in [0.25, 0.5, 0.75] {
+                let v = catmull_rom([w[0][0], w[1][0], w[2][0], w[3][0]], t);
+                assert!(v.abs() <= ceiling * 1.001, "{v}");
+            }
+        }
+        // Linked: the quieter side keeps its ratio.
+        let i = 9_000 + lat;
+        assert!((out[i][1] * 2. - out[i][0]).abs() < 1e-5);
+        assert!(l.take_least_gain() < 0.31);
+        // Released by the end: 0.2 passes again.
+        let last = 71_999;
+        assert!((out[last][0] - 0.2 * wave(last - lat)).abs() < 1e-3, "{:?}", out[last]);
+        // A single click over full scale after silence: limited without the clamp.
+        let mut l = Limiter::new(rate, 1);
+        let mut peak = 0f32;
+        for i in 0..200 {
+            let mut f = [if i == 10 { 4. } else { 0. }];
+            l.process(&mut f);
+            peak = peak.max(f[0].abs());
+        }
+        assert!(peak <= ceiling + 1e-6 && peak > 0.5, "{peak}");
     }
 }

@@ -16,16 +16,29 @@ use std::{
     time::Duration,
 };
 
-/// Channel gains shared between the game and the audio thread.
+/// Channel gains shared between the game and the audio thread, then the voice's owner and
+/// distance for the GRID_AUDIO_RECORD voice rows ([`Pan::locate`]).
 #[derive(Clone)]
-pub(crate) struct Pan(Arc<[AtomicU32; MAX_CHANNELS]>);
+pub(crate) struct Pan(Arc<[AtomicU32; MAX_CHANNELS + 3]>);
 
 impl Pan {
-    /// A voice at the listener (the layout's centre gains).
+    /// A voice at the listener (the layout's centre gains), owner and distance unknown.
     pub(crate) fn centre() -> Self {
         let pan = Self(Arc::new(std::array::from_fn(|_| AtomicU32::new(0))));
         pan.set(voice_out::centre());
+        pan.locate(-1, -1., f32::INFINITY);
         pan
+    }
+    /// The owning car (0 the player, -1 none), the emitter's distance from its listener and
+    /// the voice's maximum distance (silent beyond it, A23B70), for the voice rows.
+    pub(crate) fn locate(&self, car: i32, distance: f32, max_distance: f32) {
+        self.0[MAX_CHANNELS].store(car as u32, Ordering::Relaxed);
+        self.0[MAX_CHANNELS + 1].store(distance.to_bits(), Ordering::Relaxed);
+        self.0[MAX_CHANNELS + 2].store(max_distance.to_bits(), Ordering::Relaxed);
+    }
+    pub(crate) fn location(&self) -> (i32, f32, f32) {
+        let load = |k: usize| self.0[MAX_CHANNELS + k].load(Ordering::Relaxed);
+        (load(0) as i32, f32::from_bits(load(1)), f32::from_bits(load(2)))
     }
     pub(crate) fn set(&self, gains: Gains) {
         for (slot, gain) in self.0.iter().zip(gains) {
@@ -91,7 +104,12 @@ pub(crate) struct Stereo<D> {
 impl<D> Stereo<D> {
     pub(crate) fn new(inner: D, pan: Pan, rate: u32) -> Self {
         let gains = pan.get();
-        Self { inner, pan, gains, target: gains, out: Out::spatial(), frames: 0, rate, doppler: None }
+        Self { inner, pan, gains, target: gains, out: Out::spatial(std::any::type_name::<D>()), frames: 0, rate, doppler: None }
+    }
+    /// The voice in a camera filter group (`voice_out::Out::group`).
+    pub(crate) fn group(mut self, group: voice_out::FilterGroup) -> Self {
+        self.out = self.out.group(group);
+        self
     }
     /// As `new`, resampled by the source's Doppler factor.
     pub(crate) fn with_doppler(inner: D, pan: Pan, rate: u32, doppler: Rate) -> Self {
@@ -105,6 +123,10 @@ impl<D: Iterator<Item = f32>> Iterator for Stereo<D> {
     fn next(&mut self) -> Option<f32> {
         let Self { inner, pan, gains, target, out, frames, doppler, .. } = self;
         let channels = out.channels();
+        if frames.is_multiple_of(64) && out.frame_due() {
+            let (car, distance, max_distance) = pan.location();
+            out.locate(car, distance, max_distance);
+        }
         out.sample(|| {
             let read = frames.is_multiple_of(64);
             let value = match doppler {
@@ -155,6 +177,18 @@ impl<D: Iterator<Item = f32>> Source for Stereo<D> {
 mod tests {
     use super::*;
 
+    /// The output stage of a centred voice: the centre gain, then the DC blocker.
+    fn out_stage(mono: &[f32]) -> Vec<f32> {
+        use grid_tools::audio_mix::{DC_BLOCK_HZ, DcBlock};
+        let g = voice_out::centre()[0];
+        let r = DcBlock::pole(DC_BLOCK_HZ, voice_out::RATE as f32);
+        let mut b = DcBlock::default();
+        mono.iter().map(|v| b.process(v * g, r)).collect()
+    }
+    fn close(a: &[f32], b: &[f32]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
     /// The Doppler factor resamples the stream (from a silent first sample): 1 passes it
     /// through one sample late, and 3 is clamped to 2, two input samples per output frame.
     #[test]
@@ -163,40 +197,45 @@ mod tests {
         let rate = Rate::unit();
         let mut s = Stereo::with_doppler(ramp.clone(), Pan::centre(), 48_000, rate.clone());
         let left: Vec<f32> = (0..4).map(|_| (s.next().unwrap(), s.next()).0).collect();
-        assert_eq!(left, [0., 0., 1., 2.]);
+        assert!(close(&left, &out_stage(&[0., 0., 1., 2.])), "{left:?}");
         rate.set(3.);
         let mut s = Stereo::with_doppler(ramp, Pan::centre(), 48_000, rate);
         let left: Vec<f32> = (0..4).map(|_| (s.next().unwrap(), s.next()).0).collect();
-        assert_eq!(left, [0., 2., 4., 6.]);
+        assert!(close(&left, &out_stage(&[0., 2., 4., 6.])), "{left:?}");
     }
 
     #[test]
     fn mono_frames_become_panned_stereo_pairs() {
         let pan = Pan::centre();
-        let mut s = Stereo::new(std::iter::repeat(0.5f32), pan.clone(), 48_000);
-        assert_eq!((s.next(), s.next()), (Some(0.5), Some(0.5)));
+        // A tone at half the sample rate: the DC blocker passes it (0.07 % up).
+        let mut s = Stereo::new([0.5f32, -0.5].into_iter().cycle(), pan.clone(), 48_000);
+        // Centred: the original's −3 dB on each side.
+        let first = [s.next().unwrap(), s.next().unwrap()];
+        assert!(first.iter().all(|v| (v - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6), "{first:?}");
         pan.set(voice_out::front([0., 2f32.sqrt()]));
         let mut last = [0.; 2];
         for _ in 0..20_000 {
             last = [s.next().unwrap(), s.next().unwrap()];
         }
-        assert!(last[0].abs() < 1e-3 && (last[1] - 0.5 * 2f32.sqrt()).abs() < 1e-3, "{last:?}");
+        assert!(last[0].abs() < 1e-3 && (last[1].abs() - 0.5 * 2f32.sqrt()).abs() < 1e-3, "{last:?}");
         assert_eq!(s.channels().get(), 2);
     }
 
     #[test]
     fn pan_follows_the_camera_orientation() {
         use bevy::math::{Quat, Vec3};
-        let hard_right = [0., 2f32.sqrt()];
+        let hard_right = [0., 1.];
         let at = Vec3::new(10., 0., 10.);
         // Unrotated camera: +X is to the right.
-        assert_eq!(pan_from(Quat::IDENTITY, at, at + Vec3::X * 5.)[..2], hard_right);
+        let g = pan_from(Quat::IDENTITY, at, at + Vec3::X * 5.);
+        assert!((g[0] - hard_right[0]).abs() < 1e-6 && (g[1] - hard_right[1]).abs() < 1e-6, "{g:?}");
         // Turned 90 degrees left (looking along -X): -Z is to the right.
         let left_turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let g = pan_from(left_turn, at, at - Vec3::Z * 5.);
         assert!((g[0] - hard_right[0]).abs() < 1e-3 && (g[1] - hard_right[1]).abs() < 1e-3, "{g:?}");
-        // Straight ahead and the listener's own position are centred.
-        assert_eq!(pan_from(left_turn, at, at - Vec3::X * 5.).map(|v| (v * 1e3).round())[..2], [1e3, 1e3]);
-        assert_eq!(pan_from(Quat::IDENTITY, at, at)[..2], [1., 1.]);
+        // Straight ahead and the listener's own position are centred, 3 dB down on each side.
+        assert_eq!(pan_from(left_turn, at, at - Vec3::X * 5.).map(|v| (v * 1e3).round())[..2], [707., 707.]);
+        let c = pan_from(Quat::IDENTITY, at, at);
+        assert!(c[..2].iter().all(|v| (v - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6), "{c:?}");
     }
 }

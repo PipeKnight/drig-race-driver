@@ -93,6 +93,8 @@ pub(crate) struct TyreSource {
     shared: Shared,
     audible: Arc<AtomicBool>,
     pan: Pan,
+    /// The player's wheels and skids are in the InCar filter group, an opponent's in AI (Main).
+    group: super::voice_out::FilterGroup,
 }
 pub(crate) struct Decoder {
     mixer: Mixer,
@@ -150,7 +152,7 @@ impl Decodable for TyreSource {
             playing: false,
             count: 0,
         };
-        Stereo::new(decoder, self.pan.clone(), RATE)
+        Stereo::new(decoder, self.pan.clone(), RATE).group(self.group)
     }
 }
 
@@ -188,6 +190,7 @@ fn start(
             shared: shared.clone(),
             audible: sound.audible.clone(),
             pan: pan.clone(),
+            group: if car == 0 { super::voice_out::FilterGroup::InCar } else { super::voice_out::FilterGroup::Main },
         });
         sound.pans.push(pan);
         // ONCE: the decoder never ends; LOOP's rodio `repeat_infinite` would
@@ -405,6 +408,8 @@ fn audibility(
                 _ => Vec3::new(pose[12], pose[13], pose[14]),
             };
             pan.set(if car == 0 { car_ear.gains(at) } else { listening.heard(ear, at) });
+            // The voice rows carry the nearest wheel's distance, the one the levels cull on.
+            pan.locate(car as i32, distances.iter().copied().fold(f32::MAX, f32::min), tyre_audio::DISTANCES.iter().map(|d| d.1).fold(0., f32::max));
         }
         let mut levels = levels;
         if sound.pooled.len() <= car {
