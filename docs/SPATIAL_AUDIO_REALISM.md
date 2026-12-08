@@ -12,9 +12,18 @@ Baseline from the original (AUDIO_RESEARCH §35, §39, §40, §43; observed in t
 - **Zones.** The default reverb and the zone reverbs (Tunnel, BuiltUpTown, ...) switch instantly. Only the player car triggers them.
 - **Routing.** Engine, exhaust, turbo, gearbox, crowd, ambience and AI go through `MainFilter`. Collision, wheel, skid and other mechanical sounds go through `InCarFilter` into the global reverb. Codriver, HUD and music stay dry.
 - **No cabin filtering of the player engine.** The player engine has Treble 0 in every view: Bonnet, Internal and Chase.
+- **Per-camera group levels (AUDIO_RESEARCH §2, `GroupModeVolumes`).** The original rebalances the layers per camera instead of filtering them. PC values in dB:
+
+  | Camera | Exhaust | Engine | Turbo | Gearbox | Crowd | Ambience |
+  |---|---|---|---|---|---|---|
+  | Chase | −4 | −11 | −48 | −20 | −3 | −22 |
+  | Internal | −7 | −6 | −11 | −7 | −9 | −26 |
+
+  So in the cockpit the exhaust is quieter, the engine and turbo come forward, and the gearbox rises by 13 dB.
+- **Crash duck (AUDIO_RESEARCH §13.1, the `Crashed` mix row).** A hard hit drops engine, exhaust, turbo, gearbox, wheels, ambience and sense-of-speed by 24 dB, and AI by 6 dB. The drop takes effect within one frame, holds for about 0.05 s and returns over 0.15 s from the race mix. It is already ported.
 - **Distance filtering.** Only AI engines get a distance low-pass, `ai_engine_treble_db`. Its lowest GAINHF is 0.053, which gives about −12 dB at 1 kHz and −31 dB at 10 kHz.
 - **Positioning.** No OpenAL distance model and Doppler factor 0. The game computes gain and pitch itself, and sources are listener-relative.
-- **What this means [I].** The original already has a cabin cue (a short reflection layer with the highs cut) and a distance tone cue for AI. It has no transmission loss for the player car's own exterior sources, no diffuseness change, no limiter and no voice culling beyond its own gain curve.
+- **What this means [I].** The original already has a cabin cue (a short reflection layer with the highs cut), a per-camera layer balance, a short crash duck and a distance tone cue for AI. It has no transmission loss for the player car's own exterior sources, no diffuseness change, no limiter and no voice culling beyond its own gain curve.
 
 ---
 
@@ -124,6 +133,19 @@ Second pass: both GT7 sources below were read in full from the owner's copies (�
   - **[I]** The closest technical statement is the same audio director's later Project CARS helmet cam (comb plus low-pass, above). Applying it to Shift is my inference.
   - **[S]** For Project CARS 2, the audio team names balaclava, radio earplugs and a full-face helmet as changing both the level and the frequency range a driver hears ([MCV interview](https://mcvuk.com/development-news/heard-about-project-cars-2/)).
   - No SMS or EA source describes the Shift filter types, voice counts, culling or limiter. Searched: Designing Sound, Game Developer and GDC Vault, MCV, Audio Media International, PlayStation Blog, NFS-Planet, PCGamingWiki and MobyGames.
+  - **[S] Shift crash presentation.**
+    - Shift 1 plays a sharp gasp from the driver before a collision and blurs the screen briefly after it ([Wikipedia, Gameplay](https://en.wikipedia.org/wiki/Need_for_Speed:_Shift)).
+    - Shift 2 blurs the cockpit as speed rises; this is a visual effect ([PlayStation Blog 2011](https://blog.playstation.com/archive/2011/04/01/need-for-speed-shift-2-unleashed-designer-interview/)).
+    - **[S2]** A GamesRadar review snippet says a crash leaves the ears ringing. The page did not load, and it may be about Shift 2.
+    - EA's audio director describes distortion and synth "sweeteners" in the Shift cinematics, not in the in-game car mix ([Designing Sound 2010](https://designingsound.org/2010/02/23/charles-deenen-special-need-for-speed-exclusive-interview/)).
+  - **Owner-supplied "Shift cockpit recipe" (2026-12-08), assessed [I].** The owner found a step-by-step mixing recipe for a Shift-like cockpit. It names no source, and none of its numbers could be confirmed for Shift. Each step against the sources and the original:
+    - *Separate layers, exhaust down, intake up, loud gearbox in the cockpit.* The original already does this through per-camera group levels: in Internal view the exhaust is 3 dB lower, the engine 5 dB higher and the gearbox 13 dB higher than in Chase [O]. Nothing to add.
+    - *Low-pass at 3.5–5 kHz, 12 dB/octave, on exterior sounds.* This leaves 0.4–3 kHz untouched, where real cabins already lose 6–20 dB [S Putra, Esposito & Freeman]. It is closer to a helmet-free race car than to a road car. The P3 curve follows the measured shape; the lighter P3 preset covers the same ground.
+    - *A +3–5 dB "boxy" peak at 150–250 Hz, with a cut at 400–500 Hz.* The measured cabin modes and booming sit lower, at 53–130 Hz [S COMSOL, Gupta]. P5 keeps 60/120 Hz.
+    - *A 0.15–0.3 s reverb at 15–20% wet.* The original uses early reflections only, with the late reverb off [O], and measured cabin decay is too fast for a normal T60 [S]. Rejected; P5 keeps the original.
+    - *Saturation and heavy bus compression (4:1–6:1) so the sound pumps.* This conflicts with P1, which removes clipping and keeps the limiter as a safety net. The only Shift evidence is a reader comment calling the engines too loud and distorted, under the Designing Sound interview. Rejected as a default.
+    - *Duck the engine for 50–150 ms on a gear shift or an impact.* The original ducks on a crash: −24 dB, recovering over about 0.2 s [O]. A gear shift already dips the engine through the throttle cut in the engine model [I]. No extra shift duck is proposed.
+    - *Crash shock: low-pass the whole mix down to 300–400 Hz on impact, recover over 1.5–2 s, add a sub drop and a 6–8 kHz ring.* Shift 1's crash presentation is visual blur plus a breath sound [S]; a ringing effect is [S2]. The numbers have no source. The idea becomes optional P8, on top of the original crash duck and off by default.
 
 **Summary [I].** Every modern sim separates interior and exterior. They do it with separate recordings (Forza, GT7, rF2, Codemasters) or with filtering and convolution (GT7, Project CARS, rF2 cockpit filtering). GRID's PC content is mostly single-perspective samples, so DRIG must produce the cabin difference with DSP. That is the GT7/Project CARS route, without the per-car recordings.
 
@@ -401,7 +423,8 @@ Rules for all proposals:
   - engine/intake: curve minus 3 dB of loss in the low-mid band, plus a structure-borne low boost of +2–3 dB at 60–200 Hz, because the firewall passes lows;
   - tyres: curve, keeping 1 kHz no more than −6 dB so grip stays readable (the Project CARS lesson [S]);
   - wind: above about 100 km/h, a rising roof/pillar noise layer, if a wind sample exists.
-- **Interaction with the original:** these sounds currently go through `MainFilter` with Treble 0, so the original applies nothing here. The transmission filter is new realism on top.
+- **Interaction with the original:** these sounds currently go through `MainFilter` with Treble 0, so the original applies no filter here. The transmission filter is new realism on top.
+  - The per-camera group levels stay as they are [O]. The curve adds tone, not overall level: it starts at 400 Hz, so the original's level balance carries over. Tune the curve with the group levels in place, so that, for example, the exhaust is not lowered twice.
   - The mechanical sounds already on `InCarFilter` keep the original routing.
   - Expose `[sound] cabin_filter = original | realistic`. With `original`, coverage has no effect.
 
@@ -448,6 +471,12 @@ Rules for all proposals:
 - **[O]** The original switches zone presets instantly.
 - **[I]** Option: crossfade between the old and new reverb parameter sets over 300–500 ms, or run two reverb instances and crossfade their outputs. Default stays `original` (instant), so the reference A/B keeps the original's sound.
 - **[I based on S] Later:** GT7 drives a directional late reverb (FDN with 6 virtual directions, each RT from image-source projections) [S GDC 2024]. A cheap general version for tunnels and street canyons: weight the reverb return toward the directions where collision geometry is close. Left for after P1–P6.
+
+### P8. Optional impact shock on top of the original crash duck (owner-supplied idea)
+- **[O] Baseline:** the `Crashed` row: −24 dB on the car groups, hold about 0.05 s, return about 0.15 s. It stays unchanged and is the default.
+- **[I] Option, off by default:** on a hit above the original's crash threshold, add a master low-pass that drops to about 400–800 Hz and opens again over 0.5–1.5 s. Scale its depth and length with the collision impulse, so that it is general for all cars and tracks. Codriver and HUD stay unfiltered.
+- **[I] Not proposed:** a tinnitus tone and a sub-bass drop. They have no source for any racing game, and the ringing is only an [S2] review snippet. Add them only if the owner wants them after an A/B test.
+- **Sources:** Shift 1 crash presentation [S Wikipedia]; ringing [S2 GamesRadar]; the values come from the owner-supplied recipe and have no source.
 
 ### Validation plan [I]
 - **Fixtures:** for each proposal, record matched clips per camera (chase vs cockpit) on 3 representative tracks: a street circuit with buildings, an open circuit, and one with a tunnel. Use 3 cars: a road car, a GT and an open-wheel or prototype.
