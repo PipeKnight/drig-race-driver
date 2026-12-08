@@ -1,52 +1,53 @@
-# Достижения DRIG в RecompLauncher: инструкция для владельца
+# DRIG achievements in RecompLauncher
 
-Здесь по шагам описано, как загрузить список достижений DRIG в кабинет разработчика RecompStore, чтобы RecompLauncher показывал их на странице игры. Общий план и привязка к списку Xbox 360 лежат в [ACHIEVEMENTS.md](ACHIEVEMENTS.md), шаг 4.
+Use the RecompStore developer hub to publish the achievement list on DRIG's RecompLauncher page. See step 4 of the [achievement plan](ACHIEVEMENTS.md) for the Xbox 360 reference and integration plan.
 
-## Что уже работает и чего пока нет
+## Current support
 
-- В DRIG три собственных достижения. Они открываются в гонках по кругу, сохраняются локально и показываются в конце гонки (ACHIEVEMENTS.md).
-- Связи с лаунчером в игре **пока нет**. RecompLauncher запускает игру с переменной `RL_SESSION`, а игра должна подключиться к этому каналу и отправлять события ([спецификация RecompAchievements](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md)). Пока этот клиент не написан, лаунчер будет показывать загруженный список, но ни одно достижение в нём не откроется.
-- Сам сервис достижений у RecompLauncher сейчас в альфе.
+- DRIG awards three achievements in circuit races, saves them locally, and shows new unlocks on the results screen.
+- RecompLauncher passes the `RL_SESSION` channel when it launches a game. The game must connect and send events before the launcher can award the listed achievements. The [game-side integration](https://github.com/PipeKnight/drig-race-driver/pull/107) is in review. See the [RecompAchievements specification](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
+- RecompLauncher's achievement service is currently in alpha.
 
-## Шаги в кабинете RecompStore
+## Developer hub setup
 
-1. Войди в кабинет разработчика: <https://recompstore.com/hub>.
-2. Заяви DRIG своим проектом (claim the recomp). Id проекта: `drig-race-driver`.
-3. Открой **PC recomps → Achievements** и создай новый список.
-4. Вставь JSON из следующего раздела. Если форма просит поля по отдельности, перенеси их из таблицы ниже. Значения `id` должны совпадать с таблицей буква в букву: именно их будет отправлять игра.
-5. Названия, описания и иконки надо найти и использовать оригинальные с Xbox - получено разрешение от разработчиков.
-6. Сохрани список и отправь его на проверку. Если раздела Achievements в кабинете нет, отправь тот же JSON через <https://recomplauncher.com/submit> или в их Discord.
-7. Проверь, что на странице DRIG в лаунчере появились три достижения.
+1. Sign in to the [RecompStore developer hub](https://recompstore.com/hub).
+2. Claim DRIG using the project ID `drig-race-driver`.
+3. Open **PC recomps → Achievements** and create a draft list.
+4. Use the JSON from the integration branch when testing a build from that branch. The example below documents the three original DRIG milestones. If the form asks for fields individually, enter the numeric ID and event string separately.
+5. The owner recorded permission to use the original Xbox titles, descriptions and icons. See the [Xbox reference and implementation plan](ACHIEVEMENTS.md). Format 1 of RecompLauncher uses one standard star for achievements.
+6. Test the list with a compatible build before submitting it for review. If the hub has no Achievements section, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or its Discord.
+7. Once published, confirm that three achievements appear on DRIG's RecompLauncher page.
 
-## Список для загрузки
+## Example event list
 
 ```json
 {
   "format": 1,
+  "game": "drig-race-driver",
   "source": "events",
   "achievements": [
-    { "id": "first-classified-finish", "title": "Across the Stripe",
+    { "id": 1, "event": "first-classified-finish", "title": "Across the Stripe",
       "description": "Finish a circuit race classified against opponents.", "points": 10 },
-    { "id": "first-circuit-win", "title": "Clear Air",
+    { "id": 2, "event": "first-circuit-win", "title": "Clear Air",
       "description": "Win a circuit race.", "points": 25 },
-    { "id": "flashback-circuit-win", "title": "Second Chance",
+    { "id": 3, "event": "flashback-circuit-win", "title": "Second Chance",
       "description": "Win a circuit race after using a Flashback.", "points": 25 }
   ]
 }
 ```
 
-| id | Название | Когда открывается | Очки |
-|---|---|---|---:|
-| `first-classified-finish` | Across the Stripe | первый классифицированный финиш в гонке по кругу против соперников | 10 |
-| `first-circuit-win` | Clear Air | первая победа в гонке по кругу | 25 |
-| `flashback-circuit-win` | Second Chance | победа в гонке по кругу после использования Flashback | 25 |
+| ID | Event | Title | Unlock condition | Points |
+|---:|---|---|---|---:|
+| 1 | `first-classified-finish` | Across the Stripe | First classified finish in a circuit race against opponents | 10 |
+| 2 | `first-circuit-win` | Clear Air | First circuit race win | 25 |
+| 3 | `flashback-circuit-win` | Second Chance | Win a circuit race after using Flashback | 25 |
 
-Описания и очки можно менять. Спецификация допускает только 5, 10, 25 или 50 очков. Поля `format`, `source` и `achievements` взяты из спецификации. В самой форме кабинета они не проверялись, и она может попросить дополнительные поля.
+The specification allows 5, 10, 25 or 50 points. Descriptions and points can be adjusted. Keep published numeric IDs and event strings stable. The hub may ask for additional fields.
 
-## Для игроков
+## For players
 
-Настраивать ничего не нужно: достаточно запускать DRIG из RecompLauncher. Если игра запущена без лаунчера, достижения всё равно открываются и сохраняются локально.
+Launch a compatible DRIG build from RecompLauncher to use the integration. A standalone launch still awards and stores local achievements.
 
-## После загрузки
+## Verification
 
-Когда в DRIG появится клиент `RL_SESSION`, его проверят с лаунчером, без лаунчера и с оборванным соединением (ACHIEVEMENTS.md, шаг 5). После этого достижения начнут открываться и в RecompLauncher. Новые достижения добавляются в этот же список с новыми `id`. Уже опубликованные `id` не меняются.
+Test the game with the launcher, without the launcher, and after a dropped connection. Step 5 of the [achievement plan](ACHIEVEMENTS.md) describes the verification. Give new achievements their own numeric IDs and event strings.

@@ -8,7 +8,7 @@ The owner confirms that arrows and Enter navigate GRID, and the mouse does not a
 
 ## Confirmed Windows path conversion
 
-The startup workaround used per-process `activeCodePage=en-US`, which selects Windows-1252. The actual Documents folder is `C:\Users\debros\OneDrive\Документы`. Cyrillic letters cannot be represented by that codepage.
+The startup workaround used per-process `activeCodePage=en-US`, which selects Windows-1252. The actual Documents folder is under `C:\Users\debros\OneDrive` and its directory name contains Cyrillic letters. Windows-1252 cannot represent them.
 
 An independently authored, read-only native probe calls `GetACP`, `SHGetFolderPathA/W` and `GetFileAttributesA/W`. It neither creates files nor changes the folder, locale or registry. Three separately manifested executables were compiled with validated Rust 1.99.0/MSVC and run on this PC:
 

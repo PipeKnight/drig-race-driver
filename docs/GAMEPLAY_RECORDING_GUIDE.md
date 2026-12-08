@@ -54,10 +54,10 @@ Hardware encoding reduces CPU encoding work; H.264 is our compatibility choice f
 
 ## 3. Where to save recordings and notes
 
-An initial private session folder has been prepared:
+The initial private session used this path relative to the repository root:
 
 ```text
-C:\Users\debros\OneDrive\Документы\Reassembly\local\recordings\2026-10-09-session-01
+local/recordings/2026-10-09-session-01
 ```
 
 Keep game video and diagnostic evidence under ignored `local/`, outside the public Git repository. No public upload is needed. For later sessions, make a new date/session folder; do not overwrite previous attempts. Preserve original clips without cutting, speed changes or recompression.

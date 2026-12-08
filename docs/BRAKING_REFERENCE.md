@@ -8,9 +8,8 @@ user-file snapshot and after-state).
 ## Authorization and safety
 
 - The owner allowed this session to send input to the original game for a braking test, only
-  on a local copy and without changing the Steam install ("Разрешаю сессии самой подавать ввод в
-  оригинальную игру для теста торможения, только на локальной копии, без изменения установки
-  Steam"), and later freed the desktop for about 10 minutes.
+  on a local copy and without changing the Steam install. The owner later freed the desktop
+  for about 10 minutes.
 - Game: the research copy `C:\Users\debros\Tools\grid-research\grid-compat\grid.exe`
   (SHA-256 b1da1b2d…aece34a6), PID 42800, started 2026-10-17T22:04:13Z. The Steam install was
   not launched or written.
@@ -228,7 +227,7 @@ inertia through the gear ratio; runs 3 and 4 below show the same engine speed in
 ## Live engine-block runs (F381)
 
 18 October 2026, 03:00–03:12 UTC: the owner freed the desktop again and allowed the live test
-("Компьютер свободен, ты можешь тестировать оригинальный Grid столько, сколько тебе нужно", via
+("The computer is free. You can test the original GRID for as long as you need" (translated), via
 the coordinator, then "I allow you to run live test" in this session). Same research copy
 (SHA-256 b1da1b2d…aece34a6), PID 40200; the same scenario as F371. The 19 user files were
 snapshotted first; the runs changed 12, all 19 were restored and match the snapshot hashes; the
@@ -334,7 +333,7 @@ scores remain covered by the autopiloted Drift Battle tests.
 ## Engine reset: the missing engine braking (F417)
 
 18 October 2026, Claude Code. A short live session on the research copy (the owner freed the
-desktop for live tests in general: "Компьютер свободен, ты можешь тестировать оригинальную Grid",
+desktop for live tests in general: "The computer is free. You can test the original GRID" (translated),
 via the coordinator; same conditions), then offline analysis. PID 35844, 16:45–17:12 UTC; the
 19 user files were snapshotted and restored (none changed); the game was closed with WM_CLOSE.
 Evidence: main checkout `local/driving/braking-20261018c/` (run 5, scripts, shots, macro logs,

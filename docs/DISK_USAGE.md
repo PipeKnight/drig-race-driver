@@ -1,207 +1,216 @@
-# Использование диска и план очистки
+# Disk usage and cleanup plan
 
-Замер 16 октября 2026, Claude Code (сессия очистки диска). Единицы: ГиБ = 2^30 байт, так же их показывает Проводник Windows («ГБ»). Все размеры здесь логические (сумма длин файлов); после дедупликации жёсткими ссылками логический размер перестаёт совпадать с занятым местом, и тогда реальный выигрыш надо смотреть по свободному месту на диске C:.
+Measured on 16 October 2026 by Claude Code during the disk cleanup session. One GiB equals 2^30 bytes. Windows Explorer displays these values as GB. Sizes here are logical sums of file lengths. After hard-link deduplication, measure actual savings using the free space on C:, since the logical size and disk usage diverge.
 
-**Шаги 1–3 одобрены владельцем 16.10 и выполнены; итог в разделе 0.** Разделы 1–6 описывают замер, сделанный до очистки. Шаги 4 и 5 владелец не одобрил, они не выполнялись.
+**The owner approved steps 1–3 on 16 October and they are complete.** Section 0 records the outcome. Sections 1–6 describe the measurements taken before cleanup. Steps 4 and 5 remained unapproved and were skipped.
 
-## 0. Выполнено 16.10 (после одобрения владельца)
+## 0. Cleanup completed on 16 October after owner approval
 
-К моменту одобрения (около 13:30) состав сессий изменился. Поэтому перед удалением я проверил его заново, а не действовал по таблице раздела 3:
-- в `magical-cray-9a9c70` и `race-rules-f55c64` уже **работали** новые сессии («Port the original AI respawn», «Fix the five grid-soak findings»). Их `target/` **не тронут**, хотя они были в одобренном списке;
-- worktree `kind-brahmagupta-b1272e` и `tick-performance-e9334e` к этому времени уже убрал координатор;
-- простаивал только `second-circuit-03a7ea`.
+By the time the owner approved the cleanup at about 13:30, the set of sessions had changed. The worktrees were checked again before deletion.
 
-| Действие | Освобождено, ГиБ | Проверка |
+- New sessions were already running in `magical-cray-9a9c70` and `race-rules-f55c64` ("Port the original AI respawn" and "Fix the five grid-soak findings"). Their `target/` directories were kept even though they were on the approved list.
+- The coordinator had already removed `kind-brahmagupta-b1272e` and `tick-performance-e9334e`.
+- Only `second-circuit-03a7ea` was idle.
+
+| Action | GiB freed | Verification |
 |---|---:|---|
-| Удалён `.claude/worktrees/second-circuit-03a7ea/target` | 0,03 | — |
-| Удалён `target/debug` основной копии. Запущенные сборки шли с `--release`, а `target/debug` последний раз менялся 15.10 в 05:12 | 16,48 | `target/release/grid-app.exe` до и после один и тот же: SHA-256 `BF771586F78E902D83093ABD475D5E023EAF575FA6B0E531C47B8D268D582191` (координатор пересобрал его после утреннего замера) |
-| Дедупликация `local/behavior`: `tools/dedup_hardlinks.py --apply` (файлы от 64 КиБ, 86 минут) | **63,04** | связано 101 968 файлов, ошибок 0; файлов до и после по 508 796; оставшихся `.dedup-tmp` нет; выборка из 2000 случайных связанных путей сверена с MD5 из таблицы до дедупликации, расхождений 0; уникальное хранение `local/behavior` 15,41 ГиБ при логических 78,46 |
-| **Итого освобождено этой сессией** | **79,55** | |
+| Removed `.claude/worktrees/second-circuit-03a7ea/target` | 0.03 | — |
+| Removed `target/debug` from the main checkout. Active builds used `--release`. The last change to `target/debug` was at 05:12 on 15 October. | 16.48 | `target/release/grid-app.exe` had the same SHA-256 before and after, `BF771586F78E902D83093ABD475D5E023EAF575FA6B0E531C47B8D268D582191`. The coordinator had rebuilt it after the morning measurement. |
+| Deduplicated `local/behavior` with `tools/dedup_hardlinks.py --apply`, covering files of at least 64 KiB in 86 minutes. | **63.04** | Linked 101,968 files with zero errors. There were 508,796 files before and after, zero leftover `.dedup-tmp` files, and zero MD5 mismatches against the pre-deduplication table in a random sample of 2,000 linked paths. `local/behavior` occupied 15.41 GiB of unique storage at 78.46 GiB logical. |
+| **Total freed by this session** | **79.55** | |
 
-Свободное место на C: было 79,6 ГиБ (утренний замер), стало 164,9 ГиБ. На эту разницу повлияли и другие сессии: семь сессий одновременно собирали проект, а координатор удалял worktree. Поэтому вклад очистки измерен точнее по самим папкам, а не по диску. Отчёт по связанным файлам: `local/disk/dedup-behavior-applied-20261016.tsv`.
+Free space on C: rose from 79.6 GiB in the morning to 164.9 GiB. Seven concurrent project builds and the coordinator's worktree removals also affected this measurement. Measuring the directories directly gives a more precise estimate of this cleanup's contribution. Linked-file report: `local/disk/dedup-behavior-applied-20261016.tsv`.
 
-Осталось как было:
-- `target/` работающих сессий;
-- около 5 ГиБ дубликатов мельче 64 КиБ (они не связаны);
-- непроцитированные прогоны (шаг 4) и копии Ghidra (шаг 5).
+The cleanup kept active sessions' `target/` directories, roughly 5 GiB of duplicates smaller than 64 KiB, uncited runs (step 4), and Ghidra copies (step 5).
 
-Важно для всех сессий: связанные файлы общие. **Не редактируйте захваты на месте**, иначе изменятся все связанные пути. Новые прогоны, как и раньше, пишутся в новые папки. Удалять отдельный путь безопасно.
+Hard-linked paths share one file. **Write new captures to new directories.** Editing a capture in place changes all of its linked paths. Deleting a single path is safe.
 
-## 1. Сводка
+## 1. Summary
 
-| Что | ГиБ | Класс |
+| Item | GiB | Classification |
 |---|---:|---|
-| `local/` всего | 86,23 | |
-| — `local/behavior/` (4488 записей, 509 тыс. файлов; из них 76 ГиБ это `.bin`) | 78,46 | доказательства, сильно дублированы |
-| — остальной `local/` | 7,77 | доказательства и инструменты |
-| `target/` основной копии | 22,10 | пересобираемое |
-| — `target/debug` | 16,48 | пересобираемое |
-| — `target/release` (тут лежит играбельный `grid-app.exe`) | 5,62 | оставить |
-| `.claude/worktrees/*` всего | 62,51 | |
-| — из них `target/` в worktree | 60,09 | пересобираемое |
-| исходники, `.git`, docs, tools | 0,03 | |
-| **Итого папка проекта** | **≈170,9** | |
+| All of `local/` | 86.23 | |
+| — `local/behavior/` (4,488 records, 509,000 files, including 76 GiB of `.bin` files) | 78.46 | Evidence with extensive duplication |
+| — Rest of `local/` | 7.77 | Evidence and tools |
+| Main checkout `target/` | 22.10 | Rebuildable |
+| — `target/debug` | 16.48 | Rebuildable |
+| — `target/release` (contains the playable `grid-app.exe`) | 5.62 | Keep |
+| All `.claude/worktrees/*` | 62.51 | |
+| — Worktree `target/` directories | 60.09 | Rebuildable |
+| Source, `.git`, docs and tools | 0.03 | |
+| **Entire project directory** | **≈170.9** | |
 
-Свободно на C: 79,6 ГиБ (из 931).
+C: had 79.6 GiB free out of 931 GiB.
 
-Инструменты замера (написаны в этой сессии, работают только на чтение):
-- `tools/disk_report.ps1` — обзор или таблица по дочерним папкам (`-Children <dir> -Tsv <file>`). Перечисляет файлы через .NET; `du` из Git Bash на этой машине зависал больше чем на 10 минут.
-- `tools/classify_behavior_captures.py` — делит записи `local/behavior` на процитированные и непроцитированные (подробно в разделе 4).
-- `tools/dedup_hardlinks.py` — ищет байт-в-байт одинаковые файлы. По умолчанию это пробный прогон; с `--apply` заменяет копии жёсткими ссылками (раздел 5).
+The session added three measurement tools. Their default mode reads files.
 
-Таблицы замера (приватные, в игнорируемом `local/disk/`): `local-sizes-20261016.tsv`, `behavior-sizes-20261016.tsv`, `behavior-classified-20261016.tsv`, `worktree-sizes-20261016.tsv`, `target-sizes-20261016.tsv`, `candidates-B-uncited-siblings-20261016.tsv`, `dedup-behavior-20261016.tsv`.
+- `tools/disk_report.ps1` summarizes disk usage or lists child directories with `-Children <dir> -Tsv <file>`. It enumerates files via .NET. On this machine, Git Bash `du` hung for more than 10 minutes.
+- `tools/classify_behavior_captures.py` separates cited and uncited `local/behavior` records. See section 4.
+- `tools/dedup_hardlinks.py` finds byte-identical files. The default is a dry run. With `--apply`, it replaces copies with hard links. See section 5.
+
+Private measurement tables under ignored `local/disk/`: `local-sizes-20261016.tsv`, `behavior-sizes-20261016.tsv`, `behavior-classified-20261016.tsv`, `worktree-sizes-20261016.tsv`, `target-sizes-20261016.tsv`, `candidates-B-uncited-siblings-20261016.tsv`, and `dedup-behavior-20261016.tsv`.
 
 ## 2. OneDrive
 
-Что видно (наблюдения):
-- Папка «Документы» перенаправлена в OneDrive (Known Folder Move, ключ `KfmFoldersProtectedNow=3584`, папка `C:\Users\debros\OneDrive\Документы`). Учётная запись личная, клиент 26.183.0920.0005.
-- `OneDrive.exe` (клиент синхронизации файлов) не запущен. В автозагрузке он отключён: `StartupApproved\Run\OneDrive = 03`. Последний журнал синхронизации файлов `logs\Personal\SyncEngine-*.odl` датирован **19 ноября 2025**.
-- У папки `Reassembly` и всех проверенных файлов в ней нет облачных атрибутов. Файлы, которые OneDrive обслуживает, выглядят иначе: например, `a.cpp` в корне «Документов» имеет атрибуты `0x401620` (ReparsePoint + Offline + RecallOnDataAccess), а у `Reassembly` только `0x10`. Папка создана 6 октября 2026, то есть уже после остановки клиента.
-- **Вывод:** проект сейчас не выгружается в облако. Но он лежит внутри папки, которую OneDrive считает своей. Если клиент OneDrive снова запустить (вручную, обновлением или из Office), он начнёт сканировать и выгружать примерно 170 ГиБ, сотни тысяч мелких файлов и постоянно меняющиеся `target/`.
-- Отдельно: процесс `OneDrive.Sync.Service.exe` (PID 8360, запущен 16.10 в 03:45) работает. С момента запуска он прочитал 523 ГиБ и записал 20 ГиБ; в момент замера читал около 249 МБ/с. Он же пишет журналы `logs\ListSync\Local\NucleusLocal-*.odl`: 4927 файлов, 4,5 ГиБ в `%LOCALAPPDATA%\Microsoft\OneDrive\logs`. **Что именно он читает, не установлено**: файловые журналы не изменились, атрибуты проекта не тронуты. Связь с этой папкой не доказана.
+Observations:
 
-Рекомендации (по убыванию надёжности):
-1. **Перенести проект из OneDrive**, например в `C:\Dev\Reassembly`. Это единственный надёжный способ: у личного OneDrive нет исключения отдельной подпапки внутри резервируемых «Документов». Снятие галочки в «Выбрать папки» удаляет локальную копию, поэтому для этого проекта этот вариант не годится. Перенос делается, когда ни одна сессия не работает. После переноса нужны `git worktree repair` (в том числе для worktree Codex `C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly`: его файл `.git` указывает на `.git/worktrees` основной копии) и смена рабочей папки сессий. Ярлыки `launchers/Play GRID *.cmd` используют относительные пути (`%~dp0`), их менять не нужно.
-2. Если переносить не хочется: не запускать клиент OneDrive, пока проект внутри. Вынести тяжёлое за пределы OneDrive (раздел 7.1: `build-dir` cargo, а `local/` позже можно перенести через junction). Junction внутри OneDrive клиент синхронизации не обходит, но решение хрупкое; это вариант второго выбора.
-3. Если `OneDrive.Sync.Service` и дальше будет нагружать диск, это решение владельца (настройки OneDrive). Я его не трогал: это изменение системных и учётных настроек.
+- Known Folder Move redirected the Windows Documents folder to a Cyrillic-named directory under `C:\Users\debros\OneDrive` with `KfmFoldersProtectedNow=3584`. This was a personal account using client version 26.183.0920.0005.
+- The `OneDrive.exe` file-sync client was stopped. Startup was disabled with `StartupApproved\Run\OneDrive = 03`. The last file-sync log under `logs\Personal\SyncEngine-*.odl` was dated **19 November 2025**.
+- The `Reassembly` folder and all sampled files lacked cloud attributes. OneDrive-managed files differed. For example, `a.cpp` in the Documents root showed `0x401620` (ReparsePoint + Offline + RecallOnDataAccess), while `Reassembly` showed only `0x10`. The project directory was created on 6 October 2026, after the client stopped.
+- The project was not uploading at the time of the check. It was still inside a folder managed by OneDrive. If the client resumed manually, through an update, or from Office, it could start scanning and uploading about 170 GiB, including hundreds of thousands of small files and frequently changing `target/` directories.
+- `OneDrive.Sync.Service.exe` (PID 8360, started 16 October at 03:45) was running separately. It had read 523 GiB and written 20 GiB since starting. It was reading around 249 MB/s at measurement time. It wrote 4,927 `logs\ListSync\Local\NucleusLocal-*.odl` files totaling 4.5 GiB under `%LOCALAPPDATA%\Microsoft\OneDrive\logs`. The source of those reads is unknown. The file-sync logs and project attributes had not changed, so the data does not establish a connection to this directory.
 
-## 3. Worktree и их сессии
+Recommendations in order of reliability:
 
-Состояние на 16.10 около 06:00 (`git worktree list` и список сессий приложения):
+1. **Move the project outside OneDrive**, for example to `C:\Dev\Reassembly`. Personal OneDrive cannot exclude one subfolder of a backed-up Documents folder. Deselecting it in **Choose folders** removes the local copy. Move the project while sessions are stopped, run `git worktree repair`, and update the sessions' working directories. This includes the Codex worktree at `C:\Users\debros\.codex\worktrees\grid-graphics\Reassembly`, whose `.git` file points to the main checkout's `.git/worktrees`. The `launchers/Play GRID *.cmd` shortcuts use the relative prefix `%~dp0` and need no edits.
+2. If the project stays put, leave the OneDrive client stopped and move bulky files outside OneDrive. Section 7.1 covers Cargo's `build-dir`. A junction can move `local/` later. The sync client skips junctions inside OneDrive, but this arrangement is fragile.
+3. If `OneDrive.Sync.Service` continues to use the disk heavily, the owner can review the OneDrive settings. Those settings affect the system and account and were left alone during this check.
 
-| Worktree | Сессия (не в архиве) | Статус | `target/`, ГиБ | Решение |
+## 3. Worktrees and sessions
+
+Snapshot around 06:00 on 16 October from `git worktree list` and the app's session list.
+
+| Worktree | Unarchived session | Status | `target/`, GiB | Decision |
 |---|---|---|---:|---|
-| `ai-mistakes-research-155035` | Build a headless chaos soak harness | **работает** | 11,93 | не трогать |
-| `visual-damage-e76524` | Input abstraction and gamepad support | **работает** | 8,76 | не трогать |
-| `second-circuit-ff31ab` | Make physics CPU-independent | **работает** (по заметке координатора) | 5,44 | не трогать |
-| `magical-cray-9a9c70` | Contain per-car tick failures | простаивает | 21,44 | очистить `target/` |
-| `race-rules-f55c64` | Research other platforms and input methods | простаивает | 4,55 | очистить `target/` |
-| `kind-brahmagupta-b1272e` | Remove the ±1000 m damage domain | простаивает | 4,08 | очистить `target/` |
-| `tick-performance-e9334e` | Audit runtime hard limits | простаивает | 3,86 | очистить `target/` |
-| `second-circuit-03a7ea` | только архивные сессии | архив | 0,03 | очистить `target/`; сам worktree содержит 7 незакоммиченных изменений (см. ниже) |
-| `C:\Users\debros\.codex\worktrees\grid-graphics` | Codex, графика | — | — | **не трогать** (вне проекта) |
+| `ai-mistakes-research-155035` | Build a headless chaos soak harness | **Active** | 11.93 | Keep |
+| `visual-damage-e76524` | Input abstraction and gamepad support | **Active** | 8.76 | Keep |
+| `second-circuit-ff31ab` | Make physics CPU-independent | **Active** (per coordinator note) | 5.44 | Keep |
+| `magical-cray-9a9c70` | Contain per-car tick failures | Idle | 21.44 | Clear `target/` |
+| `race-rules-f55c64` | Research other platforms and input methods | Idle | 4.55 | Clear `target/` |
+| `kind-brahmagupta-b1272e` | Remove the ±1000 m damage domain | Idle | 4.08 | Clear `target/` |
+| `tick-performance-e9334e` | Audit runtime hard limits | Idle | 3.86 | Clear `target/` |
+| `second-circuit-03a7ea` | Archived sessions only | Archived | 0.03 | Clear `target/`. The checkout has seven uncommitted changes. |
+| `C:\Users\debros\.codex\worktrees\grid-graphics` | Codex graphics | — | — | **Keep** (outside the project) |
 
-Сами worktree простаивающих сессий остаются: сессию могут продолжить. Удаляется только пересобираемый `target/`, и при продолжении работы он соберётся заново. В `second-circuit-03a7ea` есть незакоммиченные правки (`grid-opponent-race.rs`, `entity_geometry.rs`, `lap_progress.rs`, `lib.rs`, `source_vehicle*.rs`, новый `route.rs`), а его HEAD уже влит в `main`. Удалять этот worktree целиком без отдельного решения нельзя. Если владелец захочет его убрать, сначала нужно сохранить `git diff` в `local/` (там всего 0,04 ГиБ).
+Idle worktrees stay available for resumed sessions. Only their rebuildable `target/` directories are removed. `second-circuit-03a7ea` has uncommitted edits to `grid-opponent-race.rs`, `entity_geometry.rs`, `lap_progress.rs`, `lib.rs`, `source_vehicle*.rs` and a new `route.rs`. Its HEAD was already in `main`. Removing the whole worktree needs a separate owner decision. First save `git diff` under `local/`. The worktree holds only 0.04 GiB there.
 
-## 4. `local/behavior` (78,46 ГиБ)
+## 4. `local/behavior` (78.46 GiB)
 
-Что внутри: папки прогонов зондов (`*-debug-*`/`*-release-*`, `*-draft-NN`, `*-final-NN`, `*-fNNN-regression-NN`). В каждой лежат сырые дампы `.bin`/`.input`/`.expected`, снятые с оригинальной игры и с порта, и маленький итог `validation.json`. Кроме того, там 379 исполняемых файлов зондов (`*-probe.exe/.obj/.pdb`, всего около 0,03 ГиБ, многие из них процитированы) и 480 папок вида `20261006T…Z` с выводом Ghidra (около 0 ГиБ).
+The probe run directories use names such as `*-debug-*`, `*-release-*`, `*-draft-NN`, `*-final-NN` and `*-fNNN-regression-NN`. Each has raw `.bin`, `.input` and `.expected` dumps from the original and the port, plus a small `validation.json` summary. There are also 379 probe executables and artifacts (`*-probe.exe/.obj/.pdb`, about 0.03 GiB altogether, many cited) and 480 Ghidra output directories named like `20261006T…Z` (about 0 GiB).
 
-Классификация (`tools/classify_behavior_captures.py`). Корпус ссылок: `PROJECT_LOG.md`, `AGENTS.md`, `docs/`, `tools/` основной копии, всех 8 worktree и графической копии Codex, плюс заметки в общей папке сессий. Списки в фигурных скобках вроде `{debug,release}` раскрываются, шаблоны `*` сопоставляются.
+`tools/classify_behavior_captures.py` searches references in `PROJECT_LOG.md`, `AGENTS.md`, `docs/` and `tools/` across the main checkout, all eight worktrees and the Codex graphics checkout, plus the shared session notes. It expands lists such as `{debug,release}` and matches `*` patterns.
 
-| Класс | Записей | ГиБ | Смысл |
+| Class | Records | GiB | Meaning |
 |---|---:|---:|---|
-| процитированы | 2511 | 56,05 | имя встречается в записях; из них 1009 записей (46,75 ГиБ) процитированы **только через внутренний файл**, почти всегда `validation.json` |
-| не процитированы, но процитирован прогон той же серии | 387 | 21,19 | черновики (`draft`, 11,59 ГиБ), вытесненные `final-01` при процитированном `final-02` (6,72 ГиБ) и номерные прогоны без суффикса (2,88 ГиБ). Ни одна из этих папок не менялась после 14.10 |
-| не процитирована ни одна запись серии | 1590 | 1,22 | неизвестное; по умолчанию оставить |
+| Cited | 2,511 | 56.05 | The name appears in the records. Of these, 1,009 records (46.75 GiB) are cited solely through a file in the directory, usually `validation.json`. |
+| Uncited, with another cited run in the same series | 387 | 21.19 | Drafts (11.59 GiB), `final-01` superseded by a cited `final-02` (6.72 GiB), and numbered runs with no suffix (2.88 GiB). None had changed since 14 October. |
+| No cited record in the series | 1,590 | 1.22 | Unknown. Keep by default. |
 
-Дубликаты. Файлы debug/release/native одного прогона и повторные прогоны (`final-01`/`final-02`, `fNNN-regression`) байт-в-байт одинаковы, и зонды это специально проверяют. Хеширование всех файлов от 4 КБ, у которых есть «близнец» по размеру (MD5, 337 999 файлов, 77,98 ГиБ, 34 минуты; таблица `local/disk/dedup-behavior-20261016.tsv`), показало: в них всего 71 581 различная версия содержимого. **68,16 ГиБ из 77,98 (87 %) — точные копии**; 27,33 ГиБ из них совпадают между разными папками, остальное повторяется внутри одной папки.
+Probe checks establish that the debug, release and native files for a run and repeated runs such as `final-01`, `final-02` and `fNNN-regression` are byte-identical. MD5 hashing of every file at least 4 KB with a same-sized candidate covered 337,999 files and 77.98 GiB in 34 minutes (`local/disk/dedup-behavior-20261016.tsv`). It found 71,581 distinct contents. **Exact copies account for 68.16 GiB of 77.98 GiB (87%).** Of that, 27.33 GiB matches across directories and the rest repeats within one directory.
 
-Следствие для шага 4. Непроцитированные прогоны почти целиком совпадают с процитированными: из 21,10 ГиБ их файлов после дедупликации удаление освободит лишь **0,97 ГиБ**. Значит, дедупликация даёт почти весь выигрыш без удаления каких-либо доказательств, а удаление непроцитированного становится малоценным.
+For step 4, almost all uncited run files match cited ones. After deduplication, deleting their 21.10 GiB of files would free only **0.97 GiB**. Deduplication accounts for nearly all the savings and preserves the evidence.
 
-## 5. Остальной `local/` (7,77 ГиБ)
+## 5. Rest of `local/` (7.77 GiB)
 
-| Папка | ГиБ | Что | Решение |
+| Folder | GiB | Contents | Decision |
 |---|---:|---|---|
-| `reference-race/load-20261006-0128` | 1,79 | журнал Process Monitor `.pml` 1,28 ГиБ + `.csv` 0,49 ГиБ; процитирован 23 раза | оставить |
-| `phase1` | 1,50 | `startup.pml` 0,89 ГиБ + CSV; процитирован | оставить |
-| `tools` | 0,78 | установленные инструменты (`ghidra.zip` 0,53 ГиБ) | оставить |
-| 7 копий Ghidra-проекта `grid-unpacked.rep` по 238 МБ: `phase3/ghidra-project` (основной), копии в `tyre-smoke/kickup-driver/ghidra-copy`, `prop-pool`, `platforms-input`, `ground-effects/skidmarks/ghidra-copy`, `dynamic-props`, `driving-assists` | 1,63 | копии делались, когда основной проект был заблокирован другой сессией; результаты декомпиляции лежат отдельно | 6 копий можно удалить (**1,40 ГиБ**), основной `phase3` оставить |
-| `phase0/dumps/grid.exe_261006_001718.dmp` | 0,37 | дамп процесса | оставить |
-| приватные файлы ярлыков: `body-contact-directions.bin`, `body-impact-parameters.bin`, `deformation-parameters.bin`, `ai-driver-characteristics.tsv`, `compatibility/grid-unpacked.exe` | мало | нужны для игры | **не трогать** |
+| `reference-race/load-20261006-0128` | 1.79 | Process Monitor log with a 1.28 GiB `.pml` and a 0.49 GiB `.csv`. Cited 23 times. | Keep |
+| `phase1` | 1.50 | 0.89 GiB `startup.pml` and CSV. Cited. | Keep |
+| `tools` | 0.78 | Installed tools, including a 0.53 GiB `ghidra.zip` | Keep |
+| Seven 238 MB copies of the Ghidra project `grid-unpacked.rep`. The primary copy is in `phase3/ghidra-project`. Other copies are in `tyre-smoke/kickup-driver/ghidra-copy`, `prop-pool`, `platforms-input`, `ground-effects/skidmarks/ghidra-copy`, `dynamic-props` and `driving-assists`. | 1.63 | The copies were made while other sessions locked the primary project. Decompilation output is stored separately. | Six copies could be removed (**1.40 GiB**). Keep the primary `phase3` copy. |
+| `phase0/dumps/grid.exe_261006_001718.dmp` | 0.37 | Process dump | Keep |
+| Private shortcut files `body-contact-directions.bin`, `body-impact-parameters.bin`, `deformation-parameters.bin`, `ai-driver-characteristics.tsv`, `compatibility/grid-unpacked.exe` | Small | Needed to play | **Keep** |
 
-Сжатие NTFS как вариант без удаления проверено на копии (`compact /exe:lzx`, 3 дампа `carried-geometry-regression`): **1,3 : 1** (zip даёт 0,69). Дампы `.bin` состоят из чисел с плавающей точкой и сжимаются плохо, поэтому сжатие здесь проигрывает дедупликации.
+NTFS compression was tested on a copy as a way to retain the files. `compact /exe:lzx` gave **1.3:1** on three `carried-geometry-regression` dumps (ZIP gave 0.69). The floating-point data in the `.bin` dumps compresses poorly, so deduplication saves more space.
 
-## 6. План очистки (на одобрение владельца)
+## 6. Cleanup plan for owner approval
 
-| Шаг | Что | ГиБ | Риск | Обратимость |
+| Step | Action | GiB | Risk | Recovery |
 |---|---|---:|---|---|
-| 1 | Удалить `target/` простаивающих и архивных worktree: `magical-cray-9a9c70`, `race-rules-f55c64`, `kind-brahmagupta-b1272e`, `tick-performance-e9334e`, `second-circuit-03a7ea` | **33,96** | низкий: всё пересобирается; при возобновлении сессии первая сборка займёт несколько минут. Прямо перед удалением статус сессии и отсутствие процессов cargo/rustc проверяются ещё раз | пересборка |
-| 2 | Удалить `target/debug` основной копии; `target/release` с `grid-app.exe` (SHA-256 `C34FFE71…8458093`) остаётся | **16,48** | низкий: следующий `cargo test` в основной копии соберёт всё с нуля; играбельная версия не затрагивается | пересборка |
-| 3 | Дедупликация `local/behavior` жёсткими ссылками (`tools/dedup_hardlinks.py --apply`); проверена на копии: 6 из 9 дампов связаны, MD5 всех 9 путей не изменился, повторный запуск ничего не находит | **68,16** | низкий: ни один путь и ни один байт не пропадает, ссылки и хеши остаются верными. Ограничение: правка такого файла «на месте» изменит все связанные пути (захваты пишутся один раз, инструменты создают новые папки) | можно скопировать обратно |
-| 4 | Удалить непроцитированные прогоны той же серии (список `candidates-B-uncited-siblings-20261016.tsv`, 387 записей) | 21,19 логически; после шага 3 реально **0,97** | средний: удаление необратимо; в записях эти папки не упоминаются, а процитированный прогон той же серии остаётся | нет (только повторный прогон зонда на оригинальной игре) |
-| 5 | Удалить 6 копий Ghidra-проекта | 1,40 | низкий/средний: копию можно снова сделать из `phase3`; простаивающая сессия может рассчитывать на свою копию | копирование |
-| — | **Не рекомендую сейчас:** оставить в процитированных папках только `validation.json`, а сырые `.bin` удалить | до 46,75 логически | высокий: пропадает возможность перепроверить итог без нового прогона на оригинальной игре | нет |
-| позже | `target/` трёх работающих сессий, когда они закончат или уйдут в архив | 26,13 | низкий | пересборка |
+| 1 | Remove `target/` from idle and archived worktrees `magical-cray-9a9c70`, `race-rules-f55c64`, `kind-brahmagupta-b1272e`, `tick-performance-e9334e` and `second-circuit-03a7ea`. | **33.96** | Low. These files can be rebuilt in a few minutes when the session resumes. Immediately before deletion, recheck session status and look for Cargo or rustc processes. | Rebuild |
+| 2 | Remove the main checkout's `target/debug`. Keep `target/release` with `grid-app.exe` (SHA-256 `C34FFE71…8458093`). | **16.48** | Low. The next `cargo test` in the main checkout rebuilds from scratch. The playable version is unaffected. | Rebuild |
+| 3 | Deduplicate `local/behavior` with hard links (`tools/dedup_hardlinks.py --apply`). On a test copy, six of nine dumps were linked, all nine MD5 hashes were identical before and after, and a repeat run found no remaining work. | **68.16** | Low. All paths, bytes, references and hashes are preserved. Editing a shared file in place affects every linked path. Capture tools write once and create new directories. | Copy the files back |
+| 4 | Delete 387 uncited runs from already cited series (`candidates-B-uncited-siblings-20261016.tsv`). | 21.19 logical, **0.97** actual after step 3 | Medium. Deletion is irreversible. No record cites these directories and a cited run of the same series remains. | Rerun the probe on the original game |
+| 5 | Delete six Ghidra project copies. | 1.40 | Low to medium. A copy can be made from `phase3`, but an idle session may rely on its own copy. | Copy |
+| — | **Deferred:** keep only `validation.json` in cited directories and discard the raw `.bin` files. | Up to 46.75 logical | High. Rechecking the result would require running the original game again. | None |
+| Later | Remove `target/` for the three active sessions once they finish or are archived. | 26.13 | Low | Rebuild |
 
-Итого по шагам 1–2: **50,4 ГиБ** без какого-либо риска для доказательств. С шагом 3 будет **118,6 ГиБ**, и место, занятое папкой проекта, уменьшится примерно со 171 до 52 ГиБ. Шаг 4 после шага 3 рекомендую не делать: он стоит необратимой потери, а освобождает 0,97 ГиБ.
+Steps 1–2 total **50.4 GiB**, leaving evidence intact. Including step 3 brings the estimate to **118.6 GiB** and reduces the project directory from about 171 to 52 GiB. Step 4 was discouraged after step 3 because it irreversibly removes evidence for just 0.97 GiB.
 
-Порядок по поручению: сначала 1 и 2 (пересобираемое), затем одобренные шаги по захватам. Никогда не трогать: установку Steam, worktree Codex, приватные файлы ярлыков, файлы, процитированные как закреплённые хеши, `target/release/grid-app.exe`, `target/` работающих сессий.
+The owner's order was to do rebuildable steps 1 and 2, then the approved capture steps. Preserve the Steam installation, Codex worktrees, private shortcut files, evidence identified by pinned hashes, `target/release/grid-app.exe` and active sessions' `target/` directories.
 
-## 7. Профилактика
+## 7. Prevention
 
-Одобрено владельцем и внедрено координатором 16.10 (запись F328): `build-dir`, профиль dev, правило хранения в `AGENTS.md`, очистка `target/` при архивации сессии.
+The owner approved the following and the coordinator implemented them on 16 October (F328): `build-dir`, the dev profile, the retention rules in `AGENTS.md`, and clearing `target/` on session archival.
 
-1. **`build-dir` cargo вне OneDrive.** Предлагаю добавить в `~/.cargo/config.toml`:
+1. **Cargo `build-dir` outside OneDrive.** Add this to `~/.cargo/config.toml`:
+
    ```toml
    [build]
    jobs = 4
    build-dir = "C:/cargo-build/{workspace-path-hash}"
    ```
-   Проверено 16.10 на cargo 1.99.0 (тестовый проект в scratch): промежуточные `deps`/`incremental`/`build` уходят в `build-dir`, а итоговый `.exe` остаётся в `target/`. Ярлыки и `tools/update_prototype.ps1` продолжают находить `target/release/grid-app.exe`. Каждый worktree получает свою подпапку (хеш пути), так что сессии не блокируют друг друга. Цена: один раз всё пересоберётся. Общий для всех `CARGO_TARGET_DIR` **не рекомендую**: параллельные сессии с разными ревизиями будут ждать блокировку сборки и пересобирать друг за другом. Когда worktree удалён, его подпапка в `C:\cargo-build` становится сиротой. Удалять её вручную на практике забывали, и к 19.10 сироты заняли 82 ГиБ. С тех пор их убирает `tools/prune_build_dirs.ps1` (раздел 9).
-2. **Меньше отладочной информации.** `.pdb` занимают 9,0 из 16,5 ГиБ в `target/debug` основной копии и 10,4 из 18,2 ГиБ в `magical-cray`. Предложение для `Cargo.toml` (решает владелец: изменение общее и вызовет пересборку у всех сессий):
+
+   Tested on 16 October with Cargo 1.99.0 in a scratch project. Intermediate `deps`, `incremental` and `build` files move to `build-dir`. The final `.exe` stays under `target/`. The shortcuts and `tools/update_prototype.ps1` still find `target/release/grid-app.exe`. The path hash gives each worktree a separate directory, so sessions avoid contending with one another. The change causes a one-time rebuild. A shared `CARGO_TARGET_DIR` would force sessions on different revisions to wait for the build lock and then rebuild each other's artifacts. Removing a worktree leaves its directory in `C:\cargo-build` orphaned. Manual cleanup was missed in practice and orphans took 82 GiB by 19 October. `tools/prune_build_dirs.ps1` now handles them (section 9).
+
+2. **Reduce debug information.** `.pdb` files account for 9.0 of 16.5 GiB in the main checkout's `target/debug` and 10.4 of 18.2 GiB in `magical-cray`. The proposed `Cargo.toml` change affects all sessions and requires a rebuild, so it was an owner decision.
+
    ```toml
    [profile.dev]
    debug = "line-tables-only"
    [profile.dev.package."*"]
    debug = false
    ```
-   На генерируемый код и детерминизм это не влияет. Ожидаемое сокращение отладочных каталогов примерно вдвое — это оценка, не замер.
-3. **Жизненный цикл worktree.** Когда координатор переводит сессию в архив, удалять `target/` её worktree. Если ветка влита и изменений нет, удалять и сам worktree (`git worktree remove`). Раз в день запускать `tools/disk_report.ps1`.
-4. **Правило хранения `local/` для захватов:**
-   - после проверки сразу запускать `tools/dedup_hardlinks.py` на новую папку (debug/release/native и повторы ничего не стоят);
-   - черновики `draft-NN`, когда записан процитированный `final`, оставлять только как `failure.md`/`validation.json`, сырые `.bin` удалять;
-   - вытесненный `final-01`, если процитирован `final-02`: та же схема;
-   - всё, что цитируется в записях, хранить полностью;
-   - раз в неделю: `disk_report` → `classify_behavior_captures` → список кандидатов на одобрение владельцу.
-5. **Зонды** могли бы сохранять сырые дампы только при расхождении, а при совпадении записывать хеш. Это изменение инструментов, отдельная задача.
 
-## 8. Неопределённости
+   Generated code and determinism are unaffected. The estimated reduction in debug directory size is roughly half. It was not measured at this point.
 
-- Классификация «не процитировано» основана на текстовом поиске имён. Если ссылка в записях имеет форму, которую поиск не распознаёт (например, имя собрано по частям в скрипте), такая папка попадёт в кандидаты. Поэтому шаг 4 идёт отдельным одобрением и после шага 3.
-- Статус «работает»/«простаивает» снят около 06:00 16.10 и перед удалением проверяется снова.
-- Нагрузка от `OneDrive.Sync.Service` — наблюдение без установленной причины.
+3. **Worktree lifecycle.** When the coordinator archives a session, remove its worktree's `target/`. If its branch is merged and the checkout is clean, remove the worktree too with `git worktree remove`. Run `tools/disk_report.ps1` daily.
+4. **Capture retention under `local/`.**
+   - Run `tools/dedup_hardlinks.py` on new captures immediately after verification. Identical debug, release and native captures or repeated runs then use no additional storage.
+   - Once a cited `final` exists, retain only `failure.md` and `validation.json` for `draft-NN`. Remove the raw `.bin` files.
+   - Apply the same rule to a superseded `final-01` when `final-02` is cited.
+   - Retain cited evidence in full.
+   - Weekly workflow: `disk_report`, then `classify_behavior_captures`, then the candidate list for the owner to approve.
+5. **Probe output.** A separate tool change could make probes save raw dumps only for mismatches and record hashes for matches.
 
-## 9. Сиротские папки сборки (19.10.2026)
+## 8. Uncertainties
 
-Владелец заметил, что на C: снова мало места. Замер сделал координатор 19.10 около 02:20. Свободно было **56,5 ГиБ** из 931.
+- The uncited classification comes from searching for textual file names. A directory can be misclassified if a reference uses an unrecognized form, for example when a script builds the name from fragments. For that reason, step 4 requires separate approval and follows step 3.
+- The active or idle status was recorded around 06:00 on 16 October and checked again before any deletion.
+- The load attributed to `OneDrive.Sync.Service` was observed without an established cause.
 
-| Что | Логически, ГиБ | Чьё | Решение |
+## 9. Orphaned build directories (19 October 2026)
+
+The owner reported low disk space on C: again. The coordinator measured it around 02:20 on 19 October. **56.5 GiB** of 931 GiB was free.
+
+| Item | Logical GiB | Ownership or type | Decision |
 |---|---:|---|---|
-| `C:\cargo-build` всего | 141,4 | наше | |
-| — папки 14 живых копий: основная, 10 worktree сессий, `local/lemans/base-src`, 2 worktree Codex | 56,6 | наше | оставить |
-| — **сироты: 22 папки, которые не использует ни одна живая копия** | **81,9** | наше | 20 удалены (74,0); 2 моложе 6 ч оставлены |
-| — `seed`, `perf-android` | ≈2,9 | наше | оставить |
-| `local/`: из них `behavior` 78,5 логически, после дедупликации 16.10 реально ≈15 | 92,8 | наше | без изменений |
-| `.claude/worktrees/*`: исходники и `target/` с итоговыми exe | 8,9 | наше | без изменений |
-| `%TEMP%\claude`: папки сессий, работавших до переезда из OneDrive | ≈7,4 | наше | сначала классификатор разрешений не дал удалить общие scratch-папки других сессий. После одобрения владельца удалены 20 папок, освобождено 6,81 ГиБ, свободно стало 131,7 ГиБ |
-| `%LOCALAPPDATA%\NVIDIA\DXCache` | 64,3 | кэш шейдеров драйвера; растёт с апреля от игр владельца | не трогал |
-| `%LOCALAPPDATA%\Google\Play Games\…\userdata.img` | 512 логически | разрежённый файл, на диске 0,66 ГиБ | не проблема |
-| `~/.codex/worktrees` | 18,0 | Codex | не трогал |
+| All of `C:\cargo-build` | 141.4 | Project | |
+| — 14 live checkouts: main, 10 session worktrees, `local/lemans/base-src` and two Codex worktrees | 56.6 | Project | Keep |
+| — **22 orphaned directories with no live checkout** | **81.9** | Project | Removed 20 (74.0 GiB). Kept two less than six hours old. |
+| — `seed`, `perf-android` | ≈2.9 | Project | Keep |
+| `local/`, including `behavior` at 78.5 GiB logical and about 15 GiB actual after 16 October deduplication | 92.8 | Project | Keep |
+| `.claude/worktrees/*` source and final executables under `target/` | 8.9 | Project | Keep |
+| `%TEMP%\claude` session directories from before the OneDrive move | ≈7.4 | Project | The permission classifier initially prevented deletion of other sessions' shared scratch directories. After owner approval, removed 20 directories and freed 6.81 GiB. Free space reached 131.7 GiB. |
+| `%LOCALAPPDATA%\NVIDIA\DXCache` | 64.3 | Driver shader cache accumulated from the owner's games since April | Keep |
+| `%LOCALAPPDATA%\Google\Play Games\…\userdata.img` | 512 logical | Sparse file occupying 0.66 GiB | Keep |
+| `~/.codex/worktrees` | 18.0 | Codex | Keep |
 
-В папках `%TEMP%\claude` лежат логи фоновых задач на 1,6 и 0,75 ГиБ, копии Ghidra-проекта и `vd-target`. Самые свежие файлы там от 16.10.
+The `%TEMP%\claude` directories contain background-task logs of 1.6 and 0.75 GiB, Ghidra project copies and `vd-target`. The newest files date to 16 October.
 
-**Причина.** Каждая копия собирает в свою папку `C:\cargo-build\{хеш пути}` (F328). При архивации сессии координатор удалял `target/` и сам worktree. Но после F328 в `target/` остаются только итоговые exe. Промежуточная сборка, от 2 до 11 ГиБ на копию, лежит в `C:\cargo-build`, и `git worktree remove` её не удаляет. Так же остаются папки сборки временных worktree, которые сессии создают для проверок. Правило «удалять вручную» из раздела 7.1 не выполнялось.
+**Cause.** F328 gives each checkout a separate `C:\cargo-build\{workspace-path-hash}`. During session archival, the coordinator removed `target/` and the worktree. Since F328, only final executables live under `target/`. The 2–11 GiB per checkout of intermediate build output stays in `C:\cargo-build` after `git worktree remove`. Build output from temporary worktrees used for checks was left behind too. The manual cleanup described in section 7.1 had been missed.
 
-**Как сопоставлено.** Для каждой копии из `git worktree list` команда `cargo metadata --format-version 1 --no-deps --offline` сообщает её `build_directory`. Остальные папки вида `XX\<14 hex>` считаются сиротами. По содержимому папки владельца не определить: пути к исходникам в dep-info относительные.
+**Matching.** For every checkout from `git worktree list`, `cargo metadata --format-version 1 --no-deps --offline` reports its `build_directory`. Other directories matching `XX\<14 hex>` count as orphans. Their contents alone cannot identify the owner because the dep-info files store relative source paths.
 
-**Сделано.** Написан `tools/prune_build_dirs.ps1`. По умолчанию это пробный прогон, `-Apply` удаляет.
-- Живые папки скрипт берёт из `git worktree list` и `cargo metadata`.
-- Сирота с файлом моложе `-MinIdleHours` (по умолчанию 6 ч) остаётся: в неё может собирать scratch-проект, который не является worktree.
-- `seed` и другие именованные папки скрипт не трогает.
-- `-ForWorktree <путь> -Apply` удаляет папку сборки одной копии. Запускать **до** `git worktree remove`.
+**Implemented.** `tools/prune_build_dirs.ps1` defaults to a dry run and deletes with `-Apply`.
 
-Пробный прогон дал тот же список, что ручное сопоставление. Прогон с `-Apply` удалил 20 папок на 73,97 ГиБ: `01, 2b, 48, 4b, 6c, 77, 80, 81, 9c, a0, a7, aa, be, e0, ea, f9`, обе папки в `fe`. Последние изменения в них были с 16.10 15:00 по 18.10 15:22. Удалены и 7 пустых родительских папок. По правилу 6 ч оставлены две папки, их уберёт следующий прогон:
-- `21\038a71657892fc`: 3,80 ГиБ, изменена 18.10 в 22:18;
-- `7d\2d85bebf568e06`: 4,11 ГиБ, изменена 18.10 в 23:07.
+- It discovers live directories through `git worktree list` and `cargo metadata`.
+- An orphan with a file newer than `-MinIdleHours` (six hours by default) is retained because a scratch project outside a worktree could be building there.
+- It preserves `seed` and other named directories.
+- `-ForWorktree <path> -Apply` removes the build directory for one checkout. Run it **before** `git worktree remove`.
 
-Свободно на C: стало **125,3 ГиБ**. Во время удаления в живых worktree шли три тестовые сборки; их папки не тронуты.
+The dry run matched the manual inventory. Applying it removed 20 directories totaling 73.97 GiB across `01, 2b, 48, 4b, 6c, 77, 80, 81, 9c, a0, a7, aa, be, e0, ea, f9` and both entries in `fe`. Their last changes were between 15:00 on 16 October and 15:22 on 18 October. It also removed seven empty parent directories. The six-hour rule retained the following two directories for the next run.
 
-**Профилактика.**
-- При архивации сессии: `prune_build_dirs.ps1 -ForWorktree <worktree> -Apply` перед `git worktree remove`.
-- При периодической проверке лимитов координатор запускает `prune_build_dirs.ps1 -Apply`.
-- Правило записано в `AGENTS.md`.
+- `21\038a71657892fc`: 3.80 GiB, modified on 18 October at 22:18.
+- `7d\2d85bebf568e06`: 4.11 GiB, modified on 18 October at 23:07.
 
+C: had **125.3 GiB** free afterward. Three test builds ran in live worktrees during cleanup and their directories were preserved.
+
+**Prevention.**
+
+- On session archival, run `prune_build_dirs.ps1 -ForWorktree <worktree> -Apply` before `git worktree remove`.
+- During periodic quota checks, the coordinator runs `prune_build_dirs.ps1 -Apply`.
+- `AGENTS.md` records the rule.
 
 ### Size cap: `tools/cap_build_dirs.ps1` (owner, 7 December 2026)
 
@@ -330,7 +339,7 @@ Run of 26 November 2026, 16:15, after the `mac-perf` build dir was deleted (C: 4
 | Reassembly (this project, all checkouts, build dirs, `local/`, E:, sessions) | 250.6 | 62.9 |
 | `C:/Dev/Decomps/toca-race-driver-3` (Codex) | 126.8 | 12.0 |
 | `C:/Dev/Rehancer` (Codex) | 23.4 | 0.0 |
-| `~/OneDrive/Документы/Reassembly` (the old project folder, not a repository; Codex sessions) | 11.6 | 4.4 |
+| `Reassembly under the OneDrive Documents folder` (the old project folder, not a repository; Codex sessions) | 11.6 | 4.4 |
 | `~/Documents/Codex` (Codex scratch folders and their sessions) | 2.1 | 0.0 |
 
 By owner: Codex 257 GB (38 GB written in 24 h), Claude 94 GB (41 GB), shared 68 GB (1 GB).
@@ -353,7 +362,7 @@ Fix: `td` is now `test --release --tests` (.cargo/config.toml), so it reuses the
 - below 20 GiB free on C:, the run counts as a low-disk run, even on a day without activity;
 - a low-disk run deletes orphans idle for more than 1 h (`-MinIdleHours 1`) instead of 6 h, and nothing else;
 - it measures the five largest build dirs (with their `debug/` and `release/` split and owning worktree) and the five largest `local/` folders with WizTree;
-- its record and its answer start with `МАЛО МЕСТА: C: <N> GiB свободно`, followed by the three largest consumers, so the coordinator and the owner see it.
+- its record and answer begin with a low-space message reporting the free GiB on drive C. The three largest consumers follow so the coordinator and owner can see what used the space.
 
 The task prompt lives outside the repository (`~/.claude/scheduled-tasks/reassembly-daily-disk-cleanup/SKILL.md`), and only the coordinator or the owner can change it. The drafted prompt for this rule is in `local/bundle-t/cleanup_prompt.md` in the bundle T worktree.
 
