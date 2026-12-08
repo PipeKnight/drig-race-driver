@@ -10,7 +10,9 @@
 #   - main_ms + outside_ms matches avg_ms (the main thread's whole frame);
 #   - the render stages sum to render_ms and render_ms fits in the frame;
 #   - with timestamp queries: gpu=on, no invalid intervals, GPU detail lines
-#     (frame_gpu_views) with the 3D view's passes and the sun cascades.
+#     (frame_gpu_views) with the 3D view's passes and the sun cascades;
+#   - the drive ends with drive_script_complete or a logged retirement (a wreck
+#     ends the race early; the summary then prints the `end: retired` tick).
 # Prints a verdict, the mean split, the worst windows (min fps, frames over
 # 10 ms, the slowest window's split), whether the machine was idle (no cargo,
 # rustc or other grid process at the start and the end), how many frames were
@@ -131,7 +133,16 @@ if ($gpuExpected) {
     $gpuLine = (" gpu_ms={0:N2} g_pre={1:N2} g_shadow={2:N2} g_opaque={3:N2} g_transp={4:N2} g_post={5:N2} g_ui={6:N2} g_upscale={7:N2} g_gap={8:N2}" -f
         (Mean 'gpu_ms'), (Mean 'g_pre'), (Mean 'g_shadow'), (Mean 'g_opaque'), (Mean 'g_transp'), (Mean 'g_post'), (Mean 'g_ui'), (Mean 'g_upscale'), (Mean 'g_gap'))
 }
-if (-not $CheckOnly -and -not @($lines | Where-Object { $_ -like 'drive_script_complete *' }).Count) { $fails.Add('no drive_script_complete') }
+# The drive ends with drive_script_complete, or earlier with a logged retirement: a race
+# can wreck the player's car (damage model) and the post-race flow retires and exits
+# normally (row 175). That is a valid end, not a failure; the summary names the tick so
+# a shorter measured span is visible.
+$retired = $lines | Where-Object { $_ -like 'drive_sample version=1 event=retire *' } | Select-Object -First 1
+$endNote = ''
+if (-not @($lines | Where-Object { $_ -like 'drive_script_complete *' }).Count) {
+    if ($retired -and $retired -match ' tick=(\d+) ') { $endNote = "  end: retired at tick $($Matches[1]) (the race ended the drive early)" }
+    elseif (-not $CheckOnly) { $fails.Add('no drive_script_complete') }
+}
 if ($code -eq 'timeout') { $fails.Add("no exit after $TimeoutSec s") }
 elseif ($code -ne 0) { $fails.Add("exit code $code") }
 $panic = $lines | Where-Object { $_ -match 'panicked at' } | Select-Object -First 1
@@ -192,6 +203,7 @@ Write-Output ("  idle: start=$idleStart end=$idleEnd unfocused_windows={0}/{1}" 
 Write-Output ("  d_opaque={0:N0} d_alpha={1:N0} d_shadow={2:N0} d_transp={3:N0} shadow_views={4:N1} vis={5:N0} casters={6:N0} mesh_up_s={7:N1} mesh_kb_s={8:N0} mesh_stream_kb_s={9:N0}" -f
     (Mean 'd_opaque'), (Mean 'd_alpha'), (Mean 'd_shadow'), (Mean 'd_transp'), (Mean 'shadow_views'), (Mean 'vis'), (Mean 'casters'), (Mean 'mesh_up_s'), (Mean 'mesh_kb_s'), (Mean 'mesh_stream_kb_s'))
 if ($start) { Write-Output "  $start" }
+if ($endNote) { Write-Output $endNote }
 foreach ($f in $fails) { Write-Output "  fail: $f" }
 Write-Output "  log: $log"
 if ($fails.Count) { exit 1 }

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1210](F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
+| [F1209](F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |
 | [F1208](F1208.md) | 2026-12-08 | L39 trees in reflections |
 | [F1207](F1207.md) | 2026-12-08 | Race-side achievements |
 | [F1206](F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |

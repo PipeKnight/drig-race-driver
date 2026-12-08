@@ -550,9 +550,15 @@ pub(crate) fn setup(
                     }
                     route_probe_draws += 1;
                 }
+                // A level's mesh never changes after spawn, so its spawn
+                // bounds stay exact. Every fade start and end marks `Mesh3d`
+                // changed (`ornament_lod::respecialize_ranged`), and Bevy
+                // would recompute the bounds over all its vertices each time
+                // (row 173: about 600k vertices a frame on Le Mans).
                 entity.insert((
                     ornament_lod::OrnamentLevel { instance, level: *level },
                     Visibility::Hidden,
+                    bevy::camera::visibility::NoAutoAabb,
                 ));
                 if *level == ornament_levels.shadow_level(instance) {
                     entity.insert(bevy::camera::visibility::RenderLayers::layer(0));

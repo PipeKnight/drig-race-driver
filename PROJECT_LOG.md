@@ -197,6 +197,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1210](log/F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
+| [F1209](log/F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |
 | [F1208](log/F1208.md) | 2026-12-08 | L39 trees in reflections |
 | [F1207](log/F1207.md) | 2026-12-08 | Race-side achievements |
 | [F1206](log/F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |
@@ -255,8 +257,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 | [F1152](log/F1152.md) | 2026-12-07 | Archive cold Claude local evidence to HSE |
 | [F1151](log/F1151.md) | 2026-12-07 | objdiff pilot C++ candidates published |
-| [F1150](log/F1150.md) | 2026-12-07 | objdiff pilot: twenty grid.exe functions against VC8 SP1 C++ candidates, 9 exact, mean fuzzy 83.20% |
-| [F1149](log/F1149.md) | 2026-12-02 | Voice pool and impact measurements |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

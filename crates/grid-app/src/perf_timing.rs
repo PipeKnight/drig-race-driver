@@ -67,9 +67,16 @@ fn rebounded(
         ),
     >,
     meshes: Res<Assets<Mesh>>,
+    (ranged, mut unranged): (
+        Query<(), Added<bevy::camera::visibility::VisibilityRange>>,
+        RemovedComponents<bevy::camera::visibility::VisibilityRange>,
+    ),
     mut totals: Local<std::collections::HashMap<String, (u64, u64)>>,
+    mut churn: Local<(u64, u64)>,
     mut frames: Local<u32>,
 ) {
+    churn.0 += ranged.iter().count() as u64;
+    churn.1 += unranged.read().count() as u64;
     for (name, mesh) in &query {
         let key = name.map_or("unnamed", Name::as_str);
         let vertices = meshes.get(mesh).map_or(0, |m| m.count_vertices() as u64);
@@ -82,9 +89,12 @@ fn rebounded(
         let mut rows: Vec<_> = totals.drain().collect();
         rows.sort_by_key(|r| std::cmp::Reverse(r.1.1));
         let n = f64::from(REPORT_FRAMES);
+        let churn = std::mem::take(&mut *churn);
         let mut line = format!(
-            "perf_rebounded frames={} entities={:.1} vertices={:.0}",
+            "perf_rebounded frames={} range_added={:.1} range_removed={:.1} entities={:.1} vertices={:.0}",
             *frames,
+            churn.0 as f64 / n,
+            churn.1 as f64 / n,
             rows.iter().map(|r| r.1.0).sum::<u64>() as f64 / n,
             rows.iter().map(|r| r.1.1).sum::<u64>() as f64 / n
         );
