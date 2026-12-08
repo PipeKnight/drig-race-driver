@@ -196,6 +196,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1201](log/F1201.md) | 2026-12-08 | Spatial audio realism second pass |
 | [F1200](log/F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |
 | [F1199](log/F1199.md) | 2026-12-08 | Owner reports: HRTF listening test and side-mirror glass (rows 177, 178) |
 | [F1198](log/F1198.md) | 2026-12-08 | Integrate verified vehicle finish inputs |
@@ -255,7 +256,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1144](log/F1144.md) | 2026-12-06 | Archive cold Career UI evidence to HSE |
 | [F1143](log/F1143.md) | 2026-12-04 | Publish DRIG v0.1.2 with GOG support |
 | [F1142](log/F1142.md) | 2026-12-03 | Reclaim Career UI scratch space |
-| [F1141](log/F1141.md) | 2026-12-03 | Commit hook refused merge conclusions |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1201](F1201.md) | 2026-12-08 | Spatial audio realism second pass |
 | [F1200](F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |
 | [F1199](F1199.md) | 2026-12-08 | Owner reports: HRTF listening test and side-mirror glass (rows 177, 178) |
 | [F1198](F1198.md) | 2026-12-08 | Integrate verified vehicle finish inputs |
