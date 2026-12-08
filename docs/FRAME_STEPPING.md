@@ -219,9 +219,8 @@ Reading [D]:
 
 ## 6. Drawing between ticks (backlog row 116, F729)
 
-Owner's report, 4 November 2026: "игра показывает, словно я играю в 80-100 фпс, но картинка
-рваная, словно я играю в 20-30 фпс". The FPS counter showed 80–100, but motion looked like
-20–30 FPS.
+The owner reported on 4 November 2026 that the FPS counter showed 80–100, but motion looked
+like 20–30 FPS.
 
 Cause [O, code and trace]:
 - The simulation advances in 16 ms ticks (62.5 Hz).
@@ -294,8 +293,8 @@ Not changed:
 ## 7. Resolution, views, frame rates and Android (F730)
 
 Follow-up of 4 November 2026 (coordinator, owner's words):
-- "на моём ПК проблему видно при игре в максимальном разрешении, то есть в 2К в моём случае. В 4К
-  будет ещё заметнее, вероятно. Ниже 2К не заметно фризов и рваной картинки".
+- The issue was visible at the owner's maximum resolution of 2K. The owner expected it to be
+  more apparent at 4K and saw no freezes or judder below 2K.
 - The owner asked for a thorough check: all views, several tracks, frame rates above and below
   62.5 Hz, desktop and Android.
 

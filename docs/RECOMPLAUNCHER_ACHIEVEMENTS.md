@@ -1,8 +1,12 @@
 # DRIG achievements in RecompLauncher
 
+Use the RecompStore developer hub to publish the achievement list on DRIG's RecompLauncher page.
+
 DRIG saves achievements in the player's data directory and shows new unlocks on the race results screen. When launched from RecompLauncher, DRIG also sends the events over the `RL_SESSION` channel. The transport is a named pipe on Windows, a Unix socket on macOS and Linux, and a loopback TCP connection authenticated with the key in the launch intent on Android.
 
 ## Upload the test set
+
+RecompLauncher's achievement service is currently in alpha.
 
 1. Sign in to the [RecompStore developer hub](https://recompstore.com/hub) and claim `drig-race-driver`.
 2. Under **PC recomps → Achievements**, create a list, paste the [DRIG test JSON](recomplauncher-achievements.json), and save it as a draft. If the section is unavailable, use the [RecompLauncher submission form](https://recomplauncher.com/submit) or the project's Discord.

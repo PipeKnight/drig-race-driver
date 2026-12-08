@@ -410,6 +410,8 @@ def doc_files():
 
 
 def doc_summary(path):
+    if path.stem.endswith("_RU"):
+        return "Russian-language edition", ""
     if path.suffix.lower() != ".md":
         return path.name, header(path) or "data file"
     lines = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")

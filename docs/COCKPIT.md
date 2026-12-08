@@ -100,7 +100,7 @@ Before the two trims (`cull_mirror`, `no_mirror_shadows`), `ab1` measured about 
 Interpretation:
 - **The cost is CPU work.** The per-pass GPU time stayed about 1.1 ms with and without the mirror. The extra view needs its own visibility, extraction, queueing and batching every frame. A smaller target saves nothing.
 - **Skipping frames is dearer.** Rendering every second frame cost more, because a camera that is turned back on rebuilds its view state [I].
-- So the cheaper settings the owner allowed for the phone ("Ну отражение в зеркале обычно можно отрисовывать или в более низком разрешении, с меньшим количеством FPS и так далее. Так что если оно будет дорого стоить, это решаемо") would not lower the cost.
+- So the cheaper settings the owner allowed for the phone ("Mirror reflections can usually be rendered at a lower resolution or frame rate, so there are ways to reduce their cost" (translated)) would not lower the cost.
 - **The phone keeps the original's 512 × 128 every frame.**
 - [I, not measured] The phone's CPU is about 3–4 times slower per frame (F380), so the mirror would cost about 4–6 ms of a head-cam frame there.
 - Only the head-cam pays this cost: the mirror is off in every other view.

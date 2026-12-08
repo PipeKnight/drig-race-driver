@@ -109,7 +109,7 @@ Per frame, 0x8435D0 calls 0x81EC90, which does, in order:
 
 ### Live comparison with the original (F470) [V]
 
-19 October 2026, owner's go ("запускай"). The research copy (SHA-256 b1da1b2d…aece34a6), PID 33556. Race Day, Touring Cars, Lacetti, Donington GP. Three runs (A, B, C) of the bounded macro `camera_run`: from rest, throttle 8 s, full brake 2 s into Redgate, throttle and right 2.5 s over the exit kerb, throttle 1.5 s. Run A slid into the gravel after a touch with an AI car; run B ended against the barrier; run C slid wide.
+19 October 2026, with the owner's go-ahead. The research copy (SHA-256 b1da1b2d…aece34a6), PID 33556. Race Day, Touring Cars, Lacetti, Donington GP. Three runs (A, B, C) of the bounded macro `camera_run`: from rest, throttle 8 s, full brake 2 s into Redgate, throttle and right 2.5 s over the exit kerb, throttle 1.5 s. Run A slid into the gravel after a touch with an AI car; run B ended against the barrier; run C slid wide.
 - Memory was only read, with the new `tools/capture_grid_camera.py`:
   - `scan` finds the 20 view records of the player's camera manager: the camera objects with target vtable 0xCFF640, then the manager entries that hold them, record at entry +0x10. FOV is checked against the object.
   - `capture` writes a row each time the car's physical block changes: world +0x7C4, car +0x1640, +0xD230, the wheels, physical +0x1D0, car +0x10..+0x4F (from CM02, run C), and per view the record +0x00..+0x14F and object +0x190/+0x220.

@@ -14,6 +14,13 @@ On 6 October 2026 the owner requested that all progress and findings be tracked 
 
 - On 3 November 2026 the owner requested more frequent visual comparisons. Prefer matched before/after images for graphics changes, especially around proposed visual defaults; label the difference and keep camera/scene conditions comparable. Use the latest matched feedback when an older experiment used different lighting or grading. Optional visual feedback does not stop independent technical work.
 
+## Documentation language
+
+Write repository documentation, READMEs, instructions, and new project log entries in English.
+For a dedicated Russian-language document, add the suffix `_RU` immediately before the file
+extension, as in `docs/GRAPHICS_ROADMAP_RU.md`. Keep shared indexes and their descriptions in
+English, including entries that link to Russian-language documents.
+
 ## Durable records
 
 - Read `PROJECT_LOG.md` (the short state file) at the start of work. Entries are one file each in `log/` (`log/F0512.md` holds F512); grep `log/` for details (`grep -rn "F512 " log/`, `grep -rln "Redgate" log/`), never read all of it. `log/INDEX.md` lists every entry in one line.
