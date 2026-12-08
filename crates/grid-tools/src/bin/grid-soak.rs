@@ -16,7 +16,8 @@
 //! --max-cars N, --cars N, --route ROUTE, --ticks N, --grid-position P,
 //! --assists SPEC, --chaos MODE, --props on|off, --car STEM, --opponent-cars
 //! STEM[,STEM...] (the app's car options; long runs also mix BMW and Lacetti
-//! fields by themselves), --keep (keep passing inputs), --game-root PATH.
+//! fields by themselves), --freestyle (a drift_freestyle event: the route
+//! ignores race progress), --keep (keep passing inputs), --game-root PATH.
 //! Private inputs: GRID_CONTACT_DIRECTIONS, GRID_BODY_EVENT_PARAMETERS,
 //! GRID_DEFORMATION_PARAMETERS, GRID_AI_CHARACTERISTICS (else local/*.bin).
 use grid_tools::soak::{
@@ -61,6 +62,8 @@ struct Options {
     props: Option<bool>,
     car: Option<String>,
     opponent_cars: Option<String>,
+    /// `--freestyle`: run the route as a Freestyle drift event.
+    freestyle: bool,
     extra: u64,
     /// perf: budget file to check against, file to record a new budget in,
     /// and the tracks to run (default all, `grid_tools::soak_perf::CASES`).
@@ -99,6 +102,7 @@ impl Default for Options {
             props: None,
             car: None,
             opponent_cars: None,
+            freestyle: false,
             extra: 0,
             budget: None,
             write_budget: None,
@@ -190,6 +194,9 @@ fn scenario_for(options: &Options, seed: u64, private: &Private) -> Result<Scena
     }
     if let Some(list) = &options.opponent_cars {
         s.opponent_cars = grid_tools::car::Car::list(list)?;
+    }
+    if options.freestyle {
+        s.freestyle = true;
     }
     Ok(s)
 }
@@ -1359,6 +1366,9 @@ fn orchestrate(options: Options, name: &str) -> Result<i32> {
                     command.arg(flag).arg(value);
                 }
             }
+            if options.freestyle {
+                command.arg("--freestyle");
+            }
             let mut process = command
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -1553,6 +1563,7 @@ fn parse_options(args: &[String]) -> Result<(Options, Vec<String>)> {
             "--route" => o.route = Some(value(&mut i)?),
             "--car" => o.car = Some(value(&mut i)?),
             "--opponent-cars" => o.opponent_cars = Some(value(&mut i)?),
+            "--freestyle" => o.freestyle = true,
             "--ticks" => o.ticks = Some(value(&mut i)?.parse()?),
             "--grid-position" => o.grid_position = Some(value(&mut i)?.parse()?),
             "--assists" => o.assists = Some(value(&mut i)?),

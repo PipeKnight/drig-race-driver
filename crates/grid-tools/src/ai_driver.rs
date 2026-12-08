@@ -387,44 +387,20 @@ impl Line {
         figure_of_eight: bool,
     ) -> Option<(f32, f32)> {
         const WINDOW: usize = 32;
-        let side = |a: [f32; 3], dir: [f32; 3], q: [f32; 3]| {
-            let d = sub(q, a);
-            dir[0] * d[2] - dir[2] * d[0]
-        };
-        let holds = |i: usize, j: usize| {
-            let (a, b) = (self.points[i], self.points[j]);
-            let (na, nb) = (self.lateral[i], self.lateral[j]);
-            side(a, na, p) * side(a, na, b) >= 0. && side(b, nb, p) * side(b, nb, a) >= 0.
-        };
-        let segment_distance = |a: [f32; 3], b: [f32; 3]| {
-            let d = sub(b, a);
-            let t = (dot2(sub(p, a), d) / dot2(d, d).max(1e-9)).clamp(0., 1.);
-            let e = sub(p, lerp3(a, b, t));
-            dot2(e, e).sqrt()
-        };
-        let limit_point = |i: usize, k: usize| -> [f32; 3] {
-            std::array::from_fn(|c| self.points[i][c] + self.lateral[i][c] * self.track_limits[i][k])
-        };
         let mut best: Option<(f32, usize, usize)> = None;
         for k in 0..WINDOW.min(self.points.len()) {
             let Some((i, j)) = self.window_link(segment, k) else {
                 continue;
             };
-            if !holds(i, j) {
+            if figure_of_eight {
+                if self.link_holds(i, j, p) {
+                    best = Some((0., i, j));
+                    break;
+                }
                 continue;
             }
-            if figure_of_eight {
-                best = Some((0., i, j));
-                break;
-            }
-            let (l0, l1, r0, r1) = (limit_point(i, 0), limit_point(j, 0), limit_point(i, 1), limit_point(j, 1));
-            // Inside the quad between the left and right limit lines: 0.
-            let inside = side(l0, sub(l1, l0), p) * side(l0, sub(l1, l0), r0) >= 0.
-                && side(r0, sub(r1, r0), p) * side(r0, sub(r1, r0), l0) >= 0.;
-            let distance = if inside {
-                0.
-            } else {
-                segment_distance(l0, l1).min(segment_distance(r0, r1))
+            let Some(distance) = self.link_metric(i, j, p) else {
+                continue;
             };
             if best.is_none_or(|b| distance <= b.0) {
                 best = Some((distance, i, j));
@@ -443,6 +419,63 @@ impl Line {
             self.start[i] + t * self.segment(i),
             dot2(sub(p, a), perpendicular),
         ))
+    }
+
+    /// Whether link `i -> j` holds `p`: `p` between the gate lines of its two
+    /// gates (0x778D00, side test 0x778B40).
+    fn link_holds(&self, i: usize, j: usize, p: [f32; 3]) -> bool {
+        let (a, b) = (self.points[i], self.points[j]);
+        let (na, nb) = (self.lateral[i], self.lateral[j]);
+        side_of(a, na, p) * side_of(a, na, b) >= 0. && side_of(b, nb, p) * side_of(b, nb, a) >= 0.
+    }
+
+    /// The link distance of 0x798920: `None` when link `i -> j` does not
+    /// hold `p`, else 0 inside its track-limit quad and the distance to the
+    /// nearer limit segment outside it.
+    fn link_metric(&self, i: usize, j: usize, p: [f32; 3]) -> Option<f32> {
+        if !self.link_holds(i, j, p) {
+            return None;
+        }
+        let segment_distance = |a: [f32; 3], b: [f32; 3]| {
+            let d = sub(b, a);
+            let t = (dot2(sub(p, a), d) / dot2(d, d).max(1e-9)).clamp(0., 1.);
+            let e = sub(p, lerp3(a, b, t));
+            dot2(e, e).sqrt()
+        };
+        let limit_point = |i: usize, k: usize| -> [f32; 3] {
+            std::array::from_fn(|c| self.points[i][c] + self.lateral[i][c] * self.track_limits[i][k])
+        };
+        let (l0, l1, r0, r1) = (limit_point(i, 0), limit_point(j, 0), limit_point(i, 1), limit_point(j, 1));
+        // Inside the quad between the left and right limit lines: 0.
+        let inside = side_of(l0, sub(l1, l0), p) * side_of(l0, sub(l1, l0), r0) >= 0.
+            && side_of(r0, sub(r1, r0), p) * side_of(r0, sub(r1, r0), l0) >= 0.;
+        Some(if inside {
+            0.
+        } else {
+            segment_distance(l0, l1).min(segment_distance(r0, r1))
+        })
+    }
+
+    /// The track view's seek (0x79C160 -> 0x798B30, nearest_link_containing):
+    /// the link nearest to `p` by the 0x798920 metric among **all** links of
+    /// the line whose gate span holds `p`, ties to the later link; `None`
+    /// when no link holds it. The original runs it from the car's front point
+    /// on race (re)start and AI init (0x79EF70), when AI control is enabled
+    /// or a flashback returns to live play (0x79DFE0), and after the
+    /// resetTrackViewTimeout (0x79E050); never per tick (AI_AVOID_RECOVERY_RESEARCH §3.4.1).
+    pub(crate) fn seek_link(&self, p: [f32; 3]) -> Option<usize> {
+        let n = self.points.len();
+        let links = if self.open { n.saturating_sub(1) } else { n };
+        let mut best: Option<(f32, usize)> = None;
+        for i in 0..links {
+            let Some(distance) = self.link_metric(i, (i + 1) % n, p) else {
+                continue;
+            };
+            if best.is_none_or(|b| distance <= b.0) {
+                best = Some((distance, i));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Track-limit offsets (left <= 0 <= right) at arc length `s`.
@@ -565,14 +598,6 @@ impl Line {
         } else {
             link
         }
-    }
-
-    /// Links between the two segments `a` and `b` of the line, the shorter way
-    /// round on a loop.
-    pub(crate) fn link_distance(&self, a: usize, b: usize) -> usize {
-        let n = self.points.len();
-        let d = a.abs_diff(b);
-        if self.open { d } else { d.min(n - d) }
     }
 
     /// on_track (0x79B250) on line segment `segment` (the view's current
@@ -1102,6 +1127,8 @@ pub struct Rescue {
     braking_buffer: f32,
     rc_merge: f32,
     rc_collision_timeout: f32,
+    /// resetTrackViewTimeout (cfg +0xC70): frontal obstruction time before the track view reseeks.
+    reset_track_view_timeout: f32,
     rt_stuck_time: f32,
     rt_stuck_distance_sq: f32,
     rt_player_distance_sq: f32,
@@ -1358,6 +1385,7 @@ impl Parameters {
                 braking_buffer: m("braking_buffer_distance")?,
                 rc_merge: d_or("rcMergeFactor", 1.),
                 rc_collision_timeout: d_or("rcCollisionTimeOut", 2.),
+                reset_track_view_timeout: d_or("resetTrackViewTimeout", 3.),
                 rt_stuck_time: d_or("rtStuckTime", 20.),
                 rt_stuck_distance_sq: d_or("rtStuckDistanceSq", 25.),
                 rt_player_distance_sq: d_or("rtPlayerDistanceSq", 10000.),
@@ -2672,8 +2700,12 @@ pub struct AiDriver {
     seed: u32,
     random: u32,
     segment: Option<usize>,
-    /// The track view's gate link (0x793F60), which on_track reads.
+    /// The track view's gate link (0x793F60), which on_track reads; `None`
+    /// until the first tick after a reset seeks it.
     gate_link: Option<usize>,
+    /// reset_track_view_timer (0x789D30, behaviour object +0x10): time with
+    /// a frontal collided_obstruction since it last fired.
+    track_view_timer: f32,
     /// Racing-line segment of each other car's last projection (by id).
     other_segments: Vec<(u32, usize)>,
     look_ahead: f32,
@@ -2777,6 +2809,12 @@ fn air_slip(velocity: [f32; 4], forward: [f32; 3], left: [f32; 3]) -> f32 {
     if dot3(v, left) > 0. { a } else { -a }
 }
 
+/// Side of `q` relative to the line through `a` along `dir` (top view, sign of the cross product).
+fn side_of(a: [f32; 3], dir: [f32; 3], q: [f32; 3]) -> f32 {
+    let d = sub(q, a);
+    dir[0] * d[2] - dir[2] * d[0]
+}
+
 fn approach(current: f32, target: f32, up: f32, down: f32, dt: f32) -> f32 {
     if current <= target {
         (current + dt * up).min(target)
@@ -2865,6 +2903,7 @@ impl AiDriver {
             random: seed,
             segment: None,
             gate_link: None,
+            track_view_timer: 0.,
             other_segments: Vec::new(),
             curvature: 0.,
             offset: 0.,
@@ -3290,17 +3329,18 @@ impl AiDriver {
         // on_track (0x79B250): more than half the wheels inside the track-limit
         // chords of the view's link, which the gate progress 0x793F60 keeps
         // from the gate lines and the car's front point (car +0xF0, copied to
-        // view +0x40 by 0x79C360), not the racing-line projection. [I] It
-        // starts on the projected segment and rejoins it after a jump of more
-        // than four links (a reset or a respawn), which one step a tick
-        // cannot follow.
+        // view +0x40 by 0x79C360), not the racing-line projection. After a
+        // reset (`gate_link` None: race start, AI init, a respawn, a
+        // flashback) it seeks the nearest link holding the front point over
+        // the whole line (0x79EF70 / 0x79DFE0 -> 0x79C160); later only the
+        // resetTrackViewTimeout below reseeks (0x79E050). [AUTHORED] When no
+        // link holds the front point the original keeps no gates (on_track
+        // false until the next seek); the port takes the projected segment.
         let front: [f32; 3] =
             std::array::from_fn(|k| position[k] + forward[k] * view.extents.front);
         let link = match self.gate_link {
-            Some(link) if data.line.link_distance(link, segment) <= 4 => {
-                data.line.gate_link(link, front)
-            }
-            _ => segment,
+            Some(link) => data.line.gate_link(link, front),
+            None => data.line.seek_link(front).unwrap_or(segment),
         };
         self.gate_link = Some(link);
         let on_track = data.line.on_track_at(link, &view.wheels);
@@ -4445,6 +4485,24 @@ impl AiDriver {
         if speed <= MISTAKE_CANCEL_SPEED {
             self.mistake.active = None;
         }
+        // reset_track_view_timer (0x789D30, in the shared race drive, so on
+        // every behaviour): the time with a fired, frontal collided_obstruction
+        // adds up and clears only when it passes resetTrackViewTimeout (3 s;
+        // 1 s in single_demolition_race), which requests a reseek of the track
+        // view after the controller (req +0xB5 -> 0x79E050) from the front
+        // point. [I] 0x79E050 resets the behaviours (0x798230) only when the
+        // view's window index (+0x18) changes, and a fresh window puts the
+        // link at the same index as a full sliding one, so that reset is not
+        // ported. [AUTHORED] No link holding the front point keeps the link.
+        if frontal {
+            self.track_view_timer += dt;
+        }
+        if self.track_view_timer > p.rescue.reset_track_view_timeout {
+            self.track_view_timer = 0.;
+            if let Some(link) = data.line.seek_link(front) {
+                self.gate_link = Some(link);
+            }
+        }
         self.grip = request.grip;
         self.telemetry = Telemetry {
             arc,
@@ -5107,6 +5165,13 @@ mod tests {
                     if !opened_edge && line.edges[j] != line.edges[k] && got != expected {
                         failed.push(format!("{route} link {i} {what}: {got}"));
                     }
+                }
+                // The seek (0x798B30) from the link's centre finds that link, or
+                // another link holding the point inside its limits where links
+                // overlap (a crossing).
+                let len = line.points.len();
+                if !line.seek_link(centre).is_some_and(|l| l == i || line.link_metric(l, (l + 1) % len, centre) == Some(0.)) {
+                    failed.push(format!("{route} link {i} seek: {:?}", line.seek_link(centre)));
                 }
                 for (what, wheels, expected) in [
                     ("centre", wheels, true),

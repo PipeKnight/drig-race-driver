@@ -43,8 +43,9 @@ Options: `--out local/soak/DIR` (must contain a `local` component; default
 (per scenario; default 120 s + 25 ms per car-tick), `--max-cars N`, and scenario
 overrides `--cars N`, `--route tracks/...`, `--ticks N`, `--grid-position P`,
 `--assists SPEC`, `--chaos MODE`, `--props on|off`, `--car STEM` and
-`--opponent-cars STEM[,STEM...]` (the app's car options, F345), `--keep` (keep
-the inputs of passing runs). `GRID_SOAK_TRACE=N` prints one player sample every N ticks.
+`--opponent-cars STEM[,STEM...]` (the app's car options, F345), `--freestyle`
+(a `drift_freestyle` event, as the app's `--drift-format freestyle`: the route
+ignores race progress), `--keep` (keep the inputs of passing runs). `GRID_SOAK_TRACE=N` prints one player sample every N ticks.
 `GRID_SOAK_TRACE_BODY=I,J..[:FROM]` prints world bodies I, J.. (cars first, then
 pieces) every tick from session tick FROM: position, velocity, angular velocity,
 the up row and, for cars, the body-contact count and wheel displacements. A
@@ -155,6 +156,13 @@ reproduces a run bit for bit. It switches between weighted modes every 1-12 s:
 Resets (app R) happen at random after the first 300 ticks of a segment (about 2
 per 10 000 ticks). With a manual gearbox the player shifts with speed and
 sometimes requests random gears. `--chaos MODE` forces one mode.
+
+A route without AI waypoints (the Freestyle layout, Yokohama route_3) loads no AI
+data. It can be soaked with `--cars 1` only, and the chaos player leaves out
+autopilot there. Where another mode falls back to the autopilot (prop without a
+target in reach, ram without a car ahead), the player follows the route
+centreline at part throttle instead, and `--chaos autopilot` is refused (L31):
+`grid-soak quick --route tracks/japan/yokohama_docks/route_3 --cars 1 --freestyle`.
 
 ### Failure checks
 

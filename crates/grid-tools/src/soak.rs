@@ -131,6 +131,10 @@ pub struct Scenario {
     /// Opponent models cycled over the opponents (app `--opponent-cars`);
     /// empty: the player's model.
     pub opponent_cars: Vec<Car>,
+    /// A `drift_freestyle` event (app `--drift-format freestyle`): the route
+    /// ignores race progress and keeps its close-drift flags (see
+    /// `Route::ignoring_progress`, `Route::with_drift_flags`).
+    pub freestyle: bool,
 }
 
 /// Car counts the quick profile cycles through: the owner's 12-car race
@@ -328,6 +332,7 @@ impl Scenario {
             chaos: None,
             car: Car::default(),
             opponent_cars: Vec::new(),
+            freestyle: false,
         }
         .with_long_models(seed, profile)
         .with_derby_models(seed, profile)
@@ -412,6 +417,8 @@ impl Scenario {
             self.reset_rate,
             self.chaos.map_or("mixed", Mode::name)
         ) + &self.models_field()
+            // Absent for every other event, so existing headers keep their form.
+            + if self.freestyle { " freestyle=1" } else { "" }
     }
 
     /// ` car=.. opponent_cars=..` for a non-Lacetti field (as the app's
@@ -482,6 +489,7 @@ impl Scenario {
                 }
                 None => Vec::new(),
             },
+            freestyle: fields.get("freestyle").is_some_and(|v| *v == "1"),
         })
     }
 }
@@ -699,7 +707,9 @@ pub struct Session {
     pub runtime: Runtime,
     pub geometry: Option<crate::body_geometry::BodyGeometry>,
     pub race: Option<Race>,
-    pub ai: AiData,
+    /// The player model's AI data; `None` on a player-only route without AI
+    /// waypoints (a race always has it).
+    pub ai: Option<AiData>,
     pub countdown: Option<State>,
     /// The track's start-light sequence seconds (race countdown).
     pub start_sequence: f64,
@@ -909,6 +919,19 @@ fn sink_and_hang_check(multi: &MultiRuntime) {
     }
 }
 
+/// The route's progress line; a route that ignores progress (the Yokohama
+/// Freestyle arenas, whose files hold placeholder gates that cannot time a
+/// lap) uses the file as it is, as `player_reset::ResetLine` does.
+fn route_progress(
+    root: &Path,
+    route: &Route,
+) -> Result<grid_formats::progress::Progress, Box<dyn std::error::Error>> {
+    if route.ignores_progress() {
+        return crate::lap_progress::read_route(root, route);
+    }
+    Ok(crate::lap_progress::load_route(root, route)?.progress)
+}
+
 impl Session {
     /// Build the app's driving state for `scenario` (grid-app `run`, `--drive`).
     pub fn new(
@@ -922,7 +945,11 @@ impl Session {
         if scenario.grid_position > scenario.cars {
             return Err("grid position beyond the field".into());
         }
-        let route = Route::new(&scenario.route)?;
+        let mut route = Route::new(&scenario.route)?;
+        if scenario.freestyle {
+            // As the app's `--drift-format freestyle` (grid-app main.rs).
+            route = route.ignoring_progress().with_drift_flags();
+        }
         let start_sequence = f64::from(crate::start_lights::load(root, &route)?.seconds);
         let opponents = scenario.cars - 1;
         if opponents > 0 && !scenario.body_contacts {
@@ -967,15 +994,22 @@ impl Session {
             None
         };
         // Every model's own AI classes and statistics (database vehicle row).
+        // A player-only route may have no AI waypoints (Freestyle areas such as
+        // Yokohama route_3, L31): the chaos driver then runs without an autopilot.
         let mut by_model = BTreeMap::new();
         for model in &models {
             if !by_model.contains_key(model) {
-                let data = AiData::load_route(root, &route, model, None)?;
-                by_model.insert(model.clone(), data);
+                match AiData::load_route(root, &route, model, None) {
+                    Ok(data) => {
+                        by_model.insert(model.clone(), data);
+                    }
+                    Err(_) if opponents == 0 => {}
+                    Err(e) => return Err(e),
+                }
             }
         }
-        let ai = by_model[&models[0]].clone();
-        let race = if opponents > 0 {
+        let ai = by_model.get(&models[0]).cloned();
+        let race = if let (true, Some(ai)) = (opponents > 0, &ai) {
             let table = private.table.as_ref().ok_or("missing private CD01")?;
             let slots: Vec<String> = std::iter::once(player_slot)
                 .chain((0..=opponents).filter(|&i| i != player_slot))
@@ -1012,9 +1046,7 @@ impl Session {
                 .collect::<Result<Vec<_>, _>>()?;
             let settings = crate::ai_pacing::Settings::default();
             let start = {
-                let gate = &crate::lap_progress::load_route(root, &route)?
-                    .progress
-                    .gates[0];
+                let gate = &route_progress(root, &route)?.gates[0];
                 std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5)
             };
             let mut race = Race {
@@ -1054,7 +1086,7 @@ impl Session {
             )?),
             None => None,
         };
-        let progress = crate::lap_progress::load_route(root, &route)?.progress;
+        let progress = route_progress(root, &route)?;
         let reset_line = ResetLine::from_progress(&progress);
         let centreline = progress
             .points
@@ -1140,7 +1172,7 @@ impl Session {
                     .map(|i| race.multi.retirement(i).is_none())
                     .collect();
                 race.pacing.tick_with_player(
-                    &self.ai.line,
+                    &self.ai.as_ref().expect("a race has AI data").line,
                     &self.runtime,
                     &mut race.multi,
                     &mut race.drivers,
@@ -1224,7 +1256,7 @@ impl Session {
                 driver.reset();
             }
             let positions = race.positions(&self.runtime);
-            race.pacing.reset(&self.ai.line, &positions);
+            race.pacing.reset(&self.ai.as_ref().expect("a race has AI data").line, &positions);
         }
         if let Some(c) = &mut self.countdown {
             c.reset();
@@ -1647,8 +1679,9 @@ pub struct Chaos {
     held: Controls,
     held_left: u32,
     side: f32,
-    pilot: AiDriver,
-    parameters: Parameters,
+    /// The app's autopilot; `None` without AI data (then `Autopilot` is never
+    /// picked and the fallbacks cruise along the centreline).
+    pilot: Option<(AiDriver, Parameters)>,
     reversing: bool,
     /// Breakable being aimed at and the ticks spent on it; given-up targets.
     aim: Option<(usize, u32)>,
@@ -1674,7 +1707,16 @@ fn distance2(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 impl Chaos {
     pub fn new(seed: u64, session: &Session) -> Result<Self, String> {
-        let parameters = Parameters::new(&session.ai, NORMAL_DIFFICULTY, |_| 1.)?;
+        let pilot = match &session.ai {
+            Some(ai) => {
+                let parameters = Parameters::new(ai, NORMAL_DIFFICULTY, |_| 1.)?;
+                Some((AiDriver::new(parameters.clone(), 0x5eed), parameters))
+            }
+            None if session.scenario.chaos == Some(Mode::Autopilot) => {
+                return Err("chaos autopilot needs AI waypoints on the route".into());
+            }
+            None => None,
+        };
         Ok(Self {
             rng: Rng::new(seed ^ 0xc4a0_5000_0000_0001),
             mode: Mode::Autopilot,
@@ -1682,8 +1724,7 @@ impl Chaos {
             held: Controls::default(),
             held_left: 0,
             side: 1.,
-            pilot: AiDriver::new(parameters.clone(), 0x5eed),
-            parameters,
+            pilot,
             reversing: false,
             aim: None,
             skipped: Vec::new(),
@@ -1692,7 +1733,9 @@ impl Chaos {
 
     /// After `R`: the app's autopilot is rebuilt and the countdown restarts.
     pub fn on_reset(&mut self) {
-        self.pilot = AiDriver::new(self.parameters.clone(), 0x5eed);
+        if let Some((pilot, parameters)) = &mut self.pilot {
+            *pilot = AiDriver::new(parameters.clone(), 0x5eed);
+        }
         self.left = 0;
         self.reversing = false;
         self.aim = None;
@@ -1700,9 +1743,11 @@ impl Chaos {
     }
 
     fn pick_mode(&mut self, forced: Option<Mode>) {
-        let total: u32 = MODES.iter().map(|m| m.1).sum();
+        let piloted = self.pilot.is_some();
+        let modes = MODES.iter().filter(|m| piloted || m.0 != Mode::Autopilot);
+        let total: u32 = modes.clone().map(|m| m.1).sum();
         let mut r = self.rng.below(u64::from(total)) as u32;
-        for (mode, weight) in MODES {
+        for &(mode, weight) in modes {
             if r < weight {
                 self.mode = mode;
                 break;
@@ -1738,7 +1783,33 @@ impl Chaos {
             None => (Vec::new(), [0.; 3]),
         };
         let view = View::of(car, obstruction);
-        self.pilot.controls(&session.ai, &view, &others, DELTA)
+        match (&mut self.pilot, &session.ai) {
+            (Some((pilot, _)), Some(ai)) => pilot.controls(ai, &view, &others, DELTA),
+            _ => Self::cruise(session),
+        }
+    }
+
+    /// Without AI data: follow the route centreline at part throttle (the
+    /// fallback of the aiming modes on a player-only route).
+    fn cruise(session: &Session) -> Controls {
+        let pose = session.runtime.pose();
+        let position = [pose[12], pose[13], pose[14]];
+        let n = session.centreline.len();
+        let nearest = (0..n)
+            .min_by(|&a, &b| {
+                distance2(session.centreline[a].1, position)
+                    .total_cmp(&distance2(session.centreline[b].1, position))
+            })
+            .unwrap_or(0);
+        let aim = (1..n)
+            .map(|k| session.centreline[(nearest + k) % n].1)
+            .find(|p| distance2(*p, position) > 25. * 25.)
+            .unwrap_or(position);
+        Controls {
+            throttle: 0.6,
+            steering: steer_to(pose, aim),
+            ..Default::default()
+        }
     }
 
     fn random_controls(&mut self) -> Controls {
@@ -1989,6 +2060,8 @@ pub struct AppLog {
     pub deformation: bool,
     pub characteristics: bool,
     pub laps: Option<u32>,
+    /// `drive_lap_timing enabled=false reason=progress-ignored`: a Freestyle run.
+    pub freestyle: bool,
     /// The log carries explicit `drive_input` lines (otherwise the
     /// `drive_sample` control changes are used).
     pub explicit_inputs: bool,
@@ -2060,6 +2133,8 @@ impl AppLog {
                 log.deformation = true;
             } else if line.starts_with("drive_ai_characteristics ") {
                 log.characteristics = true;
+            } else if line.starts_with("drive_lap_timing enabled=false reason=progress-ignored") {
+                log.freestyle = true;
             } else if line.starts_with("drive_trial_event version=1 type=countdown")
                 && log.laps.is_none()
                 && let Some(laps) = field(line, "laps")
@@ -2168,6 +2243,7 @@ impl AppLog {
             chaos: None,
             car: self.car.clone().unwrap_or_default(),
             opponent_cars: self.opponent_cars.clone().unwrap_or_default(),
+            freestyle: self.freestyle,
         }
     }
 
@@ -2203,6 +2279,63 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// The private tables from the GRID_* variables the ignored tests name.
+    fn env_private() -> Private {
+        let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+        Private {
+            table: Some(read("GRID_CONTACT_DIRECTIONS")),
+            events: Some(crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap()),
+            deformation: Some(crate::deformation_parameters::read(&read("GRID_DEFORMATION_PARAMETERS")).unwrap()),
+            // Optional: the pre-push gate unsets it for tests.
+            characteristics: std::env::var_os("GRID_AI_CHARACTERISTICS")
+                .map(|p| {
+                    let text = grid_formats::game_fs::read(p).unwrap();
+                    crate::ai_driver::read_characteristics(&String::from_utf8(text).unwrap()).unwrap()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    /// L31 of LEFTOVER_AUDIT_2026-12-02: the Freestyle layout (Yokohama
+    /// route_3) has no AI waypoints, so a one-car soak failed to start with
+    /// "AI waypoint absent". A run without opponents needs no AI data, and
+    /// chaos leaves out the autopilot mode when the route has none.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+    fn freestyle_layout_soaks_without_ai_waypoints() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let private = env_private();
+                let mut scenario = Scenario::generate(1, Profile::Quick, private.available(), 1);
+                scenario.route = "tracks/japan/yokohama_docks/route_3".into();
+                scenario.cars = 1;
+                scenario.grid_position = 1;
+                scenario.freestyle = true;
+                scenario.characteristics = !private.characteristics.is_empty();
+                scenario.opponent_cars.clear();
+                let mut session = Session::new(root, &scenario, &private).unwrap();
+                assert!(session.ai.is_none(), "route_3 grew AI data: test the autopilot path instead");
+                let mut chaos = Chaos::new(scenario.seed, &session).unwrap();
+                while session.total_ticks < 2000 {
+                    let decision = chaos.decide(&session);
+                    assert!(decision.mode != Mode::Autopilot, "autopilot picked without AI data");
+                    match decision.step {
+                        Step::Reset => {
+                            session.reset();
+                            chaos.on_reset();
+                        }
+                        Step::Tick(controls, shift) => session.step(controls, shift).unwrap(),
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// Owner report 2026-11-30 (F1017): AI Silvias retired on the grid of a
     /// Yokohama race ("suspension/grip wrapper exceeds finite range"). The
     /// countdown hold revs the AI at full throttle in first gear from tick 1,
@@ -2218,21 +2351,7 @@ mod tests {
             .spawn(|| {
                 let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
                 let root = Path::new(&root);
-                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
-                let private = Private {
-                    table: Some(read("GRID_CONTACT_DIRECTIONS")),
-                    events: Some(crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap()),
-                    deformation: Some(
-                        crate::deformation_parameters::read(&read("GRID_DEFORMATION_PARAMETERS")).unwrap(),
-                    ),
-                    // Optional: the pre-push gate unsets it for tests.
-                    characteristics: std::env::var_os("GRID_AI_CHARACTERISTICS")
-                        .map(|p| {
-                            let text = grid_formats::game_fs::read(p).unwrap();
-                            crate::ai_driver::read_characteristics(&String::from_utf8(text).unwrap()).unwrap()
-                        })
-                        .unwrap_or_default(),
-                };
+                let private = env_private();
                 let layouts = [
                     (crate::route::YOKOHAMA, 12),
                     (crate::route::LONG_BEACH, 12),

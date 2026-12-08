@@ -197,6 +197,15 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1221](log/F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
+| [F1220](log/F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
+| [F1219](log/F1219.md) | 2026-12-08 | Two drift-soak retirements examined (L32) |
+| [F1218](log/F1218.md) | 2026-12-08 | traffic-jarama and donington-race scenarios get automated checks (L33) |
+| [F1217](log/F1217.md) | 2026-12-08 | The Washington Viper wrecks are pack cars entering flat kinks off line (L30) |
+| [F1216](log/F1216.md) | 2026-12-08 | The original clamps a long frame at 0.08 s and steps physics at most twice (L38) |
+| [F1215](log/F1215.md) | 2026-12-08 | Freestyle layout soaks without AI waypoints (L31) |
+| [F1214](log/F1214.md) | 2026-12-08 | Donington chaos-prop pool errors are gone since F697 (L34) |
+| [F1213](log/F1213.md) | 2026-12-08 | Basic entities never break in the original (L35) |
 | [F1212](log/F1212.md) | 2026-12-08 | RecompLauncher publish list of the 23 emitted achievements |
 | [F1211](log/F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
 | [F1210](log/F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
@@ -248,15 +257,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1164](log/F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
 | [F1163](log/F1163.md) | 2026-12-02 | Check installed GRID data in RecompLauncher setup |
 | [F1162](log/F1162.md) | 2026-12-07 | objdiff matching-rate trial: 36 Neon functions, 22 exact, rate and 5% forecast |
-| [F1161](log/F1161.md) | 2026-12-07 | Archive the grid-compat research copy to HSE |
-| [F1160](log/F1160.md) | 2026-12-07 | Recomp provenance correction |
-| [F1159](log/F1159.md) | 2026-12-07 | Decomp listing submissions |
-| [F1158](log/F1158.md) | 2026-12-07 | decmp.dev upload as pinned script |
-| [F1157](log/F1157.md) | 2026-12-07 | objdiff report upload to decmp.dev |
-| [F1156](log/F1156.md) | 2026-12-07 | Choose the texture upload path in every app for devices without BC |
-| [F1155](log/F1155.md) | 2026-12-07 | objdiff report over the Neon engine, listing sites and CI artifact |
-| [F1154](log/F1154.md) | 2026-12-02 | Linux AppImage startup on Ubuntu 22.04 |
-| [F1153](log/F1153.md) | 2026-12-07 | objdiff report for decomp listings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

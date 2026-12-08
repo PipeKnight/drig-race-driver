@@ -93,7 +93,7 @@ pub struct Runtime {
     /// The car's parts object: zone totals and part states (9EC9B0).
     parts: crate::loose_parts::Parts,
     /// Time each detached panel's body has been turned over (loose_panel::settle).
-    panel_tipping: std::collections::BTreeMap<usize, f32>,
+    panel_tipping: std::collections::BTreeMap<usize, crate::loose_panel::Tipping>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

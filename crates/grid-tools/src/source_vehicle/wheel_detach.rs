@@ -2,7 +2,7 @@
 //! the loose-part rule on a real car, then the car without the wheel.
 use super::{Controls, Runtime, multi::MultiRuntime};
 use crate::{body_impacts::Impact, car::Car, route::Route};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const DRIVE: Controls = Controls {
     throttle: 1.,
@@ -400,6 +400,62 @@ fn detached_panels_become_bodies_and_end_lying_flat_on_the_road() {
             assert!(pose.face >= 0.94, "{pose:?}");
             assert!(pose.low > -0.01 && pose.low < 0.05, "{pose:?}");
             assert!(pose.fourth < 0.08, "{pose:?}");
+        }
+    });
+}
+
+/// L36 (F565 follow-up): with the car held still at its own detached front
+/// bumper, the middle piece stays pinned upright against the car's nose.
+/// Each tip push of the lying rule only drove it into the car, so it
+/// jittered at 0.1-0.6 m/s until the 20 s give-up. The rule now leaves a
+/// panel alone once 2 s of turning have not raised its face, so every panel
+/// is still well before that.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_panel_pinned_against_a_held_car_stops_being_turned() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        let hold = Controls {
+            handbrake: true,
+            ..Controls::default()
+        };
+        for _ in 0..30 {
+            car.tick_with_body_geometry(hold, &geometry).unwrap();
+        }
+        let level = car
+            .loose_parts
+            .front_bumper_detach
+            .expect("a front bumper level");
+        let strength = 0.6 * level * mass(&car) * car.loose_parts.scalar;
+        let mut right = front_left_hit(&car, strength);
+        let anchor = car.wheels()[3].anchor;
+        right.point = world(&car, [anchor[0] - 0.1, anchor[1] + 0.3, anchor[2] + 0.9]);
+        car.detach_wheels(&[front_left_hit(&car, strength), right]);
+        car.add_loose_wheels([false; 4]).unwrap();
+        assert!(!car.panels().is_empty());
+        // 15 s held; from 8 s on no panel may move.
+        let mut fastest = BTreeMap::new();
+        for t in 0..940 {
+            car.tick_with_body_geometry(hold, &geometry).unwrap();
+            if t >= 500 {
+                for pose in car.panels() {
+                    let v = fastest.entry(pose.part).or_insert(0f32);
+                    *v = v.max(pose.speed);
+                }
+            }
+        }
+        for pose in car.panels() {
+            println!("{pose:?}");
+        }
+        println!("fastest from 8 s: {fastest:?}");
+        for (part, speed) in &fastest {
+            assert!(*speed < 0.1, "{part} still moves at {speed} m/s");
         }
     });
 }

@@ -6,8 +6,9 @@ ticks. Background: the owner's phone (Adreno 740, Drift Battle at the Nürburgri
 from 18–34 FPS to 3.4–5.9 FPS once about 220 prop pieces lay on the track, while
 `sim_ticks_per_s` stayed at 53–62 (F540).
 
-**Answer.** The original steps once per rendered frame, and that step is the real frame time. It is
-not a fixed step. The port's physics and game logic assume the fixed 16 ms `DELTA`, so a faithful
+**Answer.** The original steps once per rendered frame up to 20.8 ms, and that step is the
+(smoothed) frame time. It is not a fixed step. Longer frames get two half steps, and the frame delta
+is clamped at 0.08 s (F1216, section 1). The port's physics and game logic assume the fixed 16 ms `DELTA`, so a faithful
 port is a larger change, and the owner has to decide on it (section 4). Static analysis of the
 private analysis image only. The original game was not launched.
 
@@ -17,7 +18,7 @@ rendered frame (section 5). The fixed 16 ms tick stays, so this is not the origi
 Labels: [O] observed in the original (decompile or live read), [D] derived from [O] facts,
 [I] inference.
 
-## 1. The original: one step of the frame delta per frame
+## 1. The original: a smoothed, clamped frame delta, in one or two physics steps
 
 Call chain per rendered frame [O]:
 
@@ -34,11 +35,9 @@ Call chain per rendered frame [O]:
     the step clamped back into `[1/maxfps, 1/minfps]`.
   - Intermediate substeps run `AD8D70`, `A727A0`, `A71C70`. The last runs `AD8E30`.
 - Live values (F285, `tools/read_grid_world_settings.ps1`, five identical samples): maxfps 10000,
-  minfps 0, maxTimesToRun 1. With these values [D]:
-  - every frame longer than 0.1 ms gets exactly one world step, of length dt;
-  - minfps 0 never triggers the substep branch, so this level has no upper bound on dt;
-  - there is never more than one world step per frame. The world catches up by taking a longer
-    step, never by taking more steps.
+  minfps 0, maxTimesToRun 1. With these values [D], `A72930` takes exactly one world step of the
+  delta it is given, for any delta over 0.1 ms. It adds no cap and no substeps. The cap and the
+  splitting happen before it, in the frame clock and the task scheduler (below, F1216).
 - Live confirmation [O]: world `+7C8` (the step) read 0.0060602077 s at the owner's 165 Hz
   display. The body delta ring held 0.00607639737–0.00608282071 s (LAUNCH_AND_GRID_START.md). The
   F419+ captures with vsync read about 16.67 ms.
@@ -53,21 +52,61 @@ Sub-steps inside the physics step [O]:
   first-order correction pass with 3 (F285 live solver block). It has no time-based substeps. ERP
   and CFM act per step, so contact stiffness depends on dt.
 
-Not found [open]:
+Frame delta and task scheduling (F1216; static analysis only, the live check below has not run):
 
-- The frame dispatcher that computes the double delta and calls the task list.
-- Whether it clamps a long frame, for example after a loading hitch.
-- Static facts:
-  - task records are 0x28 bytes, queued by `87E2D0` (every frame) and `87E250` (fixed period);
-  - the task scheduler is embedded at game object `+0x20` (registrations in `632B10` and
-    `5EB6A0`);
+- **Main loop `5CC2B0`** (`app_main_loop`) [O]: it samples the frame clock embedded at app `+0x7F0` (`868270`)
+  and applies `dt = max(dt, 0.0001)` (`CBA1F0`). It multiplies dt by the game timescale game `+0x2038`
+  (1.0 in play, 0 when paused; game = app `+0x120`). `868470` stores the double at **game `+0x1000`**
+  and signals the game task thread. A 0.026 branch is dead because `9971B0` always returns 0.
+- **Frame clock `868270`** (ctor `8681F0`, vtable `D04414`) [O]:
+  - layout: mode `+0x08`, scale `+0x10`, max `+0x18`, fixed `+0x20`, output `+0x28`,
+    smoothing `+0x30`, clamp flag `+0x39`;
+  - app init `5D8290` (at 0x5D9CEA; the same sequence is in `5B3F00`) sets mode 2 (smoothed),
+    smoothing 0.05 (`CDF8F8`), the clamp on, and max **0.08 s** (`CDF8F0`);
+  - each frame: `out = prev + 0.05 * (raw - prev)`, then `min(out, 0.08)`, where `prev` is the
+    last clamped output. The first sample after a timer restart (`8683F0`, called from `5B40A0`,
+    `5B9D20` and `5C63C0`) is the raw delta, unsmoothed.
+- **Task thread** `872580` [O] calls the game scheduler at game `+0x20` with a pointer to game
+  `+0x1000`.
+- **Task-list runner** `89E7A0` [O] (scheduler vtable `D08848` slot 1, ctor `89E740`):
+  - a record queued by `87E2D0` (every frame) gets the caller's delta unchanged;
+  - a fixed-period record (`87E250`) in mode 1 runs `n = min(ceil(dt / period), maxRuns)` times
+    with `dt / n`;
+  - mode 0 accumulates time without a cap, but no registration seen uses it.
+- **Registration `632B10`** [O]: the physics task game `+0x2070` (`5E7F30`) is not in the main
+  list. `87E2D0` puts it in a sub-scheduler at game `+0x1050`. That sub-scheduler is registered in
+  the main list through `87E250` with period **1/48 s** (`CE7868`), at most **2** runs per frame,
+  mode 1.
+- So for physics [D]:
+  - frames up to 20.8 ms get one world step of the (smoothed) frame delta, which the 165 Hz and
+    60 Hz reads of world `+7C8` above match;
+  - longer frames get two steps of half the delta, and the delta is at most 0.08 s, so the
+    largest physics step is 0.04 s;
+  - time past 0.08 s per frame is never simulated. After a hitch, the delta stays raised and
+    decays by a factor of 0.95 per frame. A 2 s hitch after 16.7 ms frames gives
+    0.0167 + 0.05 × 1.98 = 0.116, which is clamped to 0.08.
+- Open [I]:
+  - `944430` sets the timescale when game `+0x2200` is set (replay or slow motion?) and is not
+    decompiled. A timescale above 1 would allow a step over 0.04 s.
+  - Which game states restart the timer is not identified.
+  - No code seen writes the clock fields after init.
+- Live check, not run (gpu lock, working copy of the game):
+  - read the clock at app `+0x7F0`; expect mode 2, max 0.0799999982, smoothing 0.05, byte
+    `+0x39` = 1;
+  - sample game `+0x1000` and world `+0x7C8` at 1 kHz or faster for about 10 s while dragging
+    the window: game `+0x1000` should stay at or below 0.08, and `+0x7C8` at or below 0.04 and
+    equal to half of game `+0x1000` on frames over 20.8 ms;
+  - without a hitch, at 30 fps, `+0x7C8` should read about 16.7 ms.
+- Port comparison: F544 (section 5, the owner's choice) caps a frame at 4 fixed 16 ms ticks
+  (64 ms of race time). The original's cap is 0.08 s, in at most two physics steps. The port
+  keeps fixed ticks (section 3), so only the size of the cap is comparable: 64 ms against 80 ms.
+  The port does not smooth the delta.
+- Earlier static facts, still valid:
+  - task records are 0x28 bytes;
   - QPC and GetTickCount wrappers: `B95CC0` (seconds since start, no direct callers) and `A6BBF0`
     (drift-corrected counter, 527 callers);
   - stopwatch callers of `A3F3B0`/`C457D0` are networking (`bdSocket`), and the QPC user
     `9C0F70` is the UDP motion-platform output.
-- Settling this needs a live trace of a long frame, for example a breakpoint-free read of world
-  `+7C8` while the window is dragged. That is a capture backlog item, not a blocker for the
-  decision below.
 
 ## 2. The port: fixed 16 ms ticks with Bevy catch-up
 
@@ -491,4 +530,8 @@ Not covered:
 New or updated rows in `docs/re/symbols.tsv`: `5E7F30` (physics task run), `CE34EC` (its
 vtable), `A72930` (world scheduler, re-read), `87E2D0`/`87E250` (task registration),
 `632B10`/`5EB6A0` (task registrations on the game-object scheduler at `+0x20`), `B95CC0`/`A6BBF0`
-(clocks), `9C0F70` (motion-platform UDP output, not the frame clock).
+(clocks), `9C0F70` (motion-platform UDP output, not the frame clock). F1216 added `5CC2B0`
+(`app_main_loop`), `868270` (`frame_clock_sample`), `8681F0` (`frame_clock_ctor`), `8683F0`
+(`frame_clock_restart`), `868470` (`game_set_frame_delta`), `872580` (`game_task_thread_tick`),
+`89E7A0` (`task_scheduler_run`), `89E740` (`task_scheduler_ctor`) and `944430` (timescale, not
+decompiled).

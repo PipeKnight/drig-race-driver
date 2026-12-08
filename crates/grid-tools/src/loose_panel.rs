@@ -118,8 +118,11 @@ pub fn spawn(nodes: &PanelNodes, part: &str, car: &CarMotion) -> Result<Spawn, E
 /// the track, moves slowly and its broadest face is tilted more than 20
 /// degrees from level, it is turned over its support edge (a rotation about
 /// the lowest corner that every other corner rises from, up to `TIP_RATE`),
-/// woken if asleep; the world's contacts and gravity do the rest. After
-/// `GIVE_UP` s of that (a panel wedged against a wall) it is left alone.
+/// woken if asleep; the world's contacts and gravity do the rest. It is
+/// left alone after `GIVE_UP` s of that, or sooner when `STALL` s of turning
+/// have not raised its face by `PROGRESS` (a panel wedged against a wall or
+/// pinned against a car that has stopped for good: each push only drives it
+/// into the obstacle and it jitters, L36).
 /// A small panel lying flat on the track rocks on its corners above the
 /// angular stationary threshold and never sleeps; lying flat, touching and
 /// slower than `ROCKING` rad/s and the linear threshold, its angular
@@ -128,6 +131,9 @@ const FLAT_COS: f32 = 0.94;
 const TIP: f32 = 40.;
 const TIP_RATE: f32 = 3.;
 const GIVE_UP: f32 = 20.;
+const STALL: f32 = 2.;
+/// Rise of |broadest face normal . up| that counts as progress.
+const PROGRESS: f32 = 0.05;
 /// Corner above the track below it by less than this touches it (the road
 /// contact margin is 0.02).
 const TOUCH: f32 = 0.05;
@@ -135,15 +141,32 @@ const ROCKING: f32 = 1.;
 /// 9D9F80's linear stationary threshold (CAFCD4).
 const STATIONARY: f32 = 0.1;
 
+/// How long a panel body has been turned over by [`settle`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tipping {
+    /// Time spent being turned (for `GIVE_UP`).
+    pub time: f32,
+    /// Time since the face last rose by `PROGRESS` (for `STALL`).
+    pub stall: f32,
+    /// The highest |face normal . up| reached so far.
+    pub best: f32,
+}
+
+impl Tipping {
+    pub fn given_up(&self) -> bool {
+        self.time >= GIVE_UP || self.stall >= STALL
+    }
+}
+
 /// One tick of the lying rule over every panel body of `props`. `ground` is
-/// the track height below a point; `tipping` keeps each panel body's time
-/// spent being turned (for `GIVE_UP`). True when a body was woken (waking
-/// relinks the active list, so the caller refreshes its cars' copies).
+/// the track height below a point; `tipping` keeps each panel body's turning
+/// record. True when a body was woken (waking relinks the active list, so the
+/// caller refreshes its cars' copies).
 pub fn settle(
     props: &crate::dynamic_props::PropWorld,
     world: &mut grid_world::grouped_physical_frame::Output,
     ground: impl Fn([f32; 3]) -> Option<f32>,
-    tipping: &mut BTreeMap<usize, f32>,
+    tipping: &mut BTreeMap<usize, Tipping>,
     delta: f32,
 ) -> bool {
     use grid_world::{contact_groups, grouped_physical_frame};
@@ -158,7 +181,7 @@ pub fn settle(
         let crate::dynamic_props::Primitive::Box(size) = w.spec.shapes[0].primitive else {
             continue;
         };
-        if (b[0x410 / 4] >> 24) & 255 != 0 || tipping.get(&w.body).is_some_and(|t| *t >= GIVE_UP) {
+        if (b[0x410 / 4] >> 24) & 255 != 0 || tipping.get(&w.body).is_some_and(Tipping::given_up) {
             continue; // parked far from the player, or given up
         }
         let pose = crate::dynamic_props::body_pose(b);
@@ -228,7 +251,20 @@ pub fn settle(
         else {
             continue;
         };
-        *tipping.entry(w.body).or_insert(0.) += delta;
+        let level = up.abs();
+        let t = tipping.entry(w.body).or_insert(Tipping {
+            best: level,
+            ..Tipping::default()
+        });
+        t.time += delta;
+        t.stall += delta;
+        if level >= t.best + PROGRESS {
+            t.best = level;
+            t.stall = 0.;
+        }
+        if t.given_up() {
+            continue;
+        }
         if grouped_physical_frame::asleep(world, w.body) {
             grouped_physical_frame::wake(world, w.body);
             woke = true;

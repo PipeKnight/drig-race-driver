@@ -377,9 +377,8 @@ Inputs: `h = |view+0x64|` (heading error to the planned look-ahead target).
   change sides between ticks as its projected segment changed. The original keeps the
   current link (the view's gates) and straight chords. Port since F783:
   `Line::on_track_at`, `inside_chord` and `Line::gate_link` (ai_driver.rs); the driver keeps
-  its gate link from the front point. [I] It starts on the projected segment and rejoins it
-  after a jump of more than four links (a reset or a respawn), which one step a tick cannot
-  follow.
+  its gate link from the front point. How the link starts and when it jumps: §3.4.1 (L37;
+  until then the port rejoined the projected segment after a jump of more than four links).
 - [V headless, F783] Shibuya route_2 (drift cars, props off): with the projected segment as
   the link 3.4 spins/lap and 100 s stalled, with the gate link 1.5 and 51 s (the old projected
   limits: 0.2 and 3 s). The rest is geometry: the drift line runs 0.7–1.4 m from the inner
@@ -387,6 +386,59 @@ Inputs: `h = |view+0x64|` (heading error to the planned look-ahead target).
   rear-inner wheel is outside in both tests, and the front-inner one flips by about 0.3 m
   between the straight chord (outside) and the old projected limit (inside), which makes 2 of
   4 wheels and so off track. The original's own wheel points (car vfunc +4) were not compared.
+
+#### 3.4.1 Track-view seek: where the link starts and when it jumps (L37)
+
+Static analysis (decompile and xrefs on the master project); grid.exe was not run.
+
+- [V] The track view is driver +0x2DD0 (0x79EE30 passes `esi+0x2DD0` to 0x79C360). Its
+  +0x00..+0x14 is a ring of up to 32 link pointers (0x7A4990 slot, 0x7A4600 push back,
+  0x7A4690 push front), and +0x18 is the current link's index **in that window** (0x7A46F0),
+  not a route link index. +0x1C..+0x28 is the link reference that 0x791B20 sets: link, gate A
+  (link +8), gate B (link +4) and the fraction between the two gate lines (0x77FFE0). Each
+  step of 0x793F60 slides the window (the successor or predecessor from 0x793DF0); it stops
+  only where 0x793DF0 has no neighbour, at an open route's end. 0x794160 (req +0xAD, the
+  first frame of a behaviour) refills the window around the same link; it does not seek.
+- [V] The seek 0x79C160 is called through 0x79C1F0, which copies the car's front point
+  (+0xF0), forward vector and half width into the view and resets the look-ahead and the
+  brake and corner state. It clears the window, takes `link = 0x798B30(track, front)` and,
+  if a link is found, fills the window around it (0x7940D0) and sets it. 0x798B30 walks
+  **every** link of the track and keeps the minimum of the 0x798920 metric with `<=`, so
+  ties go to the later link. That metric is the same one `locate_in_window` uses: the gate
+  span must hold the point, the distance is 0 inside the limit quad, else the distance to
+  the nearer limit segment. When no link holds the point, the window stays empty and the
+  gates are not cleared.
+- [V] The seek is called from only three places:
+  1. 0x79EF70, on race start or restart and on AI init. The chain is 0x65B2C0 or 0x598180 →
+     0x408960 → 0x79F550 → 0x79F0E0.
+  2. 0x79DFE0, when AI control is enabled (0x401380, 0x4085D0, 0x408710) or when a
+     flashback or replay returns to live play (0x63E7C0 → 0x4012A0 → 0x79E240), for every
+     vehicle.
+  3. 0x79E050, after the controller, when req +0xB5 is set. The flag comes from
+     reset_track_view_timer 0x789D30 in the shared race drive 0x797B50, which runs after
+     every behaviour. While collided_obstruction is fired and frontal, 0x789D30 adds dt to a
+     timer at behaviour object +0x10. When the timer passes resetTrackViewTimeout
+     (cfg +0xC70), it clears the timer and sets the flag. The timer clears only there.
+     [O, decoded ai_driver_config.xml] The timeout is 3.0 s in `default` (the built-in
+     default too) and 1.0 s in `single_demolition_race`; the drift sets do not override it.
+     0x79E050 then runs the behaviour reset 0x798230 only if +0x18 changed. 0x798230
+     deactivates the current behaviour (+0x320, vfunc +0x1C), resets every behaviour
+     (+0x1C4, vfunc +8) and every test (+0x1D4), and clears the request (0x783490).
+- [V] Nothing else seeks: there is no per-tick distance check, no projection onto the
+  racing line, and no route-type or discipline test. Circuits and drift routes share the
+  rule; the only per-discipline value is the timeout.
+- Port since L37 (`Line::seek_link`, `AiDriver::controls`):
+  - A reset driver (`gate_link` None) seeks from its front point on the first tick: race
+    start, AI init, a respawn or a flashback, all of which reset the port's driver.
+  - The link then only steps by the gate lines, and the timeout reseeks it.
+  - [I] 0x79E050 compares window indices, and a freshly filled window puts the link at the
+    same index as a full sliding one, so the behaviour reset practically never runs. It is
+    not ported.
+  - [AUTHORED] When no link holds the front point, the port takes the projected segment at
+    a reset and keeps its link at a timeout. The original keeps no gates (on_track false)
+    until the next seek.
+- Open [I]: the index arithmetic of the window fill (0x7A3900) was not checked live, and
+  neither was a seek on a route with branches (pit lane; the branch filter {1,1}).
 
 ### 3.5 contacted_vehicle 0x784650 (type 17) and contact types [V]
 

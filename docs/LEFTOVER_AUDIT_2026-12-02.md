@@ -108,15 +108,15 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L30 | Android package test sometimes fails: the self-driving Viper wrecks at Washington (F951, again in v0.1.1); not investigated | F951 | agent | M | open |
-| L31 | The Freestyle layout (Yokohama route_3, one car) cannot be soaked: "invalid required prototype lap gates" | F1017 | agent | S-M | open |
-| L32 | Two drift-soak retirements never examined: route_0 car 5 "ai-failure" at tick 2253, route_7 car 1 "terminal-damage" at tick 1839 | F1017 | agent | M | open |
-| L33 | traffic-jarama and donington-race in `scenario_progress.py` have no automated check (test still None) | F999 | agent | S-M | open |
-| L34 | 13 of 80 Donington chaos-prop seeds stop with "unsupported body event pool or query ownership" | F691, F697 | agent | M | open |
-| L35 | Basic-entity damage behaviours (35 templates, for example Le Mans armco) stay intact. Row 17 was closed with this still listed. One reader found the 35 collision templates done in F789/F804/F817, so check first whether the damage behaviours are a different thing | F653 | agent | M | open |
-| L36 | A detached panel pinned against a car that stopped for good (a disqualified derby car) jitters until the rule gives up after 20 s, then stays awake | F565 | agent | S-M | open |
-| L37 | Gate-link resync for drift routes with more than 4 gate links (research, then port) | F789 | agent | S-M | open |
-| L38 | Does the original cap a very long frame? Needs a live read of world +7C8 while the window is dragged. FRAME_STEPPING.md calls it a capture backlog item, but no capture row exists | 10-21 frame stepping | agent (capture on a free desktop) | S | open |
+| L30 | Android package test sometimes fails: the self-driving Viper wrecks at Washington (F951, again in v0.1.1); not investigated | F951 | agent | M | open (F1217): pack-only. Cars that enter the flat kinks at 1150 m and 1550 m off line (overtake or alongside) spin or hit the wall; the solo car already needs full lock there. Next: measure high-speed lateral grip and steering at speed against the original |
+| L31 | The Freestyle layout (Yokohama route_3, one car) cannot be soaked: "invalid required prototype lap gates" | F1017 | agent | S-M | done (F1215): a route without AI waypoints soaks with one car, chaos without autopilot; `--freestyle` option; 6 of 6 quick seeds pass |
+| L32 | Two drift-soak retirements never examined: route_0 car 5 "ai-failure" at tick 2253, route_7 car 1 "terminal-damage" at tick 1839 | F1017 | agent | M | open (F1219): car 5 is wedged at 330 m and neither forward nor reverse frees it for 25 s; car 1 hits an obstacle 2.4 m off the line at 640 m. Next: name the contact bodies |
+| L33 | traffic-jarama and donington-race in `scenario_progress.py` have no automated check (test still None) | F999 | agent | S-M | done (F1218): they run the built grid-soak and grid-opponent-race; both pass |
+| L34 | 13 of 80 Donington chaos-prop seeds stop with "unsupported body event pool or query ownership" | F691, F697 | agent | M | done (F1214): fixed by F697; the rerun has 79/80 passing with no pool error. Seed 73 is the known brake-marker piece sinking (SOAK_TESTING failure row 4) |
+| L35 | Basic-entity damage behaviours (35 templates, for example Le Mans armco) stay intact. Row 17 was closed with this still listed. One reader found the 35 collision templates done in F789/F804/F817, so check first whether the damage behaviours are a different thing | F653 | agent | M | done (F1213): the original never breaks basic entities, so the fixed boxes match; backlog row 164 closed, the vegetation tree link found on the way is row 179 |
+| L36 | A detached panel pinned against a car that stopped for good (a disqualified derby car) jitters until the rule gives up after 20 s, then stays awake | F565 | agent | S-M | done (F1220): the lying rule leaves a panel alone after 2 s of turning without its face rising |
+| L37 | Gate-link resync for drift routes with more than 4 gate links (research, then port) | F789 | agent | S-M | done (F1212): the original reseeks over all links only at race reset, AI enable and the resetTrackViewTimeout; ported, the 4-link rule is gone |
+| L38 | Does the original cap a very long frame? Needs a live read of world +7C8 while the window is dragged. FRAME_STEPPING.md calls it a capture backlog item, but no capture row exists | 10-21 frame stepping | agent (capture on a free desktop) | S | done (F1216): yes, answered statically [O/D]. The frame clock smooths the delta and clamps it at 0.08 s. Physics runs in a 1/48 s sub-scheduler with at most 2 runs, so the largest step is 0.04 s. FRAME_STEPPING §1 corrected; the live confirmation read is written there, not run |
 
 ### Graphics (bundle G)
 

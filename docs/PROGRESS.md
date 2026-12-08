@@ -237,9 +237,9 @@ Measured 2026-12-01:
 ## 5. Gameplay scenarios
 
 [tools/scenario_progress.py](../tools/scenario_progress.py) runs the fixed, versioned scenario
-suite (v1: 12 scenarios). Six scenarios need the original game data and two of those have no
-automated check yet, so **CI can pass at most 6 of 12**; its score is capped by game data, not a
-regression. progress.json also records the last local run with `--game-root` (date, revision,
+suite (v1: 12 scenarios). Six scenarios need the original game data (two of them run the built
+`grid-soak` and `grid-opponent-race` instead of a cargo test), so **CI can pass at most 6 of 12**;
+its score is capped by game data, not a regression. progress.json also records the last local run with `--game-root` (date, revision,
 passed, failed, not run, and the status of each scenario).
 
 <!-- progress:scenarios -->

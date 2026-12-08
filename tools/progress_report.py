@@ -214,7 +214,7 @@ def measure_scenarios(local_json: Path | None, previous: dict | None) -> dict:
     out = {"suite_version": sp.SUITE_VERSION, "total": len(sp.SCENARIOS),
            "ci_runnable": sum(s.test is not None for s in ci),
            "needs_game_data": len(sp.SCENARIOS) - len(ci),
-           "no_automated_check": sum(s.test is None for s in sp.SCENARIOS)}
+           "no_automated_check": sum(s.test is None and s.command is None for s in sp.SCENARIOS)}
     if local_json:
         rep = json.loads(local_json.read_text(encoding="utf-8"))
         if rep.get("suite_version") != sp.SUITE_VERSION:
@@ -411,8 +411,7 @@ def summary(p: dict) -> str:
     sc = p["scenarios"]
     lines += ["", "### Gameplay scenarios", "",
               f"Suite v{sc['suite_version']}: {sc['total']} scenarios. CI has no game data, so it can pass at most "
-              f"{sc['ci_runnable']} ({sc['needs_game_data']} need game data, {sc['no_automated_check']} of all "
-              "have no automated check yet)."]
+              f"{sc['ci_runnable']} ({sc['needs_game_data']} need game data{unchecked(sc)})."]
     if "local" in sc:
         lo = sc["local"]
         lines.append(f"Last local run with game data ({lo['date']}, `{lo['revision']}`): {lo['passed']} passed, "
@@ -435,6 +434,12 @@ def cumulative(bucket: dict, status: str, unit: str) -> int:
     return sum(bucket[s][unit] for s in STATUSES[STATUSES.index(status):])
 
 
+def unchecked(sc: dict, sep: str = ", ") -> str:
+    """The count of scenarios without an automated check, or nothing when every one has one."""
+    n = sc.get("no_automated_check", 0)
+    return f"{sep}{n} of all have no automated check yet" if n else ""
+
+
 def doc_blocks(p: dict) -> dict[str, str]:
     """The generated parts of docs/PROGRESS.md, between <!-- progress:NAME --> and <!-- /progress:NAME -->."""
     import scenario_progress as sp
@@ -454,7 +459,7 @@ def doc_blocks(p: dict) -> dict[str, str]:
                 f"({loc['date']}, `{loc['revision']}`)")
     else:
         scen = "no local run with game data recorded"
-    code.append(f"- Gameplay **scenarios**: {scen}; {sc['no_automated_check']} have no automated check yet, "
+    code.append(f"- Gameplay **scenarios**: {scen}{unchecked(sc, '; ')}, "
                 f"and CI can pass at most {sc['ci_runnable']} of {sc['total']} (section 5).")
     if "rust" in p:
         r = p["rust"]
@@ -486,7 +491,7 @@ def doc_blocks(p: dict) -> dict[str, str]:
     head = f"Local run with game data ({loc['date']}, `{loc['revision']}`)" if loc else "Local run with game data"
     scen_rows = [f"| Scenario | Check | {head} | CI |", "|---|---|---|---|"]
     for s in sp.SCENARIOS:
-        if s.test is None:
+        if s.test is None and s.command is None:
             ci, local = "no automated check", "no automated check"
         else:
             ci = "needs game data, not run" if s.requires_game_data else "runs on every push"

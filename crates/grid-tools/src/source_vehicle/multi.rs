@@ -53,7 +53,7 @@ pub struct MultiRuntime {
     /// near the player switch it off).
     parking: bool,
     /// Time each detached panel's body has been turned over (loose_panel::settle).
-    panel_tipping: std::collections::BTreeMap<usize, f32>,
+    panel_tipping: std::collections::BTreeMap<usize, crate::loose_panel::Tipping>,
     initial_shapes: Arc<Vec<contact_groups::Shape>>,
     /// Per car: why and since when it is out of the shared world.
     retired: Vec<Option<Retirement>>,

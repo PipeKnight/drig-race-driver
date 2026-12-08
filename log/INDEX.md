@@ -8,6 +8,15 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1221](F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
+| [F1220](F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
+| [F1219](F1219.md) | 2026-12-08 | Two drift-soak retirements examined (L32) |
+| [F1218](F1218.md) | 2026-12-08 | traffic-jarama and donington-race scenarios get automated checks (L33) |
+| [F1217](F1217.md) | 2026-12-08 | The Washington Viper wrecks are pack cars entering flat kinks off line (L30) |
+| [F1216](F1216.md) | 2026-12-08 | The original clamps a long frame at 0.08 s and steps physics at most twice (L38) |
+| [F1215](F1215.md) | 2026-12-08 | Freestyle layout soaks without AI waypoints (L31) |
+| [F1214](F1214.md) | 2026-12-08 | Donington chaos-prop pool errors are gone since F697 (L34) |
+| [F1213](F1213.md) | 2026-12-08 | Basic entities never break in the original (L35) |
 | [F1212](F1212.md) | 2026-12-08 | RecompLauncher publish list of the 23 emitted achievements |
 | [F1211](F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
 | [F1210](F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |

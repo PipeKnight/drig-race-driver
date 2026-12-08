@@ -58,11 +58,35 @@ the original was not launched.
 - Runtime code treats both kinds alike through the entity's +0x2C instance pointer: world
   transform 0x7BF630 (entity +0x40.., basic +0x30..), 0x7C7410, 0x7BF770, 0x927530
   (component lookup by name for either kind), and 0x7D8B80 (the cast to a basic instance).
-- Not traced: whether a basic entity's shape damage behaviour (35 templates, e.g. Le Mans
-  `armco_02_main_section` with `bArmco` and four constrained pieces, Yokohama planks and
-  crates, Haruna signs) breaks in the original. The port keeps those shapes intact
-  ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164; L35 of
-  [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)).
+- Basic entities never break in the original (F1213, L35 of
+  [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md)). This covers the shape damage
+  behaviours of 35 templates: Le Mans `armco_02_main_section` with `bArmco` and four
+  constrained pieces, the Yokohama planks and crates, and the Haruna signs.
+  - [O] 0x7CB440 never calls `set_contact_callback` 0xA6A250 and never refers to the break
+    callbacks 0x7C46A0 or 0x7C5210. It does not read a shape's behaviour (template shape
+    +0x7C). The entity path `scaled_shape` 0x7C6350 ends with
+    `if (shape+0x7C) A6A250(0x7C46A0, ...)`.
+  - [O] Each of the three break entry points (0x7C46A0, 0x7C5210 and the post-step sweep
+    0x7CA8F0 for bodies over 15 m/s) reads the primitive's user data `u` (0xA7E1B0, prim+4).
+    It requires `u+0xC == primitive` and a behaviour at `(u+0x10)+0x7C`.
+  - [O] 0x7CB440 stores the basic instance itself as user data (0x7CBD26), not a runtime
+    shape (0x7C6A4B in 0x7C6350).
+  - [D] The instance's +0xC is a base-class field, so the gate fails and nothing can queue a
+    basic instance.
+  - [O] grid.exe has no `bArmco` or `damage_behaviour` string: the behaviour names are data.
+  - So those shapes are fixed, unbreakable primitives in the original too, and the F653 boxes
+    match. Breakable armco and props (F789, F804, F817, and the row 117 armco break) are
+    entity instances, which `dynamic_props::Catalog::read` reads.
+- Vegetation linked to trees (not ported, [FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 179):
+  - [O] Before building the body, 0x7CB440 asks whether any shape's physical material is soft:
+    `material_is_soft` 0xA720A0 tests minSoftK or minSoftS > 0. Only VEGS, VEGM and VEGL are
+    soft in surface_materials.xml.
+  - [O] For such a shape, when world +0xBBB8 holds the TreesPlugin tree manager (passed in by
+    0x5C6D40), `trees_find_nearest` 0x9545B0 finds the nearest tree.
+  - [O] If that tree is closer than sqrt(0.1) m, a 0x20-byte link (0x7C8070, grid insert
+    0x7C4310) goes to basic +0x94. The function then returns with no body and no collision.
+  - The port builds a fixed box for every basic shape. Which shapes this affects and what the
+    link does (consumers of basic +0x94) is not traced.
 - F357's reading "static ornaments have no collision data" (COLLISION_GAPS_RESEARCH.md B)
   was right for the ornaments themselves; it missed that 836 of Donington's 1,985 are the
   drawn copies of basic entities. The stand-ins were the authored substitute for exactly
@@ -285,7 +309,7 @@ hard hit. No pre-F653 baseline was rerun for these four.
 | Body event pool overflow ("unsupported body event pool or query ownership") | Donington routes 0/2 and Milan route 3, R10 | port robustness defect | **fixed** (F697: the body events now use the solved contact count, not the sum of both collections after a wake; Donington chaos prop 80/80 seeds; these R10 branches were not swept again) |
 | Okutama does not load | 6 routes | port reader (row 82) | open |
 | Owner report "drove through the barrier" (row 117, F734) | Washington route 0, ~2,560 m, outer side | not a defect: a launch over a spinning AI car at 53 m/s, the armco breaking at the physics threshold, two rolls into the area behind the cushion row through the gap at its end; no barrier crossed, 38+38 impact branches with 0 crossings | none |
-| Basic-entity damage behaviours (breakable armco, planks, crates, signs) | 35 templates | not ported: intact fixed shapes | open ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164) |
+| Basic-entity damage behaviours (breakable armco, planks, crates, signs) | 35 templates | original: basic instances get no contact callback and fail every break gate (section 2, F1213) | as original ([FIDELITY_BACKLOG.md](FIDELITY_BACKLOG.md) row 164 closed) |
 
 ## 6. Per-route table
 
