@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1212](F1212.md) | 2026-12-08 | RecompLauncher publish list of the 23 emitted achievements |
 | [F1211](F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
 | [F1210](F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
 | [F1209](F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |

@@ -16,7 +16,7 @@ The numbers, titles, descriptions, and original PNGs follow the GameFAQs page. S
 base game (1,000 G); entries 51–54 are from the 8-Ball Pack (100 G).
 
 The DRIG status column is not part of the original description. It tracks implementation
-separately. Only the three implemented events belong in the [launcher smoke-test list](recomplauncher-achievements-smoke.json).
+separately. The 23 implemented events form the [list to publish](recomplauncher-achievements-publish.json) (it supersedes the [three-entry smoke list](recomplauncher-achievements-smoke.json)).
 The [full format-1 list](recomplauncher-achievements-format1.json) rounds Xbox gamerscore to the
 launcher scale without changing the source catalogue. Format 1 displays a standard star instead
 of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md).
@@ -196,7 +196,7 @@ The existing end-of-race notifications should stay tied to new unlocks.
 ### 4. Integrate with RecompLauncher
 
 Use the [Recomp Achievements event format](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
-The first three events are mapped in the [RecompLauncher smoke-test list](recomplauncher-achievements-smoke.json).
+The 23 implemented events are mapped in the [RecompLauncher publish list](recomplauncher-achievements-publish.json); a test keeps it equal to the events the code emits.
 Confirm the first compatible release in the hub after testing the integration.
 Keep the engine's unlock logic and local save independent of the launcher. Forward eligible
 live events when a launcher session is active, and handle an absent or disconnected launcher

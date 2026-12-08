@@ -291,16 +291,26 @@ mod tests {
 
     #[test]
     fn hub_list_maps_the_local_achievements_to_numeric_ids() {
-        // The full catalogue holds every event DRIG emits; the smoke list is a
-        // subset of it with the same numeric IDs.
+        // The full catalogue holds every planned event. The publish list holds
+        // exactly the events this build emits, each row copied from the full
+        // catalogue, and the reference catalogue flags the same set as
+        // implemented. A new trigger fails here until all three agree
+        // (docs/RECOMPLAUNCHER_ACHIEVEMENTS.md). The old smoke list stays a
+        // subset with the same IDs.
         let parse = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
         let full = parse(include_str!(
             "../../../../docs/recomplauncher-achievements-format1.json"
         ));
+        let publish = parse(include_str!(
+            "../../../../docs/recomplauncher-achievements-publish.json"
+        ));
         let smoke = parse(include_str!(
             "../../../../docs/recomplauncher-achievements-smoke.json"
         ));
-        for list in [&full, &smoke] {
+        let reference = parse(include_str!(
+            "../../../../docs/recomplauncher-achievements.json"
+        ));
+        for list in [&full, &publish, &smoke] {
             assert_eq!(list["format"], 1);
             assert_eq!(list["game"], "drig-race-driver");
             assert_eq!(list["source"], "events");
@@ -316,8 +326,27 @@ mod tests {
             assert_eq!(item["title"], achievement.title());
             assert!(matches!(item["points"].as_u64(), Some(5 | 10 | 25 | 50)));
         }
+        let emitted: HashSet<&str> = Achievement::ALL.iter().map(|a| a.id()).collect();
+        let rows = publish["achievements"].as_array().unwrap();
+        let listed: HashSet<&str> = rows.iter().map(|r| r["event"].as_str().unwrap()).collect();
+        assert_eq!(listed, emitted, "publish list and emitted events differ");
+        assert_eq!(rows.len(), emitted.len());
+        let order: Vec<u64> = rows.iter().map(|r| r["id"].as_u64().unwrap()).collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "publish list not in ID order");
+        for row in rows {
+            let item = entries.iter().find(|i| i["event"] == row["event"]).unwrap();
+            assert_eq!(item, row, "publish row differs from the full catalogue");
+        }
+        let flagged: HashSet<&str> = reference["achievements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["implemented"] == true)
+            .map(|r| r["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(flagged, emitted, "`implemented` flags and emitted events differ");
         for row in smoke["achievements"].as_array().unwrap() {
-            assert!(Achievement::ALL.iter().any(|a| row["event"] == a.id()));
+            assert!(emitted.contains(row["event"].as_str().unwrap()));
             let item = entries.iter().find(|i| i["event"] == row["event"]).unwrap();
             assert_eq!(item["id"], row["id"]);
             assert_eq!(item["title"], row["title"]);

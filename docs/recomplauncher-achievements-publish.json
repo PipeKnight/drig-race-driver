@@ -1,0 +1,168 @@
+{
+  "format": 1,
+  "game": "drig-race-driver",
+  "source": "events",
+  "achievements": [
+    {
+      "id": 1,
+      "event": "first-classified-finish",
+      "title": "New Kid on the Block",
+      "description": "You've completed your first race",
+      "points": 5
+    },
+    {
+      "id": 2,
+      "event": "first-circuit-win",
+      "title": "First Win!",
+      "description": "You have won a race!",
+      "points": 10
+    },
+    {
+      "id": 3,
+      "event": "flashback-circuit-win",
+      "title": "Flashback & Win",
+      "description": "You have used the Flashback feature and won the race",
+      "points": 5
+    },
+    {
+      "id": 4,
+      "event": "win-after-full-spin",
+      "title": "Spin & Win",
+      "description": "You spun your car 360º and still won the race",
+      "points": 10
+    },
+    {
+      "id": 5,
+      "event": "airtime-one-second",
+      "title": "Airborne",
+      "description": "You took to the air for more than 1 second!",
+      "points": 10
+    },
+    {
+      "id": 6,
+      "event": "multi-car-pileup",
+      "title": "Road Block",
+      "description": "You were in a pile-up with over 3 cars!",
+      "points": 10
+    },
+    {
+      "id": 7,
+      "event": "severe-car-damage",
+      "title": "Car Wreck",
+      "description": "You have caused insane damage to your car",
+      "points": 5
+    },
+    {
+      "id": 8,
+      "event": "drift-chain-50",
+      "title": "Combo King",
+      "description": "You achieved a x50 drift multiplier",
+      "points": 25
+    },
+    {
+      "id": 16,
+      "event": "win-with-manual-gears",
+      "title": "Stick Shift",
+      "description": "You won a race using manual gears!",
+      "points": 10
+    },
+    {
+      "id": 17,
+      "event": "win-event-without-rival-contact",
+      "title": "Gentleman Driver",
+      "description": "You won an entire Event having made no contact with other cars",
+      "points": 25
+    },
+    {
+      "id": 18,
+      "event": "win-from-last-in-twelve-car-grid",
+      "title": "Hard Charger",
+      "description": "You won a race starting from the back of the pack!",
+      "points": 25
+    },
+    {
+      "id": 19,
+      "event": "drive-750-miles-in-one-car",
+      "title": "High Mileage",
+      "description": "You've driven 1200km/750 miles in a single car",
+      "points": 25
+    },
+    {
+      "id": 20,
+      "event": "drive-500-miles-total",
+      "title": "Short Haul",
+      "description": "You’ve driven 800km/500 miles",
+      "points": 25
+    },
+    {
+      "id": 21,
+      "event": "drive-1000-miles-total",
+      "title": "Long Haul",
+      "description": "You’ve driven 1,600km/1,000 miles",
+      "points": 50
+    },
+    {
+      "id": 24,
+      "event": "roll-over-20-times",
+      "title": "Keep Rolling",
+      "description": "You have rolled your car a total of 20 times",
+      "points": 10
+    },
+    {
+      "id": 25,
+      "event": "win-a-lap-clear",
+      "title": "Sunday Drivers",
+      "description": "You lapped the entire field",
+      "points": 25
+    },
+    {
+      "id": 26,
+      "event": "lap-a-rival",
+      "title": "You Again?",
+      "description": "You lapped an opposing car!",
+      "points": 25
+    },
+    {
+      "id": 27,
+      "event": "win-demolition-derby",
+      "title": "Last Man Standing",
+      "description": "You managed to be the sole survivor in a Demolition Derby",
+      "points": 25
+    },
+    {
+      "id": 28,
+      "event": "finish-le-mans-endurance",
+      "title": "Le Mans Rookie",
+      "description": "You have completed your first Le Mans 24 hour race",
+      "points": 10
+    },
+    {
+      "id": 29,
+      "event": "drift-five-seconds",
+      "title": "Keep Drifting",
+      "description": "You executed a 5 second drift",
+      "points": 10
+    },
+    {
+      "id": 40,
+      "event": "career-reach-200-mph",
+      "title": "Speed Demon",
+      "description": "You topped 200mph",
+      "points": 10
+    },
+    {
+      "id": 42,
+      "event": "win-crossing-line-in-reverse",
+      "title": "Back To Front",
+      "description": "You crossed the finish line in reverse",
+      "points": 10
+    },
+    {
+      "id": 43,
+      "event": "win-every-event-round",
+      "title": "Winning Streak",
+      "description": "You have won all races in an Event!",
+      "points": 10
+    }
+  ]
+}
