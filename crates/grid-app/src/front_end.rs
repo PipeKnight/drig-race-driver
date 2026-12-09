@@ -350,6 +350,8 @@ fn present_name(mode: PresentMode) -> &'static str {
 pub enum Command {
     /// Go To Race with these aids.
     Race(Assists),
+    /// Return to Race Day before the race starts.
+    BackToRaceDay,
     /// The Driver Aids screen was left with a changed choice.
     Save(Assists),
     /// The Video screen was left with a changed choice.
@@ -360,6 +362,7 @@ pub enum Command {
 pub struct FrontEnd {
     pub open: bool,
     pub screen: Screen,
+    return_to_race_day: bool,
     item: usize,
     row: usize,
     pub values: Assists,
@@ -387,6 +390,7 @@ impl FrontEnd {
         Self {
             open: true,
             screen: Screen::RaceOptions,
+            return_to_race_day: false,
             // `active_default="race"`.
             item: ITEMS.len() - 1,
             video,
@@ -425,7 +429,9 @@ impl FrontEnd {
         let values = (self.values, self.video, self.perf);
         let command = self.navigate(nav);
         if before.0 {
-            let left = before.1 != self.screen || !self.open;
+            let left = before.1 != self.screen
+                || !self.open
+                || matches!(&command, Some(Command::BackToRaceDay));
             let cursor = (before.2, before.3) != (self.item, self.row);
             let value = values != (self.values, self.video, self.perf);
             let side = self.screen != Screen::RaceOptions;
@@ -443,6 +449,9 @@ impl FrontEnd {
         }
         match self.screen {
             Screen::RaceOptions => {
+                if nav.back && self.return_to_race_day {
+                    return Some(Command::BackToRaceDay);
+                }
                 let n = ITEMS.len();
                 if nav.up {
                     self.item = (self.item + n - 1) % n;
@@ -666,8 +675,10 @@ impl FrontEnd {
 
 /// Opens the front end; the caller holds the race from the first frame (the
 /// aids apply before the first tick).
-pub fn install(app: &mut App, values: Assists, video: Video) {
-    app.insert_resource(FrontEnd::new(values, video))
+pub fn install(app: &mut App, values: Assists, video: Video, return_to_race_day: bool) {
+    let mut front = FrontEnd::new(values, video);
+    front.return_to_race_day = return_to_race_day;
+    app.insert_resource(front)
         .add_systems(
             Update,
             update
@@ -688,8 +699,9 @@ pub fn update(
     mut shifts: ResMut<crate::input::ShiftQueue>,
     time: Option<Res<Time<Real>>>,
     sink: Option<Res<crate::hud_sound::HudSink>>,
+    mut leave: crate::transition::Leave,
 ) {
-    if !front.open {
+    if !front.open || leave.overlay().is_some_and(|fade| fade.leaving()) {
         return;
     }
     driving.paused = true;
@@ -738,6 +750,10 @@ pub fn update(
                 driving.runtime.ticks,
                 driving.runtime.assists
             );
+        }
+        Some(Command::BackToRaceDay) => {
+            log_line!("drive_front_end version=1 event=back_to_race_day");
+            leave.event();
         }
         None => {}
     }
@@ -987,6 +1003,17 @@ mod tests {
         let mut nav = Nav::default();
         f(&mut nav);
         nav
+    }
+
+    #[test]
+    fn race_day_options_back_leaves_the_unstarted_race() {
+        let mut front = FrontEnd::new(Assists::default(), video());
+        let back = press(|n| n.back = true);
+        assert_eq!(front.step(back), None);
+
+        front.return_to_race_day = true;
+        assert_eq!(front.step(back), Some(Command::BackToRaceDay));
+        assert!(front.open, "driving stays paused during the leave transition");
     }
 
     /// The widget sounds (AUDIO_RESEARCH.md "Menu sounds"): moves, activate,

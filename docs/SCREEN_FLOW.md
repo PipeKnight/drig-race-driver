@@ -120,6 +120,10 @@ The difficulty's star level sets the AI's ratio `flashback::AI_RATIOS` (0.506 â€
 ### 3.2 DRIG
 
 - The event menu shows Difficulty and Grid Position after the AUTHORED rows, before Continue (`event_menu.rs`). AUTHORED placement: the original asks on the Race Options screen after the event screen, but DRIG builds the grid before the race process opens its front end, so the choice is made one screen earlier. Labels come from the language file.
+- Back from Race Options for a race selected in Race Day uses the regular hosted
+  or supervised menu return, with the event choice preserved and no driving tick
+  or result submitted. Direct launches without a Race Day parent still ignore Back
+  on that page. Moving the options and Driver Assists to the pre-load page remains open.
 - Difficulty is offered for every event with AI (not Time Trial), levels Basic â€¦ Extreme. Ninja is offered once the career save has it unlocked (`Career::unlocked_difficulties`: the top rank's International head-to-head won, CAREER_RESEARCH; F1134). The profile writes `[ai] difficulty = AI_RATIOS[level]`; Normal (0.606) is the launchers' value.
 - Grid Position is offered for the events with a grid of the player's choice: race, series, drift battle, Le Mans and demolition derby. A touge pair keeps the player behind (`grid_position = back`).
 - `[drive] grid_position` takes `front`, `middle`, `back`, `random` or a slot number (`settings::GridOption`). The race places the option with the 0x5B60F0 rule once the field is known; Random draws from the series seed (`GRID_SERIES_SEED`, `[game] series_seed`, else the clock). The Le Mans grid gets the same option value.

@@ -3799,7 +3799,12 @@ fn scene_app(
                 && !settings::diagnostics().autopilot
             {
                 driving.paused = true;
-                front_end::install(&mut app, driving.runtime.assists, front_end::Video::from_settings(&profile));
+                front_end::install(
+                    &mut app,
+                    driving.runtime.assists,
+                    front_end::Video::from_settings(&profile),
+                    from_menu && career_result.is_none(),
+                );
             }
             // The original HUD and post-race screens (docs/RACE_HUD.md): the
             // OSD scene from the install when it loads, else plain panels.
