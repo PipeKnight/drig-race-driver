@@ -308,11 +308,13 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   update (`0x59E470`) calls the entered writer (`0x5E94A0`) for a fresh own-team event.
   `StateEndRace::enter` (`0x58E930`) calls `0x587870`, which reaches the finished writer
   in `race_history_record_event` (`0x60A960`, write at `0x60AD17`). Confirmed whole-event
-  retirement takes `StateRetireEvent::enter` (`0x58DE30`); its counter effect still needs a
-  live check. [O] In an isolated Bay Bridge Trophy save, cold Main and Resume round two
-  both read 2 entered / 1 finished; Continue after the final DNF changed that to 2 / 2.
-  Neither DNF earned points. DRIG's best placement per distinct event cannot reconstruct
-  these lifetime counters. See [trace](../log/F1140.md).
+  retirement takes `StateRetireEvent::enter` (`0x58DE30`). [O] In an isolated Bay Bridge
+  Trophy save, fresh entry changed Event History from 1 entered / 1 finished to 2 / 1;
+  confirming **Retire from Event** on round one left it at 2 / 1 on return. In the separate
+  Resume trace, cold Main and Resume round two both read 2 / 1; Continue after the final DNF
+  changed that to 2 / 2. Neither DNF earned points. DRIG's best placement per distinct event
+  cannot reconstruct these lifetime counters. See [retirement trace](../log/F1229.md)
+  and [Resume trace](../log/F1140.md).
 - **Last Licence (slot 29)** [V]: `0x6AF460` supplies the latest licence rank, region and
   progression countdown from Career profile offsets `+0x168C/+0x1690/+0x1694`.
   The rank check (`0x62C370`) accepts 0–3 and `0x4E634E` rejects countdowns above 7.
