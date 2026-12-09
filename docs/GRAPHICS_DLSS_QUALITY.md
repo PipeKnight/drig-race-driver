@@ -47,8 +47,7 @@ dispatch timings in each mode, Automatic smoke replay and matching capture
 clocks. The camera/restart sequence records seven history resets in each mode.
 The active Type2 fixture reports live vectors in each mode. The missing-runtime
 Detroit run and explicit SMAA have identical final PNGs and matching 35-frame
-clocks. These are rendered comparisons at a fixed clock; rendered frame times
-for an interactive performance benchmark were not measured.
+clocks. The fixed clock selects matching frames for visual review. See the windowed benchmark below for real-time performance.
 
 The first optimal-size release exposed a shared binding error in the 1:1 DLAA
 optical companion when Reduced smoke was active. The verified build uses the
@@ -68,3 +67,28 @@ relative to equal-size DLAA. The 1:1-only optical and current thin-geometry
 paths remain scoped to DLAA. Other GPUs and
 backends, 4K motion, manual resize/replay and direct model comparisons
 such as K versus M remain open.
+
+## Windowed performance on RTX 4070
+
+Measured on Windows/Vulkan with the same `ed3146ccb2f7` native release and
+signed SDK 310.5.3 used for the motion comparisons. The full integration gate
+ran separately on `89be657afeb1`. Each scenario used two runs per mode in
+DLAA, Quality, Quality, DLAA order at the same output size, with VSync and frame
+pacing off and no frame recording. We discarded the first two driving samples
+and retained focused windows. Frame counts and their real elapsed time determine
+FPS. The 16 runs retained 22,290 frames and ended at matching scripted ticks and
+poses within each scenario.
+
+| Scenario | Output | Quality input | DLAA FPS | Quality FPS | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington, Lacetti full turns | 1920×1080 | 1280×720 | 73.69 | 96.32 | +30.70% |
+| Detroit, fence and tyre smoke | 1280×720 | 853×480 | 120.66 | 139.27 | +15.43% |
+| Shibuya, damaged BMW and smoke | 1280×800 | 853×533 | 83.09 | 99.90 | +20.24% |
+| Shibuya, damaged BMW, smoke and Type2/Swig | 1280×800 | 853×533 | 79.01 | 98.61 | +24.80% |
+
+The largest spread between repeats of the same mode was 3.6%. The
+camera-switch/restart fixture used the fixed capture clock to verify history
+resets. A first windowed pilot lost focus. A second pilot had substantial
+variation in its DLAA controls during other build activity. Both pilots are
+excluded from the table. Raw timings, process snapshots and commands are private
+under `local/graphics/dlss-quality01/fps-main01/window-abba-idle/`.
