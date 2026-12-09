@@ -199,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](log/F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
 | [F1244](log/F1244.md) | 2026-12-09 | Build lock night slots |
 | [F1243](log/F1243.md) | 2026-12-09 | Le Mans 24: car finish overlays keep their bounds and read one shared timeline light |
@@ -258,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
 | [F1188](log/F1188.md) | 2026-12-08 | Add the full RecompLauncher format-1 catalogue |
 | [F1187](log/F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
-| [F1186](log/F1186.md) | 2026-12-08 | Use English for repository documentation |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

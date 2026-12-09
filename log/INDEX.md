@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1246](F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
 | [F1244](F1244.md) | 2026-12-09 | Build lock night slots |
 | [F1243](F1243.md) | 2026-12-09 | Le Mans 24: car finish overlays keep their bounds and read one shared timeline light |

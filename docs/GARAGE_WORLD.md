@@ -63,6 +63,13 @@ This doc covers what draws behind the GRID World menus and the livery designer, 
 - [V] The attach message is `SetMagnet` (token 0xDAAC9C). `dispatch_set_glyph_magnet` (0x490140) calls virtual +0x40, resolving to `set_glyph_magnet` (0x481910). It drops the old reference, resolves the supplied path from the FE root, and copies the new magnet's matrix. The `mN` path receives the screen hook while the `lN` path identifies the screen to reattach. A runtime check of instance reparenting and the menu identity transforms is still open.
 - [O] `states.bin` gives the PC item order and header strings via `itemflow`, `IBSelectableSimple` and `IBTextStatic`. `menu_6_button` and `menu_4_button` each use a root-bound 0.4 s `enter` event (ends at frame 1) and 0.4 s `exit` (ends at frame 2). Their `gadget/main_menu_button` instances expand to the persistent package's `text=header` using `microgramma1` and `fe3d_genericGD`. The title uses `microgramma2` and the same shader family. The `subheader` bindings exist in the state definitions but the persistent button glyph has no saved `text=subheader`; its live consumer has not been traced.
 - [V, F1055/F1056] `set_garage_screen_camera` (0x510630) resolves the `camera` suffix from `screen_placement` using the active screen's glyph (0x477A60), then calls `send_garage_camera_target` (0x4CF310). Its `SetCamera` message (vtable 0xCC0F8C) carries `G.camerazone_NN<suffix>`, `G.targetzone_NN<suffix>` and the blend style. The 0x510690 and 0x5123A0 callers pass `subzone`; 0x510FC0 passes `zone`. The FE renderer routes the message to `receive_fe_set_camera` (0x4DC8A0), which selects the active world by the camera path prefix, resolves both paths and their target behaviour, and queues the same camera blend as the lowercase event cue. Changing the screen can therefore change the camera suffix while staying in the same zone.
+- **Race Day placement** [D]: `free_race`, `pre_event_options` and `options_driver_aids`
+  map to the `free_race`, `preevent_options` and `opt_5` magnets respectively, all in
+  zone 01 and present in every shipped garage room. All three request `_sub`, which
+  resolves to the distinct `camera=zone_01_sub` / `target=zone_01_sub` pair in each room.
+  The shipped lens is 58.71551° in all three and `subzone` has a 3 s style. The existing
+  same-zone camera blend and the original magnets are the shared path for these pages.
+  See the [asset verification](../log/F1246.md).
 
 ## Remaining code references
 
