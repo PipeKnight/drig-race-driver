@@ -823,6 +823,7 @@ fn scene_app(
         shadow_quality: profile.shadows.unwrap_or_else(|| shadow_layout::Quality::default_for(mobile::enabled())),
         ..default()
     };
+    let mut graphics_choice = None;
     let mut grade_choice = None;
     let mut source_haze = false;
     let mut sun_authored = false;
@@ -910,8 +911,9 @@ fn scene_app(
             }
             "--audio-check" => audio_check = true,
             "--graphics" => {
-                graphics.preset =
-                    graphics::Preset::parse(&args.next().ok_or("missing graphics preset")?)?;
+                graphics_choice = Some(graphics::Preset::parse(
+                    &args.next().ok_or("missing graphics preset")?,
+                )?);
             }
             "--resolution" => graphics.resolution(&args.next().ok_or("missing resolution")?)?,
             "--clearcoat-prepass" => {
@@ -1696,7 +1698,7 @@ fn scene_app(
                     "--sky source|procedural: the route's own sky dome on every track and preset (source is default; sky IBL remains procedural).\n--sky-tone raw|source: the route's saved sky scale/exponent (Le Mans: its daynight curves) for the sky and source IBL; source default.\n--sun authored|source|source-colour: authored direction, route direction, or route direction with saved colour ratios. Enhanced track scenes use the route direction by default."
                 );
                 println!(
-                    "--graphics baseline|enhanced: independent rendering presets; baseline is the current prototype.\n--resolution WIDTHxHEIGHT: window or offscreen size, e.g. 3840x2160.\n--glass-pilot off|control|environment|depth|combined|fresnel: static reference or bounded rendered driving experiment. base-mip-control|base-mip-zero: bounded native1920-DLAA Don0 Lacetti with current window sorting; explicit base-mip-zero also admits ordinary Window driving in that same context. Changes base RGBA filtering, including filtered border/crack alpha; default off, no automatic bias change."
+                    "--graphics baseline|enhanced: explicit rendering preset for comparisons. Desktop races default to Enhanced; mobile and capture defaults are separate.\n--resolution WIDTHxHEIGHT: window or offscreen size, e.g. 3840x2160.\n--glass-pilot off|control|environment|depth|combined|fresnel: static reference or bounded rendered driving experiment. base-mip-control|base-mip-zero: bounded native1920-DLAA Don0 Lacetti with current window sorting; explicit base-mip-zero also admits ordinary Window driving in that same context. Changes base RGBA filtering, including filtered border/crack alpha; default off, no automatic bias change."
                 );
                 println!(
                     "--reflections sky|deferred|ssr|probe: experimental reflections; sky is default.\n--probe-size 256|512|1024: HDR capture/specular face size (1024 default for probe).\n--probe-update static|moving: freeze near start or follow the player; static default.\n--reflection-calibration: diagnostic mirror sphere, excluded from probe and physics."
@@ -1786,7 +1788,12 @@ fn scene_app(
         println!("{}", event.log_line());
     }
     let player_livery = choose_player_livery(&root, &player_car, wanted_livery);
-    graphics.select_grade(grade_choice, drive && output.is_none() && !headless && !collision);
+    let playable_race = drive && output.is_none() && !headless && !collision;
+    graphics.preset = graphics::Preset::for_scene(
+        graphics_choice,
+        playable_race && !reference && !mobile::enabled(),
+    );
+    graphics.select_grade(grade_choice, playable_race);
     // Persisted play preferences never configure controlled tools, captures or probes.
     // This uses parsed mode state, not car/route/profile identity or a filename whitelist.
     let display_research = reference || smoke_policy_explicit || native_smoke_arm.is_some()

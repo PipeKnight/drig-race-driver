@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1233](F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
+| [F1232](F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
 | [F1231](F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
 | [F1230](F1230.md) | 2026-12-09 | Check tyre warm-up by race mode and record brake fade request |
 | [F1229](F1229.md) | 2026-12-09 | Verify native Event History on whole-event retirement |

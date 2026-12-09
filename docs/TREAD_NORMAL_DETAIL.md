@@ -297,12 +297,16 @@ material also occurs on wheel, lamp, bumper, and body joints; the material
 alone does not identify a heated disc. Each disc instance receives its
 own weight and the shared material uses encoded `_lights_on` from the
 matching high or low general bank, with mips and repeat/trilinear sampling.
-The positive weight is applied before fog and postprocessing. A stationary
-viewer without physics has zero disc state. The negative crack blend
-remains open.
+The [owner's chosen display weight](FIDELITY_BACKLOG.md#intentional-differences-from-the-original)
+ramps to `0.50` at 500 °C, while retaining the original per-wheel
+temperature input and 200 °C onset. This is a boost to the weight applied
+before fog and postprocessing, not a change to the physics or a fixed
+multiplier of the final pixel. A stationary viewer without physics has zero
+disc state. The negative crack blend remains open.
 
-On the Le Mans Lacetti LOD1 replay, a 60-tick braking interval produces
-visible orange emission through both near-side rims even after brake release.
+The Le Mans Lacetti LOD1 replay with the original `0.30` cap shows orange
+emission through both near-side rims after the 60-tick braking interval
+and pedal release.
 At tick 764, the default and nonbindless runs each show **1,233** front-wheel
 pixels and **3,475** rear-wheel pixels with a red-channel increase greater
 than four codes and at least three codes above the green increase. Both

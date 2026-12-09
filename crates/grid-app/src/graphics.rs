@@ -33,6 +33,14 @@ impl Preset {
             _ => Err("--graphics needs baseline or enhanced"),
         }
     }
+
+    pub fn for_scene(requested: Option<Self>, desktop_race: bool) -> Self {
+        requested.unwrap_or(if desktop_race {
+            Self::Enhanced
+        } else {
+            Self::Baseline
+        })
+    }
 }
 
 #[derive(Clone, Copy, Resource)]
@@ -933,6 +941,20 @@ fn configure_display(commands: &mut Commands, camera: Entity, settings: &Setting
 #[cfg(test)]
 mod graphics_settings_tests {
     use super::*;
+
+    #[test]
+    fn desktop_races_default_to_enhanced_and_honor_diagnostic_presets() {
+        assert_eq!(Preset::for_scene(None, true), Preset::Enhanced);
+        assert_eq!(Preset::for_scene(None, false), Preset::Baseline);
+        assert_eq!(
+            Preset::for_scene(Some(Preset::Baseline), true),
+            Preset::Baseline
+        );
+        assert_eq!(
+            Preset::for_scene(Some(Preset::Enhanced), false),
+            Preset::Enhanced
+        );
+    }
 
     /// Bevy 0.19 pbr_lighting.wgsl `F_AB` without `dfg_lut`.
     fn bevy_f_ab(perceptual_roughness: f32, n_dot_v: f32) -> [f32; 2] {

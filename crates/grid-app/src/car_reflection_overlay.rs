@@ -1130,11 +1130,18 @@ impl DiscWheel {
     }
 }
 
+/// Owner-selected display weight; the original caps this ramp at 0.30.
+const DISC_EMISSION_MAX: f32 = 0.50;
+
 fn disc_emission(kelvin: f32) -> f32 {
-    // 0x009024C0 takes Celsius from 0x009975D0 and rounds after the ramp.
+    // Keep the temperature ramp and rounding from 0x009024C0 and 0x009975D0.
     let celsius = f64::from(kelvin) - f64::from(273.15_f32);
-    let raw = (celsius - 200.) * f64::from(0.0033333334_f32) * f64::from(0.3_f32);
-    if raw > 0. { (raw as f32).min(0.3) } else { 0. }
+    let raw = (celsius - 200.) * f64::from(0.0033333334_f32) * f64::from(DISC_EMISSION_MAX);
+    if raw > 0. {
+        (raw as f32).min(DISC_EMISSION_MAX)
+    } else {
+        0.
+    }
 }
 
 fn update_disc_heat(
@@ -1443,13 +1450,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disc_emission_uses_temperature_and_matches_native_weights() {
+    fn disc_emission_keeps_native_temperature_thresholds_with_the_chosen_weight() {
         assert_eq!(disc_emission(293.15), 0.);
         assert_eq!(disc_emission(473.15), 0.);
-        assert_eq!(disc_emission(773.15), 0.3);
-        assert_eq!(disc_emission(923.15), 0.3);
+        assert!((disc_emission(623.15) - 0.25).abs() < 1e-7);
+        assert_eq!(disc_emission(773.15), 0.50);
+        assert_eq!(disc_emission(923.15), 0.50);
         // Native draw 235692504; temperatures inverted from its positive weights.
-        for (celsius, expected) in [(300.8979, 0.1008979), (305.5508, 0.1055508), (320.5348, 0.1205348)] {
+        for (celsius, native_weight) in [(300.8979, 0.1008979), (305.5508, 0.1055508), (320.5348, 0.1205348)] {
+            let expected = native_weight * (0.50 / 0.30);
             assert!((disc_emission(celsius + 273.15) - expected).abs() < 4e-7);
         }
     }

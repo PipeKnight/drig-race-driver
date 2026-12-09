@@ -247,8 +247,12 @@ One mechanism for Windows, Linux and macOS, in both builds (`player::setup_outpu
 
 ## Shared main-view display preferences (G360)
 
-Playable races use source Type2 on both Baseline and Enhanced. The source
-race/camera/timeline values control tint, bloom and vignette. `--no-type2`
+Desktop playable races use Enhanced scene rendering and source Type2 by
+default. Enhanced chooses the scene's lighting and material paths; Type2
+processes the resulting image. `--graphics baseline` remains an explicit
+developer comparison, and the mobile performance preset retains its own
+scene defaults. The source race/camera/timeline values control tint, bloom
+and vignette. `--no-type2`
 restores the authored display path. `--no-tint`, `--no-bloom` and
 `--no-vignette` disable individual effects; tint and vignette controls also
 apply to Flashback and terminal transitions. An explicit `--grade authored`

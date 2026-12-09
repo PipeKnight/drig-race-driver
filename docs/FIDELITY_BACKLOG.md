@@ -32,6 +32,14 @@ Completion is the share of recorded items closed. The backlog mixes original-gam
 with player reports and engineering tasks, so game parity and matching decompilation need separate
 metrics.
 
+## Intentional differences from the original
+
+These are owner-approved choices and are outside the open-discrepancy counts.
+
+| Area | Original | Port | Decision |
+|---|---|---|---|
+| Brake-disc glow | Maximum positive emission weight `0.30` at 500 °C. | `0.50` at 500 °C (5/3× the original weight). The per-wheel temperature ramp still starts at 200 °C and brake physics are unchanged. | 2026-12-09, owner choice from a matched Lacetti / Le Mans visual comparison. [Brake disc temperature and emission](TREAD_NORMAL_DETAIL.md#brake-disc-temperature-and-emission) |
+
 ## Top 10 by gameplay impact
 
 1. AI first-corner pile-ups (Jarama, Long Beach GP/cl and reverse, Detroit route 1, Nürburgring):

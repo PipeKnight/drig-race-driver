@@ -101,8 +101,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
-- Per-wheel brake heat now drives the positive disc emission at the recovered stock strength. The matched Lacetti LOD1 replay confirms localised glow after pedal release in both binding modes, zero qualifying response in cold wheel crops, and the same **56/59** registered masks. Exact native Lacetti chase coverage and matched native hot pixels remain open.
-- Ordinary playable races use [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md) by default, including track/camera/time-specific tint, bloom and vignette. Direct and hosted windows verify default live Swig and the opt-outs. The registered Enhanced gate retains **56/59**; the Baseline Jarama image improves against the original with Type2, with a larger remaining final-frame difference than Enhanced.
+- Per-wheel brake heat drives positive disc emission. The owner selected a cap of **0.50** at 500 °C, recorded under [intentional differences](docs/FIDELITY_BACKLOG.md#intentional-differences-from-the-original). The matched Lacetti LOD1 replay verifies the stronger glow with Enhanced + Type2 and the same **56/59** registered masks. Exact native Lacetti chase coverage remains open.
+- Desktop playable races default to Enhanced rendering with [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md), including track/camera/time-specific tint, bloom and vignette. Hosted normal and native DLAA windows and direct Supra/Jarama and Lacetti/Le Mans runs verify the default. The original 59-region gate stays at **56/59**. Explicit Baseline comparisons and the mobile performance preset remain available.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -198,6 +198,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1233](log/F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
+| [F1232](log/F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
 | [F1231](log/F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
 | [F1230](log/F1230.md) | 2026-12-09 | Check tyre warm-up by race mode and record brake fade request |
 | [F1229](log/F1229.md) | 2026-12-09 | Verify native Event History on whole-event retirement |
@@ -256,8 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1176](log/F1176.md) | 2026-12-07 | c2scope wall pass on n18-n220, decomp.fun submitted |
 | [F1175](log/F1175.md) | 2026-12-02 | Start local circuit race achievements |
 | [F1174](log/F1174.md) | 2026-12-02 | Show new circuit achievements and count Flashback wins |
-| [F1173](log/F1173.md) | 2026-12-07 | Live race check of the first DRIG achievements |
-| [F1172](log/F1172.md) | 2026-12-02 | Document the Xbox achievement implementation and verification plan |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
