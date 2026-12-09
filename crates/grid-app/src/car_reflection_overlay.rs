@@ -63,6 +63,8 @@ pub(crate) mod paint_normal;
 
 const SHADER: Handle<Shader> = uuid_handle!("6f1c2d8a-41b7-4f0e-9a53-2c7e1b9d4a60");
 const CUBE_TRANSFER: Handle<Shader> = uuid_handle!("3457ba41-6002-4661-922c-fcf691de2828");
+/// The live timeline finish light, shared by every overlay ([`finish_light_image`]).
+const FINISH_LIGHT: Handle<Image> = uuid_handle!("b6e1f0a4-7c2d-4e59-8a13-5d9c0f2e7b48");
 
 /// A car material's saved reflection controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -859,6 +861,10 @@ pub struct Overlay {
     #[texture(14)]
     #[sampler(15)]
     detail_map: Option<Handle<Image>>,
+    /// [`FINISH_LIGHT`]: the shader reads its light here instead of
+    /// `source_light` when `source_light.back.w` marks it timeline-driven.
+    #[texture(17)]
+    finish_light: Handle<Image>,
     paint: Vec4,
     /// `SpecularValues` x, y and `MetallicSpecularValues` x, y.
     sun_terms: Vec4,
@@ -1012,7 +1018,7 @@ fn update_finish_light(
     timeline: Res<crate::timeline_lighting::TimelineLighting>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
     mut current: ResMut<SourceFinishLight>,
-    mut materials: ResMut<Assets<Overlay>>,
+    mut images: ResMut<Assets<Image>>,
     mut clock: Local<Option<f64>>,
     mut driver: Option<ResMut<crate::exterior_driver::body::Scene>>,
     full: Option<Res<FullSourceFinish>>,
@@ -1026,13 +1032,34 @@ fn update_finish_light(
     }
     if *current == light { return }
     *current = light;
-    let ids: Vec<_> = materials.iter().filter_map(|(id, material)|
-        (material.source_light.back.w > 0.).then_some(id)).collect();
-    for id in ids {
-        if let Some(mut material) = materials.get_mut(id) {
-            material.source_light = light;
-        }
+    // One small texture for every timeline overlay: writing each material
+    // would re-extract and re-specialise every overlaid part each frame while
+    // the clock runs (backlog row 173). Its texture is updated in place.
+    if let Some(mut image) = images.get_mut(&FINISH_LIGHT) {
+        image.data = Some(finish_light_bytes(&light));
     }
+}
+
+/// The light's sixteen floats, one per RGBA8 texel in little-endian byte
+/// order; the shader rebuilds them exactly with `pack4x8unorm` and `bitcast`.
+fn finish_light_bytes(light: &SourceFinishLight) -> Vec<u8> {
+    [light.sun, light.back, light.ambient, light.direction]
+        .iter()
+        .flat_map(|row| row.to_array())
+        .flat_map(f32::to_le_bytes)
+        .collect()
+}
+
+/// A 16 x 1 `Rgba8Unorm` texture: filterable, so it binds in Bevy's bindless
+/// texture array on every device, and read only with `textureLoad`.
+fn finish_light_image(light: &SourceFinishLight) -> Image {
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: 16, height: 1, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        finish_light_bytes(light),
+        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::default(),
+    )
 }
 
 fn install_finish_light(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route, full: bool)
@@ -1086,6 +1113,8 @@ pub fn install(
             Err(error) => eprintln!("source vehicle finish unavailable: {error}"),
         }
     }
+    let light = app.world().get_resource::<SourceFinishLight>().copied().unwrap_or_default();
+    app.world_mut().resource_mut::<Assets<Image>>().insert(FINISH_LIGHT.id(), finish_light_image(&light))?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -1165,15 +1194,29 @@ fn update_disc_heat(
 /// The overlay draws its part's mesh in the part's frame, so it takes the
 /// part's bounds: a dented part's vertices stream without a change event
 /// (mesh_stream::replace), which would leave Bevy's bounds of the overlay at
-/// the undented mesh.
+/// the undented mesh. The overlay carries `NoAutoAabb`: Bevy would otherwise
+/// walk every vertex of the part's mesh again each time the overlay's
+/// material changes, which the timeline light does every frame while the
+/// clock runs (backlog row 173). A new overlay, or one given the part's new
+/// mesh, takes the bounds here too.
 #[allow(clippy::type_complexity)]
 fn follow_bounds(
-    parts: Query<(&bevy::camera::primitives::Aabb, &HasOverlay), (Changed<bevy::camera::primitives::Aabb>, Without<OverlayOf>)>,
-    mut overlays: Query<&mut bevy::camera::primitives::Aabb, With<OverlayOf>>,
+    mut commands: Commands,
+    parts: Query<
+        (&bevy::camera::primitives::Aabb, &HasOverlay),
+        (Or<(Changed<bevy::camera::primitives::Aabb>, Changed<HasOverlay>, Changed<Mesh3d>)>, Without<OverlayOf>),
+    >,
+    mut overlays: Query<Option<&mut bevy::camera::primitives::Aabb>, With<OverlayOf>>,
 ) {
     for (bounds, has) in &parts {
-        if let Ok(mut overlay) = overlays.get_mut(has.0) {
-            overlay.set_if_neq(*bounds);
+        match overlays.get_mut(has.0) {
+            Ok(Some(mut overlay)) => {
+                overlay.set_if_neq(*bounds);
+            }
+            Ok(None) => {
+                commands.entity(has.0).insert(*bounds);
+            }
+            Err(_) => {}
         }
     }
 }
@@ -1376,6 +1419,7 @@ fn follow(
                         detail_map.is_some() && controls.source_surface == Some(SourceSurface::Disc),
                     )),
                     detail_map,
+                    finish_light: FINISH_LIGHT,
                     // Glass takes only the floors (its occlusion term has no
                     // map, so only the shadow floor acts).
                     paint: controls.paint.map_or(
@@ -1425,6 +1469,7 @@ fn follow(
                     .spawn((
                         OverlayOf,
                         components,
+                        bevy::camera::visibility::NoAutoAabb,
                         Transform::default(),
                         Visibility::Inherited,
                         NotShadowCaster,
@@ -1547,6 +1592,46 @@ mod tests {
         *app.world_mut().get_mut::<Aabb>(part).unwrap() = dented;
         app.update();
         assert_eq!(app.world().get::<Aabb>(child), Some(&dented));
+    }
+
+    #[test]
+    fn the_shared_finish_light_keeps_every_float_exactly() {
+        let light = SourceFinishLight {
+            sun: Vec4::new(1.25, 0.7, 1e-7, 0.5),
+            back: Vec4::new(0.031_25, -0.0, 3.4e38, 1.),
+            ambient: Vec4::new(0.1, 0.2, 0.3, 0.),
+            direction: Vec4::new(-0.6, 0.48, 0.64, 1.),
+        };
+        let image = finish_light_image(&light);
+        let bytes = image.data.as_deref().unwrap();
+        assert_eq!(bytes.len(), 64);
+        // Each texel's unorm channels round back to the same bytes (the
+        // shader's pack4x8unorm), so the words keep their exact bits.
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|texel| {
+                let unorm = texel.iter().map(|&b| f32::from(b) / 255.);
+                unorm.enumerate().fold(0, |word, (i, c)| word | (((c * 255. + 0.5).floor() as u32) << (8 * i)))
+            })
+            .collect();
+        let rows = [light.sun, light.back, light.ambient, light.direction];
+        let expected: Vec<u32> = rows.iter().flat_map(|r| r.to_array()).map(f32::to_bits).collect();
+        assert_eq!(words, expected);
+    }
+
+    #[test]
+    fn a_new_overlay_without_bounds_takes_its_parts() {
+        // Overlays carry NoAutoAabb, so Bevy never computes their bounds.
+        use bevy::camera::primitives::Aabb;
+        let mut app = App::new();
+        app.add_systems(Update, follow_bounds);
+        let child = app.world_mut().spawn(OverlayOf).id();
+        let bounds = Aabb::from_min_max(Vec3::new(-1., 0., -2.), Vec3::new(1., 1.5, 2.));
+        app.world_mut().spawn((HasOverlay(child), bounds));
+        app.update();
+        assert_eq!(app.world().get::<Aabb>(child), Some(&bounds));
     }
 
     #[test]

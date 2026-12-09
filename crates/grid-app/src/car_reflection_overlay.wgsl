@@ -75,6 +75,9 @@ struct OverlayIndices {
     normal_low_sampler: u32,
     detail: u32,
     detail_sampler: u32,
+    // Binding 16 is the constants array, not an index-table resource.
+    unused_16: u32,
+    finish_light: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage> overlay_indices: array<OverlayIndices>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(16) var<storage> overlay_constants: array<OverlayConstants>;
@@ -92,6 +95,7 @@ struct OverlayIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var packed_validity: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(14) var detail_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(15) var detail_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(17) var finish_light: texture_2d<f32>;
 #ifdef GRID_PAINT_SAVED_BASIS
 #ifdef GRID_PAINT_LOW_BANK
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var paint_normal: texture_2d<f32>;
@@ -195,6 +199,26 @@ fn sun_index() -> u32 {
     return 0u;
 }
 
+// One float of the shared timeline finish light (FINISH_LIGHT): its four
+// bytes are one RGBA8 texel.
+fn finish_light_word(index: u32, i: i32) -> f32 {
+#ifdef BINDLESS
+    let texel = textureLoad(bindless_textures_2d[index], vec2i(i, 0), 0);
+#else
+    let texel = textureLoad(finish_light, vec2i(i, 0), 0);
+#endif
+    return bitcast<f32>(pack4x8unorm(texel));
+}
+
+fn finish_light_row(index: u32, row: i32) -> vec4<f32> {
+    return vec4(
+        finish_light_word(index, 4 * row),
+        finish_light_word(index, 4 * row + 1),
+        finish_light_word(index, 4 * row + 2),
+        finish_light_word(index, 4 * row + 3),
+    );
+}
+
 // The sun's shadow at the fragment, 1 when lit or when no sun casts.
 #ifdef GRID_DAY_SHADOW_MASK
 @group(0) @binding(39) var day_shadow_mask: texture_2d<f32>;
@@ -244,7 +268,21 @@ fn fragment(
     let sun_terms = k.sun_terms;
     let sun_program = k.sun_program;
     let ghost = k.ghost;
-    let source_light = k.source_light;
+    var source_light = k.source_light;
+    if source_light.back.w > 0.0 {
+        // The timeline drives this finish: every overlay reads one light.
+#ifdef BINDLESS
+        let light_index = ix.finish_light;
+#else
+        let light_index = 0u;
+#endif
+        source_light = SourceFinishLight(
+            finish_light_row(light_index, 0),
+            finish_light_row(light_index, 1),
+            finish_light_row(light_index, 2),
+            finish_light_row(light_index, 3),
+        );
+    }
     let authored = source_light.direction.w > 0.0;
     var view_delta = view.world_position.xyz - in.world_position.xyz;
 #ifdef VERTEX_UVS_A

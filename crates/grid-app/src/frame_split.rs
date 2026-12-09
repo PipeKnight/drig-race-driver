@@ -2151,13 +2151,20 @@ mod tests {
         let b = crate::fixed_ticks::thread_cpu_ns().unwrap();
         // Sleeping costs almost no CPU (Windows counts whole ticks of 15.6 ms).
         assert!(b - a < 16_000_000, "{}", b - a);
+        // Spin until the thread has been charged 30 ms of CPU. A fixed wall-clock
+        // spin is not enough on a loaded machine: the scheduler may give the
+        // thread a single 15.6 ms tick of a 60 ms window. The deadline only
+        // catches a clock that never counts the work.
         let from = Instant::now();
         let mut x = 0u64;
-        while from.elapsed().as_millis() < 60 {
-            x = std::hint::black_box(x.wrapping_add(1));
+        let mut c = b;
+        while c - b < 30_000_000 && from.elapsed().as_secs() < 10 {
+            for _ in 0..100_000 {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+            c = crate::fixed_ticks::thread_cpu_ns().unwrap();
         }
-        let c = crate::fixed_ticks::thread_cpu_ns().unwrap();
-        assert!(c - b >= 30_000_000, "{}", c - b);
+        assert!(c - b >= 30_000_000, "{} after {:?}", c - b, from.elapsed());
         // A sample is only compared on its own thread (the hitch line's
         // probes may run on different pool threads).
         let sample = crate::fixed_ticks::ThreadCpu::now().unwrap();
