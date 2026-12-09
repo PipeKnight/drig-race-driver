@@ -199,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1248](log/F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
 | [F1247](log/F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 | [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](log/F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
@@ -258,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1191](log/F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](log/F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
 | [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
-| [F1188](log/F1188.md) | 2026-12-08 | Add the full RecompLauncher format-1 catalogue |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -190,6 +190,25 @@ inputs in the shared player and opponent paths. The verified gaps are
 in the material stage; no change to exposure, renderer defaults or the
 accepted 59-mask suite was made.
 
+The retained native rim and sidewall programs use the interpolated normal
+at its supplied length. The port's authored opaque finish now retains
+that length for colour, Fresnel and reflection shading, while keeping a
+unit normal for the directional shadow receiver and using the saved
+normal-map basis where available. In a survey of installed Lacetti
+LOD1 geometry, **500/620** sidewall and **1,528/3,524** rim triangle
+centroids have an interpolated normal shorter than 0.98. The same
+counts in Supra LOD1 are **360/620** and **344/2,664**. Those lengths
+bound a difference in the shader input; they do not measure screen
+coverage or establish the size of the brightness change.
+
+The matched Lacetti and Supra port close-ups show the largest response
+on the rims, with final RGB8 MAE **0.345 / 0.285** and median luma down
+about **0.21** on each. In the exact Lacetti LOD0 RenderDoc pair, the
+Day mask is byte-identical and the rim/sidewall colour first differs in
+pre-Type2 RGB10A2. Tread, disc and the outer pipe, lip and liner remain
+identical in this view. The registered comparison keeps **56/59** with
+the same accepted exceptions. See [F1248](../log/F1248.md).
+
 #### Shared lighting implementation and rendered qualification
 
 The shared vehicle finish now selects the model and LOD's linear packed

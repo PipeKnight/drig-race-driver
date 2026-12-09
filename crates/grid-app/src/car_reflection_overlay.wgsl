@@ -325,11 +325,11 @@ fn fragment(
     let encoded = textureSample(paint_normal, paint_normal_sampler, uv).rgb;
 #endif
 #endif
-    var geometric = normalize(in.world_normal);
-    if !front {
-        geometric = -geometric;
-    }
-    var n = geometric;
+    let raw_normal = select(-in.world_normal, in.world_normal, front);
+    let geometric = normalize(raw_normal);
+    // The authored opaque programs use the interpolated normal at its saved
+    // length for lighting and reflection. Shadow bias still needs a unit normal.
+    var n = select(geometric, raw_normal, authored);
 #ifdef GRID_PAINT_SAVED_BASIS
     if front && saved_normal.w > 0.5 {
         n = paint_mapped_normal(geometric, encoded, controls.x, basis_t, basis_b, basis_n);

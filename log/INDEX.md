@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1248](F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
 | [F1247](F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 | [F1246](F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
