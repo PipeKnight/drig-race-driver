@@ -72,19 +72,35 @@ Known differences, all AUTHORED or [I]:
 
 Orientation check [V, 27 October 2026]: the camera's image right is U × F, which is the car's left in Bevy's right-handed frame. After the (1 − u) flip the left glass samples the target's right half, so each wing mirror shows its own side and text reads reversed. The head-cam render (`local/cam/render/mirror/head-cam.png`) shows the outer wall on the outer side of the left mirror.
 
-### Glass on a damaged wing mirror (F1223)
+### Glass on a damaged wing mirror (F1223) and broken windows (F1227)
 
 What the original does [D] (`interior_follow_exterior_parts` (0x9E99B0), called with the interior object while interior +0x50 is set):
 - Every frame it copies the node matrix of an exterior part (from 0x8F55C0) onto a cockpit node: `int_door_fl` takes door 0x18, `int_door_fr` door 0x19, `int_reflection_l` wing mirror 0x58 and `int_reflection_r` wing mirror 0x59.
-- It hides `int_reflection_l`/`_r` while its wing mirror is detached (damage record state 4 or 5) or 0x8F5680 returns 2 for it. That value is not interpreted.
-- With the same tests it hides `int_rearview_mirror` and both wipers on window_f 0x51, and the cockpit windows on their exterior window (0x51, 0x52, 0x53, 0x4F, 0x50).
+- It hides `int_reflection_l`/`_r` while its wing mirror is detached (damage record state 4 or 5).
+- It hides these cockpit nodes while their window's state is 2:
+  - `int_rearview_mirror`, `int_wiper_fl`, `int_wiper_fr` and `int_window_f` on window_f 0x51;
+  - `int_window_fl` on 0x52, `int_window_fr` on 0x53, `int_window_bl` on 0x4F and `int_window_br` on 0x50.
+  - `int_rearview_mirror` also hides while 0x51's damage record is detached (state 4 or 5).
+  - `int_reflection_m` has no rule of its own.
+- The window state comes from 0x8F5680. That function searches a window table in the car-damage object: the count is at +0x38BC, and 12-byte entries {part, state, counter} start at +0x38C0. It returns the part's state, or 0 when the part is not in the table.
+  - 0x8F8E70 fills the table with parts 0x4E..0x53 (window b, bl, br, f, fl, fr; the port's `loose_parts::WINDOWS` order), each in state 3.
+  - 0x9001C0 changes a state and 0x900120 broadcasts it as a message of type 0/1/2. Types 1 and 2 are the cracked and smashed glass sounds (AUDIO_RESEARCH 17.2), so state 2 is smashed [I].
+  - The wing mirrors 0x58/0x59 are not in the table, so their glass hides only on detach.
+- `interior_find_nodes` (0x99D490) finds the nodes by their exact id: 0xBAF310 walks the subtree depth-first through 0xBAFF10, and 0xBAEB90 compares ids of equal length. `int_wiper`, `int_wiper_l` or `int_window_f_PIVOT` are not found.
+- Hiding a node hides its whole subtree. In 43 cockpits the slot nodes are the render nodes that hold the draws. In n12, the fallback cockpit (used by `tra`, which has no interior of its own), most slots are parents of a `*_PIVOT` render node, and `int_rearview_mirror` also holds `int_reflection_m`.
 
 The port:
 - The cockpit doors and windows already carry their exterior part's joint name (`int_door_fl` → `door_fl`), so `damage_parts::present` poses them with the exterior part.
 - The side glass is named `reflection_l`/`_r`, which is no damage part. Before this change it stayed at its rest place when the door was loose or the wing mirror was off: the glass looked detached and shifted from its housing (owner report, Lacetti at Milan).
 - `damage_parts::followed` now maps the cockpit glass to `wing_mirror_l`/`_r` when it is posed. It follows the mirror's hinge and its ride on a loose door, and it is hidden while the mirror is detached. The joint name itself is unchanged, so the part layout, hinges and debris are as before. The damage model is unchanged: mirrors still come off.
 - `place_mirror` runs after `damage_parts::Presented`, so the mirror camera takes the glass where it is drawn in that frame.
-- Not ported: hiding the centre mirror, the wipers and the cockpit windows when the windscreen or a window breaks.
+- `cockpit::append` records, for each cockpit joint, the slots on its node and on every node above it (`cockpit::Slots`, by exact id as 0x99D490 finds them). Scene setup attaches them to the cockpit's entities.
+- `damage_parts::cockpit_hidden` applies the rules. It hides a mirror glass whose wing mirror is detached, and any draw whose slot's window is smashed. So a smashed windscreen also takes the centre mirror (n12: with its glass), both wipers and the windscreen. A smashed side or rear window takes only its own pane.
+- The exterior keeps its own rule: a smashed window hides its glass and nothing else. The exterior wipers stay.
+- The port has no detached window state, so the rearview mirror's "0x51 detached" test maps to nothing.
+- The cockpit windows still crack only by their joint name. So n12's nested pivot windows do not take the cracked material.
+
+Diagnostic switch: `[diagnostics] damage_force` or `GRID_DAMAGE_FORCE` (developer builds; [SETTINGS.md](SETTINGS.md)) forces the player car's parts and windows into a damage state from the first tick, as `part=state` pairs separated by commas: `loose`/`detached` for parts and `cracked`/`smashed` for windows (`wing_mirror_l=detached,window_f=smashed`). It replaces only what `damage_parts` reads from the simulation, so every presentation rule runs as for real damage; the simulation is untouched. A forced detached part flies off along the authored debris path.
 
 Checks: in the cockpits of 43 cars, each glass is nearest its own wing mirror (at most 0.15 m from its centre). gto has a left mirror only, ply and stk have no side glass, and n12 is the fallback cockpit with no car model. The before/after images are listed in the log entry.
 

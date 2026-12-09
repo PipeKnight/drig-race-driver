@@ -30,6 +30,47 @@ enum Glass {
     Smashed,
 }
 
+/// Diagnostic damage (AUTHORED, `[diagnostics] damage_force`,
+/// `GRID_DAMAGE_FORCE`): parts and windows of the player car drawn in a
+/// forced state from the first tick, as `part=state` pairs separated by
+/// commas, a part state being `loose` or `detached` and a window state
+/// `cracked` or `smashed` (`wing_mirror_l=detached,window_f=smashed`). It
+/// replaces only what this module reads from the simulation, so every
+/// presentation rule runs as for real damage; the simulation is untouched.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Forced {
+    parts: Vec<(&'static str, State)>,
+    windows: [Glass; 6],
+}
+
+impl Forced {
+    fn parse(spec: &str) -> Result<Forced, String> {
+        let mut forced = Forced::default();
+        for pair in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let (name, state) = pair.split_once('=').ok_or_else(|| format!("{pair}: expected part=state"))?;
+            let (name, state) = (name.trim(), state.trim());
+            if let Some(w) = WINDOWS.iter().position(|(w, _)| *w == name) {
+                forced.windows[w] = match state {
+                    "cracked" => Glass::Cracked,
+                    "smashed" => Glass::Smashed,
+                    _ => return Err(format!("{pair}: a window is cracked or smashed")),
+                };
+            } else if let Some(part) = PARTS.iter().find(|p| **p == name) {
+                let state = match state {
+                    "loose" => State::Loose,
+                    "detached" => State::Detached,
+                    _ => return Err(format!("{pair}: a part is loose or detached")),
+                };
+                forced.parts.retain(|(p, _)| p != part);
+                forced.parts.push((part, state));
+            } else {
+                return Err(format!("{pair}: no such part or window"));
+            }
+        }
+        Ok(forced)
+    }
+}
+
 /// Original 9D12B0 per-triangle rule: compare each triangle's rest normal
 /// with its deformed normal; anchors are four corners and a centre.
 fn glass_state(rest: &[Vec3; 5], moved: &[Vec3; 5], c: &Config, crack_only: bool) -> Glass {
@@ -648,6 +689,8 @@ pub(crate) struct DamageParts {
     last_tick: Option<u64>,
     reset: bool,
     log_zones: bool,
+    /// Diagnostic damage of the player car ([`Forced`]).
+    forced: Forced,
     cracked: BTreeMap<(AssetId<StandardMaterial>, bool), Handle<StandardMaterial>>,
     shard_assets: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
     camera: Option<(usize, Vec3)>,
@@ -763,6 +806,17 @@ pub(crate) fn install(
         last_tick: None,
         reset: false,
         log_zones: crate::settings::diagnostics().damage_zones,
+        forced: match crate::settings::diagnostics().damage_force.as_deref().map(Forced::parse) {
+            Some(Ok(forced)) => {
+                println!("damage_force {forced:?}");
+                forced
+            }
+            Some(Err(error)) => {
+                warn!("damage_force ignored: {error}");
+                Forced::default()
+            }
+            None => Forced::default(),
+        },
         cracked: BTreeMap::new(),
         shard_assets: None,
         replaying: false,
@@ -1000,8 +1054,18 @@ pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>
             );
         }
         // Follow the simulation's part states (9EC9B0 in loose_parts; a
-        // Flashback can also take a part back).
-        for (&name, &state) in &r.parts.states {
+        // Flashback can also take a part back), or the forced ones.
+        let forced = if index == 0 { &damage.forced } else { &Forced::default() };
+        for (w, glass) in car.windows.iter_mut().enumerate() {
+            if forced.windows[w] > *glass {
+                *glass = forced.windows[w];
+            }
+        }
+        let states = r.parts.states.iter().map(|(&name, &state)| (name, state));
+        let states = states
+            .filter(|(name, _)| !forced.parts.iter().any(|(f, _)| f == name))
+            .chain(forced.parts.iter().copied());
+        for (name, state) in states {
             let part = car.parts.entry(name).or_default();
             if part.state == state {
                 continue;
@@ -1119,6 +1183,15 @@ pub(crate) fn followed(interior: bool, joint: &str) -> &str {
     }
 }
 
+/// 9E99B0's hiding of a cockpit draw: its mirror glass while the wing
+/// mirror it follows is detached (`housing_lost`), and every draw in a
+/// [`crate::cockpit::Slots`] slot while that slot's window is smashed: the
+/// centre mirror, the wipers and the windscreen with window 0x51, each side
+/// and rear window with its own [D].
+fn cockpit_hidden(slots: crate::cockpit::Slots, windows: &[Glass; 6], housing_lost: bool) -> bool {
+    housing_lost || slots.panes().any(|w| windows[w] == Glass::Smashed)
+}
+
 /// A part as drawn: its state, swing angle and detached world frame, from
 /// the live part between the last two ticks or from the replayed car.
 fn drawn(
@@ -1165,7 +1238,7 @@ fn present(
 ) {
     let _timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DamageParts);
     // What the view draws of the player car (docs/CAMERA_VIEWS.md "Own car per view").
-    let (cameras, replay, cockpit, interiors) = own;
+    let (cameras, replay, cockpit, interiors, slots) = own;
     let view = crate::camera::own_car(cameras.as_deref(), replay.as_deref(), cockpit.is_some());
     let active = cockpit.as_ref().map_or(&[][..], |c| &c.active[..]);
     let damage = &mut *damage;
@@ -1403,7 +1476,7 @@ fn present(
         let carried = carrier
             .and_then(|door| drawn(car, replayed_car, door, alpha).map(|p| (door, p)))
             .filter(|(_, p)| p.0 == State::Loose && own.is_none());
-        // 9E99B0 hides a cockpit mirror glass while its wing mirror is off.
+        // Its wing mirror is off: the cockpit mirror glass keeps its frame.
         let lost_housing = name != joint.0 && own.is_some_and(|(state, ..)| state == State::Detached);
         let model = match (own, carried) {
             _ if lost_housing => None,
@@ -1430,9 +1503,12 @@ fn present(
         }
         let window = WINDOWS.iter().position(|(w, _)| *w == name);
         let glass = window.map_or(Glass::Intact, |w| car.windows[w]);
-        let hidden = glass == Glass::Smashed
-            || lost_housing
-            || (index == 0 && !view.shows(interior, name, active));
+        let broken = if interior {
+            cockpit_hidden(slots.get(entity).copied().unwrap_or_default(), &car.windows, lost_housing)
+        } else {
+            glass == Glass::Smashed
+        };
+        let hidden = broken || (index == 0 && !view.shows(interior, name, active));
         let target = if hidden {
             Visibility::Hidden
         } else {
@@ -1548,6 +1624,7 @@ type OwnCarView<'w, 's> = (
     Option<Res<'w, crate::replay::Replay>>,
     Option<Res<'w, crate::cockpit::Cockpit>>,
     Query<'w, 's, (), With<crate::cockpit::InteriorPart>>,
+    Query<'w, 's, &'static crate::cockpit::Slots>,
 );
 type PartQuery<'w, 's> = Query<
     'w,
@@ -1685,7 +1762,7 @@ mod tests {
         let model=ModelDamage {config:config(),shards:BTreeMap::new(),images:None,textures:Default::default(),layout:Some(Layout {
             bounds:BTreeMap::new(),windows:[None;6],lights:vec![(vec!["light_brake_pod_bl".into(),"light_brake_glass_bl".into()],Vec3::ZERO),(vec!["light_pod_fl".into()],Vec3::ZERO)]
         })};
-        let mut damage=DamageParts {models:vec![model],car_model:vec![0,0],cars:vec![CarDamage {lights:vec![true,false],..Default::default()},CarDamage::default()],last_tick:None,reset:false,log_zones:false,cracked:BTreeMap::new(),shard_assets:None,camera:None,replaying:false,world_placed:Vec::new()};
+        let mut damage=DamageParts {models:vec![model],car_model:vec![0,0],cars:vec![CarDamage {lights:vec![true,false],..Default::default()},CarDamage::default()],last_tick:None,reset:false,log_zones:false,forced:Forced::default(),cracked:BTreeMap::new(),shard_assets:None,camera:None,replaying:false,world_placed:Vec::new()};
         assert!(damage.light_smashed(0,"light_brake_pod_bl"));assert!(damage.light_smashed(0,"light_brake_glass_bl"));
         // Source cluster ordinal is compacted away here; actual semantic membership is authoritative.
         let member=crate::lamp_signals::runtime::member("x2_light_brake_pod_bl",2).unwrap();
@@ -2093,6 +2170,51 @@ mod tests {
         assert_eq!(followed(true, &joint("int_window_fr")), "window_fr");
         assert_eq!(followed(false, "reflection_l"), "reflection_l");
         assert_eq!(followed(false, &Joint::new("x0_wing_mirror_l").0), "wing_mirror_l");
+    }
+
+    #[test]
+    fn cockpit_draws_hide_as_9e99b0_hides_them() {
+        let slot = |id: &'static str| crate::cockpit::Slots::on_path([id.as_bytes()]);
+        let pane = |name| WINDOWS.iter().position(|(w, _)| *w == name).unwrap();
+        let broken = |name, glass| {
+            let mut windows = [Glass::Intact; 6];
+            windows[pane(name)] = glass;
+            windows
+        };
+        let intact = [Glass::Intact; 6];
+        // A mirror glass goes with its detached wing mirror, whatever the glass.
+        assert!(cockpit_hidden(crate::cockpit::Slots::default(), &intact, true));
+        assert!(!cockpit_hidden(crate::cockpit::Slots::default(), &intact, false));
+        // The windscreen takes the centre mirror, both wipers and itself.
+        for id in ["int_rearview_mirror", "int_wiper_fl", "int_wiper_fr", "int_window_f"] {
+            assert!(cockpit_hidden(slot(id), &broken("window_f", Glass::Smashed), false), "{id}");
+            assert!(!cockpit_hidden(slot(id), &broken("window_f", Glass::Cracked), false), "{id}");
+            assert!(!cockpit_hidden(slot(id), &broken("window_fl", Glass::Smashed), false), "{id}");
+        }
+        // A side or rear window takes only itself.
+        for (id, window) in [("int_window_fl", "window_fl"), ("int_window_fr", "window_fr"), ("int_window_bl", "window_bl"), ("int_window_br", "window_br")] {
+            assert!(cockpit_hidden(slot(id), &broken(window, Glass::Smashed), false), "{id}");
+            assert!(!cockpit_hidden(slot(id), &broken("window_f", Glass::Smashed), false), "{id}");
+        }
+        // No slot (the dash, a wing mirror glass, the rear window 0x4E has no
+        // cockpit slot): smashed glass hides nothing.
+        let all = [Glass::Smashed; 6];
+        assert!(!cockpit_hidden(crate::cockpit::Slots::default(), &all, false));
+        assert!(!cockpit_hidden(slot("int_reflection_l"), &all, false));
+    }
+
+    #[test]
+    fn forced_damage_reads_parts_and_windows() {
+        let forced = Forced::parse(" wing_mirror_l=detached, window_f=smashed,door_fl=loose,window_bl=cracked,door_fl=detached ").unwrap();
+        assert_eq!(forced.parts, [("wing_mirror_l", State::Detached), ("door_fl", State::Detached)]);
+        let pane = |name| WINDOWS.iter().position(|(w, _)| *w == name).unwrap();
+        assert_eq!(forced.windows[pane("window_f")], Glass::Smashed);
+        assert_eq!(forced.windows[pane("window_bl")], Glass::Cracked);
+        assert_eq!(forced.windows[pane("window_fr")], Glass::Intact);
+        assert_eq!(Forced::parse("").unwrap(), Forced::default());
+        for bad in ["wing_mirror_l", "wing_mirror_l=smashed", "window_f=detached", "roof=detached"] {
+            assert!(Forced::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

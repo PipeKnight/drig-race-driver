@@ -53,7 +53,57 @@ pub struct Cockpit {
     /// The gear and handbrake reaches (docs/COCKPIT.md "Gear and
     /// handbrake"), when the car has a `vehicle_interior` row and a driver.
     pub reach: Option<crate::reach::Reach>,
+    /// The 9E99B0 slots of each cockpit joint (`interior/<node id>`) that
+    /// sits in one ([`Slots`]).
+    pub slots: BTreeMap<String, Slots>,
     surface: surface::Prepared,
+}
+
+/// The cockpit nodes 9E99B0 hides when glass breaks: 0x99D490 finds each by
+/// its exact id (0xBAF310 -> 0xBAFF10 depth-first, 0xBAEB90 equal names) and
+/// hiding a node hides its subtree [D]. Each slot names the window record
+/// (0x4E..0x53, `loose_parts::WINDOWS`) whose smashed state (8F5680 state 2)
+/// hides it. 9E99B0 also hides `int_rearview_mirror` while window 0x51's
+/// part record is detached (states 4, 5); the port has no detached window,
+/// so only the smashed state applies here.
+pub const SLOTS: [(&str, &str); 8] = [
+    ("int_rearview_mirror", "window_f"),
+    ("int_wiper_fl", "window_f"),
+    ("int_wiper_fr", "window_f"),
+    ("int_window_f", "window_f"),
+    ("int_window_fl", "window_fl"),
+    ("int_window_fr", "window_fr"),
+    ("int_window_bl", "window_bl"),
+    ("int_window_br", "window_br"),
+];
+
+/// The [`SLOTS`] a cockpit draw sits in: its own node or any node above it
+/// (n12 nests `int_wiper_fl_PIVOT` below `int_wiper_fl`, and
+/// `int_reflection_m` below `int_rearview_mirror`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Slots(u8);
+
+impl Slots {
+    /// The slots among node ids from a draw's node up to the root.
+    pub fn on_path<'a>(ids: impl IntoIterator<Item = &'a [u8]>) -> Slots {
+        Slots(ids.into_iter().fold(0, |bits, id| {
+            SLOTS.iter().position(|(name, _)| name.as_bytes() == id).map_or(bits, |s| bits | 1 << s)
+        }))
+    }
+
+    /// The window records (indices into `loose_parts::WINDOWS`) whose
+    /// smashed glass hides this draw.
+    pub fn panes(self) -> impl Iterator<Item = usize> {
+        SLOTS.iter().enumerate().filter(move |(s, _)| self.0 & 1 << s != 0).filter_map(|(_, (_, window))| {
+            grid_tools::loose_parts::WINDOWS.iter().position(|(w, _)| w == window)
+        })
+    }
+}
+
+/// The [`Slots`] of `node` and the nodes above it.
+fn slots_of(tree: &pssg::Tree, node: usize) -> Slots {
+    let path = std::iter::successors(Some(node), |&n| tree.nodes[n].parent);
+    Slots::on_path(path.filter_map(|n| tree.string(n, b"id").ok()))
 }
 
 /// A cockpit part below a keyed interior node: the node and the part's
@@ -553,6 +603,7 @@ pub(crate) fn append(
     let utf8 = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let (mut parts, mut bindings, mut needed) = (Vec::new(), BTreeMap::new(), BTreeSet::new());
     let (mut skipped, mut triangles) = (0usize, 0usize);
+    let mut slots = BTreeMap::new();
     for d in draws {
         let group = groups.get(d.material).copied().unwrap_or_default();
         let kind = match group.strip_prefix(b"#").unwrap_or(group) {
@@ -600,9 +651,13 @@ pub(crate) fn append(
         {
             a.register(&tree, format!("interior/{}", utf8(d.id)), render, Mat4::from_cols_array(&d.transform))?;
         }
+        let joint = format!("{JOINT}{}", utf8(d.joint));
+        if !slots.contains_key(&joint) && let Some(node) = named(&tree, b"RENDERNODE", d.joint) {
+            slots.insert(joint.clone(), slots_of(&tree, node));
+        }
         parts.push(Part {
             name: format!("interior/{}", utf8(d.id)),
-            joint: format!("{JOINT}{}", utf8(d.joint)),
+            joint,
             material,
             mesh: geometry,
             matrices: vec![anchor * Mat4::from_cols_array(&d.transform)],
@@ -612,6 +667,7 @@ pub(crate) fn append(
     if parts.is_empty() {
         return Err("cockpit without drawable parts".into());
     }
+    slots.retain(|_, s| *s != Slots::default());
     let names: Vec<_> = needed.into_iter().collect();
     let mut images = BTreeMap::new();
     for t in texture::read_named(&tree, &names)? {
@@ -633,13 +689,14 @@ pub(crate) fn append(
     let active: Vec<String> = active.iter().map(|n| n.strip_prefix("x0_").unwrap_or(n).to_string()).collect();
     let steering = animated.as_ref().and_then(|a| a.clip("steering").map(|c| a.duration(c)));
     println!(
-        "cockpit stem={stem} parts={} skipped={skipped} triangles={triangles} textures={} active_nodes={} wheel_parts={} steering_seconds={} animated_parts={}",
+        "cockpit stem={stem} parts={} skipped={skipped} triangles={triangles} textures={} active_nodes={} wheel_parts={} steering_seconds={} animated_parts={} slot_joints={}",
         parts.len(),
         images.len(),
         active.join(","),
         animated.as_ref().map_or(0, |a| a.parts_below("steering_wheel")),
         steering.unwrap_or(0.),
         animated.as_ref().map_or(0, |a| a.parts.len()),
+        slots.len(),
     );
     car.parts.extend(parts);
     car.bindings.extend(bindings);
@@ -678,7 +735,7 @@ pub(crate) fn append(
             r.lengths,
         );
     }
-    Ok(Cockpit { active, anchor, shadow_bounds, interior: animated, dash, driver, reach, surface })
+    Ok(Cockpit { active, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface })
 }
 
 /// The first `kind` element whose id is `id`.
@@ -702,6 +759,27 @@ pub(crate) fn descends(tree: &pssg::Tree, mut node: usize, ancestor: usize) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slots_follow_the_exact_node_names_above_a_draw() {
+        let path = |ids: &[&'static str]| Slots::on_path(ids.iter().map(|id| id.as_bytes()));
+        let window = |name| grid_tools::loose_parts::WINDOWS.iter().position(|(w, _)| *w == name).unwrap();
+        // Every slot names a window record.
+        for (_, w) in SLOTS {
+            window(w);
+        }
+        // A slot node holding its draws, and n12's nested pivot.
+        assert_eq!(path(&["int_wiper_fl", "car_interior"]).panes().collect::<Vec<_>>(), [window("window_f")]);
+        assert_eq!(path(&["int_wiper_fl_PIVOT", "int_wiper_fl", "car_interior"]), path(&["int_wiper_fl"]));
+        // n12's centre mirror glass hides with the mirror that holds it.
+        assert_eq!(path(&["int_reflection_m", "int_rearview_mirror_PIVOT", "int_rearview_mirror"]).panes().collect::<Vec<_>>(), [window("window_f")]);
+        assert_eq!(path(&["int_window_bl"]).panes().collect::<Vec<_>>(), [window("window_bl")]);
+        // Names that are not 0x99D490 slots: other ids, prefixes, the
+        // mirror glass of a wing mirror.
+        for id in ["int_wiper", "int_wiper_l", "int_window_f_PIVOT", "int_reflection_l", "int_reflection_m", "window_f"] {
+            assert_eq!(path(&[id]), Slots::default(), "{id}");
+        }
+    }
 
     #[test]
     fn assisted_wheel_turns_at_most_at_the_rate() {

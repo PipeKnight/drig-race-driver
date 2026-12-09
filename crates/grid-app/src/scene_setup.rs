@@ -83,6 +83,7 @@ pub(crate) fn setup(
         cockpit_surfaces,
         mut windscreens,
     } = geometry;
+    let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
     let cockpit_surfaces = match (cockpit, cockpit_light, cockpit_surfaces) {
         (Some(cockpit), Some(light), Some(mut materials)) =>
             cockpit::surface::prepare(&cockpit, &light, &mut images, &mut materials),
@@ -587,6 +588,9 @@ pub(crate) fn setup(
                     ));
                     if part.material.starts_with("car0/interior/mirror/") {
                         entity.insert(cockpit::MirrorGlass);
+                    }
+                    if let Some(slots) = cockpit_slots.get(&part.joint) {
+                        entity.insert(*slots);
                     }
                 }
                 if part.material == "car0/Tyre Wall"

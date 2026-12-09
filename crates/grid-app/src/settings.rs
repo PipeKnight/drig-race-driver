@@ -76,6 +76,9 @@ pub struct Diagnostics {
     pub damage_zones: bool,
     /// `car,x,y,z`: damage camera.
     pub damage_camera: Option<String>,
+    /// `part=state,...`: the player car's parts and windows drawn in a
+    /// forced damage state (`damage_parts::Forced`).
+    pub damage_force: Option<String>,
     /// Forced texture path for P8 checks: `rgba8` (CPU BC decode) or `etc2`
     /// (private ETC2 cache); `None` picks BC, ETC2, RGBA8 by GPU support.
     pub texture_fallback: Option<String>,
@@ -169,6 +172,7 @@ impl Default for Diagnostics {
             look_back: false,
             damage_zones: false,
             damage_camera: None,
+            damage_force: None,
             texture_fallback: None,
             replay_capture: None,
             flashback_capture: None,
@@ -212,6 +216,7 @@ impl Diagnostics {
             look_back: set("GRID_LOOK_BACK"),
             damage_zones: set("GRID_DAMAGE_ZONES"),
             damage_camera: text("GRID_DAMAGE_CAMERA"),
+            damage_force: text("GRID_DAMAGE_FORCE"),
             texture_fallback: text("GRID_TEXTURE_FALLBACK")
                 .and_then(|v| texture_path("GRID_TEXTURE_FALLBACK", &v).ok().flatten()),
             replay_capture: text("GRID_REPLAY_CAPTURE").and_then(|v| v.parse().ok()),
@@ -253,6 +258,7 @@ impl Diagnostics {
             "look_back" => self.look_back = on(key, value)?,
             "damage_zones" => self.damage_zones = on(key, value)?,
             "damage_camera" => self.damage_camera = text(),
+            "damage_force" => self.damage_force = text(),
             "texture_fallback" => self.texture_fallback = texture_path(key, value)?,
             "replay_capture" => {
                 self.replay_capture = Some(value.parse().map_err(|_| number(key))?)
