@@ -246,7 +246,8 @@ pub(crate) fn drive_tick(
                 .collect();
             opponents.pacing.tick_with_player(
                 &opponents.ai.line,
-                &driving.runtime,
+                &mut driving.runtime,
+                opponents.autopilot.as_mut(),
                 &mut opponents.multi,
                 &mut opponents.drivers,
                 &racing,

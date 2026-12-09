@@ -1171,9 +1171,12 @@ impl Session {
                 let racing: Vec<bool> = (0..race.multi.cars.len())
                     .map(|i| race.multi.retirement(i).is_none())
                     .collect();
+                // The chaos player stands for a human, autopilot mode
+                // included: no AI grips on the player's car.
                 race.pacing.tick_with_player(
                     &self.ai.as_ref().expect("a race has AI data").line,
-                    &self.runtime,
+                    &mut self.runtime,
+                    None,
                     &mut race.multi,
                     &mut race.drivers,
                     &racing,

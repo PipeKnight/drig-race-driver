@@ -171,7 +171,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(1.)
     };
     // GRID_REFERENCE_CAR=k: car k stands in for the human player (it still
-    // drives with the AI and is never paced); the race manager paces the
+    // drives with the AI and its grips, and is never paced); the race manager paces the
     // others with GRID_AI_SETTINGS (grid_tools::ai_pacing::Settings).
     // Without it nothing is paced, as before.
     let reference: Option<usize> = std::env::var("GRID_REFERENCE_CAR")

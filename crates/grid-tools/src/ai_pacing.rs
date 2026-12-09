@@ -589,7 +589,7 @@ impl Field {
 
     /// One manager tick, before the AI drivers update. Writes each driver's
     /// [`crate::ai_driver::Pace`] and returns the vehicle inputs of the AI
-    /// cars (`None` for the human).
+    /// cars (`None` for the human, an AI-driven reference gets its grips).
     pub fn tick(&mut self, line: &Line, cars: &mut [Car<'_>], dt: f32) -> Vec<Option<Output>> {
         self.log.clear();
         self.messages.clear();
@@ -646,10 +646,35 @@ impl Field {
         let mut out = Vec::with_capacity(n);
         for (i, car) in cars.iter_mut().enumerate() {
             let r = &self.records[i];
-            let Some(driver) = car.driver.as_deref_mut().filter(|_| i != self.reference) else {
+            let Some(driver) = car.driver.as_deref_mut() else {
                 out.push(None);
                 continue;
             };
+            if i == self.reference {
+                // An AI-driven reference (the app's autopilot, a headless
+                // GRID_REFERENCE_CAR) gets the vehicle inputs every AI car
+                // of the original drives with: its request grips and the
+                // race-start and off-line grip factor (0x404C90), without
+                // catch-up or events, which are relative to the reference
+                // (AUTHORED: the original's reference is always the human,
+                // who gets neither; audit L30).
+                let factor = if self.manager_on() && car.racing {
+                    grip_factor(
+                        &self.data.choreographer.manager,
+                        speed(car.velocity),
+                        r.distance as f32,
+                        driver.telemetry.front_lateral,
+                        driver.telemetry.curvature,
+                    )
+                } else {
+                    1.
+                };
+                out.push(Some(Output {
+                    torque: torque_factor(1.),
+                    grip: driver.request_grip().map(|g| g * factor),
+                }));
+                continue;
+            }
             driver.pace.a = r.a;
             driver.pace.b = r.b;
             driver.pace.backwards = r.backwards;
@@ -674,11 +699,15 @@ impl Field {
 
     /// [`Self::tick`] for a shared world whose car 0 is the human player held
     /// outside `multi` (grid-app and grid-soak; opponent k-1 drives car k),
-    /// writing the AI cars' vehicle inputs.
+    /// writing the AI cars' vehicle inputs. `pilot` is the AI driver of the
+    /// player's car when an autopilot drives it: the player's car then gets
+    /// the AI grips too.
+    #[allow(clippy::too_many_arguments)]
     pub fn tick_with_player(
         &mut self,
         line: &Line,
-        player: &crate::source_vehicle::Runtime,
+        player: &mut crate::source_vehicle::Runtime,
+        pilot: Option<&mut AiDriver>,
         multi: &mut crate::source_vehicle::multi::MultiRuntime,
         drivers: &mut [AiDriver],
         racing: &[bool],
@@ -692,7 +721,7 @@ impl Field {
             position: at(player),
             velocity: player.velocity(),
             racing: racing[0],
-            driver: None,
+            driver: pilot,
         }];
         for (k, driver) in drivers.iter_mut().enumerate() {
             let c = &multi.cars[k + 1];
@@ -703,8 +732,11 @@ impl Field {
                 driver: Some(driver),
             });
         }
-        let outputs = self.tick(line, &mut cars, dt);
+        let mut outputs = self.tick(line, &mut cars, dt);
         drop(cars);
+        if let Some(o) = outputs[0].take() {
+            player.set_ai_pacing(o.torque, o.grip);
+        }
         for (car, output) in multi.cars.iter_mut().zip(outputs) {
             if let Some(o) = output {
                 car.set_ai_pacing(o.torque, o.grip);
