@@ -46,9 +46,12 @@ as object parts with UV1 and vertex colour; a PostStartup system swaps their mat
 light-shaft one (alpha-blended, unlit, no depth write, two-sided for `god_rays.fx`). The float
 audit skips them: they hang in the air by design.
 
+The shader reads each draw's world origin from Bevy's mesh instance. That origin sets the dust
+phase and the camera-space fade for the whole card. Thus two cards sharing a material can have
+different dust phases, and a card does not fade according to each pixel's distance to the eye.
+Material attachment precedes static batching, so the batcher cannot bake away these instance origins.
+
 AUTHORED:
-- the distance fade uses the pixel's distance, not the card origin's view depth;
-- the dust has no per-card phase (`origin.x * origin.z / 11`);
 - `timer` is seconds; the near-plane fade assumes a 0.5 m near plane;
 - the colour is used as linear HDR before the port's tone mapping;
 - the texture's green and blue are re-encoded from the sRGB upload.

@@ -1,9 +1,9 @@
 //! The original's light-shaft cards (`god_rays.fx`, `god_rays_single_sided.fx`;
 //! docs/LIGHT_SHAFTS.md): `object_light_shafts` programs' arithmetic on the
 //! saved constants, the card texture's alpha/green/blue, lighting.xml's
-//! `lightShaft_*` and `backlight_suncolour`. AUTHORED: the fade distance is
-//! the pixel's (the original's is the card origin's), the dust has no
-//! per-card phase, timer is seconds, and the colour is used as linear HDR.
+//! `lightShaft_*` and `backlight_suncolour`. The card's world origin
+//! sets its dust phase and view-depth fade. AUTHORED: timer is seconds,
+//! and the colour is used as linear HDR.
 use bevy::{
     asset::uuid_handle,
     mesh::MeshVertexBufferLayoutRef,
@@ -50,7 +50,7 @@ impl MaterialExtension for Shaft {
 }
 
 #[derive(Resource)]
-struct Source {
+pub(crate) struct Source {
     // Material name -> (extension, two-sided).
     materials: BTreeMap<String, (Shaft, bool)>,
 }
@@ -107,7 +107,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn 
     Ok(())
 }
 
-fn attach(
+pub(crate) fn attach(
     mut commands: Commands,
     source: Res<Source>,
     query: Query<(Entity, &super::track_surface::SourcePart, &MeshMaterial3d<StandardMaterial>)>,

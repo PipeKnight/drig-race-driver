@@ -61,6 +61,8 @@ pub fn install(app: &mut App) {
             merge::<crate::mapped_ornament::ambient_main::AmbientMaterial>)
             .chain()
             .after(crate::track_surface::attach)
+            // Shaft shading requires each card's original instance transform.
+            .after(crate::light_shafts::attach)
             .after(crate::mapped_ornament::attach)
             .after(crate::mapped_ornament::ambient_main::attach),
     )

@@ -5,6 +5,7 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::main_pass_post_lighting_processing,
     pbr_bindings::{base_color_texture, base_color_sampler},
+    mesh_functions::get_world_from_local,
     mesh_view_bindings as view_bindings,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> colour: vec4<f32>;
@@ -22,7 +23,9 @@ fn raw(uv: vec2<f32>) -> vec4<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, front);
-    let dust_uv = in.uv_b + view_bindings::globals.time * motion.xy;
+    let origin = get_world_from_local(in.instance_index)[3];
+    let dust_time = view_bindings::globals.time + origin.x * origin.z / 11.0;
+    let dust_uv = in.uv_b + dust_time * motion.xy;
     let dust = raw(dust_uv);
     let shape = raw(in.uv);
     let rgb = (dust.g * 0.3 + 1.0) * colour.rgb;
@@ -30,12 +33,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let mixed = mix(shape.a, dust.g, strength * shape.a * 0.5);
     let smoke = raw(controls.z * vec2<f32>(in.uv.x, dust_uv.x));
     let body = mix(mixed, smoke.b, strength * mixed);
-    // Vertex program: fade from start to end distance (smoothstep), and by
-    // how squarely the card faces the eye, times vertex alpha.
+    // The D3D view depth is positive in front of the camera; Bevy's is negative.
+    // The whole card uses the same fade, even if its vertices span the range.
+    let depth = -(view_bindings::view.view_from_world * origin).z;
+    let s = clamp((depth - motion.z) / (motion.w - motion.z), 0.0, 1.0);
+    let fade = 1.0 - s * s * (3.0 - 2.0 * s);
     let offset = in.world_position.xyz - view_bindings::view.world_position;
     let distance = length(offset);
-    let s = clamp((distance - motion.z) / (motion.w - motion.z), 0.0, 1.0);
-    let fade = 1.0 - s * s * (3.0 - 2.0 * s);
     let facing = abs(dot(normalize(in.world_normal), offset / distance));
     // Pixel program: half the D3D depth z/w (near plane 0.5 m, AUTHORED).
     let near = 0.5 * clamp(1.0 - 0.5 / distance, 0.0, 1.0);

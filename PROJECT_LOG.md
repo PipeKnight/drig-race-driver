@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1297](log/F1297.md) | 2026-12-09 | Restore the placed light shaft phase and fade |
 | [F1296](log/F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |
 | [F1295](log/F1295.md) | 2026-12-10 | Identify the head-cam colour writers and sample the native dispatch gate |
 | [F1294](log/F1294.md) | 2026-12-10 | Delete the D:\backup copies of the HSE evidence ZIPs |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1240](log/F1240.md) | 2026-12-09 | Audit racing material coverage and restore the rear cockpit shell |
 | [F1239](log/F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
 | [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
-| [F1237](log/F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
