@@ -102,7 +102,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
 - Per-wheel brake heat drives positive disc emission. The owner selected a cap of **0.50** at 500 °C, recorded under [intentional differences](docs/FIDELITY_BACKLOG.md#intentional-differences-from-the-original). The matched Lacetti LOD1 replay verifies the stronger glow with Enhanced + Type2 and the same **56/59** registered masks. Exact native Lacetti chase coverage remains open.
-- Desktop playable races default to Enhanced rendering with [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md), including track/camera/time-specific tint, bloom and vignette. Hosted normal and native DLAA windows and direct Supra/Jarama and Lacetti/Le Mans runs verify the default. The original 59-region gate stays at **56/59**. Explicit Baseline comparisons and the mobile performance preset remain available.
+- The installed Windows prototype and portable copy (`431ef74b`, EXE `3e2d606b5012`) default to Enhanced rendering with [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md), including track/camera/time-specific tint, bloom and vignette. Hosted normal and native DLAA windows and direct Supra/Jarama and Lacetti/Le Mans runs verify the default on the installed EXE. The original 59-region gate stays at **56/59**. Explicit Baseline comparisons and the mobile performance preset remain available.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
 - G411 verifies native stock Lacetti antenna ownership in opaque and depth/motion. Purchased aerials include both zero and positive reflection responses. See [thin antenna](docs/ANTENNA_TEMPORAL.md).
 - G410 restores authored normals on the nonreflective DXT5 infield family. The purchased loader and matched Washington runtime pass. See [track surface](docs/SKY.md).
@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1235](log/F1235.md) | 2026-12-09 | Install and verify Enhanced Type2 desktop playable |
 | [F1234](log/F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](log/F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
 | [F1232](log/F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1178](log/F1178.md) | 2026-12-07 | RecompLauncher achievements: owner instruction |
 | [F1177](log/F1177.md) | 2026-12-07 | Markdown files with NUL bytes render as plain text on GitHub |
 | [F1176](log/F1176.md) | 2026-12-07 | c2scope wall pass on n18-n220, decomp.fun submitted |
-| [F1175](log/F1175.md) | 2026-12-02 | Start local circuit race achievements |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
