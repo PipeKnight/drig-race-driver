@@ -11,9 +11,8 @@
 //!   cars it can race; Race and Time Trial (the launchers' events) are
 //!   AUTHORED entries. Opponents and Direction rows are AUTHORED; the
 //!   panel is the pause menu's AUTHORED look.
-//! - Difficulty and Grid Position are the original's Race Options items
-//!   (`f_m_event_options` [D], docs/SCREEN_FLOW.md section 3). DRIG shows
-//!   them here, before the race process builds its grid.
+//! - Difficulty, Grid Position and Driver Assists are on a separate Race
+//!   Options page (`f_m_event_options` [D]) before the race builds its grid.
 //! - The choice is saved in `<data dir>/settings.ini` `[event]` (read only
 //!   here, so the launchers' profiles are unaffected) and written as a
 //!   settings profile `<data dir>/event-menu.ini` equal to the launchers'
@@ -780,15 +779,19 @@ pub enum Row {
     Direction,
     Difficulty,
     Grid,
+    DriverAids,
+    Advanced,
     Continue,
+    GoToRace,
     /// The first row while a new DRIG version is known (update.rs).
     Update,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Continue: start this event.
-    Go(Choice),
+    /// Go To Race or launch the live video/performance settings.
+    Go { choice: Choice, live_options: bool },
+    SaveAids(grid_tools::source_vehicle::assists::Assists),
     /// Yes on the exit prompt (Back, then Yes): close the game.
     Quit,
     /// Back under the main menu ([`UNDER_MAIN_MENU`]): leave to it, no prompt.
@@ -799,11 +802,22 @@ pub enum Command {
     UpdateAnswer(bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Selection,
+    Options,
+    DriverAids,
+}
+
 /// The menu's state: the catalog, the current choice and the cursor.
 #[derive(Resource, Clone, Debug)]
 pub struct Menu {
     pub catalog: Catalog,
     pub choice: Choice,
+    page: Page,
+    aids: crate::front_end::DriverAids,
+    live_options: bool,
+    selection_cursor: usize,
     cursor: usize,
     repeat: Repeat,
     /// Menu widget sounds of the last steps (hud_sound::menu_cue).
@@ -853,6 +867,10 @@ impl Menu {
         Self {
             catalog,
             choice,
+            page: Page::Selection,
+            aids: crate::front_end::DriverAids::new(Default::default()),
+            live_options: true,
+            selection_cursor: 0,
             // Continue, like the original's `active_default` race buttons.
             cursor: 0,
             repeat: Repeat::default(),
@@ -877,11 +895,24 @@ impl Menu {
             .expect("the choice's type is in the catalog")
     }
 
-    /// The original's button order (discipline, car, location, route,
-    /// laps), then the AUTHORED rows, the original's Race Options
-    /// (difficulty, grid position) and Continue.
+    /// Rows of the selection or options page; Driver Assists has its own view.
     pub fn rows(&self) -> Vec<Row> {
         let t = self.kind();
+        if self.page == Page::Options {
+            let mut rows = Vec::new();
+            if t.kind != Kind::TimeTrial {
+                rows.push(Row::Difficulty);
+            }
+            if has_grid(t.kind) {
+                rows.push(Row::Grid);
+            }
+            rows.push(Row::DriverAids);
+            if self.live_options {
+                rows.push(Row::Advanced);
+            }
+            rows.push(Row::GoToRace);
+            return rows;
+        }
         let mut rows = Vec::new();
         if self.update_row.is_some() {
             rows.push(Row::Update);
@@ -902,12 +933,6 @@ impl Menu {
         }
         if t.directions {
             rows.push(Row::Direction);
-        }
-        if t.kind != Kind::TimeTrial {
-            rows.push(Row::Difficulty);
-        }
-        if has_grid(t.kind) {
-            rows.push(Row::Grid);
         }
         rows.push(Row::Continue);
         rows
@@ -983,18 +1008,22 @@ impl Menu {
             }
             Row::Direction => c.subroute = 1 - c.subroute.min(1),
             Row::Difficulty => {
-                let levels: Vec<usize> = (0..difficulties).collect();
-                c.difficulty = step_in(&levels, &c.difficulty, right);
+                c.difficulty = if right {
+                    (c.difficulty + 1).min(difficulties - 1)
+                } else {
+                    c.difficulty.saturating_sub(1)
+                };
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::Continue | Row::Update => {}
+            Row::DriverAids | Row::Advanced | Row::Continue | Row::GoToRace | Row::Update => {}
         }
     }
 
     /// Shows, changes or removes the update row; the cursor stays on its row.
     pub(crate) fn set_update(&mut self, text: Option<String>) {
         if text.is_some() != self.update_row.is_some() {
-            self.cursor = if text.is_some() { self.cursor + 1 } else { self.cursor.saturating_sub(1) };
+            let cursor = if self.page == Page::Selection { &mut self.cursor } else { &mut self.selection_cursor };
+            *cursor = if text.is_some() { *cursor + 1 } else { cursor.saturating_sub(1) };
         }
         self.update_row = text;
     }
@@ -1008,11 +1037,16 @@ impl Menu {
     /// One frame of input; queues its widget sound in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
         let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
+        let (page, aids, aid_row) = (self.page, self.aids.values, self.aids.focused());
         let command = self.navigate(nav);
         let side = self.exit_prompt.is_none()
-            && !matches!(self.rows().get(self.cursor), Some(Row::Continue | Row::Update));
-        let place = command.is_some() || prompt.is_some() != self.exit_prompt.is_some();
-        let cue = crate::hud_sound::menu_cue(&nav, place, self.cursor != cursor || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b), self.choice != choice, side);
+            && (self.page == Page::DriverAids
+                || !matches!(self.rows().get(self.cursor), Some(Row::Continue | Row::GoToRace | Row::Update)));
+        let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
+        let moved = self.cursor != cursor
+            || self.aids.focused() != aid_row
+            || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b);
+        let cue = crate::hud_sound::menu_cue(&nav, place, moved, self.choice != choice || self.aids.values != aids, side);
         self.sounds.extend(cue);
         self.sounds.extend(crate::hud_sound::overlay_cue(prompt.is_some(), self.exit_prompt.is_some()));
         command
@@ -1040,6 +1074,18 @@ impl Menu {
             }
             return None;
         }
+        if self.page == Page::DriverAids {
+            if self.aids.step(nav) {
+                self.page = Page::Options;
+                return self.aids.changed().then_some(Command::SaveAids(self.aids.values));
+            }
+            return None;
+        }
+        if nav.back && self.page == Page::Options {
+            self.page = Page::Selection;
+            self.cursor = self.selection_cursor.min(self.rows().len() - 1);
+            return None;
+        }
         let rows = self.rows();
         let n = rows.len();
         self.cursor = self.cursor.min(n - 1);
@@ -1056,14 +1102,10 @@ impl Menu {
             self.cursor = self.rows().iter().position(|r| *r == row).unwrap_or(0);
         }
         if nav.select {
-            if row == Row::Continue {
-                return Some(Command::Go(self.choice.clone()));
+            if self.page == Page::Selection && row != Row::Update {
+                return self.select(Row::Continue);
             }
-            if row == Row::Update {
-                return Some(Command::Update);
-            }
-            // Select on a value row moves on, towards Continue.
-            self.cursor = (self.cursor + 1).min(n - 1);
+            return self.select(row);
         }
         // The top screen: Back asks before the game closes. Under the main
         // menu Race Day is one of its pages: Back returns there.
@@ -1076,18 +1118,41 @@ impl Menu {
         None
     }
 
+    fn select(&mut self, row: Row) -> Option<Command> {
+        match row {
+            Row::Continue => {
+                self.selection_cursor = self.cursor;
+                self.page = Page::Options;
+                self.cursor = self.rows().len() - 1;
+            }
+            Row::DriverAids => {
+                self.aids = crate::front_end::DriverAids::new(self.aids.values);
+                self.page = Page::DriverAids;
+            }
+            Row::GoToRace | Row::Advanced => {
+                return Some(Command::Go { choice: self.choice.clone(), live_options: row == Row::Advanced });
+            }
+            Row::Update => return Some(Command::Update),
+            _ => self.cursor = (self.cursor + 1).min(self.rows().len() - 1),
+        }
+        None
+    }
+
     /// Mouse: a click selects a row; a click on the selected row changes it
     /// to the next value, or on Continue starts the event.
     pub fn click(&mut self, index: usize) -> Option<Command> {
         let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
+        let (page, aids, aid_row) = (self.page, self.aids.values, self.aids.focused());
         let command = self.pick(index);
         let nav = Nav {
             select: true,
             ..default()
         };
-        let place = command.is_some() || prompt.is_some() != self.exit_prompt.is_some();
-        let moved = self.cursor != cursor || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b);
-        let cue = crate::hud_sound::menu_cue(&nav, place, moved, self.choice != choice, false);
+        let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
+        let moved = self.cursor != cursor
+            || self.aids.focused() != aid_row
+            || prompt.zip(self.exit_prompt).is_some_and(|(a, b)| a != b);
+        let cue = crate::hud_sound::menu_cue(&nav, place, moved, self.choice != choice || self.aids.values != aids, false);
         self.sounds.extend(cue);
         self.sounds.extend(crate::hud_sound::overlay_cue(prompt.is_some(), self.exit_prompt.is_some()));
         command
@@ -1108,17 +1173,18 @@ impl Menu {
             }
             return (index == 1).then_some(Command::Quit);
         }
+        if self.page == Page::DriverAids {
+            self.aids.click(index);
+            return None;
+        }
         let rows = self.rows();
         let row = *rows.get(index)?;
         if self.cursor != index {
             self.cursor = index;
             return None;
         }
-        if row == Row::Continue {
-            return Some(Command::Go(self.choice.clone()));
-        }
-        if row == Row::Update {
-            return Some(Command::Update);
+        if matches!(row, Row::Continue | Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update) {
+            return self.select(row);
         }
         self.change(row, true);
         None
@@ -1148,6 +1214,9 @@ impl Menu {
                 rows,
                 help: "Select: choose    Back: return to the menu".into(),
             };
+        }
+        if self.page == Page::DriverAids {
+            return self.aids.view(labels);
         }
         let rows = self
             .rows()
@@ -1208,15 +1277,26 @@ impl Menu {
                         l("event_options_grid_position_title", "Grid Position"),
                         l(c.grid.label_id(), c.grid.key()),
                     ),
+                    Row::DriverAids => (
+                        l("event_options_driver_aids_button_title", "Driver Assists"),
+                        String::new(),
+                    ),
+                    Row::Advanced => ("Live Video / Performance Options".into(), String::new()),
+                    Row::GoToRace => (
+                        l("event_options_exit_to_race_button_title", "Go To Race"),
+                        String::new(),
+                    ),
                     Row::Continue => (l("raceday_buttontext_to_race", "Continue"), String::new()),
                     Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
                 };
                 (name, value, true, i == self.cursor)
             })
             .collect();
-        let mut help = String::from(
-            "Up/Down choose, Left/Right change, Select on Continue starts the event; Driver Assists follow.",
-        );
+        let mut help = if self.page == Page::Options {
+            "Up/Down choose, Left/Right change, Esc/B returns to Race Day.".to_owned()
+        } else {
+            "Up/Down choose, Left/Right change, Select continues to Race Options.".to_owned()
+        };
         if t.experimental {
             help += " Experimental: some cars of this series cannot race yet.";
         }
@@ -1225,7 +1305,11 @@ impl Menu {
                 " The original's cars of this discipline are not ported yet: ported cars stand in.";
         }
         View {
-            title: l("free_race_menu_screen_title", "Race Day"),
+            title: if self.page == Page::Options {
+                l("event_options_screen_title", "Race Options")
+            } else {
+                l("free_race_menu_screen_title", "Race Day")
+            },
             subtitle: format!("{} - {}", t.label, self.layout().venue),
             rows,
             help,
@@ -1617,7 +1701,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let start = starting_event(&profile.event, crate::settings::data_dir());
     let (first, quick) = quick_start(&catalog, saved(&start));
     let difficulties = unlocked_difficulties(&root, crate::settings::data_dir());
-    let menu = Menu::with_difficulties(catalog, &first, difficulties);
+    let mut menu = Menu::with_difficulties(catalog, &first, difficulties);
+    menu.aids = crate::front_end::DriverAids::new(profile.assists()?);
+    menu.live_options = profile.front_end != Some(false);
     let input_settings = profile.input()?;
     #[cfg(target_os = "android")]
     let touch_screen = crate::android::touch_screen();
@@ -1824,8 +1910,7 @@ struct RowText(usize);
 #[derive(Component)]
 struct Help;
 
-/// The most rows a type shows (Update, Discipline..Route, Laps, Time,
-/// Opponents, Direction, Difficulty, Grid Position, Continue).
+/// Room for every selection row, including the Update row and mod livery.
 const ROWS: usize = 12;
 
 /// The pause menu's panel look (AUTHORED, docs/PAUSE_MENU.md), full screen.
@@ -1909,6 +1994,7 @@ fn update(
     // the daily check, the question once per run, the row.
     crate::update::tick(updates.as_deref(), time.elapsed_secs());
     if let Some(config) = updates.as_deref()
+        && menu.page == Page::Selection
         && menu.exit_prompt.is_none()
         && crate::update::ask_due(config)
     {
@@ -1921,7 +2007,8 @@ fn update(
     menu.repeat = repeat;
     // Escape is both Pause and Menu Back.
     nav.back |= nav.pause;
-    // The player's quick start: Continue once, as the menu shows.
+    // The player's quick start: select the event's Race Options, leaving Go
+    // To Race for the player.
     if let Some(mut quick) = quick
         && !quick.0
         && time.elapsed_secs() >= 0.5
@@ -1944,6 +2031,7 @@ fn update(
         }
     }
     let prompt = menu.exit_prompt.is_some();
+    let page = menu.page;
     let mut command = if auto_quit { Some(Command::Quit) } else { menu.step(nav) };
     for (interaction, row) in &clicks {
         if *interaction == Interaction::Pressed {
@@ -1953,12 +2041,15 @@ fn update(
     if menu.exit_prompt.is_some() != prompt {
         log_line!("drive_event_menu version=1 event=exit_prompt open={}", u8::from(!prompt));
     }
+    if menu.page != page {
+        log_line!("drive_event_menu version=1 event=page page={:?}", menu.page);
+    }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
-        Some(Command::Go(choice)) => {
+        Some(Command::Go { choice, live_options }) => {
             *done = true;
             let kind = menu.kind().kind;
-            match go(&saving, kind, &choice) {
+            match go(&saving, kind, &choice, menu.aids.values, live_options) {
                 Ok(()) => {
                     log_line!(
                         "drive_event_menu version=1 event=go type={} route={} car={} laps={} opponents={} time={} subroute={}",
@@ -1983,6 +2074,12 @@ fn update(
                     warn!("event not started: {error}");
                     log_line!("drive_event_menu version=1 event=go_failed error={error:?}");
                 }
+            }
+        }
+        Some(Command::SaveAids(aids)) => {
+            match crate::settings::save_driver_aids(&saving.settings, &aids) {
+                Ok(()) => log_line!("drive_event_menu version=1 event=save_aids assists={aids}"),
+                Err(error) => warn!("driver aids not saved: {error}"),
             }
         }
         Some(Command::Update) => {
@@ -2028,7 +2125,13 @@ fn update(
 }
 
 /// Saves the choice in `[event]` and writes the event profile.
-fn go(saving: &Saving, kind: Kind, choice: &Choice) -> Result<(), String> {
+fn go(
+    saving: &Saving,
+    kind: Kind,
+    choice: &Choice,
+    aids: grid_tools::source_vehicle::assists::Assists,
+    live_options: bool,
+) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -2044,7 +2147,11 @@ fn go(saving: &Saving, kind: Kind, choice: &Choice) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::settings::write_replacing(&saving.settings, new)
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
-    crate::settings::write_replacing(&saving.profile, profile(kind, choice))
+    let mut race = crate::settings::with_driver_aids(&profile(kind, choice), &aids);
+    if !live_options {
+        race.push_str("\n[front_end]\nshow = off\n");
+    }
+    crate::settings::write_replacing(&saving.profile, race)
         .map_err(|e| format!("{}: {e}", saving.profile.display()))?;
     Ok(())
 }
@@ -2246,7 +2353,10 @@ env PATH=/x
         menu.step(press(|n| n.right = true));
         menu.step(press(|n| n.left = true));
         menu.step(press(|n| n.up = true));
-        assert!(matches!(menu.step(press(|n| n.select = true)), Some(Command::Go(_))));
+        assert_eq!(menu.step(press(|n| n.select = true)), None);
+        assert_eq!(menu.page, Page::Options);
+        assert_eq!(menu.step(press(|n| n.back = true)), None);
+        assert_eq!(menu.page, Page::Selection);
         assert_eq!(menu.step(press(|n| n.back = true)), None);
         assert_eq!(menu.step(press(|n| n.back = true)), None);
         assert_eq!(
@@ -2258,6 +2368,7 @@ env PATH=/x
                 Cue::UdlrMove,
                 Cue::Select,
                 Cue::Back,
+                Cue::Back,
                 Cue::OverlayOn,
                 Cue::Back,
                 Cue::OverlayOff
@@ -2268,7 +2379,8 @@ env PATH=/x
         menu.click(0);
         let last = menu.rows().len() - 1;
         menu.click(last);
-        assert!(menu.click(last).is_some());
+        assert_eq!(menu.click(last), None);
+        assert_eq!(menu.page, Page::Options);
         assert_eq!(menu.sounds, [Cue::UdlrMove, Cue::ItemDiscrete, Cue::UdlrMove, Cue::Select]);
     }
 
@@ -2345,18 +2457,19 @@ env PATH=/x
                 Row::Route,
                 Row::Laps,
                 Row::Opponents,
-                Row::Difficulty,
-                Row::Grid,
                 Row::Continue
             ]
         );
         let view = m.view(&Labels::default());
         assert_eq!(view.title, "Race Day");
         assert!(view.rows.last().unwrap().3);
-        assert_eq!(
-            m.step(press(|n| n.select = true)),
-            Some(Command::Go(m.choice.clone()))
-        );
+        assert_eq!(m.step(press(|n| n.select = true)), None);
+        assert_eq!(m.view(&Labels::default()).title, "Race Options");
+        assert_eq!(m.rows()[m.cursor], Row::GoToRace);
+        assert_eq!(m.step(press(|n| n.select = true)), Some(Command::Go {
+            choice: m.choice.clone(), live_options: false,
+        }));
+        m.step(press(|n| n.back = true));
         // Down wraps to Discipline; Right picks Time Trial, which has no
         // opponents row.
         m.step(press(|n| n.down = true));
@@ -2448,11 +2561,11 @@ env PATH=/x
     #[test]
     fn ninja_is_offered_once_the_career_unlocked_it() {
         let ninja = Choice { difficulty: DIFFICULTIES.len() - 1, ..Choice::default() };
-        // Locked: a saved Ninja falls back to Extreme and the row wraps at five.
+        // Locked: a saved Ninja falls back to Extreme and cannot be raised.
         let mut m = Menu::new(catalog(), &ninja);
         assert_eq!(m.choice.difficulty, OFFERED_DIFFICULTIES - 1);
         m.change(Row::Difficulty, true);
-        assert_eq!(m.choice.difficulty, 0);
+        assert_eq!(m.choice.difficulty, OFFERED_DIFFICULTIES - 1);
         // Unlocked (`Career::unlocked_difficulties` = 6): Ninja stays, runs
         // the AI at ratio 1 and carries over to another type.
         let mut m = Menu::with_difficulties(catalog(), &ninja, DIFFICULTIES.len());
@@ -2462,9 +2575,9 @@ env PATH=/x
         m.change(Row::Discipline, true);
         assert_eq!(m.choice.difficulty, 5);
         m.change(Row::Difficulty, true);
-        assert_eq!(m.choice.difficulty, 0);
-        m.change(Row::Difficulty, false);
         assert_eq!(m.choice.difficulty, 5);
+        m.change(Row::Difficulty, false);
+        assert_eq!(m.choice.difficulty, 4);
         // No career save: five levels.
         let none = std::env::temp_dir().join(format!("drig-no-career-{}", std::process::id()));
         assert_eq!(unlocked_difficulties(Path::new("."), &none), OFFERED_DIFFICULTIES);
@@ -2492,18 +2605,42 @@ env PATH=/x
         for _ in 0..OFFERED_DIFFICULTIES {
             m.change(Row::Difficulty, true);
         }
-        assert_eq!(m.choice.difficulty, 2);
-        m.change(Row::Difficulty, false);
-        m.change(Row::Difficulty, false);
-        m.change(Row::Difficulty, false);
         assert_eq!(m.choice.difficulty, OFFERED_DIFFICULTIES - 1);
+        for _ in 0..OFFERED_DIFFICULTIES {
+            m.change(Row::Difficulty, false);
+        }
+        assert_eq!(m.choice.difficulty, 0);
         // Both carry over to another type and through the saved keys.
         m.change(Row::Discipline, true);
-        assert_eq!(m.choice.difficulty, OFFERED_DIFFICULTIES - 1);
+        assert_eq!(m.choice.difficulty, 0);
         let saved_text = crate::settings::with_keys("", "event", &keys(&m.choice));
         let mut s = crate::settings::Settings::new();
         s.apply(&saved_text, Path::new("d")).unwrap();
         assert_eq!(saved(&s.event), m.choice);
+    }
+
+    #[test]
+    fn options_aids_and_back_keep_the_selection_in_the_same_menu() {
+        let mut m = Menu::new(catalog(), &Choice::default());
+        m.step(press(|n| n.down = true));
+        assert_eq!(m.rows()[m.cursor], Row::Discipline);
+        let choice = m.choice.clone();
+        assert_eq!(m.step(press(|n| n.select = true)), None);
+        let rows = m.rows();
+        assert_eq!(&rows[..3], &[Row::Difficulty, Row::Grid, Row::DriverAids]);
+        m.step(press(|n| n.up = true));
+        m.step(press(|n| n.up = true));
+        assert_eq!(m.rows()[m.cursor], Row::DriverAids);
+        assert_eq!(m.step(press(|n| n.select = true)), None);
+        assert_eq!(m.page, Page::DriverAids);
+        m.step(press(|n| n.right = true));
+        let values = m.aids.values;
+        assert_eq!(values.traction_control.percent(), 0);
+        assert_eq!(m.step(press(|n| n.back = true)), Some(Command::SaveAids(values)));
+        assert_eq!(m.rows()[m.cursor], Row::DriverAids);
+        assert_eq!(m.step(press(|n| n.back = true)), None);
+        assert_eq!(m.rows()[m.cursor], Row::Discipline);
+        assert_eq!(m.choice, choice);
     }
 
     #[test]

@@ -108,10 +108,10 @@ The loading overlay's sounds (`hud_sound::loading_cues`) follow `Fade::loading`:
 
 | Item | Values | Default |
 |---|---|---|
-| Difficulty (`event_options_difficulty_setting_title`) | `difficulty_1..5`: Basic, Normal, Serious, Savage, Extreme; `difficulty_1..6` (adds Ninja) when `unlockedDifficulty` | profile |
+| Difficulty (`event_options_difficulty_setting_title`) | `difficulty_1..5`: Basic, Normal, Serious, Savage, Extreme; `difficulty_1..6` (adds Ninja) when `unlockedDifficulty`; stops at either end (`wrap="false"`) | profile |
 | Grid Position (`event_options_grid_position_title`, `IBGridPositionSelect`) | Front, Middle, Back, Random, pushed in that order at 0x5035D0 | `default_index=3`: Random |
 | Driver Assists | the Driver Aids screen | |
-| Go To Race | | |
+| Go To Race | | selected (`active_default="race"`) |
 
 The free race reads the grid option at 0x5D7630 → 0x5B60F0 ([V], docs/SERIES.md "Grid"): option 1 puts the player at slot n − 1, 2 at n / 2, 3 at `rng(0, n) % n`, anything else at 0; the other cars fill the free slots in order. The Le Mans grid (0x5BDF10, `series::lemans_grid`) uses the same values within the player's class group. The menu index → option value mapping by name (Front 0, Middle 2, Back 1, Random 3) is [I]: the list order is front, middle, back, random, while the option values name back = 1 and middle = 2.
 
@@ -119,11 +119,12 @@ The difficulty's star level sets the AI's ratio `flashback::AI_RATIOS` (0.506 �
 
 ### 3.2 DRIG
 
-- The event menu shows Difficulty and Grid Position after the AUTHORED rows, before Continue (`event_menu.rs`). AUTHORED placement: the original asks on the Race Options screen after the event screen, but DRIG builds the grid before the race process opens its front end, so the choice is made one screen earlier. Labels come from the language file.
-- Back from Race Options for a race selected in Race Day uses the regular hosted
-  or supervised menu return, with the event choice preserved and no driving tick
-  or result submitted. Direct launches without a Race Day parent still ignore Back
-  on that page. Moving the options and Driver Assists to the pre-load page remains open.
+- Race Day shows Difficulty, Grid Position and Driver Assists in Race Options
+  after Continue. Back preserves the selected event and its focus in the same
+  menu. Go To Race writes the configuration before the host or supervisor
+  starts loading; the configured race does not show a second Race Options panel.
+  Live Video / Performance Options retains the race-side panel and its return
+  path (F1242). Direct launches still use their existing options.
 - Difficulty is offered for every event with AI (not Time Trial), levels Basic … Extreme. Ninja is offered once the career save has it unlocked (`Career::unlocked_difficulties`: the top rank's International head-to-head won, CAREER_RESEARCH; F1134). The profile writes `[ai] difficulty = AI_RATIOS[level]`; Normal (0.606) is the launchers' value.
 - Grid Position is offered for the events with a grid of the player's choice: race, series, drift battle, Le Mans and demolition derby. A touge pair keeps the player behind (`grid_position = back`).
 - `[drive] grid_position` takes `front`, `middle`, `back`, `random` or a slot number (`settings::GridOption`). The race places the option with the 0x5B60F0 rule once the field is known; Random draws from the series seed (`GRID_SERIES_SEED`, `[game] series_seed`, else the clock). The Le Mans grid gets the same option value.

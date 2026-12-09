@@ -98,6 +98,104 @@ const AIDS: [(Aid, &str, &str); 4] = [
     ),
 ];
 
+/// The Driver Assists page can edit a setup without a live race. Its caller
+/// owns the surrounding page, settings persistence and application to the car.
+#[derive(Clone, Debug)]
+pub(crate) struct DriverAids {
+    pub(crate) values: Assists,
+    undo: Assists,
+    row: usize,
+}
+
+impl DriverAids {
+    pub(crate) fn new(values: Assists) -> Self {
+        Self { values, undo: values, row: 0 }
+    }
+
+    /// Returns true when Back leaves the page.
+    pub(crate) fn step(&mut self, nav: Nav) -> bool {
+        let n = AIDS.len();
+        if nav.up {
+            self.row = (self.row + n - 1) % n;
+        }
+        if nav.down {
+            self.row = (self.row + 1) % n;
+        }
+        if nav.left || nav.right {
+            let v = &mut self.values;
+            match AIDS[self.row].0 {
+                Aid::Traction => v.traction_control = v.traction_control.step(nav.right),
+                Aid::Brake => v.braking_assist = v.braking_assist.step(nav.right),
+                Aid::Steering => v.stability_control = !v.stability_control,
+                Aid::Gearbox => {
+                    v.transmission = match v.transmission {
+                        Transmission::Automatic => Transmission::Manual,
+                        Transmission::Manual => Transmission::Automatic,
+                    };
+                }
+            }
+        }
+        if nav.button3 {
+            self.values = self.undo;
+        }
+        nav.back
+    }
+
+    pub(crate) fn click(&mut self, row: usize) {
+        if row == self.row {
+            self.step(Nav { right: true, ..default() });
+        } else if row < AIDS.len() {
+            self.row = row;
+        }
+    }
+
+    pub(crate) fn focused(&self) -> usize {
+        self.row
+    }
+
+    pub(crate) fn changed(&self) -> bool {
+        self.values != self.undo
+    }
+
+    pub(crate) fn view(&self, labels: &Labels) -> View {
+        let l = |id: &str| labels.get(id).to_owned();
+        let level = |v: Level| match v.percent() {
+            100 => l("on_off_on"),
+            0 => l("on_off_off"),
+            p => format!("{p}%"),
+        };
+        let v = &self.values;
+        View {
+            title: l("driver_aids_screen_title"),
+            subtitle: match AIDS[self.row].2 {
+                "" => String::new(),
+                id => l(id),
+            },
+            rows: AIDS
+                .iter()
+                .enumerate()
+                .map(|(i, (aid, id, _))| {
+                    let value = match aid {
+                        Aid::Traction => level(v.traction_control),
+                        Aid::Brake => level(v.braking_assist),
+                        Aid::Steering => l(if v.stability_control { "on_off_on" } else { "on_off_off" }),
+                        Aid::Gearbox => l(match v.transmission {
+                            Transmission::Automatic => "transmission_automatic",
+                            Transmission::Manual => "transmission_manual",
+                        }),
+                    };
+                    (l(id), value, true, i == self.row)
+                })
+                .collect(),
+            help: format!(
+                "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
+                l("default_buttontext_back"),
+                l("default_buttontext_undo")
+            ),
+        }
+    }
+}
+
 /// Performance test rows (AUTHORED diagnostics, `perf_test`): On = that part is
 /// drawn, as in the normal game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,9 +463,7 @@ pub struct FrontEnd {
     return_to_race_day: bool,
     item: usize,
     row: usize,
-    pub values: Assists,
-    /// Values on entering Driver Aids (Button3 = Undo).
-    undo: Assists,
+    aids: DriverAids,
     /// The last saved (or loaded) choice.
     saved: Assists,
     repeat: Repeat,
@@ -399,8 +495,7 @@ impl FrontEnd {
             perf: Default::default(),
             auto_rows: None,
             row: 0,
-            values,
-            undo: values,
+            aids: DriverAids::new(values),
             saved: values,
             repeat: Repeat::default(),
             settings: crate::settings::data_dir().join("settings.ini"),
@@ -408,32 +503,18 @@ impl FrontEnd {
         }
     }
 
-    fn change(&mut self, aid: Aid, up: bool) {
-        let v = &mut self.values;
-        match aid {
-            Aid::Traction => v.traction_control = v.traction_control.step(up),
-            Aid::Brake => v.braking_assist = v.braking_assist.step(up),
-            Aid::Steering => v.stability_control = !v.stability_control,
-            Aid::Gearbox => {
-                v.transmission = match v.transmission {
-                    Transmission::Automatic => Transmission::Manual,
-                    Transmission::Manual => Transmission::Automatic,
-                }
-            }
-        }
-    }
-
     /// One frame of menu input; queues its widget sounds in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
-        let before = (self.open, self.screen, self.item, self.row);
-        let values = (self.values, self.video, self.perf);
+        let before = (self.open, self.screen);
+        let cursor_before = (self.item, self.row, self.aids.row);
+        let values = (self.aids.values, self.video, self.perf);
         let command = self.navigate(nav);
         if before.0 {
             let left = before.1 != self.screen
                 || !self.open
                 || matches!(&command, Some(Command::BackToRaceDay));
-            let cursor = (before.2, before.3) != (self.item, self.row);
-            let value = values != (self.values, self.video, self.perf);
+            let cursor = cursor_before != (self.item, self.row, self.aids.row);
+            let value = values != (self.aids.values, self.video, self.perf);
             let side = self.screen != Screen::RaceOptions;
             self.sounds.extend(crate::hud_sound::menu_cue(&nav, left, cursor, value, side));
             if !self.open {
@@ -463,8 +544,7 @@ impl FrontEnd {
                     match ITEMS[self.item].0 {
                         Item::DriverAids => {
                             self.screen = Screen::DriverAids;
-                            self.row = 0;
-                            self.undo = self.values;
+                            self.aids = DriverAids::new(self.aids.values);
                         }
                         Item::Video => {
                             self.screen = Screen::Video;
@@ -477,31 +557,18 @@ impl FrontEnd {
                         }
                         Item::Race => {
                             self.open = false;
-                            return Some(Command::Race(self.values));
+                            return Some(Command::Race(self.aids.values));
                         }
                     }
                 }
                 None
             }
             Screen::DriverAids => {
-                let n = AIDS.len();
-                if nav.up {
-                    self.row = (self.row + n - 1) % n;
-                }
-                if nav.down {
-                    self.row = (self.row + 1) % n;
-                }
-                if nav.left || nav.right {
-                    self.change(AIDS[self.row].0, nav.right);
-                }
-                if nav.button3 {
-                    self.values = self.undo;
-                }
-                if nav.back {
+                if self.aids.step(nav) {
                     self.screen = Screen::RaceOptions;
-                    if self.values != self.saved {
-                        self.saved = self.values;
-                        return Some(Command::Save(self.values));
+                    if self.aids.values != self.saved {
+                        self.saved = self.aids.values;
+                        return Some(Command::Save(self.aids.values));
                     }
                 }
                 None
@@ -569,11 +636,6 @@ impl FrontEnd {
 
     pub fn view(&self, labels: &Labels) -> View {
         let l = |id: &str| labels.get(id).to_owned();
-        let level = |v: Level| match v.percent() {
-            100 => l("on_off_on"),
-            0 => l("on_off_off"),
-            p => format!("{p}%"),
-        };
         match self.screen {
             Screen::RaceOptions => View {
                 title: l("event_options_screen_title"),
@@ -583,43 +645,17 @@ impl FrontEnd {
                     .enumerate()
                     .map(|(i, (_, id, _))| (l(id), String::new(), true, i == self.item))
                     .collect(),
-                help: format!("Enter/A: {}", l("default_buttontext_select")),
+                help: if self.return_to_race_day {
+                    format!(
+                        "Enter/A: {}    Esc/B: {}",
+                        l("default_buttontext_select"),
+                        l("default_buttontext_back")
+                    )
+                } else {
+                    format!("Enter/A: {}", l("default_buttontext_select"))
+                },
             },
-            Screen::DriverAids => {
-                let v = &self.values;
-                View {
-                    title: l("driver_aids_screen_title"),
-                    subtitle: match AIDS[self.row].2 {
-                        "" => String::new(),
-                        id => l(id),
-                    },
-                    rows: AIDS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (aid, id, _))| {
-                            let value = match aid {
-                                Aid::Traction => level(v.traction_control),
-                                Aid::Brake => level(v.braking_assist),
-                                Aid::Steering => l(if v.stability_control {
-                                    "on_off_on"
-                                } else {
-                                    "on_off_off"
-                                }),
-                                Aid::Gearbox => l(match v.transmission {
-                                    Transmission::Automatic => "transmission_automatic",
-                                    Transmission::Manual => "transmission_manual",
-                                }),
-                            };
-                            (l(id), value, true, i == self.row)
-                        })
-                        .collect(),
-                    help: format!(
-                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
-                        l("default_buttontext_back"),
-                        l("default_buttontext_undo")
-                    ),
-                }
-            }
+            Screen::DriverAids => self.aids.view(labels),
             Screen::PerfTest => View {
                 title: "Performance test".into(),
                 subtitle: PERF_ROWS[self.row].2.into(),
@@ -1010,8 +1046,10 @@ mod tests {
         let mut front = FrontEnd::new(Assists::default(), video());
         let back = press(|n| n.back = true);
         assert_eq!(front.step(back), None);
+        assert!(!front.view(&Labels::default()).help.contains("Esc/B"));
 
         front.return_to_race_day = true;
+        assert!(front.view(&Labels::default()).help.contains("Esc/B"));
         assert_eq!(front.step(back), Some(Command::BackToRaceDay));
         assert!(front.open, "driving stays paused during the leave transition");
     }
@@ -1153,7 +1191,7 @@ mod tests {
             ] {
                 tap(&mut app, key);
             }
-            assert_eq!(app.world().resource::<FrontEnd>().values, chosen);
+            assert_eq!(app.world().resource::<FrontEnd>().aids.values, chosen);
             // Back saves to the settings file, keeping its other sections.
             tap(&mut app, KeyCode::Escape);
             let saved = grid_formats::game_fs::read_to_string(&file).unwrap();
@@ -1367,9 +1405,9 @@ mod tests {
         front.step(press(|n| n.select = true));
         // Traction: Right wraps from On to Off, then 25 %.
         front.step(press(|n| n.right = true));
-        assert_eq!(front.values.traction_control, Level::OFF);
+        assert_eq!(front.aids.values.traction_control, Level::OFF);
         front.step(press(|n| n.right = true));
-        assert_eq!(front.values.traction_control.percent(), 25);
+        assert_eq!(front.aids.values.traction_control.percent(), 25);
         assert_eq!(front.view(&Labels::default()).rows[0].1, "25%");
         // Gearbox, Braking (Left: On -> 50 %), Stability.
         front.step(press(|n| n.down = true));
@@ -1385,10 +1423,10 @@ mod tests {
             stability_control: false,
             ..Assists::default()
         };
-        assert_eq!(front.values, chosen);
+        assert_eq!(front.aids.values, chosen);
         // Undo restores the values on entry; change again and leave: saved.
         front.step(press(|n| n.button3 = true));
-        assert_eq!(front.values, Assists::default());
+        assert_eq!(front.aids.values, Assists::default());
         assert_eq!(
             front.step(press(|n| n.back = true)),
             None,

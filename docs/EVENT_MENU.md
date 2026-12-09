@@ -2,13 +2,13 @@
 
 18 October 2026, Claude Code (F414). Code: `crates/grid-app/src/event_menu.rs`. Launcher: `launchers/Play GRID.cmd`.
 
-The owner picks the event inside the game instead of through one launcher per event. The menu is the original's free-race selection screen, then the race process with its Race Options front end ([DRIVER_AIDS.md](DRIVER_AIDS.md)) and Go To Race.
+The owner picks the event inside the game instead of through one launcher per event. Race Day selection, Race Options and [Driver Assists](DRIVER_AIDS.md) stay in the menu app. Go To Race hands the configured race to the loader.
 
 Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a choice of this port.
 
 ## Original structure and data
 
-- Screen [D `system/states.bin`, decoded in the main checkout's `local/pause-menu/states.xml`]: `f_m_selectrace`, a `ScreenGarageFreeRaceSelect` with buttons `button_1`..`button_6`, glyphs discipline, car, track_select, track_type, laps, team. It leads to `f_m_event_options` (`ScreenPreEventOptions`, Race Options).
+- Screen [D `system/states.bin`, decoded in the main checkout's `local/pause-menu/states.xml`]: `f_m_selectrace`, a `ScreenGarageFreeRaceSelect` with buttons `button_1`..`button_6`, glyphs discipline, car, track_select, track_type, laps, team. Continue is an overlay prompt bound to Select; there is no Continue item in the row flow. The `NEXT` link leads to `f_m_event_options` (`ScreenPreEventOptions`, Race Options), whose Back link targets the same selection screen.
 - Strings [D `language/language_eng.lng`, read at run time]: title `free_race_menu_screen_title` (Race Day); rows `free_race_button_discipline` (Discipline), `free_race_button_car` (Car), `free_race_button_track_select` (Location), `free_race_button_track_type` (Route), `free_race_button_laps` (Laps), `free_race_button_time` (Time); `raceday_buttontext_to_race` (Continue). Disciplines, venues and layouts are `db_<name_string_id>` (for example `db_touring` Touring Cars, `db_donington` Donington Park, `db_donington_nat` National Circuit, `db_illegal_touge` Midnight Touge, `db_1_minute`).
 - Data [D `database/database.bin`]:
   - `free_race_discipline` gives the disciplines in `sort_order`;
@@ -46,14 +46,14 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 
 ## Controls
 
-- Keyboard, pad and touch go through the input layer's Menu actions, like the pause menu: Up/Down choose a row, Left/Right change it, Select on a row moves down, Select on Continue starts the event. Back (Escape, pad B, the menu's touch BACK zone, the phone's Back key) opens the original's Exit Game prompt (`pc_exit_prompt_title`/`_subtitle`, Yes selected): Back or No returns to the menu unchanged, Yes closes the game, on the desktop and on Android alike (F1027, backlog row 159). Every nested screen (pause menu, Race Options, its Video and Controls screens, post-race, replay) already went one step back on the same Menu Back and Pause actions, and the menu is the top screen.
+- Keyboard, pad and touch go through the input layer's Menu actions: Up/Down choose a row, Left/Right change it, and Select on an event row continues to Race Options. Back from Options restores the setup's focus and choices; Back from Driver Assists returns to Options. From the top Race Day screen, Back opens the Exit Game prompt (`pc_exit_prompt_title`/`_subtitle`, Yes selected); when Race Day was opened from Main, Back returns to Main.
 - Held directions repeat with the original's delays (0.35 s, then every 0.15 s).
-- Mouse (AUTHORED): a click selects a row; a second click on it changes the value, or starts the event on Continue.
+- Mouse (AUTHORED): a click selects a row; a second click changes the value or activates the action. The selection screen retains a clickable Continue row.
 - Phone: the P11 menu zones (UP, DOWN, `<`, `>`, OK, BACK). A connected pad hides them (`device=auto`, P11b).
 
 ## Saving
 
-- On Continue the choice is saved in `<data dir>/settings.ini` `[event]` (`type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`) with `settings::with_keys`, which keeps the other keys and comments. Only the menu reads `[event]`, so the launchers' profiles are unaffected. The next menu opens on that choice, with the cursor on Continue.
+- On Go To Race the choice is saved in `<data dir>/settings.ini` `[event]` (`type`, `route`, `car`, `laps`, `opponents`, `time`, `direction`, `difficulty`, `grid`) with `settings::with_keys`. Only the menu reads `[event]`. The generated race profile carries the selected assists and skips the already-completed options once the race loads. Live Video / Performance Options remains available as a separate action; it opens the race-side controls.
 - The menu also writes `<data dir>/event-menu.ini`, a settings profile with the same keys as the launchers' `settings/*.ini` for that event. The race reads it like a launcher profile.
 - The asset test `every_launcher_event_is_offered_and_written_identically` checks every launcher profile except practice and body contacts (22 profiles, including Le Mans Series, Pro Touge and Demolition Derby): the catalog offers its event, and the menu's profile for it parses to the same settings. The one exception is Freestyle Drift: the launcher's 90 s is not one of the original's whole-minute times.
 

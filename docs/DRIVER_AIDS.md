@@ -40,21 +40,26 @@ From the decoded `system/states.bin` and `system/flow.bin` (main checkout `local
 
 ## 2. The port's front end
 
-The app had no front end: it started the race at once. Now, before the race:
+The app had no front end: it started the race at once. Race Day now offers
+Driver Assists on its Race Options page before loading. The same controls
+remain available on the race-side page for direct launches and Live Video /
+Performance Options.
 
-- **Race Options** (AUTHORED subset of `event_options`): Driver Assists and Go To Race, Go To Race
-  selected first; Up/Down wrap; Back does nothing (there is no screen before it). The other items
-  (difficulty, grid, damage, Pro Mode, head camera) are set by the settings profile and are not
-  shown.
+- **Race Options**: Go To Race is selected first; Up/Down wrap. When reached from Race Day, Esc/B
+  returns to event selection without starting the race. A direct launch has no preceding
+  selection page. Its race-side options leave difficulty and grid to the settings profile.
 - **Driver Aids**: the original's four items, order, wrapping combos, help texts, Back and
-  Button3 = Undo (values on entering the screen). Left/Right change the selected item.
+  Button3 = Undo (values on entering the screen). Left/Right change the selected item. The
+  page owns its edit state and labels; the surrounding front end owns settings persistence and
+  applies the chosen aids to the car.
 - Leaving Driver Aids with a changed choice saves it to `<data dir>/settings.ini`: the
   traction, stability, braking and gearbox items are removed from its `[assists]` lines and one
   line `tcs=… stability=… braking=… gearbox=…` ends the section; other keys, sections and comments
   stay (`settings::with_driver_aids`). The written file is read back before it replaces the old
   one. A `drive_front_end … event=save` line is logged.
-- Go To Race applies the aids to the player's car before its first tick (`Runtime::set_assists`)
-  and starts the race; the AI cars keep every aid on, as in the original.
+- Go To Race applies the aids to the player's car before its first tick, through the generated
+  profile in Race Day or `Runtime::set_assists` on the race-side page. The AI cars keep every
+  aid on, as in the original.
 - While the front end is open the race is held (`Driving::paused`), so nothing ticks; the pause
   menu, Instant Replay, R and F are ignored. It never opens again in that run, so the aids cannot
   change in the race.
