@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1223](log/F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |
 | [F1222](log/F1222.md) | 2026-12-08 | Enable source race postprocessing by default |
 | [F1221](log/F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
 | [F1220](log/F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1166](log/F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |
 | [F1165](log/F1165.md) | 2026-12-07 | Audit wheel shading against the original renderer |
 | [F1164](log/F1164.md) | 2026-12-07 | Byte-match 5% push: first step at 1.7758% |
-| [F1163](log/F1163.md) | 2026-12-02 | Check installed GRID data in RecompLauncher setup |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

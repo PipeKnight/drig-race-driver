@@ -1104,6 +1104,21 @@ pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>
     }
 }
 
+/// The exterior part whose drawn state a player's draw takes. Every frame
+/// 9E99B0 copies the node matrix of wing mirror 0x58/0x59 onto the cockpit
+/// glass `int_reflection_l`/`_r`, and hides that glass while the mirror is
+/// detached (record states 4 and 5) [D]. Here the glass follows the mirror's
+/// hinge, its ride on a loose door and its loss. The cockpit doors and
+/// windows (`int_door_fl`, `int_window_fl`, ...) already carry their exterior
+/// part's name; the centre mirror and every exterior part keep their own.
+pub(crate) fn followed(interior: bool, joint: &str) -> &str {
+    match (interior, joint) {
+        (true, "reflection_l") => "wing_mirror_l",
+        (true, "reflection_r") => "wing_mirror_r",
+        (_, joint) => joint,
+    }
+}
+
 /// A part as drawn: its state, swing angle and detached world frame, from
 /// the live part between the last two ticks or from the replayed car.
 fn drawn(
@@ -1372,7 +1387,8 @@ fn present(
             &damage.models[m].config,
             damage.models[m].layout.as_ref().unwrap(),
         );
-        let name = joint.0.as_str();
+        let interior = interiors.contains(entity);
+        let name = followed(interior, joint.0.as_str());
         // Windows and mirrors ride on their door while it is loose [I].
         let carrier = match name {
             "window_fl" => Some("door_fl"),
@@ -1387,7 +1403,10 @@ fn present(
         let carried = carrier
             .and_then(|door| drawn(car, replayed_car, door, alpha).map(|p| (door, p)))
             .filter(|(_, p)| p.0 == State::Loose && own.is_none());
+        // 9E99B0 hides a cockpit mirror glass while its wing mirror is off.
+        let lost_housing = name != joint.0 && own.is_some_and(|(state, ..)| state == State::Detached);
         let model = match (own, carried) {
+            _ if lost_housing => None,
             (Some((State::Detached, _, world)), _) => {
                 if world.is_some() {
                     world_placed.push(entity);
@@ -1412,7 +1431,8 @@ fn present(
         let window = WINDOWS.iter().position(|(w, _)| *w == name);
         let glass = window.map_or(Glass::Intact, |w| car.windows[w]);
         let hidden = glass == Glass::Smashed
-            || (index == 0 && !view.shows(interiors.contains(entity), name, active));
+            || lost_housing
+            || (index == 0 && !view.shows(interior, name, active));
         let target = if hidden {
             Visibility::Hidden
         } else {
@@ -2059,6 +2079,20 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out["window_bl"].len(), 2);
         assert_eq!(out["window_bl"][1].0, Vec3::new(4., 5., 6.));
+    }
+
+    #[test]
+    fn cockpit_mirror_glass_follows_its_wing_mirror() {
+        let joint = |name: &str| Joint::new(&format!("{}{name}", crate::cockpit::JOINT)).0;
+        assert_eq!(followed(true, &joint("int_reflection_l")), "wing_mirror_l");
+        assert_eq!(followed(true, &joint("int_reflection_r")), "wing_mirror_r");
+        assert!(PARTS.contains(&"wing_mirror_l") && PARTS.contains(&"wing_mirror_r"));
+        // The centre mirror, the cockpit doors and windows, and the exterior keep their names.
+        assert_eq!(followed(true, &joint("int_reflection_m")), "reflection_m");
+        assert_eq!(followed(true, &joint("int_door_fl")), "door_fl");
+        assert_eq!(followed(true, &joint("int_window_fr")), "window_fr");
+        assert_eq!(followed(false, "reflection_l"), "reflection_l");
+        assert_eq!(followed(false, &Joint::new("x0_wing_mirror_l").0), "wing_mirror_l");
     }
 
     #[test]

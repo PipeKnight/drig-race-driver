@@ -53,7 +53,7 @@ Corrections:
 | Original | Port | Tag |
 |---|---|---|
 | target "rearmirror" 512 × 128, no MSAA | `Image::new_target_texture(512, 128, Rgba8UnormSrgb)`, `Msaa::Off` | [D] size; format [I] |
-| one camera at mean(mirror centres) + 0.5 · F, looking −F with up U; fov 15° vertical, aspect 4, near 0.5, far 1000 | `MirrorCamera`, placed by `place_mirror` after `drive_present` from the body pose and the cockpit's anchor | [D] |
+| one camera at mean(mirror centres) + 0.5 · F, looking −F with up U; fov 15° vertical, aspect 4, near 0.5, far 1000 | `MirrorCamera`, placed by `place_mirror` after `damage_parts::Presented` from the body pose and the cockpit's anchor | [D] |
 | active only with the interior shown and a mirror in the main frustum; keeps the last image otherwise | `Camera::is_active` from `camera::own_car(...) == Interior` and `Frustum::intersects_obb` of each glass | [D] |
 | every frame | every frame (`GRID_MIRROR` can lower it for measurements) | [D] |
 | draws world, cars, characters, trees, ornaments; no interior | the camera takes render layer 0 only; the cockpit's parts are on `cockpit::LAYER` (28), which the driving camera and the sun also take | [D] |
@@ -71,6 +71,22 @@ Known differences, all AUTHORED or [I]:
 - `<mirrors enabled>` has no switch, as in the original.
 
 Orientation check [V, 27 October 2026]: the camera's image right is U × F, which is the car's left in Bevy's right-handed frame. After the (1 − u) flip the left glass samples the target's right half, so each wing mirror shows its own side and text reads reversed. The head-cam render (`local/cam/render/mirror/head-cam.png`) shows the outer wall on the outer side of the left mirror.
+
+### Glass on a damaged wing mirror (F1223)
+
+What the original does [D] (`interior_follow_exterior_parts` (0x9E99B0), called with the interior object while interior +0x50 is set):
+- Every frame it copies the node matrix of an exterior part (from 0x8F55C0) onto a cockpit node: `int_door_fl` takes door 0x18, `int_door_fr` door 0x19, `int_reflection_l` wing mirror 0x58 and `int_reflection_r` wing mirror 0x59.
+- It hides `int_reflection_l`/`_r` while its wing mirror is detached (damage record state 4 or 5) or 0x8F5680 returns 2 for it. That value is not interpreted.
+- With the same tests it hides `int_rearview_mirror` and both wipers on window_f 0x51, and the cockpit windows on their exterior window (0x51, 0x52, 0x53, 0x4F, 0x50).
+
+The port:
+- The cockpit doors and windows already carry their exterior part's joint name (`int_door_fl` → `door_fl`), so `damage_parts::present` poses them with the exterior part.
+- The side glass is named `reflection_l`/`_r`, which is no damage part. Before this change it stayed at its rest place when the door was loose or the wing mirror was off: the glass looked detached and shifted from its housing (owner report, Lacetti at Milan).
+- `damage_parts::followed` now maps the cockpit glass to `wing_mirror_l`/`_r` when it is posed. It follows the mirror's hinge and its ride on a loose door, and it is hidden while the mirror is detached. The joint name itself is unchanged, so the part layout, hinges and debris are as before. The damage model is unchanged: mirrors still come off.
+- `place_mirror` runs after `damage_parts::Presented`, so the mirror camera takes the glass where it is drawn in that frame.
+- Not ported: hiding the centre mirror, the wipers and the cockpit windows when the windscreen or a window breaks.
+
+Checks: in the cockpits of 43 cars, each glass is nearest its own wing mirror (at most 0.15 m from its centre). gto has a left mirror only, ply and stk have no side glass, and n12 is the fallback cockpit with no car model. The before/after images are listed in the log entry.
 
 ### Image proof (F625)
 

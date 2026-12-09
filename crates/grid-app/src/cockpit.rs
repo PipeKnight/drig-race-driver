@@ -133,7 +133,7 @@ pub fn install(app: &mut App) {
     crate::dash::install(app);
     crate::driver::install(app);
     app.insert_resource(mirror)
-        .add_systems(Update, (create_mirror, place_mirror).chain().after(crate::drive_present))
+        .add_systems(Update, (create_mirror, place_mirror).chain().after(crate::damage_parts::Presented))
         .init_resource::<InteriorPose>()
         .init_resource::<crate::reach::Reaching>()
         .init_resource::<crate::lean::Leaning>()

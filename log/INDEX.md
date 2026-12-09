@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1223](F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |
 | [F1222](F1222.md) | 2026-12-08 | Enable source race postprocessing by default |
 | [F1221](F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
 | [F1220](F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
