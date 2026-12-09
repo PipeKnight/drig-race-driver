@@ -3241,7 +3241,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0098D7C0		func	not ported	docs/FORCE_FEEDBACK.md:72				The car manager (`A00AE0`, every physics step, also `98D7C0`) builds a 0x210-byte snapshot for
 0x0098D7E5		label	not ported	docs/WHEEL_DETACHMENT.md:68				inside 0x0098D7C0; | 7EA1F1 | 7E9D60 (called from 98D7E5, A00B39) | copies the flag into a per-wheel record +6C | not identified, not ported |
 0x0098DA40		func	not ported	docs/AUDIO_RESEARCH.md:1599				98DA40(vehicle) = vehicle +0x22D0), the component levels of MECHANICAL_DAMAGE.md [I: offset
-0x0098DB40		func	crates/grid-world/src/grip_history.rs:1 grid-world::grip_history	docs/GRIP_HISTORY_FACTOR.md:3 ; docs/SOURCE_GRIP_REDUCTIONS.md:9 ; docs/SUSPENSION_GRIP_PIPELINE.md:9	F449 G130			Downstream supplied wheel-history grip multiplier from original 0098db40.
+0x0098DB40		func	crates/grid-world/src/grip_history.rs:1 grid-world::grip_history	docs/WHEEL_HISTORY.md:25 ; docs/GRIP_HISTORY_FACTOR.md:3 ; docs/SOURCE_GRIP_REDUCTIONS.md:9	F449 G130	[D]		History grip multiplier; wheel +0x11C contributes a 0.85–1.00 factor only when body byte +0xB12 is set.
 0x0098DCF0		func	not ported	docs/VEHICLE_POST_FORCE.md:13				5. Whole `9B9500`, enabled by byte `1F2A`, corrects angular velocity when the side or forward axis is sufficiently tilted and angular motion opposes recovery...
 0x0098DFE0		func	crates/grid-tools/src/speech.rs:1419 grid-tools::speech	docs/AI_MISTAKES_PACING_RESEARCH.md:723 ; docs/SPEECH_AUDIO_RESEARCH.md:371				Air density (+0x21C4, 0x98DFE0).
 0x0098E010		func	not ported	docs/SUSPENSION_GRIP_PIPELINE.md:13	F169			Recovered helper 9961D0 with selector 1 reads body +E1C, an input value. It is not a weather accessor. 98E010 returns forward velocity projection. Native x87...
@@ -3276,6 +3276,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009925E0		func	not ported	docs/VEHICLE_FORCE_PIPELINE.md:63	F163			new term count. `9925E0` builds a dense matrix for an explicitly selected closed
 0x00992FD0		func	not ported	docs/VEHICLE_FORCE_PIPELINE.md:65				`992FD0` selects remaining nonempty/unmarked rows and unfixed/unsolved variables,
 0x009930A0		func	not ported	docs/VEHICLE_FORCE_PIPELINE.md:60				order and excludes zero coefficients on unfixed variables. `9930A0` fixes a
+0x00993230	vehicle_telemetry_channel_label	func	not ported	docs/WHEEL_HISTORY.md:25		[D]		Copies the requested telemetry label and unit; channel 6 is Track Temperature.
 0x009959A0	steering_lock	func	not ported	docs/AI_DRIVER_PORT.md:157 ; docs/FORCE_FEEDBACK.md:84	F598			| +0x1BC | −`9961D0(6)`·`9959A0` = +0xE30·+0xE54 | front wheel angle, rad (steering input × lock), the same product `9AE5A0` uses |
 0x00995D10		func	not ported	docs/SERIES.md:98	F406 G130			starts from a synthetic 16-point car hull built by 0x995D10 from the description extents (body
 0x009960F0		func	not ported	docs/AUDIO_RESEARCH.md:319		[O]		`car+0x20 → +0x24 → 9960F0()` (meaning open).
@@ -3287,7 +3288,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00996800		func	not ported	docs/VEHICLE_POST_FORCE.md:12				4. Whole `996800` uses axle bits `21F4` to compute suspension camber: a rounded float displacement/span quotient, promoted to double for `BF6F00`, then round...
 0x009969C0		func	crates/grid-world/src/vehicle_driver_prepare.rs:226 grid-world::vehicle_driver_prepare (in apply)	docs/VEHICLE_DRIVER_PREPARATION.md:13				9969C0 and 9B9DA0 are no-ops under the explicit inactive nitro/respawn guards.
 0x00996B70		func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:133		[D]		reset `996B70`, and by an uncalled setter `98F240` [D]. It is dead in the shipped game [I]. The
-0x00996BE0		func	not ported	docs/AI_DRIVER_PORT.md:113		[D]		and only the reset 0x996BE0 writes w+0x7C.
+0x00996BE0	reset_wheel_history	func	not ported	docs/WHEEL_HISTORY.md:25 ; docs/AI_DRIVER_PORT.md:113		[D]		Clears +0x11C/+0x120 for all four wheels during car reset; also initializes +0x7C.
 0x00996C70	reset_engine	func	crates/grid-tools/src/standard_car.rs:81 grid-tools::standard_car::reset_engine	docs/BRAKING_REFERENCE.md:258 ; docs/FIDELITY_BACKLOG.md:63	F417 F381 G130	[V]		The engine reset `996C70`, the first step of the original's car reset
 0x00996ED0		func	not ported	docs/CAMERA_VIEWS.md:98 ; docs/FORCE_FEEDBACK.md:78		[D]		Yaw lag as below, then the **drift blend** [D]: when the weight w > 0, the lag used for the frame becomes lag + (−atan2(v·X, v·Z) − lag) · t · w with t = cla...
 0x00996F60		func	not ported	docs/MECHANICAL_DAMAGE.md:178 ; docs/WHEEL_DETACHMENT.md:45	F340 F339	[D]		not a function entry in the master analysis; exceeds `m_wheel_detach_level` × S (Lacetti 6 × 4560 = 27360 per tick); 996F60 is a second setter and
@@ -3428,7 +3429,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009B9BF7		label	not ported	docs/WHEEL_DETACHMENT.md:65				inside 0x009B9A90; | 9B9BF7 (+2270) | 9B9A90, called at 9BA2B6 | a "stuck" test returns false when any wheel is gone | not ported (no port caller) |
 0x009B9DA0		func	crates/grid-world/src/vehicle_driver_prepare.rs:226 grid-world::vehicle_driver_prepare (in apply)	docs/VEHICLE_DRIVER_PREPARATION.md:13 ; docs/VEHICLE_UPDATE.md:14 ; docs/WHEEL_DETACHMENT.md:125				9969C0 and 9B9DA0 are no-ops under the explicit inactive nitro/respawn guards.
 0x009BA2B6		label	not ported	docs/WHEEL_DETACHMENT.md:65	F355	[D]		inside 0x009B9DA0; | 9B9BF7 (+2270) | 9B9A90, called at 9BA2B6 | a "stuck" test returns false when any wheel is gone | not ported (no port caller) |
-0x009BA490		func	crates/grid-world/src/vehicle_grip.rs:130 grid-world::vehicle_grip (in apply)	docs/SUSPENSION_GRIP_PIPELINE.md:9 ; docs/WHEEL_HISTORY.md:3 ; docs/FORCE_MECHANICS.md:21				history 9BA490 and every grip modifier; its grip is zero.
+0x009BA490		func	crates/grid-world/src/vehicle_grip.rs:130 grid-world::vehicle_grip (in apply)	docs/SUSPENSION_GRIP_PIPELINE.md:9 ; docs/WHEEL_HISTORY.md:25 ; docs/FORCE_MECHANICS.md:21		[D]		Updates per-wheel contact history; +0x11C increases with activity, decays and is clamped to 0..1. Separate from brake heat.
 0x009BAB10		func	not ported	docs/CAR_MANAGER.md:30 ; docs/MECHANICAL_DAMAGE.md:216 ; docs/WHEEL_CONTACT_PRODUCTION.md:8	F340			5. Check the remaining readers 9F6ED0, 9BAB10 (constraint producer, CAR_MANAGER.md) and 7E9D60.
 0x009BAB4F		label	crates/grid-world/src/vehicle_manager.rs:46 grid-world::vehicle_manager (in finish)	docs/WHEEL_DETACHMENT.md:63				inside 0x009BAB10; 9BAB4F: a detached wheel (car +22E4 + i) adds no constraint.
 0x009BACE0		func	not ported	docs/VEHICLE_UPDATE.md:100				Further preparation recovery: `0x009bace0` predicts position and orientation during contact preparation. Preparation restores its initial full body state thr...
@@ -3674,7 +3675,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00A0DE70		label	not ported	docs/TYRE_SELECTION.md:3				inside 0x00A0C9F0; Recorded 8 October 2026. Original positional decoder `009aec60` reads zero-based CSV column **311**: staging row offset `4dc0`, divided by the original 64-by...
 0x00A0E210		label	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:404				inside 0x00A0C9F0; 0xA0E210 (construction).
 0x00A0E2E9		label	not ported	docs/STEERING.md:105				inside 0x00A0C9F0; Empty cells decode as zero in the supported adapter. Smoothing's default occurs after f32 rounding; signed zero and +/-1e-46 therefore become one. Aligned de...
-0x00A0E880		func	crates/grid-tools/src/source_vehicle.rs:366 grid-tools::source_vehicle (in load)	docs/DISCIPLINES.md:780 ; docs/SOURCE_WHEEL_DAMAGE_STARTUP.md:7 ; docs/STEERING.md:31	F783 F123	[D]		Observed outer A0E880 defaults preserved by the Standard constructor:
+0x00A0E880		func	crates/grid-tools/src/source_vehicle.rs:366 grid-tools::source_vehicle (in load)	docs/DISCIPLINES.md:780 ; docs/SOURCE_WHEEL_DAMAGE_STARTUP.md:7 ; docs/WHEEL_HISTORY.md:25	F783 F123	[D]		Observed outer A0E880 defaults preserved by the Standard constructor: clears tyre warm-up grip enable byte +0xB12 at 0x00A0F2CC.
 0x00A0E959		label	not ported	docs/STEERING.md:31				inside 0x00A0E880; Outer constructor a0e880 passes body+CDF0 to9f3d30 at a0e959/a0e95f. Its reset9e6070 uses global random state and calls producer9c5b90; neither reset nor con...
 0x00A0EC80		label	not ported	docs/CAR_GENERALIZATION.md:207	F345	[V]		inside 0x00A0E880; Tyre cover** (0x4033CE..0x4034B5). The wheel words are written by 0xA0EC80
 0x00A0F260	apply_default_downforce_setup	label	crates/grid-tools/src/standard_car.rs:142 grid-tools::standard_car::apply_default_downforce_setup	docs/SERIES.md:269	F420 G130	[V]		inside 0x00A0E880; default setup after construction (0xA0F260 → 0x9C3C30 default sliders →

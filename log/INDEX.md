@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1228](F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
 | [F1227](F1227.md) | 2026-12-09 | Cockpit glass slots |
 | [F1226](F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
 | [F1225](F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |

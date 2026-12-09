@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1228](log/F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
 | [F1227](log/F1227.md) | 2026-12-09 | Cockpit glass slots |
 | [F1226](log/F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
 | [F1225](log/F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1171](log/F1171.md) | 2026-12-07 | Every desktop window opens hidden: no white window while loading |
 | [F1170](log/F1170.md) | 2026-12-07 | README Progress bullets mirror the chart legend |
 | [F1169](log/F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
-| [F1168](log/F1168.md) | 2026-12-07 | Byte-match 5% push: third step reaches 5.6568% |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
