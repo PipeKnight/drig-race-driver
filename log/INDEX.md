@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1231](F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
 | [F1230](F1230.md) | 2026-12-09 | Check tyre warm-up by race mode and record brake fade request |
 | [F1229](F1229.md) | 2026-12-09 | Verify native Event History on whole-event retirement |
 | [F1228](F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
