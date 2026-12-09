@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-One cargo build at a time across every checkout on this PC (docs/TOOLCHAIN.md, "Build lock").
+The machine-wide build lock: one cargo build at a time by day, up to 3 at night under a memory guard (docs/TOOLCHAIN.md, "Build lock").
 
 .DESCRIPTION
-The PC is memory-bound (64 GiB, commit ~62 GiB under load): two release builds at once push
-it into paging. Every script that builds takes this lock first, and so should ad-hoc cargo
-commands of the sessions:
+The PC is memory-bound (32 GiB RAM, commit limit 67 GiB with the pagefile): too many release
+builds at once push it into paging. Every script that builds takes this lock first, and so
+should ad-hoc cargo commands of the sessions:
 
     powershell -NoProfile -File tools\build_lock.ps1 cargo build --release -p grid-app
     powershell -NoProfile -File tools\build_lock.ps1 -HoldMinutes 240 cargo run --release -p grid-tools --bin grid-soak -- long
@@ -21,6 +21,16 @@ Three locks, one per resource (F994 items 1 and 3):
       powershell -NoProfile -File tools\build_lock.ps1 -Gpu -HoldMinutes 20 target\release\grid-app.exe ...
       powershell -NoProfile -File tools\build_lock.ps1 -Gpu -Exclusive -HoldMinutes 30 py -I tools\some_ab_run.py ...
 - push (Enter-BuildLock -Kind push): push_main's rebase..push.
+Build slots (night mode): the build lock admits 1 holder by day and up to 3 at night
+(Get-BuildLockSlots): the automatic window (slots.json night_start..night_end, default
+00:00-12:00 local) gives night_slots (default 2, at most 3); `-Night on [-Hours N] [-Slots N]`
+switches night mode on until the next 12:00 (or for N hours); `-Night off` ends it at once and
+keeps the automatic window off until the next 12:00. A 2nd or 3rd holder also needs commit
+headroom (Get-BuildLockAdmission, the memory guard); the first slot is never gated. -AllSlots
+(and -Gpu -Exclusive) waits until no slot is held and takes them all; every waiter behind it
+waits. The gpu and push locks always have one holder.
+      powershell -NoProfile -File toolsuild_lock.ps1 -Night on
+      powershell -NoProfile -File toolsuild_lock.ps1 -Night off
 Lock order is push -> build -> gpu: a holder of a later lock that asks for an earlier one is
 refused, so no two holders wait for each other. -Priority (push gates: prepush -Priority, which
 push_main passes) queues before every ordinary waiter; a holder is never interrupted. Old
@@ -39,11 +49,16 @@ dot-source it instead:
 
 How it works (state lives in C:\cargo-build\build-lock, beside the build dirs; the environment
 variable GRID_BUILD_LOCK_ROOT moves it, for tests such as tools\build_lock_test.ps1):
-- `lock`: the holder keeps this file open with no write sharing. Windows closes the handle when
+- `lock` (slot 1; `lock.2` and `lock.3` are slots 2 and 3 of the build lock, which older copies
+  of this script do not know: they only ever take `lock`, at the queue head): the holder keeps
+  this file open with no write sharing. Windows closes the handle when
   the holder dies, so a crashed holder never leaves a stuck lock. Its content (JSON: pid,
   process start time, worktree, purpose, start time, hold limit, deadline, watchdog pid) is for
   the waiters and -Status to print; a leftover file from a dead pid is reported as stale and
   taken over.
+- `slots.json` (optional settings) and `night.json` (the -Night override with its expiry) in the
+  build root: see Get-BuildLockSlotConfig and Set-BuildLockNight. `single\<pid>.json`: a live
+  build outside the lock (build_seed.ps1) that holds the build lock at 1 slot.
 - `queue\<ticks>-<pid>.json`: one entry per waiter, first come first served. Entries of dead
   pids (or of a pid reused by another process: start time differs) are deleted by whoever
   sees them. Waiters print their queue position and the holder when either changes, and
@@ -102,6 +117,14 @@ $script:BuildLockDefaultGraceSeconds = 120
 $script:BuildLockJob = [IntPtr]::Zero
 $script:BuildLockWatchdogPid = 0
 $script:BuildLockDirs = $null
+# Build slots: at most this many build holders at once (files lock, lock.2, lock.3).
+$script:BuildLockMaxSlots = 3
+# Memory guard of the 2nd and 3rd slot (slots.json min_headroom_gib, ramp_minutes): see
+# Get-BuildLockAdmission and docs/TOOLCHAIN.md "Build lock" for the measurement behind them
+# (2026-12-09: a release grid-app build peaks at 7.0 GiB private commit 7-11 min into its hold;
+# the largest holder seen, a perf run, at 11.0 GiB).
+$script:BuildLockDefaultMinHeadroomGiB = 16
+$script:BuildLockDefaultRampMinutes = 12
 
 function Get-BuildLockProcessStart([int]$ProcessId) {
     try {
@@ -169,6 +192,237 @@ function Get-BuildLockRoot([string]$Kind = 'build') {
     if (-not $script:BuildLockRoots.ContainsKey($Kind)) { throw "build_lock: unknown lock kind '$Kind' (push, build, gpu)" }
     if ($Kind -eq 'build') { return $script:BuildLockRoot }
     return $script:BuildLockRoots[$Kind]
+}
+
+# ---- build slots (night mode, docs/TOOLCHAIN.md "Build lock") ----------------------------------
+# Slot n of the build lock is the file `lock` (n = 1, the only file older copies of this script
+# know) or `lock.<n>` (n = 2, 3). The gpu and push locks have one slot, `lock`.
+function Get-BuildLockSlotFile([string]$Root, [int]$Slot) {
+    if ($Slot -le 1) { return (Join-Path $Root 'lock') }
+    return (Join-Path $Root "lock.$Slot")
+}
+
+# Live holder records of a lock, one object per held slot file: Slot, File, Record. An all-slots
+# holder appears once per slot. A record of a dead pid (crash; the handle is closed) or an empty
+# file (released) is no holder.
+function Get-BuildLockHolders([string]$Kind = 'build') {
+    $root = Get-BuildLockRoot $Kind
+    $n = if ($Kind -eq 'build') { $script:BuildLockMaxSlots } else { 1 }
+    $out = @()
+    for ($s = 1; $s -le $n; $s++) {
+        $f = Get-BuildLockSlotFile $root $s
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        $r = Read-BuildLockFile $f
+        if ($r -and -not (Test-BuildLockRecordDead $r)) { $out += [pscustomobject]@{ Slot = $s; File = $f; Record = $r } }
+    }
+    return $out
+}
+
+function Initialize-BuildLockMemType {
+    if ('GridBuildLockMem' -as [type]) { return $true }
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class GridBuildLockMem {
+    [StructLayout(LayoutKind.Sequential)] public struct MEMORYSTATUSEX {
+        public uint dwLength; public uint dwMemoryLoad; public ulong ullTotalPhys; public ulong ullAvailPhys;
+        public ulong ullTotalPageFile; public ulong ullAvailPageFile; public ulong ullTotalVirtual; public ulong ullAvailVirtual; public ulong ullAvailExtendedVirtual; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+    // total phys, avail phys, commit limit, commit headroom (limit - committed)
+    public static ulong[] Status() {
+        MEMORYSTATUSEX m = new MEMORYSTATUSEX(); m.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+        if (!GlobalMemoryStatusEx(ref m)) return new ulong[0];
+        return new ulong[] { m.ullTotalPhys, m.ullAvailPhys, m.ullTotalPageFile, m.ullAvailPageFile };
+    }
+}
+'@
+        return $true
+    } catch { return $false }
+}
+
+# The system commit: CommitLimit, CommittedBytes, Headroom (= limit - committed, the memory guard's
+# number), TotalPhys and AvailableBytes, in bytes (GlobalMemoryStatusEx: ullTotalPageFile is the
+# commit limit, ullAvailPageFile the headroom). Under a test lock root (GRID_BUILD_LOCK_ROOT)
+# GRID_BUILD_LOCK_TEST_HEADROOM_GIB replaces the headroom.
+function Get-BuildLockCommit {
+    $m = @()
+    if (Initialize-BuildLockMemType) { $m = @([GridBuildLockMem]::Status()) }
+    $o = if ($m.Count -eq 4) {
+        [pscustomobject]@{ TotalPhys = [double]$m[0]; AvailableBytes = [double]$m[1]; CommitLimit = [double]$m[2]; Headroom = [double]$m[3]; CommittedBytes = [double]$m[2] - [double]$m[3] }
+    } else {
+        $os = Get-CimInstance Win32_OperatingSystem
+        [pscustomobject]@{ TotalPhys = $os.TotalVisibleMemorySize * 1KB; AvailableBytes = $os.FreePhysicalMemory * 1KB; CommitLimit = $os.TotalVirtualMemorySize * 1KB
+            Headroom = $os.FreeVirtualMemory * 1KB; CommittedBytes = ($os.TotalVirtualMemorySize - $os.FreeVirtualMemory) * 1KB }
+    }
+    if ($env:GRID_BUILD_LOCK_ROOT -and $env:GRID_BUILD_LOCK_TEST_HEADROOM_GIB) { $o.Headroom = [double]$env:GRID_BUILD_LOCK_TEST_HEADROOM_GIB * 1GB }
+    return $o
+}
+
+# Local time; under a test lock root GRID_BUILD_LOCK_TEST_NOW (a local time such as
+# 2026-12-10T03:00) replaces it.
+function Get-BuildLockNow {
+    if ($env:GRID_BUILD_LOCK_ROOT -and $env:GRID_BUILD_LOCK_TEST_NOW) { return [DateTime]::Parse($env:GRID_BUILD_LOCK_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture) }
+    return Get-Date
+}
+
+# slots.json in the build root (optional; every key optional): night_slots (default 2, clamped to
+# 1..3), night_start/night_end (local "HH:mm", default 00:00-12:00), min_headroom_gib (the
+# memory guard, default $BuildLockDefaultMinHeadroomGiB) and ramp_minutes (default
+# $BuildLockDefaultRampMinutes; a holder younger than this has not reached its peak yet).
+function Get-BuildLockSlotConfig {
+    $c = [ordered]@{ night_slots = 2; night_start = '00:00'; night_end = '12:00'; min_headroom_gib = $script:BuildLockDefaultMinHeadroomGiB; ramp_minutes = $script:BuildLockDefaultRampMinutes; file = $null }
+    $f = Join-Path $script:BuildLockRoot 'slots.json'
+    if (Test-Path -LiteralPath $f) {
+        $r = Read-BuildLockFile $f
+        if ($r) {
+            $c.file = $f
+            foreach ($k in @('night_slots', 'night_start', 'night_end', 'min_headroom_gib', 'ramp_minutes')) { if ($null -ne $r.$k -and "$($r.$k)" -ne '') { $c[$k] = $r.$k } }
+        }
+    }
+    $c.night_slots = [Math]::Max(1, [Math]::Min($script:BuildLockMaxSlots, [int]$c.night_slots))
+    $c.min_headroom_gib = [double]$c.min_headroom_gib; $c.ramp_minutes = [double]$c.ramp_minutes
+    return [pscustomobject]$c
+}
+
+# The next local time >= $Now (strictly after, with -After) whose clock time is $Clock ("HH:mm").
+function Get-BuildLockNextClock([datetime]$Now, [string]$Clock, [switch]$After) {
+    $ts = [TimeSpan]::Parse($Clock)
+    $t = $Now.Date + $ts
+    if ($t -lt $Now -or ($After -and $t -eq $Now)) { $t = $t.AddDays(1) }
+    return $t
+}
+
+function Test-BuildLockInWindow([datetime]$Now, [string]$Start, [string]$End) {
+    $s = [TimeSpan]::Parse($Start); $e = [TimeSpan]::Parse($End); $t = $Now.TimeOfDay
+    if ($s -eq $e) { return $false }
+    if ($s -lt $e) { return ($t -ge $s -and $t -lt $e) }
+    return ($t -ge $s -or $t -lt $e)
+}
+
+<#
+How many build slots there are now: Slots, Mode (day, night-auto, night-manual), Until (local
+time the mode ends, $null for day without an override), Note, Config. In order:
+- a live build_seed (single\<pid>.json, Enter-BuildLockSingle): 1 slot, mode day;
+- night.json (build_lock.ps1 -Night on|off): "on" gives its slots until its expiry (night-manual);
+  "off" keeps 1 slot and suppresses the automatic window until its expiry;
+- the automatic window (slots.json night_start..night_end, default 00:00-12:00): night_slots;
+- otherwise 1 slot (day).
+An expired night.json counts as absent.
+#>
+function Get-BuildLockSlots {
+    $cfg = Get-BuildLockSlotConfig
+    $now = Get-BuildLockNow
+    $root = $script:BuildLockRoot
+    $singleDir = Join-Path $root 'single'
+    if (Test-Path -LiteralPath $singleDir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $singleDir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+            $r = Read-BuildLockFile $f.FullName
+            if ($r -and -not (Test-BuildLockRecordDead $r)) {
+                return [pscustomobject]@{ Slots = 1; Mode = 'day'; Until = $null; Note = "held at 1 slot while pid $($r.pid) [$($r.purpose)] runs outside the lock"; Config = $cfg }
+            }
+        }
+    }
+    $ov = Read-BuildLockFile (Join-Path $root 'night.json')
+    if ($ov -and $ov.until_utc) {
+        $until = $null
+        try { $until = [DateTime]::Parse($ov.until_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() } catch {}
+        if ($until -and $now -lt $until) {
+            if ($ov.mode -eq 'on') {
+                $n = [Math]::Max(1, [Math]::Min($script:BuildLockMaxSlots, [int]$ov.slots))
+                return [pscustomobject]@{ Slots = $n; Mode = 'night-manual'; Until = $until; Note = "build_lock.ps1 -Night on at $($ov.set_local)"; Config = $cfg }
+            }
+            if ($ov.mode -eq 'off') {
+                return [pscustomobject]@{ Slots = 1; Mode = 'day'; Until = $until; Note = "night mode off (build_lock.ps1 -Night off at $($ov.set_local)); the automatic window stays off until then"; Config = $cfg }
+            }
+        }
+    }
+    if ($cfg.night_slots -gt 1 -and (Test-BuildLockInWindow $now $cfg.night_start $cfg.night_end)) {
+        return [pscustomobject]@{ Slots = $cfg.night_slots; Mode = 'night-auto'; Until = (Get-BuildLockNextClock $now $cfg.night_end -After); Note = "automatic window $($cfg.night_start)-$($cfg.night_end)"; Config = $cfg }
+    }
+    return [pscustomobject]@{ Slots = 1; Mode = 'day'; Until = $null; Note = "automatic night window $($cfg.night_start)-$($cfg.night_end)"; Config = $cfg }
+}
+
+<#
+build_lock.ps1 -Night on [-Hours N] [-Slots N] | off. On: night.json with mode on, the slot count
+(default slots.json night_slots, at most 3) and an expiry: -Hours from now, else the next end of
+the automatic window (12:00). Off: night.json with mode off until the next end of the window, so
+night mode ends at once and the automatic window stays off for the rest of that night/morning.
+Holders admitted before keep their slots; nobody is interrupted.
+#>
+function Set-BuildLockNight([string]$State, [double]$Hours = 0, [int]$Slots = 0) {
+    $cfg = Get-BuildLockSlotConfig
+    $now = Get-BuildLockNow
+    if ($State -eq 'on') {
+        $n = if ($Slots -gt 0) { $Slots } else { $cfg.night_slots }
+        if ($n -gt $script:BuildLockMaxSlots) { throw "build_lock: -Slots $n is over the maximum of $script:BuildLockMaxSlots" }
+        if ($n -lt 1) { throw "build_lock: -Slots must be 1..$script:BuildLockMaxSlots" }
+        $until = if ($Hours -gt 0) { $now.AddHours($Hours) } else { Get-BuildLockNextClock $now $cfg.night_end -After }
+    } elseif ($State -eq 'off') {
+        $n = 1
+        $until = Get-BuildLockNextClock $now $cfg.night_end -After
+    } else { throw "build_lock: -Night takes on or off, got '$State'" }
+    New-Item -ItemType Directory -Force -Path $script:BuildLockRoot | Out-Null
+    $rec = [ordered]@{ mode = $State; slots = $n; until_utc = $until.ToUniversalTime().ToString('o'); until_local = $until.ToString('yyyy-MM-dd HH:mm')
+        set_local = $now.ToString('yyyy-MM-dd HH:mm'); set_utc = [DateTime]::UtcNow.ToString('o'); set_by_pid = $PID; worktree = (Get-Location).Path }
+    $f = Join-Path $script:BuildLockRoot 'night.json'
+    [IO.File]::WriteAllText("$f.tmp", ($rec | ConvertTo-Json -Compress))
+    Move-Item -LiteralPath "$f.tmp" -Destination $f -Force
+    Write-BuildLockHistory $script:BuildLockRoot ([ordered]@{ event = "night-$State"; kind = 'build'; pid = $PID; slots = $n; until_utc = $rec.until_utc; worktree = $rec.worktree })
+    return [pscustomobject]$rec
+}
+
+# A process that builds outside the lock and must not overlap night slots (build_seed.ps1, a
+# cold build of every dependency): while it lives the build lock has 1 slot. It takes no slot
+# itself, as before. Exit-BuildLockSingle removes the record; a dead pid's record is ignored.
+function Enter-BuildLockSingle([string]$Purpose) {
+    $dir = Join-Path $script:BuildLockRoot 'single'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $f = Join-Path $dir "$PID.json"
+    [IO.File]::WriteAllText($f, ([ordered]@{ pid = $PID; pid_start = Get-BuildLockProcessStart $PID; purpose = $Purpose; worktree = (Get-Location).Path; started_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress))
+    Write-Host "build_lock: build slots held at 1 while $Purpose runs (pid $PID)"
+    return $f
+}
+function Exit-BuildLockSingle([string]$File) { if ($File) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue } }
+
+<#
+Whether the build-lock waiter at $Pos of $Queue may take a slot now. Returns Admit, Slots (the
+slot numbers to try, in order), Reason (for the wait line) and Headroom/Need (GiB, when the memory
+guard ran). Rules (docs/TOOLCHAIN.md "Build lock"):
+- an all-slots request ahead (-AllSlots, -Exclusive, build_gate perf) blocks every waiter behind it;
+- an all-slots request needs position 1 and every slot file free, and takes all of them;
+- otherwise the waiter needs held + $Pos < slot count (FIFO: each waiter ahead may take one);
+- a waiter that would not be the only holder (held + $Pos >= 1) needs commit headroom >=
+  min_headroom_gib x (1 + holders younger than ramp_minutes + $Pos): the builds that have not yet
+  reached their peak get their share. The first holder is never memory-gated.
+Read the queue before calling this: a waiter that acquires writes its slot record before it
+deletes its queue entry, so it is always counted once (or twice, which only delays).
+#>
+function Get-BuildLockAdmission($Queue, [int]$Pos, [switch]$AllSlots) {
+    $sl = Get-BuildLockSlots
+    $holders = @(Get-BuildLockHolders 'build')
+    $held = @($holders | ForEach-Object { $_.Slot } | Sort-Object -Unique).Count
+    $res = [pscustomobject]@{ Admit = $false; Slots = @(); Reason = ''; Headroom = $null; Need = $null; Mode = $sl.Mode; SlotCount = $sl.Slots; Held = $held }
+    for ($i = 0; $i -lt $Pos; $i++) {
+        if ($Queue[$i].Record.all_slots) { $res.Reason = "behind an all-slots request (pid $($Queue[$i].Record.pid))"; return $res }
+    }
+    if ($AllSlots) {
+        if ($Pos -ne 0) { $res.Reason = 'all-slots request waits for its turn'; return $res }
+        if ($held -gt 0) { $res.Reason = "all-slots request waits for $held held slot(s) to free"; return $res }
+        $res.Admit = $true; $res.Slots = @(1..$script:BuildLockMaxSlots); return $res
+    }
+    if ($held + $Pos -ge $sl.Slots) { $res.Reason = "$($sl.Mode): $held of $($sl.Slots) slot(s) held"; return $res }
+    if ($held + $Pos -ge 1) {
+        $cfg = $sl.Config
+        $young = @($holders | Where-Object { $s = Get-BuildLockSecondsSince $_.Record.started_utc; $null -eq $s -or $s -lt $cfg.ramp_minutes * 60 } | ForEach-Object { "$($_.Record.pid)" } | Sort-Object -Unique).Count
+        $need = $cfg.min_headroom_gib * (1 + $young + $Pos)
+        $hr = (Get-BuildLockCommit).Headroom / 1GB
+        $res.Headroom = [Math]::Round($hr, 1); $res.Need = $need
+        if ($hr -lt $need) { $res.Reason = ("{0}: slot free, but commit headroom {1:N1} GiB < {2:N0} GiB (memory guard)" -f $sl.Mode, $hr, $need); return $res }
+    }
+    $res.Admit = $true
+    $res.Slots = @(1..$sl.Slots)
+    return $res
 }
 
 function Get-BuildLockQueue([string]$Kind = 'build') {
@@ -437,7 +691,10 @@ function Get-BuildLockHangReport([string]$Log, [int]$Tail = 15) {
 # ---- processes outside the lock -----------------------------------------------------------------
 # Compilers, the port, the original, cargo test binaries and apitrace that do not descend from the
 # lock holder: builds outside the lock, or a run that makes a timing measurement noisy.
+# Processes of interest outside every build-lock holder's tree: $HolderPid and the pids of all
+# live build slot holders count as inside.
 function Get-BuildLockOutsideProcesses([int]$HolderPid) {
+    $inside = @(@($HolderPid) + @(Get-BuildLockHolders 'build' | ForEach-Object { [int]$_.Record.pid }) | Where-Object { $_ } | Sort-Object -Unique)
     $table = Get-BuildLockProcessTable
     $parent = @{}
     foreach ($p in $table) { $parent[[int]$p.ProcessId] = [int]$p.ParentProcessId }
@@ -451,8 +708,8 @@ function Get-BuildLockOutsideProcesses([int]$HolderPid) {
         elseif ($name -match '(apitrace|retrace)') { $kind = 'apitrace' }
         if (-not $kind) { continue }
         $id = [int]$p.ProcessId; $mine = $false
-        for ($i = 0; $i -lt 64 -and $id -and $HolderPid; $i++) {
-            if ($id -eq $HolderPid) { $mine = $true; break }
+        for ($i = 0; $i -lt 64 -and $id -and $inside.Count; $i++) {
+            if ($inside -contains $id) { $mine = $true; break }
             if (-not $parent.ContainsKey($id) -or $parent[$id] -eq $id) { break }
             $id = $parent[$id]
         }
@@ -482,9 +739,8 @@ function Format-BuildLockOutsiders($List) {
 function Test-BuildLockHeldByAncestor([string]$Kind = 'build') {
     $held = [Environment]::GetEnvironmentVariable($script:BuildLockEnvNames[$Kind], 'Process')
     if (-not $held) { return $false }
-    $holder = Read-BuildLockFile (Join-Path (Get-BuildLockRoot $Kind) 'lock')
-    if (-not $holder -or "$($holder.pid)" -ne $held) { return $false }
-    return -not (Test-BuildLockRecordDead $holder)
+    foreach ($h in @(Get-BuildLockHolders $Kind)) { if ("$($h.Record.pid)" -eq $held) { return $true } }
+    return $false
 }
 
 <#
@@ -504,17 +760,26 @@ function Get-BuildLockBuildOverlap([datetime]$FromUtc, [datetime]$ToUtc, [int]$E
             try { $end = [DateTime]::Parse($f[0]).ToUniversalTime(); $intervals += , @($end.AddSeconds(-[double]$f[2]), $end) } catch {}
         }
     }
-    $lockPath = Join-Path $root 'lock'
-    $holder = Read-BuildLockFile $lockPath
-    if ($holder -and $holder.started_utc -and "$($holder.pid)" -ne "$ExceptPid" -and -not (Test-BuildLockRecordDead $holder)) {
-        try { $intervals += , @([DateTime]::Parse($holder.started_utc).ToUniversalTime(), [DateTime]::UtcNow) } catch {}
+    foreach ($h in @(Get-BuildLockHolders 'build')) {
+        $holder = $h.Record
+        if ($holder.started_utc -and "$($holder.pid)" -ne "$ExceptPid") {
+            try { $intervals += , @([DateTime]::Parse($holder.started_utc).ToUniversalTime(), [DateTime]::UtcNow) } catch {}
+        }
     }
-    $sum = 0.0
+    # Union of the clipped intervals: holds of several build slots overlap each other.
+    $clipped = @()
     foreach ($iv in $intervals) {
         $a = if ($iv[0] -gt $FromUtc) { $iv[0] } else { $FromUtc }
         $b = if ($iv[1] -lt $ToUtc) { $iv[1] } else { $ToUtc }
-        if ($b -gt $a) { $sum += ($b - $a).TotalSeconds }
+        if ($b -gt $a) { $clipped += , @($a, $b) }
     }
+    $sum = 0.0; $curA = $null; $curB = $null
+    foreach ($iv in @($clipped | Sort-Object { $_[0] })) {
+        if ($null -eq $curA) { $curA = $iv[0]; $curB = $iv[1]; continue }
+        if ($iv[0] -le $curB) { if ($iv[1] -gt $curB) { $curB = $iv[1] } }
+        else { $sum += ($curB - $curA).TotalSeconds; $curA = $iv[0]; $curB = $iv[1] }
+    }
+    if ($null -ne $curA) { $sum += ($curB - $curA).TotalSeconds }
     return [int][Math]::Min($sum, ($ToUtc - $FromUtc).TotalSeconds)
 }
 
@@ -557,8 +822,12 @@ function Enter-BuildLock {
         [double]$HoldMinutes = $script:BuildLockDefaultHoldMinutes,
         [int]$GraceSeconds = $script:BuildLockDefaultGraceSeconds,
         [ValidateSet('build', 'gpu', 'push')][string]$Kind = 'build',
-        [switch]$Priority
+        [switch]$Priority,
+        # Build lock only: wait until no build slot is held and take every slot (a measurement
+        # that needs a machine without compiles: -Gpu -Exclusive, build_gate's perf phase).
+        [switch]$AllSlots
     )
+    if ($Kind -ne 'build') { $AllSlots = $false }
     $label = "${Kind}_lock"
     $envName = $script:BuildLockEnvNames[$Kind]
     $root = Get-BuildLockRoot $Kind
@@ -593,6 +862,8 @@ function Enter-BuildLock {
         job = $null
         kind = $Kind
         priority = [bool]$Priority
+        all_slots = [bool]$AllSlots
+        slot = $null
     }
     $ticks = $rawTicks
     if ($Priority) { $ticks -= $script:BuildLockPriorityOffset }
@@ -614,17 +885,50 @@ function Enter-BuildLock {
                 Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'requeued')
                 Start-Sleep -Milliseconds 500; continue
             }
-            if ($pos -eq 0) {
-                $stale = Read-BuildLockFile $lockPath
-                $fs = $null
-                try { $fs = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'Read') } catch { $fs = $null }
-                if ($fs) {
-                    if ($stale -and $stale.pid -and $stale.pid -ne $PID) {
-                        Write-Host "${label}: previous holder pid $($stale.pid) [$($stale.purpose)] is gone; taking over its stale lock"
-                        $ev = Get-BuildLockHistoryBase $stale 'dead-holder-cleared'
-                        $ev.kind = $Kind; $ev.outcome = 'dead-holder-cleared'; $ev.hold_s = Get-BuildLockSecondsSince $stale.started_utc
-                        $ev.started_utc = $stale.started_utc; $ev.cleared_by = $PID
-                        Write-BuildLockHistory $root $ev
+            # Which slot files to try now. The gpu and push locks: only `lock`, at the queue head.
+            # The build lock (Get-BuildLockAdmission): the head tries slots 1..S in order; a
+            # later waiter tries S..2, so it never takes `lock` from an older copy of this
+            # script waiting at the head for it (that copy knows no other slot).
+            $tryFiles = @(); $adm = $null
+            if ($Kind -ne 'build') {
+                if ($pos -eq 0) { $tryFiles = @($lockPath) }
+            } else {
+                $adm = Get-BuildLockAdmission $queue $pos -AllSlots:$AllSlots
+                if ($adm.Admit) {
+                    $order = if ($AllSlots -or $pos -eq 0) { @($adm.Slots) } else { @($adm.Slots | Where-Object { $_ -ge 2 } | Sort-Object -Descending) }
+                    $tryFiles = @($order | ForEach-Object { Get-BuildLockSlotFile $root $_ })
+                }
+            }
+            $fs = $null; $extraStreams = @(); $slotFile = $null
+            foreach ($tf in $tryFiles) {
+                $stale = Read-BuildLockFile $tf
+                $s1 = $null
+                try { $s1 = [IO.File]::Open($tf, 'OpenOrCreate', 'ReadWrite', 'Read') } catch { $s1 = $null }
+                if (-not $s1) {
+                    if ($AllSlots) { break }
+                    continue
+                }
+                if ($stale -and $stale.pid -and $stale.pid -ne $PID) {
+                    Write-Host "${label}: previous holder pid $($stale.pid) [$($stale.purpose)] of $(Split-Path -Leaf $tf) is gone; taking over its stale lock"
+                    $ev = Get-BuildLockHistoryBase $stale 'dead-holder-cleared'
+                    $ev.kind = $Kind; $ev.outcome = 'dead-holder-cleared'; $ev.hold_s = Get-BuildLockSecondsSince $stale.started_utc
+                    $ev.started_utc = $stale.started_utc; $ev.cleared_by = $PID; $ev.file = (Split-Path -Leaf $tf)
+                    Write-BuildLockHistory $root $ev
+                }
+                if (-not $fs) { $fs = $s1; $slotFile = $tf } else { $extraStreams += $s1 }
+                if (-not $AllSlots) { break }
+            }
+            if ($AllSlots -and $fs -and ($extraStreams.Count + 1) -lt $tryFiles.Count) {
+                # Not every slot was free after all (a racing waiter): give back what was opened.
+                foreach ($x in @(@($fs) + $extraStreams)) { try { $x.Close() } catch {} }
+                $fs = $null; $extraStreams = @()
+            }
+            if ($fs) {
+                    $slotNo = if ($slotFile -match '\.(\d)$') { [int]$Matches[1] } else { 1 }
+                    $me.slot = $slotNo
+                    if ($adm) {
+                        $me.slots_mode = "$($adm.Mode) $($adm.SlotCount)"
+                        if ($null -ne $adm.Headroom) { $me.headroom_gib = $adm.Headroom }
                     }
                     $acquired = Get-Date
                     $me.started_utc = $acquired.ToUniversalTime().ToString('o')
@@ -642,7 +946,7 @@ function Enter-BuildLock {
                         $spec = [ordered]@{ root = $root; pid = $PID; pid_start = $me.pid_start; started_utc = $me.started_utc
                             deadline_utc = $me.deadline_utc; grace_s = $GraceSeconds; job = $(if ($job -ne [IntPtr]::Zero) { $jobName } else { $null })
                             worktree = $me.worktree; purpose = $Purpose; hold_minutes = $HoldMinutes; kind = $Kind; log_root = $script:BuildLockRoot
-                            id = $me.id; priority = [bool]$Priority; queued_utc = $me.queued_utc }
+                            id = $me.id; priority = [bool]$Priority; queued_utc = $me.queued_utc; lock_file = (Split-Path -Leaf $slotFile) }
                         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($spec | ConvertTo-Json -Compress)))
                         $watch = Start-Process -FilePath $script:BuildLockPowerShell -WindowStyle Hidden -PassThru -ArgumentList @(
                             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:BuildLockScript`"", '-Watchdog', $b64)
@@ -659,24 +963,34 @@ function Enter-BuildLock {
                     $me.watchdog_pid = $watchPid
                     $me.job = if ($joined) { $jobName } else { $null }
                     $bytes = [Text.Encoding]::UTF8.GetBytes(($me | ConvertTo-Json -Compress))
-                    $fs.SetLength(0); $fs.Write($bytes, 0, $bytes.Length); $fs.Flush()
+                    foreach ($w in @(@($fs) + $extraStreams)) { $w.SetLength(0); $w.Write($bytes, 0, $bytes.Length); $w.Flush() }
                     Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
                     $waited = [int]($acquired - $began).TotalSeconds
                     $outside = Format-BuildLockOutsiders (Get-BuildLockOutsideProcesses $PID)
                     $note = if ($outside) { "; outside the lock: $outside" } else { '' }
                     $prio = if ($Priority) { ' (priority)' } else { '' }
-                    Write-Host "${label}: acquired for $Purpose$prio after $waited s, limit $HoldMinutes min$note"
+                    $slotNote = ''
+                    if ($Kind -eq 'build') { $slotNote = if ($AllSlots) { ', all build slots' } elseif ($adm) { ", slot $slotNo of $($adm.SlotCount) ($($adm.Mode))" } else { '' } }
+                    Write-Host "${label}: acquired for $Purpose$prio after $waited s, limit $HoldMinutes min$slotNote$note"
                     [Environment]::SetEnvironmentVariable($envName, "$PID", 'Process')
                     $ev = Get-BuildLockHistoryBase $me 'acquired'
                     $ev.wait_s = $waited; $ev.started_utc = $me.started_utc; $ev.deadline_utc = $me.deadline_utc
+                    if ($Kind -eq 'build') { $ev.slot = $slotNo; $ev.all_slots = [bool]$AllSlots; if ($adm) { $ev.slots = $adm.SlotCount; $ev.mode = $adm.Mode; $ev.headroom_gib = $adm.Headroom } }
                     Write-BuildLockHistory $root $ev
                     return [pscustomobject]@{ Record = $me; Stream = $fs; Nested = $false; Purpose = $Purpose; Acquired = $acquired; Deadline = $deadline
                         HoldMinutes = $HoldMinutes; WatchdogPid = $watchPid; WatchdogStart = $(if ($watch) { Get-BuildLockProcessStart $watch.Id } else { $null })
-                        Job = $(if ($joined) { $job } else { [IntPtr]::Zero }); Kind = $Kind; Root = $root; EnvName = $envName; Waited = $waited; BuildOverlapSeconds = $null }
-                }
+                        Job = $(if ($joined) { $job } else { [IntPtr]::Zero }); Kind = $Kind; Root = $root; EnvName = $envName; Waited = $waited; BuildOverlapSeconds = $null
+                        ExtraStreams = $extraStreams; Slot = $slotNo; AllSlots = [bool]$AllSlots }
             }
-            $holder = Read-BuildLockFile $lockPath
-            $line = "${label}: waiting for $Purpose, queue position $($pos + 1) of $($queue.Count); lock held by $(Format-BuildLockHolder $holder)"
+            if ($Kind -eq 'build') {
+                $hs = @(Get-BuildLockHolders 'build')
+                $who = if ($hs.Count) { (@($hs | Group-Object { "$($_.Record.pid)" } | ForEach-Object { "slot $(@($_.Group | ForEach-Object { $_.Slot }) -join '+') " + (Format-BuildLockHolder $_.Group[0].Record) }) -join '; ') } else { 'nobody (a holder is starting)' }
+                $why = if ($adm -and $adm.Reason) { "$($adm.Reason); " } else { '' }
+                $line = "${label}: waiting for $Purpose, queue position $($pos + 1) of $($queue.Count); ${why}held by $who"
+            } else {
+                $holder = Read-BuildLockFile $lockPath
+                $line = "${label}: waiting for $Purpose, queue position $($pos + 1) of $($queue.Count); lock held by $(Format-BuildLockHolder $holder)"
+            }
             if ($line -ne $lastLine -or ((Get-Date) - $lastReport).TotalSeconds -ge $ReportSeconds) {
                 Write-Host $line; $lastLine = $line; $lastReport = Get-Date
             }
@@ -726,6 +1040,7 @@ function Exit-BuildLock($Lock, $ExitCode = $null, [string]$Outcome = '') {
             } elseif ($name -notin @('conhost.exe')) { $leftover += "$name($id) still running" }
         }
     }
+    foreach ($x in @($Lock.ExtraStreams)) { if ($x) { try { $x.SetLength(0) } catch {}; try { $x.Close() } catch {} } }
     try { $Lock.Stream.SetLength(0) } catch {}
     $Lock.Stream.Close()
     $Lock.Stream = $null
@@ -760,15 +1075,31 @@ function Show-BuildLockStatus {
     foreach ($kind in @('build', 'gpu', 'push')) {
         $label = "${kind}_lock"
         $root = Get-BuildLockRoot $kind
-        $lockPath = Join-Path $root 'lock'
-        $holder = Read-BuildLockFile $lockPath
-        $free = $true
-        if (Test-Path -LiteralPath $lockPath) {
-            try { $fs = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'Read'); $fs.Close() } catch { $free = $false }
+        $nSlots = if ($kind -eq 'build') { $script:BuildLockMaxSlots } else { 1 }
+        $sl = $null
+        if ($kind -eq 'build') {
+            # Mode line: day / night-auto / night-manual, slot count, until when, memory guard.
+            $sl = Get-BuildLockSlots
+            $until = if ($sl.Until) { " until $($sl.Until.ToString('yyyy-MM-dd HH:mm'))" } else { '' }
+            $mem = ''
+            try { $c = Get-BuildLockCommit; $mem = ("; commit headroom {0:N1} GiB, memory guard {1:N0} GiB per extra build" -f ($c.Headroom / 1GB), $sl.Config.min_headroom_gib) } catch {}
+            Write-Output ("build_lock: mode {0}, {1} slot(s){2} ({3}){4}" -f $sl.Mode, $sl.Slots, $until, $sl.Note, $mem)
         }
-        if ($free) { Write-Output "${label}: free" }
-        else {
-            Write-Output "${label}: held by $(Format-BuildLockHolder $holder)"
+        $heldPids = @(); $heldSlots = 0; $primary = $null
+        for ($slot = 1; $slot -le $nSlots; $slot++) {
+            $lockPath = Get-BuildLockSlotFile $root $slot
+            if (-not (Test-Path -LiteralPath $lockPath)) { continue }
+            $free = $true
+            try { $fs = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'Read'); $fs.Close() } catch { $free = $false }
+            if ($free) { continue }
+            $heldSlots++
+            $holder = Read-BuildLockFile $lockPath
+            if ($holder -and "$($holder.pid)" -in $heldPids) { continue }  # an all-slots holder: listed once
+            if ($holder) { $heldPids += "$($holder.pid)" }
+            if (-not $primary) { $primary = $holder }
+            $slotText = ''
+            if ($kind -eq 'build') { $slotText = if ($holder -and $holder.all_slots) { ' [all slots]' } else { " [slot $slot]" } }
+            Write-Output "${label}: held by $(Format-BuildLockHolder $holder)$slotText"
             if ($holder -and $holder.deadline_utc) {
                 $over = ((Get-Date).ToUniversalTime() - [DateTime]::Parse($holder.deadline_utc).ToUniversalTime()).TotalMinutes
                 if ($over -gt 0) {
@@ -777,6 +1108,9 @@ function Show-BuildLockStatus {
                 }
             } elseif ($holder) { Write-Output "${label}: holder records no limit (an older build_lock.ps1)" }
         }
+        if ($heldSlots -eq 0) { Write-Output "${label}: free" }
+        elseif ($sl -and $heldSlots -lt $sl.Slots) { Write-Output ("${label}: {0} of {1} slot(s) free" -f ($sl.Slots - $heldSlots), $sl.Slots) }
+        $holder = $primary; $free = ($heldSlots -eq 0)
         $i = 0
         foreach ($q in @(Get-BuildLockQueue $kind)) {
             $i++
@@ -796,7 +1130,7 @@ function Invoke-BuildLockWatchdog([string]$Spec) {
     # timeouts.log of every kind is the build root's (older specs have no log_root).
     $script:BuildLockRoot = if ($s.log_root) { $s.log_root } else { $s.root }
     $kindLabel = if ($s.kind -and $s.kind -ne 'build') { " $($s.kind)" } else { '' }
-    $lockPath = Join-Path $s.root 'lock'
+    $lockPath = Join-Path $s.root $(if ($s.lock_file) { "$($s.lock_file)" } else { 'lock' })
     $deadline = [DateTime]::Parse($s.deadline_utc).ToUniversalTime().AddSeconds([int]$s.grace_s)
     try { $holder = Get-Process -Id ([int]$s.pid) -ErrorAction Stop } catch { return }
     if ($holder.StartTime.ToUniversalTime().ToString('o') -ne $s.pid_start) { return }
@@ -879,12 +1213,29 @@ if ($MyInvocation.InvocationName -ne '.') {
     $rest = @($args)
     if ($rest.Count -eq 2 -and $rest[0] -eq '-Watchdog') { Invoke-BuildLockWatchdog $rest[1]; exit 0 }
     if ($rest.Count -eq 1 -and $rest[0] -eq '-Status') { Show-BuildLockStatus; exit 0 }
+    if ($rest.Count -ge 2 -and $rest[0] -eq '-Night') {
+        # -Night on [-Hours N] [-Slots N] | -Night off (no command).
+        $state = "$($rest[1])".ToLowerInvariant(); $nh = 0.0; $ns = 0; $more = @($rest | Select-Object -Skip 2)
+        while ($more.Count -ge 2 -and $more[0] -in @('-Hours', '-Slots')) {
+            $v = 0.0
+            if (-not [double]::TryParse("$($more[1])", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or $v -le 0) { Write-Error "build_lock: $($more[0]) needs a positive number, got '$($more[1])'"; exit 2 }
+            if ($more[0] -eq '-Hours') { $nh = $v } else { $ns = [int]$v }
+            $more = @($more | Select-Object -Skip 2)
+        }
+        if ($more.Count -or $state -notin @('on', 'off') -or ($state -eq 'off' -and ($nh -or $ns))) { Write-Error 'usage: build_lock.ps1 -Night on [-Hours N] [-Slots N] | -Night off'; exit 2 }
+        try { $r = Set-BuildLockNight $state $nh $ns } catch { Write-Error "$_"; exit 2 }
+        if ($state -eq 'on') { Write-Output "build_lock: night mode on, $($r.slots) build slot(s) until $($r.until_local) (memory guard applies to slots 2-3)" }
+        else { Write-Output "build_lock: night mode off, 1 build slot; the automatic night window stays off until $($r.until_local). Holders already running keep their slots." }
+        $sl = Get-BuildLockSlots
+        Write-Output ("build_lock: mode {0}, {1} slot(s)" -f $sl.Mode, $sl.Slots)
+        exit 0
+    }
     $hold = $script:BuildLockDefaultHoldMinutes
     $grace = $script:BuildLockDefaultGraceSeconds
-    $gpu = $false; $exclusive = $false; $priority = $false
+    $gpu = $false; $exclusive = $false; $priority = $false; $allSlots = $false
     while ($rest.Count -ge 1) {
-        if ($rest[0] -in @('-Gpu', '-Exclusive', '-Priority')) {
-            switch ($rest[0]) { '-Gpu' { $gpu = $true } '-Exclusive' { $exclusive = $true } '-Priority' { $priority = $true } }
+        if ($rest[0] -in @('-Gpu', '-Exclusive', '-Priority', '-AllSlots')) {
+            switch ($rest[0]) { '-Gpu' { $gpu = $true } '-Exclusive' { $exclusive = $true } '-Priority' { $priority = $true } '-AllSlots' { $allSlots = $true } }
             $rest = @($rest | Select-Object -Skip 1); continue
         }
         if ($rest.Count -ge 2 -and $rest[0] -in @('-HoldMinutes', '-GraceSeconds')) {
@@ -897,7 +1248,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     if ($exclusive -and -not $gpu) { Write-Error 'build_lock: -Exclusive goes with -Gpu (build lock, then GPU lock)'; exit 2 }
     if ($rest.Count -gt 0 -and $rest[0] -eq '--') { $rest = @($rest | Select-Object -Skip 1) }
-    if ($rest.Count -eq 0) { Write-Error 'usage: build_lock.ps1 [-Status] [-Gpu [-Exclusive]] [-Priority] [-HoldMinutes N] [-GraceSeconds N] COMMAND [ARGS...]'; exit 2 }
+    if ($allSlots -and $gpu -and -not $exclusive) { Write-Error 'build_lock: -AllSlots is a build-lock option; with -Gpu use -Exclusive'; exit 2 }
+    if ($exclusive) { $allSlots = $true }
+    if ($rest.Count -eq 0) { Write-Error 'usage: build_lock.ps1 [-Status] | -Night on [-Hours N] [-Slots N] | -Night off | [-Gpu [-Exclusive]] [-AllSlots] [-Priority] [-HoldMinutes N] [-GraceSeconds N] COMMAND [ARGS...]'; exit 2 }
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
     $command = $rest[0]
     $commandArgs = @($rest | Select-Object -Skip 1)
@@ -916,7 +1269,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $locks = New-Object System.Collections.Generic.List[object]
     $code = 1
     try {
-        if (-not $gpu -or $exclusive) { $locks.Add((Enter-BuildLock -Purpose $purpose -HoldMinutes $hold -GraceSeconds $grace -Priority:$priority)) }
+        if (-not $gpu -or $exclusive) { $locks.Add((Enter-BuildLock -Purpose $purpose -HoldMinutes $hold -GraceSeconds $grace -Priority:$priority -AllSlots:$allSlots)) }
         if ($gpu) { $locks.Add((Enter-BuildLock -Kind gpu -Purpose $purpose -HoldMinutes $hold -GraceSeconds $grace -Priority:$priority)) }
         $deadline = $null
         foreach ($l in $locks) { if ($l.Deadline -and (-not $deadline -or $l.Deadline -lt $deadline)) { $deadline = $l.Deadline } }

@@ -3,7 +3,8 @@
     py -I tools/lock_board_test.py        # prints one PASS/FAIL line
 
 Builds three throwaway lock roots with a fake process table and checks:
-  current   the build holder is held with its limit and time, a live waiter gets position 1 and
+  current   the build holder is held with its limit and time, a second build slot holder
+            (lock.2, night mode) is listed after it, a live waiter gets position 1 and
             a dead one none; a push lock whose holder died is stale; the gpu lock is free;
   history   history.jsonl holds become ok, failed (exit code kept), killed-at-limit,
             timed-out-in-queue, abandoned (holder gone, no release) and holding (the current
@@ -38,7 +39,7 @@ def o(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond:06d}0Z"
 
 
-ALIVE = {100, 101, 205}
+ALIVE = {100, 101, 103, 205}
 
 
 def probe(pid):
@@ -74,6 +75,8 @@ def setup(tmp):
     b = roots["build"]
     write(b / "lock", json.dumps(rec(100, purpose="holder", minutes=55, started=NOW - timedelta(minutes=10),
                                      queued=NOW - timedelta(minutes=12))))
+    write(b / "lock.2", json.dumps(rec(103, purpose="nightslot", minutes=55, started=NOW - timedelta(minutes=4),
+                                       queued=NOW - timedelta(minutes=4), slot=2)))
     write(b / "queue" / "0000000000000000001-101.json", json.dumps(rec(101, purpose="waiter")))
     write(b / "queue" / "0000000000000000002-102.json", json.dumps(rec(102, purpose="deadwaiter")))
     write(roots["push"] / "lock", json.dumps(rec(500, kind="push", purpose="push_main", started=NOW - timedelta(minutes=3))))
@@ -143,6 +146,8 @@ def main():
         check("current build held", b["status"] == "held" and b["holder"]["pid"] == 100, b["status"])
         check("current build times", b["holder"]["held_s"] == 600 and b["holder"]["limit_min"] == 55
               and b["holder"]["wait_s"] == 120 and b["holder"]["over_s"] == 0, b["holder"])
+        check("second slot", [(h["pid"], h["slot"]) for h in b["holders"]] == [(100, 1), (103, 2)]
+              and b["holders"][1]["held_s"] == 240, b["holders"])
         q = {e["pid"]: e for e in b["queue"]}
         check("queue live position", q.get(101, {}).get("position") == 1 and q[101]["wait_s"] == 300, q.get(101))
         check("queue dead entry", 102 in q and not q[102]["alive"] and "position" not in q[102], q.get(102))
@@ -174,7 +179,8 @@ def main():
 
         text = lb.render_text(st, limit=50)
         check("text", "build held: pid 100 [holder]" in text and "push  STALE" in text and "gpu   free" in text
-              and "timed-out-in-queue" in text and "1. pid 101 [waiter]" in text, text[:400])
+              and "timed-out-in-queue" in text and "1. pid 101 [waiter]" in text
+              and "build held: pid 103 [nightslot]" in text and "[slot 2]" in text, text[:400])
 
         os.environ["GRID_BUILD_LOCK_ROOT"] = str(roots["build"])
         os.environ.pop("GRID_GPU_LOCK_ROOT", None)

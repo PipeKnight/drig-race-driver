@@ -75,7 +75,8 @@ if (-not $SkipPerf) {
     # budget is "noisy".
     $perfLock = $null; $perfGpu = $null
     try {
-        $perfLock = Enter-BuildLock -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15  # hold limit 2 x 437 s, the longest perf phase
+        # -AllSlots: at night the build lock has up to 3 slots; perf waits for all of them.
+        $perfLock = Enter-BuildLock -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15 -AllSlots  # hold limit 2 x 437 s, the longest perf phase
         $perfGpu = Enter-BuildLock -Kind gpu -Purpose 'build_gate perf' -TimeoutMinutes $PerfWaitMinutes -HoldMinutes 15
     } catch { Write-Host "gate_perf_wait $($_.Exception.Message); perf runs without the locks" }
     $waitUntil = (Get-Date).AddMinutes($PerfWaitMinutes)

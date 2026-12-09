@@ -123,9 +123,11 @@ def save_state(state):
 def holder_pids():
     pids = set()
     for root in ROOTS.values():
-        r = read_json(os.path.join(root, 'lock'))
-        if r and r.get('pid'):
-            pids.add(int(r['pid']))
+        # lock, plus the night build slots lock.2 and lock.3 (only the build root has them).
+        for name in ('lock', 'lock.2', 'lock.3'):
+            r = read_json(os.path.join(root, name))
+            if r and r.get('pid'):
+                pids.add(int(r['pid']))
     return pids
 
 

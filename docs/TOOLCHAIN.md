@@ -446,7 +446,9 @@ changed. Sessions should still run `cargo td -p CRATE` while working (AGENTS.md 
 
 ### Build lock
 
-The PC is memory-bound, so cargo builds run one at a time across all checkouts.
+The PC is memory-bound, so by day cargo builds run one at a time across all checkouts; while
+the owner sleeps the build lock admits 2 (at most 3) holders under a memory guard (build slots
+below).
 
 **Three locks (F994 items 1 and 3).** The build lock used to cover a gate's test runs and
 every A/B measurement too, so sessions waited for minutes of test execution that needed no
@@ -484,7 +486,8 @@ after `-PerfWaitMinutes` perf runs without it and a case over budget is `noisy`)
 under a holder (GRID_BUILD_LOCK = the holder's pid) runs without queueing behind it. Builds
 started outside the lock are not stopped; the holder lists the cargo/rustc processes and the
 grid-app.exe, grid.exe, cargo test binaries (`name-<16 hex>.exe`) and apitrace processes that
-run outside it. build_seed.ps1 does not take it (its 2-h build would block every session).
+run outside it. build_seed.ps1 takes no slot (its 2-h build would block every session) but holds
+the build lock at 1 slot while it runs (`Enter-BuildLockSingle`, a record in `single\<pid>.json`).
 
 Ad-hoc builds through the lock (the exit code is the command's, 124 after a timeout):
 
@@ -493,6 +496,67 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 cargo b
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -HoldMinutes 240 cargo run --release -p grid-tools --bin grid-soak -- long
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Status
 ```
+
+**Build slots (night mode, 2026-12-09).** The owner asked for 2-3 parallel builds while he
+sleeps. The build lock has up to three slot files: `lock` (slot 1, the only file older copies of
+the script know), `lock.2` and `lock.3`. Each holder keeps its own file open exactly like `lock`
+before, so a crash still frees its slot at once and a dead pid's record in any slot file is taken
+over (history `dead-holder-cleared`, field `file`). The slot count:
+
+- day: 1 slot;
+- night-auto: inside the automatic window (default 00:00-12:00 local time) `night_slots`
+  (default 2, never more than 3);
+- night-manual: `build_lock.ps1 -Night on [-Hours N] [-Slots N]` writes `night.json` in the build
+  root with an expiry, by default the next 12:00 (end of the window), else N hours from now;
+  `-Slots` is 1..3;
+- `build_lock.ps1 -Night off` ends night mode at once and keeps the automatic window off until
+  the next 12:00, so the rest of that morning runs one build at a time. Holders already running
+  keep their slots and are never interrupted; new admissions follow the new count;
+- while a build_seed runs (`single\<pid>.json` with a live pid): 1 slot, whatever the mode.
+
+The coordinator runs `powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1
+-Night on` when the owner says he is going to sleep, and `... -Night off` on his first message in
+the morning (owner, 2026-12-09 23:05: night mode ends at 12:00 or at his first morning message,
+whichever comes first). The automatic window covers a night without that message. Optional
+`slots.json` in `C:\cargo-build\build-lock` changes the defaults: `night_slots`, `night_start`,
+`night_end` ("HH:mm"), `min_headroom_gib`, `ramp_minutes`.
+
+Admission keeps the queue first come first served: the waiter at position P (0 = head) may take
+a slot when held slots + P < slot count, so nobody behind overtakes the head. A waiter that would
+not be the only holder (held + P >= 1) also needs commit headroom (`GlobalMemoryStatusEx`
+ullAvailPageFile, the free part of the commit limit) of at least `min_headroom_gib` x (1 + holders
+younger than `ramp_minutes` + P): builds that have not reached their peak yet keep their share.
+The first slot is never memory-gated. Defaults: 16 GiB, 12 minutes. Measured on 2026-12-09
+23:06-00:21 with `tools/build_lock_memsample.ps1` (private commit of each holder's process tree
+every 2 s, 15 holders, `local/build-mem/run1/`): three release `cargo build -p grid-app` builds
+peaked at 6.9-7.0 GiB 7.0-8.8 min into the hold (a prepush crate gate at 6.9 GiB after 11.1 min,
+an incremental one at 2.0 GiB); the largest holders were a perf run at 11.0 GiB and a capture at
+8.5 GiB. System commit was 25.4-36.9 GiB of the 66.8 GiB limit with one holder at a time (the PC
+has 31.6 GiB of physical RAM; the rest of the limit is page file), so a second build fits the
+commit limit with room to spare, a third one usually only after the others passed their peak.
+The 16 GiB per extra build covers the largest holder seen plus a margin; `ramp_minutes` covers
+the time to the peak. The guard watches commit, not physical memory: three builds at their peak
+can still page. The head tries slots 1..N; a later waiter tries
+N..2 only, so it never takes `lock` from an old-client head. `-AllSlots` (and `-Gpu -Exclusive`,
+and build_gate's perf phase) waits at the head until no slot is held, then opens every slot file
+at once; every waiter behind it waits (`behind an all-slots request`), so a measurement still
+runs on a machine without compiles. The gpu lock and the push lock stay single.
+
+`-Status` starts with `build_lock: mode MODE, N slot(s) until TIME (note); commit headroom X GiB,
+memory guard Y GiB per extra build` and prints one `held by` line per holder with `[slot n]` or
+`[all slots]`; `-Night on|off` prints the new mode and its expiry and writes `night-on`/`night-off`
+to history.jsonl. cap_build_dirs.ps1 protects the build dirs of every holder, lock_front.py and
+lock_board.py read all slot files. `tools/build_lock_test.ps1` injects the clock
+(`GRID_BUILD_LOCK_TEST_NOW`) and the headroom (`GRID_BUILD_LOCK_TEST_HEADROOM_GIB`), both honoured
+only under `GRID_BUILD_LOCK_ROOT`, and covers day/night slots, the memory guard, all-slots waits,
+-Night on/off and expiry, the build_seed reservation and a stale `lock.2`.
+
+Mixed versions: queue entries and slot records only gained fields, so old waiters keep working.
+An old copy of the script (a checkout not yet rebased, Codex, the main checkout's hourly
+cap_build_dirs task) sees only `lock`: an old waiter takes slot 1 only at the queue head, and an
+old cap_build_dirs does not protect the build dir of a slot-2/3 holder until that checkout
+updates. An old client by day may take `lock` while a night holder admitted earlier still runs
+in `lock.2`; that overlap ends with the night holder.
 
 **Hold limit (F888, 2026-11-23).** One prepush full
 gate held the lock for more than 172 min because a grid-app GPU test hung, and every session

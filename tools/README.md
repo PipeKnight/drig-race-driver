@@ -17,7 +17,8 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [build_gate/perf_budget.tsv](build_gate/perf_budget.tsv) | grid-soak perf budget (docs/TOOLCHAIN.md "Build gate"): recorded 2026-10-20 on main dcc22d91 (F519) + the gate change, 3000 ticks per case, GRID_THREADS=1, --affinity … | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [build_gate.ps1](build_gate.ps1) | Build gate (docs/TOOLCHAIN.md "Build gate"): end-to-end checks of the real app before a rebuild of the PC playable, the portable copy or the APKs. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [build_gate_nightly.ps1](build_gate_nightly.ps1) | Nightly long soak of the real app (docs/TOOLCHAIN.md "Build gate", part 4). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
-| [build_lock.ps1](build_lock.ps1) | One cargo build at a time across every checkout on this PC (docs/TOOLCHAIN.md, "Build lock"). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [build_lock.ps1](build_lock.ps1) | The machine-wide build lock: one cargo build at a time by day, up to 3 at night under a memory guard (docs/TOOLCHAIN.md, "Build lock"). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| [build_lock_memsample.ps1](build_lock_memsample.ps1) | Sample the memory of the build lock's holders: private commit of each holder's process tree and the system commit, for the slot memory guard (docs/TOOLCHAIN.md "Build … |  |
 | [build_lock_test.ps1](build_lock_test.ps1) | Self-test of the build lock's hold limit (tools\build_lock.ps1) against a private lock root; prints one verdict line. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [build_macos.py](build_macos.py) | Build the native macOS game and package a code-only DRIG.app (docs/MACOS.md). | [MACOS](../docs/MACOS.md) |
 | [build_seed.ps1](build_seed.ps1) | Build a new cargo build-dir seed beside C:\cargo-build\seed and swap it in. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |

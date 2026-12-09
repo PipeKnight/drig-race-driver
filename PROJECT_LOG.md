@@ -199,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1244](log/F1244.md) | 2026-12-09 | Build lock night slots |
 | [F1243](log/F1243.md) | 2026-12-09 | Le Mans 24: car finish overlays keep their bounds and read one shared timeline light |
 | [F1242](log/F1242.md) | 2026-12-09 | Return from Race Day options before starting |
 | [F1241](log/F1241.md) | 2026-12-09 | Prioritize complete Race Day presentation before Career |
@@ -258,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1187](log/F1187.md) | 2026-12-08 | Archive the exact GRID achievements catalogue |
 | [F1186](log/F1186.md) | 2026-12-08 | Use English for repository documentation |
 | [F1185](log/F1185.md) | 2026-12-08 | Document the 54 Xbox achievement references |
-| [F1184](log/F1184.md) | 2026-12-08 | Connect DRIG achievements to RecompLauncher |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

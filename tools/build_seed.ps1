@@ -27,6 +27,11 @@ CARGO_BUILD_BUILD_DIR, so the live seed stays valid while it builds. With
 -Swap the old seed is renamed to seed-old, the new one to seed, and seed-old is
 deleted. seed.json records the revision, rustc, every step's time and the size.
 
+It takes no build-lock slot (a 2-hour cold build would block every session), but
+while it runs the build lock admits only one holder, also at night
+(Enter-BuildLockSingle in tools/build_lock.ps1): a cold build of every dependency
+next to two night builds would exceed the memory guard's assumptions.
+
     git -C C:\Dev\Reassembly worktree add --detach C:\Dev\Reassembly\.claude\worktrees\tmp-seed origin/main
     powershell -NoProfile -File tools\build_seed.ps1 -Checkout C:\Dev\Reassembly\.claude\worktrees\tmp-seed -Swap
     (then remove the temporary worktree; its own build dir stays empty)
@@ -67,6 +72,8 @@ function Step([string]$name, [scriptblock]$body) {
     $steps.Add([ordered]@{ step = $name; seconds = [int]$t.TotalSeconds })
 }
 
+. (Join-Path $PSScriptRoot 'build_lock.ps1')
+$single = Enter-BuildLockSingle 'build_seed'
 Push-Location $Checkout
 try {
     if (-not $AndroidOnly) {
@@ -85,7 +92,7 @@ try {
         Step 'android apk -Profile' { powershell -NoProfile -ExecutionPolicy Bypass -File $android -Profile -NoSeed }
         Step 'android clippy' { powershell -NoProfile -ExecutionPolicy Bypass -File $android -Clippy -NoSeed }
     }
-} finally { Pop-Location }
+} finally { Pop-Location; Exit-BuildLockSingle $single }
 
 # Incremental caches are skipped by seed_build_dir.ps1; drop them here too.
 Get-ChildItem -LiteralPath $Out -Directory -Recurse -Filter incremental -Force | ForEach-Object { cmd /c "rd /s /q `"$($_.FullName)`"" }

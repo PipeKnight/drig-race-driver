@@ -105,8 +105,13 @@ function Get-ProtectedBuildDirs([string]$Root, [hashtable]$Live) {
     foreach ($kind in @('build', 'gpu', 'push')) {
         $lockRoot = Get-BuildLockRoot $kind
         $records = @()
-        $holder = Read-BuildLockFile (Join-Path $lockRoot 'lock')
-        if ($holder) { $records += , @('holder', $holder) }
+        # Every held slot (lock, lock.2, lock.3 of the build lock at night).
+        $slotFiles = @(Join-Path $lockRoot 'lock')
+        if ($kind -eq 'build') { $slotFiles += @((Join-Path $lockRoot 'lock.2'), (Join-Path $lockRoot 'lock.3')) }
+        foreach ($sf in $slotFiles) {
+            $holder = Read-BuildLockFile $sf
+            if ($holder) { $records += , @('holder', $holder) }
+        }
         foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $lockRoot 'queue') -Filter '*.json' -ErrorAction SilentlyContinue)) {
             $r = Read-BuildLockFile $f.FullName
             if ($r) { $records += , @('waiter', $r) }

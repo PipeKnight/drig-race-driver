@@ -7,7 +7,7 @@
 
 Reads each lock root of tools/build_lock.ps1 (C:\\cargo-build\\build-lock, gpu-lock and push-lock;
 GRID_BUILD_LOCK_ROOT, GRID_GPU_LOCK_ROOT and GRID_PUSH_LOCK_ROOT as there): `lock` (the holder's
-record), `queue\\*.json` (the waiters), `history.jsonl` (one event per line: queued, acquired,
+record; the build lock's night slots add `lock.2` and `lock.3`), `queue\\*.json` (the waiters), `history.jsonl` (one event per line: queued, acquired,
 released with exit code and outcome, left-queue, killed-at-limit, dead-holder-cleared) and
 `holds.log`, plus the build root's `timeouts.log`. It never writes, deletes or locks anything
 there. A hold that a client older than history.jsonl released appears from holds.log as
@@ -208,21 +208,38 @@ def short_worktree(path):
     return re.split(r"[\\/]", p)[-1] if p else ""
 
 
+SLOT_FILES = ("lock", "lock.2", "lock.3")  # build slots; gpu and push have only `lock`
+
+
 def current_lock(kind, root, now, probe):
-    holder = read_record(root / "lock")
-    out = {"kind": kind, "root": str(root), "status": "free", "holder": None, "queue": []}
-    if holder:
+    """State of one lock. `holders` lists every slot holder (the build lock has up to 3 at
+    night: lock, lock.2, lock.3; an all-slots holder appears once); `holder` is the first live
+    one (or the first stale one), as before; status is held if any holder lives."""
+    out = {"kind": kind, "root": str(root), "status": "free", "holder": None, "holders": [], "queue": []}
+    seen = set()
+    for slot, name in enumerate(SLOT_FILES if kind == "build" else SLOT_FILES[:1], 1):
+        holder = read_record(root / name)
+        if not holder:
+            continue
+        key = holder.get("id") or (holder.get("pid"), holder.get("started_utc"))
+        if key in seen:
+            continue
+        seen.add(key)
         alive = record_alive(holder, probe)
         started = parse_time(holder.get("started_utc"))
         deadline = parse_time(holder.get("deadline_utc"))
-        out["status"] = "held" if alive else "stale"
-        out["holder"] = {
+        out["holders"].append({
             "id": holder.get("id"), "pid": holder.get("pid"), "purpose": holder.get("purpose"),
             "worktree": holder.get("worktree"), "priority": bool(holder.get("priority")),
             "limit_min": holder.get("hold_minutes"), "started_utc": holder.get("started_utc"),
             "held_s": seconds(started, now), "wait_s": seconds(parse_time(holder.get("queued_utc")), started),
             "over_s": seconds(deadline, now) if deadline and now > deadline else 0,
-            "watchdog_pid": holder.get("watchdog_pid"), "alive": alive}
+            "watchdog_pid": holder.get("watchdog_pid"), "alive": alive,
+            "slot": "all" if holder.get("all_slots") else slot})
+    if out["holders"]:
+        live = [h for h in out["holders"] if h["alive"]]
+        out["status"] = "held" if live else "stale"
+        out["holder"] = (live or out["holders"])[0]
     qdir = root / "queue"
     try:
         files = sorted(p for p in qdir.iterdir() if p.suffix == ".json")
@@ -294,8 +311,9 @@ def hold_rows(roots, now, locks, probe):
                 r["acquired_utc"] = r["acquired_utc"] or ev.get("started_utc")
     live_ids = {}
     for lk in locks:
-        if lk["holder"] and lk["holder"].get("id"):
-            live_ids[lk["holder"]["id"]] = "holding" if lk["status"] == "held" else None
+        for h in lk.get("holders") or ([lk["holder"]] if lk["holder"] else []):
+            if h.get("id"):
+                live_ids[h["id"]] = "holding" if h.get("alive", lk["status"] == "held") else None
         for q in lk["queue"]:
             if q.get("id"):
                 live_ids[q["id"]] = "queued" if q["alive"] else None
@@ -401,14 +419,14 @@ def fmt_local(text):
 def render_text(state, limit=30):
     lines = [f"lock_board: {datetime.fromisoformat(state['now_utc']).astimezone():%Y-%m-%d %H:%M:%S} local"]
     for lk in state["locks"]:
-        h = lk["holder"]
         if lk["status"] == "free":
             lines.append(f"{lk['kind']:<5} free")
-        else:
-            tag = "held" if lk["status"] == "held" else "STALE (holder gone, lock not released)"
+        for h in lk.get("holders") or ([lk["holder"]] if lk["holder"] else []):
+            tag = "held" if h.get("alive", True) else "STALE (holder gone, lock not released)"
             over = f", OVER LIMIT by {fmt_s(h['over_s'])}" if h.get("over_s") else ""
+            slot = f" [slot {h['slot']}]" if lk["kind"] == "build" and h.get("slot") not in (None, 1) else ""
             lines.append(f"{lk['kind']:<5} {tag}: pid {h['pid']} [{h['purpose']}] {short_worktree(h['worktree'])}, "
-                         f"{fmt_s(h['held_s'])} of {h['limit_min']} min{over}")
+                         f"{fmt_s(h['held_s'])} of {h['limit_min']} min{over}{slot}")
         for q in lk["queue"]:
             pos = f"{q['position']}." if q.get("position") else "dead"
             prio = " priority" if q["priority"] else ""
@@ -502,17 +520,18 @@ function fillSelect(el, values) {
 }
 function renderLocks() {
   $('locks').innerHTML = state.locks.map(lk => {
-    const h = lk.holder; let body;
+    let body;
     if (lk.status === 'free') body = `<div class="state free">free</div>`;
-    else {
+    else body = (lk.holders && lk.holders.length ? lk.holders : [lk.holder]).map(h => {
       const pct = h.limit_min ? Math.min(100, 100 * h.held_s / (h.limit_min * 60)) : 0;
-      const over = h.over_s > 0;
-      body = `<div class="state ${lk.status}">${lk.status === 'held' ? 'held' : 'stale: holder gone, lock not released'}${over ? ` <span class="over">· over limit by ${dur(h.over_s)}</span>` : ''}</div>
+      const over = h.over_s > 0; const alive = h.alive !== false;
+      const slot = lk.kind === 'build' && h.slot != null && h.slot !== 1 ? ` <span class="chip">slot ${esc(h.slot)}</span>` : '';
+      return `<div class="state ${alive ? 'held' : 'stale'}">${alive ? 'held' : 'stale: holder gone, lock not released'}${slot}${over ? ` <span class="over">· over limit by ${dur(h.over_s)}</span>` : ''}</div>
         <div class="purpose">${esc(h.purpose)}${h.priority ? ' <span class="chip">priority</span>' : ''}</div>
         <div class="muted mono">pid ${esc(h.pid)} · ${esc(wt(h.worktree))}</div>
         <div class="bar${over ? ' over' : ''}"><div style="width:${pct}%"></div></div>
         <div class="muted">held ${dur(h.held_s)} of ${h.limit_min ?? '?'} min${h.wait_s != null ? ` · waited ${dur(h.wait_s)}` : ''}</div>`;
-    }
+    }).join('');
     const q = lk.queue.map(e => `<li><b>${e.position ? e.position + '.' : 'dead'}</b> <span class="purpose" title="${esc(e.purpose)}">${esc(e.purpose)}</span>${e.priority ? ' <span class="chip">priority</span>' : ''}
         <div class="muted mono">pid ${esc(e.pid)} · ${esc(wt(e.worktree))} · waiting ${dur(e.wait_s)} · limit ${e.limit_min ?? '?'} min</div></li>`).join('');
     return `<div class="card"><h2>${lk.kind} lock</h2>${body}${lk.queue.length ? `<div class="muted" style="margin-top:8px">queue (${lk.queue.filter(e=>e.alive).length})</div><ul class="queue">${q}</ul>` : '<div class="muted" style="margin-top:8px">queue empty</div>'}</div>`;
