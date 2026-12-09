@@ -23,7 +23,8 @@ optionally drains service callbacks through `A00AE0`, then calls world wrapper
 `A72930` with the same timestep. The car manager:
 
 1. Processes pending activation flags and deferred physical edits.
-2. Runs inter-car factor setup `9B2330`.
+2. Runs inter-car factor setup `9B2330` (slipstream air density `+0x21C4`, ported in L30 as
+   `grid_world::slipstream`).
 3. Initializes 20 completion objects, signals idle slots, resets each scheduled
    job's event and dispatches through `A7D710`.
 4. Waits for all 20 original completion objects through `A7D530`.

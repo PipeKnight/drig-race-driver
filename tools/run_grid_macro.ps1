@@ -36,6 +36,7 @@ if($Action -eq 'serve') {
  $stdout=Join-Path $out ($stamp+'-'+$Action+'-stdout.txt')
  $stderr=Join-Path $out ($stamp+'-'+$Action+'-stderr.txt')
  $macro=Start-Process -FilePath $ahk -ArgumentList $quoted -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+ $null=$macro.Handle # PS 5.1: ExitCode stays empty unless the handle is opened while the process runs
  if(-not $macro.WaitForExit($(if($Action -in 'brake_test','camera_run'){20000}else{10000}))) { throw 'Macro did not finish in time; do not send further input before investigating' }
  $exitCode=$macro.ExitCode
  Get-Content -LiteralPath $stdout,$stderr

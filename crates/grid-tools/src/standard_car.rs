@@ -420,7 +420,10 @@ fn initialize_owned(
         for (o, value) in [(0xe48, 10), (0x9a8, 4), (0xba0, 2)] {
             car.word(o, value);
         }
-        for o in [0xb13, 0xb14, 0x1ee0, 0x21c8] {
+        // +0x248/+0x249: the constructor's activation argument (0xA0E880,
+        // set for race cars; the car manager's slipstream 0x9B2330 pairs only
+        // cars with +0x248 set, and the original's cars do draft).
+        for o in [0xb13, 0xb14, 0x1ee0, 0x21c8, 0x248, 0x249] {
             car.bytes[o] = 1;
         }
         for base in [0x10, 0x15e0] {

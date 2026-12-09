@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1238](F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
+| [F1237](F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
+| [F1236](F1236.md) | 2026-12-09 | AI-driven player slot uses the AI's aids |
 | [F1235](F1235.md) | 2026-12-09 | Install and verify Enhanced Type2 desktop playable |
 | [F1234](F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |

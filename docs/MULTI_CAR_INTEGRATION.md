@@ -87,7 +87,8 @@ ticks) and moves car 0 by 1.97 m. Asset test
 
 Scope limits (not original-verified): body events dispatch per car with no peer
 registration (car-to-car impacts use `other_registration` 0); deformation is not
-enabled in the shared world (single-owner registration); slipstream stays 1.
+enabled in the shared world (single-owner registration); slipstream stays 1 (since L30,
+2026-12-09, `grid_world::slipstream` sets it per car from the car manager's factor 0x9B2330).
 
 ## F288: opponents in the playable app (15 October 2026, Claude Code)
 

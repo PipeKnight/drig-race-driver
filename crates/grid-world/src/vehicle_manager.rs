@@ -67,6 +67,14 @@ fn repair(b: &mut [u32]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A registered car alone: the inter-car factor leaves its density at 1.
+fn single(input: &State) -> State {
+    let mut state = input.clone();
+    state.owner.vehicle[0x21c4 / 4] = 1f32.to_bits();
+    state.frame.body[0x21c4 / 4] = 1f32.to_bits();
+    state
+}
+
 /// One-car manager interval, including unchanged activation, healthy queries,
 /// orientation repair and history copies. A late failure preserves all input.
 #[allow(clippy::too_many_arguments)] // Same owned query/contact inputs as the job.
@@ -80,7 +88,7 @@ pub fn calculate(
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<Output, Error> {
     let mut out = run_job(
-        input.clone(),
+        single(input),
         pair,
         delta,
         gravity,
@@ -117,7 +125,7 @@ pub fn calculate_with_contacts(
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<ContactOutput, Error> {
     contacts(
-        input.clone(),
+        single(input),
         pool,
         pair,
         delta,
@@ -144,7 +152,7 @@ pub fn calculate_with_world_contacts(
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<ContactOutput, Error> {
     contacts(
-        input.clone(),
+        single(input),
         pool,
         pair,
         delta,
@@ -159,6 +167,7 @@ pub fn calculate_with_world_contacts(
 
 /// [`calculate_with_world_contacts`] on a staged copy the caller gives up,
 /// saving the copy; on failure the copy is lost, the caller's state is not.
+/// The staged copy carries its own air density from [`crate::slipstream`].
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_with_world_contacts_staged(
     input: State,
@@ -185,6 +194,7 @@ pub fn calculate_with_world_contacts_staged(
 }
 
 /// [`calculate_with_world_publication`] on a staged copy the caller gives up.
+/// The staged copy carries its own air density from [`crate::slipstream`].
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_with_world_publication_staged(
     input: State,
@@ -225,7 +235,7 @@ pub fn calculate_with_world_publication(
     publication: &mut vehicle_job::Publication<'_>,
 ) -> Result<ContactOutput, Error> {
     contacts(
-        input.clone(),
+        single(input),
         pool,
         pair,
         delta,
@@ -319,9 +329,12 @@ fn run_job(
     {
         return Err(Error("invalid single-car manager factor"));
     }
+    // The air density comes from the inter-car factor (crate::slipstream,
+    // 0x9B2330); the single-car entries set it to 1, a car's value alone.
+    if !(0.5..=1.).contains(&f(b, 0x21c4)) {
+        return Err(Error("invalid slipstream density"));
+    }
     let mut next = input;
-    // A single registered car has no inter-car slipstream contributions.
-    next.owner.vehicle[0x21c4 / 4] = 1f32.to_bits();
     next.owner.vehicle[0x248 / 4] &= 0x00ff_ffff;
     next.frame
         .body

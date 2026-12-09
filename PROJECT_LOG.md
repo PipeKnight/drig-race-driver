@@ -198,6 +198,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
+| [F1237](log/F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
+| [F1236](log/F1236.md) | 2026-12-09 | AI-driven player slot uses the AI's aids |
 | [F1235](log/F1235.md) | 2026-12-09 | Install and verify Enhanced Type2 desktop playable |
 | [F1234](log/F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](log/F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
@@ -255,9 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
 | [F1179](log/F1179.md) | 2026-12-07 | Neon and EGO: why the docs say Neon |
-| [F1178](log/F1178.md) | 2026-12-07 | RecompLauncher achievements: owner instruction |
-| [F1177](log/F1177.md) | 2026-12-07 | Markdown files with NUL bytes render as plain text on GitHub |
-| [F1176](log/F1176.md) | 2026-12-07 | c2scope wall pass on n18-n220, decomp.fun submitted |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

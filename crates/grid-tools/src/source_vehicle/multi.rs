@@ -155,9 +155,11 @@ fn vehicle_stage(
     physical: contact_groups::Body,
     delta: f32,
     pool: &wheel_contacts::Pool,
+    density: f32,
 ) -> Result<Staged, Error> {
     let mut state = car.staged_car(controls)?;
     state.owner.physical = physical;
+    state.owner.vehicle[0x21c4 / 4] = density.to_bits();
     state
         .frame
         .body
@@ -851,9 +853,25 @@ impl MultiRuntime {
             used: 0,
             shapes: self.statics,
         };
+        // The manager's inter-car factor (0x9B2330) runs before the jobs on
+        // the cars' words from the last tick: slipstream air density.
+        let densities = grid_world::slipstream::densities(
+            &(0..n)
+                .map(|i| {
+                    self.retired[i]
+                        .is_none()
+                        .then(|| &self.cars[i].state.car.owner.vehicle[..])
+                })
+                .collect::<Vec<_>>(),
+        );
         let stages = {
-            let (cars, geometry, retired, previous) =
-                (&self.cars, &self.geometry, &self.retired, &previous);
+            let (cars, geometry, retired, previous, densities) = (
+                &self.cars,
+                &self.geometry,
+                &self.retired,
+                &previous,
+                &densities,
+            );
             crate::parallel::map(n, self.parallel, |i| {
                 retired[i].is_none().then(|| {
                     vehicle_stage(
@@ -863,6 +881,7 @@ impl MultiRuntime {
                         previous.groups.bodies[i],
                         previous.manager.parameters[0],
                         &blank,
+                        densities[i],
                     )
                 })
             })

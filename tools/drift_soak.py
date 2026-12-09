@@ -15,7 +15,9 @@ Environment: GRID_GAME_ROOT (default the Steam path); private tables from local/
 checkout, else of the main checkout (body-contact-directions.bin, body-impact-parameters.bin,
 deformation-parameters.bin, ai-driver-characteristics.tsv), all set as in the windowed race,
 and GRID_DYNAMIC_PROPS=1 (breakable props, as grid-app).
-Without --field each car keeps the tool's default model order.
+Without --field the tool runs the free-race field of the original's drift_battle pool
+(drift cars, as grid-app; GRID_SERIES_SEED picks the draw, default 0). Before F1238 it
+ran touring Lacettis, which the original never puts in a drift event.
 """
 import argparse
 import os

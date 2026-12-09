@@ -15,6 +15,11 @@ of car+0xE00 (0x80: published throttle +E1C, brake +E20, steering +E30,
 clutch +E34; +E3C equals the throttle in the F450 captures), car+0x1960
 (0x30: gear +196C) and physical+0x1D0 (0x60: pose matrix, angular +0x40 and linear +0x50 velocity). A row is
 written whenever any car's physical block changed (one row per physics step).
+
+Optional: GRID_FIELD_EXTRA="17a0:120,1990:540" (hex car offset:length pairs)
+also writes OUT.extra.tsv with the same QPC time and, per car, the hex of each
+range concatenated (engine +0x17A0: torque factor +1888, blend +185C, engine
+speed +1894; wheel blocks +0x1990 + i*0x150). The main file is unchanged.
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -89,6 +94,13 @@ def main():
         if not 0x10000 < physical < 0x7FFE0000:
             sys.exit(f"car {car:x} links invalid")
         links.append((index, grid, car, wrapper, physical))
+    extra = [tuple(int(x, 16) for x in part.split(":"))
+             for part in os.environ.get("GRID_FIELD_EXTRA", "").split(",") if part]
+    if any(not 0 < o < 0x3000 or not 0 < n <= 0x800 for o, n in extra):
+        sys.exit("GRID_FIELD_EXTRA ranges must lie in car+0..0x3000, at most 0x800 each")
+    xf = open(out + ".extra.tsv", "x", encoding="ascii") if extra else None
+    if xf:
+        xf.write("#FX01\t" + ",".join(f"{o:x}:{n:x}" for o, n in extra) + "\n")
     rows = 0
     last = None
     end = time.perf_counter() + seconds
@@ -107,8 +119,13 @@ def main():
             if key != last:
                 last = key
                 f.write(f"{t:.6f}\t" + "\t".join(c.hex() + g.hex() + p.hex() for c, g, p in blocks) + "\n")
+                if xf:
+                    xf.write(f"{t:.6f}\t" + "\t".join(
+                        "".join(read(car + o, n).hex() for o, n in extra) for _, _, car, _, _ in links) + "\n")
                 rows += 1
             time.sleep(0.0005)
+    if xf:
+        xf.close()
     print(json.dumps({"rows": rows, "cars": len(links), "out": out}))
 
 

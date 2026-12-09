@@ -133,8 +133,9 @@ impl Default for Assists {
 }
 
 impl Assists {
-    /// Every aid off; the original applies this to all driver objects when
-    /// the event disables assists (FUN_006572D0).
+    /// Every aid off; the original applies this to the local player's car
+    /// when the event disables assists (FUN_006572D0 writes the three aid
+    /// bytes through FUN_009EE380(0) only).
     pub fn none() -> Self {
         Self {
             traction_control: Level::OFF,
@@ -143,6 +144,16 @@ impl Assists {
             transmission: Transmission::Manual,
             ..Self::default()
         }
+    }
+
+    /// The aids of an AI-driven car: every aid on and the assisted
+    /// (keyboard-class) steering. The standard constructor A0C9F0 leaves the
+    /// three aid bytes clear, and only the local player's car ever gets the
+    /// options (FUN_00654C20) or the assists-off override (FUN_006572D0); AI
+    /// controllers set +E6C = 1 (6E2A90). The gearbox follows the AI packet
+    /// (mode 3), not `transmission`. `damage` is the event's option.
+    pub fn ai(damage: Damage) -> Self {
+        Self { damage, ..Self::default() }
     }
 
     pub fn gearbox_mode(&self) -> u8 {
@@ -536,6 +547,13 @@ mod tests {
         assert_eq!(b[0xe6c / 4] & 255, 0);
         assert_eq!(b[0x1558 / 4], 0x0001_0101);
         assert_eq!(Assists::parse("preset=none").unwrap(), Assists::none());
+        // AI cars: every aid byte clear and assisted steering, whatever the
+        // player chose; only the damage option carries over.
+        let mut ai = vec![u32::MAX; 0x2000];
+        Assists::ai(Damage::Off).apply(&mut ai);
+        assert_eq!(ai[0x1558 / 4] & 0x00ff_ffff, 0);
+        assert_eq!(ai[0xe6c / 4] & 255, 1);
+        assert_eq!(Assists::ai(Damage::Off).damage, Damage::Off);
         for bad in ["tcs", "tcs=maybe", "gearbox=cvt", "linearity=2", "turbo=on"] {
             assert!(Assists::parse(bad).is_err(), "{bad}");
         }

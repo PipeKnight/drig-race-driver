@@ -108,6 +108,7 @@ pub mod vehicle_gearing;
 pub mod vehicle_grip;
 pub mod vehicle_handling;
 pub mod vehicle_job;
+pub mod slipstream;
 pub mod vehicle_manager;
 pub mod vehicle_outer;
 pub mod vehicle_post_force;

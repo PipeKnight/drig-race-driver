@@ -70,12 +70,16 @@ Labels: **[V]** verified in disassembly/decompilation; **[D]** shipped data;
        not found.
      - `blow_engine` raises engine/radiator damage and, 2 s later, sets drv+0x316D. That flag
        gates the damage-based `retire`/`race_damaged` tests [V].
-2. **Drafting** is **not** an aerodynamic effect.
-   - The vehicle's drag coefficient (+0xE10) and air density (+0x21C4) are written only at
-     construction. No other code changes them [V, displacement scan].
-   - The only slipstream code is the AI `draft` behaviour (score 4). It moves the desired
-     lateral offset onto the car ahead at dfOffsetMergeFactor, with **no speed, throttle or
-     grip bonus** [V].
+2. **Drafting** is an aerodynamic effect of the car manager, not of the AI.
+   - Correction (L30, 2026-12-09): the car manager's inter-car factor `0x9B2330` writes every
+     car's air density (+0x21C4) every frame before the vehicle jobs. The aero stage
+     multiplies drag by it. A car within the leader's speed in metres behind it, and nearly in
+     line, drops to 0.5 density; the leader gains a third as much. Ported as
+     `grid_world::slipstream` (details in its module comment). The earlier displacement scan
+     missed the write because it goes through the manager's car pointer array [V decompiled].
+     The drag coefficient (+0xE10) is still written only at construction.
+   - The AI `draft` behaviour (score 4) moves the desired lateral offset onto the car ahead
+     at dfOffsetMergeFactor, with **no speed, throttle or grip bonus** [V].
    - Its test is **disabled in every shipped mode** (`test_draft false`) [D].
    - `slipStreamTime` is only a team-radio speech variable [V registration].
 3. **Catch-up / rubber-banding** [V] acts on **engine torque** and **tyre grip**, and on
@@ -400,10 +404,10 @@ two windows fit), 500 m (major) and 200 m (minor) of player race distance.
   - `test_draft` is false in default and every other set [D]. **Not active in GRID races.**
 - **Vehicle**: aero (0x9E1290, ported as `vehicle_driver_prepare::aero`) uses the car's
   own `+0xE10` drag coefficient, `+0x21C4` density and `+0x2214` downforce terms.
-  - The scan finds `+0x21C4` written nowhere in vehicle code and `+0xE10` only at
-    0xA0E210 (construction).
-  - **No slipstream** reduces drag behind another car [V within the scan; dynamic writes
-    through computed pointers are not excluded].
+  - `+0xE10` is written only at 0xA0E210 (construction).
+  - `+0x21C4` is written every frame by the car manager's inter-car factor `0x9B2330`
+    through its car pointer array, which the earlier scan missed: this **is** the
+    slipstream (section 2; `grid_world::slipstream`, L30).
 - `slipStreamTime` (0xCB6D64) is registered at 0x45FABE with getter 0x418970 (`+0xB3FC`)
   among the commentary variables. No writer was found [I: unused speech variable].
 

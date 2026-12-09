@@ -369,9 +369,9 @@ overwrites them [I: the task runs after the update in a frame]. In the Paused or
 - `satOnTrackTime` (+0xB3F0): + dt while racing and the race progress grew by less than 1e-5
   this frame (0xCB46B4), else 0.
 - `slipStreamTime` (+0xB3FC): + dt while the vehicle's air density (+0x21C4, 0x98DFE0) is at most
-  0.6 (0xCB0B74), else 0. The density is written only at construction
-  (docs/AI_MISTAKES_PACING_RESEARCH.md §2), so this timer never runs and the slipstream line is
-  dead.
+  0.6 (0xCB0B74), else 0. The density is the car manager's slipstream factor (0x9B2330,
+  docs/AI_MISTAKES_PACING_RESEARCH.md §2; corrected in L30), between 0.5 and 1, so the timer
+  runs while a car drafts closely at speed. The earlier claim that it never runs was wrong.
 - `wrongWayTime` (+0xB400): + dt while the race interface's wrong-way flag (+0x18) is set.
 - `noCollisionTime` (+0xB454): + dt while `playerCollision` is clear (part 1).
 - `timeOffTrack` (+0xB430): + dt while `droveOffTrack` is set, else 0.

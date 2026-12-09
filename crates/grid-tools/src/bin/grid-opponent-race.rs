@@ -57,7 +57,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             models
         }
         Some(_) => return Err("--cars needs STEM[,STEM...]".into()),
-        None => vec![Car::default()],
+        None => Vec::new(),
     };
     // `--discipline drift_battle`: the drift_battle AI config and choreographer
     // set, every car scored by the drift scorer (docs/DISCIPLINES.md).
@@ -127,6 +127,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             path,
         )?)?),
         None => None,
+    };
+    // Without `--cars` a Drift Battle runs the free-race field of the
+    // original's `drift_battle` pool, as grid-app's Drift Battle does (the
+    // original never races touring cars in a drift event; F1225's soak did).
+    // GRID_SERIES_SEED picks the draw (default 0, AUTHORED: the original
+    // seeds it from the clock). Other runs keep the default car.
+    let models = if !models.is_empty() {
+        models
+    } else if discipline == Some(Format::DriftBattle) {
+        let seed = std::env::var("GRID_SERIES_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let event = grid_tools::series::Event::prepare(
+            root,
+            "drift_battle",
+            &route,
+            None,
+            Some(cars.saturating_sub(1)),
+            true,
+            seed,
+        )?;
+        std::iter::once(event.player.clone()).chain(event.cars()).collect()
+    } else {
+        vec![Car::default()]
     };
     let field: Vec<&Car> = (0..cars).map(|i| &models[i % models.len()]).collect();
     let entries: Vec<(&str, &Car)> = slot_refs

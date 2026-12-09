@@ -2588,6 +2588,12 @@ fn scene_app(
             200679,
         )?;
         println!("drive_car car={player_car} label={:?}", player_car.label());
+        // The autopilot is an AI driver: it drives with the AI's aids, not the player's.
+        let driver_aids = if drive_ticks.is_some() && crate::settings::diagnostics().autopilot {
+            grid_tools::source_vehicle::assists::Assists::ai(driver_aids.damage)
+        } else {
+            driver_aids
+        };
         runtime.set_assists(driver_aids)?;
         println!("drive_assists {driver_aids}");
         runtime.enable_lap_timing(&root)?;
