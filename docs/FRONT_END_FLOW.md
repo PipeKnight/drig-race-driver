@@ -303,6 +303,24 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
 - The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
   returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
    entered/finished at +0x3C/+0x40) [D]. The port has no such object.
+- **Distance Raced (slot 2)** [D/O]: the native loading fact reads a distance double
+  at profile history `+0xE0` and a lap-count dword at `+0xA8` (`0x6A1AB0`).
+  Race Day footage shows both, even at zero (`0 miles`, `0 laps`, F1114).
+  DRIG reuses the shared race-progress odometer and the player's unit setting.
+  It supplies the title and distance; the lap line remains open until a shared
+  lap counter is available. [D] The native history writer adds distance at
+  `0x60FBAD` and adds the player's completed laps at `0x60FBD9`, via the
+  race-end recorder (`0x610CB0`). Its virtual slot `+0x14` is `0x90EF10`
+  in the class used for race entries (`0xD0E898`): it reads the completed-lap
+  counter at `+0x18`, without a lap fraction. Race finalisation does not
+  add estimated laps to an unfinished human entry. `StatePostRace::enter`
+  (`0x583B00`, vtable `0xCD99A8`) calls the recorder before the Results options;
+  `StateRetireRace::enter` (`0x585E00`) finalises without calling it directly.
+  The shipped offline circuit Retire flow bypasses `StatePostRace` and goes to
+  Results via `f_post_retire_discipline_decision`; the third apparent
+  `0x610CB0` caller is a message handler in `StateNetOnlineConnMonitor`.
+  Verify the full history effects of retirement and restart, and the values
+  for special disciplines, before adding the port's lifetime lap count.
 - **Event History (slot 7)**: the installed English `fact_event_results_*` strings show
   **Event History**, `[VALUE] entered` and `[VALUE] finished`. [D] `StateCurrentEventStart`
   update (`0x59E470`) calls the entered writer (`0x5E94A0`) for a fresh own-team event.
@@ -768,6 +786,20 @@ through `android_pad.rs`), and passes the native window on: Android drops it on 
 makes a new one on resume, bevy_winit removes and re-inserts the outer `RawHandleWrapper`, and
 `follow_handle` removes and re-inserts the attached app's, so its renderer drops the old surface
 before it makes the new one (`front_end version=1 event=window_handle present=..`).
+
+### Race Day first
+
+Owner priority (2026-12-09): finish the original standalone Race Day experience before
+resuming Career-specific restoration. Work in this order:
+
+1. Loading and menus: verify Main → Race Day → setup → loading and the return paths.
+   Restore the observed loading facts and menu behaviour through the normal player entry.
+2. Race starts: match the cameras, fades and lights in conventional and special disciplines.
+3. Race finishes: match Results and replay transitions, including finish, retirement and return.
+4. Camera shake: measure and restore the original behaviour in Race Day (Q21, backlog row 160).
+5. Garage: verify camera views, lighting and reflections across cars and garage variants.
+6. Career: resume Event History, sponsor objectives and the other Career-specific screens once
+   Race Day works end to end. Keep fixes used by both modes in the shared path.
 
 **Main menu.** The desktop player start without flags (`run_main_menu`, F1091 leftover) and
 `--career` (`run_career`) use the same host as Race Day, with Career as the home screen: the

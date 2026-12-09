@@ -6,9 +6,9 @@
 //!   [`SLOTS`], each with a mode mask; a slot is offered when its mask meets
 //!   the current mode's and its statistic gives a value. The valid ones are
 //!   shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
-//!   in that order, wrapping (0x4DFAD0). The port keeps no profile statistics
-//!   object; it reads the supported facts from the career save ([`Stats`]) and
-//!   leaves the other slots invalid [I]. Mode bit 2 (career) is taken as "a
+//!   in that order, wrapping (0x4DFAD0). The port reads the supported facts
+//!   from saved race progress and the career save ([`Stats`]) and leaves the
+//!   other slots invalid [I]. Mode bit 2 (career) is taken as "a
 //!   career save exists" [I]; the drift, touge and Le Mans bits stay clear.
 //! - When [D 0x52B970, 0x5048D0, 0x504A30, 0x504AC0]: the cycle of [`Cycle`],
 //!   with the `<loading_stats>` times of `persistentdatacommon.xml`; the port
@@ -94,9 +94,11 @@ pub const SLOTS: [Slot; 38] = [
     slot("speed_demon", 0x40, false, D),
 ];
 
-/// What the port counts of the player's profile: the career save's numbers.
+/// The profile statistics available to the loading panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
+    pub distance_m: f64,
+    pub imperial: bool,
     /// A career save exists (mode bit 2 [I]).
     pub career: bool,
     pub wins: i32,
@@ -112,10 +114,16 @@ impl Stats {
         1 | if self.career { 2 } else { 0 }
     }
 
-    /// Reads the career save in `dir`, if any.
-    pub fn read(dir: &Path, root: &Path) -> Stats {
+    /// Race progress is shared by Race Day and Career; the other fields
+    /// come from the optional Career save.
+    pub fn read(dir: &Path, root: &Path, imperial: bool) -> Stats {
+        let stats = Stats {
+            distance_m: crate::achievements::race::Progress::load(dir).total_m,
+            imperial,
+            ..Stats::default()
+        };
         let Ok(career) = grid_tools::career::save::load(&dir.join(crate::career_screen::SAVE)) else {
-            return Stats::default();
+            return stats;
         };
         let licence = career.team_founded.then(|| Catalogue::load(root).ok()).flatten().and_then(|cat| {
             career.last_licence_key(&cat).map(|key| (key, career.licences_held(&cat)))
@@ -126,6 +134,7 @@ impl Stats {
             cars: career.cars.len(),
             offers: career.completed_offers.len(),
             licence,
+            ..stats
         }
     }
 
@@ -133,6 +142,10 @@ impl Stats {
     /// port cannot fill. Career results is always valid [D 0x4E4ED0 case 5].
     pub fn values(&self, i: usize) -> Option<[Option<String>; 2]> {
         match SLOTS[i].name {
+            "total_distance" => {
+                let unit_metres = if self.imperial { crate::achievements::race::MILE } else { 1000. };
+                Some([Some(format!("{:.0}", self.distance_m / unit_metres)), None])
+            }
             // Podiums are not counted: no details line [I].
             "career_results" => Some([Some(self.wins.to_string()), None]),
             // The cars' value is not counted [I].
@@ -149,6 +162,14 @@ impl Stats {
 pub fn texts(i: usize, stats: &Stats, label: &dyn Fn(&str) -> String) -> Option<[String; 3]> {
     let s = SLOTS[i];
     let [body, details] = stats.values(i)?;
+    if s.name == "total_distance" {
+        let unit = label(if stats.imperial { "miles_short" } else { "kilometers_short" });
+        return Some([
+            label("fact_total_distance_header"),
+            format!("{} {unit}", body.as_deref()?),
+            String::new(),
+        ]);
+    }
     if s.name == "license" {
         return Some([
             label("fact_license_header"),
@@ -462,6 +483,7 @@ pub fn install(
     camera: Entity,
     assets: &crate::fe_world::WorldAssets<'_>,
     labels: &crate::pause_menu::Labels,
+    imperial: bool,
 ) -> Result<(), String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let spec = &crate::fe_world::LOADING;
@@ -505,7 +527,7 @@ pub fn install(
         by_name.insert(l.layout.font.clone(), osd_scene::font(osd::read_font(&tree).map_err(|e| format!("{path}: {e}"))?));
     }
     let fonts = lines.iter().map(|l| by_name[&l.layout.font].clone()).collect();
-    let stats = Stats::read(crate::settings::data_dir(), root);
+    let stats = Stats::read(crate::settings::data_dir(), root, imperial);
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32);
     let mut rand = Rand(seed);
     let facts: Vec<[String; 3]> =
@@ -685,7 +707,7 @@ mod tests {
         // No save: career results only, with 0 wins.
         let none = Stats::default();
         assert_eq!(none.mask(), 1);
-        assert_eq!(order(&none, &mut Rand(7)), [5]);
+        assert_eq!(order(&none, &mut Rand(7)), [2, 5]);
         let label = |id: &str| match id {
             "fact_career_results_header" => "Career History".to_owned(),
             "fact_career_results_body" => "[VALUE] wins".to_owned(),
@@ -695,14 +717,30 @@ mod tests {
         assert_eq!(texts(5, &none, &label).unwrap(), ["Career History".to_owned(), "0 wins".into(), String::new()]);
         assert!(texts(6, &none, &label).is_none());
         // A save: the three counted facts, shuffled.
-        let save = Stats { career: true, wins: 4, cars: 2, offers: 7, licence: None };
+        let save = Stats { career: true, wins: 4, cars: 2, offers: 7, ..Default::default() };
         assert_eq!(save.mask(), 3);
         let mut o = order(&save, &mut Rand(1));
         o.sort();
-        assert_eq!(o, [5, 6, 21]);
+        assert_eq!(o, [2, 5, 6, 21]);
         assert_eq!(texts(6, &save, &label).unwrap()[1], "2 owned");
         // Mask 1 slots without a statistic stay out (top speed, biggest drift).
         assert!(save.values(1).is_none() && save.values(32).is_none());
+    }
+
+    #[test]
+    fn race_day_distance_uses_saved_metres_and_the_selected_units() {
+        let label = |id: &str| match id {
+            "fact_total_distance_header" => "Distance Raced".to_owned(),
+            "miles_short" => "miles".to_owned(),
+            "kilometers_short" => "km".to_owned(),
+            _ => panic!("unexpected label {id}"),
+        };
+        let mut stats = Stats::default();
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "0 km", ""]);
+        stats.distance_m = 16_093.44;
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "16 km", ""]);
+        stats.imperial = true;
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "10 miles", ""]);
     }
 
     #[test]

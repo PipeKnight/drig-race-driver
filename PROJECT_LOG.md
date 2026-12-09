@@ -199,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1241](log/F1241.md) | 2026-12-09 | Prioritize complete Race Day presentation before Career |
 | [F1240](log/F1240.md) | 2026-12-09 | Audit racing material coverage and restore the rear cockpit shell |
 | [F1239](log/F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
 | [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
@@ -258,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1184](log/F1184.md) | 2026-12-08 | Connect DRIG achievements to RecompLauncher |
 | [F1183](log/F1183.md) | 2026-12-07 | Shared timeline light buffers: Le Mans 24 from 17–22 to 47–50 FPS |
 | [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
-| [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

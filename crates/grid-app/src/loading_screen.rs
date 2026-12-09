@@ -203,7 +203,8 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     let world = if crate::dev::var_os("GRID_LOADING_WORLD").is_some_and(|v| v == "off") {
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
-        install_world(&mut app, &root, &labels, exit, boards.as_ref())
+        let imperial = crate::pause_menu::initial_options(&profile, None).mph;
+        install_world(&mut app, &root, &labels, exit, boards.as_ref(), imperial)
     };
     let (camera, timings) = match world {
         Ok((camera, timings)) => (Some(camera), timings),
@@ -235,6 +236,7 @@ fn install_world(
     labels: &Labels,
     exit: bool,
     boards: Option<&[crate::post_race::View; 2]>,
+    imperial: bool,
 ) -> Result<(Entity, Option<[BoardTiming; 2]>), String> {
     use crate::fe_world::{self, WorldAssets};
     use grid_formats::{osd, pssg};
@@ -260,7 +262,7 @@ fn install_world(
         }
     });
     if !exit && !crate::dev::var_os("GRID_LOADING_STATS").is_some_and(|v| v == "off")
-        && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels)
+        && let Err(e) = crate::loading_stats::install(app, root, camera, &assets, labels, imperial)
     {
         eprintln!("loading screen: no stat panel ({e})");
     }

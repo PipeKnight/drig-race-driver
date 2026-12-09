@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1241](F1241.md) | 2026-12-09 | Prioritize complete Race Day presentation before Career |
 | [F1240](F1240.md) | 2026-12-09 | Audit racing material coverage and restore the rear cockpit shell |
 | [F1239](F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
 | [F1238](F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
