@@ -1045,8 +1045,9 @@ impl Session {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let settings = crate::ai_pacing::Settings::default();
+            let route_gates = route_progress(root, &route)?;
             let start = {
-                let gate = &route_progress(root, &route)?.gates[0];
+                let gate = &route_gates.gates[0];
                 std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5)
             };
             let mut race = Race {
@@ -1070,7 +1071,8 @@ impl Session {
                         })
                         .collect(),
                     0x5eed,
-                ),
+                )
+                .with_progress(&ai.line, &route_gates, &[]),
             };
             let positions = race.positions(&runtime);
             race.pacing.reset(&ai.line, &positions);

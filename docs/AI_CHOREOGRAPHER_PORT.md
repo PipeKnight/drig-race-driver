@@ -77,9 +77,11 @@ are unchanged.
 
 ## 3. Remaining differences (not ported 1:1)
 
-- **Race distance.** The original measures the field along the progress track; the port uses
-  the AI racing line (AUTHORED). Gaps differ slightly on tracks whose AI line and progress line
-  diverge.
+- **Race distance.** The original measures the field in progress-track metres from the finish
+  gate [V]. Since F1249 the port maps the AI-line arc onto
+  the progress track (`ai_pacing::Metric`), linearly between the gates' projections. The map
+  is exact at the gates and linear between them. Routes without a circuit progress file keep
+  the AI-line distance.
 - **Random numbers.** The original draws from the game's global RNG, whose stream depends on
   everything else that uses it; the port uses its own seeded MT19937. Event timing and car
   choice cannot match draw for draw.

@@ -324,10 +324,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 k,
                 (0..cars).map(|i| characteristic(i, "mistakes")).collect(),
                 0x5eed,
-            ))
+            )
+            .with_progress(&data.line, &progress, &positions_of(&multi)))
         }
         None => None,
     };
+    if let Some(f) = &field {
+        // Race distance in progress-track metres, as the original measures it.
+        let metric = if f.uses_progress() { "progress" } else { "line" };
+        println!("pacing_distance={metric}");
+    }
     // GRID_BLOW_TYRE=car:tick[:wheel] (with GRID_REFERENCE_CAR): fail a wheel.
     let blow_tyre: Option<(usize, u64, usize)> = match std::env::var("GRID_BLOW_TYRE") {
         Ok(v) => {

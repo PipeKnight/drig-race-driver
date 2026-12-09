@@ -424,6 +424,8 @@ pub struct Field {
     length: f64,
     laps: u32,
     start_arc: f64,
+    /// Race distances in progress-track metres ([`Self::with_progress`]).
+    metric: Option<Metric>,
     reference: usize,
     mistakes: Vec<f32>,
     seed: u32,
@@ -436,6 +438,89 @@ pub struct Field {
     pub log: Vec<String>,
     /// The choreographer messages of the last tick.
     pub messages: Vec<Message>,
+}
+
+/// Race distance on the progress track. The original's race distance is
+/// the participant's laps-completed fraction times the lap length (0x4022A0),
+/// both of the progress track; [V] its catch-up starts where a car is 500 m
+/// of progress-track distance past the finish gate (Yokohama route_0 and
+/// route_7 captures, docs/AI_MISTAKES_PACING_RESEARCH.md). The AI line is
+/// shorter than the progress track (Yokohama: 2337 m against 2527 m), so
+/// distances measured along it start catch-up 40 to 90 m late. This maps an
+/// AI-line arc to the progress distance, linearly between the gates'
+/// projections on the line. The finish gate keeps its file distance (0 to
+/// 72 m on the shipped circuits); race distances are differences, so that
+/// offset cancels.
+#[derive(Clone, Debug)]
+struct Metric {
+    line_length: f64,
+    /// Line arc of the finish gate's centre.
+    origin: f64,
+    /// (line arc after `origin`, progress distance), both increasing; the
+    /// first knot is (0, finish distance) and the map closes at
+    /// (line_length, finish distance + total).
+    knots: Vec<(f64, f64)>,
+    total: f64,
+}
+
+fn gate_centre(g: &grid_formats::progress::Gate) -> [f32; 3] {
+    std::array::from_fn(|k| (g.left[k] + g.right[k]) * 0.5)
+}
+
+impl Metric {
+    /// `None` unless `progress` is a circuit whose gates start at the
+    /// finish gate (as `lap_progress::load_route` prepares it) and at least
+    /// eight gates project on the line in order. A gate whose projection
+    /// moves less than half or more than twice the expected arc from the
+    /// previous kept gate is left out.
+    fn new(line: &Line, progress: &grid_formats::progress::Progress) -> Option<Self> {
+        use grid_formats::progress::TrackKind;
+        let total = f64::from(progress.total_distance);
+        let line_length = f64::from(line.length);
+        if progress.kind != TrackKind::Circuit || total <= 0. || line_length <= 0. {
+            return None;
+        }
+        let first = progress.gates.first()?;
+        let d0 = f64::from(first.distance);
+        if !(0. ..total).contains(&d0) {
+            return None;
+        }
+        let origin = f64::from(line.arc(gate_centre(first)));
+        let scale = line_length / total;
+        let mut knots = vec![(0., d0)];
+        for g in &progress.gates[1..] {
+            let d = f64::from(g.distance);
+            let d = if d < d0 { d + total } else { d };
+            let a = (f64::from(line.arc(gate_centre(g))) - origin).rem_euclid(line_length);
+            let (a0, d0) = *knots.last().unwrap();
+            let (da, dd) = (a - a0, d - d0);
+            if dd > 0. && d < d0 + total && da > 0.5 * dd * scale && da < 2. * dd * scale {
+                knots.push((a, d));
+            }
+        }
+        if knots.len() < 8 {
+            return None;
+        }
+        knots.push((line_length, d0 + total));
+        Some(Self {
+            line_length,
+            origin,
+            knots,
+            total,
+        })
+    }
+
+    /// Progress distance (finish distance .. finish distance + total) of
+    /// the line arc `arc`.
+    fn map(&self, arc: f64) -> f64 {
+        let a = (arc - self.origin).rem_euclid(self.line_length);
+        let i = self
+            .knots
+            .partition_point(|k| k.0 <= a)
+            .clamp(1, self.knots.len() - 1);
+        let ((a0, d0), (a1, d1)) = (self.knots[i - 1], self.knots[i]);
+        d0 + (a - a0) / (a1 - a0).max(1e-9) * (d1 - d0)
+    }
 }
 
 fn wrap(delta: f64, length: f64) -> f64 {
@@ -467,6 +552,7 @@ impl Field {
             length: f64::from(line.length),
             laps,
             start_arc: f64::from(line.arc(start)),
+            metric: None,
             reference,
             mistakes,
             seed,
@@ -480,6 +566,41 @@ impl Field {
         };
         field.reset(line, positions);
         field
+    }
+
+    /// The same field measuring race distance on the progress track, as the
+    /// original does ([`Metric`]). `progress` is the route's circuit with
+    /// the finish gate first (`lap_progress::load_route`), which must also be
+    /// the `start` given to [`Self::new`]. Point-to-point runs, progress
+    /// files that ignore race progress and gates that do not follow the
+    /// line keep the AI-line distance. Records are rebuilt as at race start.
+    pub fn with_progress(
+        mut self,
+        line: &Line,
+        progress: &grid_formats::progress::Progress,
+        positions: &[[f32; 3]],
+    ) -> Self {
+        if let Some(m) = Metric::new(line, progress) {
+            self.length = m.total;
+            self.start_arc = m.map(self.start_arc);
+            self.metric = Some(m);
+            self.reset(line, positions);
+        }
+        self
+    }
+
+    /// Whether race distances are progress-track metres.
+    pub fn uses_progress(&self) -> bool {
+        self.metric.is_some()
+    }
+
+    /// The race-distance position of `p`: progress distance or line arc.
+    fn arc(&self, line: &Line, p: [f32; 3]) -> f64 {
+        let a = f64::from(line.arc(p));
+        match &self.metric {
+            Some(m) => m.map(a),
+            None => a,
+        }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -502,7 +623,7 @@ impl Field {
         self.records = positions
             .iter()
             .map(|&p| {
-                let arc = f64::from(line.arc(p));
+                let arc = self.arc(line, p);
                 Record {
                     distance: wrap(arc - self.start_arc, self.length),
                     last_arc: arc,
@@ -593,9 +714,12 @@ impl Field {
     pub fn tick(&mut self, line: &Line, cars: &mut [Car<'_>], dt: f32) -> Vec<Option<Output>> {
         self.log.clear();
         self.messages.clear();
-        for (r, car) in self.records.iter_mut().zip(cars.iter()) {
-            if car.racing {
-                let arc = f64::from(line.arc(car.position));
+        let arcs: Vec<Option<f64>> = cars
+            .iter()
+            .map(|c| c.racing.then(|| self.arc(line, c.position)))
+            .collect();
+        for (r, arc) in self.records.iter_mut().zip(arcs) {
+            if let Some(arc) = arc {
                 r.distance += wrap(arc - r.last_arc, self.length);
                 r.last_arc = arc;
             }
@@ -1194,6 +1318,90 @@ mod tests {
         assert!(Settings::parse("difficulty=2").is_err());
         assert!(Settings::parse("speed=1").is_err());
         assert!(Settings::parse("mistakes=maybe").is_err());
+    }
+
+    /// Every shipped circuit route maps its AI line onto the progress track:
+    /// the finish gate is distance 0, the map rises along the line, and
+    /// every kept gate lands on its own progress distance.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn progress_metric_on_every_circuit() {
+        use grid_formats::progress::TrackKind;
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let (mut circuits, mut mapped) = (0, 0);
+        let dirs = |p: &Path| -> Vec<std::path::PathBuf> {
+            let mut v: Vec<_> = std::fs::read_dir(p)
+                .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
+                .unwrap_or_default();
+            v.sort();
+            v
+        };
+        for region in dirs(&root.join("tracks")) {
+            for track in dirs(&region) {
+                for dir in dirs(&track) {
+                    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+                    if !name.starts_with("route_") || !dir.join("ai_track.xml").exists() {
+                        continue;
+                    }
+                    let path = format!(
+                        "tracks/{}/{}/{name}",
+                        region.file_name().unwrap().to_string_lossy(),
+                        track.file_name().unwrap().to_string_lossy()
+                    );
+                    let Ok(route) = crate::route::Route::new(&path) else {
+                        continue;
+                    };
+                    let Ok(prepared) = crate::lap_progress::load_route(root, &route) else {
+                        continue;
+                    };
+                    let progress = prepared.progress;
+                    if progress.kind != TrackKind::Circuit || progress.gates.len() < 20 {
+                        continue;
+                    }
+                    let Ok(line) = Line::load_route(root, &route) else {
+                        continue;
+                    };
+                    circuits += 1;
+                    let Some(m) = Metric::new(&line, &progress) else {
+                        eprintln!("{path}: no progress metric");
+                        continue;
+                    };
+                    mapped += 1;
+                    let gates = progress.gates.len();
+                    assert!(
+                        m.knots.len() * 4 >= gates * 3,
+                        "{path}: {} knots of {gates} gates",
+                        m.knots.len()
+                    );
+                    assert!(
+                        m.knots
+                            .windows(2)
+                            .all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1)
+                    );
+                    let on = |g| m.map(f64::from(line.arc(gate_centre(g))));
+                    let d0 = f64::from(progress.gates[0].distance);
+                    assert!((on(&progress.gates[0]) - d0).abs() < 1e-6);
+                    let unwrap = |d: f64| if d < d0 { d + m.total } else { d };
+                    let kept = m.knots.len() - 2;
+                    let near = progress.gates[1..]
+                        .iter()
+                        .filter(|g| (on(g) - unwrap(f64::from(g.distance))).abs() < 0.01)
+                        .count();
+                    assert!(near >= kept, "{path}: {near} gates on their distance, {kept} knots");
+                    eprintln!(
+                        "{path}: line {:.0} m, progress {:.0} m, {kept} of {} gates",
+                        m.line_length,
+                        m.total,
+                        gates - 1
+                    );
+                }
+            }
+        }
+        assert!(
+            circuits > 20 && mapped == circuits,
+            "{mapped} of {circuits} circuits mapped"
+        );
     }
 
     #[test]

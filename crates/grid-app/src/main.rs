@@ -2788,7 +2788,8 @@ fn scene_app(
                     0,
                     mistakes,
                     0x5eed,
-                );
+                )
+                .with_progress(&ai.line, &progress, &positions);
                 let names = std::iter::once("You".to_string())
                     .chain((1..=n).map(|i| {
                         opponent_names

@@ -277,8 +277,21 @@ The XML `set` is chosen by discipline. `circuit`/`city`/`default` share the firs
 
 **Reference car**: the participant with flag +0x28 (the human player, 0x405890). **Race
 distance** = laps-completed fraction × lap length (0x4022A0: participant progress vfunc
-+0x48 × `+0x80→+0x70`) [I: lap length = progress-track length]. With `use_time_limit` it is
-race time.
++0x48 × `+0x80→+0x70`) [V: progress-track metres from the finish gate]. With
+`use_time_limit` it is race time.
+
+Verification (F1249, Yokohama Docks drift captures of 2026-12-09):
+- Each AI car's catch-up factor leaves 1 where the car is 488–498 m of progress-track
+  distance past the finish gate. On route_7, gate 0 is the finish and the flips are at
+  488–497 m. On route_0, the finish split is gate 56 (2455.0 m in file order), and the flips
+  at 424–425 m in file order are 497–498 m past it.
+- `min_race_distance` is 500. The few metres short of 500 are the capture's sample spacing
+  and the projection of the car's position onto the gates.
+- The AI line is about 190 m shorter than the progress track (2337 m against 2527 m on both
+  routes). A line-arc distance therefore starts catch-up 40–100 m late; the port's
+  line-measured runs flipped at 537 m (route_0) and 596–603 m (route_7).
+- With the progress metric the port flips at 497–500 m past the finish gate on route_0
+  (424–427 m in file order) and at 492.5–496.1 m on route_7, against 488–498 m in the original.
 
 **Candidate list** (0x405890, per trigger):
 - every non-human participant whose status ≠ 4;
@@ -628,8 +641,11 @@ These are fields the ported vehicle already consumes (`wheel_history` grip_scale
 ### 7.3 Race manager (new `ai_pacing` module or `race.rs` extension)
 
 - Reference = the player car (or a designated car in headless validation).
-- Race distance from `race::Standings` (AUTHORED: AI-line distance instead of the
-  progress-track distance; document the difference).
+- Race distance in progress-track metres from the finish gate (`ai_pacing::Metric`: the AI
+  line arc mapped linearly between the gates' projections onto the line; the finish gate keeps
+  its file distance of 0–72 m, which cancels in the differences). Routes without a
+  circuit progress file, such as point-to-point runs and drift freestyle, keep the AI-line
+  distance.
 - Per tick, in the original order:
   1. reset;
   2. conveyor (only for grids ≥ min_grid_size; one slot [I count]);
