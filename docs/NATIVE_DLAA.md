@@ -435,6 +435,8 @@ integration. The experimental passes and captures are private. See G391.
 
 ## Ordinary DLAA coverage and remaining work (7 December 2026)
 
+The [fixed DLSS Quality qualification](GRAPHICS_DLSS_QUALITY.md) covers the related mixed-resolution path and paired ordinary DLAA controls.
+
 The Windows DLAA path uses authored opaque aerial meshes from the same
 source-part data for player and opponent cars. Before NVIDIA reconstruction,
 the renderer extracts eligible draws from the active view's colour and

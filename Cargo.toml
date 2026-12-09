@@ -45,3 +45,5 @@ bevy_core_pipeline = { path = "third_party/bevy_core_pipeline" }
 # DRIG patch (F1181): naga 29.0.4 declares the SPIR-V SampleMask built-in as
 # an array, as Vulkan requires; AMD LLPC crashed on the scalar (third_party/README.md).
 naga = { path = "third_party/naga" }
+# DRIG patch (DLSS Quality): retain the SDK optimal fixed render size.
+dlss_wgpu = { path = "third_party/dlss_wgpu" }

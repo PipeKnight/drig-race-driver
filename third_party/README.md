@@ -308,3 +308,13 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 - Upgrading wgpu: drop the patch once upstream naga declares `SampleMask` as an array (check
   `write_varying` in `naga/src/back/spv/writer.rs`); otherwise copy the new release here and
   re-apply the marked changes.
+
+## dlss_wgpu 4.0.0
+
+- Upstream crates.io crate checksum `75a51601d25ae0c9cc759d421fe40d3c5a031dd8c2e92970e9038a040ef178b4`.
+  The upstream source revision is `323ba14a80b26718093ca4bebe9f6c1b6fef5e57`. The open-source crate retains
+  its MIT and Apache-2.0 licences. The NVIDIA SDK and runtime are separate local inputs.
+- `src/super_resolution.rs` retains NGX's optimal viewport and returns it from `render_resolution()`.
+  The 4.0.0 implementation returned the minimum of the dynamic-resolution range. Native DLL and SDK
+  compatibility stay at 310.5.3. Drop the backport after a dependency upgrade that includes the upstream fix.
+  [Upstream changelog](https://github.com/bevyengine/dlss_wgpu/blob/main/CHANGELOG.md)

@@ -42,6 +42,14 @@ The repository baseline reviewed for the plan is `0b8eed64`. The lockfile pins B
 
 After Quality passes, qualify Balanced and Performance at 1440p and 4K. Include 1080p Quality to expose thin-detail loss early. Test odd viewport sizes, settings persistence, resizing and actual valid mode combinations. Dynamic resolution needs a separate size-range, allocation and history test. Add it when measured spikes or GPU budgets justify it. Frame Generation has its own presentation, HUD, latency and SDK requirements and stays outside this rollout. Ray Reconstruction is considered with the ray passes.
 
+## Neural Rendering feasibility
+
+Neural Rendering adds a separately controlled appearance pass. NVIDIA lists RTX 50 for official support. Community projects report experimental RTX 40 support with a different Neural Rendering runtime. The reported compatibility depends on driver and DLL versions. No local RTX 4070 Neural Rendering dispatch has been verified. [NVIDIA support table](https://www.nvidia.com/en-us/geforce/technologies/dlss/) · [Community runtime matrix](https://github.com/An0sTheGreat/DLAssAss-5-Tool/blob/main/README.md#supported-gpus)
+
+Custom Shaders Patch for Assetto Corsa includes the pass in Extra FX. Its changelog documents HDR output, using the pass on its own and moving it ahead of the upscaler for comparison. The public release notes describe these control points. The built-in pass's native call and resource formats were not verified. [CSP 0.3.0 changelog](https://acstuff.club/patch//?info=0.3.0)
+
+The community ReShade route mirrors the game's DLSS evaluation into a Direct3D 12 session. The source preserves each frame's scene color, depth, motion, subrect, jitter, exposure and history reset, then transfers the output back before the next consumer. This demonstrates cross-API resource ownership and ordering. The published Vulkan hardware checks use RTX 50 and other games. Our Bevy path already has a first reconstruction boundary in `Core3dSystems::EarlyPostProcess`, before Type2 and the HUD. A local experiment should compare a single Neural Rendering pass before and after the upscaler while preserving these inputs. Check day/night exposure, headlights, livery lettering, glass and smoke, camera cuts and resize. Measure the pass and any interop separately. [Vulkan bridge frame state](https://github.com/AlanBacker/dlss5-vk-bridge/blob/main/src/bridge.h) · [Vulkan transfer](https://github.com/AlanBacker/dlss5-vk-bridge/blob/main/src/vk_interop.inc)
+
 ## Hybrid ray tracing
 
 ### RT1. Capability and shared ray scene

@@ -22,7 +22,7 @@ use bevy::{
         extract_resource::ExtractResourcePlugin,
         render_phase::TrackedRenderPass,
         render_resource::{
-            binding_types::{texture_2d, texture_depth_2d, texture_depth_2d_multisampled},
+            binding_types::{texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer},
             *,
         },
         renderer::{RenderContext, RenderDevice},
@@ -82,6 +82,7 @@ pub(crate) struct Pipelines {
     compose_layouts: [BindGroupLayoutDescriptor; 2],
     reduce: HashMap<bool, CachedRenderPipelineId>,
     compose: HashMap<(TextureFormat, u32), CachedRenderPipelineId>,
+    viewport_buffer: Option<(UVec2, Buffer)>,
     smoke: HashMap<CachedRenderPipelineId, Option<CachedRenderPipelineId>>,
     refused: bool,
 }
@@ -95,7 +96,9 @@ pub(crate) struct Frame {
     depth: TextureView,
     reduce_group: BindGroup,
     compose_group: BindGroup,
-    viewport: Vec2,
+    viewport: UVec2,
+    #[cfg(feature = "dlaa")]
+    viewport_uniform: Buffer,
 }
 
 /// Makes the viewer's scene depth sampleable, sizes the reduced depth image
@@ -244,7 +247,9 @@ impl Pipelines {
         (
             BindGroupLayoutDescriptor::new(
                 "tyre smoke depth reduction",
-                &BindGroupLayoutEntries::single(ShaderStages::FRAGMENT, scene),
+                &BindGroupLayoutEntries::with_indices(
+                    ShaderStages::FRAGMENT, ((0, scene), (3, uniform_buffer::<UVec4>(false))),
+                ),
             ),
             BindGroupLayoutDescriptor::new(
                 "tyre smoke compose",
@@ -254,6 +259,7 @@ impl Pipelines {
                         scene,
                         texture_2d(TextureSampleType::Float { filterable: false }),
                         texture_depth_2d(),
+                        uniform_buffer::<UVec4>(false),
                     ),
                 ),
             ),
@@ -266,6 +272,7 @@ impl Pipelines {
             compose_layouts: [single.1, multi.1],
             reduce: HashMap::new(),
             compose: HashMap::new(),
+            viewport_buffer: None,
             smoke: HashMap::new(),
             refused: false,
         }
@@ -416,10 +423,20 @@ pub(crate) fn prepare(
             view_formats: &[],
         },
     );
+    if pipelines.viewport_buffer.as_ref().is_none_or(|(size, _)| *size != capability.viewport) {
+        let bytes = [
+            capability.viewport.x.to_le_bytes(), capability.viewport.y.to_le_bytes(),
+            0u32.to_le_bytes(), 0u32.to_le_bytes(),
+        ].concat();
+        pipelines.viewport_buffer = Some((capability.viewport, device.create_buffer_with_data(
+            &BufferInitDescriptor { label: Some("tyre smoke active viewport"), contents: &bytes, usage: BufferUsages::UNIFORM }
+        )));
+    }
+    let (_, viewport) = pipelines.viewport_buffer.as_ref()?;
     let reduce_group = device.create_bind_group(
         "tyre smoke depth reduction",
         &cache.get_bind_group_layout(&pipelines.reduce_layouts[multisampled as usize]),
-        &BindGroupEntries::single(depth.view()),
+        &BindGroupEntries::with_indices(((0, depth.view()), (3, viewport.as_entire_buffer_binding()))),
     );
     let compose_group = device.create_bind_group(
         "tyre smoke compose",
@@ -428,6 +445,7 @@ pub(crate) fn prepare(
             depth.view(),
             &colour.default_view,
             &reduced_depth,
+            viewport.as_entire_buffer_binding(),
         )),
     );
     Some(Frame {
@@ -438,7 +456,9 @@ pub(crate) fn prepare(
         depth: reduced_depth,
         reduce_group,
         compose_group,
-        viewport: capability.size.as_vec2() / SCALE as f32,
+        viewport: capability.viewport,
+        #[cfg(feature = "dlaa")]
+        viewport_uniform: viewport.clone(),
     })
 }
 
@@ -468,6 +488,8 @@ impl Frame {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let extent = self.viewport.map(|value| value.div_ceil(SCALE)).as_vec2();
+        pass.set_viewport(0., 0., extent.x, extent.y, 0., 1.);
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &self.reduce_group, &[]);
         pass.draw(0..3, 0..1);
@@ -500,7 +522,8 @@ impl Frame {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_viewport(0., 0., self.viewport.x, self.viewport.y, 0., 1.);
+        let size = self.viewport.as_vec2() / SCALE as f32;
+        pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass
     }
 
@@ -523,6 +546,8 @@ impl Frame {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let size = self.viewport.as_vec2();
+        pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &self.compose_group, &[]);
         pass.draw(0..3, 0..1);
@@ -645,6 +670,7 @@ mod tests {
             format: TextureFormat::Rgba16Float,
             samples: 4,
             size: UVec2::new(2560, 1369),
+            viewport: UVec2::new(2560, 1369),
             hdr: true,
         };
         let (reduce, compose, reduced) = queue(&mut pipelines, &cache, view, [smoke, smoke]).unwrap();
@@ -661,6 +687,7 @@ mod tests {
         }
         let resized = Capability {
             size: UVec2::new(1280, 720),
+            viewport: UVec2::new(1280, 720),
             ..view
         };
         assert_eq!(

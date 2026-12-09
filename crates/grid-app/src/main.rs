@@ -1220,7 +1220,12 @@ fn scene_app(
                     Some("off") => 2,
                     Some("dlaa") if cfg!(feature = "dlaa") => 3,
                     Some("dlaa") => return Err("DLAA needs an optional --features dlaa native SDK build".into()),
-                    _ => return Err("--aa needs taa, smaa, dlaa or off".into()),
+                    Some("dlss-quality") if cfg!(feature = "dlaa") => graphics::AA_DLSS_QUALITY,
+                    Some("dlss-quality") => {
+                        println!("graphics_dlss_quality requested=true supported=false effective=smaa reason=native-sdk-not-built");
+                        1
+                    }
+                    _ => return Err("--aa needs taa, smaa, dlaa, dlss-quality or off".into()),
                 };
             }
             "--wheel-motion" => {
@@ -1713,7 +1718,7 @@ fn scene_app(
                 println!(
                     "--car STEM: purchased car folder cars/STEM for the player and the car scene (default lac; bmw is the other Touring_cars model). --opponent-cars STEM[,STEM...]: opponent models, cycled over the field (default: the player's car; bmw,lac alternates as in the euro_touring 6+6 roster)."
                 );
-                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|off: SMAA default; experimental native DLAA requires optional dlaa SDK feature and Vulkan RTX, otherwise runtime SMAA fallback. No sharpening added.");
+                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|dlss-quality|off: SMAA default. Native DLAA and DLSS Quality use the optional dlaa SDK build and fall back to SMAA without runtime/adapter support.");
                 println!("--temporal-audit TICK: bounded raw main-view motion/depth plus frozen matrices; live enhanced offscreen --drive/--render-fps only; evidence under ignored local/.");
                 println!("{}", settings::HELP);
                 println!("{}", assists::HELP);
@@ -1915,7 +1920,7 @@ fn scene_app(
         return Err("--oit-capacity-audit requires an OIT mode with eight ticks of headroom".into());
     }
     crowd_preview.validate(
-        !graphics.enhanced() && graphics.anti_aliasing != 3,
+        !graphics.enhanced() && !graphics.uses_native_reconstruction(),
         reference && !drive && !headless && !collision && !from_menu
             && smoke_compositor == smoke_compositor::Mode::Off
             && graphics.object_coverage == object_materials::CoverageMode::Off,

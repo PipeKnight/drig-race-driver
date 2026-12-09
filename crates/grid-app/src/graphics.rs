@@ -447,7 +447,12 @@ impl PostprocessOptions {
     }
 }
 
+pub(super) const AA_DLSS_QUALITY: u8 = 4;
+
 impl Settings {
+    pub fn uses_native_reconstruction(&self) -> bool {
+        matches!(self.anti_aliasing, 3 | AA_DLSS_QUALITY)
+    }
     pub fn select_grade(&mut self, choice: Option<bool>, playable_race: bool) {
         // Explicit authored display overrides keep their former path. Controlled
         // reference captures retain their explicit selection.
@@ -718,8 +723,8 @@ pub fn configure(
         }
     );
     if !settings.enhanced() {
-        if settings.anti_aliasing == 3 {
-            // DLAA needs single-sample HDR colour and its own depth/motion inputs;
+        if settings.uses_native_reconstruction() {
+            // Native reconstruction uses single-sample HDR and depth/motion inputs;
             // baseline lighting, exposure and display grading stay on their path.
             commands.entity(camera).insert((
                 Hdr,
@@ -727,7 +732,7 @@ pub fn configure(
                 bevy::core_pipeline::prepass::DepthPrepass,
                 bevy::core_pipeline::prepass::MotionVectorPrepass,
             ));
-            println!("graphics_aa mode=3 hdr=true msaa=off depth_prepass=true motion_prepass=true scope=main-view baseline_display=preserved");
+            println!("graphics_aa mode={} hdr=true msaa=off depth_prepass=true motion_prepass=true scope=main-view baseline_display=preserved", settings.anti_aliasing);
         }
         configure_type2(commands, camera, settings);
         configure_display(commands, camera, settings);

@@ -8,6 +8,7 @@
 #endif
 @group(0) @binding(1) var smoke: texture_2d<f32>;
 @group(0) @binding(2) var smoke_depth: texture_depth_2d;
+@group(0) @binding(3) var<uniform> viewport: vec4<u32>;
 
 // Relative depth step at which a reduced texel's weight halves against one
 // matching the pixel's depth: small enough that a surface behind an edge
@@ -39,7 +40,7 @@ fn scene(p: vec2<i32>, sample: u32) -> f32 {
 // of each pixel stands for it.
 @fragment
 fn downsample(@builtin(position) pixel: vec4<f32>) -> @builtin(frag_depth) f32 {
-    let last = vec2<i32>(textureDimensions(scene_depth)) - 1;
+    let last = vec2<i32>(viewport.xy) - 1;
     let base = vec2<i32>(pixel.xy) * 2;
     var near = 0.0;
     for (var i = 0; i < 4; i++) {
@@ -65,7 +66,7 @@ fn compose(
 #ifndef MULTISAMPLED
     let sample = 0u;
 #endif
-    let last = vec2<i32>(textureDimensions(smoke)) - 1;
+    let last = vec2<i32>((viewport.xy + 1u) / 2u) - 1;
     let u = pixel.xy * 0.5 - 0.5;
     let base = vec2<i32>(floor(u));
     let f = u - floor(u);

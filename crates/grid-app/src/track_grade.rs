@@ -6,6 +6,7 @@ use std::{io, path::Path};
 
 use bevy::{
     asset::uuid_handle,
+    camera::MainPassResolutionOverride,
     core_pipeline::{
         Core3dSystems, FullscreenShader, prepass::ViewPrepassTextures, schedule::Core3d,
         tonemapping::tonemapping,
@@ -504,6 +505,7 @@ fn initialize(
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<EffectUniform>(true),
                 image(),
+                uniform_buffer::<UVec4>(false),
             ),
         ),
     );
@@ -540,15 +542,22 @@ fn initialize(
 struct Scratch(Option<Images>);
 
 impl Scratch {
-    fn images(&mut self, device: &RenderDevice, view: Entity, target: &ViewTarget) -> &mut Images {
+    fn images(
+        &mut self,
+        device: &RenderDevice,
+        view: Entity,
+        target: &ViewTarget,
+        resolution: Option<&MainPassResolutionOverride>,
+    ) -> &mut Images {
         let texture = target.main_texture();
         let size = UVec2::new(texture.width(), texture.height());
+        let motion_extent = resolution.map_or(size, |input| input.0.clamp(UVec2::ONE, size));
         if self
             .0
             .as_ref()
-            .is_none_or(|old| old.view != view || old.size != size)
+            .is_none_or(|old| old.view != view || old.size != size || old.motion_extent != motion_extent)
         {
-            self.0 = Some(Images::new(device, view, size));
+            self.0 = Some(Images::new(device, view, size, motion_extent));
         }
         self.0.as_mut().expect("Type2 scratch allocated")
     }
@@ -559,6 +568,8 @@ struct Images {
     size: UVec2,
     initialized: bool,
     prepared_frame: Option<u32>,
+    motion_extent: UVec2,
+    motion_viewport: Buffer,
     current: usize,
     scene: TextureView,
     meter_ds: TextureView,
@@ -641,7 +652,15 @@ fn stage_texture(
 }
 
 impl Images {
-    fn new(device: &RenderDevice, view: Entity, size: UVec2) -> Self {
+    fn new(device: &RenderDevice, view: Entity, size: UVec2, motion_extent: UVec2) -> Self {
+        let motion_viewport = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("Type2 motion viewport"),
+            contents: &[
+                motion_extent.x.to_le_bytes(), motion_extent.y.to_le_bytes(),
+                0u32.to_le_bytes(), 0u32.to_le_bytes(),
+            ].concat(),
+            usage: BufferUsages::UNIFORM,
+        });
         let colour = |name, size| stage_texture(device, name, size, COLOUR_FORMAT);
         let record = history::requested();
         let quarter = size / 4;
@@ -651,6 +670,8 @@ impl Images {
             size,
             initialized: false,
             prepared_frame: None,
+            motion_extent,
+            motion_viewport,
             current: 0,
             scene: colour("Type2 scene x4", quarter),
             meter_ds: colour("Type2 reduced luminance source", quarter / 4),
@@ -684,6 +705,7 @@ struct StageBindings<'a> {
     layout: BindGroupLayout,
     sampler: &'a Sampler,
     uniform: BindingResource<'a>,
+    motion_viewport: &'a Buffer,
     index: u32,
 }
 
@@ -705,6 +727,7 @@ impl StageBindings<'_> {
                 self.sampler,
                 self.uniform.clone(),
                 adapted,
+                self.motion_viewport.as_entire_buffer_binding(),
             )),
         );
         let mut pass = ctx
@@ -732,7 +755,7 @@ impl StageBindings<'_> {
 /// Swig bounds the composed scene in its shared RGB10 store instead.
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn prepare_scene(
-    view: ViewQuery<(RenderView, &ExtractedView)>,
+    view: ViewQuery<(RenderView, &ExtractedView, Option<&MainPassResolutionOverride>)>,
     stage_a: crate::ornament_phase_witness::StageA,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
@@ -742,7 +765,7 @@ fn prepare_scene(
     mut scratch: ResMut<Scratch>,
 ) {
     let entity = view.entity();
-    let ((view, target, effect, index), extracted) = view.into_inner();
+    let ((view, target, effect, index), extracted, resolution) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -752,13 +775,14 @@ fn prepare_scene(
     let Some(binding) = uniforms.uniforms().binding() else {
         return;
     };
+    let images = scratch.images(ctx.render_device(), view, target, resolution);
     let bindings = StageBindings {
         layout: cache.get_bind_group_layout(&pipeline.layout),
         sampler: &pipeline.sampler,
         uniform: binding,
+        motion_viewport: &images.motion_viewport,
         index: index.index(),
     };
-    let images = scratch.images(ctx.render_device(), view, target);
     stage_a.copy::<2>(entity, extracted, target, &mut ctx);
     if effect.tone_threshold.w > 0. {
         let write = target.post_process_write();
@@ -769,7 +793,7 @@ fn prepare_scene(
 
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn draw(
-    view: ViewQuery<(RenderView, Option<&ViewPrepassTextures>, &Msaa)>,
+    view: ViewQuery<(RenderView, Option<&ViewPrepassTextures>, &Msaa, Option<&MainPassResolutionOverride>)>,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<EffectUniform>>,
@@ -778,7 +802,7 @@ fn draw(
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
-    let ((view, target, effect, index), prepass, msaa) = view.into_inner();
+    let ((view, target, effect, index), prepass, msaa, resolution) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -824,7 +848,7 @@ fn draw(
     let Some(merge) = (if no_blur { final_merge } else { cheap_final_merge }) else {
         return;
     };
-    let images = scratch.images(ctx.render_device(), view, target);
+    let images = scratch.images(ctx.render_device(), view, target, resolution);
     if images.prepared_frame != Some(frame.0) {
         return;
     }
@@ -884,6 +908,7 @@ fn draw(
         layout: cache.get_bind_group_layout(&pipeline.layout),
         sampler: &pipeline.sampler,
         uniform: binding,
+        motion_viewport: &images.motion_viewport,
         index: index.index(),
     };
     let write = target.post_process_write();

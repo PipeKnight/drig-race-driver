@@ -677,6 +677,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [GRAPHICS_ADVANCED_RENDERING.md](GRAPHICS_ADVANCED_RENDERING.md) DLSS, ray tracing and path tracing roadmap — Implementation stages for temporal upscaling, hybrid ray-traced reflections and a path-traced reference renderer.
 - [GRAPHICS_AUDIT.md](GRAPHICS_AUDIT.md) Graphics audit: black textures, voids and wrong materials on every route — Owner's request (2026-11-09): check that no track has black textures and that water, shadows and the rest are drawn …
 - [GRAPHICS_DEFECTS.md](GRAPHICS_DEFECTS.md) Graphics defects and acceptance checks — Owner observations are evidence of defects, not proof of their cause.
+- [GRAPHICS_DLSS_QUALITY.md](GRAPHICS_DLSS_QUALITY.md) Fixed DLSS Quality on the ordinary renderer — Initial source audit at cb6651c8.
 - [GRAPHICS_INTEGRATION.md](GRAPHICS_INTEGRATION.md) Graphics / engine integration — The [ordinary graphics reference acceptance](ORDINARY_GRAPHICS_PARITY.md) records the December 2026 renderer, the …
 - [GRAPHICS_QUALITY_CONTRACT.md](GRAPHICS_QUALITY_CONTRACT.md) Visual quality and future renderer interfaces — Owner direction, 15 October 2026: preserve GRID 2008 atmosphere while improving the actual scene substantially.
 - [GRAPHICS_REMASTER.md](GRAPHICS_REMASTER.md) Lacetti / Donington graphics workstream — Current owner priority (15 October 2026): **image quality first; optimize later**.

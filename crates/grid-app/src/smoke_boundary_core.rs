@@ -444,6 +444,7 @@ pub(crate) fn draw_into_scene<'w>(
         proof,
         TextureFormat::Rgba8UnormSrgb,
         "grouped-direct same scene/depth",
+        None,
     )
 }
 
@@ -486,6 +487,7 @@ pub(crate) fn draw_into_scene_native_hdr1<'w>(
         proof,
         TextureFormat::Rgba16Float,
         "grouped-native HDR1 same scene/depth",
+        None,
     )
 }
 
@@ -501,7 +503,8 @@ pub(crate) fn draw_into_scene_automatic<'w>(
         return Err("automatic smoke attachment changed after masking");
     }
     draw_into_scene_format(context,world,view,target,depth,frame,proof,capability.format,
-        "grouped-automatic same scene/depth")
+        "grouped-automatic same scene/depth",
+        (capability.viewport != capability.size).then_some(capability.viewport))
 }
 
 /// Automatic entry through the reduced smoke buffer (F645): the same
@@ -560,6 +563,7 @@ fn draw_into_scene_format<'w>(
     proof: &Proof,
     format: TextureFormat,
     label: &'static str,
+    viewport: Option<UVec2>,
 ) -> Result<(), &'static str> {
     if !frame.prepared || proof.failed() || target.main_texture_format() != format {
         proof.fail("boundary frame/target unready");
@@ -576,6 +580,9 @@ fn draw_into_scene_format<'w>(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        if let Some(size) = viewport {
+            pass.set_viewport(0., 0., size.x as f32, size.y as f32, 0., 1.);
+        }
         frame.owned.render(&mut pass, world, view).is_ok()
     };
     proof.finish(ok)

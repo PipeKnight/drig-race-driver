@@ -29,6 +29,7 @@ struct Reduced {
     view: Entity,
     extent: UVec2,
     depth: TextureView,
+    viewport_uniform: Buffer,
     reduce: CachedRenderPipelineId,
     compose: CachedRenderPipelineId,
     draws: SortedRenderPhase<Transparent3d>,
@@ -90,7 +91,9 @@ fn plan(
     if groups.is_empty() {
         return None;
     }
-    let ordinary_depth = ordinary_reduced.map(|frame| frame.depth.clone());
+    let ordinary_frame = ordinary_reduced.filter(|frame| frame.viewport == extent)?;
+    let ordinary_depth = ordinary_frame.depth.clone();
+    let viewport_uniform = ordinary_frame.viewport_uniform.clone();
     let registry = world.get_resource::<DrawFunctions<Transparent3d>>()?.read();
     let ordinary = registry.get_id::<DrawMaterial>()?;
     let special = registry.get_id::<bindings::DrawThinSmoke>()?;
@@ -138,7 +141,7 @@ fn plan(
     let mirrors = world.get_resource::<ThinSmokeMaterials>()?;
     let depth = mirrors.depth(
         world.resource::<RenderAssets<GpuImage>>(),
-        &ordinary_depth?,
+        &ordinary_depth,
         extent,
     )?;
     let binding = bindings::Bindings::prepare(world, frame, key, &groups, mirrors)?;
@@ -153,6 +156,7 @@ fn plan(
             view: companion,
             extent,
             depth,
+            viewport_uniform,
             reduce,
             compose,
             draws: ordered,
@@ -207,12 +211,17 @@ pub(crate) fn shade(
     let downsample = device.create_bind_group(
         "thin coverage smoke depth source",
         &cache.get_bind_group_layout(&resources.reduce_layouts[1]),
-        &BindGroupEntries::single(depth.view()),
+        &BindGroupEntries::with_indices((
+            (0, depth.view()),
+            (3, state.viewport_uniform.as_entire_buffer_binding()),
+        )),
     );
     let join = device.create_bind_group(
         "thin coverage smoke composition",
         &cache.get_bind_group_layout(&resources.compose_layouts[1]),
-        &BindGroupEntries::sequential((depth.view(), colour, &state.depth)),
+        &BindGroupEntries::sequential((
+            depth.view(), colour, &state.depth, state.viewport_uniform.as_entire_buffer_binding(),
+        )),
     );
     {
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {

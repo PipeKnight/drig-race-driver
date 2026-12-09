@@ -586,9 +586,9 @@ fn live_view(kind:LiveKind,native:bool,snapshot:&Snapshot,view:&ExtractedView,ca
         ||camera.target!=snapshot.target||camera.schedule!=Core3d.intern()
         ||!matches!(camera.target,Some(NormalizedRenderTarget::Window(_)|NormalizedRenderTarget::Image(_)))
         ||camera.viewport.is_some()||camera.physical_viewport_size!=Some(size)
-        ||view.viewport!=UVec4::new(0,0,size.x,size.y)
-        ||resolution.is_some_and(|r|r.0!=size) {return None;}
-    Capability::read(target,depth,camera.hdr,msaa.samples(),size)
+        ||view.viewport!=UVec4::new(0,0,size.x,size.y) {return None;}
+    let viewport = resolution.map_or(size, |value| value.0);
+    Capability::read(target,depth,camera.hdr,msaa.samples(),size,viewport)
 }
 fn live_source_pipeline(kind:LiveKind,capability:Option<Capability>,cache:&PipelineCache,item:&Transparent3d)->bool {
     if let LiveKind::Strict(profile)=kind {return source_pipeline(profile,cache,item);}

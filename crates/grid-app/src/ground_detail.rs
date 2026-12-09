@@ -82,7 +82,7 @@ fn cover_material(
     fade_start: f32,
     graphics: &super::graphics::Settings,
 ) -> CoverMaterial {
-    let no_msaa = graphics.enhanced() || graphics.anti_aliasing == 3;
+    let no_msaa = graphics.enhanced() || graphics.uses_native_reconstruction();
     let alpha_mode = if no_msaa && graphics.grass_soft_alpha {
         AlphaMode::Blend
     } else if no_msaa {

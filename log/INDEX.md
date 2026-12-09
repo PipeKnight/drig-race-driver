@@ -1137,6 +1137,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G446](G0446.md) | 2026-12-09 | Qualify fixed DLSS Quality on the ordinary renderer |
 | [G445](G0445.md) | 2026-12-08 | Plan DLSS, ray tracing and path tracing |
 | [G444](G0444.md) | 2026-12-07 | Stabilize aerials, glazing and background coverage in ordinary DLAA |
 | [G443](G0443.md) | 2026-12-04 | Resolve rendered fallback before configuring the camera |

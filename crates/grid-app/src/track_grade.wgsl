@@ -20,6 +20,7 @@ struct RaceEffect {
 @group(0) @binding(3) var linear_sampler: sampler;
 @group(0) @binding(4) var<uniform> fx: RaceEffect;
 @group(0) @binding(5) var adapted_luminance: texture_2d<f32>;
+@group(0) @binding(6) var<uniform> motion_viewport: vec4<u32>;
 
 const LUMA = vec3<f32>(0.2125, 0.7154, 0.0721);
 
@@ -245,7 +246,11 @@ fn swig_live(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // Bevy publishes signed motion in texture UV units. Clamp the vector
     // after viewport scaling and before applying the authored pixel extent.
     let size = vec2<f32>(textureDimensions(src));
-    let velocity = textureLoad(extra, vec2<i32>(input.position.xy), 0).rg * size * fx.motion.z;
+    // The prepass fills the top-left input viewport even when Bevy allocates
+    // the texture at output size. The reconstructed scene fills the output.
+    let extent_in = min(motion_viewport.xy, textureDimensions(extra));
+    let coord = min(vec2<u32>(input.position.xy * vec2<f32>(extent_in) / size), extent_in - 1u);
+    let velocity = textureLoad(extra, vec2<i32>(coord), 0).rg * size * fx.motion.z;
     let extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
     return swig_colour(input.uv, extent);
 }
