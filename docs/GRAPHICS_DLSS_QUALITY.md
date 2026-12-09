@@ -65,6 +65,6 @@ Use the full scene pairs and the native-pixel Donington vehicle crop in
 `local/graphics/dlss-quality01/paired-final/`. The ordinary renderer with DLSS
 Quality enabled can lose subtle tread, far-fence, and road texture details
 relative to equal-size DLAA. The 1:1-only optical and current thin-geometry
-paths remain scoped to DLAA. Full package qualification, other GPUs and
+paths remain scoped to DLAA. Other GPUs and
 backends, 4K motion, manual resize/replay and direct model comparisons
 such as K versus M remain open.
