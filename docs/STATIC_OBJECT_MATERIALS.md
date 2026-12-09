@@ -302,3 +302,36 @@ The source mesh coverage uses its existing single-sample forward shader in
 the mixed view. Two Washington Enhanced controls complete ordinary driving
 with and without the deferred view. The descriptor tests also preserve the
 existing rejection of true G-buffer writes by this material.
+
+## Animated signs and projected scenery
+
+Static inspection of the shipped rigid programs separates two scenery material inputs from the
+display grade. Unsaved instance defaults and the original's effective timer still need a live
+check.
+
+- **Animated signs.** `object_animated_emissive` uses UV0 for its base and specular maps. The
+  emissive sampler uses the separately animated UV1. For `N = numberOfFrames`, `F = frameRate`
+  and `P = pauseBetweenFrames`, the vertex program wraps the timer over `N/F + P`, converts the
+  elapsed time to a frame, and clamps to `N−1` during the pause. It adds that frame to `UV1.x`
+  and divides by `N`; `UV1.y` is unchanged. Before wrapping, it adds the untransformed
+  vertex normal's x component when `synchronise <= 0.5`. This is a per-vertex input, so it
+  cannot be replaced by a global base-UV scroll.
+- **Saved sign cases.** The four racing object libraries have 15 animated-emissive materials
+  (Shibuya 9, Haruna 2, Yokohama Docks 3, Milan 1). The Milan `shop_sign_a_01` bank has four
+  frames, 1 fps and a one-second pause. Shibuya covers unsynchronized eight-frame signs at
+  4/5/10 fps, synchronized flashing lights and directional signs, and a one-frame blimp with a
+  saved rate of zero. A port must admit the static-frame case without dividing by the rate.
+  The existing `object_materials::configure_emissive` provides the emission map and radiance;
+  its base coordinate does not recover this frame selection.
+- **Projected scenery.** `object_projected` passes its authored UV0 straight through to
+  `TDiffuseAlphaMap`, with output alpha from that sample. The projected input is `TShadowMask`:
+  the program uses its red lane in the direct-sun weight and adds its RGB contribution before
+  multiplying by the diffuse. It then applies the distance fog, starting at 30 m. A material
+  rename to a scene decal would change the wrong input. Milan's arch and marquee and San
+  Francisco's projected meshes give independent scene checks for that screen-space input.
+
+Acceptance: record the sign texture's UV1 and the selected frames through one full cycle before
+Type2, then compare the final picture. A synchronized sign, the paused Milan sign and the static
+blimp distinguish the shared cases. For projected scenery, compare the sampler contribution on
+the same visible surface under light and shade. Static resource reads establish the roles above;
+no live native or port shader result is claimed here.

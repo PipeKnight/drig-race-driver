@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1239](log/F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
 | [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
 | [F1237](log/F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
 | [F1236](log/F1236.md) | 2026-12-09 | AI-driven player slot uses the AI's aids |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
 | [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
 | [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
-| [F1179](log/F1179.md) | 2026-12-07 | Neon and EGO: why the docs say Neon |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
