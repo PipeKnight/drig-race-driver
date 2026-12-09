@@ -38,7 +38,50 @@ struct Terms {
     night: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> light: Terms;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> authored_light: Terms;
+
+#ifdef GRID_SHARED_TIMELINE
+// The timeline sample shared with the mapped ornaments (mapped_ornament.rs
+// TimelineLight). extra: 1/fog distance, emissive time. flags: applied,
+// fog seen, phong seen.
+struct TimelineLight {
+    sun: vec4<f32>,
+    direction: vec4<f32>,
+    ambient: vec4<f32>,
+    back: vec4<f32>,
+    specular: vec4<f32>,
+    specular_direction: vec4<f32>,
+    fog: vec4<f32>,
+    extra: vec4<f32>,
+    flags: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> timeline: TimelineLight;
+#endif
+
+// The authored terms with the shared timeline sample applied, exactly as
+// Terms::apply_timeline would write them into the material.
+var<private> light: Terms;
+fn timeline_terms() -> Terms {
+    var terms = authored_light;
+#ifdef GRID_SHARED_TIMELINE
+    if timeline.flags.x > 0.5 {
+        terms.night.y = timeline.extra.y;
+        terms.sun = timeline.sun;
+        terms.back = timeline.back;
+        terms.ambient = timeline.ambient;
+        terms.direction = timeline.direction;
+        if timeline.flags.y > 0.5 {
+            terms.fog = timeline.fog;
+            terms.controls.x = timeline.extra.x;
+        }
+        if timeline.flags.z > 0.5 {
+            terms.specular = timeline.specular;
+            terms.specular_direction = timeline.specular_direction;
+        }
+    }
+#endif
+    return terms;
+}
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var specular_sampler: sampler;
 
@@ -65,6 +108,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
     -> FragmentOutput
 #endif
 {
+    light = timeline_terms();
 #ifdef GRID_STATIC_SCENERY_CHEAP
     let diffuse = cheap_diffuse(in.uv);
     let normal = select(-in.world_normal, in.world_normal, is_front);

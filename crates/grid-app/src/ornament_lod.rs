@@ -399,6 +399,12 @@ fn shadow_proxies(
                 ));
                 if let Some(aabb) = aabb {
                     proxy.insert(*aabb);
+                    // The same mesh has the same bounds: keep the part's, so
+                    // Bevy does not walk the vertices again for each new proxy
+                    // (row 173). A twin's quads differ, so Bevy bounds those.
+                    if twin.is_none() {
+                        proxy.insert(bevy::camera::visibility::NoAutoAabb);
+                    }
                 }
                 if reverse_cull {
                     proxy.insert(bevy::pbr::ReverseDirectionalShadowCulling);

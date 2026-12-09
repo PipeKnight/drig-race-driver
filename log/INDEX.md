@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1234](F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
 | [F1232](F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
 | [F1231](F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |

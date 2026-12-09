@@ -226,7 +226,8 @@ fn follow(
                     crate::mapped_ornament::apply_timeline(ornaments, &mut buffers, shared, light);
                 }
                 if let Some(meshes) = meshes.as_deref_mut() {
-                    crate::foundation_backing::apply_timeline(meshes, light);
+                    let shared = shared.as_deref().is_some_and(crate::mapped_ornament::SharedTimeline::supported);
+                    crate::foundation_backing::apply_timeline(meshes, light, shared);
                 }
             }
             *previous_infield = Some(light);
@@ -289,7 +290,8 @@ fn follow(
             old.phong_colour != sample.phong_colour || old.phong_direction != sample.phong_direction
         }) {
             track_surface::set_phong_lighting(
-                &mut materials, sample.phong_colour, sample.phong_direction.map(Sun::direction_to_light),
+                &mut materials, shared_infield.as_deref_mut().map(|shared| (&mut *buffers, shared)),
+                sample.phong_colour, sample.phong_direction.map(Sun::direction_to_light),
             ).0
         } else {
             0
@@ -358,9 +360,9 @@ mod tests {
         let active = assets.add(track_surface::trial_fixture());
         let inactive = assets.add(track_surface::trial_fixture_with_strength(0.));
         let inactive_before = track_surface::trial_snapshot(assets.get(&inactive).unwrap());
-        assert_eq!(track_surface::set_phong_lighting(&mut assets, [1., 2., 3.], Some([0., 1., 0.])), (1, 1));
-        assert_eq!(track_surface::set_phong_lighting(&mut assets, [1., 2., 3.], Some([0., 1., 0.])), (1, 0));
-        assert_eq!(track_surface::set_phong_lighting(&mut assets, [1., 2., 3.], Some([1., 0., 0.])), (1, 1));
+        assert_eq!(track_surface::set_phong_lighting(&mut assets, None, [1., 2., 3.], Some([0., 1., 0.])), (1, 1));
+        assert_eq!(track_surface::set_phong_lighting(&mut assets, None, [1., 2., 3.], Some([0., 1., 0.])), (1, 0));
+        assert_eq!(track_surface::set_phong_lighting(&mut assets, None, [1., 2., 3.], Some([1., 0., 0.])), (1, 1));
         assert_eq!(track_surface::trial_snapshot(assets.get(&active).unwrap()).1, Vec4::X);
         assert_eq!(track_surface::trial_snapshot(assets.get(&inactive).unwrap()), inactive_before);
     }

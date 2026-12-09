@@ -15,8 +15,14 @@ use bevy::{
     mesh::MeshVertexBufferLayoutRef,
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    render::{
+        render_resource::{
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry,
+            RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+            UnpreparedBindGroup,
+        },
+        renderer::RenderDevice,
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
@@ -29,6 +35,11 @@ use std::{
 };
 
 const SHADER: Handle<Shader> = uuid_handle!("aa7127e4-277c-4c58-b5ea-d7f5ea2e9659");
+/// The frame light every packed timeline material reads where the device
+/// binds fragment storage buffers: one write per light change, instead of a
+/// write to each material that re-prepares it and re-marks its meshes.
+const FRAME_LIGHT: Handle<ShaderBuffer> = uuid_handle!("5d0f6b1e-3c47-4a8e-9b2d-71e4c8a90f36");
+const FRAME_LIGHT_BINDING: u32 = 6;
 
 pub(crate) enum Input {
     Ao(Handle<Image>),
@@ -62,9 +73,9 @@ struct FrameLight {
     ambient: Vec4, // RGB plus c49.w, the fixed AO of night-emissive materials.
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[derive(AsBindGroup, Clone)]
 #[bind_group_data(Program)]
-struct PackedTimeline {
+struct PackedBindings {
     #[texture(0)]
     #[sampler(1)]
     diffuse: Handle<Image>,
@@ -75,12 +86,71 @@ struct PackedTimeline {
     light: FrameLight,
     #[uniform(5)]
     power: f32,
+    // FRAME_LIGHT_BINDING; stripped where the device cannot bind it.
+    #[storage(6, read_only, visibility(fragment))]
+    frame_light: Handle<ShaderBuffer>,
     program: Program,
 }
 
-impl From<&PackedTimeline> for Program {
-    fn from(material: &PackedTimeline) -> Self {
+impl From<&PackedBindings> for Program {
+    fn from(material: &PackedBindings) -> Self {
         material.program
+    }
+}
+
+/// The bindings plus whether the shader reads FRAME_LIGHT instead of `light`.
+#[derive(Asset, TypePath, Clone)]
+struct PackedTimeline {
+    bindings: PackedBindings,
+    shared: bool,
+}
+
+/// The same device test as the mapped ornament shared timeline, so a device
+/// takes the shared path for every timeline material or for none.
+fn shared_supported(device: &RenderDevice) -> bool {
+    crate::mapped_ornament::timeline_layout_supported(device)
+}
+
+impl AsBindGroup for PackedTimeline {
+    type Data = (Program, bool);
+    type Param = <PackedBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "PackedTimeline"
+    }
+
+    fn bind_group_data(&self) -> Self::Data {
+        (self.bindings.bind_group_data(), self.shared)
+    }
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        device: &RenderDevice,
+        param: &mut bevy::ecs::system::SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        let mut bindings =
+            self.bindings
+                .unprepared_bind_group(layout, device, param, force_no_bindless)?;
+        if !shared_supported(device) {
+            bindings
+                .bindings
+                .0
+                .retain(|(slot, _)| *slot != FRAME_LIGHT_BINDING);
+        }
+        Ok(bindings)
+    }
+
+    fn bind_group_layout_entries(
+        device: &RenderDevice,
+        force_no_bindless: bool,
+    ) -> Vec<BindGroupLayoutEntry> {
+        let mut entries = PackedBindings::bind_group_layout_entries(device, force_no_bindless);
+        if !shared_supported(device) {
+            entries.retain(|entry| entry.binding != FRAME_LIGHT_BINDING);
+        }
+        entries
     }
 }
 
@@ -108,10 +178,14 @@ impl Material for PackedTimeline {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         specialize_writer(descriptor);
-        if key.bind_group_data == Program::Ao
-            && let Some(fragment) = &mut descriptor.fragment
-        {
-            fragment.shader_defs.push("GRID_PACKED_TIMELINE_AO".into());
+        let (program, shared) = key.bind_group_data;
+        if let Some(fragment) = &mut descriptor.fragment {
+            if program == Program::Ao {
+                fragment.shader_defs.push("GRID_PACKED_TIMELINE_AO".into());
+            }
+            if shared {
+                fragment.shader_defs.push("GRID_PACKED_SHARED_LIGHT".into());
+            }
         }
         Ok(())
     }
@@ -156,6 +230,9 @@ pub(crate) fn install(
             "grid_packed_timeline_geometry.wgsl",
         ),
     )?;
+    app.world_mut()
+        .resource_mut::<Assets<ShaderBuffer>>()
+        .insert(FRAME_LIGHT.id(), ShaderBuffer::from(FrameLight::default()))?;
     app.insert_resource(Witness {
         inputs,
         scales,
@@ -172,6 +249,7 @@ fn prepare_light(
     event: Option<Res<LeMansEvent>>,
     mut witness: ResMut<Witness>,
     mut materials: ResMut<Assets<PackedTimeline>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut last: Local<Option<FrameLight>>,
 ) {
     // FixedUpdate advances LeMansEvent; Update has already prepared the
@@ -201,11 +279,31 @@ fn prepare_light(
     if *last != light
         && let Some(light) = light
     {
-        for (_, material) in materials.iter_mut() {
-            material.light = light;
-        }
+        write_light(&mut materials, &mut buffers, light);
     }
     *last = light;
+}
+
+/// Writes FRAME_LIGHT and the materials that do not read it. A shared
+/// material keeps its `light` and is not modified.
+fn write_light(
+    materials: &mut Assets<PackedTimeline>,
+    buffers: &mut Assets<ShaderBuffer>,
+    light: FrameLight,
+) {
+    if let Some(mut buffer) = buffers.get_mut(&FRAME_LIGHT) {
+        buffer.set_data(light);
+    }
+    let own: Vec<_> = materials
+        .iter()
+        .filter(|(_, material)| !material.shared)
+        .map(|(id, _)| id)
+        .collect();
+    for id in own {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.bindings.light = light;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -218,8 +316,10 @@ fn attach(
     mut images: ResMut<Assets<Image>>,
     standard: Res<Assets<StandardMaterial>>,
     mut materials: ResMut<Assets<PackedTimeline>>,
+    device: Option<Res<RenderDevice>>,
     parts: SourceParts,
 ) {
+    let shared = device.as_deref().is_some_and(shared_supported);
     let Some((index, lods)) = visibility
         .as_ref()
         .and_then(|v| v.index.as_ref())
@@ -277,11 +377,15 @@ fn attach(
                         Some(handle)
                     };
                     Some(materials.add(PackedTimeline {
-                        diffuse: bind(diffuse)?,
-                        auxiliary: bind(auxiliary)?,
-                        light: FrameLight::default(),
-                        power,
-                        program,
+                        bindings: PackedBindings {
+                            diffuse: bind(diffuse)?,
+                            auxiliary: bind(auxiliary)?,
+                            light: FrameLight::default(),
+                            power,
+                            frame_light: FRAME_LIGHT,
+                            program,
+                        },
+                        shared,
                     }))
                 });
             let Some(handle) = handle else { continue };
@@ -309,5 +413,48 @@ fn attach(
     );
     if counts.into_iter().any(|count| count > 0) {
         commands.insert_resource(OrdinaryReady);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn material(shared: bool) -> PackedTimeline {
+        PackedTimeline {
+            bindings: PackedBindings {
+                diffuse: Handle::default(),
+                auxiliary: Handle::default(),
+                light: FrameLight::default(),
+                power: 0.,
+                frame_light: FRAME_LIGHT,
+                program: Program::Night,
+            },
+            shared,
+        }
+    }
+
+    #[test]
+    fn shared_materials_read_the_buffer_and_stay_unmodified() {
+        let mut materials = Assets::<PackedTimeline>::default();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        buffers
+            .insert(FRAME_LIGHT.id(), ShaderBuffer::from(FrameLight::default()))
+            .unwrap();
+        let shared = materials.add(material(true));
+        let own = materials.add(material(false));
+        let light = FrameLight {
+            direction: Vec4::new(0., 1., 0., 0.),
+            sun: Vec4::splat(0.5),
+            back: Vec4::splat(0.25),
+            ambient: Vec4::splat(0.125),
+        };
+        write_light(&mut materials, &mut buffers, light);
+        assert!(materials.get(&shared).unwrap().bindings.light == FrameLight::default());
+        assert!(materials.get(&own).unwrap().bindings.light == light);
+        assert_eq!(
+            buffers.get(&FRAME_LIGHT).unwrap().data,
+            ShaderBuffer::from(light).data
+        );
     }
 }

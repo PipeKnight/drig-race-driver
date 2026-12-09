@@ -341,6 +341,7 @@ pub(crate) fn setup(
                     .get_or_insert_with(|| foundation_backing::mesh_cutout_sampler(&mut images));
                 source_materials.add(foundation_backing::apply_rgb(
                      material, light, paint_masks.scenery_loading_light.as_deref(), sampler.clone(), ordered_samples,
+                     crate::mapped_ornament::timeline_layout_supported(&device),
                   ))
             }).clone())
         } else { None };

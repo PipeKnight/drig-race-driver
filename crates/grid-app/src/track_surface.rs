@@ -155,9 +155,10 @@ pub struct SourcePart(pub String);
 pub(crate) struct Surface {
     bindings: SurfaceBindings,
     alternate_colour: Option<[Handle<Image>; 3]>,
-    /// Reads the timeline terms from the shared INFIELD_LIGHT buffer while
-    /// its own infield weight is positive (GRID_SHARED_INFIELD).
-    shared_infield: bool,
+    /// Binds the shared INFIELD_LIGHT buffer (GRID_SHARED_INFIELD): the
+    /// infield terms while its own infield weight is positive, and the
+    /// source lobe colour and direction.
+    shared: bool,
 }
 
 #[derive(AsBindGroup, Clone, Debug)]
@@ -274,7 +275,9 @@ impl InfieldLight {
 
 /// The infield terms of one lighting sample; WGSL `SharedInfield`. Every
 /// material writes the same values except its own specular scale
-/// (`specular.w`, left 0 here). `flags.x` marks an applied sample.
+/// (`specular.w`, left 0 here). `flags.x` marks an applied sample. The
+/// source lobe colour and direction (`phong_*`, w = 1 once set) serve every
+/// sourcePhong material, so a moving sun writes no material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bevy::render::render_resource::ShaderType)]
 pub(crate) struct SharedInfieldLight {
     sun: Vec4,
@@ -285,6 +288,8 @@ pub(crate) struct SharedInfieldLight {
     specular_direction: Vec4,
     fog: Vec4,
     flags: Vec4,
+    phong_light: Vec4,
+    phong_direction: Vec4,
 }
 
 impl SharedInfieldLight {
@@ -301,6 +306,8 @@ impl SharedInfieldLight {
             fog: light.fog.map_or(Vec4::ZERO, |fog|
                 (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance.recip())),
             flags: Vec4::X,
+            phong_light: Vec4::ZERO,
+            phong_direction: Vec4::ZERO,
         }
     }
 }
@@ -347,7 +354,7 @@ pub(crate) fn set_infield_light(
         .filter(|(_, material)| material.extension.alternate_colour.is_some())
         .filter(|(_, material)| {
             let active = material.extension.bindings.infield_direction.w > 0.;
-            if crossing_only && material.extension.shared_infield {
+            if crossing_only && material.extension.shared {
                 active != (light.weight > 0.)
             } else {
                 light.weight > 0. || active
@@ -361,7 +368,11 @@ pub(crate) fn set_infield_light(
         }
     }
     if let Some(shared) = shared {
-        let value = SharedInfieldLight::new(light);
+        let value = SharedInfieldLight {
+            phong_light: shared.value.phong_light,
+            phong_direction: shared.value.phong_direction,
+            ..SharedInfieldLight::new(light)
+        };
         if value != shared.value
             && let Some(mut buffer) = buffers.get_mut(&INFIELD_LIGHT)
         {
@@ -378,7 +389,7 @@ impl AsBindGroup for Surface {
     fn label() -> &'static str { "Surface" }
 
     fn bind_group_data(&self) -> Self::Data {
-        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(), self.shared_infield)
+        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(), self.shared)
     }
 
     fn unprepared_bind_group(
@@ -424,24 +435,34 @@ impl AsBindGroup for Surface {
 /// Bounded shared-lighting diagnostic only. Existing sourcePhong semantics,
 /// weights, source directions, textures and material controls are preserved.
 pub(crate) fn set_trial_phong_colour(materials: &mut Assets<SurfaceMaterial>, colour: [f32; 3]) -> usize {
-    set_phong_lighting(materials, colour, None).0
+    set_phong_lighting(materials, None, colour, None).0
 }
 
-/// Set a sampled source lobe, counting participating and actually changed assets.
+/// Set a sampled source lobe, counting participating and actually changed
+/// assets. Materials that bind the shared buffer read it from INFIELD_LIGHT
+/// and are not written (a material write re-prepares its bind group and
+/// re-marks its meshes for bounds and extraction); the others are written.
 pub(crate) fn set_phong_lighting(
     materials: &mut Assets<SurfaceMaterial>,
+    shared: Option<(&mut Assets<ShaderBuffer>, &mut SharedInfield)>,
     colour: [f32; 3],
     direction: Option<[f32; 3]>,
 ) -> (usize, usize) {
     let colour = Vec3::from_array(colour);
     let direction = direction.map(|value| Vec3::from_array(value).normalize());
+    let shared = shared.filter(|(_, shared)| shared.supported);
     let mut participating = 0;
+    let mut shared_participating = 0;
     let updates: Vec<_> = materials.iter().filter_map(|(id, material)| {
         let surface = &material.extension.bindings;
         if surface.phong_light.w <= 0. {
             return None;
         }
         participating += 1;
+        if shared.is_some() && material.extension.shared {
+            shared_participating += 1;
+            return None;
+        }
         let light = colour.extend(surface.phong_light.w);
         let direction = direction.map_or(surface.phong_direction, |value| {
             value.extend(surface.phong_direction.w)
@@ -456,7 +477,22 @@ pub(crate) fn set_phong_lighting(
             material.extension.bindings.phong_direction = direction;
         }
     }
-    (participating, updates.len())
+    let mut changed = updates.len();
+    if let Some((buffers, shared)) = shared {
+        let value = SharedInfieldLight {
+            phong_light: colour.extend(1.),
+            phong_direction: direction.map_or(shared.value.phong_direction, |value| value.extend(1.)),
+            ..shared.value
+        };
+        if value != shared.value
+            && let Some(mut buffer) = buffers.get_mut(&INFIELD_LIGHT)
+        {
+            buffer.set_data(value);
+            shared.value = value;
+            changed += shared_participating;
+        }
+    }
+    (participating, changed)
 }
 #[cfg(test)]
 pub(crate) fn trial_fixture() -> SurfaceMaterial {
@@ -465,7 +501,7 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, shared_infield: false, bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, shared: false, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
         dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),
         scales:Vec4::ZERO,controls:Vec4::ZERO,skid_colour:Vec4::ZERO,skid_colour2:Vec4::ZERO,
@@ -1281,8 +1317,7 @@ pub(crate) fn attach(
                 if grazing_gain.is_some() { grazing_materials += 1; }
                 let alternate_colour = (d.encoded_lighting.is_some() && infield_lighting.is_some())
                     .then(|| std::array::from_fn(|index| encoded_infield[d.textures[index].as_str()].clone()));
-                let shared_infield = shared_supported && alternate_colour.is_some();
-                let mut extension = Surface { alternate_colour, shared_infield, bindings: SurfaceBindings {
+                let mut extension = Surface { alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
                         dynamic_ao_atlas: dynamic_ao.map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
@@ -1659,6 +1694,43 @@ mod shared_infield_tests {
         let mut off = after_crossing;
         off[3].w = 0.;
         assert_eq!(merged(off, &SharedInfieldLight::new(next)), off);
+    }
+
+    /// A material that binds the shared buffer is not written for a new
+    /// lobe; the buffer holds it, and infield samples keep it.
+    #[test]
+    fn shared_phong_writes_only_the_buffer() {
+        use bevy::{asset::Assets, render::storage::ShaderBuffer};
+        let mut materials = Assets::<super::SurfaceMaterial>::default();
+        let mut fixture = trial_fixture();
+        fixture.extension.shared = true;
+        let before = (fixture.extension.bindings.phong_light, fixture.extension.bindings.phong_direction);
+        let id = materials.add(fixture).id();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        buffers.insert(super::INFIELD_LIGHT.id(), ShaderBuffer::from(SharedInfieldLight::default())).unwrap();
+        let mut shared = super::SharedInfield { supported: true, value: SharedInfieldLight::default() };
+        let mut set = |shared: &mut super::SharedInfield, direction| super::set_phong_lighting(
+            &mut materials, Some((&mut buffers, shared)), [1., 2., 3.], direction);
+        assert_eq!(set(&mut shared, Some([0., 2., 0.])), (1, 1));
+        assert_eq!(set(&mut shared, Some([0., 2., 0.])), (1, 0));
+        // No direction keeps the last one, as the per-material path does.
+        assert_eq!(set(&mut shared, None), (1, 0));
+        assert_eq!(shared.value.phong_light, Vec4::new(1., 2., 3., 1.));
+        assert_eq!(shared.value.phong_direction, Vec4::new(0., 1., 0., 1.));
+        let material = &materials.get(id).unwrap().extension.bindings;
+        assert_eq!((material.phong_light, material.phong_direction), before);
+        // The per-material path writes what the shader reads from the buffer.
+        let mut own = trial_fixture();
+        own.extension.bindings.phong_light.w = 1.;
+        let mut own_assets = Assets::<super::SurfaceMaterial>::default();
+        let own_id = own_assets.add(own).id();
+        assert_eq!(super::set_phong_lighting(&mut own_assets, None, [1., 2., 3.], Some([0., 2., 0.])), (1, 1));
+        let own = &own_assets.get(own_id).unwrap().extension.bindings;
+        assert_eq!(own.phong_light.truncate(), shared.value.phong_light.truncate());
+        assert_eq!(own.phong_direction.truncate(), shared.value.phong_direction.truncate());
+        super::set_infield_light(&mut materials, &mut buffers, Some(&mut shared), sample(1., 0.5));
+        assert_eq!(shared.value.flags.x, 1.);
+        assert_eq!(shared.value.phong_light, Vec4::new(1., 2., 3., 1.));
     }
 
     #[test]

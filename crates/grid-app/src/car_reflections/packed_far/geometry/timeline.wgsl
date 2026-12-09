@@ -11,11 +11,24 @@ struct FrameLight {
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var auxiliary_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var auxiliary_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> light: FrameLight;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> material_light: FrameLight;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> power: f32;
+#ifdef GRID_PACKED_SHARED_LIGHT
+// timeline.rs FRAME_LIGHT: the same light for every material, written once.
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var<storage, read> frame_light: FrameLight;
+#endif
+
+fn current_light() -> FrameLight {
+#ifdef GRID_PACKED_SHARED_LIGHT
+    return frame_light;
+#else
+    return material_light;
+#endif
+}
 
 @fragment
 fn fragment(input: VertexOutput) -> @location(0) vec4f {
+    let light = current_light();
     let diffuse = textureSample(diffuse_map, diffuse_sampler, input.uv);
     let angle = dot(input.world_normal, light.direction.xyz);
     let direct = light.sun.rgb * saturate(angle);

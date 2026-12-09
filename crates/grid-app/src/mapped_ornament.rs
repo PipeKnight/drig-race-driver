@@ -37,8 +37,8 @@ pub(crate) type MappedMaterial = ExtendedMaterial<StandardMaterial, MappedExtens
 /// One buffer of timeline lighting shared by every mapped ornament material.
 /// Rewriting it in place leaves the material bind groups valid, so a running
 /// clock no longer re-prepares each material every frame.
-const TIMELINE_LIGHT: Handle<ShaderBuffer> = uuid_handle!("8d0b6b1e-4f0c-4a52-9c39-6c1f6c3b2a71");
-const TIMELINE_BINDING: u32 = 113;
+pub(crate) const TIMELINE_LIGHT: Handle<ShaderBuffer> = uuid_handle!("8d0b6b1e-4f0c-4a52-9c39-6c1f6c3b2a71");
+pub(crate) const TIMELINE_BINDING: u32 = 113;
 
 #[derive(Default)]
 pub(crate) struct Maps {
@@ -241,6 +241,11 @@ pub(crate) struct Terms {
 }
 
 impl Terms {
+    #[cfg(test)]
+    pub(crate) fn sun(&self) -> Vec4 {
+        self.sun
+    }
+
     fn from_lighting(lighting: &Lighting) -> Option<Self> {
         let (packed, effective) = PackedLighting::from_static(lighting)
             .ok()?
@@ -914,10 +919,7 @@ pub(crate) fn install(
             "grid_mapped_ornament.wgsl",
         ),
     )?;
-    app.world_mut().resource_mut::<Assets<ShaderBuffer>>().insert(
-        TIMELINE_LIGHT.id(),
-        ShaderBuffer::from(TimelineLight::default()),
-    )?;
+    insert_timeline_buffer(app)?;
     app.insert_resource(Bindings { ordinary: bindings, route_cheap })
         .init_resource::<SharedTimeline>()
         .add_plugins(MaterialPlugin::<MappedMaterial>::default())
@@ -1161,6 +1163,23 @@ pub(crate) struct SharedTimeline {
     value: TimelineLight,
 }
 
+impl SharedTimeline {
+    /// Whether the timeline writes only TIMELINE_LIGHT, not the materials.
+    pub(crate) fn supported(&self) -> bool {
+        self.supported
+    }
+}
+
+/// Every material that binds TIMELINE_LIGHT needs the buffer, applied or
+/// not: the mapped ornaments and the authored raw scenery materials.
+pub(crate) fn insert_timeline_buffer(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
+    let mut buffers = app.world_mut().resource_mut::<Assets<ShaderBuffer>>();
+    if !buffers.contains(&TIMELINE_LIGHT) {
+        buffers.insert(TIMELINE_LIGHT.id(), ShaderBuffer::from(TimelineLight::default()))?;
+    }
+    Ok(())
+}
+
 /// Applies a timeline sample to every mapped material. Where the device
 /// binds the shared buffer, only that buffer changes, and only when the
 /// sample does; otherwise each material is rewritten as before.
@@ -1187,7 +1206,7 @@ pub(crate) fn apply_timeline(
 }
 
 #[cfg(test)]
-mod shared_timeline_tests {
+pub(crate) mod shared_timeline_tests {
     use bevy::{math::Vec4, render::settings::WgpuLimits};
     use grid_formats::track_lighting::{Fog, Sun};
 
@@ -1220,7 +1239,7 @@ mod shared_timeline_tests {
             t.controls, t.environment, t.night]
     }
 
-    fn sample(i: f32, fog: bool, phong: bool) -> InfieldLight {
+    pub(crate) fn sample(i: f32, fog: bool, phong: bool) -> InfieldLight {
         InfieldLight {
             rgb: EffectiveLighting { sun: [i, 0.5, 0.25], back: [0.1, i, 0.2], ambient: [0.3, 0.2, i] },
             sun: Sun { height_degrees: 10. * i, rotation_degrees: 40. + i },

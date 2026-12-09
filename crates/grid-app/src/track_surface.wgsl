@@ -59,6 +59,8 @@ struct SharedInfield {
     specular_direction: vec4<f32>,
     fog: vec4<f32>,
     flags: vec4<f32>,
+    phong_light: vec4<f32>,
+    phong_direction: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> shared_infield: SharedInfield;
 #endif
@@ -79,6 +81,25 @@ fn infield_terms() -> InfieldTerms {
     }
 #endif
     return terms;
+}
+// The source lobe colour and direction of the timeline sample. With the
+// shared buffer they come from INFIELD_LIGHT once a sample set them (w = 1);
+// each material keeps its own lobe weight (`phong_light.w`).
+fn phong_colour() -> vec3<f32> {
+#ifdef GRID_SHARED_INFIELD
+    if shared_infield.phong_light.w > 0.5 {
+        return shared_infield.phong_light.rgb;
+    }
+#endif
+    return surface.phong_light.rgb;
+}
+fn phong_direction() -> vec3<f32> {
+#ifdef GRID_SHARED_INFIELD
+    if shared_infield.phong_direction.w > 0.5 {
+        return shared_infield.phong_direction.xyz;
+    }
+#endif
+    return surface.phong_direction.xyz;
 }
 #ifdef GRID_TRACK_SOURCE_NORMAL
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var source_normal: texture_2d<f32>;
@@ -182,7 +203,7 @@ fn source_specular(pbr: PbrInput, alpha: f32, ao: f32) -> vec3<f32> {
     let i_n = dot(I, N);
     let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(max(1.0 + i_n, 0.0), surface.phong.w)));
     let R = I - 2.0 * i_n * N;
-    let lobe = pow(saturate(dot(R, surface.phong_direction.xyz)), surface.phong.x);
+    let lobe = pow(saturate(dot(R, phong_direction())), surface.phong.x);
     var sun = 0u;
     var brightest = -1.0;
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
@@ -203,7 +224,7 @@ fn source_specular(pbr: PbrInput, alpha: f32, ao: f32) -> vec3<f32> {
         ), pbr.world_position);
         shadow = fetch_directional_shadow(sun, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
     }
-    return lobe * surface.phong_light.rgb * alpha * fresnel * ao * 4.0 * shadow;
+    return lobe * phong_colour() * alpha * fresnel * ao * 4.0 * shadow;
 }
 #endif
 

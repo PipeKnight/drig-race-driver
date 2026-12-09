@@ -60,9 +60,9 @@ pub(crate) struct Fixture {
     pub mode: Mode,
     pub stopping: Arc<AtomicBool>,
 }
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[derive(AsBindGroup, Clone, Debug)]
 #[bind_group_data(bool)]
-pub(crate) struct RawPass {
+pub(crate) struct RawBindings {
     #[uniform(100)]
     marker: Vec4,
     #[uniform(101, visibility(fragment))]
@@ -80,11 +80,61 @@ pub(crate) struct RawPass {
     #[texture(106, visibility(fragment))]
     cutout_sampler: Option<Handle<Image>>,
     ordered_samples: bool,
+    // Binding equals mapped_ornament::TIMELINE_BINDING; stripped where the
+    // device lacks fragment storage buffers.
+    #[storage(113, read_only, visibility(fragment))]
+    timeline: Handle<bevy::render::storage::ShaderBuffer>,
 }
 
-impl From<&RawPass> for bool {
-    fn from(material: &RawPass) -> Self {
+impl From<&RawBindings> for bool {
+    fn from(material: &RawBindings) -> Self {
         material.cheap
+    }
+}
+
+/// Material extension: the raw bindings plus whether the authored terms read
+/// the timeline sample from the shared TIMELINE_LIGHT buffer, as the mapped
+/// ornaments do. Without it the timeline rewrites each material, and every
+/// write re-prepares the material and re-marks its meshes.
+#[derive(Asset, TypePath, Clone, Debug)]
+pub(crate) struct RawPass {
+    bindings: RawBindings,
+    shared_timeline: bool,
+}
+
+impl AsBindGroup for RawPass {
+    type Data = (bool, bool);
+    type Param = <RawBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str { "RawPass" }
+
+    fn bind_group_data(&self) -> Self::Data {
+        (self.bindings.bind_group_data(), self.shared_timeline)
+    }
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        device: &bevy::render::renderer::RenderDevice,
+        param: &mut bevy::ecs::system::SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        let mut bindings = self.bindings.unprepared_bind_group(layout, device, param, force_no_bindless)?;
+        if !crate::mapped_ornament::timeline_layout_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != crate::mapped_ornament::TIMELINE_BINDING);
+        }
+        Ok(bindings)
+    }
+
+    fn bind_group_layout_entries(
+        device: &bevy::render::renderer::RenderDevice,
+        force_no_bindless: bool,
+    ) -> Vec<BindGroupLayoutEntry> {
+        let mut entries = RawBindings::bind_group_layout_entries(device, force_no_bindless);
+        if !crate::mapped_ornament::timeline_layout_supported(device) {
+            entries.retain(|entry| entry.binding != crate::mapped_ornament::TIMELINE_BINDING);
+        }
+        entries
     }
 }
 pub(crate) type RawMaterial = ExtendedMaterial<StandardMaterial, RawPass>;
@@ -96,7 +146,7 @@ impl MaterialExtension for RawPass {
     fn enable_prepass() -> bool { true }
     fn enable_shadows() -> bool { true }
     fn reads_view_transmission_texture(&self) -> bool {
-        self.ordered_samples
+        self.bindings.ordered_samples
     }
     fn specialize(
         _: &MaterialExtensionPipeline,
@@ -104,7 +154,8 @@ impl MaterialExtension for RawPass {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if key.bind_group_data && crate::mapped_ornament::specialize_cheap(
+        let (cheap, shared_timeline) = key.bind_group_data;
+        if cheap && crate::mapped_ornament::specialize_cheap(
             d, key.mesh_key, &SHADER, None, "GRID_SCENERY_CHEAP_MESH",
         ) {
             return Ok(());
@@ -116,6 +167,9 @@ impl MaterialExtension for RawPass {
             if !WARNED.swap(true, Ordering::Relaxed) {
                 println!("source_coverage unsupported_variant samples={} reason={why:?} fallback=stock_descriptor", d.multisample.count);
             }
+        }
+        if shared_timeline && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
+            fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
         }
         Ok(())
     }
@@ -367,9 +421,13 @@ fn raw_material(base: &StandardMaterial) -> RawMaterial {
     base.alpha_mode = AlphaMode::AlphaToCoverage;
     RawMaterial {
         base,
-        extension: RawPass { marker: Vec4::ZERO, light: Default::default(),
-            specular: None, authored: false, cheap: false, loading: Default::default(),
-            cutout_sampler: None, ordered_samples: false },
+        extension: RawPass {
+            bindings: RawBindings { marker: Vec4::ZERO, light: Default::default(),
+                specular: None, authored: false, cheap: false, loading: Default::default(),
+                cutout_sampler: None, ordered_samples: false,
+                timeline: crate::mapped_ornament::TIMELINE_LIGHT },
+            shared_timeline: false,
+        },
     }
 }
 /// Permanent shared factory: caller selects exact source mesh-family members.
@@ -402,27 +460,40 @@ pub(crate) fn apply_rgb(
     loading: Option<&crate::mapped_ornament::LoadingLight>,
     cutout_sampler: Handle<Image>,
     ordered_samples: bool,
+    shared_timeline: bool,
 ) -> RawMaterial {
-    material.extension.cutout_sampler = Some(cutout_sampler);
-    material.extension.ordered_samples = ordered_samples && loading.is_none();
+    let bindings = &mut material.extension.bindings;
+    bindings.cutout_sampler = Some(cutout_sampler);
+    bindings.ordered_samples = ordered_samples && loading.is_none();
     if let Some(loading) = loading {
-        material.extension.cheap = true;
-        material.extension.loading = *loading;
+        bindings.cheap = true;
+        bindings.loading = *loading;
     }
     if let Some((light, specular)) = source {
-        material.extension.light = light;
-        material.extension.specular = specular;
-        material.extension.authored = true;
+        bindings.light = light;
+        bindings.specular = specular;
+        bindings.authored = true;
+        // Only authored terms follow the timeline; the others keep their own.
+        material.extension.shared_timeline = shared_timeline;
         println!("source_mesh_family_lighting material_bound=true");
     }
     material
 }
 
-pub(crate) fn apply_timeline(materials: &mut Assets<RawMaterial>, sample: super::track_surface::InfieldLight) {
-    let active: Vec<_> = materials.iter().filter_map(|(id, mat)| mat.extension.authored.then_some(id)).collect();
+/// Applies a timeline sample to the authored materials that do not read it
+/// from TIMELINE_LIGHT (`shared`: the timeline writes that buffer).
+pub(crate) fn apply_timeline(
+    materials: &mut Assets<RawMaterial>,
+    sample: super::track_surface::InfieldLight,
+    shared: bool,
+) {
+    let active: Vec<_> = materials.iter()
+        .filter(|(_, mat)| mat.extension.bindings.authored && !(shared && mat.extension.shared_timeline))
+        .map(|(id, _)| id)
+        .collect();
     for id in active {
         if let Some(mut mat) = materials.get_mut(id) {
-            mat.extension.light.apply_timeline(sample);
+            mat.extension.bindings.light.apply_timeline(sample);
         }
     }
 }
@@ -445,6 +516,7 @@ pub(crate) fn register_source_material(app: &mut App) -> Result<(), std::io::Err
         app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), Shader::from_wgsl(text, path))
             .map_err(|e| std::io::Error::other(e.to_string()))?;
     }
+    crate::mapped_ornament::insert_timeline_buffer(app).map_err(|e| std::io::Error::other(e.to_string()))?;
     app.add_plugins(MaterialPlugin::<RawMaterial>::default());
     Ok(())
 }
@@ -1292,6 +1364,34 @@ mod tests {
             let mut bad=hdr;bad.fragment.as_mut().unwrap().targets[0].as_mut().unwrap().write_mask=ColorWrites::RED;
             let old=bad.clone();assert!(specialize_source(&mut bad,MeshPipelineKey::NONE).is_err());assert_eq!(bad,old);
         }
+    }
+
+    /// Authored materials that read TIMELINE_LIGHT keep their uniform terms;
+    /// the others still get the sample written, and only authored materials
+    /// can read the buffer.
+    #[test]
+    fn shared_timeline_materials_are_not_rewritten() {
+        let mut terms = crate::mapped_ornament::Terms::default();
+        terms.apply_timeline(crate::mapped_ornament::shared_timeline_tests::sample(0.5, false, false));
+        let mut materials = Assets::<RawMaterial>::default();
+        let mut handles = Vec::new();
+        for shared in [true, false] {
+            let material = apply_rgb(raw_material(&base()), Some((terms.clone(), None)), None, Handle::default(), false, shared);
+            assert_eq!(material.extension.shared_timeline, shared);
+            handles.push(materials.add(material));
+        }
+        let unauthored = apply_rgb(raw_material(&base()), None, None, Handle::default(), false, true);
+        assert!(!unauthored.extension.shared_timeline);
+        let sample = crate::mapped_ornament::shared_timeline_tests::sample(1., true, true);
+        let mut expected = terms.clone();
+        expected.apply_timeline(sample);
+        let sun = |materials: &Assets<RawMaterial>, i: usize| materials.get(&handles[i]).unwrap().extension.bindings.light.sun();
+        apply_timeline(&mut materials, sample, true);
+        assert_eq!(sun(&materials, 0), terms.sun());
+        assert_eq!(sun(&materials, 1), expected.sun());
+        // A device without the buffer: every authored material is written.
+        apply_timeline(&mut materials, sample, false);
+        assert_eq!(sun(&materials, 0), expected.sun());
     }
 
 }

@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1234](log/F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](log/F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
 | [F1232](log/F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
 | [F1231](log/F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1177](log/F1177.md) | 2026-12-07 | Markdown files with NUL bytes render as plain text on GitHub |
 | [F1176](log/F1176.md) | 2026-12-07 | c2scope wall pass on n18-n220, decomp.fun submitted |
 | [F1175](log/F1175.md) | 2026-12-02 | Start local circuit race achievements |
-| [F1174](log/F1174.md) | 2026-12-02 | Show new circuit achievements and count Flashback wins |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
