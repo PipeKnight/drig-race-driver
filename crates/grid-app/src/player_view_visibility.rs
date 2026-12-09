@@ -1,6 +1,6 @@
-//! Source bumper-view selected-model suppression, adapted only to the main view.
-//! Original stable policy: 607BC0 -> 99C2F0 -> 9CB0B0 -> 8F7480 -> 8F4F30.
-//! Shadows/probes retain their existing lists; their original pass policy is unresolved.
+//! Per-view player mesh suppression: the main bumper view's source policy
+//! (607BC0 -> 99C2F0 -> 9CB0B0 -> 8F7480 -> 8F4F30), and the mirror's
+//! exclusion of the extra exterior draws added for the wide head-cam.
 use bevy::{
     camera::visibility::{VisibilitySystems, VisibleEntities},
     prelude::*,
@@ -10,7 +10,7 @@ use std::{any::TypeId, collections::HashSet};
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        filter_player_model.after(VisibilitySystems::CheckVisibility),
+        (filter_player_model, filter_cockpit_surround).after(VisibilitySystems::CheckVisibility),
     );
 }
 
@@ -33,23 +33,55 @@ fn filter_player_model(
             .iter()
             .filter_map(|(entity, part)| part.0.starts_with("car0/").then_some(entity)),
     );
-    if roots.is_empty() {
+    include_wheel_hulls(&mut roots, &hulls);
+    for mut visible in &mut views {
+        exclude_owned(&mut visible, &roots, &parents);
+    }
+}
+
+#[allow(clippy::type_complexity)] // The moving-part and camera filters deliberately exclude the other owners.
+fn filter_cockpit_surround(
+    cockpit: Option<Res<super::cockpit::Cockpit>>,
+    sources: Query<(Entity, &super::damage_parts::Joint), (With<super::MovingPart>, Without<super::cockpit::InteriorPart>)>,
+    parents: Query<&ChildOf>,
+    hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
+    mut mirrors: Query<
+        (&Camera, &mut VisibleEntities),
+        (With<super::cockpit::MirrorCamera>, Without<super::ViewerCamera>),
+    >,
+    mut roots: Local<HashSet<Entity>>,
+) {
+    let (Some(cockpit), Ok((camera, mut visible))) = (cockpit, mirrors.single_mut()) else {
+        return;
+    };
+    if !camera.is_active || cockpit.surround.is_empty() {
         return;
     }
+    roots.clear();
+    roots.extend(sources.iter().filter_map(|(entity, joint)| cockpit.surround.contains(joint.name()).then_some(entity)));
+    include_wheel_hulls(&mut roots, &hulls);
+    exclude_owned(&mut visible, &roots, &parents);
+}
+
+fn include_wheel_hulls(roots: &mut HashSet<Entity>, hulls: &Query<(Entity, &super::wheel_exposure::Hull)>) {
     // This renderer is world-space with an explicit owner, not a transform child.
-    for (entity, hull) in &hulls {
+    for (entity, hull) in hulls {
         if roots.contains(&hull.source) {
             roots.insert(entity);
         }
     }
-    for mut visible in &mut views {
-        visible.get_mut(TypeId::of::<Mesh3d>()).retain(|entity| {
-            !roots.contains(entity)
-                && !parents
-                    .iter_ancestors::<ChildOf>(*entity)
-                    .any(|parent| roots.contains(&parent))
-        });
+}
+
+fn exclude_owned(visible: &mut VisibleEntities, roots: &HashSet<Entity>, parents: &Query<&ChildOf>) {
+    if roots.is_empty() {
+        return;
     }
+    visible.get_mut(TypeId::of::<Mesh3d>()).retain(|entity| {
+        !roots.contains(entity)
+            && !parents
+                .iter_ancestors::<ChildOf>(*entity)
+                .any(|parent| roots.contains(&parent))
+    });
 }
 
 #[cfg(test)]
@@ -231,5 +263,34 @@ mod tests {
             list(&app, main),
             vec![proxy, child, opponent, track, opponent_hull]
         );
+    }
+
+    #[test]
+    fn added_rear_parts_stay_in_the_main_view_and_out_of_the_mirror() {
+        use super::super::{MovingPart, ViewerCamera, cockpit, damage_parts::Joint, wheel_exposure::Hull};
+
+        let mut app = App::new();
+        let mut cockpit = cockpit::Cockpit::default();
+        cockpit.surround.insert("main_body".into());
+        app.insert_resource(cockpit);
+        let moving = || MovingPart { rest: Mat4::IDENTITY, wheel: None, lost_with_wheel: false };
+        let rear = app.world_mut().spawn((moving(), Joint::new("x0_main_body"))).id();
+        let bonnet = app.world_mut().spawn((moving(), Joint::new("x0_bonnet"))).id();
+        let opponent = app.world_mut().spawn(Joint::new("x0_main_body")).id();
+        let overlay = app.world_mut().spawn(ChildOf(rear)).id();
+        let hull = app.world_mut().spawn(Hull::visibility_fixture(rear)).id();
+        let main = app.world_mut().spawn((ViewerCamera, VisibleEntities::default())).id();
+        let mirror = app.world_mut().spawn((cockpit::MirrorCamera, Camera::default(), VisibleEntities::default())).id();
+        let all = vec![rear, bonnet, opponent, overlay, hull];
+        app.insert_resource(FreshVisible(all.clone()))
+            .add_systems(PostUpdate, refill.in_set(VisibilitySystems::CheckVisibility));
+        install(&mut app);
+
+        app.update();
+        assert_eq!(list(&app, main), all);
+        assert_eq!(list(&app, mirror), [bonnet, opponent]);
+        app.world_mut().get_mut::<Camera>(mirror).unwrap().is_active = false;
+        app.update();
+        assert_eq!(list(&app, mirror), all);
     }
 }

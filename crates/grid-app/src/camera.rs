@@ -1800,8 +1800,7 @@ pub enum OwnCar {
     Whole,
     /// Nothing (the bumper views).
     Hidden,
-    /// The cockpit and the exterior nodes `int_<stem>.xml` keeps
-    /// (highResInterior: the head-cam).
+    /// The cockpit and its selected exterior nodes (highResInterior: head-cam).
     Interior,
 }
 

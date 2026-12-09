@@ -6,6 +6,40 @@ Evidence tags: [D] decompiled through the master Ghidra project (`tools/re/grid_
 
 Code: `crates/grid-app/src/cockpit.rs`.
 
+## Rear body in the wide head-cam
+
+The original's `active_nodes` (for example Lacetti's bonnet, front doors, front wings, mirrors,
+engine and front underbody) were selected for the authored head-cam range. The port allows a wider
+FOV and up to 90 degrees of mouse head look on top of the original look actions. The camera can
+then see into areas where that original visibility list omitted the exterior shell and rear parts.
+
+The shared cockpit selection keeps the original list and extends it with the loaded exterior
+`main_body`, rear joints (the assets' `b`, `bl`, `br`, `bm` ends with optional numeric suffixes)
+and the centre exhaust. The shell and rear selection stay active through the entire turn
+and use the existing paint, glass, wheel and damage systems. A cockpit-supplied rear pane takes
+precedence over the equivalent exterior pane. The low-detail exterior cabin and steering wheel
+do not replace the authored cockpit. The mirror's mesh list excludes the supplemental exterior
+draws, their child overlays and wheel hulls; it keeps the source active-node selection for the
+player car. This extension follows the port's wider camera range.
+
+The installed-content census saw `main_body` and separate rear draws in all **44** high packages
+at both LOD0 and LOD1. It does not show that the exterior files contain detailed reverse faces or
+interior trim behind the range of the original cockpit, and it is not an image comparison.
+
+A controlled visual check on the installed `431ef74b` executable used a private overlay of the
+cockpit's active-node list to isolate the visibility change. With the same Lacetti, Donington
+pose, 90-degree turns and default +10-degree cockpit FOV, the authored list shows 9 exterior
+nodes, and the extended list shows 39. The left pillar edge and lower body contour gain
+coverage. Looking right, the shell closes the opening above and behind the seat, retaining
+the view through the rear side glass. The Supra right turn gains less coverage in the sampled
+pose. The forward Lacetti comparison also showed that the added geometry alone can block
+part of the rear-view mirror. That comparison motivated the independent mirror filter above.
+These same-EXE checks isolate the visibility rule. The compiled follow-up repeats both Lacetti
+turns and the straight-ahead view, then checks Supra, C65 and C6R. Lacetti's rear quarter stays
+covered, the two forward mirror pictures are unobstructed, and the chase control is pixel-identical
+to the installed build. The ordinary Lacetti window also rendered and advanced through tick 150
+with the scripted side look.
+
 ## Mirror
 
 ### What the original does [D]

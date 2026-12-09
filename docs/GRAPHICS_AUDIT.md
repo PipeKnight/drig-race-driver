@@ -135,3 +135,48 @@ each frame (flags 0xB) [D; I: no other writer of the world pass's +0x60 was sear
 exhaustively]. Since F781 the race scene clears to that colour (sRGB reading [I], as the cockpit)
 instead of (0.055, 0.07, 0.095), so the gap shows the original's dark brown. The gap itself is in
 the data and stays.
+
+## Coverage of the Enhanced + Type2 default
+
+The F1164 result (56/59 retained regions) checks registered daylight views at Jarama, Le Mans
+and Istanbul. The 92-route sweep above detects missing textures and large voids; the separate
+[78-route drive audit](GRAPHICS_ROUTE_AUDIT.md) checks that the scene appears and stays on
+screen. Neither exercise validates every shader family, its native pass order, animation,
+alternate LODs, or twilight and night. A bound base texture can pass both and still have a
+wrong normal, mask, reflection, emission, animation, or alpha/depth rule.
+In particular, `unnamed_group` uses prefix matching (`object_simple_tint` matches
+`object_simple`), and the material report runs before trees are appended. Neither a low count
+of `unnamed_group` nor a clean diffuse report measures shader coverage.
+
+The 9 December 2026 read-only census used the local Steam install: all **92** non-frontend
+`track.jpk` routes across **15** racing locations. It scanned track and route-split meshes,
+land, objects, object types, trees, ground cover, sky, grid and sponsor resources, plus high/low
+car geometry and cockpits. Of **447** selected PSSG files, **445** parsed; the two framing errors
+are frontend `garage_01/02` `objecttypes.pssg`, outside the 92-route scope. Racing packages
+contain **39,294** shader references below recognized draw owners, in **42** groups. This counts
+saved sections, including LOD and reusable sections, rather than actual draws made by the
+original or the port. It excludes effects banks, cutscenes, the frontend renderer and DLC/mods
+not present in the scanned content.
+
+Joining `objects.pssg` prototypes to `ornaments.bin` across all 92 routes examined **227,307**
+ornament ordinals. A conservative `vehicle`/forklift name filter joined **6,635 stored static
+placements** across all 15 locations, counting a placement once per route, not each mesh or
+vehicle in a group. Examples include parked cars at Donington, buses and caravans at Detroit,
+service vehicles at Milan and forklifts at Yokohama. Many use `object_simple`; they follow the
+scenery renderer, so a race-car material pass does not check them. The placement join is not a
+visibility test. The next comparison needs the same instance and near/far LOD in both engines.
+
+| Family | What is supported and what is missing | First matched capture |
+|---|---|---|
+| Water and wet layers | Seven racing locations have a `water` draw. The port's shader and static cubemap have existing visual checks on all seven, with a separate shallow moving layer on Haruna. Native reflections, animation phase and blends still lack matched measurements. In the current Washington static-reference pilot the water draw spawned, but warm-up ran up to frame 901 in its first phase and released at frame 903; the six probe cameras closed after one frame with `copies=0`. The bound probe was never populated by `copy_faces` in that run. Check the same path under the normal race warm-up before tuning the water colour. | Washington water/buildings; Okutama dam; Haruna stream by day and forced night. |
+| Decorative vehicles | Source prototypes and route placements are present. Neither the placement join nor the old Donington overview proves matching paint, glass, per-instance tint or LOD coverage. | Donington parked groups and Detroit buses; compare two distances and both sides of any glass. |
+| Architecture and glass | `glass_simple` occurs in 13 racing locations, with **618** saved sections in this census. Le Mans slats and Detroit panels cover only some alpha, depth and LOD combinations. `object_projected` occurs on eight tracks: its source shader projects the screen light/shadow mask, while the port uses generic lighting. | Milan arcades and glass shelters; Washington building LODs; San Francisco projected scenery. |
+| Vegetation, ground cover and shafts | Near leaves, distant sheets and ground cover are separate paths. Only impostor cards bind source foliage normal atlases; near foliage uses authored fill/transmission without wind. [Vegetation checks](SOURCE_VEGETATION.md) document remaining foliage-card light and coverage limits. [Shafts](LIGHT_SHAFTS.md) have a dedicated shader with authored distance, phase and colour adaptations. Haruna also uses this family for falling water and fog. | Spa or Okutama overlapping leaves at a LOD switch; Washington trees and shafts; Haruna waterfall/fog. |
+| Motion, emissive and rare groups | `object_animated_emissive` occurs on four locations; the port restores emission colour/power but not the timed atlas addressing. `object_animated_ripple` has 132 saved sections on five locations and lacks source wind displacement in the port. Shibuya's `object_emissive_ripple` has 21 saved sections; earlier work documents an apparently inactive emissive input. `object_laser` is one Shibuya material, with three saved sections and 16 stored static placements across its routes; its timed two-sided alpha blend without depth writes falls through to the generic lit cutout. Milan's `object_simple_tint` section is under `armco_end_left_default`; the ENS join finds 48 entity instances of that template across six routes, missed by the static placement count. The original's runtime material still needs identification before assigning a tint formula. | Shibuya sign atlas, ornaments and blue light in motion; Milan signs, banners and intact/damaged Armco (route 0 example near 164.8, −0.12, 355.8). |
+| Road reflectors and night materials | Haruna is the only scanned location with `object_catseyes` and `decal_catseyes` sections. Shibuya is the only one with `track_surface_reflective` and `decal_reflective` sections. Its reflective road takes the shared layered colour but lacks its source normal and `ReflectionMap`. The daylight gate does not cover moving headlights, night windows, or timeline changes. | Haruna headlight sweep, Shibuya reflective roads/signs, Le Mans day → dusk → night on the same timeline. |
+
+Use the F1164 masks as a regression check. For new evidence, register one near and one far
+view per priority family (and a short sequence for animation), record geometry/material
+ownership and colour before Type2, then compare the same final frame. A group is covered only
+when the actual relevant draw and mode are observed. Read-only census and placement receipts
+are private in `D:/Grid-render-scratch/material-coverage01/`.

@@ -99,6 +99,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - [Current graphics completion criteria](docs/GRAPHICS_ROADMAP_RU.md) cover DLAA detail, crowd, surface marks, delivery, original postprocessing and night lighting.
 - G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
+- The [racing material census](docs/GRAPHICS_AUDIT.md#coverage-of-the-enhanced--type2-default) spans all 92 installed racing routes: 42 shader groups and 6,635 named static vehicle placements. New native coverage priorities are water probe publication, moving and emissive scenery, architecture/glass LOD, foliage and shafts, and night road reflectors.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
 - Per-wheel brake heat drives positive disc emission. The owner selected a cap of **0.50** at 500 °C, recorded under [intentional differences](docs/FIDELITY_BACKLOG.md#intentional-differences-from-the-original). The matched Lacetti LOD1 replay verifies the stronger glow with Enhanced + Type2 and the same **56/59** registered masks. Exact native Lacetti chase coverage remains open.
@@ -198,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1240](log/F1240.md) | 2026-12-09 | Audit racing material coverage and restore the rear cockpit shell |
 | [F1239](log/F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
 | [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
 | [F1237](log/F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
@@ -257,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1183](log/F1183.md) | 2026-12-07 | Shared timeline light buffers: Le Mans 24 from 17–22 to 47–50 FPS |
 | [F1182](log/F1182.md) | 2026-12-07 | Restore authored cockpit driver lighting |
 | [F1181](log/F1181.md) | 2026-12-07 | Fix the AMD Vulkan race-start crash from the scalar SampleMask built-in |
-| [F1180](log/F1180.md) | 2026-12-07 | Car reflections: original cube by default on a discrete GPU, measured and held |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -35,12 +35,14 @@ pub const JOINT: &str = "interior/";
 /// it, the mirror does not (0x5EA6A0 draws no interior).
 pub const LAYER: usize = 28;
 
-/// The exterior nodes the cockpit view keeps (`int_<stem>.xml`), without
-/// their `x0_` prefix as `damage_parts::Joint` holds them, and the frame
-/// the cockpit was placed in (model frame relative to the body pose).
+/// The exterior nodes the cockpit view keeps, without the `x0_` prefix as
+/// `damage_parts::Joint` holds them, and the cockpit's frame relative to the body.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Cockpit {
     pub active: Vec<String>,
+    /// Additional exterior joints for the wide main view. The mirror keeps
+    /// the visibility it had with the source active-node list.
+    pub(crate) surround: BTreeSet<String>,
     pub anchor: Mat4,
     pub(crate) shadow_bounds: Option<scene::AuthoredBounds>,
     /// The interior clips (steering wheel, pedals, levers), when the
@@ -59,14 +61,14 @@ pub struct Cockpit {
     surface: surface::Prepared,
 }
 
-/// The cockpit nodes 9E99B0 hides when glass breaks: 0x99D490 finds each by
-/// its exact id (0xBAF310 -> 0xBAFF10 depth-first, 0xBAEB90 equal names) and
-/// hiding a node hides its subtree [D]. Each slot names the window record
+/// The cockpit nodes 9E99B0 hides when glass breaks, plus a rear-windscreen
+/// slot for an interior that supplies one. 0x99D490 finds the original nodes
+/// by exact id, and hiding a node hides its subtree [D]. Each slot names the window record
 /// (0x4E..0x53, `loose_parts::WINDOWS`) whose smashed state (8F5680 state 2)
 /// hides it. 9E99B0 also hides `int_rearview_mirror` while window 0x51's
 /// part record is detached (states 4, 5); the port has no detached window,
 /// so only the smashed state applies here.
-pub const SLOTS: [(&str, &str); 8] = [
+pub const SLOTS: [(&str, &str); 9] = [
     ("int_rearview_mirror", "window_f"),
     ("int_wiper_fl", "window_f"),
     ("int_wiper_fr", "window_f"),
@@ -75,13 +77,14 @@ pub const SLOTS: [(&str, &str); 8] = [
     ("int_window_fr", "window_fr"),
     ("int_window_bl", "window_bl"),
     ("int_window_br", "window_br"),
+    ("int_window_b", "window_b"),
 ];
 
 /// The [`SLOTS`] a cockpit draw sits in: its own node or any node above it
 /// (n12 nests `int_wiper_fl_PIVOT` below `int_wiper_fl`, and
 /// `int_reflection_m` below `int_rearview_mirror`).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Slots(u8);
+pub struct Slots(u16);
 
 impl Slots {
     /// The slots among node ids from a draw's node up to the root.
@@ -686,7 +689,16 @@ pub(crate) fn append(
                 .fold(interior, |interior, &active| interior.union(active))
         })
     };
-    let active: Vec<String> = active.iter().map(|n| n.strip_prefix("x0_").unwrap_or(n).to_string()).collect();
+    let mut active: Vec<_> = active
+        .iter()
+        .map(|name| name.strip_prefix("x0_").unwrap_or(name).to_owned())
+        .collect();
+    let surround = rear_exterior_nodes(
+        &active,
+        car.parts.iter().filter(|p| p.material.starts_with("car0/")).map(|p| p.joint.as_str()),
+        &slots,
+    );
+    active.extend(surround.iter().cloned());
     let steering = animated.as_ref().and_then(|a| a.clip("steering").map(|c| a.duration(c)));
     println!(
         "cockpit stem={stem} parts={} skipped={skipped} triangles={triangles} textures={} active_nodes={} wheel_parts={} steering_seconds={} animated_parts={} slot_joints={}",
@@ -735,7 +747,55 @@ pub(crate) fn append(
             r.lengths,
         );
     }
-    Ok(Cockpit { active, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface })
+    Ok(Cockpit { active, surround, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface })
+}
+
+/// Extended head look can see behind the authored camera's coverage. Keep the
+/// exterior shell and rear joints throughout the view so nothing pops in as
+/// the camera turns. Prefer a cockpit pane when the interior supplies one.
+fn rear_exterior_nodes<'a>(
+    active: &[String],
+    joints: impl IntoIterator<Item = &'a str>,
+    slots: &BTreeMap<String, Slots>,
+) -> BTreeSet<String> {
+    let mut surround = BTreeSet::new();
+    let cockpit_panes: BTreeSet<_> = slots
+        .values()
+        .flat_map(|slot| slot.panes())
+        .map(|i| grid_tools::loose_parts::WINDOWS[i].0)
+        .collect();
+    for (lod, joint) in joints.into_iter().filter_map(|name| name.split_once('_')) {
+        if !matches!(lod, "x0" | "x1") {
+            continue;
+        }
+        let part = joint.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
+        let rear = part.rsplit_once('_').is_some_and(|(_, side)| matches!(side, "b" | "bl" | "bm" | "br"));
+        if (rear || matches!(joint, "main_body" | "exhaust"))
+            && !cockpit_panes.contains(part)
+            && !active.iter().any(|name| name == joint)
+        {
+            surround.insert(joint.to_owned());
+        }
+    }
+    surround
+}
+
+#[cfg(test)]
+#[test]
+fn wide_cockpit_keeps_rear_shell_without_duplicating_interior_glass() {
+    let slots = BTreeMap::from([("interior/glass".to_owned(), Slots::on_path([b"int_window_bl".as_slice()]))]);
+    let surround = rear_exterior_nodes(
+        &["bonnet".into(), "window_br".into()],
+        [
+            "x0_main_body", "x0_main_interior", "x0_window_f", "x0_window_bl_1",
+            "x0_window_br", "x1_window_b", "x0_spoiler_b_2", "x0_canopy_bl", "x0_wheel_fr", "x0_exhaust",
+        ],
+        &slots,
+    );
+    assert_eq!(
+        surround.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["canopy_bl", "exhaust", "main_body", "spoiler_b_2", "window_b"]
+    );
 }
 
 /// The first `kind` element whose id is `id`.

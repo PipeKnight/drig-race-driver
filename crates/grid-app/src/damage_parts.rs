@@ -103,6 +103,10 @@ impl Joint {
     pub(crate) fn new(joint: &str) -> Self {
         Self(joint.split_once('_').map_or(joint, |(_, j)| j).to_string())
     }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.0
+    }
 }
 #[derive(Component)]
 struct Shard {
