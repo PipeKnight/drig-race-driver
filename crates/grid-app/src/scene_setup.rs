@@ -49,6 +49,7 @@ pub(crate) struct RouteMeshes<'w> {
     cockpit_surfaces: Option<ResMut<'w, Assets<cockpit::surface::Material>>>,
     windscreens: Option<ResMut<'w, Assets<cockpit::windscreen::Material>>>,
     laser_materials: Option<ResMut<'w, Assets<object_materials::laser::LaserMaterial>>>,
+    animated_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::AnimatedMaterial>>>,
 }
 
 // Bevy system parameters are separate ECS borrows, not a public call interface.
@@ -84,6 +85,7 @@ pub(crate) fn setup(
         cockpit_surfaces,
         mut windscreens,
         mut laser_materials,
+        mut animated_atlases,
     } = geometry;
     let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
     let cockpit_surfaces = match (cockpit, cockpit_light, cockpit_surfaces) {
@@ -134,6 +136,7 @@ pub(crate) fn setup(
     }
     let mut material_handles = BTreeMap::new();
     let mut laser_handles = BTreeMap::new();
+    let mut atlas_handles = BTreeMap::new();
     let mut windscreen_handles = BTreeMap::new();
     let tread_normals = upload_tread_normals(&car, &field, &graphics, &mut images);
     let lamp_normal = lamp_materials::upload_normal(&car, graphics.lamp_reflectors, graphics.lamp_lenses, &mut images, graphics.sampler(false));
@@ -344,6 +347,18 @@ pub(crate) fn setup(
                     lasers.add(controls.material(texture.clone()))
                 }).clone())
             });
+        let atlas_material = object_emissive_materials.get(&part.material)
+            .and_then(|e| e.atlas)
+            .filter(|_| part.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1))
+            .zip(animated_atlases.as_deref_mut())
+            .and_then(|(atlas, atlases)| {
+                let base = materials.get(&material)?;
+                base.emissive_texture.as_ref()?;
+                Some(atlas_handles.entry(part.material.clone()).or_insert_with(|| {
+                    println!("object_emissive_atlas material={:?} {atlas:?}", part.material);
+                    atlases.add(atlas.material(base.clone()))
+                }).clone())
+            });
         let source_material = if laser.is_none() && object_two_sided_materials.contains(&part.material) {
             assert!(decals.is_empty(), "source raw coverage has not admitted clustered decals");
             Some(source_handles.entry(material.id()).or_insert_with(|| {
@@ -486,6 +501,8 @@ pub(crate) fn setup(
                     entity.insert(MeshMaterial3d(source_material.clone()));
                 } else if let Some(laser) = &laser {
                     entity.insert(MeshMaterial3d(laser.clone()));
+                } else if let Some(atlas) = &atlas_material {
+                    entity.insert(MeshMaterial3d(atlas.clone()));
                 } else {
                     entity.insert(MeshMaterial3d(material.clone()));
                 }
@@ -565,6 +582,8 @@ pub(crate) fn setup(
                         probe.insert(MeshMaterial3d(source_material.clone()));
                     } else if let Some(laser) = &laser {
                         probe.insert(MeshMaterial3d(laser.clone()));
+                    } else if let Some(atlas) = &atlas_material {
+                        probe.insert(MeshMaterial3d(atlas.clone()));
                     } else {
                         probe.insert(MeshMaterial3d(material.clone()));
                     }

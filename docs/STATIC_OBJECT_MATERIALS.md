@@ -321,8 +321,13 @@ check.
   frames, 1 fps and a one-second pause. Shibuya covers unsynchronized eight-frame signs at
   4/5/10 fps, synchronized flashing lights and directional signs, and a one-frame blimp with a
   saved rate of zero. A port must admit the static-frame case without dividing by the rate.
-  The existing `object_materials::configure_emissive` provides the emission map and radiance;
-  its base coordinate does not recover this frame selection.
+  The shared object loader now retains the authored UV1, and the animated material selects the
+  atlas column at each vertex in forward and deferred colour draws. The base material still uses
+   its original UV0 and emission radiance. The forward and deferred layouts bind the scene
+   clock at their respective view slots. Depth, motion and shadow variants keep their stock
+   vertex program. A static one-frame bank uses UV1 directly; a missing UV1 or invalid atlas
+  keeps the existing material. The port uses Bevy scene seconds and zero for an unsaved
+  `synchronise` value until the original's effective defaults and timer can be measured.
 - **Projected scenery.** `object_projected` passes its authored UV0 straight through to
   `TDiffuseAlphaMap`, with output alpha from that sample. The projected input is `TShadowMask`:
   the program uses its red lane in the direct-sun weight and adds its RGB contribution before
@@ -330,8 +335,10 @@ check.
   rename to a scene decal would change the wrong input. Milan's arch and marquee and San
   Francisco's projected meshes give independent scene checks for that screen-space input.
 
-Acceptance: record the sign texture's UV1 and the selected frames through one full cycle before
-Type2, then compare the final picture. A synchronized sign, the paused Milan sign and the static
-blimp distinguish the shared cases. For projected scenery, compare the sampler contribution on
-the same visible surface under light and shade. Static resource reads establish the roles above;
-no live native or port shader result is claimed here.
+The port's Milan sign completes a full cycle with the same transition indices in the Type2
+output and a separate Type2-disabled control. The ordinary Shibuya window admits all nine
+materials, and a deferred Milan capture confirms that the composed shader advances the atlas.
+For native parity, record the sign texture's UV1 and selected frames through a full cycle
+before Type2 and compare the final picture. A synchronized sign, the paused Milan sign and the
+static blimp distinguish the shared cases. For projected scenery, compare the sampler
+contribution on the same visible surface under light and shade.

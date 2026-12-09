@@ -4315,6 +4315,9 @@ fn scene_app(
         if !car.object_laser_materials.is_empty() {
             object_materials::laser::install(&mut app)?;
         }
+        if car.object_emissive_materials.values().any(|e| e.atlas.is_some()) {
+            object_materials::animated_atlas::install(&mut app)?;
+        }
     }
     if graphics.reflection_mode == 3 {
         if !graphics.enhanced()

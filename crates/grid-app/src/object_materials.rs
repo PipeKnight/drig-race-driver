@@ -242,6 +242,8 @@ pub(crate) fn configure(name: &str, glass: &BTreeSet<String>, material: &mut Sta
     if glass.contains(name) { material.alpha_mode = AlphaMode::Blend; }
 }
 
+pub(crate) mod animated_atlas;
+
 /// An object material's emissive map and the colour it is added with, in the
 /// original's shading units (light 1 = `backlight_suncolour`'s peak).
 #[derive(Clone, Debug, PartialEq)]
@@ -249,17 +251,26 @@ pub(crate) struct Emissive {
     /// Texture key `container#name` as the diffuse bindings (`objectstextures.pssg#...`).
     pub texture: String,
     pub colour: [f32; 3],
+    pub atlas: Option<animated_atlas::Atlas>,
     /// `object_simple_night_emissive*`: `colour` is further scaled by the
     /// lighting manager's `EmissiveTime` (emissive_time).
     pub night: bool,
+}
+
+impl Emissive {
+    pub(crate) fn prepare_mesh(&self, source: &grid_formats::mesh::Mesh<'_>, mesh: &mut Mesh) {
+        if self.atlas.is_some() && let Some(uv1) = source.additional_texcoords.first() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1.clone());
+        }
+    }
 }
 
 /// The object materials whose original pixel program adds `TEmissiveMap`
 /// (docs/GRAPHICS_AUDIT.md, "Emissive objects"; shaderpack disassembly):
 /// `object_simple_emissive*`, `object_lod_emissive*`: `out += E.rgb`, unscaled
 /// (`EmissiveMapScale` is not read); `object_animated_emissive*`:
-/// `E.rgb * EmissiveColour * EmissivePower` (the UV animation is not
-/// reproduced); `object_simple_night_emissive*`: `E.rgb * EmissiveTime *
+/// `E.rgb * EmissiveColour * EmissivePower` at the animated UV1;
+/// `object_simple_night_emissive*`: `E.rgb * EmissiveTime *
 /// EmissivePower / 3` (EmissiveTime: 0x9790E0; the program also adds the map
 /// to the light through the street-light mask, unported). All add before fog.
 /// Without the map these screens and signs draw their near-black diffuse
@@ -293,6 +304,7 @@ pub(crate) fn emissive_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<
         } else {
             [1.; 3]
         };
+        let atlas = if animated { animated_atlas::Atlas::read(&s.values) } else { None };
         result.insert(
             format!("objects/{}", String::from_utf8_lossy(s.shader)),
             Emissive {
@@ -302,6 +314,7 @@ pub(crate) fn emissive_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<
                     String::from_utf8_lossy(binding.texture)
                 ),
                 colour,
+                atlas,
                 night,
             },
         );
@@ -413,7 +426,7 @@ mod tests {
     #[test]
     fn emissive_scales_the_colour_by_the_light_unit() {
         let mut material = StandardMaterial::default();
-        let e = Emissive { texture: "t".into(), colour: [1., 0.5, -1.], night: false };
+        let e = Emissive { texture: "t".into(), colour: [1., 0.5, -1.], atlas: None, night: false };
         configure_emissive(&e, Handle::default(), 4., 0., &mut material);
         assert_eq!(material.emissive, LinearRgba::rgb(4., 2., 0.));
         // Night materials follow EmissiveTime: off by day, on at night.

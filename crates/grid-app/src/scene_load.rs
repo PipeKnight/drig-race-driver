@@ -778,6 +778,9 @@ pub(crate) fn append_objects(
         if !source.texcoords.is_empty() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, source.texcoords.clone());
         }
+        if let Some(emissive) = car.object_emissive_materials.get(&name) {
+            emissive.prepare_mesh(source, &mut mesh);
+        }
         // light_shafts.rs scrolls dust on UV1 and fades by vertex alpha.
         if light_shafts.contains(&name) {
             light_shaft_draws += 1;
@@ -1019,6 +1022,9 @@ pub(crate) fn append_entities(
             }
             if let Some(maps) = car.mapped_ornaments.get(&material) {
                 maps.prepare_mesh(source, &mut mesh);
+            }
+            if let Some(emissive) = car.object_emissive_materials.get(&material) {
+                emissive.prepare_mesh(source, &mut mesh);
             }
             for (placement, breakable) in placements {
                 if let Some(b) = breakable {
