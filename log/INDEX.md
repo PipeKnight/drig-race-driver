@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1226](F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
 | [F1225](F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
 | [F1224](F1224.md) | 2026-12-09 | Autopilot and reference cars get the AI grip inputs (L30) |
 | [F1223](F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |

@@ -18,10 +18,9 @@ use bevy::pbr::{
 };
 use bevy::prelude::*;
 use bevy::render::RenderApp;
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::render_resource::{BindGroupId, Extent3d, TextureFormat};
-use bevy::window::ExitCondition;
-use bevy::winit::WinitPlugin;
+
+mod common;
 
 #[derive(Debug, PartialEq, Clone)]
 struct Ids {
@@ -75,17 +74,7 @@ fn ids(app: &mut App) -> Option<Ids> {
 #[ignore = "needs a GPU adapter"]
 fn atmosphere_and_ssao_bind_groups_kept_while_unchanged() {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
-    );
+    app.add_plugins(common::headless_plugins());
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }

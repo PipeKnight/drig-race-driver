@@ -11,28 +11,22 @@
 use bevy::app::PluginsState;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::{
     drig_pipeline_cache_saves, drig_pipeline_cache_status, drig_set_pipeline_cache_dir,
     TextureFormat,
 };
-use bevy::window::ExitCondition;
-use bevy::winit::WinitPlugin;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+mod common;
 
 /// A headless app rendering a lit cube into an image.
 fn app_with_scene() -> App {
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
+        common::headless_plugins()
             .set(RenderPlugin {
                 render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
                     backends: Some(wgpu::Backends::VULKAN),
@@ -40,10 +34,7 @@ fn app_with_scene() -> App {
                 })),
                 ..default()
             })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::log::LogPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
+            .disable::<bevy::log::LogPlugin>(),
     );
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();

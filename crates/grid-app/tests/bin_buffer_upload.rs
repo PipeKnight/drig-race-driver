@@ -14,13 +14,12 @@ use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::settings::{RenderCreation, RenderResources};
-use bevy::window::ExitCondition;
-use bevy::winit::WinitPlugin;
 use std::sync::{Arc, Mutex};
+
+mod common;
 
 const SIZE: u32 = 128;
 
@@ -47,20 +46,11 @@ struct Scene {
 fn new_scene(resources: Option<RenderResources>) -> Scene {
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                render_creation: resources.map_or_else(RenderCreation::default, RenderCreation::Manual),
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
+        common::headless_plugins().set(RenderPlugin {
+            render_creation: resources.map_or_else(RenderCreation::default, RenderCreation::Manual),
+            synchronous_pipeline_compilation: true,
+            ..default()
+        }),
     );
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();

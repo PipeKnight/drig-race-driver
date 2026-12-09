@@ -15,13 +15,12 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::render_resource::{
     AsBindGroup, Extent3d, TextureDimension, TextureFormat, TextureUsages,
 };
-use bevy::window::ExitCondition;
-use bevy::winit::WinitPlugin;
 use std::sync::{Arc, Mutex};
+
+mod common;
 
 const SIZE: u32 = 128;
 const CHILD: &str = "GRID_BIND_DEDUPE_TEST_OUT";
@@ -68,19 +67,10 @@ fn checker(app: &mut App, seed: u8) -> Handle<Image> {
 fn render() -> Vec<Vec<u8>> {
     let mut app = App::new();
     app.add_plugins((
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
+        common::headless_plugins().set(RenderPlugin {
+            synchronous_pipeline_compilation: true,
+            ..default()
+        }),
         MaterialPlugin::<Tinted>::default(),
     ));
     while app.plugins_state() == PluginsState::Adding {

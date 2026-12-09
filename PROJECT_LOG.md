@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1226](log/F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
 | [F1225](log/F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
 | [F1224](log/F1224.md) | 2026-12-09 | Autopilot and reference cars get the AI grip inputs (L30) |
 | [F1223](log/F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1169](log/F1169.md) | 2026-12-07 | Progress chart legend: short labels, scenarios series |
 | [F1168](log/F1168.md) | 2026-12-07 | Byte-match 5% push: third step reaches 5.6568% |
 | [F1167](log/F1167.md) | 2026-12-07 | Byte-match 5% push: second step at 2.8563% |
-| [F1166](log/F1166.md) | 2026-12-07 | Identify original tyre and brake texture bindings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

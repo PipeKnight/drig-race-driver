@@ -12,14 +12,13 @@ use bevy::camera::RenderTarget;
 use bevy::light::GeneratedEnvironmentMapLight;
 use bevy::pbr::generate::{GeneratorBindGroups, RenderEnvironmentMap};
 use bevy::prelude::*;
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::render_resource::{
     BindGroupId, Extent3d, TextureDimension, TextureFormat, TextureId, TextureViewDescriptor,
     TextureViewDimension,
 };
 use bevy::render::RenderApp;
-use bevy::window::ExitCondition;
-use bevy::winit::WinitPlugin;
+
+mod common;
 
 fn cube(color: [u8; 4]) -> Image {
     let mut image = Image::new_fill(
@@ -59,17 +58,7 @@ fn all_new(before: &[BindGroupId], after: &[BindGroupId]) -> bool {
 #[ignore = "needs a GPU adapter"]
 fn environment_map_switch_gives_new_bind_groups() {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
-    );
+    app.add_plugins(common::headless_plugins());
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
