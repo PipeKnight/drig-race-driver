@@ -11,10 +11,20 @@ Aligned `A041D5..A043D6` follows the force solve and inertia restoration:
 3. Store RPM to `1F00` before subsequent disabled-state clearing. When scalar `226C != 0`, whole `990220` clears six accumulator words per selected wheel and clears RPM strictly below idle. Equality retains RPM.
 4. Whole `996800` uses axle bits `21F4` to compute suspension camber: a rounded float displacement/span quotient, promoted to double for `BF6F00`, then rounded back to float and stored with opposite signs. Aligned evidence identifies an SSE double arctangent implementation; Ghidra's inferred integer return and unchanged argument in pseudocode are misleading. Rust uses double arctangent and matches the tested finite controls, including signed zero and very small/large slopes; universal equivalence across math libraries/platforms is not established.
 5. Whole `9B9500`, enabled by byte `1F2A`, corrects angular velocity when the side or forward axis is sufficiently tilted and angular motion opposes recovery. The second axis comes from whole `98DCF0`, which copies the body's side basis. At the saturated factor, XYZ angular components are cleared before applying the correction; an applied correction publishes W as positive zero. Both branches run in order against the updated angular state.
-6. Whole `9BF230` updates braking timer `E74`, then four wheel `+13C` responses from inverse mass, wheel load `+138`, refreshed speed and brake input. Preserve the difference-times-reciprocal operation before the blend; algebraic regrouping changes rounding. Constants around 293.15 and 923.15 suggest a temperature response, but the physical interpretation is not yet independently established.
+6. Whole `9BF230` updates braking timer `E74`, then independently heats or cools the four brake discs. Each wheel's `+0x13C` holds its disc temperature in Kelvin, initialized to 293.15 K by `0x00997690`. The update uses inverse mass, that wheel's load `+0x138`, refreshed speed and brake input. Preserve the difference-times-reciprocal operation before the blend; algebraic regrouping changes rounding. The [temperature consumer and rendering transfer](TREAD_NORMAL_DETAIL.md#brake-disc-temperature-and-emission) confirm the physical interpretation.
 7. Scalar `2274 != 0` clears final RPM after its history has already been stored. Stop immediately before whole `9BE1E0`.
 
 Native adapters invoke unchanged original helpers. Interstitial scheduling, speed arithmetic and owned data are independently authored from aligned caller evidence; this is not execution of whole `A03670`.
+
+The temperature is calculated after the force solve. Original brake command
+preparation (`0x009B2EC0`) and the wheel-force path (`0x009DF8B0`, including
+the low-speed brake limit in `0x009B4730`) do not read this temperature.
+`0x00930CF0` also blends the four values when applying recorded car state.
+The verified effect of disc temperature is visual only: `0x009975D0` reads
+it for the corresponding disc's glow in `0x009024C0`. DRIG likewise exposes
+the player's and opponents' four temperatures to the renderer, with no
+thermal brake fade. The owner requested fade as a future enhancement
+([Q37](OWNER_QUEUE.md)).
 
 ## Implementation and ownership
 

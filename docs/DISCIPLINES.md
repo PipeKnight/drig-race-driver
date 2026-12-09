@@ -776,13 +776,14 @@ drift cars as `drift_battle` (cor, imp, mop, gto, s15, rx7, soa), and `Free_Drif
 all are raceable (asset test `drift_pools_hold_the_drift_cars`). The event menu now offers each
 pool's raceable cars for Drift GP and Freestyle through the same `Series::raceable_cars` path as
 the Drift Battle (F768), and both launchers drive the Silvia (s15, AUTHORED choice from the pool).
-There is no separate drift setup: race setup 0x5F8940 calls the car builder 0xA100A0 with no
-source block (param 2 = 0), which takes the branch that calls the constructor 0xA0E880 with
-null setup sources (params 9 and 10 = 0). With no source, 0xA0E880 fills the sliders with 0.5 and
-applies the car's default setup 0x9C3C30 → 0x9E5680 → 0x9C32F0 (docs/SERIES.md, "Cause"). The
-other branch (a saved block's +0xB0 and +0xCC30) is the repair and re-attach path (0x9FF170,
-0x9FF3E0; docs/MECHANICAL_DAMAGE.md). So every drift car races on its own data plus the shared
-default setup, as every other car does; the port applies its downforce part
+No separate drift setup was found. Race setup `0x5F8940` calls `0xA100A0` with either
+a supplied player block or a null block. Both branches call `0xA0E880`. With no source,
+`0xA0E880` fills the sliders with 0.5 and applies the car's default setup
+`0x9C3C30 → 0x9E5680 → 0x9C32F0` (see [SERIES.md](SERIES.md)). The supplied-block
+branch passes its `+0xB0/+0xCC30` sub-blocks; the repair and re-attach paths
+also use them (see [MECHANICAL_DAMAGE.md](MECHANICAL_DAMAGE.md)).
+Both constructor branches clear the [tyre warm-up grip enable byte](WHEEL_HISTORY.md#ordinary-races-versus-drift).
+No drift-mode override was found. The port applies the downforce part of the shared setup
 (`standard_car::apply_default_downforce_setup`, F420), and the other 29 values are still open
 there, for all cars alike.
 

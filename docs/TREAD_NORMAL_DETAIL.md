@@ -276,6 +276,9 @@ to Celsius in `0x009975D0`. The four-disc loop in `0x009024C0` passes
 the wheel records at `vehicle + 0x1990` with stride `0x150`; the getter
 reads wheel `+0x13C`, which the port already updates in
 [`vehicle_post_force.rs`](../crates/grid-world/src/vehicle_post_force.rs).
+Both engines calculate temperature independently for each brake disc; its
+verified effect is visual emission. Neither uses this value for brake fade
+in the [recovered braking path](VEHICLE_POST_FORCE.md#recovered-boundary-and-order).
 Under normal rendering the per-disc positive state ramps from zero at
 200 °C to 0.3 at 500 °C, before the state is packed by palette identity.
 The pixel program multiplies the sampled emissive RGB by this state

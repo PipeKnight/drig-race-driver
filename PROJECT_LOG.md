@@ -198,6 +198,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1230](log/F1230.md) | 2026-12-09 | Check tyre warm-up by race mode and record brake fade request |
 | [F1229](log/F1229.md) | 2026-12-09 | Verify native Event History on whole-event retirement |
 | [F1228](log/F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
 | [F1227](log/F1227.md) | 2026-12-09 | Cockpit glass slots |
@@ -257,7 +258,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1173](log/F1173.md) | 2026-12-07 | Live race check of the first DRIG achievements |
 | [F1172](log/F1172.md) | 2026-12-02 | Document the Xbox achievement implementation and verification plan |
 | [F1171](log/F1171.md) | 2026-12-07 | Every desktop window opens hidden: no white window while loading |
-| [F1170](log/F1170.md) | 2026-12-07 | README Progress bullets mirror the chart legend |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

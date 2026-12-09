@@ -24,35 +24,50 @@ Old56word mode remains exact in debug/release, `wheel-angle-regression-20261008-
 
 ## Tyre warm-up index and stock grip
 
-9 December 2026. **The original updates a separate, dimensionless warm-up
-index per wheel. Its effect on grip is disabled by the stock vehicle
-initializer.** This is an interpretation of the arithmetic; no temperature
-unit or official field name was recovered for this index.
+9 December 2026, follow-up to F1228. **The original updates a dimensionless
+index per wheel even when its grip modifier is off.** The stock setup clears
+the modifier in the ordinary and drift paths examined. Two ordinary-race
+grid snapshots confirm it is off at the start; drift is a code-path finding,
+without an in-motion capture. “Warm-up index” describes the arithmetic; no
+original field name or tyre temperature in degrees was established.
 
 - [D] `0x009BA490` adds a contact-dependent contribution to wheel `+0x11C`.
   The contribution depends on the wheel's activity, with terms for speed and
   the two tyre response lanes. Each update decays the result by a
   time-dependent factor and clamps it to `0..1`. This runs independently of
-  the grip-enable byte. `0x00996BE0`, called by the vehicle reset `0x00A09CE0`,
-  clears the index for all four wheels.
+  the grip-enable byte. The wheel initializer `0x00997690` sets it to zero;
+  `0x00996BE0`, called by vehicle reset `0x00A09CE0`, clears all four.
 - [D] `0x00A00E10` calls `0x0098DB40` after the history update. If body
   byte `+0xB12` is nonzero, the helper multiplies grip by
   `1 - 0.15 * (1 - index)`: 85% when the index is zero, 100% at one.
   The adjacent `+0x120` wear and `+0x124` dirt terms are separate.
   [F110](GRIP_HISTORY_FACTOR.md) verified the conditional multiplier against
   the native helper with both supplied flag values.
-- [D] The stock vehicle builder `0x00A0E880` clears body `+0xB12` at
-  `0x00A0F2CC`. The full master displacement survey found two direct uses
-  of that byte: this zero store and the grip check at `0x0098DB77`. No
-  enabling write was found in the direct-use survey. This establishes
-  the factory default and the conditional path; it does not exclude an
-  indirect write or establish the byte's value in a live race.
 - [D] Brake heat is a different wheel field, `+0x13C`, with a verified
   Kelvin-to-Celsius conversion in `0x009975D0`. See the
   [disc emission evidence](TREAD_NORMAL_DETAIL.md#brake-disc-temperature-and-emission).
   The diagnostic channel table `0x00993230` labels *Track Temperature*
   separately; the label is not evidence that tyre temperature is calculated
   in degrees.
+
+### Ordinary races versus drift
+
+| Case | Evidence | Conclusion |
+|---|---|---|
+| Ordinary Race Day | [F447 grid snapshots](SERIES.md#the-default-car-setups-wheel-records-f447-v-unless-marked): Lacetti (Touring Cars) and Courage LC70 (Le Mans Series), both Donington GP. Each archived 0x2400-byte player-body dump matches its SHA-256 sidecar. Both have `+0xB12 = 0`, four `+0x11C = 0` and four brakes at 293.15 K. | Grip modifier off in both captured starts. These snapshots are from the grid, before the tyres have been worked. |
+| Drift Battle, Drift GP, Freestyle | [Shared setup and drift settings](DISCIPLINES.md#settings-without-a-reader-f768). Race setup `0x005F8940` calls `0x00A100A0`; both its null and supplied source-block branches call `0x00A0E880`. The builder clears body `+0xB12` at `0x00A0F2CC`. Format setup `0x005F4E60` registers the cars with the drift detector and scorer (`0x00668790` → `0x00652E30`), without setting the vehicle flag. | Off at construction in the shared path. No drift-specific activation found; no live drifting sample yet. |
+
+The master instruction survey found two direct `+0xB12` operands: the zero
+store above and the check at `0x0098DB77`. Two apparently related `+0xB10`
+pointer adjustments in terminal-damage paths call `0x00A14E40`; it tests
+relative bytes 3 and 4 (body `+0xB13/+0xB14`), without reading or writing
+the warm-up flag. The other known consumers of `0x0098DB40`, including
+the AI's average braking-table grip at `0x009AD500`, use the same check.
+No enabling write was identified. The survey is of decoded instructions and
+selected aliases; it cannot exclude a write via a different pointer or a
+bulk state restore. A [live capture](CAPTURE_BACKLOG.md) should sample
+the flag and four indices before and after sustained drift as well as an
+ordinary race.
 
 Rust already carries the index and its gated modifier in
 [`wheel_history.rs`](../crates/grid-world/src/wheel_history.rs) and
