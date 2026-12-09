@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1272](log/F1272.md) | 2026-12-09 | Keep the start cover through water probe publication |
 | [F1271](log/F1271.md) | 2026-12-10 | Driver bodies read one shared scene-input texture |
 | [F1270](log/F1270.md) | 2026-12-10 | Restore authored scrolling laser cards |
 | [F1269](log/F1269.md) | 2026-12-10 | Verify the rear three-quarter camera of the diagonal Lacetti trace |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1215](log/F1215.md) | 2026-12-08 | Freestyle layout soaks without AI waypoints (L31) |
 | [F1214](log/F1214.md) | 2026-12-08 | Donington chaos-prop pool errors are gone since F697 (L34) |
 | [F1213](log/F1213.md) | 2026-12-08 | Basic entities never break in the original (L35) |
-| [F1212](log/F1212.md) | 2026-12-08 | RecompLauncher publish list of the 23 emitted achievements |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

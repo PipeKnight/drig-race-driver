@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 /// Frames without a new or waiting pipeline that end a phase.
 const QUIET_FRAMES: u32 = 8;
-/// The cover lifts after this many frames even if pipelines keep coming.
+/// Stop waiting for pipelines after this many frames, even if they keep coming.
 const MAX_FRAMES: u32 = 900;
 /// Milliseconds the render thread pauses after a covered frame while
 /// pipelines compile (`GRID_WARMUP_YIELD_MS`, 0 = off). Rendering under the
@@ -259,6 +259,7 @@ fn count(cache: Res<PipelineCache>, counters: Res<Counters>) {
 fn step(
     mut warm: ResMut<Warmup>,
     counters: Res<Counters>,
+    probes: Option<Res<crate::water_probe::Capture>>,
     cameras: Query<Entity, With<crate::ViewerCamera>>,
     meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>), With<Mesh3d>>,
     mut visibility: Query<(Entity, &mut Visibility), (Without<Node>, Or<(With<Mesh3d>, With<Children>)>)>,
@@ -354,7 +355,9 @@ fn step(
             }
         }
         Phase::Restore => {
-            if next {
+            // Probe cameras first exist in Update after entering Restore.
+            // The global pipeline limit can already be spent at that point.
+            if next && !probes.as_deref().is_some_and(crate::water_probe::Capture::collecting) {
                 if let Some(cover) = warm.cover.take() {
                     commands.entity(cover).try_despawn();
                 }
@@ -772,6 +775,51 @@ mod tests {
         assert!(app.world().resource::<Warmup>().ready());
         assert_eq!(covers(&mut app), 0);
     }
+    #[test]
+    fn exhausted_pipeline_budget_still_covers_probe_capture_and_bounded_timeout() {
+        use crate::water_probe::{FALLBACK_FRAMES, Probes, WaterSurface};
+
+        for complete in [true, false] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Image>>()
+                .init_resource::<Assets<Mesh>>();
+            let camera = app.world_mut().spawn(crate::ViewerCamera).id();
+            let cover = app.world_mut().spawn((Node::default(), UiTargetCamera(camera))).id();
+            let water = app.world_mut().spawn((WaterSurface, Visibility::Visible)).id();
+            app.insert_resource(Counters::default())
+                .insert_resource(Warmup {
+                    phase: Phase::Restore,
+                    frames: MAX_FRAMES,
+                    cover: Some(cover),
+                    ..default()
+                })
+                .add_systems(PostUpdate, step);
+            crate::water_probe::install(&mut app, vec![Vec3::ZERO]);
+
+            app.update();
+            assert!(app.world().resource::<Warmup>().restoring());
+            assert!(app.world().get_entity(cover).is_ok());
+            assert_eq!(app.world().get::<Visibility>(water), Some(&Visibility::Hidden));
+
+            if complete {
+                app.world().resource::<Probes>().set_completed_copies(1);
+                app.update();
+                assert!(app.world().resource::<Warmup>().restoring());
+                app.world().resource::<Probes>().set_completed_copies(2);
+            } else {
+                for _ in 1..FALLBACK_FRAMES {
+                    app.update();
+                }
+                assert!(app.world().resource::<Warmup>().restoring());
+            }
+
+            app.update();
+            assert!(app.world().resource::<Warmup>().ready());
+            assert!(app.world().get_entity(cover).is_err());
+            assert_eq!(app.world().get::<Visibility>(water), Some(&Visibility::Visible));
+        }
+    }
+
     #[test]
     fn actual_offscreen_capture_waits_for_postupdate_cover_removal_but_missing_warmup_is_ready() {
         use bevy::render::view::screenshot::Screenshot;

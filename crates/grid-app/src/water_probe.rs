@@ -9,9 +9,9 @@
 //!
 //! The port draws the six faces on the default layer while the pipeline
 //! warm-up's cover is still up after the scene is restored
-//! ([`crate::pipeline_warmup::Warmup::restoring`]), until the cover would
-//! lift, then removes the cameras. Meanwhile every sun drops its shadow maps
-//! (Bevy would otherwise build each face its own four cascades) and the sky
+//! ([`crate::pipeline_warmup::Warmup::restoring`]). The cover stays up until
+//! startup copies complete or the probe wait expires. Meanwhile every sun
+//! drops its shadow maps (otherwise each face gets four cascades), and the sky
 //! dome sits on the first probe's centre. Without the warm-up
 //! (`GRID_PIPELINE_WARMUP=0`) the faces draw for [`FALLBACK_FRAMES`] frames
 //! from the start, visibly.
@@ -55,7 +55,8 @@ const NEAR: f32 = 0.1;
 const CLEAR: f32 = 0.2;
 const SCENERY_NEAR: f32 = 0.2;
 const SCENERY_CLEAR: f32 = 25. / 255.;
-/// Frames drawn without the warm-up's cover [authored].
+/// Frames drawn without a cover, or the capture budget before the warm-up
+/// may finish with an incomplete probe [authored].
 pub const FALLBACK_FRAMES: u32 = 120;
 /// Copies needed before a capture may end [authored].
 const MIN_COPIES: u64 = 2;
@@ -109,6 +110,13 @@ pub struct Probes {
     copies: Arc<AtomicU64>,
 }
 
+#[cfg(test)]
+impl Probes {
+    pub(crate) fn set_completed_copies(&self, copies: u64) {
+        self.copies.store(copies, Ordering::Release);
+    }
+}
+
 #[derive(Default, PartialEq, Eq, Debug, Clone, Copy)]
 enum Stage {
     #[default]
@@ -118,13 +126,27 @@ enum Stage {
 }
 
 #[derive(Resource, Default)]
-struct Capture {
+pub(crate) struct Capture {
     stage: Stage,
     frames: u32,
     suns: Vec<Entity>,
     hidden: Vec<(Entity, Visibility)>,
     dump: bool,
     cheap: bool,
+}
+
+impl Capture {
+    pub(crate) fn collecting(&self) -> bool {
+        self.stage == Stage::Capturing
+    }
+
+    fn finished(&self, warmup: Option<&crate::pipeline_warmup::Warmup>, copies: u64) -> bool {
+        let expired = self.frames >= FALLBACK_FRAMES;
+        match warmup {
+            Some(warmup) => warmup.finishing() && (copies >= MIN_COPIES || expired),
+            None => expired,
+        }
+    }
 }
 
 /// One cube per origin, filled with the clear colour until drawn; returns
@@ -474,11 +496,7 @@ fn capture(
         Stage::Capturing => {
             state.frames += 1;
             let copies = probes.copies.load(Ordering::Acquire);
-            let end = match &warmup {
-                Some(w) => w.ready() || (w.finishing() && copies >= MIN_COPIES),
-                None => state.frames >= FALLBACK_FRAMES,
-            };
-            if !end {
+            if !state.finished(warmup.as_deref(), copies) {
                 return;
             }
             for face in &faces {
@@ -500,6 +518,9 @@ fn capture(
             }
             probes.active = false;
             state.stage = Stage::Done;
+            if copies < MIN_COPIES {
+                warn!("water probe capture expired: complete copies={copies}");
+            }
             println!(
                 "water_probe capture=done frames={} copies={copies} suns_restored={}",
                 state.frames,
@@ -553,14 +574,15 @@ fn copy_faces(
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("water probe faces"),
     });
-    let mut copied = false;
     for (cube, faces) in probes.cubes.iter().zip(&probes.faces) {
         let Some(target) = images.get(cube) else {
-            continue;
+            return;
         };
         for (face, source) in faces.iter().enumerate() {
             let Some(source) = images.get(source) else {
-                continue;
+                // Drop the unsubmitted encoder: one ready face must not
+                // count as publication of a complete set of cubes.
+                return;
             };
             let mut destination = target.texture.as_image_copy();
             destination.origin.z = face as u32;
@@ -569,13 +591,10 @@ fn copy_faces(
                 destination,
                 Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
             );
-            copied = true;
         }
     }
-    if copied {
-        queue.submit([encoder.finish()]);
-        probes.copies.fetch_add(1, Ordering::AcqRel);
-    }
+    queue.submit([encoder.finish()]);
+    probes.copies.fetch_add(1, Ordering::AcqRel);
 }
 
 #[cfg(test)]

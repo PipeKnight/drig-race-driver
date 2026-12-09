@@ -94,11 +94,12 @@ and the buildings in it; the water's Fresnel term reflects that picture, not a m
   probe's origin, near 0.1 m, far 2000 m, the viewer's exposure, fog and environment light,
   tone mapping off.
 - Rendered once, behind the start cover: the faces render through the pipeline warm-up's
-  restore phase (docs/PIPELINE_WARMUP.md), with the water hidden and the sun's shadow maps off,
-  and each frame's faces are copied into the cube layers in the render world. The restore phase
-  ends only after eight frames without a new pipeline, so the faces' own pipelines are ready
-  before the last copy, and the faces are removed in the frame the cover lifts. Without a
-  warm-up (scenes that have none) the capture runs for the first 120 frames.
+  restore phase (docs/PIPELINE_WARMUP.md), with the water hidden and the sun's shadow maps off.
+  A render frame counts only when the copy commands for every face of every probe are submitted.
+  The cover waits for two complete copies even when the pipeline frame budget was exhausted
+  before the face cameras existed. When the pipeline warm-up is otherwise ready to finish,
+  the capture can time out at 120 capture frames, warns and restores the water and sun.
+  Without warm-up, the capture runs for the first 120 frames as before.
 - The sky dome is centred on the probe while the faces render (`sky::follow_camera`).
 - `GRID_WATER_PROBE=0` reflects the baked sky cube only (F705's look, for comparisons);
   `GRID_WATER_PROBE_DUMP=1` writes each cube as a tone-mapped strip to
