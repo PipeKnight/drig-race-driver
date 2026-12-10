@@ -1,0 +1,132 @@
+//! The player's side of a race (controls, force feedback, pause menu, front end, HUD and post-race screens), moved out of `scene_app` in main.rs (FIDELITY_BACKLOG row 143).
+
+use super::*;
+
+/// The player's controls and screens of a driven race: force feedback,
+/// input and touch controls, the pause menu, the loading fade, the Race
+/// Options front end, the HUD and the post-race results.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn install_player_screens(
+    app: &mut App,
+    actions: input::Actions,
+    root: &Path,
+    route: &Route,
+    #[cfg_attr(not(any(windows, target_os = "android", target_os = "macos")), allow(unused_variables, reason = "force feedback only"))]
+    field: &Field,
+    driving: &mut Driving,
+    profile: &settings::Settings,
+    input_settings: &input::Settings,
+    drive_touch: Option<Option<tilt::Settings>>,
+    opponent_drivers: &[Option<i32>],
+    trial_laps: Option<u32>,
+    career_result: &Option<PathBuf>,
+    #[cfg_attr(not(any(windows, target_os = "android", target_os = "macos")), allow(unused_variables, reason = "force feedback only"))]
+    interactive: bool,
+    windowed: bool,
+    from_menu: bool,
+    standard_grid: bool,
+    player_slot: usize,
+) {
+    #[cfg(any(windows, target_os = "android", target_os = "macos"))]
+    if interactive || !cfg!(target_os = "macos") {
+        let status = ffb::install(app, root, input_settings, actions.wheel(), field.models[0].stem());
+        println!("drive_force_feedback {status}");
+    }
+    // The original separates Career, Race Day and Test Drive pause menus.
+    let mut menu = pause_menu::PauseMenu::new(
+        if trial_laps.is_some() {
+            pause_menu::Variant::FreeRace
+        } else {
+            pause_menu::Variant::TestDrive
+        },
+        input_settings.device == input::Device::Wheel,
+        driving.reset_tracker.is_some(),
+        pause_menu::initial_options(profile, Some(&actions)),
+    );
+    menu.career = career_result.is_some();
+    // The original autosaves its profile when a settings screen is
+    // left (docs/PAUSE_MENU.md).
+    menu.save_to = Some(settings::data_dir().join("settings.ini"));
+    let variant = menu.variant;
+    input::install(app, actions);
+    #[cfg(target_os = "android")]
+    android_pad::install(app);
+    if let Some(tilt) = drive_touch {
+        // device=auto: a connected pad hides the touch zones and tilt.
+        touch_controls::install(
+            app,
+            tilt,
+            input_settings.device == input::Device::Auto,
+        );
+    }
+    let labels = pause_menu::Labels::load(root);
+    if !opponent_drivers.is_empty() || profile.results_team.is_some() {
+        app.insert_resource(post_race::DriverRoster::load(root, profile, opponent_drivers, &labels));
+    }
+    // The original's overlay fade and loading screen
+    // (docs/SCREEN_FLOW.md): black with "Loading" until the
+    // pipelines are warm, then the race fades in.
+    if windowed {
+        transition::install(app, labels.get("loading"), transition::Start::Race);
+    }
+    pause_menu::install(app, menu, labels);
+    perf_test::install(app);
+    adpf::install(app);
+    // Android: the mobile preset (lower render resolution).
+    mobile::install(app);
+    // Phone CPU placement experiments and per-thread scheduler counters
+    // (cpu_place.rs, docs/ANDROID_CPU.md); off by default.
+    cpu_place::install(app);
+    // Phone thermal headroom in frame_stats and the optional thermal
+    // governor (thermal.rs, GRID_THERMAL_GOV); the governor is off by default.
+    thermal::install(app);
+    // The Race Options front end with Driver Aids before the race
+    // (docs/DRIVER_AIDS.md); not for scripted runs.
+    if profile.front_end != Some(false)
+        && driving.scripted_ticks.is_none()
+        && !settings::diagnostics().autopilot
+    {
+        driving.paused = true;
+        front_end::install(
+            app,
+            driving.runtime.assists,
+            front_end::Video::from_settings(profile),
+            from_menu && career_result.is_none(),
+        );
+    }
+    // The original HUD and post-race screens (docs/RACE_HUD.md): the
+    // OSD scene from the install when it loads, else plain panels.
+    if let Err(error) = osd_scene::install(app, root) {
+        warn!("Original OSD unavailable, plain HUD panels used: {error}");
+    }
+    race_hud::install(app);
+    // Frame-rate counter ([osd] fps; on by default on Android, F9 on the desktop).
+    fps_counter::install(
+        app,
+        profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
+    );
+    let results_mode = if standard_grid && profile.time_limit.is_none() {
+        if career_result.is_some() {
+            profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
+                // Career's Pro Mode selection is not exposed yet.
+                post_race::ResultsMode::Career { has_next_race, pro_mode: false }
+            })
+        } else if from_menu && profile.race_day_circuit_results {
+            post_race::ResultsMode::RaceDay
+        } else {
+            post_race::ResultsMode::Other
+        }
+    } else {
+        post_race::ResultsMode::Other
+    };
+    post_race::install(app, variant, standard_grid, results_mode);
+    if standard_grid {
+        match post_race::ResultsCamera::load(
+            root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
+        ) {
+            Ok(camera) => { app.insert_resource(camera); }
+            Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
+        }
+    }
+    results_art::install(app, root);
+}
