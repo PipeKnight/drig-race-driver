@@ -103,6 +103,8 @@ pub fn main_transmissive_pass_3d(
     };
 
     if !transmissive_phase.items.is_empty() {
+        let viewport =
+            Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override);
         let steps = transmission_settings.steps;
         if steps > 0 {
             let transmission =
@@ -122,7 +124,7 @@ pub fn main_transmissive_pass_3d(
                 let pass_span =
                     diagnostics.pass_span(&mut render_pass, "main_transmissive_pass_3d");
 
-                if let Some(viewport) = camera.viewport.as_ref() {
+                if let Some(viewport) = &viewport {
                     render_pass.set_camera_viewport(viewport);
                 }
 
@@ -138,10 +140,8 @@ pub fn main_transmissive_pass_3d(
             let mut render_pass = ctx.begin_tracked_render_pass(render_pass_descriptor);
             let pass_span = diagnostics.pass_span(&mut render_pass, "main_transmissive_pass_3d");
 
-            if let Some(viewport) =
-                Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
-            {
-                render_pass.set_camera_viewport(&viewport);
+            if let Some(viewport) = &viewport {
+                render_pass.set_camera_viewport(viewport);
             }
 
             if let Err(err) = transmissive_phase.render(&mut render_pass, world, view_entity) {

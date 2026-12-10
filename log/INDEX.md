@@ -1210,6 +1210,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G453](G0453.md) | 2026-12-10 | Keep screen-space transmission inside the active render viewport |
 | [G447](G0447.md) | 2026-12-09 | Integrate DLSS Quality after the full release gate |
 | [G446](G0446.md) | 2026-12-09 | Qualify fixed DLSS Quality on the ordinary renderer |
 | [G445](G0445.md) | 2026-12-08 | Plan DLSS, ray tracing and path tracing |
