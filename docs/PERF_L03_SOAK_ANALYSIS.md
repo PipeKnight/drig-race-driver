@@ -200,7 +200,18 @@ After F1249, `perf_rebounded` on `lm24-clock12k` still showed about 77 unnamed e
 
 `exterior_driver::body::update` rebuilt every driver `Body` material from the live scene inputs. While the timeline clock runs, Bevy then marks every mesh that draws a changed material, and `calculate_bounds` recomputes its `Aabb`.
 
-The fix moves these inputs into one shared texture that is updated in place, as F1243 and F1249 did (F1270). The driver rebounds drop to 0.7–2.5 entities per frame, `r_meshes` by about 0.3 ms, with 0 changed frames.
+The fix moves these inputs into one shared texture that is updated in place, as F1243 and F1249 did (F1271). The driver rebounds drop to 0.7–2.5 entities per frame, `r_meshes` by about 0.3 ms, with 0 changed frames.
 
-Still open in row 173: night emission. `object_materials::update_night_emissive` rewrites the night-emissive `StandardMaterial`s, and `mapped_ornament::sync_night_emission` copies them into the mapped materials, whenever the emissive time moves by 1e-3 or more.
+The last per-frame material writes came from night emission. `object_materials::update_night_emissive` rewrites the 28 night-emissive `StandardMaterial`s, and `mapped_ornament::sync_night_emission` copies them into the 27 mapped materials, whenever the emissive time moves by 1e-3 or more. That happens every frame under an accelerated clock, and about once a second at dusk in a race. On `lm24-clock12k` all 1,243 night draws use the mapped copies, so each write marked 380–970 meshes for re-extraction and bounds.
+
+The fix (F1279):
+- A mapped copy of a night-emissive source keeps the colour without the time factor.
+- One shared timeline float carries `unit * max(time, 0)`.
+- The shader multiplies the two in the same order as the CPU did, so the result is bit-exact.
+- The copy is then never modified again.
+- Copies that cannot use the shared path keep the CPU sync: no shared timeline, no emissive texture, a depth map, or a second UV channel.
+
+During the night ramp, the mapped materials modified per frame drop from 15–24 to 0, and `r_meshes` falls from 2.9–3.1 to 2.2–2.3 ms. Captures at 15:00, 21:00 and 23:00 show 0 changed frames.
+
+After this, Le Mans 24 `r_meshes` is 2.2 ms against 1.6 ms on race-le-mans. The remaining gap is layout size, which is rank 5 and backlog row 174.
 

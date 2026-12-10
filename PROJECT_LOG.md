@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1282](log/F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
 | [F1281](log/F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
 | [F1280](log/F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |
 | [F1279](log/F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1225](log/F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
 | [F1224](log/F1224.md) | 2026-12-09 | Autopilot and reference cars get the AI grip inputs (L30) |
 | [F1223](log/F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |
-| [F1222](log/F1222.md) | 2026-12-08 | Enable source race postprocessing by default |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

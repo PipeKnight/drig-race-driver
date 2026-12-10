@@ -334,9 +334,20 @@ pub(crate) fn configure_emissive(emissive: &Emissive, texture: Handle<Image>, un
 }
 
 fn emissive_colour(emissive: &Emissive, unit: f32, time: f32) -> LinearRgba {
-    let scale = unit * if emissive.night { time.max(0.) } else { 1. };
+    let scale = if emissive.night { night_scale(unit, time) } else { unit };
     let [r, g, b] = emissive.colour.map(|c| c.max(0.) * scale);
     LinearRgba::rgb(r, g, b)
+}
+
+/// Radiance per unit of a night-emissive colour at `EmissiveTime` `time`.
+pub(crate) fn night_scale(unit: f32, time: f32) -> f32 {
+    unit * time.max(0.)
+}
+
+/// A night material's colour without the time factor: the mapped copies keep
+/// it and their shader multiplies in [`night_scale`] from TIMELINE_LIGHT.
+pub(crate) fn night_colour(emissive: &Emissive) -> LinearRgba {
+    emissive_colour(emissive, 1., 1.)
 }
 
 /// 0x9790E0 stores 3.0 (0x40400000) in forced night and as the start value.
@@ -435,6 +446,21 @@ mod tests {
         assert_eq!(material.emissive, LinearRgba::rgb(0., 0., 0.));
         configure_emissive(&n, Handle::default(), 4., 3., &mut material);
         assert_eq!(material.emissive, LinearRgba::rgb(12., 6., 0.));
+    }
+
+    /// The mapped shader's (night_colour * night_scale) equals the colour
+    /// the CPU wrote into the material, bit for bit.
+    #[test]
+    fn shared_night_scale_rebuilds_the_written_colour() {
+        let n = Emissive { texture: "t".into(), colour: [0.7, 0.123_456_7, -2.], atlas: None, night: true };
+        for (unit, time) in [(13_800.4, 0.4567), (13_800.4, 3.), (3.1, 1e-3), (7.7, -0.5), (1., 0.)] {
+            let colour = night_colour(&n);
+            let scale = night_scale(unit, time);
+            let rebuilt = [colour.red * scale, colour.green * scale, colour.blue * scale].map(f32::to_bits);
+            let written = emissive_colour(&n, unit, time);
+            assert_eq!(rebuilt, [written.red, written.green, written.blue].map(f32::to_bits), "{unit} {time}");
+            assert_eq!(colour.alpha, written.alpha);
+        }
     }
 
     #[test]

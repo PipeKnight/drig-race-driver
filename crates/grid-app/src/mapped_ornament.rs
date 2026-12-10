@@ -925,7 +925,7 @@ pub(crate) fn install(
         .add_plugins(MaterialPlugin::<MappedMaterial>::default())
         .init_resource::<NightEmissionCopies>()
         .add_systems(PostStartup, attach)
-        .add_systems(PostUpdate, sync_night_emission);
+        .add_systems(PostUpdate, (sync_night_emission, night_scale));
     Ok(())
 }
 
@@ -940,6 +940,7 @@ pub(crate) fn attach(
     mut mapped: ResMut<Assets<MappedMaterial>>,
     mut night: ResMut<NightEmissionCopies>,
     mut shared: ResMut<SharedTimeline>,
+    night_sources: Option<Res<crate::object_materials::NightEmissive>>,
     parts: Query<(
         Entity,
         &SourcePart,
@@ -954,6 +955,14 @@ pub(crate) fn attach(
         return;
     }
     shared.supported = timeline_layout_supported(&device);
+    // Night colours without the time factor, for copies that take the
+    // scale from TIMELINE_LIGHT instead of a rewrite as the clock runs.
+    let night_colours: BTreeMap<_, _> = night_sources
+        .iter()
+        .flat_map(|night| &night.materials)
+        .filter(|(_, emissive)| emissive.night)
+        .map(|(handle, emissive)| (handle.id(), crate::object_materials::night_colour(emissive)))
+        .collect();
     let mut handles = BTreeMap::new();
     let mut count = 0;
     let mut matched = 0;
@@ -1027,11 +1036,24 @@ pub(crate) fn attach(
             if is_night_emissive {
                 base.alpha_mode = AlphaMode::Mask(128. / 255.);
             }
+            // The shader rebuilds Bevy's emissive as (colour * scale) * map,
+            // so only the map path it repeats (UV0, no parallax) qualifies.
+            let shared_night = (is_night_emissive && shared.supported
+                && base.emissive_texture.is_some() && base.depth_map.is_none()
+                && base.emissive_channel == bevy::mesh::UvChannel::Uv0)
+                .then(|| night_colours.get(&material.0.id()).copied())
+                .flatten();
+            if let Some(colour) = shared_night {
+                base.emissive = colour;
+            }
             if let Some(diffuse) = &extension.barrier_diffuse {
                 base.base_color_texture = Some(diffuse.clone());
                 base.alpha_mode = AlphaMode::Mask((63.0_f32 / 255.).next_up());
             }
             let mut extension = extension.clone();
+            if shared_night.is_some() {
+                extension.light.night.w = 2.;
+            }
             if base.base_color_texture.is_none() {
                 extension.cheap_program = CheapProgram::None;
             }
@@ -1043,7 +1065,7 @@ pub(crate) fn attach(
             }
             let extension = MappedExtension { light: extension, shared_timeline: shared.supported };
             let handle = mapped.add(MappedMaterial { base, extension });
-            if is_night_emissive {
+            if is_night_emissive && shared_night.is_none() {
                 night.0.insert(material.0.id(), handle.clone());
             }
             handle
@@ -1092,6 +1114,24 @@ fn sync_night_emission(
     }
 }
 
+/// The night-emissive scale in TIMELINE_LIGHT (`extra.z`, written when
+/// `flags.w` is set), for the copies whose `night.w` is 2.
+fn night_scale(
+    night: Option<Res<crate::object_materials::NightEmissive>>,
+    mut shared: ResMut<SharedTimeline>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    let Some(night) = night.filter(|_| shared.supported) else { return };
+    let mut value = shared.value;
+    value.set_night_scale(crate::object_materials::night_scale(night.unit, night.time));
+    if value != shared.value
+        && let Some(mut buffer) = buffers.get_mut(&TIMELINE_LIGHT)
+    {
+        buffer.set_data(value);
+        shared.value = value;
+    }
+}
+
 impl Terms {
     pub(crate) fn apply_timeline(&mut self, sample: InfieldLight) {
         let terms = self;
@@ -1112,8 +1152,9 @@ impl Terms {
 }
 
 /// Timeline terms shared by every mapped material; WGSL `TimelineLight`.
-/// `extra` holds 1/fog distance and the emissive time. `flags` holds
-/// whether a sample was applied and whether fog and phong were ever seen,
+/// `extra` holds 1/fog distance, the emissive time and the night-emissive
+/// scale. `flags` holds whether a sample was applied, whether fog and phong
+/// were ever seen and whether the night scale was written,
 /// which keeps the sticky per-material semantics of `Terms::apply_timeline`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub(crate) struct TimelineLight {
@@ -1146,14 +1187,19 @@ impl TimelineLight {
             specular: terms.specular,
             specular_direction: terms.specular_direction,
             fog: terms.fog,
-            extra: Vec4::new(terms.controls.x, terms.night.y, 0., 0.),
+            extra: Vec4::new(terms.controls.x, terms.night.y, self.extra.z, self.extra.w),
             flags: Vec4::new(
                 1.,
                 f32::from(self.flags.y > 0.5 || sample.fog.is_some()),
                 f32::from(self.flags.z > 0.5 || sample.phong.is_some()),
-                0.,
+                self.flags.w,
             ),
         };
+    }
+
+    fn set_night_scale(&mut self, scale: f32) {
+        self.extra.z = scale;
+        self.flags.w = 1.;
     }
 }
 
@@ -1273,6 +1319,16 @@ pub(crate) mod shared_timeline_tests {
             material.apply_timeline(sample);
             shared.apply(sample);
             assert_eq!(fields(&merged(&base, &shared)), fields(&material), "step {i}");
+        }
+    }
+
+    #[test]
+    fn night_scale_survives_timeline_samples() {
+        let mut shared = TimelineLight::default();
+        shared.set_night_scale(5.25);
+        for i in 0..3 {
+            shared.apply(sample(i as f32 + 1., i == 1, i == 2));
+            assert_eq!((shared.extra.z, shared.flags.w), (5.25, 1.), "step {i}");
         }
     }
 

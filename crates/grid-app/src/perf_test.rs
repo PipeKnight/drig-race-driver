@@ -381,7 +381,9 @@ pub fn install(app: &mut App) {
     }
     app.insert_resource(test)
         .add_systems(Last, (cycle, apply, main_executors).chain())
-        .add_systems(Last, churn);
+        .add_systems(Last, (churn, material_churn));
+    // Routes without mapped ornaments never add their material plugin.
+    app.add_message::<AssetEvent<crate::mapped_ornament::MappedMaterial>>();
     if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
         render.add_systems(bevy::render::ExtractSchedule, render_executors);
     }
@@ -625,6 +627,53 @@ fn churn(
         stats_suffix()
     );
     *s = Churn::default();
+}
+
+#[derive(Default)]
+struct MaterialChurn {
+    elapsed: f32,
+    frames: u32,
+    standard: [u32; 3],
+    mapped: [u32; 3],
+    marked: u32,
+    modified_standard: HashMap<AssetId<StandardMaterial>, u32>,
+    modified_mapped: HashMap<AssetId<crate::mapped_ornament::MappedMaterial>, u32>,
+}
+
+/// `material_churn` every [`CHURN_SECONDS`]: StandardMaterial and mapped
+/// ornament materials modified per frame, the distinct materials behind them,
+/// and the entities whose `Mesh3d` was marked changed (spawns included).
+/// Each modified material is prepared again on the render thread, and Bevy
+/// marks every mesh that draws it, so its instances are extracted again.
+fn material_churn(
+    mut state: Local<MaterialChurn>,
+    time: Res<Time<Real>>,
+    mut standard: MessageReader<AssetEvent<StandardMaterial>>,
+    mut mapped: MessageReader<AssetEvent<crate::mapped_ornament::MappedMaterial>>,
+    marked: Query<(), Changed<Mesh3d>>,
+) {
+    let s = &mut *state;
+    count(&mut standard, &mut s.standard, &mut s.modified_standard);
+    count(&mut mapped, &mut s.mapped, &mut s.modified_mapped);
+    s.marked += marked.iter().count() as u32;
+    s.frames += 1;
+    s.elapsed += time.delta_secs();
+    if s.elapsed < CHURN_SECONDS {
+        return;
+    }
+    let per = |n: u32| n as f32 / s.frames.max(1) as f32;
+    log_line!(
+        "material_churn version=1 seconds={:.1} frames={} standard_modified={:.2} standard_distinct={} mapped_modified={:.2} mapped_distinct={} marked_meshes={:.2}{}",
+        s.elapsed,
+        s.frames,
+        per(s.standard[1]),
+        s.modified_standard.len(),
+        per(s.mapped[1]),
+        s.modified_mapped.len(),
+        per(s.marked),
+        stats_suffix()
+    );
+    *s = MaterialChurn::default();
 }
 
 fn cycle(mut test: ResMut<PerfTest>, time: Res<Time<Real>>, race: Option<Res<crate::Driving>>) {

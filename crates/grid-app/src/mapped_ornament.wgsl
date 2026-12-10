@@ -11,7 +11,8 @@
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
+    pbr_bindings,
+    pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
     shadows::fetch_directional_shadow,
 }
 #ifdef VISIBILITY_RANGE_DITHER
@@ -49,8 +50,8 @@ struct Terms {
 
 #ifdef GRID_SHARED_TIMELINE
 // Timeline lighting shared by every mapped material (mapped_ornament.rs
-// TimelineLight). extra: 1/fog distance, emissive time. flags: applied,
-// fog seen, phong seen.
+// TimelineLight). extra: 1/fog distance, emissive time, night-emissive
+// scale. flags: applied, fog seen, phong seen, night scale written.
 struct TimelineLight {
     sun: vec4<f32>,
     direction: vec4<f32>,
@@ -63,6 +64,24 @@ struct TimelineLight {
     flags: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<storage, read> timeline: TimelineLight;
+#endif
+
+#ifdef GRID_SHARED_TIMELINE
+// A night-emissive copy (night.w 2) keeps its colour without the time
+// factor; the shared scale (extra.z) rebuilds Bevy's emissive in the order
+// the CPU wrote it, (colour * scale) * map, so the copy never changes.
+fn night_emissive(input: VertexOutput) -> vec4<f32> {
+    let base = pbr_bindings::material.emissive;
+    var emissive = vec4(base.rgb * timeline.extra.z, base.a);
+#ifdef VERTEX_UVS_A
+    if (pbr_bindings::material.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
+        let uv = (pbr_bindings::material.uv_transform * vec3(input.uv, 1.0)).xy;
+        emissive = vec4(emissive.rgb * textureSampleBias(pbr_bindings::emissive_texture,
+            pbr_bindings::emissive_sampler, uv, view.mip_bias).rgb, emissive.a);
+    }
+#endif
+    return emissive;
+}
 #endif
 
 // The per-material terms with the shared timeline sample applied, exactly
@@ -243,6 +262,11 @@ fn fragment(
 #endif
     let terms = timeline_terms();
     var receiver = pbr_input_from_standard_material(input, front);
+#ifdef GRID_SHARED_TIMELINE
+    if light.night.w > 1.5 && timeline.flags.w > 0.5 {
+        receiver.material.emissive = night_emissive(input);
+    }
+#endif
     if terms.night.w > 0.5 && receiver.material.base_color.a <= 127.0 / 255.0 { discard; }
     let opacity = saturate(receiver.material.base_color.a);
 #ifdef GRID_SCENERY_GLASS_ENCODED
