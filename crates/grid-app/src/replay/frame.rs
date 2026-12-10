@@ -178,6 +178,7 @@ pub struct Car {
     /// Body parts away from their rest place (damage_parts), by part.
     pub parts: Vec<Part>,
     pub effects: Effects,
+    pub dirt: f32,
 }
 
 /// A body part off its rest place: `index` into
@@ -270,6 +271,7 @@ pub struct FrameCar {
     pub deformation: Option<Shared<Deformation>>,
     pub lost: [Option<Pose>; 4],
     pub parts: Vec<Part>,
+    dirt: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -296,6 +298,7 @@ const KEY_MASK: [u8; MASK] = [0xFF; MASK];
 pub const KEY_INTERVAL: usize = 64;
 const KEY_FRAME: u8 = 0;
 const DELTA_FRAME: u8 = 1;
+const HAS_DIRT: u8 = 0x80;
 
 const fn spin_word(wheel: usize) -> usize {
     15 + 5 * wheel + 4
@@ -601,9 +604,11 @@ impl Encoder {
     /// Encodes `snapshot` as frame number `number`.
     pub fn encode(&mut self, snapshot: &Snapshot, number: u32) -> Vec<u8> {
         let (key, tail, same) = self.words(&snapshot.cars);
+        let has_dirt = snapshot.cars.iter().any(|car| car.dirt != 0.);
         let mut w = Writer::default();
         w.u64(snapshot.tick);
-        w.u8(if key { KEY_FRAME } else { DELTA_FRAME });
+        let frame_type = if key { KEY_FRAME } else { DELTA_FRAME };
+        w.u8(frame_type | if has_dirt { HAS_DIRT } else { 0 });
         w.u8(u8::try_from(snapshot.cars.len()).expect("at most 255 cars"));
         self.geometry.resize(snapshot.cars.len(), None);
         self.deformation.resize(snapshot.cars.len(), None);
@@ -635,6 +640,9 @@ impl Encoder {
                 }
             }
             w.u8(flags);
+            if has_dirt {
+                w.f32(car.dirt);
+            }
             match geometry_at {
                 Some(at) => w.u32(at),
                 None => {
@@ -728,7 +736,7 @@ impl Encoder {
 
 /// The frame's bytes are a key frame.
 fn is_key(bytes: &[u8]) -> bool {
-    bytes.get(8) == Some(&KEY_FRAME)
+    bytes.get(8).is_some_and(|kind| kind & !HAS_DIRT == KEY_FRAME)
 }
 
 /// Parses one frame's shared items; `None` for malformed bytes. The
@@ -736,7 +744,8 @@ fn is_key(bytes: &[u8]) -> bool {
 pub fn decode(bytes: &[u8]) -> Option<Frame> {
     let mut r = Reader(bytes);
     let tick = r.u64()?;
-    let key = match r.u8()? {
+    let frame_type = r.u8()?;
+    let key = match frame_type & !HAS_DIRT {
         KEY_FRAME => true,
         DELTA_FRAME => false,
         _ => return None,
@@ -745,6 +754,10 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
     let mut cars = Vec::with_capacity(count.into());
     for _ in 0..count {
         let flags = r.u8()?;
+        let dirt = if frame_type & HAS_DIRT != 0 { r.f32()? } else { 0. };
+        if !(0. ..=1.).contains(&dirt) {
+            return None;
+        }
         let geometry = if flags & 1 == 0 {
             Shared::At(r.u32()?)
         } else {
@@ -800,6 +813,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
             deformation,
             lost,
             parts,
+            dirt,
         });
     }
     let props = match r.u8()? {
@@ -1001,6 +1015,7 @@ fn resolve(
             lost: c.lost,
             parts: c.parts.clone(),
             effects,
+            dirt: c.dirt,
         });
     }
     let props = match frame.props {
@@ -1083,6 +1098,7 @@ pub fn interpolate(a: &Snapshot, b: &Snapshot, t: f32, seconds: f32) -> Snapshot
                     })
                     .collect(),
                 effects: ca.effects.lerp(&cb.effects, s),
+                dirt: ca.dirt + (cb.dirt - ca.dirt) * s,
             }
         })
         .collect();
@@ -1222,6 +1238,7 @@ pub(crate) mod tests {
             deformation: None,
             lost: [None; 4],
             parts: Vec::new(),
+            dirt: 0.,
             effects: Effects {
                 angular_velocity: Vec3::new(0.1, x, -0.2),
                 speed: x.abs(),
@@ -1354,7 +1371,14 @@ pub(crate) mod tests {
     #[test]
     fn frames_decode_to_the_recorded_state_bit_for_bit() {
         let mut encoder = Encoder::default();
-        let recorded: Vec<Snapshot> = (0..150).map(uneven).collect();
+        let recorded: Vec<Snapshot> = (0..150).map(|n| {
+            let mut sample = uneven(n);
+            if n >= 4 {
+                sample.cars[0].dirt = n as f32 / 256.;
+                sample.cars[1].dirt = 0.125;
+            }
+            sample
+        }).collect();
         let frames: Vec<Vec<u8>> = recorded
             .iter()
             .enumerate()
@@ -1376,6 +1400,8 @@ pub(crate) mod tests {
         assert_eq!(keys, [0, KEY_INTERVAL, 2 * KEY_INTERVAL]);
         // Unchanged geometry, deformation and broken flags are references.
         let parsed: Vec<Frame> = frames.iter().map(|b| decode(b).unwrap()).collect();
+        assert_eq!(frames[0][8], KEY_FRAME); // A clean frame is encoded in the older layout.
+        assert_eq!(frames[KEY_INTERVAL][8], KEY_FRAME | HAS_DIRT);
         assert!(matches!(parsed[1].cars[0].geometry, Shared::At(0)));
         assert!(matches!(parsed[4].cars[1].deformation, Some(Shared::At(3))));
         assert!(matches!(

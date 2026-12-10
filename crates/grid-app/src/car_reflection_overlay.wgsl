@@ -43,7 +43,7 @@ struct OverlayConstants {
     // (strength), MetallicSpecularValues x (tint power) and y (tint scale).
     sun_terms: vec4<f32>,
     // MetallicSpecularValues z (falloff), the program (0 none, 1 paint, 2
-    // window glass, 3 sidewall, 4 tread, 5 disc, 6 matte), the car's dirtLevel, and the
+    // window glass, 3 sidewall, 4 tread, 5 disc, 6 matte), reserved lane, and the
     // cube mode (0 working, 1 legacy packed, 2 GPU-selected).
     sun_program: vec4<f32>,
     // GhostCarValues: x scales the output alpha, z sets how far the glass
@@ -78,6 +78,7 @@ struct OverlayIndices {
     // Binding 16 is the constants array, not an index-table resource.
     unused_16: u32,
     finish_light: u32,
+    vehicle_display: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage> overlay_indices: array<OverlayIndices>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(16) var<storage> overlay_constants: array<OverlayConstants>;
@@ -96,6 +97,7 @@ struct OverlayIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(14) var detail_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(15) var detail_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(17) var finish_light: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(18) var vehicle_display: texture_2d<f32>;
 #ifdef GRID_PAINT_SAVED_BASIS
 #ifdef GRID_PAINT_LOW_BANK
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var paint_normal: texture_2d<f32>;
@@ -217,6 +219,17 @@ fn finish_light_row(index: u32, row: i32) -> vec4<f32> {
         finish_light_word(index, 4 * row + 2),
         finish_light_word(index, 4 * row + 3),
     );
+}
+
+// Exact f32 words, like FINISH_LIGHT. Row zero stores the track tint.
+fn vehicle_display_word(index: u32, column: u32, row: u32) -> f32 {
+    let at = vec2i(i32(column), i32(row));
+#ifdef BINDLESS
+    let texel = textureLoad(bindless_textures_2d[index], at, 0);
+#else
+    let texel = textureLoad(vehicle_display, at, 0);
+#endif
+    return bitcast<f32>(pack4x8unorm(texel));
 }
 
 // The sun's shadow at the fragment, 1 when lit or when no sun casts.
@@ -353,12 +366,27 @@ fn fragment(
     let program = sun_program.y;
     let window = program == 2.0;
     let standard_surface = program >= 3.0;
-    // The overlay instance belongs to one rigid disc and carries its wheel's
-    // positive part state independently of the shared material and atlas.
+    // The car and optional disc wheel are instance data: two cars with the
+    // same material/LOD do not share dirt or temperatures.
     var emission = 0.0;
+    var dirt = 0.0;
+#ifdef BINDLESS
+    let display_index = ix.vehicle_display;
+#else
+    let display_index = 0u;
+#endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    if k.has_disc_emissive > 0.0 {
-        emission = bitcast<f32>(mesh[in.instance_index].tag);
+    let tag = mesh[in.instance_index].tag;
+    let car_row = tag >> 3u;
+    let disc_wheel = tag & 7u;
+    // Glazing needs its own authored dust mask; the opaque finish texture
+    // cannot supply that input.
+    if car_row > 0u && !window {
+        dirt = vehicle_display_word(display_index, 0u, car_row) *
+            vehicle_display_word(display_index, 3u, 0u);
+        if disc_wheel > 0u && k.has_disc_emissive > 0.0 {
+            emission = vehicle_display_word(display_index, disc_wheel, car_row);
+        }
     }
 #endif
     var detail = vec4f(0.0);
@@ -435,9 +463,10 @@ fn fragment(
             shadow = max(sun_shadow(in, geometric, authored && paint.x > 0.0 && !window), ghost.w);
         }
     }
-    // Dust: the packed map's red times the dirt level (white for glass, whose
-    // dust map is not bound); half a layer removes the reflection.
-    let dust_gate = saturate(1.0 - 2.0 * m1.r * sun_program.z);
+    // Dust: the packed map's red times the dirt level; half a layer removes
+    // the reflection. The legacy glass overlay stays clean without its mask.
+    let dust_amount = m1.r * dirt;
+    let dust_gate = saturate(1.0 - 2.0 * dust_amount);
     // The paint program: the packed map's alpha gates the weight, its green
     // occludes the environment, and the sun's shadow darkens it.
     if paint.x > 0.0 {
@@ -497,6 +526,14 @@ fn fragment(
             metal_weight = saturate(pow(lr, sun_terms.z) * gate);
             metal_tint = source_light.sun.rgb * (albedo * sun_terms.w + 0.5) * metal;
             highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
+        }
+        if dust_amount > 0.0 {
+            let tint = vec3f(
+                vehicle_display_word(display_index, 0u, 0u),
+                vehicle_display_word(display_index, 1u, 0u),
+                vehicle_display_word(display_index, 2u, 0u),
+            );
+            diffuse = mix(diffuse, tint * diffuse_light * ao, dust_amount);
         }
         if scratched > 0.0 {
             diffuse = mix(diffuse, detail.rgb * diffuse_light * ao, scratched);

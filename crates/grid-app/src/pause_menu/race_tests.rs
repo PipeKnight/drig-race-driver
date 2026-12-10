@@ -191,7 +191,7 @@ pub(crate) fn race_app_on(route: grid_tools::route::Route, models: &[&str], laps
 }
 
 /// FNV-1a over every car's vehicle and physical words (as grid-opponent-race
-/// prints), plus the lap, event clock, race, props and race manager records.
+/// prints), display dirt, and the lap, event clock, race, props and race manager records.
 pub(crate) fn digest(app: &App) -> (Vec<u64>, String) {
     let d = app.world().resource::<Driving>();
     let o = d.opponents.as_ref().unwrap();
@@ -200,7 +200,13 @@ pub(crate) fn digest(app: &App) -> (Vec<u64>, String) {
         .map(|c| {
             let owner = &c.state.car.owner;
             let mut hash = 0xcbf2_9ce4_8422_2325u64;
-            for &word in owner.vehicle.iter().chain(&owner.physical) {
+            for word in owner
+                .vehicle
+                .iter()
+                .chain(&owner.physical)
+                .copied()
+                .chain([c.dirt().to_bits()])
+            {
                 hash = (hash ^ u64::from(word)).wrapping_mul(0x100_0000_01b3);
             }
             hash
@@ -372,6 +378,7 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
             );
             // The attempt really left damage, contacts or broken props behind.
             assert!(damaged || props > 0 || car_contacts > 0);
+            assert!(d.runtime.dirt() > 0.);
             assert!(o.flags.as_ref().unwrap().raised().0);
             assert_ne!(digest(&app), start);
         }
@@ -415,6 +422,8 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
             // The restart frame's own tick already ran (one countdown tick).
             assert_eq!(d.runtime.ticks, 1);
             let o = d.opponents.as_ref().unwrap();
+            assert_eq!(d.runtime.dirt(), 0.);
+            assert!(o.multi.cars.iter().skip(1).all(|car| car.dirt() == 0.));
             assert_eq!(o.flags.as_ref().unwrap().raised(), (false, false));
             assert!(!o.yellow_flag);
         }

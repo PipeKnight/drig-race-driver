@@ -12,6 +12,7 @@ pub struct Surfaces {
     physical: Vec<grid_world::contact_rows::Material>,
     sheets: Vec<bool>,
     names: Vec<Option<String>>,
+    dirt: Vec<f32>,
 }
 
 impl Surfaces {
@@ -22,6 +23,7 @@ impl Surfaces {
         let document = binxml::read(bytes)?;
         let materials = surface::read(&document)?;
         let keys = materials.iter().map(|m| m.code).collect();
+        let dirt = materials.iter().map(|m| m.vehicle_dirt_rate).collect();
         let names = materials
             .iter()
             .map(|m| m.mechanics.as_ref().map(|s| s.name.to_owned()))
@@ -92,7 +94,13 @@ impl Surfaces {
             physical,
             sheets,
             names,
+            dirt,
         })
+    }
+
+    /// MUD component rate indexed by the same selected surface as wheel +C0.
+    pub(crate) fn vehicle_dirt_rate(&self, token: u32) -> f32 {
+        token.checked_sub(1).and_then(|i| self.dirt.get(i as usize)).copied().unwrap_or(0.)
     }
 
     /// Mechanics record name for a wheel contact token (wheel+C0, index+1).
@@ -185,6 +193,9 @@ mod tests {
     fn purchased_materials_without_mechanics_read_the_initializer_record() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let s = Surfaces::read(&grid_formats::game_fs::read(root.join("surface_materials.xml")).unwrap()).unwrap();
+        assert_eq!(s.dirt.len(), 89);
+        assert_eq!(s.dirt.iter().filter(|&&rate| rate > 0.).count(), 43);
+        assert_eq!(s.dirt.iter().copied().fold(0., f32::max), 0.05);
         for code in [*b"WARN", *b"RESE", *b"RESD", *b"UNRE", *b"FBND"] {
             let (index, m) = s.contact(code).unwrap();
             assert_eq!(s.code(index as u32 + 1), Some(code));

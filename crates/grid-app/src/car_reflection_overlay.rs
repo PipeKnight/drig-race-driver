@@ -36,7 +36,7 @@
 //! the part's own specular, which is turned off when its overlay is made.
 //!
 //! The paint program's gates (docs/CAR_REFLECTIONS.md 4.2): dust from the
-//! packed map's red times [`DIRT_LEVEL`], the scratch and damage gates from
+//! packed map's red times the per-car dirt level, the scratch and damage gates from
 //! the saved vertex colour (`car_materials::shader_controls`, carried as the
 //! mesh's second UV set), and [`GHOST`]. The window glass program raises the
 //! pane's alpha by its reflection and highlight. Lamp glass and untuned glass
@@ -65,6 +65,10 @@ const SHADER: Handle<Shader> = uuid_handle!("6f1c2d8a-41b7-4f0e-9a53-2c7e1b9d4a6
 const CUBE_TRANSFER: Handle<Shader> = uuid_handle!("3457ba41-6002-4661-922c-fcf691de2828");
 /// The live timeline finish light, shared by every overlay ([`finish_light_image`]).
 const FINISH_LIGHT: Handle<Image> = uuid_handle!("b6e1f0a4-7c2d-4e59-8a13-5d9c0f2e7b48");
+const VEHICLE_DISPLAY: Handle<Image> = uuid_handle!("b8790e83-e19f-49ff-83f0-36df026d286e");
+const DISPLAY_ROW_WORDS: usize = 5;
+const DISPLAY_ROW_BYTES: usize = DISPLAY_ROW_WORDS * size_of::<f32>();
+const DISPLAY_ROWS: usize = 256; // The replay format supports at most 255 cars.
 
 /// A car material's saved reflection controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -435,12 +439,6 @@ impl Controls {
 /// x < 1). The port has no faded car (its reset ghost is collision-only), so
 /// every car draws with the initial value.
 pub const GHOST: Vec4 = Vec4::new(1., 1., 1., 0.);
-
-/// The paint programs' `dirtLevel`. The original raises it from each
-/// surface's `dirtbuildup` (surface_materials.xml) and carries it between
-/// career events (`max_maintained_dirt`); the per-frame writer is not traced,
-/// so every car starts and stays clean (0, docs/CAR_REFLECTIONS.md 4.2).
-pub const DIRT_LEVEL: f32 = 0.;
 
 /// How a reflecting car material responds.
 #[derive(Clone, Debug)]
@@ -865,11 +863,13 @@ pub struct Overlay {
     /// `source_light` when `source_light.back.w` marks it timeline-driven.
     #[texture(17)]
     finish_light: Handle<Image>,
+    #[texture(18)]
+    vehicle_display: Handle<Image>,
     paint: Vec4,
     /// `SpecularValues` x, y and `MetallicSpecularValues` x, y.
     sun_terms: Vec4,
-    /// The metallic falloff, the program (0 none, 1 paint, 2 glass) and
-    /// the dirt level.
+    /// The metallic falloff, program (0 none, 1 paint, 2 glass), reserved
+    /// lane and cube mode.
     sun_program: Vec4,
     /// `GhostCarValues`.
     ghost: Vec4,
@@ -1115,6 +1115,12 @@ pub fn install(
     }
     let light = app.world().get_resource::<SourceFinishLight>().copied().unwrap_or_default();
     app.world_mut().resource_mut::<Assets<Image>>().insert(FINISH_LIGHT.id(), finish_light_image(&light))?;
+    let dust = source_route.and_then(|(root, route)| {
+        dust_colour(root, route)
+            .inspect_err(|error| eprintln!("vehicle_display dirt tint unavailable: {error}"))
+            .ok()
+    });
+    app.world_mut().resource_mut::<Assets<Image>>().insert(VEHICLE_DISPLAY.id(), vehicle_display_image(dust))?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -1128,7 +1134,7 @@ pub fn install(
             PostUpdate,
             (
                 follow,
-                update_disc_heat.after(follow),
+                publish_vehicle_display,
                 follow_bounds.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
                 .in_set(Systems)
@@ -1173,21 +1179,65 @@ fn disc_emission(kelvin: f32) -> f32 {
     }
 }
 
-fn update_disc_heat(
+fn dust_colour(root: &std::path::Path, route: &grid_tools::route::Route) -> Result<Srgba, Box<dyn std::error::Error>> {
+    let bytes = grid_formats::game_fs::read(root.join(route.track_file("mud.xml")))?;
+    let mud = grid_formats::binxml::read(&bytes)?;
+    let encoded = mud.elements.iter()
+        .find(|row| row.name == "MUD")
+        .and_then(|row| row.attributes.iter().find(|(key, _)| *key == "dirtcolour"))
+        .map(|&(_, value)| value)
+        .ok_or("track's MUD dirtcolour is absent")?;
+    Ok(Srgba::hex(encoded)?)
+}
+
+fn display_words(bytes: &mut [u8], words: [f32; DISPLAY_ROW_WORDS]) {
+    for (out, word) in bytes.as_chunks_mut::<{ size_of::<f32>() }>().0.iter_mut().zip(words) {
+        *out = word.to_le_bytes();
+    }
+}
+
+fn vehicle_display_image(dust: Option<Srgba>) -> Image {
+    let mut bytes = vec![0; DISPLAY_ROWS * DISPLAY_ROW_BYTES];
+    if let Some(dust) = dust {
+        display_words(&mut bytes[..DISPLAY_ROW_BYTES], [dust.red, dust.green, dust.blue, 1., 0.]);
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: DISPLAY_ROW_WORDS as u32, height: DISPLAY_ROWS as u32, depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        bytes,
+        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+}
+
+fn publish_vehicle_display(
     driving: Option<Res<crate::Driving>>,
-    mut discs: Query<(&DiscWheel, &mut bevy::mesh::MeshTag), With<OverlayOf>>,
+    replay: Option<Res<crate::replay::Replay>>,
+    mut images: ResMut<Assets<Image>>,
+    mut data: Local<Vec<u8>>,
 ) {
-    let temperatures = |car| {
-        let driving = driving.as_deref()?;
-        let runtime = match car {
-            0 => &driving.runtime,
-            k => driving.opponents.as_ref()?.multi.cars.get(k)?,
-        };
-        Some(runtime.brake_temperatures())
-    };
-    for (disc, mut tag) in &mut discs {
-        let emission = temperatures(disc.car).map_or(0., |wheels| disc_emission(wheels[disc.wheel]));
-        tag.set_if_neq(bevy::mesh::MeshTag(emission.to_bits()));
+    let shown = replay.as_deref().and_then(|r| r.session.as_ref()?.shown.as_ref());
+    data.resize((DISPLAY_ROWS - 1) * DISPLAY_ROW_BYTES, 0);
+    for (car, bytes) in data.as_chunks_mut::<DISPLAY_ROW_BYTES>().0.iter_mut().enumerate() {
+        let runtime = driving.as_deref().and_then(|d| match car {
+            0 => Some(&d.runtime),
+            k => d.opponents.as_ref()?.multi.cars.get(k),
+        });
+        let dirt = shown.map_or_else(
+            || runtime.map_or(0., |r| r.dirt()),
+            |snapshot| snapshot.cars.get(car).map_or(0., |r| r.dirt),
+        );
+        let [a, b, c, d] = runtime.map_or([0.; 4], |r| r.brake_temperatures().map(disc_emission));
+        display_words(bytes, [dirt, a, b, c, d]);
+    }
+    if images.get(&VEHICLE_DISPLAY).and_then(|image| image.data.as_ref())
+        .is_some_and(|bytes| bytes[DISPLAY_ROW_BYTES..] != data[..])
+        && let Some(mut image) = images.get_mut(&VEHICLE_DISPLAY)
+        && let Some(bytes) = image.data.as_mut()
+    {
+        bytes[DISPLAY_ROW_BYTES..].copy_from_slice(&data);
     }
 }
 
@@ -1313,6 +1363,8 @@ fn follow(
             Has<crate::car_batch::LodPart>,
             Option<&crate::car_batch::Batch>,
             Option<&DiscWheel>,
+            Has<crate::MovingPart>,
+            Option<&crate::OpponentPart>,
         ),
         Without<OverlayOf>,
     >,
@@ -1336,7 +1388,9 @@ fn follow(
     }
     todo.sort_unstable();
     todo.dedup();
-    for (entity, material, mesh, layers, existing, original, loose_low, batch, disc_wheel) in parts.iter_many(&todo) {
+    for (entity, material, mesh, layers, existing, original, loose_low, batch, disc_wheel, moving, opponent)
+        in parts.iter_many(&todo)
+    {
         // A cracked pane's material is a copy of its intact one with the
         // crack map (damage_parts).
         let source = original.map_or(material.id(), |o| o.0.id());
@@ -1420,6 +1474,7 @@ fn follow(
                     )),
                     detail_map,
                     finish_light: FINISH_LIGHT,
+                    vehicle_display: VEHICLE_DISPLAY,
                     // Glass takes only the floors (its occlusion term has no
                     // map, so only the shadow floor acts).
                     paint: controls.paint.map_or(
@@ -1439,7 +1494,7 @@ fn follow(
                             (Some(_), Some(_)) => 1.,
                             (Some(_), None) => 2.,
                         }, SourceSurface::program),
-                        DIRT_LEVEL,
+                        0.,
                         cube.cube_mode() as f32,
                     ),
                     ghost: GHOST,
@@ -1481,12 +1536,16 @@ fn follow(
                 child
             }
         };
-        // Wheel-relative parts stay loose at every LOD (car_batch).
-        if let Some(wheel) = disc_wheel.filter(|_| disc) {
-            commands.entity(child).insert((*wheel, bevy::mesh::MeshTag(0)));
-        } else if existing.is_some() {
-            commands.entity(child).remove::<(DiscWheel, bevy::mesh::MeshTag)>();
-        }
+        // The material can be shared across cars. The instance selects its
+        // display row regardless of its LOD, livery, or body batching.
+        let car = batch.map(|part| part.car).or_else(|| opponent.map(|part| part.car))
+            .or_else(|| moving.then_some(0));
+        let wheel = disc_wheel.filter(|_| disc);
+        let tag = car.filter(|&car| car < DISPLAY_ROWS - 1).map_or(0, |car| {
+            ((car as u32 + 1) << 3) | wheel.filter(|wheel| wheel.car == car)
+                .map_or(0, |wheel| wheel.wheel as u32 + 1)
+        });
+        commands.entity(child).insert(bevy::mesh::MeshTag(tag));
     }
 }
 
@@ -1818,7 +1877,7 @@ mod tests {
         };
         let paint = overlay(parts[0].0);
         assert_eq!(paint.sun_terms, Vec4::new(35.65, 1.16, 14.16, 1.2));
-        assert_eq!(paint.sun_program, Vec4::new(0.25, 1., DIRT_LEVEL, 0.));
+        assert_eq!(paint.sun_program, Vec4::new(0.25, 1., 0., 0.));
         assert_eq!(paint.ghost, GHOST);
         assert_eq!(base(&parts[0].1), (0., 0., 0.));
         // Glass: program 2 and only the floors in the paint vector.

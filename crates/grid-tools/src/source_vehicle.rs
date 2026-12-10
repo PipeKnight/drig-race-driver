@@ -48,6 +48,8 @@ pub struct Runtime {
     cache: rectangle_cull::Cache,
     pair: [usize; 2],
     pub ticks: u64,
+    /// Display-only accumulator copied with the rest of a Flashback checkpoint.
+    dirt: f32,
     /// Fresh body records from the last successful tick; diagnostics only.
     /// Failure preserves this count and reset clears it.
     pub last_body_contacts: usize,
@@ -134,6 +136,35 @@ fn word(b: &[u8], o: usize) -> u32 {
 }
 fn value(b: &[u8], o: usize) -> f32 {
     f32::from_bits(word(b, o))
+}
+
+fn accumulate_dirt(old: f32, delta: f32, vehicle: &[u32], rate: impl Fn(u32) -> f32) -> f32 {
+    let mut total = 0.;
+    for i in 0..4 {
+        let wheel = (0x1990 + i * 0x150) / 4;
+        let omega = f32::from_bits(vehicle[wheel + 0x104 / 4]);
+        if vehicle[wheel + 0xc8 / 4] != 0 && omega.abs() > 1. {
+            total += rate(vehicle[wheel + 0xc0 / 4]);
+        }
+    }
+    (old + (total * 0.25) * delta).clamp(0., 1.)
+}
+
+#[test]
+fn dirt_averages_over_all_four_wheels_and_requires_live_contact_and_spin() {
+    let mut vehicle = vec![0; (0x1990 + 4 * 0x150) / 4];
+    for (i, (omega, present)) in [(2_f32, true), (-7., true), (1., true), (10., false)]
+        .into_iter()
+        .enumerate()
+    {
+        let wheel = (0x1990 + i * 0x150) / 4;
+        vehicle[wheel + 0x104 / 4] = omega.to_bits();
+        vehicle[wheel + 0xc0 / 4] = i as u32 + 1;
+        vehicle[wheel + 0xc8 / 4] = u32::from(present);
+    }
+    let rate = |token| [0., 0.125, 0.375, 0.5, 1.][token as usize];
+    assert_eq!(accumulate_dirt(0., 1., &vehicle, rate), 0.125);
+    assert_eq!(accumulate_dirt(0.9375, 1., &vehicle, rate), 1.);
 }
 /// [`Runtime::ground_below`] on a track.
 fn ground_below(track: &Track, point: [f32; 3]) -> Option<f32> {
@@ -231,6 +262,23 @@ impl Runtime {
     pub fn brake_temperatures(&self) -> [f32; 4] {
         let body = &self.state.car.owner.vehicle;
         std::array::from_fn(|i| f32::from_bits(body[(0x1990 + i * 0x150 + 0x13c) / 4]))
+    }
+
+    pub fn dirt(&self) -> f32 {
+        self.dirt
+    }
+
+    fn accumulate_dirt(&mut self) {
+        // 0x009AC080 reads the selected ray's material only for contacting,
+        // rotating wheels. +C8 is presence in the port; the material key is +C0.
+        // The original uses the variable frame step; the port samples each
+        // committed simulation step to keep replay and Flashback deterministic.
+        self.dirt = accumulate_dirt(
+            self.dirt,
+            DELTA,
+            &self.state.car.owner.vehicle,
+            |token| self.surfaces.vehicle_dirt_rate(token),
+        );
     }
 
     pub fn wheels(&self) -> [WheelPose; 4] {
@@ -519,6 +567,7 @@ impl Runtime {
             cache,
             pair,
             ticks: 0,
+            dirt: 0.,
             last_body_contacts: 0,
             last_active_contacts: 0,
             body_events: None,
@@ -992,7 +1041,9 @@ impl Runtime {
         }
         let impacts = self.impacts();
         let lost = self.detach_wheels(&impacts);
-        self.add_loose_wheels(lost)
+        self.add_loose_wheels(lost)?;
+        self.accumulate_dirt();
+        Ok(())
     }
 
     /// Add the bodies of the wheels `lost` this tick and of the body parts
@@ -1206,6 +1257,7 @@ impl Runtime {
         self.cache = self.initial_cache;
         self.pair_directions = Default::default();
         self.ticks = 0;
+        self.dirt = 0.;
         self.last_body_contacts = 0;
         self.last_active_contacts = 0;
         if let Some(props) = &mut self.props {

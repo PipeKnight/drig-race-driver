@@ -40,6 +40,8 @@ pub struct Material<'a> {
     /// Missing mechanics stays explicit here; contact consumers use
     /// [`Mechanics::initial`], as the original does.
     pub mechanics: Option<Mechanics<'a>>,
+    /// Vehicle dirt task's MUD/wet/dirtbuildup input.
+    pub vehicle_dirt_rate: f32,
 }
 
 /// Source physical-contact coefficients, separate from tyre mechanics.
@@ -301,6 +303,7 @@ pub fn read<'a>(doc: &Document<'a>) -> Result<Vec<Material<'a>>> {
         }
         let code = name.as_bytes().try_into().unwrap();
         let mut found = None;
+        let mut vehicle_dirt_rate = 0.;
         for child in e.children.clone() {
             let m = doc.elements.get(child).ok_or(Error {
                 offset: child,
@@ -312,11 +315,22 @@ pub fn read<'a>(doc: &Document<'a>) -> Result<Vec<Material<'a>>> {
                 }
                 found = Some(mechanics(m)?);
             }
+            if m.name == "MUD"
+                && let Some(wet) = doc
+                    .elements
+                    .get(m.children.clone())
+                    .ok_or(Error { offset: child, message: "mud material child absent" })?
+                    .iter()
+                    .find(|row| row.name == "wet")
+            {
+                vehicle_dirt_rate = number(wet, "dirtbuildup", 0.)?;
+            }
         }
         result.push(Material {
             code,
             physical: physical(e)?,
             mechanics: found,
+            vehicle_dirt_rate,
         });
     }
     if result.is_empty() {

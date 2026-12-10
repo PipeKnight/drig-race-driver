@@ -166,19 +166,22 @@ fn run(app: &mut App, case: &Case, end: u64, mut each: impl FnMut(&App)) {
 }
 
 fn check(case: &Case) {
-    const NOW: u64 = 900;
-    const END: u64 = 1300;
+    // Donington resets during the countdown. Rewind to a point after the
+    // restarted car has reached rolling contact and accumulated dirt.
+    let checks_dirt = case.route == DONINGTON;
+    let now = if checks_dirt { 1700 } else { 900 };
+    let end = now + 400;
     // Reference: the same inputs, never flashed back.
     let mut reference = app_for(case);
-    let mut expected: Vec<Option<(Vec<u64>, String)>> = vec![None; END as usize + 1];
-    run(&mut reference, case, END, |app| {
+    let mut expected: Vec<Option<(Vec<u64>, String)>> = vec![None; end as usize + 1];
+    run(&mut reference, case, end, |app| {
         expected[ticks(app) as usize] = Some(state(app));
     });
     drop(reference);
 
     let mut app = app_for(case);
-    run(&mut app, case, NOW, |_| {});
-    assert_eq!(Some(state(&app)), expected[NOW as usize]);
+    run(&mut app, case, now, |_| {});
+    assert_eq!(Some(state(&app)), expected[now as usize]);
     let checkpoints = flashback(&app).checkpoint_ticks();
     let packed = flashback(&app).checkpoint_packed_bytes();
     eprintln!(
@@ -200,12 +203,12 @@ fn check(case: &Case) {
     // The frame at or before the replay time [D 0x93DDA0]; the stream is cut
     // there.
     let target = jump_in(&mut app);
-    assert!(target < NOW && seconds(target) <= time + 1e-9, "{target} {time}");
+    assert!(target < now && seconds(target) <= time + 1e-9, "{target} {time}");
     assert!(seconds(target + 3) > time, "{target} {time}");
     assert!(app.world().resource::<Driving>().paused);
     assert_eq!(flashback(&app).manager.remaining(), 3);
     eprintln!(
-        "flashback route={} models={:?} drift={} now={NOW} target={target} checkpoints={checkpoints:?}",
+        "flashback route={} models={:?} drift={} now={now} target={target} checkpoints={checkpoints:?}",
         case.route, case.models, case.drift
     );
     if let Some(reset) = case.reset_at {
@@ -214,6 +217,11 @@ fn check(case: &Case) {
     }
     // Exactly the state the race had at that tick.
     assert_eq!(Some(state(&app)), expected[target as usize], "restored at {target}");
+    if checks_dirt {
+        let dirt = app.world().resource::<Driving>().runtime.dirt();
+        assert!(dirt > 0., "no Donington dirt at restored tick {target}");
+        eprintln!("flashback_dirt tick={target} amount={dirt}");
+    }
     let frames = transition(&mut app);
     assert!((180..=190).contains(&frames), "3 x 1 s and 2 frames: {frames}");
     assert!(replay(&app).session.is_none());
@@ -221,14 +229,14 @@ fn check(case: &Case) {
     assert!(ticks(&app) <= target + 1);
     assert_eq!(Some(state(&app)), expected[ticks(&app) as usize]);
     // The same inputs again: every tick equals the race that never flashed back.
-    while ticks(&app) < END {
+    while ticks(&app) < end {
         drive_frame(&mut app);
         let t = ticks(&app);
         assert_eq!(Some(state(&app)), expected[t as usize], "tick {t} after the jump-in to {target}");
     }
     // Recording went on after the cut.
     let r = replay(&app);
-    assert_eq!(r.stream.tick(r.stream.frames().end - 1), END);
+    assert_eq!(r.stream.tick(r.stream.frames().end - 1), end);
 }
 
 /// A Flashback resumes the race tick for tick on circuit `i` of `CIRCUITS`.

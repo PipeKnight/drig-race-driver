@@ -524,6 +524,7 @@ mod tests {
                 lost: [None; 4],
                 parts: Vec::new(),
                 effects: Default::default(),
+                dirt: 0.,
             }],
             props: None,
             shots: Vec::new(),

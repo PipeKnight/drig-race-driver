@@ -402,7 +402,24 @@ The port (F-entry of this change) applies the first three to `carpaint_metallic`
 - Paint: `weight ×= dg·(1 − y)·sat(1.1 − x)`; dg also scales k and the highlight.
   - dg comes from m1.r·`DIRT_LEVEL`, and `DIRT_LEVEL` is 0: the accumulation is not traced, and a car starts clean.
   - AUTHORED: the scratch map (`_main_sc`) is not bound and counts as alpha 1, so scratches show wherever a vertex sets y. No saved paint vertex does.
-  - The `DustColour` albedo tint is not ported; it is 0 at level 0.
+  - The original overlay tested here had no `DustColour` albedo tint.
+
+### Dirt on the authored vehicle finish
+
+The port accumulates display dirt from committed solo and field ticks. A
+wheel contributes its contact material's `MUD/wet/dirtbuildup` when it has a
+valid contact and `abs(spin) > 1`. The per-car mean uses a divisor of four
+and the fixed simulation step. The original applies the same accumulation
+on its variable-frame task. Display dirt does not affect the forces.
+
+The authored body and wheel finish reads the visible car's scalar from the
+shared display texture, multiplies it by that material's packed red, and
+uses the encoded track `dirtcolour` for the albedo mix. The same row carries
+the four separate brake-disc emission values. Race Restart clears the field;
+Flashback restores the accumulated value and resumes it on the new branch.
+The [replay stream](REPLAY.md) stores per-car dirt for playback. Exterior and
+cockpit glazing need their separate authored dust inputs; projected wet mud
+and career carry-over remain separate from this display scalar.
 - Shadow: s = max(shadow, `GHOST.w`) for paint and the front of window glass.
 - Window glass (tuned `carglass`, program 2, intact or cracked) follows the program's alpha with `GHOST` = (1, 1, 1, 0).
   - The part below already holds a·lit + (1 − a)·background. The overlay returns α·(w·env + 0.5·highlight·dg) with keep = clamp((1 − α)/(1 − a), 0, 1).

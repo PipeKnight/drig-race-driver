@@ -1389,6 +1389,7 @@ impl MultiRuntime {
                 car.deformation_registration = Some(registration);
             }
             car.state.car = state;
+            car.accumulate_dirt();
             car.cache = cache;
             if let Some(timed) = timed {
                 car.lap = Some(timed.state);

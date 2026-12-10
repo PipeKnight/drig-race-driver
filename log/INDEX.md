@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1321](F1321.md) | 2026-12-10 | Accumulate vehicle dirt from live wheel contacts |
 | [F1320](F1320.md) | 2026-12-11 | Recover the shared scenery ripple wind publisher |
 | [F1319](F1319.md) | 2026-12-11 | Resolve the projected scenery colour and reflection pass split |
 | [F1318](F1318.md) | 2026-12-11 | Record authored cockpit pane sampling controls and wheel operand replay |

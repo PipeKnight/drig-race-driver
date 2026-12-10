@@ -920,6 +920,7 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
         lost: std::array::from_fn(|k| lost(k).map(Pose::from_mat4)),
         parts,
         effects: effects(runtime),
+        dirt: runtime.dirt(),
     }
 }
 
