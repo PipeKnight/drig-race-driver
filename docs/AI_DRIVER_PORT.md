@@ -248,6 +248,15 @@ Static, read-only. Pseudocode is in the worktree fervent-napier-50814b
     - Route_7 between arcs 573 and 690: in both builds the active line target is 40 m/s, and
       the speed there comes from the slide itself. The port is still 2–3 m/s faster and runs
       about 3 m further left than the original. That gap is not caused by the class.
+    - F1293 [O]: the gap is not the line either. Between arcs 590 and 660 both games run
+      the same slip angle (port 32–37°, original 31–38°), throttle (0.40–0.56) and path radius
+      (43–56 m against 41–61 m), yet the port corners at 0.9–1.4 g where the original manages
+      0.6–0.9 g. The port's request grips in the slide are rear 0.2–1.07 and front 1.0. The
+      original multiplies the same request by a manager factor of at least 1, so the grips
+      cannot explain the extra force. Engine power (catch-up × choreographer, engine +0xE8)
+      differs for some cars, but at matched power the port is still 3.5–4.7 m/s faster (car 3:
+      0.47 and 23.8 m/s against 0.45 and 19.1). The remainder lies in the vehicle's force at
+      large slip, not in the AI.
   - Port: `AiData::load_named` reads the route's class lines under the config class.
   - AUTHORED: if neither the config class nor the track class is listed and the route has an
     all-zero line, the route's first class supplies the data. This covers a car the original

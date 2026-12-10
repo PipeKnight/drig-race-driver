@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1293](F1293.md) | 2026-12-10 | AI line: the Yokohama route_7 drift remainder is vehicle force at large slip |
 | [F1292](F1292.md) | 2026-12-10 | Fix the renumbered AI overtaking and class-key references |
 | [F1291](F1291.md) | 2026-12-10 | AI class brake lines keyed by the config class (drift cars on the lines' own data) |
 | [F1290](F1290.md) | 2026-12-10 | Locate stock Race Day livery labels |
