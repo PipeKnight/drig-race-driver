@@ -209,6 +209,38 @@ pre-Type2 RGB10A2. Tread, disc and the outer pipe, lip and liner remain
 identical in this view. The registered comparison keeps **56/59** with
 the same accepted exceptions. See [F1248](../log/F1248.md).
 
+The selected 260.957 km/h Lacetti frame also confirms the four individual
+colour programs byte-for-byte against the installed shaderpack. S0 uses
+linear minification, magnification and mip filtering, wrap, anisotropy 1
+and zero mip bias for all four draws. Rim and sidewall share the S0 and
+packed texture handles; their packed slots are S2 and S1 respectively.
+The four programs read the same Day texture in S3 (rim), S6 (disc), S4
+(tread) and S2 (sidewall). These are draw-state observations, not proof
+that a particular fragment uses the same mip or has the same owner in
+both renderers.
+
+Before/after draw readbacks now identify the exact native RGB writer on
+**6,910/6,911** projected rim pixels and **2,544/2,545** sidewall pixels:
+each selected draw changes the pixel and its result is present in two
+independent pre-Type2 replays. All six inspected pixels with matched
+Day red belong to their expected native material. Only nine pixels in
+the whole 1280×1024 pre-Type2 buffers disagree between those replays.
+The native light direction and shadow-strength uploads also agree with
+the installed 15:00 timeline, the clock logged by the fixed port fixture.
+
+The live wheel vertex programs also expose a material-state mismatch.
+The installed rim and sidewall vertex programs are byte-identical to
+the bound D3D9 programs. Each outputs `saturate(dirtLevel)` in vertex
+colour Z; the effective c4.x uploads immediately before these draws
+are both **0.3055738**. The sealed port static fixture uses the shared
+clean `DIRT_LEVEL = 0`. In the source the packed map's red lane times
+this level tints the diffuse toward `DustColour` and reduces the
+highlight, metallic or reflection weights where present. An equal
+Day sample therefore does not imply equal wheel inputs. Match the
+observed dirt level and tint for a comparison before attributing the
+whole residual to normals, lighting or a cube. One scalar from a
+single frame does not recover the race's dirt accumulator.
+
 #### Shared lighting implementation and rendered qualification
 
 The shared vehicle finish now selects the model and LOD's linear packed

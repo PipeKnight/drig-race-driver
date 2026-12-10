@@ -69,6 +69,25 @@ This is a geometry witness; 14 high model/LOD slots with `Cabin` have no
 separate front pane from which to derive that boundary. See
 [F1255](../log/F1255.md).
 
+An independent knockout also removes the opaque `interior.fx` sections
+while leaving the other cockpit draws in place. In the Lacetti right
+view all **392** selected front-strip pixels respond to that second
+knockout. In the **3,187**-pixel bright rear opening cohort, **1,609**
+have no such response. The Dodge Charger's right-view response confirms
+the overlap can be tested without a separate front side pane. A visible
+colour difference can include indirect shading, so this test does not
+give the final per-pixel owner. The rear needs both a coverage fallback
+and a separate diagnosis of the bright fallback surface; a mask
+inferred from the colour difference retains bright gaps. See
+[opaque coverage follow-up](../log/F1284.md).
+
+The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
+by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
+`int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
+`interior` and `interior_alpha` groups do not. This metadata establishes a
+source depth-write pass for those variants, but does not establish an
+opaque-interior priority rule for the port's extended head-cam.
+
 ## Mirror
 
 ### What the original does [D]

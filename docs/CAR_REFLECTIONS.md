@@ -189,6 +189,9 @@ An untuned material keeps its saved `SpecularValues` (Lacetti paint 300 / 64, 1.
   - Surfaces carry `dirtbuildup` and `mudbuildup` rates in surface_materials.xml (dry and wet elements; 60 are 0, the others 0.001–0.05).
   - The career carries `max_maintained_dirt`, `max_maintained_scratches` and `max_maintained_dents` between events (0x63D0B0).
   - [I] The level starts at 0 for a fresh car. The per-frame writer that accumulates it, and the scratch writer, are not traced.
+  - [V] On the retained Lacetti/Le Mans trace05 `Present 50484004`, the rim and sidewall draws both receive **0.3055738** at VS c4.x; both exact bound vertex programs pass it as saturated colour Z. The corresponding PS c19/c17 holds **#3B3834** in encoded RGB. See [the registered comparison](TREAD_NORMAL_DETAIL.md#le-mans-daylight-at-260957-kmh). The matched static port fixture has zero dirt, so the trace is also a dirt-response fixture.
+  - [D] `0x006044F0` stages the mud plugin during vehicle finalization: job 9 sets plugin `+0x70` to 2, and `0x0086BBE0` calls its `+0x14` method (`0x008F3520` → `0x00A10B30`) and advances the state to 3 on success. The glass consumer `0x009FE020` reads per-car mud record `+0x10`, selected by cockpit car index, and passes it to `_DustAmount`. It has a separate override for the tint and amount. These edges establish setup and consumption; neither is the accumulator.
+  - [D] The plugin update slot `+0x18` calls `0x008F1780` → `0x00A00780`. It drains the `VehicleMud` message queue, then passes that same record `+0x10` to `0x009EDDD0` for the focused car and other entries. `0x009EDBF0` writes the float to each resolved material `dirtLevel` parameter of the selected LOD. If that entry's `+0x90` reset flag is set, `0x009EDCF0` zeros its scalar and mud-plane weights first. The accumulator still needs tracing through the queue's registered handlers; the publisher does not multiply the level by frame time.
 
 ## 2. The port before this work
 

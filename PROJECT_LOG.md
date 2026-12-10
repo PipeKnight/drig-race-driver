@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1284](log/F1284.md) | 2026-12-10 | Resolve the opaque coverage behind cockpit frame strips |
 | [F1283](log/F1283.md) | 2026-12-10 | Le Mans 24 drive_tick is the track's prop pieces |
 | [F1282](log/F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
 | [F1281](log/F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1227](log/F1227.md) | 2026-12-09 | Cockpit glass slots |
 | [F1226](log/F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
 | [F1225](log/F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
-| [F1224](log/F1224.md) | 2026-12-09 | Autopilot and reference cars get the AI grip inputs (L30) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

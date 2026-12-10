@@ -1233,6 +1233,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00602400	renderer_create_race_passes	func	crates/grid-app/src/car_reflections.rs:55 grid-app::car_reflections::NEAR ; crates/grid-app/src/cockpit.rs:70 grid-app::cockpit::MIRROR_SIZE	docs/CAR_REFLECTIONS.md:13 ; docs/COCKPIT.md:13	F660	[O]	MIRROR_SIZE NEAR car_reflections_NEAR	map, 0x602400). Six cameras draw [`LAYER`], which holds every mesh of the | note: main game/reflections/rear view mirror/env map/far map passes; mirrors width/height/forceBilinear
 0x00602FE0	bind_environment_map	func	crates/grid-app/src/car_reflections.rs:283 grid-app::car_reflections::static_origin ; crates/grid-app/src/dash.rs:327 grid-app::dash::backlight_on	docs/CAR_REFLECTIONS.md:57 ; docs/COCKPIT.md:297	F801 F678 F660	[V]		`_TEnvironmentMap` binds this cube (0x602FE0).
 0x006030F0	race_preregister_updateables	func	crates/grid-app/src/car_reflections.rs:442 grid-app::car_reflections::install_static	docs/CAR_REFLECTIONS.md:57	F801	[O]		`preRegisterRaceUpdateables`, 0x6030F0, makes the same choice).
+0x006044F0	vehicle_finalisation_job	func	not ported	docs/CAR_REFLECTIONS.md:193		[D]		Job 9 enters the mud plugin's initialize transition; not a per-frame dirt update.
 0x00605CB0		func	crates/grid-app/src/track_grade.rs:856 grid-app::track_grade (in draw)	docs/ORIGINAL_POSTPROCESS.md:437				605CB0 seeds the source luminance history with 0.5 in the
 0x00606990	vehicle_controller_enable	func	crates/grid-tools/src/source_vehicle/player_reset.rs:217 grid-tools::source_vehicle::player_reset::controls ; crates/grid-world/src/reset_lines.rs:425 grid-world::reset_lines::controls_off ; crates/grid-app/src/drive_tick.rs:197 grid-app::drive_tick (in drive_tick)	docs/RESET_AND_RESPAWN_RESEARCH.md:111	F762	[V]	controls controls_off	placement (0x606990), whoever drives it.
 0x00606E80	Transmission	func	crates/grid-tools/src/source_vehicle/assists.rs:11 grid-tools::source_vehicle::assists::Transmission	docs/DRIVER_AIDS.md:39 ; docs/DRIVING_ASSISTS_RESEARCH.md:59	F309			Profile option `transmission` (0 automatic, 1 manual). FUN_00606E80 gives
@@ -1965,6 +1966,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0074167D		label	not ported	docs/DONINGTON_ATMOSPHERE.md:55				inside 0x00741520; Private evidence: fog-ghidra01/{74167d,743483}.c.txt; fog-ghidra03/731dfe.c.txt; fog-uniform-aligned01.txt; fog-lane-masks01.txt; fog-pe-strings01.txt. Broad...
 0x00741D70	construct_skid_strip	func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:158		[D]		[D] Pool allocator `7456F0` calls constructor `741D70` once per newly allocated
 0x00741E10	pack_skid_bounds	func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:171		[D]		shared helper `741E10` packs bounds into the packet. The inspected bodies do
+0x007421D0	register_shader_pass_names	func	not ported	docs/COCKPIT.md:84		[D]		note: registers nine pass names by bit index, including reflection (5) and interior_pre_pass (8)
 0x00742510	PostprocessDescriptionApply	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		serializer adapter to destination virtual+40; flag meaning unresolved
 0x00742790	BloomTypedFloatHandler_write	func	not ported	docs/ORIGINAL_POSTPROCESS.md:459	G394	[D]		not a function entry in the master analysis; 0x00742790 pass it to c3. The timeline writes the same slot. The prior
 0x00742B00		func	crates/grid-formats/src/track_lighting.rs:264 grid-formats::track_lighting::ParticleLight	docs/ROAD_MATERIAL_RESPONSE.md:105 ; docs/TYRE_SMOKE_RESEARCH.md:1225				0x742B00; that rounding (under 0.4 %) is not reproduced.
@@ -2922,12 +2924,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008EFA60		func	not ported	docs/RACE_HUD.md:574	F770 F763	[V]		Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
 0x008EFD50		func	not ported	docs/RACE_HUD.md:574	F770	[V]		Boost [D: bind 0x8EFA60, dial start 0x8EFD50]: the only reader copies the player vehicle's +0xDE4
 0x008F1050	incar_plugin_select_lod	func	not ported		F672			Symbols: 7 new rows, 3 updated (0x85D310, 0x862300, 0x862850, 0x848E50, 0x848E40, 0x84A930, 0x84A810, 0x8494C0, 0x8F1050, 0x85E720). | note: gate of the driver LOD pass (plugin +0x70 == 3, 0xDB0201) [D]
+0x008F1780	vehicle_mud_update_dispatch	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Slot +0x18 calls 0x00A00780 on the mud instance at plugin +0x78.
 0x008F1A20		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1186				then `0x8F1A20` stores it). Which shipped file holds it was not traced [open].
 0x008F1A70		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1185				not a function entry in the master analysis; The grid comes from a loaded resource node (`0x8F1A70` checks the node type at `0xD032F8`,
 0x008F1AC0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1183				inverse cell size), bounded by the grid size +0x10; `0x8F1AC0` walks a 10 × 10 hierarchy and
 0x008F2300	shadow_map_grid_query	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1178	F644	[V]		Sampler +4 is `0x740F90`: no ShadowMapPlugin → 1.0; otherwise `0x8F2300(x, z) > 0` → 0.0,
 0x008F2A60		func	not ported	docs/CAR_LOD.md:140 ; docs/COCKPIT.md:414		[V]		characterQuality 0 ("off") loads no driver at all, the player's included (0x8F2A60).
 0x008F2E70		func	not ported	docs/VEHICLE_STATE.md:17				not a function entry in the master analysis; Plugin creation `0x008f2e70` allocates a separate `0x5760`-byte manager and stores its pointer at plugin `+0x7c`. The consumer `0x0064b100` reads count `+0x5...
+0x008F3520	vehicle_mud_finalize	func	not ported	docs/CAR_REFLECTIONS.md:193		[D]		VehicleMudPlugin slot +0x14 initializes the mud instance with its poly-list and debug services.
 0x008F4EE0	CarNodeFindExactName	func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md	G376	[D]		case-sensitive full name; current then sibling recursion then child
 0x008F4F30	update_model_lod_nodes	func	crates/grid-app/src/car_batch.rs:35 grid-app::car_batch ; crates/grid-app/src/camera.rs:2003 grid-app::camera::hides_player_model ; crates/grid-app/src/player_view_visibility.rs:2 grid-app::player_view_visibility	docs/CAMERA_VIEWS.md:467 ; docs/CAR_LOD.md:76	F708 G240	[O]		The original switches a car's level within one frame (0x8F4F30). Here a
 0x008F5680	car_window_state	func	crates/grid-app/src/damage_parts.rs grid-app::damage_parts::cockpit_hidden (state 2 = smashed)	docs/COCKPIT.md		[D]		window table of the car-damage object: count +0x38BC, 12-byte {part, state, counter} entries from +0x38C0; returns the part's state or 0; state 2 smashed [I: AUDIO_RESEARCH 17.2 message types]
@@ -3566,6 +3570,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009EC950		func	not ported	docs/MECHANICAL_DAMAGE.md:171	F339	[D]		State 5 is written only by 9EC950, which applies the id list at parts +890 (u32 ids, count at +A0). That
 0x009EC9B0	decide	func	crates/grid-tools/src/loose_parts.rs:308 grid-tools::loose_parts::wheels_to_detach ; crates/grid-tools/src/source_vehicle.rs:1113 grid-tools::source_vehicle::parts ; crates/grid-app/src/damage_parts.rs:7 grid-app::damage_parts	docs/MECHANICAL_DAMAGE.md:25 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:173 ; docs/WHEEL_DETACHMENT.md:38	F565 F563 F346	[D]	PARTS parts step wheels_to_detach	of 9EC9B0 with the car's NED PARTS levels; a part reacts when one tick's | note: merge retained theirs comment: The car's parts object: zone totals and part states (9EC9B0). | note: merge retained additional port provenance: crates/grid-app/src/damage_parts.rs:7 grid-app::damage_parts
 0x009ECBF1		label	not ported	docs/WHEEL_DETACHMENT.md:40				inside 0x009EC9B0; While parts +7BF1 is 0, for each wheel `+1C3C × S < zone` sets car byte +22E4 + i once (9ECBF1..9ECC96).
+0x009EDBF0	vehicle_mud_write_lod_parameters	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Writes dirtLevel and mud controls through the parameter IDs collected for the selected LOD.
+0x009EDCF0	vehicle_mud_reset_record	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Zeros per-car dirt at +0x10 and mud-plane weights at +0x70.
+0x009EDDD0	vehicle_mud_publish_record	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Selects the current graphical car and LOD; maps plane vectors before publishing.
 0x009EE360		func	not ported	docs/BODY_SLEEPING.md:177				+0x710 is set and when +0x640 is nonzero, it takes car 9EE380(0), then walks the cars with 9EE360
 0x009EE370		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:166				frame time to +0xD28 and walks the vehicles (0x9AD030 / 0x9EE370, skipping one with +0x6C
 0x009EE380		func	not ported	docs/RACE_HUD.md:979 ; docs/VEHICLE_STATE.md:31 ; docs/BODY_SLEEPING.md:177	F1094 F826	[I]		| 162 | front end/HUD | **Left open by the hud series (F826, 2026-11); narrowed by F1094.** Post-race stats screen: the replay camera switch between pages (0...
@@ -3599,7 +3606,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009FBCB3		label	not ported	docs/MECHANICAL_DAMAGE.md:61				inside 0x009FA6E0; per-wheel wobble angle +3D0 (car D1C0 + 0x18·wheel) is read by 9FBCB3 in the wheel presentation.
 0x009FDE40	interior_update	func	crates/grid-app/src/dash.rs:518 grid-app::dash::feed	docs/CAMERA_VIEWS.md:419 ; docs/COCKPIT.md:262	F630	[D]	dash_feed feed	fed from the player's car while the cockpit is shown (0x9FDE40, feeder | note: per frame: if +0x50 every display slot4(dt) [D]
 0x009FDEF0	interior_set_active	func	crates/grid-app/src/camera.rs:1796 grid-app::camera::OwnCar	docs/CAMERA_VIEWS.md:297				0x9FDEF0; docs/CAMERA_VIEWS.md "Own car per view").
-0x009FE020		func	not ported	docs/FIDELITY_BACKLOG.md:215 ; docs/COCKPIT.md:45 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:346		[I]		| 155 | graphics/car | **Owner question (2026-11-27).** Dirt and dust do not build up on the car during a race: windscreen, windows and paint stay clean. The...
+0x009FE020	cockpit_glass_publish_dust_and_cracks	func	not ported	docs/CAR_REFLECTIONS.md:193 ; docs/COCKPIT.md:45 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:346		[D]		Reads per-car mud record +0x10 for _DustAmount; publishes dust and crack inputs to the available glass and mirror slots.
 0x009FE6A0	interior_set_backlight	func	crates/grid-app/src/dash.rs:338 grid-app::dash::backlight	docs/COCKPIT.md:290	F678	[D]	backlight	interior_set_backlight (0x9FE6A0): on a change, each backlight shader's | note: EmissiveMapScale of backlight shaders = +0x184 (on) or PSSG value (off) [D]
 0x009FEC70		func	not ported	docs/CONTACT_PREPARATION.md:19 ; docs/DEFORMATION_CONSTRUCTION.md:13 ; docs/DEFORMATION_GRID.md:69				The bounds candidate remains explicitly highLOD LOD1 excluding the aerial. The whole original probe executes `9A2E30 -> 9A2A70 -> 9FED60`, including reached ...
 0x009FED60		func	not ported	docs/DEFORMATION_CONSTRUCTION.md:17 ; docs/DEFORMATION_SOURCE_INITIALIZATION.md:9	F255			The bounds candidate remains explicitly highLOD LOD1 excluding the aerial. The whole original probe executes `9A2E30 -> 9A2A70 -> 9FED60`, including reached ...
@@ -3609,6 +3616,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009FFE7D		label	not ported	docs/AUDIO_RESEARCH.md:909				inside 0x009FF4F0; 43BB10, 43BF50, 9FFE7D..A00123. GRID was not launched.
 0x009FFEA0		label	not ported	docs/AUDIO_RESEARCH.md:915		[O]		inside 0x009FF4F0; code calls it at 9FFEA0 and A00123 with a part index and the part's record (+0x50 / a
 0x00A00123		label	not ported	docs/AUDIO_RESEARCH.md:915		[O]		inside 0x009FF4F0; code calls it at 9FFEA0 and A00123 with a part index and the part's record (+0x50 / a
+0x00A00780	vehicle_mud_update_and_publish	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Drains VehicleMud messages, handles pending resets, and publishes the per-car dirt and mud records.
 0x00A00960		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:560				| Virtual_Performance | 0x405C30 reads the `ai_driver` database field (1.0 for the human). 0x5F9xxx passes it per car to 0xA00960, which stores `0.01·VP + 0....
 0x00A00AE0		func	not ported	docs/CAR_MANAGER.md:22 ; docs/FORCE_FEEDBACK.md:72	F598	[D]		The car manager (`A00AE0`, every physics step, also `98D7C0`) builds a 0x210-byte snapshot for
 0x00A00B39		label	not ported	docs/WHEEL_DETACHMENT.md:68				inside 0x00A00AE0; | 7EA1F1 | 7E9D60 (called from 98D7E5, A00B39) | copies the flag into a per-wheel record +6C | not identified, not ported |
@@ -5130,6 +5138,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CE96B0		vtable	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:50				| 0x00872580 | `update_task_tick` | Update-task tick (vtable 0xCE96B0). |
 0x00CE97B4		global	not ported	docs/RACE_RULES_RESEARCH.md:162		[V]		chequered_flag (0xCE97B4–0xCE97D0, 0xD10A30).
 0x00CE97D0		global	not ported	docs/RACE_RULES_RESEARCH.md:162		[V]		chequered_flag (0xCE97B4–0xCE97D0, 0xD10A30).
+0x00CE985C	shader_pass_name_interior_prepass	global	not ported	docs/COCKPIT.md:84		[D]		note: interior_pre_pass literal registered by 0x007421D0
 0x00CE9A88		vtable	not ported	docs/REPLAY.md:208	F803	[D]		(0xCB0D38) with 50 slots of 0x30 bytes, vtable 0xCE9A88. Its write 0x68A580 copies each
 0x00CE9D74		vtable	not ported	docs/DEMOLITION_DERBY.md:36				Derby manager.** 0x668820 (vtable 0xCE9D74) at race +0x23E8 holds its settings at +0x20.
 0x00CE9EA8		vtable	not ported	docs/SPEECH_CAREER_PARAMETERS.md:43				E = the event run (M vf 0x80). Vtable 0xCE9EC0 (interface at E+0x38: 0xCE9EA8). Fields used:
@@ -5169,6 +5178,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CF2364	lighting_key_shadow_strength	global	not ported	docs/SOURCE_SKY_LIGHTING.md:116		[D]		Dispatcher labels0x00743550 (`lighting_uniform_back_colour`) and0x0074369C (`lighting_uniform_ambient_colour`) read the same owner backRGB/ambientRGB; backW ...
 0x00CF2838		global	not ported	docs/ORIGINAL_POSTPROCESS.md:311				0x00CF2838 and storage parameter+0x24. Its reader0x0086AB10 calls _atof then
 0x00CF29B8	vehicle_interior_plugin_vtable	vtable	not ported					note: slot5 0x8F21D0 load, slot6 0x8F1680 update, slot7 0x8F16A0 unload [D]
+0x00CF2AEC	vehicle_mud_plugin_vtable	vtable	not ported	docs/CAR_REFLECTIONS.md:193		[D]		Slot +0x14 = 0x008F3520 (finish initialization); +0x18 = 0x008F1780 (forwards float to the instance at +0x78).
 0x00CF2B14		vtable	not ported	docs/TYRE_SMOKE_RESEARCH.md:1180				`0x8F2300` (ShadowMapPlugin, static instance `0xE3B9A0`, vtable `0xCF2B14`): returns 0 unless
 0x00CF2B64		vtable	not ported	docs/TYRE_SMOKE_RESEARCH.md:1173				`0xCF2B64`) at +0x144, vtable `0xCF2030`. Resource callback `0x737D20` passes its address to
 0x00CF3048	lighting_uniform_name_back_colour	global	not ported	docs/SOURCE_SKY_LIGHTING.md	G330	[D]		Literal backlightColour in hash-pinned unpacked PE.
