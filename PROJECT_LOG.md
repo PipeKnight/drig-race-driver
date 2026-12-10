@@ -199,6 +199,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1249](log/F1249.md) | 2026-12-10 | Enhanced lamp, window and cabin optics read one shared timeline light |
 | [F1248](log/F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
 | [F1247](log/F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 | [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
@@ -258,7 +259,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1192](log/F1192.md) | 2026-12-08 | Soak memory cap raised to 6144 MB by owner decision |
 | [F1191](log/F1191.md) | 2026-12-08 | Shared timeline buffers for cloth, cockpit, decals, crowd and fog |
 | [F1190](log/F1190.md) | 2026-12-08 | Soak and perf logs print process memory per window |
-| [F1189](log/F1189.md) | 2026-12-08 | Cheaper dynamic car reflections and the discrete-GPU default |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

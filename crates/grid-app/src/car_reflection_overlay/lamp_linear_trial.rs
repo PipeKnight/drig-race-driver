@@ -39,6 +39,11 @@ pub(crate) mod encoded_lamp_owner;
 pub(crate) mod day_mask;
 
 const SHADER: Handle<Shader> = uuid_handle!("e58fa70d-5b13-422a-9c55-7134a9eb2be5");
+/// The timeline light and the cabin's timeline fog, shared by every authored
+/// optics material (see [`shared_light_bytes`]).
+const SHARED_LIGHT: Handle<Image> = uuid_handle!("3f6c2b8e-9d41-4a7f-b2e5-0c8d7a16e953");
+/// Texels of [`SHARED_LIGHT`]: four light rows, the fog colour row and the fog range row.
+const SHARED_LIGHT_TEXELS: u32 = 24;
 const CUTOFF: f32 = (127.0_f32 / 255.0).next_up();
 const SAVED_NORMAL: MeshVertexAttribute =
     MeshVertexAttribute::new("LampSavedNormal", 0x4c50_4e4d, VertexFormat::Float32x3);
@@ -256,7 +261,7 @@ impl Settings {
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[data(50, Parameters, binding_array(101))]
-#[bindless(index_table(range(50..60), binding(100)))]
+#[bindless(index_table(range(50..61), binding(100)))]
 #[bind_group_data(OpticsPipelineKey)]
 pub struct LampOptics {
     #[texture(51, dimension = "cube")]
@@ -273,6 +278,10 @@ pub struct LampOptics {
     packed_cube: Option<Handle<Image>>,
     #[texture(59)]
     packed_validity: Option<Handle<Image>>,
+    /// Always [`SHARED_LIGHT`]. The shader reads it when `parameters.light`
+    /// carries the timeline marker.
+    #[texture(60)]
+    shared_light: Handle<Image>,
     parameters: Parameters,
 }
 
@@ -476,6 +485,10 @@ pub(super) fn install(
         }
         Err(error) => return Err(error),
     };
+    let light = app.world().get_resource::<SourceFinishLight>().copied().unwrap_or_default();
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .insert(SHARED_LIGHT.id(), shared_light_image(&light, static_fog))?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -517,6 +530,36 @@ pub(super) fn install(
     Ok(())
 }
 
+/// The light every timeline material carries in place of the live one:
+/// `back.w` marks it, and the shader then reads [`SHARED_LIGHT`].
+fn timeline_marker() -> SourceFinishLight {
+    SourceFinishLight { back: Vec4::W, ..Default::default() }
+}
+
+/// [`SHARED_LIGHT`]'s bytes: the light's sixteen floats as in the overlay's
+/// finish light, then the cabin fog colour (colour x brightness, density cap)
+/// and its range (reciprocal distance), zero without fog. One float per
+/// `Rgba8Unorm` texel, rebuilt exactly by the shader.
+fn shared_light_bytes(light: &SourceFinishLight, fog: Option<Fog>) -> Vec<u8> {
+    let colour = fog.map_or(Vec4::ZERO, |fog| {
+        (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.density_cap)
+    });
+    let range = Vec4::new(fog.map_or(0., |fog| fog.distance.recip()), 0., 0., 0.);
+    let mut bytes = super::finish_light_bytes(light);
+    bytes.extend(colour.to_array().into_iter().chain(range.to_array()).flat_map(f32::to_le_bytes));
+    bytes
+}
+
+fn shared_light_image(light: &SourceFinishLight, fog: Option<Fog>) -> Image {
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: SHARED_LIGHT_TEXELS, height: 1, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        shared_light_bytes(light, fog),
+        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync(
     mut commands: Commands,
@@ -547,8 +590,11 @@ fn sync(
     mut changed: MessageWriter<AssetEvent<Material>>,
     mut images: ResMut<Assets<Image>>,
     mut image_events: MessageReader<AssetEvent<Image>>,
-    mut window_images: Local<HashMap<AssetId<Image>, Handle<Image>>>,
-    mut cabin_images: Local<HashMap<AssetId<Image>, Handle<Image>>>,
+    (mut window_images, mut cabin_images, mut shared_written): (
+        Local<HashMap<AssetId<Image>, Handle<Image>>>,
+        Local<HashMap<AssetId<Image>, Handle<Image>>>,
+        Local<Vec<u8>>,
+    ),
 ) {
     for event in image_events.read() {
         if let AssetEvent::Modified { id } | AssetEvent::Removed { id } = event {
@@ -567,6 +613,20 @@ fn sync(
             timeline.fog(time)
         })
         .or(config.static_fog);
+    // A timeline light (and the cabin fog on the same clock) goes to one shared
+    // texture; the materials keep a constant marker. Writing the light into
+    // every material would re-prepare all of them and rewrite their bindless
+    // slabs each frame while the clock runs (backlog row 181).
+    let shared = light.back.w > 0.;
+    if shared {
+        let bytes = shared_light_bytes(&light, fog);
+        if *shared_written != bytes && let Some(mut image) = images.get_mut(&SHARED_LIGHT) {
+            image.data = Some(bytes.clone());
+            *shared_written = bytes;
+        }
+    }
+    let light = if shared { timeline_marker() } else { *light };
+    let fog = if shared { None } else { fog };
     for (entity, source, window, cabin, handle, current, damaged) in &parts {
         let input = cube.as_ref().zip(stock.get(handle.id())).and_then(|(cube, base)| {
             if !supported || (damaged && !cabin) {
@@ -584,7 +644,7 @@ fn sync(
                     environment: source.environment,
                     fresnel: source.fresnel,
                     specular: source.specular,
-                    light: *light,
+                    light,
                     fog: Vec4::ZERO,
                     window: 0,
                     cube_mode: cube.cube_mode(),
@@ -600,7 +660,7 @@ fn sync(
                     environment: Vec3::ZERO.extend(fog.map_or(0., |fog| fog.distance.recip())),
                     fresnel: Vec4::ZERO,
                     specular: config.cabin_specular?.extend(0.).extend(0.),
-                    light: *light,
+                    light,
                     fog: fog.map_or(Vec4::ZERO, |fog| {
                         (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.density_cap)
                     }),
@@ -620,7 +680,7 @@ fn sync(
                 environment: controls.colour.extend(controls.power),
                 fresnel: Vec4::new(controls.min, controls.max, controls.floors.x, controls.floors.y),
                 specular: lighting.specular.extend(0.).extend(0.),
-                light: *light,
+                light,
                 fog: Vec4::ZERO,
                 window: 1,
                 cube_mode: cube.cube_mode(),
@@ -732,6 +792,7 @@ fn sync(
                 normal: normal.cloned(),
                 packed_cube: packed_cube.cloned(),
                 packed_validity: packed_validity.cloned(),
+                shared_light: SHARED_LIGHT,
                 parameters,
             },
         });
@@ -853,4 +914,52 @@ fn redirect(
         *reported = Some(counts);
     }
     std::mem::swap(&mut *previous, &mut *current);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(bytes: &[u8], i: usize) -> f32 {
+        f32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn shared_light_carries_light_and_cabin_fog_exactly() {
+        let light = SourceFinishLight {
+            sun: Vec4::new(0.71, 0.62, 0.5, 1.),
+            back: Vec4::new(0.1, 0.11, 0.13, 1.),
+            ambient: Vec4::new(0.031, 0.029, 0.04, 0.),
+            direction: Vec4::new(-0.3, 0.8, 0.52, 0.),
+        };
+        let fog = Fog { colour: [0.4, 0.45, 0.5], brightness: 1.5, density_cap: 0.8, distance: 900., base_height: 0., top_height: 50. };
+        let bytes = shared_light_bytes(&light, Some(fog));
+        assert_eq!(bytes.len(), 4 * SHARED_LIGHT_TEXELS as usize);
+        let rows = [light.sun, light.back, light.ambient, light.direction];
+        for (r, row) in rows.iter().enumerate() {
+            for (c, value) in row.to_array().into_iter().enumerate() {
+                assert_eq!(word(&bytes, 4 * r + c).to_bits(), value.to_bits());
+            }
+        }
+        let colour = Vec3::from_array(fog.colour) * fog.brightness;
+        assert_eq!([word(&bytes, 16), word(&bytes, 17), word(&bytes, 18), word(&bytes, 19)],
+            [colour.x, colour.y, colour.z, fog.density_cap]);
+        assert_eq!(word(&bytes, 20), fog.distance.recip());
+        // Without fog the cabin reads no fog, as its per-material parameters did.
+        let clear = shared_light_bytes(&light, None);
+        assert!(clear[64..].iter().all(|&byte| byte == 0));
+        // The shader rebuilds each float from four unorm channels: every byte
+        // survives the x/255 load and pack4x8unorm's round(x*255).
+        for byte in 0..=255u8 {
+            assert_eq!((f32::from(byte) / 255. * 255.).round() as u8, byte);
+        }
+    }
+
+    #[test]
+    fn timeline_materials_carry_a_constant_marker() {
+        let marker = timeline_marker();
+        assert!(marker.back.w > 0.);
+        assert_eq!(marker, timeline_marker());
+        assert_eq!(marker.sun, Vec4::ZERO);
+    }
 }

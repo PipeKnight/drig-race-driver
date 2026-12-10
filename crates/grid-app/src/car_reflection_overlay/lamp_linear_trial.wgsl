@@ -49,6 +49,7 @@ struct Indices {
     packed_cube: u32,
     packed_cube_sampler: u32,
     packed_validity: u32,
+    shared_light: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<storage> lamp_indices: array<Indices>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage> lamp_parameters: array<Parameters>;
@@ -63,7 +64,27 @@ struct Indices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(57) var packed_cube: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(58) var packed_cube_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(59) var packed_validity: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(60) var lamp_shared_light: texture_2d<f32>;
 #endif
+
+// One float of the shared timeline light (one Rgba8Unorm texel, exact bits).
+fn shared_light_word(index: u32, i: i32) -> f32 {
+#ifdef BINDLESS
+    let texel = textureLoad(bindless_textures_2d[index], vec2i(i, 0), 0);
+#else
+    let texel = textureLoad(lamp_shared_light, vec2i(i, 0), 0);
+#endif
+    return bitcast<f32>(pack4x8unorm(texel));
+}
+
+fn shared_light_row(index: u32, row: i32) -> vec4f {
+    return vec4f(
+        shared_light_word(index, 4 * row),
+        shared_light_word(index, 4 * row + 1),
+        shared_light_word(index, 4 * row + 2),
+        shared_light_word(index, 4 * row + 3),
+    );
+}
 
 #ifdef GRID_LAMP_SAVED_BASIS
 struct LampVertexOutput {
@@ -204,10 +225,25 @@ fn fragment(
 #ifdef BINDLESS
     let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
     let ix = lamp_indices[slot];
-    let k = lamp_parameters[ix.parameters];
+    var k = lamp_parameters[ix.parameters];
+    let shared_index = ix.shared_light;
 #else
-    let k = lamp_parameters;
+    var k = lamp_parameters;
+    let shared_index = 0u;
 #endif
+    // A timeline material carries a marker; its light and cabin fog are shared.
+    if k.light.back.w > 0.0 {
+        k.light = Light(
+            shared_light_row(shared_index, 0),
+            shared_light_row(shared_index, 1),
+            shared_light_row(shared_index, 2),
+            shared_light_row(shared_index, 3),
+        );
+        if k.cabin != 0u {
+            k.fog = shared_light_row(shared_index, 4);
+            k.environment.w = shared_light_row(shared_index, 5).x;
+        }
+    }
 #ifdef GRID_CABIN_BASIC
     var diffuse_input = in;
 #ifdef GRID_CABIN_INTEGER_UV

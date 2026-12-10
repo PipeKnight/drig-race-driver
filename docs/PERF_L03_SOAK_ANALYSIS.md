@@ -185,3 +185,11 @@ F1191 moved cloth, cockpit, track decals, crowd and fog to shared uniform buffer
   - Before F1190 the perf logs carried no process-memory figure. Each `frame_stats` window now ends with `ws_mb` and `priv_mb` (docs/PERFORMANCE.md, "Process counters per window"); the first readings are in that entry.
   - Attribution per asset family is deferred by the owner until after the FPS rows 173–175 (docs/OWNER_QUEUE.md Q35).
 - The 60 Hz presentation pace seen between 19:47 and 20:13 (section 4) came from outside the app. Uncapped runs before and after it show none.
+
+## 6. Enhanced: authored lamp, window and cabin optics (backlog row 181)
+
+After F1233 made Enhanced the ordinary desktop look, Le Mans 24 dropped to 5–6 FPS, with `r_bind` at 106–127 ms. A span profile of the Enhanced build (`local/perf-l03/p4-lm24`) put 49.9 ms per frame in `write_material_bind_group_buffers` and 5.1 ms in `prepare_erased_assets` for the authored vehicle optics (`lamp_linear_trial`). Their sync wrote the live timeline light, and the cabin's timeline fog, into every material on every frame.
+
+The fix moves these values into one shared texture that is updated in place, as F1243 did for the finish overlays. Timeline materials carry a constant marker instead. On `lm24-clock12k` under Enhanced, FPS goes from 4.5–4.9 to 37.7–38.2 and `r_bind` from 119–130 ms to 2.3–2.4 ms, with no visible change (see the log entry for this fix).
+
+race-le-mans under Enhanced (41 FPS) is limited by the GPU instead: `r_submit` is 11.7 ms there against 0.6 ms under Baseline. That remainder is the cost of Enhanced's GPU passes, not of bind groups.
