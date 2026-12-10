@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod frame_services;
+use frame_services::*;
 mod car_surfaces;
 use car_surfaces::*;
 mod scene_environment;
@@ -2565,22 +2567,7 @@ fn scene_app(
     )?;
     #[cfg(feature = "dlaa")]
     native_glazing::install(&mut app, &graphics)?;
-    perf_timing::install(&mut app);
-    asset_counts::install(&mut app);
-    pipeline_warmup::install(&mut app, garage_menu == Some(garage_world::HostedMenu::RaceDay));
-    if interactive {
-        pipeline_warmup::StartHold::install(&mut app);
-    }
-    #[cfg(feature = "profile")]
-    span_profile::install(&mut app);
-    if gpu_passes::enabled() {
-        gpu_passes::install(&mut app);
-    }
-    frame_split::install(&mut app);
-    fixed_ticks::install(&mut app, |world| world.get_resource::<Driving>().map(|d| d.runtime.ticks), BUILD_REVISION);
-    mesh_upload_probe::install(&mut app);
-    mesh_stream::install(&mut app);
-    shadow_cull::install(&mut app);
+    install_frame_services(&mut app, garage_menu, interactive);
     if track && !headless {
         app.add_systems(Update, object_materials::patch_csm_coverage);
     }
