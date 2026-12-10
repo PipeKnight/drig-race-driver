@@ -237,9 +237,37 @@ clean `DIRT_LEVEL = 0`. In the source the packed map's red lane times
 this level tints the diffuse toward `DustColour` and reduces the
 highlight, metallic or reflection weights where present. An equal
 Day sample therefore does not imply equal wheel inputs. Match the
-observed dirt level and tint for a comparison before attributing the
-whole residual to normals, lighting or a cube. One scalar from a
-single frame does not recover the race's dirt accumulator.
+observed dirt level and tint before attributing the remaining difference
+to normals, lighting or a cube.
+
+The private phased LOD1 A/B applies the exact level and tint **#3B3834**
+to the four wheel roles only, on one executable. The actual Day stores
+are byte-identical. Native-relative colour errors, in RGB8-equivalent
+MAE, are:
+
+| Wheel role | Pre-Type2 changed pixels | Pre-Type2 clean → dirt | Type2 merge clean → dirt |
+|---|---:|---:|---:|
+| Sidewall | 2,351/2,545 | 17.82 → 15.57 | 15.74 → 14.38 |
+| Tread | 1,848/1,856 | 0.97 → 0.96 | 1.97 → 1.83 |
+| Rim | 5,452/6,911 | 28.21 → 28.88 | 23.25 → 23.99 |
+| Disc | 101/117 | 17.64 → 17.97 | 7.51 → 7.28 |
+
+Paint, each exhaust surface, both arch surfaces and the road control
+are exact between arms before Type2. The merge changes some neighbouring
+paint and arch pixels through the shared scene processing. Dirt explains
+part of the sidewall error; it does not close the rim residual. This is
+a fixed material stimulus with the trace's phase and pose, separate from
+the production per-car accumulator or replay transport.
+
+The six matched-Day witnesses also have exact port writer histories.
+In every case the stock PBR draw is overwritten by the authored finish
+on the same primitive, before the RGB10 encoder. Red Day is 1.0 in both
+engines at all six; the residual is already in the finish output. The
+worst rim and sidewall witnesses differ by **113.58** and **34.90**
+RGB8-equivalent MAE, respectively. These selected pixels rule out the
+stock PBR colour and Type2 as the source of those particular residuals;
+they do not independently identify the diffuse, normal, packed or cube
+operands responsible in the finish.
 
 #### Shared lighting implementation and rendered qualification
 

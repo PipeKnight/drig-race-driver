@@ -95,6 +95,16 @@ and rear fallback therefore need separate coverage and lighting
 decisions, and a replay result at one point cannot stand for the
 whole rear strip.
 
+Fragment replay of two exterior `Cabin` witnesses from each cohort
+isolates the light before Type2. The two rear-strip witnesses receive
+**0.8254/0.8165** encoded red incident from direct sun, against
+**0.1985/0.2144** from backlight plus ambient. Neither has a measurable
+specular term or fog. One protected rear opening is also sunlit; the
+other has a downward normal and receives only backlight and ambient.
+This argues for a separate interior light policy for the retained shell,
+with no uniform dimming of the scene or inference from a glass boundary.
+The opaque-cockpit-owned rear witness remains a separate check.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
