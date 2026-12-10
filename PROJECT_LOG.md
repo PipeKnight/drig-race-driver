@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1342](log/F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
 | [F1341](log/F1341.md) | 2026-12-10 | Discipline and race-HUD rows 48 54 57 58 59 68 162: static RE and ports |
 | [F1340](log/F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |
 | [F1339](log/F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1285](log/F1285.md) | 2026-12-10 | Measure the native wheel dirt buildup within one trace |
 | [F1284](log/F1284.md) | 2026-12-10 | Resolve the opaque coverage behind cockpit frame strips |
 | [F1283](log/F1283.md) | 2026-12-10 | Le Mans 24 drive_tick is the track's prop pieces |
-| [F1282](log/F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

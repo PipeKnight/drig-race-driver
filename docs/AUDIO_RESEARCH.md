@@ -3095,6 +3095,31 @@ voice log so that a recording can say which voice made which sound.
   louder, with relatively 5–6 dB more low bass and 4–10 dB less treble. The car, driving and
   camera differ, so this is a lead, not a finding. Queued: a car- and camera-matched band
   comparison.
+- **The spatial check judged HRTF on the wrong band [O] (row 177, 2026-12-10).** A head-related
+  filter gives little level difference between the ears below about 1.5 kHz, where most of the
+  engine energy sits; it places those sources by time difference, which a level correlation
+  does not see. On the broadband mix the opponents' L/R correlation was 0.24–0.47 for HRTF
+  (stereo 0.74–0.83), and the owner's 0.46 "fail" was that. `tools/audio_spatial_check.py` now
+  judges the sides (opponents' L/R, front/back, impacts) on a first-difference mix (+6 dB per
+  octave), and the level step still on the broadband one. On cdd4bd35 the HRTF runs then give
+  r 0.80 (chase) and 0.60 (head-cam) with side agreement 1192/1201 and 871/925; the stereo runs
+  stay at 0.83 and 0.74. A window set whose opponents all sit on one side (the standing grid:
+  everyone within 30 m is on the right) has no correlation to speak of; it passes on side
+  agreement alone and prints "one-sided" (830/830 HRTF, 752/752 stereo). The F1092 references
+  still pass (stereo chase r 0.83; 5.1 head-cam r 0.70, front/back 2410/2418). The check also
+  skips the voice log's text rows, which made it stop with a parse error since F1211. The
+  owner's 3227bc57 recording still fails on the new check (r 0.52, side agreement 1001/1394,
+  impacts 20/27): that build had no master stage and no camera filter, and its clipping and DC
+  (§49 above) disturb the balance; listen-test-2 gives the comparable recording.
+- **Clicks and level steps [O] (2026-12-10).** On cdd4bd35 the click detector of
+  `tools/audio_health_check.py` finds 0.6–0.9 per second over whole files. In the stereo
+  head-cam run all but two of them fall in the first 0.22 s (two bursts at 0.07–0.10 s and
+  0.15–0.17 s, second differences up to 0.15 at a 0.004 reference), as the race's voices start;
+  the HRTF head-cam run has the same bursts, weaker, and the chase runs none. The pre-F1211 build
+  85109d2a has the same bursts, so they are the player's cockpit engine onset, not the master
+  stage, and they do not repeat: nothing in these recordings is choppy past the first quarter
+  second. The 0.5 s level step reaches 7.7–10.7 dB (p95 2–4 dB) at hits and the start, against
+  15.5 dB in the owner's recording.
 
 ## Ordinary replay crowd updates (G386)
 

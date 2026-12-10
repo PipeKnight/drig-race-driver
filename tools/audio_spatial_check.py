@@ -7,7 +7,8 @@
 #   impact    right ahead strength   a collision voice started (listener space, m)
 # Prints a verdict: the left/right energy balance against the nearest opponent's side
 # (correlation and sign agreement), front/back on layouts with rear speakers, the side of each
-# impact, and the step of the short-window level (choppiness). Standard library only.
+# impact, and the step of the short-window level (choppiness). Sides are judged on the
+# pre-emphasised mix (see pre_emphasis), the level step on the broadband one. Standard library only.
 import argparse
 import json
 import math
@@ -71,8 +72,25 @@ def read_geometry(path):
         parts = line.split("\t")
         if len(parts) < 2:
             continue
-        notes.append((int(parts[0]), parts[1], [float(v) for v in parts[2:]]))
+        try:
+            values = [float(v) for v in parts[2:]]
+        except ValueError:
+            # Text rows (the voice log's `voice` rows, `master`) belong to audio_voice_check.py.
+            continue
+        notes.append((int(parts[0]), parts[1], values))
     return notes, layout
+
+
+def pre_emphasis(values, channels):
+    """The first difference per channel (+6 dB per octave, 0 dB at about 7.6 kHz at 48 kHz).
+
+    Placement is judged on it: below about 1 kHz a head's level difference is a few dB, so on
+    the binaural layout the broadband balance mostly hears the engines' bass (r 0.24-0.47 on
+    runs whose high band gives 0.60-0.80, docs/AUDIO_RESEARCH.md section 49)."""
+    out = [0.0] * len(values)
+    for i in range(channels, len(values)):
+        out[i] = values[i] - values[i - channels]
+    return out
 
 
 def window_energies(values, channels, scale):
@@ -119,6 +137,7 @@ def analyse(directory, near):
     layout = layout or BY_CHANNELS.get(channels, "stereo")
     sides = LAYOUTS.get(layout, LAYOUTS["stereo"])
     energies = window_energies(values, channels, scale)
+    high = window_energies(pre_emphasis(values, channels), channels, scale)
     summary = {"rate": rate, "channels": channels, "layout": layout, "windows": len(energies),
                "seconds": round(len(energies) * WINDOW / rate, 2) if rate else 0}
     summary["channel_rms_db"] = [
@@ -133,24 +152,29 @@ def analyse(directory, near):
         w = frame // WINDOW
         if w not in nearest or v[2] < nearest[w][2]:
             nearest[w] = v
-    xs, ys, agree, decided, fb_agree, fb_decided = [], [], 0, 0, 0, 0
+    xs, ys, agree, decided, fb_agree, fb_decided, right_side = [], [], 0, 0, 0, 0, 0
     for w, (right, ahead, distance) in nearest.items():
-        if w >= len(energies) or sum(energies[w]) < 1e-9:
+        if w >= len(high) or sum(high[w]) < 1e-12:
             continue
         lateral = right / max(distance, 1e-3)
-        lr = balance(energies[w], sides["left"], sides["right"])
+        lr = balance(high[w], sides["left"], sides["right"])
         xs.append(lateral)
         ys.append(lr)
         if abs(lateral) > 0.3 and abs(lr) > 0.05:
             decided += 1
+            right_side += lateral > 0
             agree += (lateral > 0) == (lr > 0)
         if sides["rear"] and abs(ahead) / max(distance, 1e-3) > 0.5:
-            fb = balance(energies[w], sides["rear"], sides["front"])  # + = front louder
+            fb = balance(high[w], sides["rear"], sides["front"])  # + = front louder
             if abs(fb) > 0.05:
                 fb_decided += 1
                 fb_agree += (ahead > 0) == (fb > 0)
     r = pearson(xs, ys)
+    # With (nearly) every decided window on one side, as on a grid slot at the edge, the
+    # correlation has no range to measure; the verdict then uses the side agreement alone.
+    one_sided = decided > 0 and min(right_side, decided - right_side) < 0.05 * decided
     summary["opponents"] = {"windows": len(xs), "lr_correlation": None if r is None else round(r, 3),
+                            "one_sided": one_sided,
                             "sign_agree": agree, "sign_decided": decided,
                             "front_back_agree": fb_agree, "front_back_decided": fb_decided}
 
@@ -167,8 +191,8 @@ def analyse(directory, near):
             continue
         started.add(w)
         azimuth = math.degrees(math.atan2(v[0], v[1]))
-        before = energies[w - 1]
-        after = [sum(energies[w + i][k] for i in range(4)) / 4 - before[k] for k in range(channels)]
+        before = high[w - 1]
+        after = [sum(high[w + i][k] for i in range(4)) / 4 - before[k] for k in range(channels)]
         after = [max(a, 0.0) for a in after]
         lr = balance(after, sides["left"], sides["right"])
         weak = abs(v[0]) < 0.3 or abs(azimuth) < IMPACT_MIN_AZIMUTH or v[2] < IMPACT_MIN_STRENGTH
@@ -200,12 +224,13 @@ def main():
     if args.json:
         args.json.write_text(json.dumps(summary, indent=1), encoding="utf-8")
     o, i, s = summary["opponents"], summary["impacts"], summary["level_step_db"]
-    lr_ok = o["lr_correlation"] is not None and o["lr_correlation"] > 0.5 and o["sign_agree"] >= 0.8 * max(o["sign_decided"], 1)
+    sign_ok = o["sign_agree"] >= 0.8 * max(o["sign_decided"], 1)
+    lr_ok = sign_ok and (o["one_sided"] or (o["lr_correlation"] is not None and o["lr_correlation"] > 0.5))
     imp_ok = i["decided"] == 0 or i["agree"] >= 0.8 * i["decided"]
     verdict = "pass" if (lr_ok or o["windows"] == 0) and imp_ok else "fail"
     print(f"audio_spatial_check verdict={verdict} layout={summary['layout']} channels={summary['channels']} "
           f"seconds={summary['seconds']} channel_rms_db={summary['channel_rms_db']}")
-    print(f"  opponents windows={o['windows']} lr_r={o['lr_correlation']} sign={o['sign_agree']}/{o['sign_decided']} "
+    print(f"  opponents windows={o['windows']} lr_r={o['lr_correlation']}{' (one-sided)' if o['one_sided'] else ''} sign={o['sign_agree']}/{o['sign_decided']} "
           f"front_back={o['front_back_agree']}/{o['front_back_decided']}")
     print(f"  impacts count={i['count']} side={i['agree']}/{i['decided']}")
     print(f"  level_step_db p50={s['p50']} p95={s['p95']} max={s['max']}")
