@@ -139,6 +139,17 @@ would be correct. The original does have a separate cockpit cascade
 mode; the documented car bias there is **51.25 mm**, and the disc
 extension is **0.8 m** instead of **3.75 m**.
 
+On the held port depth maps, substituting both mode-1 values leaves the
+rear witness **8/8 lit** (filtered car visibility **1.000**, versus
+**0.974** with the current port inputs). The smaller disc concentrates
+the taps on the leaking roof. At that radius an unshifted receiver gives
+**0/8** rear taps; the filtered result is **0.444** against signed
+caster depth and **0.000** against geometric D32. The two front controls
+also darken under an unshifted comparison. This rules out the mode-1
+constants as a standalone correction in the existing port atlas and
+motivates separating the shell comparison from interior self-shadowing.
+It does not establish how the original populates its cockpit caster map.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
