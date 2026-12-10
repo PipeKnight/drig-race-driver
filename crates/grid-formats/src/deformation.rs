@@ -154,7 +154,7 @@ pub fn settings(document: &Document<'_>) -> Result<Vec<u32>> {
         ] {
             let v = scalar(b, name, default)?;
             // A plain weight in 0x9E7CE0 (no sign branch); several prototypes
-            // give their cabin box damage=-1 (F409).
+            // give their cabin box damage=-1 (F409), traffic `tra` its rear window crZ=-1.
             if !(-100. ..=100.).contains(&v) {
                 return fail(0, "unsupported strength weight");
             }

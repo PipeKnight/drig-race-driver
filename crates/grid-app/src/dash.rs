@@ -670,7 +670,10 @@ mod tests {
             let dash = &cockpit.dash;
             cockpits += 1;
             lit += usize::from(!dash.backlit.is_empty());
-            assert_eq!(dash.backlight_scale, 0.3, "{stem}");
+            // Every shipped XML sets `emissive_scale` (0.3); n12 ships none and keeps
+            // the constructor's 0.15.
+            let has_xml = grid_tools::install::resolve_case(&root, &format!("interiors/{stem}/int_{stem}.xml")).is_file();
+            assert_eq!(dash.backlight_scale, if has_xml { 0.3 } else { 0.15 }, "{stem}");
             for b in &dash.backlit {
                 assert!(b.file >= 0., "{stem}");
                 if b.file != 0. {

@@ -591,7 +591,14 @@ pub(crate) fn append(
     let sources = mesh::read_static_meshes(&tree)?;
     let draws = scene::read_static_draws(&tree, &sources)?;
     let mut animated = crate::interior_anim::Interior::load(root, stem, &tree, anchor)?;
-    let xml = grid_formats::game_fs::read_to_string(file(stem, "xml"))?;
+    // `interiors/n12/` ships no `int_n12.xml`. Only the traffic car `tra` falls back
+    // to n12, and the original never gives it to a player, so how 0x6138D0 handles the
+    // missing file is untraced; the port reads it as a config with no displays,
+    // backlight shaders or active nodes [I].
+    let xml = match grid_formats::game_fs::read_to_string(file(stem, "xml")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        result => result?,
+    };
     let dash = crate::dash::prepare(root, &xml, &tree, &draws)?;
     let mut groups = BTreeMap::new();
     for i in (0..tree.nodes.len()).filter(|&i| tree.name(i) == b"SHADERINSTANCE") {

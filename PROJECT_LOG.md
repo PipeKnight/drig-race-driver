@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1266](log/F1266.md) | 2026-12-09 | Traffic car tra loads as staged row |
 | [F1265](log/F1265.md) | 2026-12-10 | Trace the original Lacetti with simultaneous horizontal and vertical look |
 | [F1264](log/F1264.md) | 2026-12-10 | Measure the original colour camera in the traced Lacetti control |
 | [F1263](log/F1263.md) | 2026-12-10 | Yokohama route 2 wedge contact trace |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1209](log/F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |
 | [F1208](log/F1208.md) | 2026-12-08 | L39 trees in reflections |
 | [F1207](log/F1207.md) | 2026-12-08 | Race-side achievements |
-| [F1206](log/F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

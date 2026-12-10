@@ -9,7 +9,25 @@ pub struct Table<'a> {
     pub rows: Vec<Row<'a>>,
     pub blank_lines: usize,
 }
-impl Row<'_> {
+/// Cells per row in the staging buffer of the original tokenizer 0x00991240.
+pub const STAGED_CELLS: usize = 360;
+impl<'a> Row<'a> {
+    /// The row as the original tokenizer 0x00991240 stages it for the positional
+    /// decoders: exactly 360 cells. The tokenizer clears every cell before it reads
+    /// the file, so cells that a short row never reaches stay empty (decoded like any
+    /// empty cell). A trailing comma after cell 359 writes no text and is dropped.
+    /// A longer row would overrun into the next row's cells; it is refused.
+    pub fn staged(&self) -> Result<Row<'a>> {
+        let mut fields = self.fields.clone();
+        if fields.len() == STAGED_CELLS + 1 && fields[STAGED_CELLS].is_empty() {
+            fields.pop();
+        }
+        if fields.len() > STAGED_CELLS {
+            return fail(STAGED_CELLS, "tuning row exceeds 360 staged cells");
+        }
+        fields.resize(STAGED_CELLS, "");
+        Ok(Row { fields })
+    }
     pub fn number(&self, index: usize) -> Result<Option<f64>> {
         let text = self.fields.get(index).ok_or(crate::Error {
             offset: index,
@@ -80,6 +98,26 @@ mod tests {
         assert_eq!(t.rows[0].number(4).unwrap(), None);
         assert!(t.rows[0].number(0).is_err());
         assert!(t.rows[0].number(5).is_err());
+    }
+    #[test]
+    fn staged_rows_pad_short_rows_drop_the_final_comma_and_refuse_overruns() {
+        let short = Row {
+            fields: vec!["car", "car", "Standard"],
+        };
+        let staged = short.staged().unwrap();
+        assert_eq!(staged.fields.len(), STAGED_CELLS);
+        assert_eq!(&staged.fields[..3], ["car", "car", "Standard"]);
+        assert!(staged.fields[3..].iter().all(|f| f.is_empty()));
+        assert_eq!(staged.number(359).unwrap(), None);
+        let mut full = vec!["1"; STAGED_CELLS];
+        full.push("");
+        let staged = Row { fields: full.clone() }.staged().unwrap();
+        assert_eq!(staged.fields, vec!["1"; STAGED_CELLS]);
+        full[STAGED_CELLS] = "2";
+        assert!(Row { fields: full.clone() }.staged().is_err());
+        full[STAGED_CELLS] = "";
+        full.push("");
+        assert!(Row { fields: full }.staged().is_err());
     }
     #[test]
     fn rejects_unsupported_framing_and_nonfinite_numeric_requests() {

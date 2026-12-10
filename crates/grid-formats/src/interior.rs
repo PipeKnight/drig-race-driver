@@ -216,6 +216,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_config_reads_as_no_nodes_displays_or_backlight() {
+        // The port's reading of a missing `int_<stem>.xml` (n12 ships none).
+        assert!(read_active_nodes("").unwrap().is_empty());
+        assert!(read_displays("").unwrap().is_empty());
+        let (shaders, scale) = read_backlight("").unwrap();
+        assert!(shaders.is_empty());
+        assert_eq!(scale, 0.15);
+    }
+
+    #[test]
     fn active_nodes_are_read_in_order() {
         let text = r#"<?xml version="1.0"?>
 <interior_config>

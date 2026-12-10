@@ -61,6 +61,10 @@ fn integer(row: &Row<'_>, column: usize) -> Result<i32> {
 /// Decode an owned Standard source row. Metadata is caller-supplied source identity.
 /// Strict finite/integer/string bounds exclude malformed original-parser behavior.
 pub fn read(row: &Row<'_>, metadata: u32) -> Result<Properties> {
+    // The original decoder reads the tokenizer's 360-cell staging row, so a short
+    // source row (traffic car `tra`, 351 cells) decodes its missing cells as empty.
+    let staged = row.staged()?;
+    let row = &staged;
     crate::vehicle::read_standard_body(row)?;
     if row.fields[..360]
         .iter()
@@ -483,4 +487,28 @@ fn setup(row: &Row<'_>, out: &mut Properties) -> Result<()> {
     set(out, 21, 1.)?;
     set(out, 51, 0.)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_source_rows_decode_like_their_empty_padded_staging_row() {
+        let mut fields = vec!["1"; 360];
+        fields[1] = "car";
+        fields[2] = "Standard";
+        let padded: Vec<_> = fields[..351]
+            .iter()
+            .copied()
+            .chain(std::iter::repeat_n("", 9))
+            .collect();
+        let short = read(&Row { fields: fields[..351].to_vec() }, 0x2008).unwrap();
+        let staged = read(&Row { fields: padded }, 0x2008).unwrap();
+        assert_eq!(short.bytes(), staged.bytes());
+        let full = read(&Row { fields: fields.clone() }, 0x2008).unwrap();
+        assert_ne!(full.bytes(), short.bytes());
+        fields.push("1");
+        assert!(read(&Row { fields }, 0x2008).is_err());
+    }
 }

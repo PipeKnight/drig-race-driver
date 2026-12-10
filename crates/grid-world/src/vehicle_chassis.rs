@@ -34,6 +34,15 @@ fn norm(a: [f32; 4]) -> Result<[f32; 4], Error> {
     }
     Ok(a)
 }
+/// `(n / d)` clamped to `[0, 1]` as 9BE1E0 does it (`comiss`/`jbe`: below 0 gives 0,
+/// above 1 gives 1, so a zero span sends `x / 0` to an endpoint). Equal endpoints are
+/// legal tuning: the traffic car `tra` leaves cells 340.. empty, so both pairs read 0.
+/// The original lets only the exact `0 / 0` through as NaN into a visual-only matrix;
+/// the port takes 0 there instead [I] (F-new-traffic-car-tra-loads-as-staged-d365).
+fn unit_ratio(n: f32, d: f32) -> f32 {
+    let x = (n / d).clamp(0., 1.);
+    if x.is_nan() && d == 0. { 0. } else { x }
+}
 fn interpolate(b: &[u32], base: usize, phase: f32) -> f32 {
     let index = phase as usize;
     let fraction = phase - index as f32;
@@ -65,8 +74,6 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
                 .into_iter()
                 .any(|o| !f(body, 0x1990 + i * 0x150 + o).is_finite())
         })
-        || f(body, 0x14a8) == f(body, 0x14ac)
-        || f(body, 0x14c0) == f(body, 0x14c4)
         || f(body, 0x1498) < 0.
         || f(body, 0x149c) < 0.
         || !(f(body, 0x1ae0) - f(body, 0x1990)).is_finite()
@@ -109,11 +116,12 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     }
     set(b, 0x60, phases[0]);
     set(b, 0x64, phases[1]);
-    let amount = ((f(b, 0x1648) - f(b, 0x14ac)) / (f(b, 0x14a8) - f(b, 0x14ac))).clamp(0., 1.);
+    let amount = unit_ratio(f(b, 0x1648) - f(b, 0x14ac), f(b, 0x14a8) - f(b, 0x14ac));
     let amplitude = (f(b, 0x14b0) - f(b, 0x14b4)) * amount + f(b, 0x14b4);
-    let table_scale = ((interpolate(b, 0x68, phases[1]) - f(b, 0x14c4))
-        / (f(b, 0x14c0) - f(b, 0x14c4)))
-    .clamp(0., 1.);
+    let table_scale = unit_ratio(
+        interpolate(b, 0x68, phases[1]) - f(b, 0x14c4),
+        f(b, 0x14c0) - f(b, 0x14c4),
+    );
     let noise = [
         (interpolate(b, 0x68, phases[0]) * table_scale) * amplitude,
         0.,
@@ -224,6 +232,22 @@ mod tests {
         assert_eq!(b[0x2c / 4], 0);
         assert_eq!(b[0x3c / 4], 0);
         assert_eq!(b[0x15c0 / 4..0x1620 / 4], physical);
+    }
+    #[test]
+    fn equal_interpolation_endpoints_follow_the_original_clamp() {
+        // `tra`: both endpoint pairs and both amplitude endpoints read 0.
+        for speed in [0f32, 5., -5.] {
+            let mut b = fixture();
+            set(&mut b, 0x14a8, 0.);
+            set(&mut b, 0x14c0, 0.);
+            set(&mut b, 0x1648, speed);
+            apply(&mut b, 0.01).unwrap();
+            assert!(b[0x10 / 4..0x50 / 4].iter().all(|&w| f32::from_bits(w).is_finite()));
+        }
+        assert_eq!(unit_ratio(3., 0.), 1.);
+        assert_eq!(unit_ratio(-3., 0.), 0.);
+        assert_eq!(unit_ratio(0., 0.), 0.);
+        assert_eq!(unit_ratio(0.25, 1.), 0.25);
     }
     #[test]
     fn normalization_overflow_preserves_filtered_state_and_matrix() {

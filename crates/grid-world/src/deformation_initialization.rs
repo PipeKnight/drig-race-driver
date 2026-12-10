@@ -58,9 +58,10 @@ pub fn calculate(
             || get(settings, b + 60) != 1.
             || (0..3).any(|a| !(0.0001..=100.).contains(&get(settings, b + 0x40 + a * 4)))
             || get(settings, b + 0x4c) != 0.
-            || (0..3).any(|a| !(0. ..=100.).contains(&get(settings, b + 0x50 + a * 4)))
-            // Damage is a plain weight; prototypes use -1 on the cabin (F409).
-            || !(-100. ..=100.).contains(&get(settings, b + 0x5c))
+            // Crush, crY, crZ and damage are plain weights: 0x9E7CE0 only multiplies by
+            // them, and the per-node clamp below bounds the sums. Prototypes give a cabin
+            // damage -1 (F409); the traffic car `tra` gives its rear window crZ -1.
+            || (0..4).any(|a| !(-100. ..=100.).contains(&get(settings, b + 0x50 + a * 4)))
         {
             return Err(Error("invalid deformation strength box"));
         }
@@ -276,6 +277,71 @@ pub fn calculate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn negative_crush_weights_load_and_clamp_at_zero() {
+        // One unit box over the whole volume with crush 1, crY 0, crZ -1, damage 1.
+        let mut settings = vec![0; SETTINGS_WORDS];
+        settings[0x1000 / 4] = 1;
+        for a in [0, 5, 10, 15] {
+            put(&mut settings, a * 4, 1.);
+        }
+        for (at, v) in [(0x40, 1.), (0x44, 1.), (0x48, 1.), (0x50, 1.), (0x58, -1.), (0x5c, 1.)] {
+            put(&mut settings, at, v);
+        }
+        put(&mut settings, 0x1014, 1.);
+        put(&mut settings, 0x1018, 1.);
+        let out = calculate(
+            &vec![0; WORDS],
+            &[Bounds {
+                minimum: [-1., -1., -1., 1.],
+                maximum: [1.; 4],
+            }],
+            Parameters {
+                margin: 0.,
+                spacing_factor: 0.1,
+                spacing_growth: 1.1,
+                fallback_xy: -1.,
+                fallback_z: -2.,
+                flag_a4b0: 3,
+            },
+            &settings,
+            [0.75; 2],
+            17,
+            0,
+        )
+        .unwrap();
+        let dims: usize = (0..3).map(|a| out.initialized[0xa414 / 4 + a] as usize).product();
+        let filled: Vec<_> = (0..dims).filter(|i| get(&out.initialized, node(*i)) > 0.).collect();
+        assert!(!filled.is_empty());
+        for i in filled {
+            let lane = |a: usize| get(&out.initialized, node(i) + 0x20 + a * 4);
+            assert!(lane(0) > 0. && lane(0) <= 10.);
+            assert_eq!(lane(2), 0.);
+        }
+        put(&mut settings, 0x58, -101.);
+        assert!(
+            calculate(
+                &vec![0; WORDS],
+                &[Bounds {
+                    minimum: [-1., -1., -1., 1.],
+                    maximum: [1.; 4],
+                }],
+                Parameters {
+                    margin: 0.,
+                    spacing_factor: 0.1,
+                    spacing_growth: 1.1,
+                    fallback_xy: -1.,
+                    fallback_z: -2.,
+                    flag_a4b0: 3,
+                },
+                &settings,
+                [0.75; 2],
+                17,
+                0,
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn empty_strength_keeps_nodes_inactive_and_appends_three_terminal_edges() {
         let descriptor = vec![0; WORDS];

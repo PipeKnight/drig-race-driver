@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1266](F1266.md) | 2026-12-09 | Traffic car tra loads as staged row |
 | [F1265](F1265.md) | 2026-12-10 | Trace the original Lacetti with simultaneous horizontal and vertical look |
 | [F1264](F1264.md) | 2026-12-10 | Measure the original colour camera in the traced Lacetti control |
 | [F1263](F1263.md) | 2026-12-10 | Yokohama route 2 wedge contact trace |

@@ -83,7 +83,8 @@ So no owner action is needed for the second car.
 `database.bin` (decoded privately, docs/RACE_RULES_RESEARCH.md) [D]:
 
 - `vehicle_class` 10 `Touring_cars` holds exactly `bmw` (vehicle ids 9, 55,
-  58), `lac` (10) and the traffic car `tra` (57, AI config `traffic`).
+  58), `lac` (10) and the traffic car `tra` (57, AI config `traffic`;
+  civilian traffic only, never the player's, docs/VEHICLE_TUNING.md).
 - Lacetti and BMW both have `ai_vehicle_type_config` and
   `ai_vehicle_type_track` = `touring`, statistics `lac` / `bmw`,
   `vehicle_skid_type_id` 4 (road). Lacetti is `fwd`, BMW `rwd`.

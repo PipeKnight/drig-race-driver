@@ -39,6 +39,12 @@ Final reports under `local/behavior/`:
 
 Rust debug SHA `a1a10805123240bf6cc65073c1a347062b7c8508908e4812eba20d42fe8de01f`; release `7984528554c6b5472cf48c7dd1d3fbde31661e431fea71a5c6e97453eba87f13`. Native probe retains its baseline hash. Final-01 completed numerical comparisons but its guard runner incorrectly expected native error9 for an oversized bounds count; original framing returns8. Final-02 corrects only the expectation. An earlier retained-comparison draft treated a block dictionary as a list and used a nonexistent block key; corrected to documented names. Failed reports remain private; no arithmetic tolerance, runtime guard or instruction was relaxed.
 
+## Negative crush weights (traffic car `tra`)
+
+9 December 2026. The FEMS reader already accepted crush, crY, crZ and damage in [-100, 100], but `deformation_initialization::calculate` still required crush/crY/crZ in [0, 100]. Of the 44 purchased car NEDs, only `cars/tra/tra.ned` has a negative crush axis: `Box_window_b` carries `crZ="-1.000000"` [O]. The port therefore refused the traffic car with "invalid deformation strength box" once its tuning row loaded.
+
+In 0x9E7CE0 the four box weights (record floats 0xC..0xF, offsets 0x50..0x5C) only scale the integrated volume: `damage += w_damage * v`, `crush += w_crush * v`, `crY += w_crY * w_crush * v`, `crZ += w_crZ * w_crush * v`. There is no sign test or clamp there [D, static]. The per-node pass that follows clamps each crush lane to [0, 10], so a negative weight can only reduce a node's sum, and a node whose sum goes negative ends at 0. `calculate` now accepts all four weights in [-100, 100], like the reader. The unit test `negative_crush_weights_load_and_clamp_at_zero` covers a box with crZ -1: it loads, its crZ lane clamps to 0, and a weight of -101 is still refused. The values of the other 43 cars are unchanged, so their initialization is the same.
+
 ## Remaining integration
 
 Mode zero visits cells and intersects their six planes with each oriented strength BOX's six planes. `A15F50` constructs the intersection vertices and ordered triangular faces; `9CC790` accumulates their positive volume. `9E7CE0` weights volumes by damage and axis crush values; its x87 damage/total-volume accumulation and SSE axis accumulation must retain distinct rounding. `9EBEC0` distributes these cell results to node limits and markers. The complete source baseline is available to check this work without live desktop input.
