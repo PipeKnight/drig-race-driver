@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1285](log/F1285.md) | 2026-12-10 | Measure the native wheel dirt buildup within one trace |
 | [F1284](log/F1284.md) | 2026-12-10 | Resolve the opaque coverage behind cockpit frame strips |
 | [F1283](log/F1283.md) | 2026-12-10 | Le Mans 24 drive_tick is the track's prop pieces |
 | [F1282](log/F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1228](log/F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
 | [F1227](log/F1227.md) | 2026-12-09 | Cockpit glass slots |
 | [F1226](log/F1226.md) | 2026-12-09 | Keep unrelated render fixtures independent of native DLAA |
-| [F1225](log/F1225.md) | 2026-12-09 | Drift-soak retirements: the struck bodies named (L32) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

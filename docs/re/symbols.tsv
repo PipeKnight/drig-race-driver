@@ -3242,6 +3242,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0098C560		func	not ported	docs/WHEEL_DETACHMENT.md:112				9DC270 state 4 for a wheel-like part (98C560: discs 0x12..0x15, tyres 0x2A..0x2D, wheels 0x2E..0x31,
 0x0098C5C0	SPIN_RECORD	func	crates/grid-app/src/damage_parts.rs:828 grid-app::damage_parts::SPIN_RECORD ; crates/grid-tools/src/source_vehicle.rs:1058 grid-tools::source_vehicle (in loose_wheels)	docs/WHEEL_DETACHMENT.md:114	F346	[D]		98C5C0 maps the wheel parts 0x2E..0x31 (wheel_bl, _br, _fl, _fr; wheel | note: merge retained theirs comment: 98C5C0: the lost wheel takes the spin of its axle partner.
 0x0098C640		func	not ported	docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:255		[I]		panels these words keep what the new record holds [I: zero; 98C640 not read], so a panel leaves
+0x0098CAA0	surface_mud_rates_read	func	not ported	docs/CAR_REFLECTIONS.md:191		[D]		Reads four floats from MUD/dry and MUD/wet in a 16-byte material component.
 0x0098CE10	NamedParameterRegistryAddress	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		returns shared E85FE0 registry; no arguments consumed
 0x0098CE20		func	crates/grid-tools/src/time_of_day.rs:14 grid-tools::time_of_day	docs/LE_MANS.md:184	F430 G130	[V]		evaluated linearly [V 0x9DD900, 0x98CE20, 0x9ACE90].
 0x0098D1D0	TimelineParameterDestinationsRegister	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		retain scalar or packed-colour destination pointers for day/night timeline
@@ -3374,6 +3375,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009AA960		func	crates/grid-app/src/damage_parts.rs:14 grid-app::damage_parts	docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:224 ; docs/FIDELITY_BACKLOG.md:87	F307	[I]		(the original builds physical hinges in 9DB0E0 -> 9AA960), detached-part
 0x009AB790		func	not ported	docs/MECHANICAL_DAMAGE.md:174	F339	[I]		[I] it is a restored vehicle snapshot (network or saved state), not race damage. A request queue (9AB790,
 0x009ABE70	mud_xml_read	func	not ported	docs/CAR_REFLECTIONS.md:183	F818	[O]		Each track's `mud.xml` (`MUD` element; all 18 track folders have one) gives `mudcolour` and `dirtcolour` (#3B3834 everywhere), read by 0x9ABE70.
+0x009ABF60	vehicle_mud_task_new	func	not ported	docs/CAR_REFLECTIONS.md:197		[D]		Initializes up to 20 dirt and mud task rows and installs the step callback.
+0x009AC080	vehicle_mud_step	func	not ported	docs/CAR_REFLECTIONS.md:196		[D]		Accumulates visual dirt from eligible rotating wheels; updates directional mud planes separately.
+0x009AC300	surface_mud_rates_register	func	not ported	docs/CAR_REFLECTIONS.md:191		[D]		Registers the 16-byte component with parser 0x0098CAA0 and stores its index.
 0x009ACE90	time_of_day_value	func	crates/grid-tools/src/time_of_day.rs:148 grid-tools::time_of_day::value ; crates/grid-app/src/sky.rs:161 grid-app::sky::look_at	docs/LE_MANS.md:187	F430 G375 G130	[V]	value	The look at day fraction `t` [V 0x95FCE0, 0x9ACE90]: slots from
 0x009ACF80	daynight_curve_value	func	crates/grid-tools/src/time_of_day.rs grid-tools::time_of_day::Timeline::value	docs/GRAPHICS_AUDIT.md		[I]		called by 0x9790E0 with "emissive" in the timeline mode; reads one daynight.xml curve by name
 0x009ACFB0	TimelineUpdateNamedParameters	func	crates/grid-app/src/track_grade.rs:261 grid-app::track_grade (in timeline_effect)	docs/ORIGINAL_POSTPROCESS.md:423		[D]		The original reads this scalar from E5EBE8 in 618440; 9ACFB0
@@ -3573,6 +3577,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009EDBF0	vehicle_mud_write_lod_parameters	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Writes dirtLevel and mud controls through the parameter IDs collected for the selected LOD.
 0x009EDCF0	vehicle_mud_reset_record	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Zeros per-car dirt at +0x10 and mud-plane weights at +0x70.
 0x009EDDD0	vehicle_mud_publish_record	func	not ported	docs/CAR_REFLECTIONS.md:194		[D]		Selects the current graphical car and LOD; maps plane vectors before publishing.
+0x009EDF50	vehicle_mud_copy_task_output	func	not ported	docs/CAR_REFLECTIONS.md:197		[D]		Copies the task row's dirt scalar into the graphical car mud record +0x10.
 0x009EE360		func	not ported	docs/BODY_SLEEPING.md:177				+0x710 is set and when +0x640 is nonzero, it takes car 9EE380(0), then walks the cars with 9EE360
 0x009EE370		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:166				frame time to +0xD28 and walks the vehicles (0x9AD030 / 0x9EE370, skipping one with +0x6C
 0x009EE380		func	not ported	docs/RACE_HUD.md:979 ; docs/VEHICLE_STATE.md:31 ; docs/BODY_SLEEPING.md:177	F1094 F826	[I]		| 162 | front end/HUD | **Left open by the hud series (F826, 2026-11); narrowed by F1094.** Post-race stats screen: the replay camera switch between pages (0...
@@ -5601,6 +5606,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00E81710		global	not ported	docs/TYRE_SMOKE_RESEARCH.md:1194				(`0x88C2AB..0x88C38C`, globals `0xE81710..0xE8174C`), multiplied by the billboard rows. The
 0x00E85000		global	not ported	docs/IMPACT_GENERATION.md:37 ; docs/STANDARD_CAR_CONSTRUCTOR.md:19				The native SC02 request is 1,732 bytes: tag, RNG seed, properties, points, radii and widths. Original A0C9F0 and its helpers execute without replacement code...
 0x00E85E10		global	not ported	docs/STANDARD_PROPERTIES.md:9				The original comparison maps the hash-pinned private executable without invoking its entry point, imports, TLS or CRT initialization. Whole `9AEC60` executes...
+0x00E85ED0	surface_mud_component_index	global	not ported	docs/CAR_REFLECTIONS.md:196		[D]		Registration writes the component index; the visual mud worker reads it.
 0x00E85F28		global	not ported	docs/WORLD_STEPPING_RESEARCH.md:57				`0xE85F28` -> `+DB0` -> `+8` physical -> `+32C` world -> `+98` scheduler (back-link `+4`
 0x00E85FAD		global	not ported	docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:119		[V]		2. Disable gates (A4B0, A4AF, global E85FAD) and the corner gate (max window <
 0x00E85FC8		global	not ported	docs/SERIES.md:106	F406 G130	[V]		clearance = +0xED60 and track = global 0xE85FC8,
