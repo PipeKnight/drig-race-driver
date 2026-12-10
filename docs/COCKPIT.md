@@ -52,6 +52,23 @@ from an opening between separate authored surfaces. The probe changes
 private asset copies only. See
 [F1253](../log/F1253.md).
 
+The second bright strip, on the front pillar and above the front door in
+the owner's marked comparison, comes from the `Cabin` material section of
+the newly admitted exterior `main_body`. In the same Lacetti right-look
+frame, omitting only this section returns median Y′ from **156.96 to
+22.28** over the selected 391 bright pillar pixels (22.28 before F1240).
+Omitting the painted shell section or the matte/metal trim leaves the
+pillar bright. The rear roof rail also needs the `Cabin` section: omitting
+it reveals the outside above the rear side glass. The correction must
+retain that rear coverage while keeping the overlapping exterior
+front section behind the authored cockpit. Neither a whole-section
+exclusion nor changing the window material satisfies both views. A private
+Lacetti probe omitting only triangles wholly ahead of the front pane's
+trailing edge restored the pillar luma and preserved the rear coverage.
+This is a geometry witness; 14 high model/LOD slots with `Cabin` have no
+separate front pane from which to derive that boundary. See
+[F1255](../log/F1255.md).
+
 ## Mirror
 
 ### What the original does [D]
