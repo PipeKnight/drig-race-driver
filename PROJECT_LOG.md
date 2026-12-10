@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1270](log/F1270.md) | 2026-12-10 | Restore authored scrolling laser cards |
 | [F1269](log/F1269.md) | 2026-12-10 | Verify the rear three-quarter camera of the diagonal Lacetti trace |
 | [F1268](log/F1268.md) | 2026-12-10 | Join the diagonal Lacetti telemetry to native presentation |
 | [F1267](log/F1267.md) | 2026-12-10 | Build lock slots pass old-version waiters |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1213](log/F1213.md) | 2026-12-08 | Basic entities never break in the original (L35) |
 | [F1212](log/F1212.md) | 2026-12-08 | RecompLauncher publish list of the 23 emitted achievements |
 | [F1211](log/F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
-| [F1210](log/F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

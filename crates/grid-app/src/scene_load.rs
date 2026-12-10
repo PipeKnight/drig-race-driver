@@ -15,6 +15,7 @@ pub(crate) struct Car {
     pub(crate) mapped_ornaments: BTreeMap<String, mapped_ornament::Maps>,
     /// Object materials whose original adds an emissive map (object_materials::emissive_materials).
     pub(crate) object_emissive_materials: BTreeMap<String, object_materials::Emissive>,
+    pub(crate) object_laser_materials: BTreeMap<String, object_materials::laser::Controls>,
     /// `EmissiveTime` when the route loads (object_materials::emissive_time).
     pub(crate) emissive_time: f32,
     pub(crate) center: Vec3,
@@ -397,6 +398,7 @@ fn read_package(
         object_opaque_csm_materials: Default::default(),
         mapped_ornaments: Default::default(),
         object_emissive_materials: Default::default(),
+        object_laser_materials: Default::default(),
         emissive_time: 0.,
         center: (bounds.0 + bounds.1) * 0.5,
         radius: (bounds.1 - bounds.0).length() * 0.5,
@@ -680,6 +682,10 @@ pub(crate) fn append_objects(
     match object_materials::emissive_materials(&tree) {
         Ok(emissive) => car.object_emissive_materials.extend(emissive),
         Err(error) => println!("object_emissive error={error}"),
+    }
+    match object_materials::laser::read(&tree) {
+        Ok(lasers) => car.object_laser_materials.extend(lasers),
+        Err(error) => eprintln!("object_laser bindings error={error}"),
     }
     let mode = grid_tools::time_of_day::Mode::for_route(root, route).unwrap_or(grid_tools::time_of_day::Mode::None);
     let timeline = match mode {
@@ -1149,6 +1155,7 @@ pub(crate) fn load_collision(root: &Path, route: &Route) -> Result<Car, Box<dyn 
         object_opaque_csm_materials: Default::default(),
         mapped_ornaments: Default::default(),
         object_emissive_materials: Default::default(),
+        object_laser_materials: Default::default(),
         emissive_time: 0.,
         center: (bounds.0 + bounds.1) * 0.5,
         radius: (bounds.1 - bounds.0).length() * 0.5,

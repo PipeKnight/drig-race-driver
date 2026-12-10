@@ -298,6 +298,7 @@ fn purchased_route_splits_resolve_on_every_route() {
                     object_opaque_csm_materials: Default::default(),
                     mapped_ornaments: Default::default(),
                     object_emissive_materials: Default::default(),
+                    object_laser_materials: Default::default(),
                     emissive_time: 0.,
                     center: car.center,
                     radius: car.radius,

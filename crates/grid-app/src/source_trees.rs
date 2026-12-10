@@ -592,6 +592,7 @@ mod tests {
             object_opaque_csm_materials: Default::default(),
             mapped_ornaments: Default::default(),
             object_emissive_materials: Default::default(),
+            object_laser_materials: Default::default(),
             emissive_time: 0.,
             center: Vec3::ZERO,
             radius: 1.,

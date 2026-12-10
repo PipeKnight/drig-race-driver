@@ -6,6 +6,8 @@ use bevy::{prelude::*, shader::{ShaderImport, Source}};
 use grid_formats::pssg;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod laser;
+
 /// Mesh tag for source objects whose colour/depth tests alpha but whose
 /// directional shadow pass uses the unmasked csm_depth_opaque.psh.main.
 pub(crate) const OPAQUE_CSM_TAG: u32 = 1 << 31;

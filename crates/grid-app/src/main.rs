@@ -4312,6 +4312,9 @@ fn scene_app(
     // objects.pssg's god-ray cards (row 107).
     if track {
         light_shafts::install(&mut app, &root, &route)?;
+        if !car.object_laser_materials.is_empty() {
+            object_materials::laser::install(&mut app)?;
+        }
     }
     if graphics.reflection_mode == 3 {
         if !graphics.enhanced()

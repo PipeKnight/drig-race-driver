@@ -1,0 +1,157 @@
+//! Animated, unlit transparent cards from the source object_laser families.
+use bevy::{
+    asset::uuid_handle,
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{
+        ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+        MaterialPlugin,
+    },
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, RenderPipelineDescriptor,
+        SpecializedMeshPipelineError,
+    },
+    shader::ShaderRef,
+};
+use grid_formats::{material, pssg};
+use std::collections::BTreeMap;
+
+const VERTEX: Handle<Shader> = uuid_handle!("e38bfe84-d805-4a04-be57-c194a7193eec");
+const STOCK_VERTEX: &str = include_str!("../../../../third_party/bevy_pbr/src/render/mesh.wgsl");
+const UV0: &str = "    out.uv = vertex.uv;";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Controls {
+    scroll: Vec4,
+    synchronise: f32,
+}
+
+impl Controls {
+    fn read(values: &BTreeMap<&[u8], Vec<f32>>) -> Option<Self> {
+        let value = |name: &[u8], default: f32| match values.get(name).map(Vec::as_slice) {
+            Some([v]) if v.is_finite() => Some(*v),
+            None => Some(default),
+            _ => None,
+        };
+        let frames = value(b"numberOfFrames", 1.)?;
+        let pause = value(b"pauseBetweenFrames", 0.)?;
+        let bounce = value(b"bounce_scroll", 0.)? > 0.5;
+        if frames < 1. || frames.fract() != 0. || pause < 0. || !(frames * pause).is_finite() {
+            return None;
+        }
+        Some(Self {
+            scroll: Vec4::new(
+                value(b"speedU", 0.)?,
+                value(b"speedV", 0.)?,
+                if bounce { -frames } else { frames },
+                pause,
+            ),
+            synchronise: value(b"synchronise", 0.)?,
+        })
+    }
+
+    pub(crate) fn material(self, texture: Handle<Image>) -> LaserMaterial {
+        ExtendedMaterial {
+            base: StandardMaterial {
+                base_color_texture: Some(texture),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                fog_enabled: false,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            },
+            extension: Laser {
+                scroll: self.scroll,
+                synchronise: self.synchronise,
+            },
+        }
+    }
+}
+
+pub(crate) fn read(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<String, Controls>> {
+    Ok(material::read_constants(tree)?
+        .into_iter()
+        .filter_map(|row| {
+            if !matches!(
+                row.group.strip_suffix(b".fx").unwrap_or(row.group),
+                b"object_laser" | b"object_laser_instanced"
+            ) {
+                return None;
+            }
+            Some((
+                format!("objects/{}", String::from_utf8_lossy(row.shader)),
+                Controls::read(&row.values)?,
+            ))
+        })
+        .collect())
+}
+
+pub(crate) type LaserMaterial = ExtendedMaterial<StandardMaterial, Laser>;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub(crate) struct Laser {
+    #[uniform(100)]
+    scroll: Vec4,
+    #[uniform(100)]
+    synchronise: f32,
+}
+
+impl MaterialExtension for Laser {
+    fn vertex_shader() -> ShaderRef {
+        VERTEX.into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        pipeline: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The source uses ordinary source-alpha colour blending and sets both
+        // separate alpha factors to zero.
+        if let Some(fragment) = &mut pipeline.fragment {
+            for blend in fragment
+                .targets
+                .iter_mut()
+                .flatten()
+                .filter_map(|target| target.blend.as_mut())
+            {
+                blend.alpha = BlendComponent {
+                    src_factor: BlendFactor::Zero,
+                    dst_factor: BlendFactor::Zero,
+                    operation: BlendOperation::Add,
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    if STOCK_VERTEX.matches(UV0).count() != 1 {
+        return Err("scenery laser: Bevy forward UV0 interface changed".into());
+    }
+    let vertex = STOCK_VERTEX.replacen(UV0,
+        "    out.uv = vertex.uv + laser_uv_offset(mesh_world_from_local[3].xz, laser_view::globals.time);", 1);
+    let source = format!(
+        "#import bevy_pbr::mesh_view_bindings as laser_view\n{}\n{vertex}",
+        include_str!("laser.wgsl")
+    );
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        VERTEX.id(),
+        Shader::from_wgsl(source, "grid_scenery_laser_vertex.wgsl"),
+    )?;
+    // Both source colour passes are transparent; there is no separate CSM
+    // or depth/motion writer for this mesh.
+    app.add_plugins(MaterialPlugin::<LaserMaterial>::default());
+    Ok(())
+}
