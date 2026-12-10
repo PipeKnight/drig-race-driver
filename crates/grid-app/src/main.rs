@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod capture_research;
+use capture_research::*;
 mod scene_shadows;
 use scene_shadows::*;
 mod frame_services;
@@ -2581,48 +2583,27 @@ fn scene_app(
         &source_projector_request,
         headlight_lumens,
     )?;
-    if let Some(script) = window_transition_script {
-        window_transitions::install(&mut app, script);
-    }
-    if window_sort_current {
-        window_response::install_current_sort(&mut app);
-    }
-    smoke_compositor::install(&mut app, smoke_compositor);
-    ground_skid_pass::install_profile(&mut app, ground_skid_pass, ground_skid_profile)?;
-    if let Some(target) = oit_capacity_target {
-        let directory = app.world().resource::<Capture>().path.with_file_name("oit-capacity");
-        oit_capacity_audit::install(&mut app, target, &directory)?;
-    }
-    if car_transparent_sort {
-        window_response::install_current_car_sort(&mut app);
-    }
-    if motion_phase_map {
-        let path = app.world().resource::<Capture>().path.clone();
-        skid_phase_ledger::install(&mut app, &path, skid_order, motion_phase_profile)?;
-    }
-    if smoke_ct != smoke_ct_neutral::Mode::Off {
-        let path = app.world().resource::<Capture>().path.clone();
-        smoke_ct_neutral::install(&mut app, smoke_ct, Some(&path))?;
-    }
-    if smoke_boundary != smoke_boundary::Mode::Off {
-        let path = (smoke_boundary == smoke_boundary::Mode::GroupedDirect)
-            .then(|| app.world().resource::<Capture>().path.clone());
-        smoke_boundary::install(&mut app, smoke_boundary, path.as_deref(), motion_phase_profile)?;
-    }
-    if let Some(context) = native_smoke_context {
-        smoke_boundary::install_native_diagnostic(&mut app, context)?;
-    }
-    if smoke_boundary::automatic_selected(drive,!headless,ground_effect_assets::enabled(),
-        smoke_order==tyre_smoke::SmokeOrder::Groups,smoke_policy_explicit) {
-        smoke_boundary::install_automatic(&mut app)?;
-    } else if drive {
-        println!("smoke_boundary mode=ordinary_existing explicit_policy={} ground_effects={} groups={} rendered={} automatic_not_installed=true",
-            smoke_policy_explicit,ground_effect_assets::enabled(),smoke_order==tyre_smoke::SmokeOrder::Groups,!headless);
-    }
-    if let Some(target) = window_phase_target {
-        let path = app.world().resource::<Capture>().path.clone();
-        window_phase_audit::install(&mut app, target, &path)?;
-    }
+    install_capture_research(
+        &mut app,
+        window_transition_script,
+        window_sort_current,
+        car_transparent_sort,
+        smoke_compositor,
+        ground_skid_pass,
+        ground_skid_profile,
+        oit_capacity_target,
+        motion_phase_map,
+        motion_phase_profile,
+        skid_order,
+        smoke_order,
+        smoke_ct,
+        smoke_boundary,
+        smoke_policy_explicit,
+        native_smoke_context,
+        window_phase_target,
+        drive,
+        headless,
+    )?;
     if graphics.track_grade {
         track_grade::install(&mut app);
     }
