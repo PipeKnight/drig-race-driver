@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1254](log/F1254.md) | 2026-12-10 | Preflight native Lacetti Le Mans motion capture |
 | [F1253](log/F1253.md) | 2026-12-10 | Trace vehicle mask channels and cockpit roof coverage |
 | [F1252](log/F1252.md) | 2026-12-09 | Catch-up race distance on the progress track; paced drift comparison |
 | [F1251](log/F1251.md) | 2026-12-09 | L32 wedged drift recovery against the original |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1197](log/F1197.md) | 2026-12-07 | Restore authored wheel material lighting and bindings |
 | [F1196](log/F1196.md) | 2026-12-07 | Match native wheel diffuse sampling |
 | [F1195](log/F1195.md) | 2026-12-08 | Match native body packed-map sampling |
-| [F1194](log/F1194.md) | 2026-12-08 | Bind opponent source finish to its low diffuse atlases |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
