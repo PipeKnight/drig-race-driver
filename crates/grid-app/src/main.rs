@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod scene_shadows;
+use scene_shadows::*;
 mod frame_services;
 use frame_services::*;
 mod car_surfaces;
@@ -2568,27 +2570,17 @@ fn scene_app(
     #[cfg(feature = "dlaa")]
     native_glazing::install(&mut app, &graphics)?;
     install_frame_services(&mut app, garage_menu, interactive);
-    if track && !headless {
-        app.add_systems(Update, object_materials::patch_csm_coverage);
-    }
-    light_clusters::install(&mut app, graphics.reflection_mode == 3);
-    let authored_layout = shadow_layout::enabled();
-    if let Some(range) = shadow_layout::TrackWorldFar::for_sun(track && !collision, authored_layout, &graphics) {
-        app.insert_resource(range);
-    }
-    if authored_layout && graphics.shadow_quality.map_size().is_some() {
-        if let Some(fit) = vehicle_shadow_fit {
-            app.insert_resource(fit);
-        }
-        shadow_layout::install(&mut app, graphics.shadow_quality, track_light_mode);
-        if track && !collision && !headless
-            && source_projector_request.is_none() && headlight_lumens.is_none()
-        {
-            car_reflection_overlay::lamp_linear_trial::day_mask::install(
-                &mut app, graphics.shadow_quality,
-            )?;
-        }
-    }
+    install_scene_shadows(
+        &mut app,
+        &graphics,
+        track,
+        collision,
+        headless,
+        vehicle_shadow_fit,
+        track_light_mode,
+        &source_projector_request,
+        headlight_lumens,
+    )?;
     if let Some(script) = window_transition_script {
         window_transitions::install(&mut app, script);
     }
