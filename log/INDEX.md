@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1316](F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
 | [F1315](F1315.md) | 2026-12-10 | Build lock: queue cleanup race killed waiters |
 | [F1314](F1314.md) | 2026-12-10 | Identify the exterior glass dust texture binding |
 | [F1313](F1313.md) | 2026-12-10 | Identify shell and glazing owners of the held cockpit shadow taps |
