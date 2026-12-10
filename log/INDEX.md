@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1319](F1319.md) | 2026-12-11 | Resolve the projected scenery colour and reflection pass split |
 | [F1318](F1318.md) | 2026-12-11 | Record authored cockpit pane sampling controls and wheel operand replay |
 | [F1317](F1317.md) | 2026-12-11 | Verify live exterior glass dust sampling in the retained Lacetti trace |
 | [F1316](F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
