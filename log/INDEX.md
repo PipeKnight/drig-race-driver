@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1310](F1310.md) | 2026-12-10 | Register native and port wheel samples by triangle |
 | [F1309](F1309.md) | 2026-12-10 | Protect the desktop during full Jarama capture |
 | [F1308](F1308.md) | 2026-12-10 | Verify one-process Jarama dispatch after race confirmation |
 | [F1307](F1307.md) | 2026-12-10 | Verify the windscreen dust payloads and opacity equation |

@@ -249,9 +249,23 @@ at that point; the reflection mixture reduces the sum to
 point `(404,686)` has diffuse **0.293/0.249/0.237** and Phong
 **0.163/0.135/0.105**; its cube contribution is zero. The measured
 rim lighting and material constants match the D3D9 upload to the
-precision of the trace. The native sampled values still need to be
-isolated: the large rim error in this witness arises in a
-diffuse-dominated fragment, while a sidewall error can be specular.
+precision of the trace.
+
+The integer-pixel comparison does not register every surface sample.
+Perspective projection using the held D3D9 colour matrix and c12
+palette puts the port's worst-rim fragment at native
+**(360.594, 689.648)**. The actual native pixel `(360,689)` falls on
+triangle **542** while the reprojected point and the port writer use
+triangle **43**. The reconstructed UV error drops from **0.474798**
+to **0.000156**; world-position error drops from **43.69 mm** to
+**0.071 mm**. The nearest actual native sample on that triangle,
+`(361,690)`, is white like the port, so the former **113.58 RGB8**
+single-pixel residual is registration, not a measured material error.
+At other same-triangle neighbours one rim witness still differs by
+**11.63 RGB8** and the sidewall witnesses by **13.05/14.04/16.53**.
+Neighbouring integer samples can retain texture and coverage differences;
+this is not a rescore of the full surface masks or proof of native
+sampled-texture equality.
 
 The private phased LOD1 A/B applies the exact level and tint **#3B3834**
 to the four wheel roles only, on one executable. The actual Day stores
