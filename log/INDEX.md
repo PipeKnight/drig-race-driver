@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1296](F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |
 | [F1295](F1295.md) | 2026-12-10 | Identify the head-cam colour writers and sample the native dispatch gate |
 | [F1294](F1294.md) | 2026-12-10 | Delete the D:\backup copies of the HSE evidence ZIPs |
 | [F1293](F1293.md) | 2026-12-10 | AI line: the Yokohama route_7 drift remainder is vehicle force at large slip |

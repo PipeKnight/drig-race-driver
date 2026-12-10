@@ -26,10 +26,11 @@ Old56word mode remains exact in debug/release, `wheel-angle-regression-20261008-
 
 9 December 2026, follow-up to F1228. **The original updates a dimensionless
 index per wheel even when its grip modifier is off.** The stock setup clears
-the modifier in the ordinary and drift paths examined. Two ordinary-race
-grid snapshots confirm it is off at the start; drift is a code-path finding,
-without an in-motion capture. “Warm-up index” describes the arithmetic; no
-original field name or tyre temperature in degrees was established.
+the modifier in the ordinary and drift paths examined. Two ordinary-race grid
+snapshots and a later driven sample show it off. Retained drift footage
+records the wheel indices during sustained slip but omits the body flag.
+“Warm-up index” describes the arithmetic; no original field name or tyre
+temperature in degrees was established.
 
 - [D] `0x009BA490` adds a contact-dependent contribution to wheel `+0x11C`.
   The contribution depends on the wheel's activity, with terms for speed and
@@ -55,7 +56,9 @@ original field name or tyre temperature in degrees was established.
 | Case | Evidence | Conclusion |
 |---|---|---|
 | Ordinary Race Day | [F447 grid snapshots](SERIES.md#the-default-car-setups-wheel-records-f447-v-unless-marked): Lacetti (Touring Cars) and Courage LC70 (Le Mans Series), both Donington GP. Each archived 0x2400-byte player-body dump matches its SHA-256 sidecar. Both have `+0xB12 = 0`, four `+0x11C = 0` and four brakes at 293.15 K. | Grip modifier off in both captured starts. These snapshots are from the grid, before the tyres have been worked. |
-| Drift Battle, Drift GP, Freestyle | [Shared setup and drift settings](DISCIPLINES.md#settings-without-a-reader-f768). Race setup `0x005F8940` calls `0x00A100A0`; both its null and supplied source-block branches call `0x00A0E880`. The builder clears body `+0xB12` at `0x00A0F2CC`. Format setup `0x005F4E60` registers the cars with the drift detector and scorer (`0x00668790` → `0x00652E30`), without setting the vehicle flag. | Off at construction in the shared path. No drift-specific activation found; no live drifting sample yet. |
+| Ordinary Race Day after driving | [F1256 Le Mans scout](../log/F1256.md), Touring Cars Lacetti. The SHA-256-checked paused snapshot joins to the traced player body and PID. After the straight, with all four wheel contact tokens set and wheel speed about 71 rad/s, the four indices are **0.0844 / 0.0843 / 0.0923 / 0.0933**, brake temperatures **293.15 K**, and `+0xB12 = 0`. The world step was **16.6631 ms**. | The ordinary-race grip modifier stayed off in this sample despite a nonzero index on all four wheels. |
+| Drift Battle, Drift GP, Freestyle | [Shared setup and drift settings](DISCIPLINES.md#settings-without-a-reader-f768). Race setup `0x005F8940` calls `0x00A100A0`; both its null and supplied source-block branches call `0x00A0E880`. The builder clears body `+0xB12` at `0x00A0F2CC`. Format setup `0x005F4E60` registers the cars with the drift detector and scorer (`0x00668790` → `0x00652E30`), without setting the vehicle flag. | Off at construction in the shared path. No drift-specific activation found. |
+| Drift Battle in motion | Three [F1238](../log/F1238.md) same-PID Yokohama route 0/7 field captures include the four wheel blocks. Active opponents retained **7.316 / 7.933 / 7.883 s** of sustained slip (15–80° at ≥10 m/s; at least three contact tokens). Their four indices increased during each selected interval, ending at **0.3308–0.3550 / 0.2952–0.3465 / 0.7348–0.7545**. | Buildup during controlled slip is directly observed. These field traces did not record body `+0xB12`; the stationary player slot does not qualify as a driven drift witness. |
 
 The master instruction survey found two direct `+0xB12` operands: the zero
 store above and the check at `0x0098DB77`. Two apparently related `+0xB10`
@@ -65,9 +68,9 @@ the warm-up flag. The other known consumers of `0x0098DB40`, including
 the AI's average braking-table grip at `0x009AD500`, use the same check.
 No enabling write was identified. The survey is of decoded instructions and
 selected aliases; it cannot exclude a write via a different pointer or a
-bulk state restore. A [live capture](CAPTURE_BACKLOG.md) should sample
-the flag and four indices before and after sustained drift as well as an
-ordinary race.
+bulk state restore. [Capture backlog 39](CAPTURE_BACKLOG.md) still needs body
+`+0xB12` joined to the wheel indices during sustained drift on the driven
+player, with its grid baseline.
 
 Rust already carries the index and its gated modifier in
 [`wheel_history.rs`](../crates/grid-world/src/wheel_history.rs) and
