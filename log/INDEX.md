@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1281](F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
 | [F1280](F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |
 | [F1279](F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
 | [F1278](F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |

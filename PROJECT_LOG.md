@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1281](log/F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
 | [F1280](log/F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |
 | [F1279](log/F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
 | [F1278](log/F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1224](log/F1224.md) | 2026-12-09 | Autopilot and reference cars get the AI grip inputs (L30) |
 | [F1223](log/F1223.md) | 2026-12-08 | Cockpit mirror glass follows its wing mirror |
 | [F1222](log/F1222.md) | 2026-12-08 | Enable source race postprocessing by default |
-| [F1221](log/F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
