@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1317](log/F1317.md) | 2026-12-11 | Verify live exterior glass dust sampling in the retained Lacetti trace |
 | [F1316](log/F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
 | [F1315](log/F1315.md) | 2026-12-10 | Build lock: queue cleanup race killed waiters |
 | [F1314](log/F1314.md) | 2026-12-10 | Identify the exterior glass dust texture binding |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1260](log/F1260.md) | 2026-12-10 | Trace the original Lacetti on the Mulsanne Straight |
 | [F1259](log/F1259.md) | 2026-12-10 | Cold Codex archive: restore test and apitrace parts in HSE |
 | [F1258](log/F1258.md) | 2026-12-10 | Reuse the authored garage camera in Race Day |
-| [F1257](log/F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

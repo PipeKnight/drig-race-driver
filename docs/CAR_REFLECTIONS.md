@@ -249,8 +249,14 @@ An untuned material keeps its saved `SpecularValues` (Lacetti paint 300 / 64, 1.
   instances. Every applicable general bank supplies its model's own BC3
   `glass_m1` texture: **512×256** high and **256×128** low. This is separate
   from the paint `main_m1`, light `lights_m1` and local interior dust maps.
-  The stored red gamma flag is zero; the bank metadata does not establish
-  the original live sampler state.
+  The stored red gamma flag is zero. In trace05, the selected Lacetti colour
+  draw `50482131` binds `TDustMap` on S2: repeat U/V/W, linear min/mag/mip,
+  anisotropy **1**, bias **0**, max mip level **0**. Its active vertex c4.x
+  (**0.3055738**) matches the exact wheel fixture. The fragment program mixes
+  the clean/crack diffuse RGB toward `DustColour` by `dust.r * dirtLevel`,
+  then attenuates the Fresnel mix and glint by `sat(1 - 2 * dust)`. Sample
+  the mask as linear data. The observed sampler is for this native colour
+  draw; the raw S2 block content was not compared to the installed bank.
 - **GhostCarValues.** 0xA14540 sets (1, 1, 1, 0). The per-vehicle loop 0xA18460 rewrites it only when the car's render-record fade (float +0x60, kept at vehicle+0x3a34) changes: x = clamp(1 − fade, 0, 1), y = z = 1, w = 1 while x < 1, else 0. The writer of the fade is not traced. A normal car therefore draws with (1, 1, 1, 0): full alpha, glass alpha raised by its reflection, no shadow floor.
 - **Dust and mud set-up.**
   - Each track's `mud.xml` (`MUD` element; all 18 track folders have one) gives `mudcolour` and `dirtcolour` (#3B3834 everywhere), read by 0x9ABE70.
