@@ -389,3 +389,9 @@ Claude's October evidence in `local/`, two cold folders of the `mac-perf` worktr
     py -I tools/restore_archive_zip.py --dest C:/Users/debros/Tools R:/HSE/Projects/grid/evidence/2026/2026-12-07-grid-compat
 
 Members are named `grid-research/grid-compat/...`; one ZIP per top folder (`grid-compat--cars.zip`, `grid-compat--audio.zip`, ...) plus `grid-compat--_files.zip` for the files at the top, including `grid.exe` and its two variants. After the restore, `grid.exe` must hash to `B1DA1B2D9469FB0C973DBAAAD29B230C1567F212C54DE849326F80B4AECE34A6`. The D: copy of the ZIPs is under `D:\backup\Grid-claude-cold\2026-12-07-grid-compat\<part>` (pass all three part folders). The original Steam installation is untouched.
+
+**Cold Codex evidence followed on 10 December 2026** (owner's decision of 9 December). 359 cold folders of `C:\Users\debros\.codex\worktrees\grid-graphics-delivery\Reassembly\local\{graphics,reference,source-staging}` are in `R:\HSE\Projects\grid\evidence\2026\2026-12-09-codex-local\codex-<bundle>.zip`. Member names are `grid-graphics-delivery/Reassembly/local/...`. There is no D: copy. To restore one folder:
+
+    py -I tools/restore_archive_zip.py --dest C:/Users/debros/.codex/worktrees --only grid-graphics-delivery/Reassembly/local/graphics/<folder>/ R:/HSE/Projects/grid/evidence/2026/2026-12-09-codex-local
+
+The log entry "Archive cold Codex local evidence to HSE" lists what stayed on C: and why.
