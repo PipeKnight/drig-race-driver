@@ -660,11 +660,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut twin_checked = (0u64, 0usize);
     let mut maximum_speed = 0f32;
     for _ in 0..ticks {
+        // The parked and reference cars stand in for the human player
+        // (record state 0).
         let positions: Vec<Other> = multi
             .cars
             .iter()
             .enumerate()
-            .map(|(i, c)| Other::of(i as u32 + 1, c))
+            .map(|(i, c)| {
+                Other::of(i as u32 + 1, c)
+                    .human(parked_car == Some(i) || reference == Some(i))
+            })
             .collect();
         // The race place (drift test, line choice 0x794870); in drift events
         // without a race manager the AI request grips of the last update
@@ -1080,7 +1085,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
-                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}",
+                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}",
                             m.behaviour,
                             m.offset,
                             m.line_error,
@@ -1093,7 +1098,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             slot(m.alongside[1]),
                             car.angular_velocity()[1],
                             car.gear(),
-                            car.wheels_in_contact().iter().filter(|&&c| c).count()
+                            car.wheels_in_contact().iter().filter(|&&c| c).count(),
+                            m.overtake_state,
+                            u8::from(m.following)
                         )
                     }
                     Driver::Ai(ai) if Some(i) != parked_car => {

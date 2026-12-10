@@ -204,8 +204,13 @@ Each other car is seen through an *observed record* filled from that car's AI ca
 **+0xF0 half width** (+0x110), +0xF4 (+0x114), +0xF8 (+0x140), **+0xFC motion state**
 (+0x14C; constructor 0x777A20 sets 3). Front/rear naming is inferred from the yield test
 (§7.3), where a larger respect fraction makes the AI yield more [I, strongly supported].
-State 0 = racing normally (all side checks require it); state 2 = moving toward us
-(attempt-overtake oncoming rule) [I].
+0x406F50 sets it from the participant status: 0 → 0, 4 → 2, anything else → 1. The F302
+live trace saw every racing AI record in state 1 and only the player's car in state 0
+([AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md)), so the side checks that test
+state 0 single out the player's car [V live; reading state 0 as "human" is I]. Between AI
+cars: the pass check passes on room alone (§6.1), the follow setup drops an alongside car
+(§6.2) and the yield never fires (§8.3). The port carries this as `Other::human`
+(F1270).
 
 Own car (context +0x1C/+0x24) uses the car-state layout directly: +0x20 centre, +0x30
 forward, +0x50 right, +0xA0 velocity, +0xB0 heading, +0xD0 speed, +0xF0 front point,
@@ -242,7 +247,7 @@ id**, +0x18 pass side (1 = clear on the +right side). Uses the path obstacle rec
 2. **Pass check** — if `dot(own heading, r heading) > |cos(avPassAngle)|` (0.15 rad):
    `lat = dot(r.centre − own.centre, own right)`, `W = r.halfW + own.halfW`,
    `gapR = lat − W`, `gapL = −lat − W`, `buf = vcfg brakeBufferZone` (1.0).
-   If `gapR > buf or gapL > buf`: pass is allowed when r is not racing (state ≠ 0) or
+   If `gapR > buf or gapL > buf`: pass is allowed when r is not in state 0 (any AI car) or
    `r.speed < avPassSlowSpeed` (15); otherwise when
    `|dot(r.vel − own.vel, own right)| < remap(closing, 0..avPassMaxRelativeSpeed(20) →
    allowed..0)` with `allowed = remap(max(gapL,gapR) − buf, 0..avPassMaxSpareRoom(4) →
@@ -270,7 +275,8 @@ id**, +0x18 pass side (1 = clear on the +right side). Uses the path obstacle rec
 
 Writers:
 1. 0x789700 (common setup, every behaviour): if brake_for_vehicle fired and its target
-   record exists and is racing (state 0) or is not the car flagged alongside on that side →
+   record exists and is in state 0 (the player's car), or is not the car the alongside test
+   flags as a strict overlap on that side (ids +0x14/+0x18, flags +0x24/+0x25) →
    +0x70 = record, +0x74 = test +0x10 (100 → "brake now", or sep2 → cruise behind).
 2. Overtake state 4 (§7.4): +0x84 = target speed; if +0x70 empty, +0x70 = target,
    +0x74 = ovFollowDistance (3).
@@ -408,7 +414,8 @@ Merge **+0x9C = asOffsetMergeFactor (4)**. `cur = view+0xE0`. Mapped minSpace = 
 
 Requires test_alongside fired and `own.speed > coYieldMinSpeed (16)`. For each slot car,
 0x77B7D0 yields when: gap < map[23] yield_distance, `map[25] min_speed_diff <
-r.speed − own.speed < map[26] max_speed_diff`, r racing (state 0), and the point
+r.speed − own.speed < map[26] max_speed_diff`, r in state 0 (the player's car, §5.1; an AI
+car never yields to another AI car), and the point
 `r.rear + (r.front − r.rear)·map[28] extra_respect` is ahead of own front along own forward.
 If only one side yields, it applies only if the other side is also tight
 (`yield_distance > other gap`) or own room to the opposite racing limit
@@ -420,6 +427,80 @@ The flag +0xB2 is the request's full-brake flag (0x78E8A0 brakes fully, outside 
 set at 0x78990B..0x78992C with the constant 0xCAFCD4 = 0.1 rad. A car that slides while it
 yields therefore brakes fully beside the other car. Ported in F753 (`ai_driver.rs`,
 `YIELD_SLIP_FULL_BRAKE`); before that the port only set the follow target and its brake cap.
+
+### 8.4 Opening-straight yields and the race-start stream (F1270)
+
+On the Milan opening straight the port's rear field braked to 35–38 m/s at 4–6 s after the
+start. The original field never brakes there: in the Milan route_0 capture every car is at
+48.6–50.1 m/s at 5 s.
+
+- **The brakes came from car-to-car rules the original applies only to the player's car.**
+  FOLDBG and BFVDBG traces of the port's rear cars (one run, 12 cars):
+  - the alongside yield (§8.3): behaviour Alongside, follow distance 0.79
+    (yield_follow_distance), brake cap 0.63 (yield_max_brake);
+  - brake_for_vehicle with the car beside it as the follow target;
+  - the strict pass check (§6.1), which keeps a car behind a slower one with room beside it.
+  In the original all three test the other record's state +0xFC (§5.1) and act only on a
+  state-0 record, the player's car. Between AI cars there is no yield and no follow from the
+  alongside car, and a pass needs only room. The port applied them to every car.
+- **Fix:** `Other::human` (§5.1). The yield and the side-speed part of the pass check run only
+  for that car. `follow_from_brake` drops brake_for_vehicle's target when it is an AI car
+  strictly alongside (0x789700, §6.2). The game, the soak and the race tool mark the player's
+  slot. The race tool also marks its parked or reference car.
+- **Result, Milan route_0, 12 cars, the player slot parked** (`vtab.py`):
+  - before: four rear cars at 34.7–38.2 m/s at 5–5.5 s;
+  - after: every car at 47.7–49.1 m/s at 5 s (two runs);
+  - original: every car at 48.6–50.1 m/s.
+  - Brief dips of 1–2 m/s at 7–8 s remain in both games (port c5 and c7, original c5 and c7).
+  - The port is 0.5–1 m/s slower at 5–9 s. The leader reaches 67.2 m/s at 10 s against the
+    original's 68.0 (before the fix 63.4), the field mean 66.3 against 67.0 (before 62.5).
+    Full-throttle acceleration in 5th gear at 57–63 m/s matches within 0.15 m/s² clean and in
+    the draft (`accclean.py`); the port now reaches the 5→6 shift. So the 60–68 m/s shortfall
+    left after F1237 came from the same braking (the field lost the draft and the leader was
+    held behind slower cars), not from the drivetrain.
+- **The grid columns also converged** in the earlier runs. Every port driver ended race_start
+  in the same tick and at the same speed (31.2 m/s in one run, 43.4 m/s in another). The
+  original draws the end speed per car in [rsEndSpeed1, rsEndSpeed2] (0x78A8F0).
+  - Cause: the runners seed driver i with `0x5eed + i + 1`, and the port fed that straight
+    into its LCG. Consecutive seeds give every car the same first draw (0.309…0.316 for 11
+    cars) and lattice-correlated later draws (the fifth draw cycles with period 3). The
+    race-start end speed, merge factor and lane offset, and the race offsets that follow,
+    were therefore the same or strongly correlated across the field.
+  - Fix: `AiDriver::new` mixes the seed with the murmur3 finalizer before the first draw. The
+    original's generator is not identified. Its draws are independent per car, which is the
+    property the port needs.
+  - The mixing alone left the rear-field brakes in place: they come from the player-only rules
+    above.
+
+Race-start details read for this check [V]:
+
+- Activate 0x78A8F0 stores the end speed +0x38 = random(cfg+0xACC, cfg+0xAE0), the merge
+  +0x3C = random(cfg+0xAF4, cfg+0xB08), +0x40 = 0, initial +0x44 = 1 and the timeout
+  +0x48 = cfg+0xB1C (rsTimeout). Then it calls the side choice 0x776740 and sets
+  active +0x35 = 1.
+- The launch delay +0x30 comes in two branches:
+  - with probability cfg+0xAA4 % (a stall): +0x34 = 1, delay cfg+0xAB8 + random(0, 0xCAF88C);
+  - otherwise: +0x34 = 0, delay cfg+0xA90 + random · lights reaction time.
+- Deactivate 0x776730 clears active +0x35 and the delay +0x30. As in the port, a behaviour
+  that pre-empts race_start ends it for good.
+- Score 0x78A6D0: while the wait test fires or the delay is still positive it returns the
+  wait score (+8); while +0x35 is set it returns the active score (+4); otherwise 0.
+- Drive 0x78A740: the end test `end_speed < speed || timeout < 0` runs only above
+  slowSpeed. The port matches this.
+
+Related Race-behaviour functions read for the same check [V]:
+
+- 0x7766D0 race activate;
+- 0x77C570 alone test;
+- 0x77C2C0 let-pass test;
+- 0x78A4D0 offset generation: a random ±deviation, ±1000 while letting a car pass, and no
+  new offset while the cornering test fires;
+- 0x78A610 merge (matches the port);
+- 0x789950 contact reaction, which nudges through 0x77BCB0 (±5). It is not part of the
+  start.
+
+The port does not yet defer Race offset generation while the cornering test fires, and it
+lacks the let-pass ±1000 offset. Neither shows up on the opening straight.
 
 ## 9. Avoid, block, others (brief)
 

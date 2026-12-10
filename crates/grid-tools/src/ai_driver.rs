@@ -1576,6 +1576,12 @@ pub struct Other {
     pub forward: [f32; 3],
     pub left: [f32; 3],
     pub extents: Extents,
+    /// Record state +0xFC is 0: the human player's car. 0x406F50 maps the
+    /// participant status to 0, 1 or 2 (status 4). The F302 live trace saw
+    /// every racing AI record in state 1 and only the player's car in state
+    /// 0, so the side checks that require state 0 (pass, follow, yield)
+    /// treat AI cars differently from the player [V live; "human" is I].
+    pub human: bool,
 }
 
 impl Other {
@@ -1588,7 +1594,12 @@ impl Other {
             forward: [pose[8], pose[9], pose[10]],
             left: [pose[0], pose[1], pose[2]],
             extents,
+            human: false,
         }
+    }
+    /// The same record, marked as the human player's car (state 0).
+    pub fn human(self, human: bool) -> Self {
+        Self { human, ..self }
     }
     /// The observed record of a source car.
     pub fn of(id: u32, car: &crate::source_vehicle::Runtime) -> Self {
@@ -1615,6 +1626,22 @@ impl Other {
         let v = [self.velocity[0], self.velocity[1], self.velocity[2]];
         self.speed() > MINIMUM_MOVING_SPEED && dot3(v, self.forward) < 0.
     }
+}
+
+/// Common setup 0x789700: brake_for_vehicle's target becomes the follow
+/// car unless it is not a state-0 record (an AI car, not the player's) and
+/// the alongside test flags it as a strict overlap on its side (ids
+/// +0x14/+0x18, flags +0x24/+0x25).
+fn follow_from_brake(
+    brake: Option<(Other, f32)>,
+    slots: &[Option<(f32, bool, Other)>; 2],
+) -> Option<(Other, f32)> {
+    brake.filter(|(r, _)| {
+        r.human
+            || !slots
+                .iter()
+                .any(|s| s.is_some_and(|(_, strict, o)| strict && o.id == r.id))
+    })
 }
 
 /// maxObservableVehicles, maxObservableVehiclesRear and
@@ -2893,6 +2920,15 @@ fn remap(x: f32, x0: f32, x1: f32, y0: f32, y1: f32) -> f32 {
     y.clamp(y0.min(y1), y0.max(y1))
 }
 
+/// murmur3 fmix32: spreads consecutive seeds over the whole state space.
+fn mix_seed(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^ (h >> 16)
+}
+
 impl AiDriver {
     pub fn new(parameters: Parameters, seed: u32) -> Self {
         let grip = [parameters.faults.racing_grip; 4];
@@ -2900,7 +2936,11 @@ impl AiDriver {
             look_ahead: parameters.la[0],
             parameters,
             seed,
-            random: seed,
+            // Callers seed drivers with consecutive numbers. Fed straight into
+            // the LCG, those give every car the same first draw and correlated
+            // later ones (one race-start end speed for the whole field, matching
+            // offset choices), so the seed is mixed first (murmur3 fmix32) [A].
+            random: mix_seed(seed),
             segment: None,
             gate_link: None,
             track_view_timer: 0.,
@@ -3167,7 +3207,10 @@ impl AiDriver {
                     right_vec,
                 )
                 .abs();
-                if r.speed() < tr.pass_slow_speed
+                // 0x78F6F0 compares the side speed only for a state-0 record
+                // (the player's car); any other car is passed on room alone.
+                if !r.human
+                    || r.speed() < tr.pass_slow_speed
                     || side_speed < remap(closing, 0., tr.pass_relative_speed, allowed, 0.)
                 {
                     pass_vehicle = Some(*r);
@@ -3276,6 +3319,7 @@ impl AiDriver {
             }
         }
         self.alongside_fired = fired;
+        let brake_follow = follow_from_brake(brake_follow, &slots);
         // 0x795C00 tail: an empty side (gap FLT_MAX) gets gap 0 when our side
         // edge (centre ± half width along the car's left axis +0x50) lies
         // beyond that side's racing-limit line through the current link's
@@ -3875,7 +3919,9 @@ impl AiDriver {
                             let respect_point: [f32; 3] = std::array::from_fn(|k| {
                                 r.rear()[k] + (r.front()[k] - r.rear()[k]) * respect
                             });
-                            g < distance
+                            // 0x77B7D0: only a state-0 record (the player's car).
+                            r.human
+                                && g < distance
                                 && min_diff < diff
                                 && diff < max_diff
                                 && dot3(sub(respect_point, own_front), f) > 0.
@@ -5592,10 +5638,38 @@ mod tests {
             forward: [0., 0., 1.],
             left: [1., 0., 0.],
             extents,
+            human: false,
         };
         let own = car([0.; 3], long);
         assert_eq!(own.front(), [0., 0., 2.]);
         assert_eq!(own.rear(), [0., 0., -2.5]);
+    }
+
+    #[test]
+    fn follow_from_brake_drops_only_a_strictly_alongside_ai_car() {
+        let car = |id, human| Other {
+            id,
+            position: [0.; 3],
+            velocity: [0.; 4],
+            forward: [0., 0., 1.],
+            left: [1., 0., 0.],
+            extents: Extents {
+                half_width: 0.9,
+                front: 2.,
+                rear: -2.,
+            },
+            human,
+        };
+        let ai = car(2, false);
+        let slots = |strict| [Some((0.5, strict, ai)), None];
+        assert!(follow_from_brake(Some((ai, 100.)), &slots(true)).is_none());
+        assert!(follow_from_brake(Some((ai, 100.)), &slots(false)).is_some());
+        assert!(follow_from_brake(Some((ai, 100.)), &[None, None]).is_some());
+        let player = car(2, true);
+        let player_slots = [None, Some((0.5, true, player))];
+        assert!(follow_from_brake(Some((player, 100.)), &player_slots).is_some());
+        // A strict overlap with another car does not drop this target.
+        assert!(follow_from_brake(Some((car(3, false), 100.)), &slots(true)).is_some());
     }
 
     #[test]
@@ -5633,6 +5707,7 @@ mod tests {
             forward: [0., 0., 1.],
             left: [1., 0., 0.],
             extents,
+            human: false,
         };
         let own = car(0, 0., 0., 20.);
         let cfg = ScanConfig {
@@ -5675,6 +5750,7 @@ mod tests {
             forward: [0., 0., 1.],
             left: [1., 0., 0.],
             extents,
+            human: false,
         };
         let own = car(0, 0., 0.);
         // 1 ahead (gap 5), 2 far ahead, 3 behind in lane, 4 far behind,
@@ -5719,6 +5795,7 @@ mod tests {
                 front: 2.24,
                 rear: -2.24,
             },
+            human: false,
         };
         let own = car([0.; 3], [0., 0., 1.]);
         // Other car's rear overlapping our nose, offset 0.3 m to our left (the

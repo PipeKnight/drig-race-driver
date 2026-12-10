@@ -221,7 +221,7 @@ pub(crate) fn drive_tick(
         let cars: Vec<Other> = std::iter::once(&driving.runtime)
             .chain(opponents.multi.cars.iter().skip(1))
             .enumerate()
-            .map(|(i, c)| Other::of(i as u32 + 1, c))
+            .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
             .collect();
         // Start state while held [I]: gentle blips first, hard revving in the
         // second half of the countdown.

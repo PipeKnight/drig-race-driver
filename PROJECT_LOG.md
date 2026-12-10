@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1273](log/F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |
 | [F1272](log/F1272.md) | 2026-12-09 | Keep the start cover through water probe publication |
 | [F1271](log/F1271.md) | 2026-12-10 | Driver bodies read one shared scene-input texture |
 | [F1270](log/F1270.md) | 2026-12-10 | Restore authored scrolling laser cards |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1216](log/F1216.md) | 2026-12-08 | The original clamps a long frame at 0.08 s and steps physics at most twice (L38) |
 | [F1215](log/F1215.md) | 2026-12-08 | Freestyle layout soaks without AI waypoints (L31) |
 | [F1214](log/F1214.md) | 2026-12-08 | Donington chaos-prop pool errors are gone since F697 (L34) |
-| [F1213](log/F1213.md) | 2026-12-08 | Basic entities never break in the original (L35) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

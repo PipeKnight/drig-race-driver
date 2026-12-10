@@ -384,7 +384,8 @@ Port of docs/AI_AVOID_RECOVERY_RESEARCH.md §7. The authored stuck recovery is d
 
 The racing-normally state 2 ("not racing") is mapped to a car moving against its nose [I].
 Live, racing AI records are in state 1 and the stationary player car is in state 0; state 2
-was not observed.
+was not observed. The port marks the player's car with `Other::human` (state 0) for the pass,
+follow and yield checks (AI_OVERTAKING §5.1, F1270).
 
 Live check (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md)):
 - The original's exclusion holds on 99.6% of race-traffic frames with ETA < 2 s.

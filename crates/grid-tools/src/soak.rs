@@ -1157,7 +1157,7 @@ impl Session {
             let cars: Vec<Other> = std::iter::once(&self.runtime)
                 .chain(race.multi.cars.iter().skip(1))
                 .enumerate()
-                .map(|(i, c)| Other::of(i as u32 + 1, c))
+                .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
                 .collect();
             // Gentle blips first, hard revving in the second half of the countdown.
             let rev_state = match self.countdown.as_ref().map(State::phase) {
