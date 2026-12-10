@@ -109,6 +109,12 @@ receiver nor any `tree_*` group has such a pass. Saved depth writes,
 alpha tests, blending and winding vary among eligible groups. The
 producer can use the authored pass table for membership and state
 instead of assuming the main-view materials have a common policy.
+The installed Shibuya assets illustrate the split: **1,100/1,121**
+scenery instances in `objects.pssg` and **1/1** in `sky.pssg` resolve
+to an eligible group. None of the **379** `tracksplit.pssg` instances,
+the **8/6** route 0/7 `routesplit.pssg` instances, or the eight tree
+instances do. These counts describe asset eligibility before visibility
+and distance culling, rather than a second measurement of the 83-draw frame.
 The two most-used scenery program identities accounted for **37** live
 draws. The AO variant applies `1 + c49.z * (occlusion.g - 1)` to
 sun, back and ambient before diffuse; the emissive variant scales
@@ -200,8 +206,8 @@ The existing static direction adapter uses the sun angles when linked and the ex
 - `ao = 1 + sao_scale (macro.a - 1)` (F738): `ambientOcclusionScales` (c49) is published by 0x743750 from lighting object +0x160; 0x730F90 packs lane x from +0x298, which 0x72BB40 reads from lighting.xml `sao_scale` (default 0.9 from 0x726A50; y from +0x294 `dao_scale` [I], z `objectao_scale`, w `fixedao_scale`). Routes: 0.58-1.0, seven track-level files without it use 0.9. Until F738 the port used scale 1, which turned ground with macro alpha near 0 black (Washington under the plaza deck after the JVC bridge, row 119).
 
 AUTHORED / open: the enhanced preset keeps its GGX response; `min_specular_power`,
-`max_specular_power` and `max_specular_scale` in lighting.xml have no traced consumer here; the
-reflective group's reflection map and the normal-mapped groups' normals are not ported.
+`max_specular_power` and `max_specular_scale` in lighting.xml have no traced consumer here.
+F1299 adds the reflective group's normal input; its dynamic `ReflectionMap` is still open.
 
 
 ## Linked packed specular colour (G382)
