@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1262](log/F1262.md) | 2026-12-10 | Replay the native Lacetti scene and final Type2 output |
 | [F1261](log/F1261.md) | 2026-12-10 | Identify the native Day and Type2 stores in the traced Lacetti frame |
 | [F1260](log/F1260.md) | 2026-12-10 | Trace the original Lacetti on the Mulsanne Straight |
 | [F1259](log/F1259.md) | 2026-12-10 | Cold Codex archive: restore test and apitrace parts in HSE |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1205](log/F1205.md) | 2026-12-08 | Spatial audio: label the Shift cockpit recipe as an unsourced AI-generated hypothesis |
 | [F1204](log/F1204.md) | 2026-12-08 | Spatial audio third pass: GT7 primary slides, MagLS, near-field HRTF, Shift FMOD, Codemasters recording |
 | [F1203](log/F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
-| [F1202](log/F1202.md) | 2026-12-08 | Spatial audio: NFS Shift cockpit recipe assessed against sources and the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
