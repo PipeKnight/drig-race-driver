@@ -876,6 +876,7 @@ pub struct Overlay {
     source_light: SourceFinishLight,
     has_scratch: f32,
     has_disc_emissive: f32,
+    night_receiver: bool,
     /// The transparent phase's sort bias (`Material::depth_bias`).
     bias: f32,
 }
@@ -914,6 +915,7 @@ impl From<&Overlay> for u8 {
     fn from(material: &Overlay) -> Self {
         u8::from(material.paint_normal_high.is_some())
             | (u8::from(material.paint_normal_low.is_some()) << 1)
+            | (u8::from(material.night_receiver) << 2)
     }
 }
 
@@ -939,15 +941,18 @@ impl Material for Overlay {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if let Some(fragment) = d.fragment.as_mut()
-            && let Some(low) = paint_normal::specialize_basis(&mut d.vertex, layout, key.bind_group_data)?
-        {
-            fragment.shader_defs.push(paint_normal::BASIS_DEF.into());
-            if d.multisample.count == 1 {
-                fragment.shader_defs.push("GRID_PAINT_INTEGER_PHASE".into());
+        if let Some(fragment) = d.fragment.as_mut() {
+            if let Some(low) = paint_normal::specialize_basis(&mut d.vertex, layout, key.bind_group_data & 3)? {
+                fragment.shader_defs.push(paint_normal::BASIS_DEF.into());
+                if d.multisample.count == 1 {
+                    fragment.shader_defs.push("GRID_PAINT_INTEGER_PHASE".into());
+                }
+                if low {
+                    fragment.shader_defs.push(paint_normal::LOW_DEF.into());
+                }
             }
-            if low {
-                fragment.shader_defs.push(paint_normal::LOW_DEF.into());
+            if key.bind_group_data & 4 != 0 {
+                fragment.shader_defs.push("GRID_NIGHT_VEHICLE_RECEIVER".into());
             }
         }
         if let Some(target) = d
@@ -1014,10 +1019,12 @@ pub(crate) fn finish_light_at(timeline: &crate::timeline_lighting::TimelineLight
     Some(SourceFinishLight::new(rgb, direction, shadow, true))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_finish_light(
     timeline: Res<crate::timeline_lighting::TimelineLighting>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
     mut current: ResMut<SourceFinishLight>,
+    night: Option<Res<crate::night_lights::Admission>>,
     mut images: ResMut<Assets<Image>>,
     mut clock: Local<Option<f64>>,
     mut driver: Option<ResMut<crate::exterior_driver::body::Scene>>,
@@ -1032,11 +1039,30 @@ fn update_finish_light(
     }
     if *current == light { return }
     *current = light;
+    if night.is_none() {
+        write_finish_light(&mut images, &light);
+    }
+}
+
+fn publish_night_finish_light(
+    light: Option<Res<SourceFinishLight>>,
+    night: Res<crate::night_lights::Admission>,
+    mut images: ResMut<Assets<Image>>,
+    mut previous: Local<SourceFinishLight>,
+) {
+    let mut light = light.as_deref().copied().unwrap_or_default();
+    light.ambient.w = night.vehicle_mask_unit;
+    if *previous == light { return }
+    *previous = light;
+    write_finish_light(&mut images, &light);
+}
+
+fn write_finish_light(images: &mut Assets<Image>, light: &SourceFinishLight) {
     // One small texture for every timeline overlay: writing each material
     // would re-extract and re-specialise every overlaid part each frame while
     // the clock runs (backlog row 173). Its texture is updated in place.
     if let Some(mut image) = images.get_mut(&FINISH_LIGHT) {
-        image.data = Some(finish_light_bytes(&light));
+        image.data = Some(finish_light_bytes(light));
     }
 }
 
@@ -1121,6 +1147,9 @@ pub fn install(
             .ok()
     });
     app.world_mut().resource_mut::<Assets<Image>>().insert(VEHICLE_DISPLAY.id(), vehicle_display_image(dust))?;
+    // Bevy resolves every import before applying variant shader definitions.
+    // Even the daylight overlay needs this module registered.
+    crate::night_lights::install_vehicle_receiver(app)?;
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
@@ -1128,6 +1157,10 @@ pub fn install(
             "grid_car_reflection_overlay.wgsl",
         ),
     )?;
+    // Keep the daytime schedule unchanged on routes without the night pass.
+    if app.world().contains_resource::<crate::night_lights::Admission>() {
+        app.add_systems(PostUpdate, publish_night_finish_light.after(crate::night_lights::Present));
+    }
     app.add_plugins(MaterialPlugin::<Overlay>::default())
         .init_resource::<Reflective>()
         .add_systems(
@@ -1340,6 +1373,7 @@ fn follow(
     cube: Option<Res<Environment>>,
     source_light: Option<Res<SourceFinishLight>>,
     full_source: Option<Res<FullSourceFinish>>,
+    night: Option<Res<crate::night_lights::Admission>>,
     changed: Query<
         Entity,
         (
@@ -1473,6 +1507,7 @@ fn follow(
                         detail_map.is_some() && controls.source_surface == Some(SourceSurface::Disc),
                     )),
                     detail_map,
+                    night_receiver: night.is_some() && finish.direction.w > 0.,
                     finish_light: FINISH_LIGHT,
                     vehicle_display: VEHICLE_DISPLAY,
                     // Glass takes only the floors (its occlusion term has no

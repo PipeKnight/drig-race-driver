@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1336](F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
 | [F1335](F1335.md) | 2026-12-11 | Reach the native cloth actor and gate without early inline hooks |
 | [F1334](F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
 | [F1333](F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |

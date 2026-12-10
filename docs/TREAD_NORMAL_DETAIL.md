@@ -512,13 +512,16 @@ writes `(visibility, 0, 0, 0)`. The sealed port Lacetti Day readback agrees
 about GBA: all 1,310,720 pixels are zero in all three lanes. Restoring
 these inputs therefore cannot correct the daytime Lacetti mismatch.
 The source's **alternative** NightLights producer writes
-`(1, light.r, light.g, light.b)` instead. The port's clustered lights
-already reach ordinary PBR; the authored vehicle overlay builds its own
-opaque diffuse term and omits that projected-light contribution. Use a
-matched illuminated and unilluminated night receiver with a road control
-before changing that path. The current trace establishes the receiver
-contract; it does not identify which lights hit a particular native wheel
-or exhaust pixel.
+`(1, light.r, light.g, light.b)` instead. In the retained port control,
+the existing clustered projector changes **2,288/2,288** road-control
+pixels but **0** pre-Type2 pixels in each of the nine registered wheel,
+exhaust and arch masks. The rim still changes by **14.06 RGB8 MAE** at
+the Type2 merge: that is an indirect scene response. The authored
+opaque vehicle receiver uses the same projector term as ordinary PBR,
+restores its encoded UNORM8 RGB before diffuse albedo and occlusion,
+and selects red = 1 while the shared projector fade is active. The
+daytime trace does not identify which lights hit a particular native
+wheel or exhaust pixel.
 See [F1253](../log/F1253.md).
 
 The fixed Le Mans colour-palette pose below also provides a night control:

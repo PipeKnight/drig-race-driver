@@ -13,7 +13,7 @@
 //! scaled by `lightColour * lightStrength`, as the original's shader does.
 use crate::headlight_frame::Prepared;
 use bevy::{
-    asset::RenderAssetUsages,
+    asset::{RenderAssetUsages, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     pbr::decal::clustered::{self, RenderClusteredDecals},
     prelude::*,
@@ -42,6 +42,7 @@ const STREET_MARKER: f32 = -31416.;
 /// Clustered-decal tag of a night light's cookie.
 const NIGHT_TAG: u32 = 0x4E49_4748;
 const MARKER: &str = "// GRID_NIGHT_LIGHTS_V1";
+const VEHICLE_RECEIVER: Handle<Shader> = uuid_handle!("57bd7a25-6e17-4ec5-8512-787dec08b00f");
 /// The Bevy 0.19.1 sources the patch was written against (source_projector.rs
 /// pins the same pair).
 const FUNCTIONS_SHA256: &str = "13a5344ef4e0fa967e05978489d0909dd0c1862cf7a989ce0882dbc8de9a55dd";
@@ -79,12 +80,18 @@ struct Still {
 }
 
 #[derive(Resource, Default)]
-struct Admission {
+pub(crate) struct Admission {
     shader: bool,
     /// The installed Bevy shaders did not take the patch: the pass stays off.
     refused: bool,
     decals: bool,
+    /// Nonzero while the projector replaces the daytime mask; also removes
+    /// the PBR working-light scale from the projector's encoded RGB.
+    pub(crate) vehicle_mask_unit: f32,
 }
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Present;
 
 pub(crate) fn shader_extensions_ready(world: &World) -> bool {
     world.get_resource::<Admission>().is_none_or(|state| state.shader || state.refused)
@@ -197,11 +204,24 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
     .init_resource::<Admission>()
     .add_systems(Startup, check_device)
     .add_systems(Update, patch_loaded_shader)
-    .add_systems(PostUpdate, present.before(TransformSystems::Propagate));
+    .add_systems(PostUpdate, present.in_set(Present).before(TransformSystems::Propagate));
     app.get_sub_app_mut(RenderApp)
         .ok_or("night lights need the render app")?
         .add_systems(ExtractSchedule, extract_cookies.after(clustered::extract_decals));
     Ok(())
+}
+
+pub(crate) fn install_vehicle_receiver(
+    app: &mut App,
+) -> Result<(), bevy::asset::InvalidGenerationError> {
+    let receiver = format!(
+        "{}\n{}",
+        include_str!("night_lights_vehicle.wgsl"),
+        helper(),
+    );
+    app.world_mut()
+        .resource_mut::<Assets<Shader>>()
+        .insert(VEHICLE_RECEIVER.id(), Shader::from_wgsl(receiver, "grid_night_lights_vehicle.wgsl"))
 }
 
 fn carrier(range: f32, marker: f32) -> SpotLight {
@@ -262,7 +282,7 @@ type Lights<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 fn present(
     night: Res<Night>,
-    admission: Res<Admission>,
+    mut admission: ResMut<Admission>,
     driving: Option<Res<crate::Driving>>,
     lamps: Option<Res<crate::vehicle_lights::State>>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
@@ -281,6 +301,12 @@ fn present(
     };
     let (colour, directional) = shared_values(timeline, time);
     let colour = colour * night.unit;
+    // The original selects its alternative mask as soon as the global
+    // fade is positive, even before an individual beam's delay elapses.
+    let mask_unit = if admission.shader && fade.intensity() > 0. { night.unit } else { 0. };
+    if admission.vehicle_mask_unit != mask_unit {
+        admission.vehicle_mask_unit = mask_unit;
+    }
     let eye = camera.iter().next().map(GlobalTransform::translation);
     let (mut street_shown, mut beams_shown) = (0, 0);
     for (source, mut light, mut transform, mut visibility) in &mut lights {
@@ -596,7 +622,7 @@ mod tests {
             still: Some(Still { pose, fade, timeline: None, time: 0. }),
             cookie: None,
         });
-        w.insert_resource(Admission { shader: true, refused: false, decals: false });
+        w.insert_resource(Admission { shader: true, ..default() });
         w.spawn((crate::ViewerCamera, GlobalTransform::from_translation(Vec3::new(0., 5., 0.))));
         let street = |w: &mut World, x: f32, b: f32| {
             w.spawn((
@@ -613,6 +639,7 @@ mod tests {
             .spawn((carrier(FOCUS_RANGE, HEADLIGHT_MARKER), Transform::IDENTITY, Visibility::Hidden, Source::Headlight { slot: 0 }))
             .id();
         w.run_system_once(present).unwrap();
+        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 2.);
         let get = |w: &World, e| (*w.get::<Visibility>(e).unwrap(), *w.get::<SpotLight>(e).unwrap(), *w.get::<Transform>(e).unwrap());
         let (v, l, _) = get(&w, near);
         assert_eq!(v, Visibility::Inherited);
@@ -630,7 +657,13 @@ mod tests {
         // Lamps off: everything hidden.
         w.resource_mut::<Night>().still.as_mut().unwrap().fade = still_headlights(Mode::Timeline, 1);
         w.run_system_once(present).unwrap();
+        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 0.);
         assert_eq!(get(&w, near).0, Visibility::Hidden);
+        assert_eq!(get(&w, beam).0, Visibility::Hidden);
+        // The global selector precedes the independently delayed beam.
+        w.resource_mut::<Night>().still.as_mut().unwrap().fade.step(true, 1., 0.1);
+        w.run_system_once(present).unwrap();
+        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 2.);
         assert_eq!(get(&w, beam).0, Visibility::Hidden);
     }
 

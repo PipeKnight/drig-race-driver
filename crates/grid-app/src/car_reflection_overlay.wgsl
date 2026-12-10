@@ -19,6 +19,9 @@
 // Overlay's constants (OverlayUniform).
 #import bevy_render::color_operations as finish_transfer
 #import grid::vehicle_cube_transfer::unpack_colour
+#ifdef GRID_NIGHT_VEHICLE_RECEIVER
+#import grid::night_lights_vehicle::projected_rgb
+#endif
 #ifdef GRID_PAINT_SAVED_BASIS
 #import bevy_pbr::{forward_io::Vertex, mesh_functions, view_transformations::position_world_to_clip}
 #endif
@@ -282,13 +285,13 @@ fn fragment(
     let sun_program = k.sun_program;
     let ghost = k.ghost;
     var source_light = k.source_light;
+#ifdef BINDLESS
+    let light_index = ix.finish_light;
+#else
+    let light_index = 0u;
+#endif
     if source_light.back.w > 0.0 {
         // The timeline drives this finish: every overlay reads one light.
-#ifdef BINDLESS
-        let light_index = ix.finish_light;
-#else
-        let light_index = 0u;
-#endif
         source_light = SourceFinishLight(
             finish_light_row(light_index, 0),
             finish_light_row(light_index, 1),
@@ -366,6 +369,9 @@ fn fragment(
     let program = sun_program.y;
     let window = program == 2.0;
     let standard_surface = program >= 3.0;
+#ifdef GRID_NIGHT_VEHICLE_RECEIVER
+    let night_unit = finish_light_row(light_index, 2).w;
+#endif
     // The car and optional disc wheel are instance data: two cars with the
     // same material/LOD do not share dirt or temperatures.
     var emission = 0.0;
@@ -463,6 +469,12 @@ fn fragment(
             shadow = max(sun_shadow(in, geometric, authored && paint.x > 0.0 && !window), ghost.w);
         }
     }
+#ifdef GRID_NIGHT_VEHICLE_RECEIVER
+    if night_unit > 0.0 {
+        // The NightLights mask has red = 1 even outside a lamp volume.
+        shadow = 1.0;
+    }
+#endif
     // Dust: the packed map's red times the dirt level; half a layer removes
     // the reflection. The legacy glass overlay stays clean without its mask.
     let dust_amount = m1.r * dirt;
@@ -505,7 +517,12 @@ fn fragment(
         let ndotl = dot(n, source_light.direction.xyz);
         let direct = source_light.sun.rgb * saturate(ndotl) * mix(1.0, shadow, source_light.sun.w);
         let back = source_light.back.rgb * (0.5 * (1.0 - ndotl));
-        let diffuse_light = direct + back + source_light.ambient.rgb;
+        var diffuse_light = direct + back + source_light.ambient.rgb;
+#ifdef GRID_NIGHT_VEHICLE_RECEIVER
+        if night_unit > 0.0 {
+            diffuse_light += projected_rgb(in.position.xy, in.world_position, geometric, night_unit);
+        }
+#endif
         var diffuse = albedo * diffuse_light * ao;
         var metal_tint = vec3(0.0);
         var highlight = vec3(0.0);
