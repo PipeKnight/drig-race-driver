@@ -15,6 +15,12 @@ pub(crate) const DATABASE: &str = "frontend/feNonPersistentDatabase.pssg";
 // `init_fe_world_instance` places the garage glyph world in track units.
 pub(crate) const TRACK_SCALE: f32 = 0.01;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostedMenu {
+    MainAndCareer,
+    RaceDay,
+}
+
 /// `prepare_garage_track` (0x660600): the phase is one-based, the pool order is not.
 fn route_for_phase(db: &Database, phase: i32) -> Result<Route, Box<dyn Error>> {
     let order = phase
@@ -404,6 +410,24 @@ pub(crate) fn prepare(
     Ok((route, camera))
 }
 
+/// Race Day reuses the profile's garage without creating or changing it.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn prepare_race_day(
+    install: &Path,
+    data: &Path,
+) -> Result<(Route, GarageCamera), Box<dyn Error>> {
+    let phase = if let Ok(career) = grid_tools::career::save::load(&data.join(crate::career_screen::SAVE)) {
+        career_phase(&career, &Catalogue::load(install)?)
+    } else {
+        1
+    };
+    let (route, mut camera) = prepare(install, &grid_tools::read_database(install)?, phase, 1)?;
+    if !camera.set_screen_camera("_sub") {
+        return Err("Race Day garage has no authored sub-camera or blend".into());
+    }
+    Ok((route, camera))
+}
+
 /// The profile uses the same states as 0x4DA570, before any presentation override.
 pub(crate) fn career_phase(career: &Career, catalogue: &Catalogue) -> i32 {
     match career.garages(catalogue) {
@@ -536,6 +560,13 @@ mod tests {
                 let mut camera =
                     GarageCamera::load(&install, package, &format!("garage_{room:02}"), 1).unwrap();
                 let main = camera.pose_at(0.);
+                let race_day = camera.cameras["zone_01_sub"].sample(camera.frame);
+                assert!(camera.set_screen_camera("_sub"));
+                near(camera.advance(3.), race_day);
+                assert_eq!(camera.zone(), 1);
+                assert!(camera.playback.is_none());
+                assert!(camera.set_screen_camera(""));
+                near(camera.advance(3.), main);
                 let career = camera.cameras["zone_02"].sample(1.);
                 let quarter = camera.cameras["zone_01-02"].sample(0.296875);
                 assert!(camera.enter_zone(2, false));

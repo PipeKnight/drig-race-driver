@@ -1713,6 +1713,63 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let (actions, pad) = crate::input::load(&root, &input_settings, touch)?;
     println!("drive_input {input_settings} pad_preset={pad} menu=on");
     let data = crate::settings::data_dir();
+    #[cfg(not(target_os = "android"))]
+    let garage = if hosted {
+        match crate::garage_world::prepare_race_day(&root, data).and_then(|garage| {
+            crate::hosted_garage_app(&root, &profile, garage, crate::garage_world::HostedMenu::RaceDay)
+        }) {
+            Ok(app) => {
+                log_line!("raceday_garage event=ready zone=01 suffix=_sub");
+                Some(app)
+            }
+            Err(error) => {
+                eprintln!("Race Day garage unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "android"))]
+    let mut app = garage.unwrap_or_else(|| plain_menu_app(&profile, hosted));
+    #[cfg(target_os = "android")]
+    let mut app = plain_menu_app(&profile, hosted);
+    // The overlay fades in from black and out to "Loading" on Go To Race.
+    crate::transition::install(&mut app, labels.get("loading"), crate::transition::Start::Screen);
+    crate::transition::borders(&mut app);
+    let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
+    crate::hud_sound::install_front_end(&mut app, &root, effects);
+    crate::frame_pacing::install_window_shots(&mut app);
+    crate::input::install(&mut app, actions);
+    #[cfg(target_os = "android")]
+    crate::android_pad::install(&mut app);
+    if touch {
+        // The P11 menu zones (UP/DOWN, < >, OK, BACK); no tilt here.
+        crate::touch_controls::install(
+            &mut app,
+            None,
+            input_settings.device == crate::input::Device::Auto,
+        );
+    }
+    if quick {
+        app.insert_resource(QuickGo(false));
+    }
+    // No update question in a quick start or automatic menu run.
+    if !quick && auto_ticks().is_none() {
+        app.insert_resource(crate::update::config(&profile, data.join("settings.ini")));
+    }
+    app.insert_resource(menu)
+        .insert_resource(labels)
+        .insert_resource(Saving {
+            settings: data.join("settings.ini"),
+            profile: data.join(PROFILE),
+        })
+        .add_systems(PostStartup, spawn)
+        .add_systems(Update, (update, present).chain());
+    Ok(app)
+}
+
+fn plain_menu_app(profile: &crate::settings::Settings, hosted: bool) -> App {
     let mut app = App::new();
     // The player's window preferences (row 147).
     let (shown, size) = profile.window_shape(crate::settings::WINDOW_SIZE);
@@ -1749,48 +1806,14 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         crate::macos_pad::install(&mut app);
     }
     crate::ui_font::install(&mut app);
-    // The original's overlay fade (docs/SCREEN_FLOW.md): the menu fades in
-    // from black, and out to "Loading" on Continue.
-    crate::transition::install(&mut app, labels.get("loading"), crate::transition::Start::Screen);
-    // The overlay's letterbox bars over the screen; they slide off before
-    // "Loading" (docs/SCREEN_FLOW.md §1.4).
-    crate::transition::borders(&mut app);
-    // The menu widget and screen sounds (unprefixed front-end set).
-    let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
-    crate::hud_sound::install_front_end(&mut app, &root, effects);
-    crate::frame_pacing::install_window_shots(&mut app);
-    crate::refresh_pace::install(&mut app, profile.video_refresh_pacing(), crate::android_cap(&profile));
+    crate::refresh_pace::install(&mut app, profile.video_refresh_pacing(), crate::android_cap(profile));
     #[cfg(target_os = "android")]
     crate::android_display::install(&mut app, profile.video_refresh_hz());
-    crate::input::install(&mut app, actions);
-    #[cfg(target_os = "android")]
-    crate::android_pad::install(&mut app);
-    if touch {
-        // The P11 menu zones (UP/DOWN, < >, OK, BACK); no tilt here.
-        crate::touch_controls::install(
-            &mut app,
-            None,
-            input_settings.device == crate::input::Device::Auto,
-        );
-    }
-    if quick {
-        app.insert_resource(QuickGo(false));
-    }
-    // The update check and question (docs/UPDATES.md): not in a quick start
-    // or a GRID_MENU_AUTO run.
-    if !quick && auto_ticks().is_none() {
-        app.insert_resource(crate::update::config(&profile, data.join("settings.ini")));
-    }
-    app.insert_resource(menu)
-        .insert_resource(labels)
-        .insert_resource(Saving {
-            settings: data.join("settings.ini"),
-            profile: data.join(PROFILE),
-        })
-        .insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
-        .add_systems(Startup, spawn)
-        .add_systems(Update, (update, present).chain());
-    Ok(app)
+    app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn((Camera2d, crate::ViewerCamera));
+        });
+    app
 }
 
 /// A fresh Linux install can open the engine before the owner has selected GRID.
@@ -1914,8 +1937,7 @@ struct Help;
 const ROWS: usize = 12;
 
 /// The pause menu's panel look (AUTHORED, docs/PAUSE_MENU.md), full screen.
-fn spawn(mut commands: Commands) {
-    let camera = commands.spawn((Camera2d, crate::ViewerCamera)).id();
+fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera>>) {
     let font = |size: f32| TextFont {
         font_size: FontSize::Px(size),
         ..default()
@@ -1929,7 +1951,7 @@ fn spawn(mut commands: Commands) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            UiTargetCamera(camera),
+            UiTargetCamera(*camera),
         ))
         .with_children(|screen| {
             screen

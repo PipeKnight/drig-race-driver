@@ -722,11 +722,12 @@ pub(crate) fn race_app(
 }
 
 /// Reuse the normal track scene loader, materials and camera setup for the
-/// hosted garage. Career uses its own car/event settings when it starts a race.
-pub(crate) fn career_garage_app(
+/// hosted garage. The menu supplies its own input and event configuration.
+pub(crate) fn hosted_garage_app(
     root: &Path,
     profile: &settings::Settings,
     garage: (Route, garage_world::GarageCamera),
+    menu: garage_world::HostedMenu,
 ) -> Result<App, Box<dyn std::error::Error>> {
     let mut scene_profile = settings::Settings::new();
     scene_profile.root = Some(root.to_owned());
@@ -735,22 +736,24 @@ pub(crate) fn career_garage_app(
     scene_profile.render_height = profile.render_height;
     scene_profile.render_height_version = profile.render_height_version;
     scene_profile.refresh_pacing = profile.refresh_pacing;
-    scene_app(vec!["--resolution".into(), "1280x800".into()], true, scene_profile, Some(garage))?
-        .ok_or_else(|| "could not build the career garage app".into())
+    let (route, camera) = garage;
+    scene_app(vec!["--resolution".into(), "1280x800".into()], true, scene_profile, Some((route, camera, menu)))?
+        .ok_or_else(|| "could not build the hosted garage app".into())
 }
 
 fn scene_app(
     args: Vec<String>,
     hosted: bool,
     profile: settings::Settings,
-    career_garage: Option<(Route, garage_world::GarageCamera)>,
+    hosted_garage: Option<(Route, garage_world::GarageCamera, garage_world::HostedMenu)>,
 ) -> Result<Option<App>, Box<dyn std::error::Error>> {
     let headlight_lumens = headlight_pilot::requested()?;
     let temporal_pair = temporal_audit::pair_requested()?;
     let source_lighting_units = source_light_trial::requested()?;
     let source_projector_request = source_projector_request::requested(source_lighting_units, headlight_lumens)?;
     println!("prototype_build revision={BUILD_REVISION}");
-    let in_career_garage = career_garage.is_some();
+    let in_hosted_garage = hosted_garage.is_some();
+    let garage_menu = hosted_garage.as_ref().map(|(_, _, menu)| *menu);
     // Before the renderer exists: Vulkan pre-rotation test switch (third_party/wgpu-hal, F927).
     #[cfg(not(target_arch = "wasm32"))]
     if settings::diagnostics().pre_rotation {
@@ -1740,7 +1743,7 @@ fn scene_app(
     }
     let root = game_root(root)?;
     println!("game_root path={}", root.display());
-    let garage_camera = if let Some((garage_route, camera)) = career_garage {
+    let garage_camera = if let Some((garage_route, camera, _)) = hosted_garage {
         route = garage_route;
         track = true;
         Some(camera)
@@ -3501,8 +3504,10 @@ fn scene_app(
                 })
                 .set(WindowPlugin {
                     primary_window: Some(transition::window(&mut app, Window {
-                        title: if in_career_garage {
-                            "DRIG - Career"
+                         title: if garage_menu == Some(garage_world::HostedMenu::MainAndCareer) {
+                             "DRIG - Career"
+                         } else if in_hosted_garage {
+                             "DRIG"
                         } else if drive {
                             "GRID independent driving prototype"
                         } else {
@@ -3524,10 +3529,10 @@ fn scene_app(
                     },
                     ..default()
                 }),
-            !in_career_garage,
+             !in_hosted_garage,
         );
         let plugins = if hosted {
-            let gpu = if in_career_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
+            let gpu = if in_hosted_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
             front_end_host::hosted(plugins, gpu)
         } else { plugins };
         #[cfg(target_os = "macos")]
@@ -4157,7 +4162,7 @@ fn scene_app(
     native_glazing::install(&mut app, &graphics)?;
     perf_timing::install(&mut app);
     asset_counts::install(&mut app);
-    pipeline_warmup::install(&mut app);
+    pipeline_warmup::install(&mut app, garage_menu == Some(garage_world::HostedMenu::RaceDay));
     if interactive {
         pipeline_warmup::StartHold::install(&mut app);
     }
@@ -4461,9 +4466,11 @@ fn scene_app(
         .add_systems(Startup, setup)
         .add_systems(Update, object_materials::update_night_emissive);
     if let Some(camera) = garage_camera {
-        garage_world::install(&mut app, camera, !in_career_garage);
-        garage_menu::install(&mut app, &root, route.track_name(), !in_career_garage)?;
-        if windowed && !in_career_garage {
+        garage_world::install(&mut app, camera, !in_hosted_garage);
+        if garage_menu != Some(garage_world::HostedMenu::RaceDay) {
+            garage_menu::install(&mut app, &root, route.track_name(), !in_hosted_garage)?;
+        }
+        if windowed && !in_hosted_garage {
             frame_pacing::install_window_shots_as(&mut app, "garage");
         }
     }

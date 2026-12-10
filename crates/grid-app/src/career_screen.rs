@@ -3830,7 +3830,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         // otherwise the main menu (zone 1) opens, GRID World one choice away.
         let zone = if returning { 2 } else { 1 };
         match crate::garage_world::prepare(&root, &db, phase, zone)
-            .and_then(|garage| crate::career_garage_app(&root, &profile, garage))
+            .and_then(|garage| crate::hosted_garage_app(
+                &root, &profile, garage, crate::garage_world::HostedMenu::MainAndCareer,
+            ))
         {
             Ok(app) => {
                 log_line!("career_garage event=ready phase={phase} zone={zone:02}");

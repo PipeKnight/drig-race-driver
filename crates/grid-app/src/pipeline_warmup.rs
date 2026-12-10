@@ -140,6 +140,8 @@ pub struct Warmup {
     frames: u32,
     quiet: u32,
     total: usize,
+    /// Keep a static front-end panel visible and interactive over the covered world.
+    show_menu: bool,
     cover: Option<Entity>,
     unculled: Vec<Entity>,
     ranged: Vec<Entity>,
@@ -180,7 +182,7 @@ impl Warmup {
     }
 }
 
-pub fn install(app: &mut App) {
+pub fn install(app: &mut App, show_menu: bool) {
     crate::blit_prewarm::install(app);
     let counters = Counters::default();
     let Some(render) = app.get_sub_app_mut(RenderApp) else {
@@ -209,7 +211,7 @@ pub fn install(app: &mut App) {
     if crate::dev::var("GRID_PIPELINE_WARMUP").is_ok_and(|v| v == "0") {
         return;
     }
-    app.insert_resource(counters).init_resource::<Warmup>().add_systems(
+    app.insert_resource(counters).insert_resource(Warmup { show_menu, ..default() }).add_systems(
         PostUpdate,
         (
             step.after(crate::ornament_lod::select).before(VisibilitySystems::VisibilityPropagate),
@@ -293,8 +295,9 @@ fn step(
                             ..default()
                         },
                         BackgroundColor(Color::BLACK),
-                        // Under the screen-transition overlay (its loading text).
-                        GlobalZIndex(i32::MAX - 1),
+                        // Race views cover the HUD; a static menu covers only its backdrop.
+                        GlobalZIndex(if warm.show_menu { -1 } else { i32::MAX - 1 }),
+                        Pickable::IGNORE,
                         UiTargetCamera(camera),
                     ))
                     .id(),
@@ -665,6 +668,22 @@ mod tests {
             assert!(hold.hold(true, false));
         }
         assert!(!hold.hold(true, false), "a warm-up that never ends starts after the limit");
+    }
+
+    #[test]
+    fn a_static_menu_appears_above_the_warm_up_cover() {
+        for (show_menu, expected_layer) in [(false, i32::MAX - 1), (true, -1)] {
+            let mut app = App::new();
+            app.insert_resource(Counters::default())
+                .insert_resource(Warmup { show_menu, ..default() })
+                .add_systems(PostUpdate, step);
+            app.world_mut().spawn(crate::ViewerCamera);
+            app.world_mut().spawn(Mesh3d(Handle::default()));
+            app.world_mut().run_schedule(PostUpdate);
+            let state = app.world().resource::<Warmup>();
+            assert!(!state.ready());
+            assert_eq!(app.world().get::<GlobalZIndex>(state.cover.unwrap()).unwrap().0, expected_layer);
+        }
     }
 
     #[test]
