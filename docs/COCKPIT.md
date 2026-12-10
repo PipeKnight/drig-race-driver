@@ -113,6 +113,19 @@ and AO **0.0627/0.1869**. The strong direct term at the rear remains
 even without changing its colour owner. Darkening only the replacement
 exterior shell cannot remove this part of the strip.
 
+The held Day receiver has the same D32 value as the actual opaque
+fragment at all three witnesses. The rear point `(444,49)` passes
+all eight car-layer depth comparisons, and its filtered Day red is
+**0.9740**. The two front controls pass **5/8** and **6/8**. An
+offline ray from the rear point, transformed using the held cockpit
+matrix, intersects the installed `main_body` paint **38.0 mm** toward
+the sun in both LOD0 and LOD1. LOD0 also intersects a matte section
+**16.0 mm** away. At the rear witness the correct receiver is present
+and the central Day sample is fully lit; the remaining question is
+why the exterior geometry does not win the corresponding car-shadow
+texels. The installed-geometry ray is a rest-joint control, not a
+replay of the live shadow raster.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain

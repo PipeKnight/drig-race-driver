@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1305](log/F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
 | [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
 | [F1303](log/F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
 | [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1248](log/F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
 | [F1247](log/F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 | [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
-| [F1245](log/F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
