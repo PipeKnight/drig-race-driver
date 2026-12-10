@@ -294,7 +294,7 @@ fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::M
 /// docs/RACE_HUD.md §6.7): glyphs `height` from the font's descender to its
 /// ascender [I], `tracking` em apart [I], the case applied [D enum], and the
 /// line aligned in the node's bounds by `h_align` / `v_align` [D enums;
-/// I: against the bounds].
+/// I: against the bounds]. `clampuniform` scales oversized lines before alignment.
 pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> osd::Mesh {
     let (chars, em, pen, _) = line(font, text, t, bounds);
     // A text box with no y extent but a z extent lies in the node's x-z
@@ -335,8 +335,8 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         _ => text.to_owned(),
     };
     let chars: Vec<char> = text.chars().collect();
-    let em = t.height.max(1e-3) / (font.ascender - font.descender).max(0.1);
-    let width = chars
+    let mut em = t.height.max(1e-3) / (font.ascender - font.descender).max(0.1);
+    let mut width = chars
         .iter()
         .enumerate()
         .map(|(i, c)| match font.glyphs.get(c) {
@@ -347,6 +347,11 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         * em
         + t.tracking * em * chars.len().saturating_sub(1) as f32;
     let [x0, _, _, x1, _, _] = *bounds;
+    let available = x1 - x0;
+    if t.wrapping == 3 && available > 0. && width > available {
+        em *= available / width;
+        width = available;
+    }
     let pen = match t.h_align {
         1 => x1 - width,
         2 => (x0 + x1 - width) / 2.,
@@ -1379,6 +1384,28 @@ mod tests {
         }
         assert!(flat.positions.iter().all(|p| (-10. ..=0.).contains(&p[2])));
         assert!(flat.normals.iter().all(|n| *n == [0., 1., -0.] || *n == [0., 1., 0.]));
+    }
+
+    #[test]
+    fn clampuniform_shrinks_a_long_line_before_aligning_it() {
+        let f = sample();
+        let t = osd::TextLayout {
+            font: String::new(),
+            height: 10.,
+            depth: 0.,
+            h_align: 1,
+            v_align: 1,
+            wrapping: 3,
+            line_spacing: 0.,
+            tracking: 0.,
+            case: 0,
+        };
+        let bounds = [10., 0., 0., 16., 10., 0.];
+        assert_eq!(text_span(&f, "0", &t, &bounds), [11., 16.]);
+        assert_eq!(text_span(&f, "00", &t, &bounds), [10., 16.]);
+        let clamped = text_mesh(&f, "00", &t, &bounds);
+        let unclamped = text_mesh(&f, "00", &osd::TextLayout { wrapping: 0, ..t }, &bounds);
+        assert!((clamped.positions[0][1] / unclamped.positions[0][1] - 0.6).abs() < 1e-5);
     }
 
     /// A window resized mid-race (F737): the display material must change with

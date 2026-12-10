@@ -1765,7 +1765,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             profile: data.join(PROFILE),
         })
         .add_systems(PostStartup, spawn)
-        .add_systems(Update, (update, present).chain());
+        .add_systems(Update, (update, present).chain().before(crate::garage_world::GarageCameraUpdate));
     Ok(app)
 }
 
@@ -2008,6 +2008,7 @@ fn update(
     sink: Option<Res<crate::hud_sound::HudSink>>,
     quick: Option<ResMut<QuickGo>>,
     updates: Option<Res<crate::update::Config>>,
+    mut art: Option<ResMut<crate::garage_menu::Menu>>,
 ) {
     if *done || fade.leaving() {
         return;
@@ -2065,6 +2066,19 @@ fn update(
     }
     if menu.page != page {
         log_line!("drive_event_menu version=1 event=page page={:?}", menu.page);
+        if let Some(art) = art.as_deref_mut() {
+            let id = match menu.page {
+                Page::Selection => crate::garage_menu::RACE_DAY_SELECT,
+                Page::Options => crate::garage_menu::RACE_DAY_OPTIONS,
+                Page::DriverAids => crate::garage_menu::RACE_DAY_AIDS,
+            };
+            let backwards = matches!((page, menu.page),
+                (Page::Options, Page::Selection) | (Page::DriverAids, Page::Options));
+            art.race_day_page(id, backwards);
+        }
+    }
+    if let Some(art) = art.as_deref_mut() {
+        art.visible = menu.exit_prompt.is_none();
     }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     match command {
@@ -2189,8 +2203,13 @@ fn present(
         Query<&mut Text, With<Help>>,
     )>,
     mut shown: Local<Option<View>>,
+    art: Option<Res<crate::garage_menu::Menu>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
-    let view = menu.view(&labels);
+    let mut view = menu.view(&labels);
+    if art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready()) {
+        view.title.clear();
+    }
     if shown.as_ref() == Some(&view) {
         return;
     }

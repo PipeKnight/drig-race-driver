@@ -45,10 +45,12 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 - Look: hosted desktop Race Day uses the same garage scene and camera loader as
   Main. The existing Career save selects the garage phase when present; a new
   profile uses phase 1. Race Day requests `zone_01_sub` using the shared
-  `subzone` style. The panel is still the port's UI; its original glyphs
-  remain open. Shader warmup covers the garage behind the panel, so selection
-  stays available during rendering setup. Android, the process fallback and
-  installs without the full garage assets retain the plain background.
+  `subzone` style. The three page titles use the installed garage glyphs
+  and their enter/exit/Back events; the value rows and preview cards remain
+  open. Shader warmup covers the garage behind the panel, so selection stays
+  available with its plain title during rendering setup. Android, the
+  process fallback and installs without the full garage assets retain the
+  plain background.
 
 ## Controls
 

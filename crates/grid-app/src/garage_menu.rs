@@ -12,6 +12,12 @@ use crate::{
 };
 
 const MENUS: [(u8, &str); 2] = [(1, "g_main"), (2, "career_menu")];
+pub(crate) const RACE_DAY_SELECT: &str = "f_m_selectrace";
+pub(crate) const RACE_DAY_OPTIONS: &str = "f_m_event_options";
+pub(crate) const RACE_DAY_AIDS: &str = "f_m_da_optionsscreen";
+const RACE_DAY_MENUS: [(u8, &str); 3] = [
+    (1, RACE_DAY_SELECT), (1, RACE_DAY_OPTIONS), (1, RACE_DAY_AIDS),
+];
 const PERSISTENT: &str = "frontend/fePersistentDatabase.pssg";
 const BUNDLE: &str = "frontend/b_persistent.pssg";
 
@@ -97,9 +103,6 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
             })
         })
         .collect();
-    if buttons.is_empty() {
-        return Err(format!("garage menu {id} has no selectable items").into());
-    }
     Ok(Definition {
         glyph,
         labels,
@@ -161,6 +164,7 @@ struct Text {
     material: usize,
     button: Option<usize>,
     focus_parent: Option<Mat4>,
+    translations: Vec<(usize, Mat4)>,
 }
 
 /// Shared focus events of the authored `main_menu_button` gadget.
@@ -217,11 +221,14 @@ struct FocusCue {
 }
 
 struct Screen {
+    id: &'static str,
     zone: u8,
     mount: Mat4,
-    slide: osd::Channel,
+    slides: Vec<osd::Channel>,
     enter: osd::Event,
     exit: osd::Event,
+    enter_back: osd::Event,
+    exit_back: osd::Event,
     default_frame: f32,
     lights: fe3d::Lights,
     buttons: Vec<Button>,
@@ -237,7 +244,7 @@ struct Prepared {
     focus: FocusArt,
 }
 
-fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared> {
+fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> MenuResult<Prepared> {
     let read = |file: &str| game_fs::read(path.join(file));
     let source_bytes = read(crate::garage_world::DATABASE)?;
     let source_tree = pssg::read_tree(&source_bytes)?;
@@ -261,8 +268,12 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
     let mut screens = Vec::new();
     let mut materials = Vec::new();
     let mut material_indices = HashMap::new();
-    for (zone, id) in MENUS {
+    let menus: &[(u8, &'static str)] = if titles_only { &RACE_DAY_MENUS } else { &MENUS };
+    for &(zone, id) in menus {
         let definition = definition(&states, id)?;
+        if !titles_only && definition.buttons.is_empty() {
+            return Err(format!("garage menu {id} has no selectable items").into());
+        }
         let glyph_root = source
             .node(&format!("{}_root", definition.glyph))
             .ok_or_else(|| format!("no {} root", definition.glyph))?;
@@ -271,11 +282,18 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
         let [animation] = animations.as_slice() else {
             return Err(format!("{id} expected one animation").into());
         };
-        let slide = animation
+        let mut slides: Vec<_> = animation
             .channels
             .iter()
-            .find(|c| c.semantic == osd::Semantic::Translation && c.components.len() == 3)
-            .ok_or_else(|| format!("{id} has no slide channel"))?;
+            .filter(|c| c.semantic == osd::Semantic::Translation && c.components.len() == 3)
+            .cloned()
+            .collect();
+        if slides.is_empty() {
+            return Err(format!("{id} has no slide channel").into());
+        }
+        if !titles_only {
+            slides.truncate(1);
+        }
         let enter = animation
             .event("enter")
             .ok_or_else(|| format!("{id} has no enter event"))?
@@ -292,7 +310,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
             &|s, i| {
                 let n = &scenes[s].nodes[i];
                 let mut local = n.local;
-                if s == 0 && crate::results_art::targets(slide, n) {
+                if s == 0 && slides.iter().any(|slide| crate::results_art::targets(slide, n)) {
                     // The GPU receives the animation separately from the other local axes.
                     local[12..15].fill(0.);
                 }
@@ -300,7 +318,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
             },
         );
         let mut texts = Vec::new();
-        for p in &placed {
+        for (index, p) in placed.iter().enumerate() {
             let scene = scenes[p.scene];
             let node = &scene.nodes[p.node];
             let (Some(layout), Some(render)) = (&node.text, &node.render) else {
@@ -309,6 +327,9 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
             let Some(name) = node.name().strip_prefix("text=") else {
                 continue;
             };
+            if titles_only && name != "title" {
+                continue;
+            }
             let button = p
                 .parent
                 .and_then(|parent| {
@@ -351,6 +372,25 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
                 layout,
                 &node.bounds,
             );
+            let translations = if titles_only {
+                let mut translations = Vec::new();
+                let mut ancestor = Some(index);
+                while let Some(index) = ancestor {
+                    let target = &placed[index];
+                    if target.scene == 0 {
+                        let shape = target.parent.map_or(Mat4::IDENTITY, |i| Mat4::from_cols_array(&placed[i].world));
+                        let node = &source.nodes[target.node];
+                        for (i, _) in slides.iter().enumerate().filter(|(_, c)| crate::results_art::targets(c, node)) {
+                            translations.push((i, shape));
+                        }
+                    }
+                    ancestor = target.parent;
+                }
+                translations
+            } else {
+                // Main and GRID World use the existing whole-screen slide.
+                vec![(0, Mat4::IDENTITY)]
+            };
             texts.push(Text {
                 mesh: fe3d::mesh(&text, &node.bounds, family),
                 shape: Mat4::from_cols_array(&p.world),
@@ -358,17 +398,22 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
                 button,
                 focus_parent: p.parent.filter(|_| button.is_some() && name == "header")
                     .map(|parent| Mat4::from_cols_array(&placed[parent].world)),
+                translations,
             });
         }
-        if texts.len() < definition.buttons.len() + 1 {
+        let expected = if titles_only { 1 } else { definition.buttons.len() + 1 };
+        if texts.len() < expected {
             return Err(format!("{id} did not bind each button and its title").into());
         }
         let lights = fe3d::Lights::read(&params, room_name, Some(&format!("zone_{zone:02}")))
             .ok_or("no garage lighting group")?;
         screens.push(Screen {
+            id,
             zone,
             mount: world_mount,
-            slide: slide.clone(),
+            slides,
+            enter_back: animation.event("enterback").cloned().unwrap_or_else(|| enter.clone()),
+            exit_back: animation.event("exitback").cloned().unwrap_or_else(|| exit.clone()),
             enter,
             exit,
             default_frame: animation.default_frame,
@@ -414,24 +459,32 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels) -> MenuResult<Prepared
 
 #[derive(Component)]
 struct Label {
-    zone: u8,
+    screen: &'static str,
     shape: Mat4,
     button: Option<usize>,
     focus_parent: Option<Mat4>,
     focus: Option<FocusCue>,
+    translations: Vec<(usize, Mat4)>,
 }
 
 #[derive(Resource)]
 pub(crate) struct Menu {
     screens: Vec<Screen>,
-    active: Option<u8>,
+    active: Option<&'static str>,
     entered: f32,
-    outgoing: Option<u8>,
+    outgoing: Option<&'static str>,
+    requested_page: Option<&'static str>,
+    backwards: bool,
     focus: FocusArt,
     pub(crate) visible: bool,
 }
 
 impl Menu {
+    pub(crate) fn race_day_page(&mut self, page: &'static str, backwards: bool) {
+        self.requested_page = Some(page);
+        self.backwards = backwards;
+    }
+
     pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
         let screen = self.screens.iter().find(|screen| screen.zone == zone)?;
         screen.buttons.get(screen.selection).map(|button| button.link.as_str())
@@ -454,14 +507,20 @@ impl Menu {
     }
 }
 
-pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) -> MenuResult<()> {
+pub(crate) fn install(
+    app: &mut App,
+    root: &Path,
+    room: &str,
+    diagnostic: bool,
+    titles_only: bool,
+) -> MenuResult<()> {
     let Prepared {
         mut screens,
         materials,
         images,
         reflection,
         focus,
-    } = prepare(root, room, &Labels::load(root))?;
+    } = prepare(root, room, &Labels::load(root), titles_only)?;
     fe3d::plugin(app);
     let world = app.world_mut();
     let reflection = world.resource_mut::<Assets<Image>>().add(reflection);
@@ -494,11 +553,12 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
                     });
             world.spawn((
                 Label {
-                    zone: screen.zone,
+                    screen: screen.id,
                     shape: text.shape,
                     button: text.button,
                     focus_parent: text.focus_parent,
                     focus: None,
+                    translations: text.translations,
                 },
                 Mesh3d(mesh),
                 MeshMaterial3d(handle),
@@ -512,6 +572,8 @@ pub(crate) fn install(app: &mut App, root: &Path, room: &str, diagnostic: bool) 
         active: None,
         entered: 0.,
         outgoing: None,
+        requested_page: titles_only.then_some(RACE_DAY_SELECT),
+        backwards: false,
         focus,
         visible: true,
     })
@@ -549,13 +611,20 @@ fn draw(
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
     )>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let now = time.elapsed_secs();
     let zone = camera.zone();
-    let active_zone = menu.visible.then_some(zone);
-    if active_zone != menu.active {
+    let active_screen = if !menu.visible {
+        None
+    } else if let Some(page) = menu.requested_page {
+        warmup.is_none_or(|warmup| warmup.ready()).then_some(page)
+    } else {
+        menu.screens.iter().find(|screen| screen.zone == zone).map(|screen| screen.id)
+    };
+    if active_screen != menu.active {
         menu.outgoing = menu.active;
-        menu.active = active_zone;
+        menu.active = active_screen;
         menu.entered = now;
     }
     let elapsed = now - menu.entered;
@@ -563,9 +632,11 @@ fn draw(
         .screens
         .iter()
         .filter_map(|screen| {
-            let frame = if Some(screen.zone) == active_zone {
-                screen.enter.at(screen.default_frame, elapsed).0
-            } else if menu.outgoing == Some(screen.zone) {
+            let enter = if menu.backwards { &screen.enter_back } else { &screen.enter };
+            let exit = if menu.backwards { &screen.exit_back } else { &screen.exit };
+            let frame = if Some(screen.id) == active_screen {
+                enter.at(screen.default_frame, elapsed).0
+            } else if menu.outgoing == Some(screen.id) {
                 let held = screen
                     .enter
                     .at(
@@ -573,24 +644,18 @@ fn draw(
                         screen.enter.seconds(screen.default_frame),
                     )
                     .0;
-                if elapsed >= screen.exit.seconds(held) {
+                if elapsed >= exit.seconds(held) {
                     return None;
                 }
-                screen.exit.at(held, elapsed).0
+                exit.at(held, elapsed).0
             } else {
                 return None;
             };
-            let samples = &screen.slide.components;
-            let slide = Vec3::new(
-                samples[0].sample(frame),
-                samples[1].sample(frame),
-                samples[2].sample(frame),
-            );
-            Some((screen, screen.mount * Mat4::from_translation(slide)))
+            Some((screen, frame))
         })
         .collect();
     for (mut label, mut transform, mut shown, material) in &mut labels {
-        let Some(&(screen, world)) = active.iter().find(|(screen, _)| screen.zone == label.zone)
+        let Some(&(screen, page_frame)) = active.iter().find(|(screen, _)| screen.id == label.screen)
         else {
             *shown = Visibility::Hidden;
             label.focus = None;
@@ -598,15 +663,23 @@ fn draw(
         };
         *shown = Visibility::Visible;
         let mut shape = label.shape;
+        let page_offset: Vec3 = label.translations.iter().map(|&(i, parent)| {
+            let components = &screen.slides[i].components;
+            parent.transform_vector3(Vec3::new(
+                components[0].sample(page_frame),
+                components[1].sample(page_frame),
+                components[2].sample(page_frame),
+            ))
+        }).sum();
         let frame = label.focus_parent.map(|parent| {
-            let selected = active_zone == Some(label.zone) && label.button == Some(screen.selection);
+            let selected = active_screen == Some(label.screen) && label.button == Some(screen.selection);
             let frame = menu.focus.frame(&mut label.focus, selected, now);
             let offset = FocusArt::xyz(&menu.focus.header, frame)
                 - FocusArt::xyz(&menu.focus.header, menu.focus.default);
             shape = Mat4::from_translation(parent.transform_vector3(offset)) * shape;
             frame
         });
-        *transform = Transform::from_matrix(world * shape);
+        *transform = Transform::from_matrix(screen.mount * Mat4::from_translation(page_offset) * shape);
         if let Some(mut material) = materials.get_mut(&material.0) {
             if let Some(frame) = frame {
                 material.values.colour = FocusArt::xyz(&menu.focus.diffuse, frame).extend(material.values.colour.w);
@@ -623,11 +696,35 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn race_day_binds_each_title_to_its_page_translation_and_mount() {
+        let install = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let labels = Labels::load(&install);
+        for room in 1..=3 {
+            let prepared = prepare(&install, &format!("garage_{room:02}"), &labels, true).unwrap();
+            assert_eq!(prepared.screens.len(), RACE_DAY_MENUS.len());
+            for (screen, &(zone, id)) in prepared.screens.iter().zip(&RACE_DAY_MENUS) {
+                assert_eq!((screen.zone, screen.id), (zone, id));
+                assert_eq!(screen.texts.len(), 1, "{id}");
+                assert_eq!(screen.texts[0].translations.len(), 1, "{id}");
+                let target = &screen.slides[screen.texts[0].translations[0].0].target;
+                let expected = match id {
+                    RACE_DAY_SELECT => "text=title",
+                    RACE_DAY_OPTIONS => "stacker_top=options",
+                    _ => "helper=anim",
+                };
+                assert_eq!(target, expected);
+                assert_ne!(screen.exit.at(1., 0.5).0, screen.exit_back.at(1., 0.5).0);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn garage_menus_bind_authored_slots_and_localized_button_glyphs() {
         let install = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let labels = Labels::load(&install);
         for room in 1..=3 {
-            let prepared = prepare(&install, &format!("garage_{room:02}"), &labels).unwrap();
+            let prepared = prepare(&install, &format!("garage_{room:02}"), &labels, false).unwrap();
             let [main, career] = prepared.screens.as_slice() else {
                 panic!("two screens")
             };
@@ -676,6 +773,7 @@ mod tests {
             let mut menu = Menu {
                 screens: prepared.screens, focus: prepared.focus,
                 active: None, entered: 0., outgoing: None, visible: true,
+                requested_page: None, backwards: false,
             };
             assert!(menu.step(1, true, false));
             assert_eq!(menu.selected_link(1), Some("exit"));

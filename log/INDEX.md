@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1274](F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
 | [F1273](F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |
 | [F1272](F1272.md) | 2026-12-09 | Keep the start cover through water probe publication |
 | [F1271](F1271.md) | 2026-12-10 | Driver bodies read one shared scene-input texture |

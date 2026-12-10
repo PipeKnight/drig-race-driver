@@ -4470,8 +4470,15 @@ fn scene_app(
         .add_systems(Update, object_materials::update_night_emissive);
     if let Some(camera) = garage_camera {
         garage_world::install(&mut app, camera, !in_hosted_garage);
-        if garage_menu != Some(garage_world::HostedMenu::RaceDay) {
-            garage_menu::install(&mut app, &root, route.track_name(), !in_hosted_garage)?;
+        let titles_only = garage_menu == Some(garage_world::HostedMenu::RaceDay);
+        let art = garage_menu::install(&mut app, &root, route.track_name(), !in_hosted_garage, titles_only);
+        if titles_only {
+            match art {
+                Ok(()) => log_line!("raceday_garage event=page_titles"),
+                Err(error) => eprintln!("Race Day title art unavailable: {error}"),
+            }
+        } else {
+            art?;
         }
         if windowed && !in_hosted_garage {
             frame_pacing::install_window_shots_as(&mut app, "garage");
