@@ -129,4 +129,5 @@ def main():
     print(json.dumps({"rows": rows, "cars": len(links), "out": out}))
 
 
-main()
+if __name__ == "__main__":
+    main()

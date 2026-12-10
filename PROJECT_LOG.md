@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1257](log/F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
 | [F1256](log/F1256.md) | 2026-12-10 | Measure the original Le Mans Lacetti launch at 165 Hz |
 | [F1255](log/F1255.md) | 2026-12-10 | Identify the exterior cabin section behind cockpit pillar glare |
 | [F1254](log/F1254.md) | 2026-12-10 | Preflight native Lacetti Le Mans motion capture |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1200](log/F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |
 | [F1199](log/F1199.md) | 2026-12-08 | Owner reports: HRTF listening test and side-mirror glass (rows 177, 178) |
 | [F1198](log/F1198.md) | 2026-12-08 | Integrate verified vehicle finish inputs |
-| [F1197](log/F1197.md) | 2026-12-07 | Restore authored wheel material lighting and bindings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

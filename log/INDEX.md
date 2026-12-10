@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1257](F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
 | [F1256](F1256.md) | 2026-12-10 | Measure the original Le Mans Lacetti launch at 165 Hz |
 | [F1255](F1255.md) | 2026-12-10 | Identify the exterior cabin section behind cockpit pillar glare |
 | [F1254](F1254.md) | 2026-12-10 | Preflight native Lacetti Le Mans motion capture |
