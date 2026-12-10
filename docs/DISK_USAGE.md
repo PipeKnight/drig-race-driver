@@ -395,3 +395,9 @@ Members are named `grid-research/grid-compat/...`; one ZIP per top folder (`grid
     py -I tools/restore_archive_zip.py --dest C:/Users/debros/.codex/worktrees --only grid-graphics-delivery/Reassembly/local/graphics/<folder>/ R:/HSE/Projects/grid/evidence/2026/2026-12-09-codex-local
 
 The log entry "Archive cold Codex local evidence to HSE" lists what stayed on C: and why.
+
+The two raw apitrace files of that area are stored as 512 MiB parts in `R:\HSE\Projects\grid\evidence\2026\2026-12-10-codex-apitrace\`. Each one has a sidecar `<folder>--<apitrace dir>--original.trace.inventory.json` that lists every part's offset, size and SHA-256, and the SHA-256 of the whole file. To restore one, copy its parts and its inventory into one folder, then join the parts in the inventory's order and check the result:
+
+    py -I -c "import json,sys,hashlib;d,n,out=sys.argv[1:];i=json.load(open(d+'/'+n));h=hashlib.sha256();o=open(out,'wb');[(h.update(b),o.write(b)) for p in i['parts'] for b in [open(d+'/'+p['name'],'rb').read()]];o.close();print('sha ok' if h.hexdigest().upper()==i['sha256'] else 'SHA MISMATCH')" <folder> <inventory.json> <output.trace>
+
+If opening a file on R: hangs, read it with `rclone --config "%APPDATA%\rclone\pet-projects.conf" copyto hse_archive:HSE/Projects/grid/evidence/2026/<batch>/<file> <local path>` (the archive runbook's config file, used where it is; do not copy it). The log entry "Cold Codex archive: restore test and apitrace parts in HSE" records the restore test.

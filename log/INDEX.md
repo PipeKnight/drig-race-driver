@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1259](F1259.md) | 2026-12-10 | Cold Codex archive: restore test and apitrace parts in HSE |
 | [F1258](F1258.md) | 2026-12-10 | Reuse the authored garage camera in Race Day |
 | [F1257](F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
 | [F1256](F1256.md) | 2026-12-10 | Measure the original Le Mans Lacetti launch at 165 Hz |
