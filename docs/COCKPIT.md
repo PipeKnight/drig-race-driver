@@ -126,6 +126,19 @@ why the exterior geometry does not win the corresponding car-shadow
 texels. The installed-geometry ray is a rest-joint control, not a
 replay of the live shadow raster.
 
+The central atlas texel `(1809,729)` is in fact written by the
+same roof triangle: live caster draw **4914**, primitive **2194**,
+matches the installed LOD0 paint geometry. Its hardware depth is
+**0.98768115** and its paired signed depth is **0.98757786**. The
+receiver's **55 mm** shift moves it to **0.98774995**, past the roof.
+Removing just the receiver shift in an offline comparison leaves
+**1/8** rear taps lit instead of **8/8**, and **3/8** and **5/8**
+instead of **5/8** and **6/8** at the front. That is a diagnostic
+of close-range bias, not evidence that removing the shift everywhere
+would be correct. The original does have a separate cockpit cascade
+mode; the documented car bias there is **51.25 mm**, and the disc
+extension is **0.8 m** instead of **3.75 m**.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
