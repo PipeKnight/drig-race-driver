@@ -152,9 +152,10 @@ pub(crate) fn append_car(
     anchor: Mat4,
     model: &CarModel,
     m: usize,
+    livery: Option<&str>,
 ) -> Result<shadow_layout::ExteriorBounds, Box<dyn std::error::Error>> {
     let prefix = model_prefix(m);
-    let (mut source, mut authored) = scene_load::load_field_car(root, model, lod)?;
+    let (mut source, mut authored) = scene_load::load_field_car(root, model, lod, livery)?;
     for part in &mut source.parts {
         part.material = format!("{prefix}{}", part.material);
         for matrix in &mut part.matrices {
@@ -395,6 +396,10 @@ pub(crate) fn choose_player_livery(root: &Path, model: &CarModel, wanted: usize)
         .map_or_else(|| "install".to_owned(), |(_, m)| format!("mod:{m}"));
     println!("player_livery index={wanted:02} car={} source={source}", model.stem());
     wanted
+}
+
+pub(crate) fn hero_livery(model: &CarModel) -> String {
+    format!("cars/{0}/livery_hero/textures_high/{0}_tex_high_hero.pssg", model.stem())
 }
 
 /// Livery package `livery_NN` of field model `m`, keyed like its textures.

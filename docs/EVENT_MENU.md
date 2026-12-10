@@ -41,7 +41,28 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
   - practice and the body-contact test drive: not events; their launchers stay.
 - Stand-in cars: Drift GP and Freestyle Drift still offer the BMW and the Lacetti, and most touge cars are not ported; the help line says so (AUTHORED). The original's drift cars (cor, gto, imp, mop, rx7, s15, soa) race since F768 and make up the Drift Battle field; Drift GP and Freestyle do not offer them yet.
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
-- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded). The team livery (`team`) is not offered. A Livery row after Car appears only when the chosen car has liveries from mods: it offers Original (00) and each mod livery by its mod folder name, writes `[game] livery` and resets to Original when the car changes (docs/MODS.md section 5, AUTHORED).
+- AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded).
+
+### Player liveries
+
+`IBLiveryCombo` (`0x543640` → `0x4EA3B0`) reads `vehicle_livery` in
+resident table order for the selected `vehicle_id`. A positive
+`limit_to_free_race_discipline` must match the selected discipline;
+unrestricted stock entries do not apply in `Le_Mans` or `le_mans_series`.
+Custom rows use the team-name gate and are retried as fallback when the
+list is empty. This picker does not use the AI picker’s `not_in_free_race`
+filter. Names resolve as `db_<livery_name_string_id>`.
+
+DRIG offers that stock list for high-detail packages present in the
+installation, followed by mod liveries. The Race Day choice still
+stores numbered entries under `[event] livery`; `hero` and `user` are
+additional values for the hero package and the shared team compositor.
+Changing cars starts at 00 when available, otherwise at the first
+admitted row. Changing discipline keeps the choice if it is valid.
+The selected stock or hero package is used to build the player's car
+on the track; the team entry uses the saved paint (or the authored
+default when applicable). Installs without the full data keep the
+existing plain and mod choices.
 - Look: hosted desktop Race Day uses the same garage scene and camera loader as
   Main. The existing Career save selects the garage phase when present; a new
   profile uses phase 1. Race Day requests `zone_01_sub` using the shared

@@ -3467,11 +3467,9 @@ fn team_livery_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String 
     let Some(l) = career.team_livery.filter(|_| e.offer.is_none() && career.team_founded) else {
         return String::new();
     };
-    let choices = &cat.livery_choices;
-    let (Some(pattern), [Some(a), Some(b), Some(c)]) = (choices.pattern_file(l.pattern), l.colours.map(|c| choices.colour(c))) else {
+    let Some(design) = crate::team_livery::Design::from_choice(&cat.livery_choices, l) else {
         return String::new();
     };
-    let design = crate::team_livery::Design { pattern: pattern.to_owned(), colours: [a, b, c] };
     format!("team_livery = {}\n", design.write())
 }
 

@@ -147,6 +147,42 @@ pub struct EventType {
     pub experimental: bool,
 }
 
+/// The player's livery in a saved Race Day setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Livery {
+    Number(usize),
+    Hero,
+    Team,
+}
+
+impl Livery {
+    fn from_file(stem: &str, file: &str) -> Option<Self> {
+        if file.is_empty() || file.contains("_user") {
+            return Some(Self::Team);
+        }
+        match file.strip_prefix(stem)?.strip_prefix('_')? {
+            "hero" => Some(Self::Hero),
+            digits => digits.parse().ok().map(Self::Number),
+        }
+    }
+
+    fn read(value: &str) -> Self {
+        match value {
+            "hero" => Self::Hero,
+            "user" => Self::Team,
+            value => Self::Number(value.parse().unwrap_or(0)),
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Number(index) => index.to_string(),
+            Self::Hero => "hero".into(),
+            Self::Team => "user".into(),
+        }
+    }
+}
+
 /// What the user picked (`[event]` keys).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
@@ -163,9 +199,7 @@ pub struct Choice {
     pub difficulty: usize,
     /// Race Options Grid Position (default Random, `default_index=3` [D]).
     pub grid: GridOption,
-    /// The player's livery number: 00, or a livery a mod adds
-    /// ([`Catalog::extra_liveries`], docs/MODS.md section 5).
-    pub livery: usize,
+    pub livery: Livery,
 }
 
 impl Default for Choice {
@@ -180,7 +214,7 @@ impl Default for Choice {
             subroute: 0,
             difficulty: NORMAL,
             grid: GridOption::default(),
-            livery: 0,
+            livery: Livery::Number(0),
         }
     }
 }
@@ -201,7 +235,11 @@ pub struct Catalog {
     /// Car stem -> the liveries only mods supply (number, mod folder name);
     /// the Livery row offers them after the original 00.
     pub extra_liveries: BTreeMap<String, Vec<(usize, String)>>,
+    stock_liveries: BTreeMap<String, BTreeMap<String, Vec<LiveryRow>>>,
+    team_design: Option<crate::team_livery::Design>,
 }
+
+type LiveryRow = (Livery, String);
 
 /// The language text of `id`, or `fallback` when the file lacks it.
 fn label(labels: &Labels, id: &str, fallback: &str) -> String {
@@ -296,6 +334,9 @@ impl Catalog {
             .and_then(|(s, d)| grid_formats::database::read(&s, &d).ok());
         let present = |path: &str| grid_formats::game_fs::is_dir(root.join(path));
         let mut catalog = Self::build(db.as_ref(), labels, &present);
+        if let Some(db) = &db {
+            catalog.read_stock_liveries(root, labels, db);
+        }
         let stems: BTreeSet<String> = catalog.types.iter().flat_map(|t| t.cars.iter().cloned()).collect();
         for stem in stems {
             let Ok(model) = grid_tools::car::Car::new(&stem) else { continue };
@@ -526,7 +567,7 @@ impl Catalog {
                 && !t.cars.is_empty()
                 && (!matches!(t.kind, Kind::Freestyle | Kind::LeMans) || !t.times.is_empty())
         });
-        Self { types, extra_liveries: BTreeMap::new() }
+        Self { types, ..Default::default() }
     }
 
     pub fn find(&self, key: &str) -> Option<&EventType> {
@@ -574,7 +615,7 @@ impl EventType {
                 .map_or(0, |t| t.0)
         };
         // The livery belongs to its car.
-        let livery = if car == old.car { old.livery } else { 0 };
+        let livery = if car == old.car { old.livery } else { Livery::Number(0) };
         Choice {
             key: self.key.clone(),
             route,
@@ -687,8 +728,8 @@ pub fn profile(kind: Kind, c: &Choice) -> String {
     if matches!(kind, Kind::Race | Kind::Series) {
         game += "race_day_circuit_results = on\n";
     }
-    if c.livery != 0 {
-        game += &format!("livery = {}\n", c.livery);
+    if matches!(c.livery, Livery::Number(index) if index != 0) || c.livery == Livery::Hero {
+        game += &format!("livery = {}\n", c.livery.key());
     }
     let ai = match kind {
         Kind::TimeTrial => String::new(),
@@ -736,7 +777,7 @@ pub fn keys(c: &Choice) -> Vec<(&'static str, Option<String>)> {
             Some(DIFFICULTIES[c.difficulty.min(DIFFICULTIES.len() - 1)].into()),
         ),
         ("grid", Some(c.grid.key().into())),
-        ("livery", (c.livery != 0).then(|| c.livery.to_string())),
+        ("livery", (c.livery != Livery::Number(0)).then(|| c.livery.key())),
     ]
 }
 
@@ -758,7 +799,7 @@ pub fn saved(event: &[(String, String)]) -> Choice {
                 }
             }
             "grid" => c.grid = GridOption::parse(value).unwrap_or_default(),
-            "livery" => c.livery = value.parse().unwrap_or(0),
+            "livery" => c.livery = Livery::read(value),
             _ => {}
         }
     }
@@ -861,9 +902,7 @@ impl Menu {
             .expect("a catalog with an event");
         let mut choice = kind.choice(saved);
         choice.difficulty = choice.difficulty.min(difficulties - 1);
-        if !catalog.liveries(&choice.car).iter().any(|(n, _)| *n == choice.livery) {
-            choice.livery = 0;
-        }
+        catalog.validate_livery(&mut choice);
         Self {
             catalog,
             choice,
@@ -918,7 +957,7 @@ impl Menu {
             rows.push(Row::Update);
         }
         rows.extend([Row::Discipline, Row::Car]);
-        if self.catalog.liveries(&self.choice.car).len() > 1 {
+        if self.catalog.liveries(&self.choice).len() > 1 {
             rows.push(Row::Livery);
         }
         rows.extend([Row::Location, Row::Route]);
@@ -969,14 +1008,16 @@ impl Menu {
                 let key = step_in(&keys, &c.key, right);
                 let next = self.catalog.find(&key).expect("listed type");
                 *c = next.choice(c);
+                self.catalog.validate_livery(c);
             }
             Row::Car => {
                 c.car = step_in(&t.cars, &c.car, right);
-                c.livery = 0;
+                c.livery = Livery::Number(0);
+                self.catalog.validate_livery(c);
             }
             Row::Livery => {
-                let numbers: Vec<usize> = self.catalog.liveries(&c.car).iter().map(|(n, _)| *n).collect();
-                c.livery = step_in(&numbers, &c.livery, right);
+                let liveries: Vec<_> = self.catalog.liveries(c).iter().map(|(livery, _)| *livery).collect();
+                c.livery = step_in(&liveries, &c.livery, right);
             }
             Row::Location => {
                 let next = step_in(&venues, &venue, right);
@@ -1235,7 +1276,7 @@ impl Menu {
                     Row::Livery => (
                         "Livery".into(),
                         self.catalog
-                            .liveries(&c.car)
+                            .liveries(c)
                             .into_iter()
                             .find(|(n, _)| *n == c.livery)
                             .map_or_else(String::new, |(_, name)| name),
@@ -1617,11 +1658,90 @@ pub fn list_routes(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 impl Catalog {
-    /// The Livery row's values for car `stem`: the original 00, then each
-    /// mod livery as (number, mod folder name).
-    pub fn liveries(&self, stem: &str) -> Vec<(usize, String)> {
-        let mut out = vec![(0, "Original".to_owned())];
-        out.extend(self.extra_liveries.get(stem).into_iter().flatten().cloned());
+    /// Player's IBLiveryCombo (0x4EA3B0): table order, selected vehicle ID
+    /// and discipline limit. `not_in_free_race` belongs to the AI picker.
+    fn read_stock_liveries(
+        &mut self,
+        root: &Path,
+        labels: &Labels,
+        db: &grid_formats::database::Database,
+    ) {
+        let (Some(vehicles), Some(liveries), Some(disciplines)) = (
+            db.table("vehicle"), db.table("vehicle_livery"), db.table("free_race_discipline"),
+        ) else {
+            return;
+        };
+        let team = grid_tools::career::save::load(&crate::settings::data_dir().join(crate::career_screen::SAVE)).ok();
+        let named_team = team.as_ref().is_some_and(|team| team.team_founded && !team.team_name.trim().is_empty());
+        if let Ok(catalogue) = grid_tools::career::data::Catalogue::from_database(db) {
+            let choices = &catalogue.livery_choices;
+            let design = team.as_ref().and_then(|team| team.team_livery)
+                .or_else(|| grid_tools::career::TeamLivery::first(choices));
+            self.team_design = design.and_then(|design| crate::team_livery::Design::from_choice(choices, design));
+        }
+        for event in &self.types {
+            let discipline = disciplines.rows()
+                .find(|row| row.text("name_string_id").is_some_and(|name| name.eq_ignore_ascii_case(&event.key)))
+                .and_then(|row| row.int("id"));
+            let le_mans = event.key.eq_ignore_ascii_case("Le_Mans") || event.key.eq_ignore_ascii_case("le_mans_series");
+            let mut models = BTreeMap::new();
+            for stem in &event.cars {
+                let Ok(model) = Car::new(stem) else { continue };
+                let Some(vehicle) = vehicles.rows()
+                    .find(|r| r.text("file_string") == Some(stem.as_str()) && r.int("count_towards_achievement") == Some(1))
+                    .and_then(|r| r.int("id")) else { continue };
+                let mut admitted = Vec::new();
+                let mut fallback = None;
+                for row in liveries.rows().filter(|r| r.int("vehicle_id") == Some(vehicle)) {
+                    let file = row.text("file_string").unwrap_or("");
+                    let Some(selection) = Livery::from_file(stem, file) else { continue };
+                    let available = match selection {
+                        Livery::Number(index) => grid_formats::game_fs::is_file(root.join(model.livery(index))),
+                        Livery::Hero => grid_formats::game_fs::is_file(root.join(crate::car_load::hero_livery(&model))),
+                        Livery::Team => self.team_design.is_some() && crate::team_livery::available(root, &model),
+                    };
+                    if !available {
+                        continue;
+                    }
+                    let name = row.text("livery_name_string_id").filter(|name| !name.is_empty())
+                        .map(|id| label(labels, &format!("db_{id}"), id))
+                        .unwrap_or_else(|| label(labels, "free_race_button_livery", "Livery"));
+                    if selection == Livery::Team && fallback.is_none() {
+                        fallback = Some((selection, name.clone()));
+                    }
+                    let limit = row.int("limit_to_free_race_discipline").unwrap_or(-1);
+                    let allowed = if limit > 0 { Some(limit) == discipline } else { !le_mans || selection == Livery::Team };
+                    if allowed && (selection != Livery::Team || named_team)
+                        && !admitted.iter().any(|(old, _)| *old == selection)
+                    {
+                        admitted.push((selection, name));
+                    }
+                }
+                if admitted.is_empty() {
+                    admitted.extend(fallback);
+                }
+                if !admitted.is_empty() {
+                    models.insert(stem.clone(), admitted);
+                }
+            }
+            self.stock_liveries.insert(event.key.clone(), models);
+        }
+    }
+
+    fn validate_livery(&self, choice: &mut Choice) {
+        let rows = self.liveries(choice);
+        if !rows.iter().any(|(livery, _)| *livery == choice.livery) {
+            choice.livery = rows[0].0;
+        }
+    }
+
+    pub fn liveries(&self, choice: &Choice) -> Vec<LiveryRow> {
+        let mut out = self.stock_liveries.get(&choice.key)
+            .and_then(|models| models.get(&choice.car)).cloned()
+            .unwrap_or_else(|| vec![(Livery::Number(0), "Original".to_owned())]);
+        if let Some(extra) = self.extra_liveries.get(&choice.car) {
+            out.extend(extra.iter().map(|(index, name)| (Livery::Number(*index), name.clone())));
+        }
         out
     }
 
@@ -2085,7 +2205,7 @@ fn update(
         Some(Command::Go { choice, live_options }) => {
             *done = true;
             let kind = menu.kind().kind;
-            match go(&saving, kind, &choice, menu.aids.values, live_options) {
+            match go(&saving, kind, &choice, menu.aids.values, live_options, menu.catalog.team_design.as_ref()) {
                 Ok(()) => {
                     log_line!(
                         "drive_event_menu version=1 event=go type={} route={} car={} laps={} opponents={} time={} subroute={}",
@@ -2167,6 +2287,7 @@ fn go(
     choice: &Choice,
     aids: grid_tools::source_vehicle::assists::Assists,
     live_options: bool,
+    team_design: Option<&crate::team_livery::Design>,
 ) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
@@ -2184,6 +2305,11 @@ fn go(
     crate::settings::write_replacing(&saving.settings, new)
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
     let mut race = crate::settings::with_driver_aids(&profile(kind, choice), &aids);
+    if choice.livery == Livery::Team
+        && let Some(design) = team_design
+    {
+        race = crate::settings::with_keys(&race, "game", &[("team_livery", Some(design.write()))]);
+    }
     if !live_options {
         race.push_str("\n[front_end]\nshow = off\n");
     }
@@ -2573,6 +2699,24 @@ env PATH=/x
     /// first, then the mod's number; it reaches the profile and the saved
     /// keys, and a new car starts on 00 again.
     #[test]
+    fn stock_and_special_livery_keys_keep_old_numeric_choices() {
+        for (input, expected) in [("07", Livery::Number(7)), ("hero", Livery::Hero), ("user", Livery::Team)] {
+            let event = vec![("livery".into(), input.into())];
+            let choice = saved(&event);
+            assert_eq!(choice.livery, expected);
+            let settings = crate::settings::with_keys("", "event", &keys(&choice));
+            let mut saved_settings = crate::settings::Settings::new();
+            saved_settings.apply(&settings, Path::new("d")).unwrap();
+            assert_eq!(saved(&saved_settings.event).livery, expected);
+            let race = parsed(&profile(Kind::Race, &choice));
+            assert_eq!(race.livery_hero, expected == Livery::Hero);
+            if let Livery::Number(index) = expected {
+                assert_eq!(race.livery, Some(index));
+            }
+        }
+    }
+
+    #[test]
     fn mod_liveries_add_a_livery_row_and_keep_the_original() {
         let mut catalog = catalog();
         let car = catalog.types[0].cars[0].clone();
@@ -2580,9 +2724,9 @@ env PATH=/x
         let mut m = Menu::new(catalog, &Choice::default());
         assert_eq!(m.choice.car, car);
         assert_eq!(&m.rows()[..4], [Row::Discipline, Row::Car, Row::Livery, Row::Location]);
-        assert_eq!(m.choice.livery, 0, "the original livery is the default");
+        assert_eq!(m.choice.livery, Livery::Number(0), "the original livery is the default");
         m.change(Row::Livery, true);
-        assert_eq!(m.choice.livery, 10);
+        assert_eq!(m.choice.livery, Livery::Number(10));
         let livery_row = m.view(&Labels::default()).rows[2].clone();
         assert_eq!((livery_row.0.as_str(), livery_row.1.as_str()), ("Livery", "my-livery"));
         assert_eq!(parsed(&profile(Kind::Race, &m.choice)).livery, Some(10));
@@ -2590,12 +2734,12 @@ env PATH=/x
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
             .collect();
-        assert_eq!(saved(&event).livery, 10);
+        assert_eq!(saved(&event).livery, Livery::Number(10));
         m.change(Row::Livery, true);
-        assert_eq!(m.choice.livery, 0, "Right wraps back to the original");
+        assert_eq!(m.choice.livery, Livery::Number(0), "Right wraps back to the original");
         m.change(Row::Livery, true);
         m.change(Row::Car, true);
-        assert_eq!(m.choice.livery, 0, "a new car starts on its original livery");
+        assert_eq!(m.choice.livery, Livery::Number(0), "a new car starts on its original livery");
         assert!(parsed(&profile(Kind::Race, &m.choice)).livery.is_none());
     }
 
@@ -2778,7 +2922,7 @@ env PATH=/x
                 // drift battles draw the slot, the original's default).
                 difficulty: NORMAL,
                 grid: ini.grid_option.unwrap_or(GridOption::Back),
-                livery: ini.livery.unwrap_or(0),
+                livery: Livery::Number(ini.livery.unwrap_or(0)),
             };
             assert!(
                 t.layouts.iter().any(|l| l.route == choice.route),
@@ -2817,7 +2961,7 @@ env PATH=/x
             subroute: 1,
             difficulty: 3,
             grid: GridOption::Middle,
-            livery: 12,
+            livery: Livery::Number(12),
         };
         let text = crate::settings::with_keys("# mine\n[osd]\nfps = on\n", "event", &keys(&c));
         let mut s = crate::settings::Settings::new();

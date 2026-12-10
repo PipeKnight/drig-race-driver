@@ -2050,7 +2050,7 @@ fn purchased_mixed_model_tread_sources_do_not_leak_keys_or_readiness() {
     car.reflections.clear();
     car.track = true;
     for (m, model) in models.iter().enumerate() {
-        append_car(&root, "LOD0_", &mut car, Mat4::IDENTITY, model, m).unwrap();
+        append_car(&root, "LOD0_", &mut car, Mat4::IDENTITY, model, m, None).unwrap();
     }
     let field = Field {
         models,

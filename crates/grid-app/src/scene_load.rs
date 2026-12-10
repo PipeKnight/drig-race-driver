@@ -103,10 +103,22 @@ pub(crate) fn track_label(route: &Route) -> String {
         .join(" ")
 }
 
+#[cfg(test)]
 pub(crate) fn load(
     root: &Path,
     route: &Route,
     (model, livery): (&CarModel, usize),
+    lod: &str,
+    track: bool,
+    include_batches: bool,
+) -> Result<(Car, route_cloth_cache::Loaded), Box<dyn std::error::Error>> {
+    load_with_livery(root, route, (model, &model.livery(livery)), lod, track, include_batches)
+}
+
+pub(crate) fn load_with_livery(
+    root: &Path,
+    route: &Route,
+    (model, livery): (&CarModel, &str),
     lod: &str,
     track: bool,
     include_batches: bool,
@@ -116,7 +128,7 @@ pub(crate) fn load(
     } else {
         model.file("_highLOD.pssg")
     };
-    let mut car = load_package(root, (model, livery), lod, track, include_batches, &mesh_path)?;
+    let mut car = read_package(root, (model, livery), lod, track, include_batches, &mesh_path, None)?;
     let cloth = if track {
         match append_objects(root, route, &mut car) {
             Ok(cloth) => cloth,
@@ -144,7 +156,7 @@ pub(crate) fn load_package(
     include_batches: bool,
     mesh_path: &str,
 ) -> Result<Car, Box<dyn std::error::Error>> {
-    read_package(root, (model, livery), lod, track, include_batches, mesh_path, None)
+    read_package(root, (model, &model.livery(livery)), lod, track, include_batches, mesh_path, None)
 }
 
 /// A model joining the reference field retains its high-package metadata
@@ -153,17 +165,19 @@ pub(crate) fn load_field_car(
     root: &Path,
     model: &CarModel,
     lod: &str,
+    livery: Option<&str>,
 ) -> Result<(Car, shadow_layout::ExteriorBounds), Box<dyn std::error::Error>> {
     let mut bounds = shadow_layout::ExteriorBounds::default();
+    let normal = model.livery(0);
     let car = read_package(
-        root, (model, 0), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut bounds),
+        root, (model, livery.unwrap_or(&normal)), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut bounds),
     )?;
     Ok((car, bounds))
 }
 
 fn read_package(
     root: &Path,
-    (model, livery): (&CarModel, usize),
+    (model, livery): (&CarModel, &str),
     lod: &str,
     track: bool,
     include_batches: bool,
@@ -338,7 +352,7 @@ fn read_package(
     let texture_paths = if track {
         vec![mesh_path.to_owned()]
     } else {
-        vec![model.livery(livery), model.file("_gen_high.pssg")]
+        vec![livery.to_owned(), model.file("_gen_high.pssg")]
     };
     for path in texture_paths {
         let bytes = read(&root.join(&path))?;

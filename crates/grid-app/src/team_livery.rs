@@ -18,6 +18,17 @@ pub struct Design {
 }
 
 impl Design {
+    pub fn from_choice(
+        choices: &grid_tools::career::data::LiveryChoices,
+        livery: grid_tools::career::TeamLivery,
+    ) -> Option<Self> {
+        let pattern = choices.pattern_file(livery.pattern)?.to_owned();
+        let [Some(a), Some(b), Some(c)] = livery.colours.map(|index| choices.colour(index)) else {
+            return None;
+        };
+        Some(Self { pattern, colours: [a, b, c] })
+    }
+
     /// `simple_01.pssg,RRGGBB,RRGGBB,RRGGBB` (the race profile's `team_livery`).
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut parts = text.split(',').map(str::trim);

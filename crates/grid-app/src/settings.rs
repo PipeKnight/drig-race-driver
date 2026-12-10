@@ -487,6 +487,8 @@ pub struct Settings {
     /// `[game] livery`: the player's livery number (`livery_NN`; default 00).
     /// Numbers past the installation's are mod liveries (docs/MODS.md).
     pub livery: Option<usize>,
+    /// The authored non-numbered hero package (`livery = hero`).
+    pub livery_hero: bool,
     pub opponent_cars: Option<String>,
     /// `[game] opponent_liveries`: each opponent's livery package index
     /// (`livery_NN`), in car order (the career field, docs/CAREER_SCREEN.md).
@@ -774,7 +776,13 @@ impl Settings {
                 }
                 ("game", "car") => self.car = Some(value.into()),
                 ("game", "livery") => {
-                    self.livery = Some(value.parse().map_err(|_| "[game] livery must be a livery number")?)
+                    if value == "hero" {
+                        self.livery_hero = true;
+                        self.livery = None;
+                    } else {
+                        self.livery = Some(value.parse().map_err(|_| "[game] livery must be a livery number or hero")?);
+                        self.livery_hero = false;
+                    }
                 }
                 ("game", "opponent_cars") => self.opponent_cars = Some(value.into()),
                 ("game", "opponent_liveries") => {

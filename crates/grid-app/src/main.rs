@@ -788,6 +788,7 @@ fn scene_app(
     let mut series = profile.series.clone();
     let mut car_chosen = profile.car.is_some();
     let mut wanted_livery = profile.livery.unwrap_or(0);
+    let mut wanted_hero_livery = profile.livery_hero;
     // Opponent k's livery package in a series event (docs/SERIES.md).
     let mut series_liveries: Vec<Option<usize>> = profile
         .opponent_liveries
@@ -1094,6 +1095,7 @@ fn scene_app(
                 car_chosen = true;
             }
             "--livery" => {
+                wanted_hero_livery = false;
                 wanted_livery = args
                     .next()
                     .and_then(|n| n.parse().ok())
@@ -1796,6 +1798,12 @@ fn scene_app(
         println!("{}", event.log_line());
     }
     let player_livery = choose_player_livery(&root, &player_car, wanted_livery);
+    let hero = car_load::hero_livery(&player_car);
+    let use_hero = wanted_hero_livery && grid_formats::game_fs::is_file(root.join(&hero));
+    if wanted_hero_livery && !use_hero {
+        println!("player_livery hero unavailable for {}; using 00", player_car.stem());
+    }
+    let player_livery_package = if use_hero { hero } else { player_car.livery(player_livery) };
     let playable_race = drive && output.is_none() && !headless && !collision;
     graphics.preset = graphics::Preset::for_scene(
         graphics_choice,
@@ -2965,7 +2973,7 @@ fn scene_app(
             route_cloth_cache::Loaded::default(),
         )
     } else {
-        load(&root, &route, (&player_car, player_livery), &lod, track, include_batches)?
+        load_with_livery(&root, &route, (&player_car, &player_livery_package), &lod, track, include_batches)?
     };
     // Distinct car models of the field (0 = the player's) and each car's model.
     let mut field = Field {
@@ -3078,7 +3086,10 @@ fn scene_app(
         } else {
             anchor.unwrap()
         };
-        let exterior = append_car(&root, &lod, &mut car, model, &player_car, 0)?;
+        let exterior = append_car(&root, &lod, &mut car, model, &player_car, 0, Some(&player_livery_package))?;
+        if player_livery != 0 || use_hero {
+            println!("player_livery_loaded package={player_livery_package}");
+        }
         vehicle_shadow_fit = Some(shadow_layout::VehicleFit { exterior: exterior.union, anchor: model });
         if let Some(p) = &mut headlight_preparation { p.retain_anchor(0, model)?; }
         if let Some(p) = &mut night_preparation {
@@ -3088,7 +3099,11 @@ fn scene_app(
         if let Some((p,_)) = &mut source_projector_preparation {p.retain_anchor(0,model)?;}
         // A mod's livery has no suit of its own and keeps 00's.
         let suit_livery = if player_livery < livery_count(&root, &player_car) { player_livery } else { 0 };
-        let focus_suit = format!("{}_{suit_livery:02}", player_car.stem());
+        let focus_suit = if use_hero {
+            format!("{}_hero", player_car.stem())
+        } else {
+            format!("{}_{suit_livery:02}", player_car.stem())
+        };
         // The cockpit of the player only (0x6138D0), when driving.
         if driving.is_some() {
             let opponents = driving.as_ref().and_then(|d| d.opponents.as_ref()).map_or(&[][..], |o| &o.multi.cars[1..]);
@@ -3137,7 +3152,7 @@ fn scene_app(
             for (m, model) in field.models.iter().enumerate().skip(1) {
                 let k = field.car_model.iter().position(|&c| c == m).unwrap();
                 let append_anchor = model_offset(&opponents.multi.cars[k]);
-                append_car(&root, &lod, &mut car, append_anchor, model, m)?;
+                append_car(&root, &lod, &mut car, append_anchor, model, m, None)?;
                 if let Some(p) = &mut headlight_preparation { p.retain_anchor(m, append_anchor)?; }
                 if let Some(p) = &mut night_preparation { p.retain_anchor(m, append_anchor)?; }
                 #[cfg(feature = "source-projector")]
@@ -3168,7 +3183,7 @@ fn scene_app(
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     if let Some(design) = &profile.team_livery {
         // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
-        let paint_player = player_livery < livery_count(&root, &player_car);
+        let paint_player = !use_hero && player_livery < livery_count(&root, &player_car);
         match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
             Ok(painted) => println!("team_livery_applied cars={painted}"),
             Err(error) => eprintln!("team livery skipped: {error}"),
