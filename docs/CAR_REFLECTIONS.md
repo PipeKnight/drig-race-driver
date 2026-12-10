@@ -241,6 +241,16 @@ An untuned material keeps its saved `SpecularValues` (Lacetti paint 300 / 64, 1.
   - α_b = sat(sat(4.5a)·(α_a + s·strength·0.5·dg·pow(sat(sun·r), power)));
   - α = lerp(α_a, α_b, ghost.z)·ghost.x;
   - the colour is the lit colour mixed toward the environment by w, plus half the highlight·dg.
+- **Exterior dust map source.** The general-bank table used by `0x009CAC70`
+  contains two rows at `0x00D14D78` and `0x00D14D84`: `_glass_m1.` binds
+  `TDustMap` for `Window Glass` and `Grills Glass`. The purchased high and low
+  geometry banks each contain `carglass.fx` in 40 of 44 models, with
+  `TDustMap` defined at parameter 14 and no saved binding on those material
+  instances. Every applicable general bank supplies its model's own BC3
+  `glass_m1` texture: **512×256** high and **256×128** low. This is separate
+  from the paint `main_m1`, light `lights_m1` and local interior dust maps.
+  The stored red gamma flag is zero; the bank metadata does not establish
+  the original live sampler state.
 - **GhostCarValues.** 0xA14540 sets (1, 1, 1, 0). The per-vehicle loop 0xA18460 rewrites it only when the car's render-record fade (float +0x60, kept at vehicle+0x3a34) changes: x = clamp(1 − fade, 0, 1), y = z = 1, w = 1 while x < 1, else 0. The writer of the fade is not traced. A normal car therefore draws with (1, 1, 1, 0): full alpha, glass alpha raised by its reflection, no shadow floor.
 - **Dust and mud set-up.**
   - Each track's `mud.xml` (`MUD` element; all 18 track folders have one) gives `mudcolour` and `dirtcolour` (#3B3834 everywhere), read by 0x9ABE70.
