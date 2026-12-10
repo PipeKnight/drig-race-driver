@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1299](F1299.md) | 2026-12-10 | Restore authored normal maps for reflective road surfaces |
 | [F1298](F1298.md) | 2026-12-10 | Le Mans 24 drive_tick: fewer pool tasks do not help |
 | [F1297](F1297.md) | 2026-12-09 | Restore the placed light shaft phase and fade |
 | [F1296](F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |

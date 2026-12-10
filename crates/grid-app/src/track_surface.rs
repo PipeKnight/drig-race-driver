@@ -851,7 +851,7 @@ fn read_surfaces(
         let skids = texture_name(b"TSkidsMap");
         let normal_map = if matches!(
             group_ref,
-            b"#track_surface.fx" | b"#track_infield_dxt5nm.fx"
+            b"#track_surface.fx" | b"#track_infield_dxt5nm.fx" | b"#track_surface_reflective.fx"
         ) {
             texture_name(b"TNormalMap")
         } else {
@@ -1562,7 +1562,8 @@ mod tests {
             ("tracks/usa/washington/route_0", true, true),
             ("tracks/europe/le_mans/route_0", true, false),
             ("tracks/europe/milan/route_0", false, true),
-            ("tracks/japan/shibuya/route_0", false, false),
+            ("tracks/japan/shibuya/route_0", true, false),
+            ("tracks/japan/shibuya/route_7", true, false),
         ] {
             let route = Route::new(path).unwrap();
             let source = read_source(&root, &route).unwrap();

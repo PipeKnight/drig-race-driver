@@ -32,6 +32,119 @@ This establishes a lighting-object input path. It does not prove an exclusive wr
 
 EnvironmentColour is a different saved value. No EnvMapScale formula was recovered from the selected inputs/programs. Reflections, probes, solar shadows and paint response are outside this change.
 
+## Reflective road normals and the `ReflectionMap` contract
+
+The reflective road vertex program passes the saved normal, tangent and binormal independently.
+The pixel program samples `TNormalMap` at UV0, decodes `xy = 2 * sample.ag - 1`,
+reconstructs the positive Z and normalizes the combination of the three basis vectors.
+This normal drives the surface lighting and Fresnel. The reflective road uses the shared
+authored basis and BC3 normal path in the port; a missing resource or unusable basis still
+falls back to the geometric normal. In the installed Shibuya track package, the 59 reflective
+road materials reference eight normal resources. The route and track reflective decals are
+a separate material family.
+
+The original reflects a rendered 2D image. `track_surface_reflective.cg.fp` samples slot
+2 at `screen_uv + (2 * normal.ag - 1) * trackReflectionScales.y`, where `normal` is
+the texture sample and screen UV comes from clip XY/W with a flipped Y. It adds
+`ReflectionMap.rgb * diffuseAlpha * Fresnel * trackReflectionScales.x` to lit diffuse
+before screen AO and fog; there is no direct Phong lobe. `0x0072BB40` reads the
+`track_reflection_scale` and `track_reflection_normal_scale` keys into lighting object
+`+0xB4/+0xB8`, and `0x00743750` publishes these as the first two lanes of
+`trackReflectionScales`. The installed Shibuya lighting values are 35.838 and 0.081.
+
+The reflection image is bound at runtime: `0x005FB180` passes the `"ReflectionMap"`
+semantic and the texture at `renderer[+0xF1C][+0x84]` to the shared material binder.
+`0x00602400` creates the `reflections` pass (`0x005F7B40`, code `0x404`,
+mask `0x20`), resolves `reflection` and `reflection_blurIntermediate`, and computes
+quarter-resolution dimensions from the main target. `0x005F3EC0` prepares the
+reflection camera and its draw list; `0x005EC680` dispatches the prepared pass.
+The `+0x2C` method (`0x005F3EB0` → `0x005EC6D0`) binds both reflection targets
+for fullscreen draws.
+
+The retained Shibuya race frame (Present **93826116**) in the local
+reflective-road research archive at `cf6ea52d` confirms the target, scale and
+filter chain. In its 1280×1024 scene, all **53** reflective road draws read a
+shared **320×256 A8R8G8B8** texture, with final producer **93811259** and seven
+distinct normal-map bindings. The original reflected view used a horizontal
+plane at **Y = 31.71784**. The frame feeder `0x005FD640` scans the
+focused car's wheels with a nonzero `+0xC0` contact token and excludes
+deflated (`body + 0x22E0 + wheel`) and detached (`+0x22E4 + wheel`)
+wheels. It averages the world Y of each eligible local wheel center,
+after applying the local-Y displacement and subtracting current radius,
+using the body transform at `+0x15E0`. If no wheel qualifies, it queries
+height at the focus X/Z via `0x009ADC00` with a 10,000-unit range operand;
+a miss yields zero.
+
+The camera-dependent branch tracks the current camera pointer at
+scene-feeder `+0x24`. On a change to a type-2 camera (`camera+0x6C`) whose
+virtual name is exactly `Static`, it casts a 40-unit segment through
+`0x0096B7F0`. For the ordinary orthonormal camera basis, the matrix
+sequence in `0x005FD640` reduces to `eye + 40 * (forward * cos(fov/2)
+- up * sin(fov/2))`: the bottom-centre sight ray of the camera's
+vertical field of view. The base camera constructor (`0x00817D60`)
+passes `(0,0,-1)` to the forward setter `0x0083DC50` at camera `+0x30`
+and `(0,1,0)` to the up setter `0x0083DE50` at `+0x10`, confirming
+which two basis vectors the ray uses. The camera virtuals at `+0x44`
+and `+0x58` supply the eye and FOV. A hit stores `min(wheel_or_terrain_height, hit_y)`
+at feeder `+0x18` and clears its live-height flag `+0x28`. The same
+type-2 camera then reuses that cached height while the flag is clear.
+A miss or an ineligible camera change selects live wheel/terrain height
+and sets the flag; other camera types continue using live height.
+The renderer receives the selected plane at `+0x574` and live minus
+selected at `+0x580`. The direction and cache are static evidence;
+the original replay shot's live ray and hit remain unmeasured.
+The archived port's unconditional clamp to eye height minus 0.05
+does not match this branch.
+The audited slice has **83** indexed reflection draws: **64** use
+object-family cheap pixel variants and **19** use dedicated
+vehicle variants (`car_basic` cheap or reflection programs).
+None of the 83 binds the filtered `ReflectionMap` as an input.
+An ordinary scene render from a reflected camera, including the road
+and decal consumers, would not reproduce that pass selection.
+The installed shaderpack has **87** exact mask-`0x20` groups, each with
+one matching pass. All **83/83** live producer draws match at least one
+eligible group by packed pixel-program identity. Aliases prevent a
+unique group assignment from that identity alone. Neither reflective
+receiver nor any `tree_*` group has such a pass. Saved depth writes,
+alpha tests, blending and winding vary among eligible groups. The
+producer can use the authored pass table for membership and state
+instead of assuming the main-view materials have a common policy.
+The two most-used scenery program identities accounted for **37** live
+draws. The AO variant applies `1 + c49.z * (occlusion.g - 1)` to
+sun, back and ambient before diffuse; the emissive variant scales
+back plus ambient by `c49.w` and adds the sampled emissive RGB
+after diffuse lighting. Both use the interpolated geometric normal,
+retain diffuse alpha, and omit Day, direct Phong and fog. The cheap
+vehicle program used on seven draws still keeps a Phong highlight,
+packed AO, scratch/dust response and distance fog. The two cheap
+material paths are therefore distinct even in the same reflected view.
+One horizontal filter and three vertical streaks use lengths
+**1.908/2.428** and vertical steps **1/8/64**. The archived replay's CPU
+filter comparison measured **0.0694 / 0.0264 / 0.0363 / 0** mean absolute
+RGB8 code error over the four outputs. The same saved call stream joins
+all **16** `decal_reflective.cg.fp` draws at S5 and all **53** road draws
+at S2 to the same texture (`0xfb711e0`), level-zero surface (`0x14275680`),
+and last producer (**93811259**). Road and decal consumers therefore need
+the same filtered image in this frame. Both samplers clamp U/V, use
+linear minification/magnification without mip filtering, and request
+1× anisotropy and zero bias.
+
+The two consumers do different shading. The decal decodes normal RGB
+as `2 * normal.rgb - 1`; its reflected UV offset uses that sample's XY
+and `trackReflectionScales.y`. It adds `ReflectionMap.rgb * specular.g *
+Fresnel` before screen AO and fog. Unlike the road it does not multiply
+the reflection by `trackReflectionScales.x` and also has a direct
+fourth-power Phong term. Fragment coverage is `diffuse.a * vertex.a`
+with a `0.01` shader cutoff. The installed decal vertex program passes
+the saved normal, tangent and binormal independently, and sends vertex
+green to the ambient-occlusion scale (`1 + c49.x * (green - 1)`).
+The traced decal colour blends source alpha
+against inverse source alpha, tests depth with `LESSEQUAL`, and does
+not write depth; its separate alpha factors are both zero. The archived
+opt-in renderer is a prototype; its scene and reflections did not meet
+the visual target. The port still uses its existing lighting approximation
+without a dynamic `ReflectionMap`.
+
 ## Next shared implementation boundary
 
 Establish the actual binder, then retain saved response fields and exact filtered/mixed-alpha provenance alongside their first meaningful consumer. A metadata-only production patch would currently add unused state; the existing alpha already reaches its consumer. Keep unknowns visible and avoid a guessed global roughness, a longer per-track name list or a contact-roughness shortcut. No material, shader, default or optical-parity change is made by these findings.
