@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1261](F1261.md) | 2026-12-10 | Identify the native Day and Type2 stores in the traced Lacetti frame |
 | [F1260](F1260.md) | 2026-12-10 | Trace the original Lacetti on the Mulsanne Straight |
 | [F1259](F1259.md) | 2026-12-10 | Cold Codex archive: restore test and apitrace parts in HSE |
 | [F1258](F1258.md) | 2026-12-10 | Reuse the authored garage camera in Race Day |
