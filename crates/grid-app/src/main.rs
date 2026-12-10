@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod scene_actors;
+use scene_actors::*;
 mod scene_objects;
 use scene_objects::*;
 mod track_rendering;
@@ -2667,53 +2669,25 @@ fn scene_app(
         collision,
         headless,
     )?;
-    if exterior_drivers.is_some() || cockpit.as_ref().is_some_and(|c| c.driver.is_some()) {
-        exterior_driver::body::install(&mut app)?;
-    }
-    if let Some(cockpit) = cockpit {
-        app.insert_resource(cockpit);
-    }
-    if let Some(pending) = exterior_drivers {
-        app.insert_resource(pending);
-        exterior_driver::install(&mut app);
-    }
-    let has_moving_cloth = route_cloth.motion.is_some();
-    if let Some(cloth) = route_cloth.motion {
-        app.insert_resource(cloth);
-    }
-    app.insert_resource(route_cloth.colour_materials);
-    if track && !headless && !collision {
-        route_cloth_cache::colour::install(&mut app, &root, &route)?;
-    }
-    if has_moving_cloth && track && !headless && !collision {
-        let inspection = if route_cloth_live::inspection_enabled() && drive && eye.is_some()
-            && app.world().contains_resource::<Capture>()
-        {
-            if app.world().contains_resource::<cine::Cine>()
-                || app.world().contains_resource::<route_audit::Audit>()
-                || capture_orbit_rate.is_some()
-            {
-                return Err("live route cloth inspection requires the ordinary driving camera".into());
-            }
-            if !render_fixed_step || !drive_ticks.is_some_and(|n| (1..=3600).contains(&n)) {
-                return Err("fixed cloth inspection needs --render-fixed-step and --drive-ticks 1..3600".into());
-            }
-            Some(camera_transform(&orbit))
-        } else {
-            None
-        };
-        // The offscreen runner requests a 60 Hz render cadence by default.
-        // Use that cadence for a fixed viewer, independently of GPU warm-up
-        // and readback wall time. Live windows use Bevy's scene delta.
-        let fixed_view_delta = (!drive && !interactive).then(|| {
-            if render_fixed_step {
-                f64::from(grid_tools::source_vehicle::DELTA)
-            } else {
-                1. / f64::from(render_fps.unwrap_or(60))
-            }
-        });
-        route_cloth_live::install(&mut app, &root, &route, inspection, fixed_view_delta);
-    }
+    install_drivers_and_cloth(
+        &mut app,
+        &root,
+        &route,
+        cockpit,
+        exterior_drivers,
+        route_cloth,
+        &orbit,
+        eye,
+        capture_orbit_rate,
+        render_fixed_step,
+        render_fps,
+        drive_ticks,
+        track,
+        collision,
+        headless,
+        drive,
+        interactive,
+    )?;
     app.insert_resource(body_occlusion)
         .insert_resource(reflection_masks)
         .insert_resource(field)
