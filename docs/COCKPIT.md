@@ -105,6 +105,14 @@ This argues for a separate interior light policy for the retained shell,
 with no uniform dimming of the scene or inference from a glass boundary.
 The opaque-cockpit-owned rear witness remains a separate check.
 
+The confirmed rear opaque writer and two front interior replacements
+execute the same fragment program. Rear red direct irradiance is
+**1.7503** at Day-mixed visibility **0.9740** and AO **0.4584**.
+The front uses direct **0.6261/0.6265**, visibility **0.5511/0.5288**,
+and AO **0.0627/0.1869**. The strong direct term at the rear remains
+even without changing its colour owner. Darkening only the replacement
+exterior shell cannot remove this part of the strip.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
