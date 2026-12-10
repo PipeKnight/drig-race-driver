@@ -1,0 +1,114 @@
+//! The race's sound (speaker layout, engines, collisions, ambience, crowds, reverb, HUD, speech, tyres), moved out of `scene_app` in main.rs (FIDELITY_BACKLOG row 143).
+
+use super::*;
+
+/// The race's sound when the app has an audio plugin: the speaker layout,
+/// the original group mix and every voice family. A family whose data
+/// fails to load stays silent and the race continues.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn install_race_audio(
+    app: &mut App,
+    root: &Path,
+    route: &Route,
+    field: &Field,
+    driving: &Driving,
+    profile: &settings::Settings,
+    opponent_drivers: &[Option<i32>],
+    player_slot: usize,
+) {
+    if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+        // The speaker layout the 3D voices pan to, before the first voice starts
+        // (`[sound] speakers`, default the device's; docs/AUDIO_RESEARCH.md §40).
+        voice_out::set_layout(voice_out::choose_output(profile.sound_speakers.as_deref().unwrap_or("auto"), profile.sound_hrtf.unwrap_or(false)));
+        println!("audio_output version=1 layout={}", voice_out::layout().name());
+        voice_out::install(app);
+        // The original group mix (docs/AUDIO_RESEARCH.md); without it the
+        // mixers keep the Normal/Chase levels.
+        let mix = match grid_tools::audio_mix::Table::load(root) {
+            Ok(table) => Some(std::sync::Arc::new(table)),
+            Err(error) => {
+                warn!("Audio group mix unavailable; Chase levels used: {error}");
+                None
+            }
+        };
+        // A model whose bank fails to load is silent; the other cars
+        // keep their engines.
+        let banks = engine_sound::load_banks(root, &field.models);
+        // The EngineBay and Cockpit offsets of each model, for the
+        // player's damage sounds.
+        let emitters: Vec<[[f32; 3]; 2]> =
+            banks.iter().map(|b| b.as_ref().map_or([[0., 0., 2.], [0., 0.5, 0.]], |b| [b.emitters[0], b.cockpit])).collect();
+        engine_sound::install(app, banks, mix.clone());
+        match grid_tools::collision_audio::Bank::load(root) {
+            Ok(bank) => {
+                let heights: Vec<_> = field
+                    .models
+                    .iter()
+                    .map(|m| {
+                        grid_tools::collision_audio::Heights::of(root, m).unwrap_or(grid_tools::collision_audio::Heights {
+                            bottom: 0.,
+                            roof: 1.,
+                        })
+                    })
+                    .collect();
+                collision_sound::install(app, bank, mix.clone(), heights, emitters, field.car_model.clone());
+            }
+            Err(error) => warn!("Collision audio unavailable; driving continues: {error}"),
+        }
+        // The track model's location ambience (AUDIO_RESEARCH §30); a
+        // location without an AutoPlay is silent, as in the original.
+        match grid_tools::ambience_audio::location(root, route)
+            .map_err(|e| e.to_string())
+            .and_then(|name| name.map_or(Ok(None), |n| grid_tools::ambience_audio::AutoPlay::load(root, &n)))
+        {
+            Ok(Some(play)) => ambience_sound::install(app, play, mix.clone()),
+            Ok(None) => println!("ambience_audio version=1 event=none route={}", route.path()),
+            Err(error) => warn!("Ambience audio unavailable; driving continues: {error}"),
+        }
+        // The crowds on the route's crowd cells (AUDIO_RESEARCH §31).
+        match (grid_tools::crowd_audio::Bank::load(root), grid_tools::crowd_audio::Cells::load(root, route)) {
+            (Ok(bank), Ok(cells)) => crowd_sound::install(app, bank, cells, mix.clone()),
+            (Err(error), _) => warn!("Crowd audio unavailable; driving continues: {error}"),
+            (_, Err(error)) => println!("crowd_audio version=1 event=none route={} reason={error}", route.path()),
+        }
+        // The track's reverb boxes and the software reverb every 3D voice sends to
+        // (AUDIO_RESEARCH §39); a track without boxes plays DefaultReverb.
+        match grid_tools::reverb::Presets::load(root) {
+            Ok(presets) => {
+                let path = route.path().to_string();
+                let folder = path.rsplit_once('/').map_or(path.as_str(), |(folder, _)| folder);
+                let zones = grid_tools::reverb::zones(root, folder).unwrap_or_else(|error| {
+                    warn!("Reverb zones unavailable; DefaultReverb only: {error}");
+                    Vec::new()
+                });
+                reverb_sound::install(app, presets, zones);
+            }
+            Err(error) => warn!("Reverb unavailable; driving continues dry: {error}"),
+        }
+        match grid_tools::hud_audio::Bank::load(root) {
+            Ok(bank) => hud_sound::install(app, bank, mix.clone()),
+            Err(error) => warn!("HUD audio unavailable; driving continues: {error}"),
+        }
+        // Speech needs a race of the shared world (its standings).
+        if driving.opponents.is_some()
+            && let Err(error) = speech_sound::install(
+                app,
+                root.to_path_buf(),
+                mix.clone(),
+                player_slot,
+                speech_identities(root, opponent_drivers, profile.teammate),
+                speech_sound::audio_name(profile),
+                profile.career_speech.clone().map(|mut c| {
+                    c.points = profile.points.clone().unwrap_or_default();
+                    c
+                }),
+            )
+        {
+            warn!("Speech unavailable; driving continues: {error}");
+        }
+        match grid_tools::tyre_audio::Bank::load(root) {
+            Ok(bank) => tyre_sound::install(app, bank, mix),
+            Err(error) => warn!("Tyre audio unavailable; driving continues: {error}"),
+        }
+    }
+}
