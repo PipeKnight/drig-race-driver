@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod scene_environment;
+use scene_environment::*;
 mod race_audio;
 use race_audio::*;
 mod race_screens;
@@ -2509,64 +2511,21 @@ fn scene_app(
     }
     // Static references also spawn Hidden ornament levels; select them in every
     // scene. The system already skips apps without an ornament Lods resource.
-    ornament_lod::install(&mut app);
-    if track && graphics.source_trees {
-        source_trees::install(&mut app);
-        tree_cards::install(&mut app, std::mem::take(&mut tree_cards));
-    }
-    #[cfg(feature = "dlaa")]
-    if graphics.thin_motion_antenna {
-        thin_motion::install(&mut app)?;
-    }
-
-    if track
-        && !collision
-        && ground_effect_assets::enabled()
-        && let Err(error) = ground_detail::install(&mut app, &root, &route)
-    {
-        warn!("Ground cover unavailable; continuing: {error}");
-    }
-    if graphics.source_ibl && (!graphics.enhanced() || !graphics.source_sky || !track) {
-        return Err(
-            "--ibl source requires enhanced graphics and a source-sky track scene".into(),
-        );
-    }
-    // The route's own sky on every track and preset (docs/SKY.md).
-    if graphics.source_sky && track {
-        sky::install(&mut app, &root, &route, graphics.source_ibl, graphics.source_sky_tone)?;
-    }
-    if night_mode != grid_tools::time_of_day::Mode::None {
-        let (street, cookie, timeline) = night_lights::load(&root, &route);
-        let headlights = night_preparation
-            .take()
-            .map(headlight_frame::Preparation::finish)
-            .transpose()
-            .unwrap_or_else(|error| {
-                eprintln!("night_lights headlights skipped: {error}");
-                None
-            });
-        night_lights::install(&mut app, night_lights::Setup {
-            mode: night_mode,
-            unit: graphics.emissive_unit.unwrap_or(graphics.sun_illuminance() / std::f32::consts::PI),
-            street,
-            headlights,
-            still: (!drive).then(|| anchor.unwrap_or(Mat4::IDENTITY)),
-            cookie,
-            timeline,
-        })?;
-    }
-    // Time-of-day routes: the scene lights follow the timeline
-    // (docs/TRACK_ENVIRONMENT.md "Night level").
-    if track_light_mode == Some(grid_tools::time_of_day::Mode::Timeline) {
-        let environment = grid_tools::environment::Environment::for_route(&root, &route)?;
-        let timeline = grid_tools::time_of_day::Timeline::load(&root, &route).ok().flatten();
-        if graphics.track_grade && let Some(timeline) = timeline.clone() {
-            let day_fraction = sky::static_start();
-            println!("graphics_grade route_clock static_day_fraction={day_fraction}");
-            app.insert_resource(track_grade::StaticTimeline { timeline, day_fraction });
-        }
-        timeline_lighting::install(&mut app, &environment.lighting, timeline, &graphics, !sun_authored);
-    }
+    install_scene_environment(
+        &mut app,
+        &root,
+        &route,
+        &graphics,
+        &mut tree_cards,
+        track,
+        collision,
+        drive,
+        sun_authored,
+        anchor,
+        night_mode,
+        &mut night_preparation,
+        track_light_mode,
+    )?;
     if drive && !collision && !headless {
         if let Err(error) = cockpit::surface::install(&mut app, &root, &route) {
             eprintln!("cockpit_surface lighting unavailable: {error}");
