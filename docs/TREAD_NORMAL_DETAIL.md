@@ -267,6 +267,17 @@ Neighbouring integer samples can retain texture and coverage differences;
 this is not a rescore of the full surface masks or proof of native
 sampled-texture equality.
 
+An offline screen-wide triangle replay extends the control to
+**6,669/6,911** rim and **2,530/2,545** sidewall pixels with a verified
+native writer and a same-triangle integer sample within one pixel.
+On the same retained pixels, applying that registration changes
+pre-Type2 RGB8 MAE from **27.13 to 13.03** for rim and **17.80 to
+22.12** for sidewall; the 90th percentiles change **94.89 → 35.41**
+and **46.20 → 55.08**. The clean port's geometry projection agrees
+with its GPU fragment positions within **0.02 px** on all six probes.
+The registration explains much of the rim discrepancy, while
+sidewall colour still needs an exact sampled-input comparison.
+
 The private phased LOD1 A/B applies the exact level and tint **#3B3834**
 to the four wheel roles only, on one executable. The actual Day stores
 are byte-identical. Native-relative colour errors, in RGB8-equivalent

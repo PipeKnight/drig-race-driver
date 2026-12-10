@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1311](log/F1311.md) | 2026-12-10 | Measure wheel colour on registered triangle cohorts |
 | [F1310](log/F1310.md) | 2026-12-10 | Register native and port wheel samples by triangle |
 | [F1309](log/F1309.md) | 2026-12-10 | Protect the desktop during full Jarama capture |
 | [F1308](log/F1308.md) | 2026-12-10 | Verify one-process Jarama dispatch after race confirmation |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1254](log/F1254.md) | 2026-12-10 | Preflight native Lacetti Le Mans motion capture |
 | [F1253](log/F1253.md) | 2026-12-10 | Trace vehicle mask channels and cockpit roof coverage |
 | [F1252](log/F1252.md) | 2026-12-09 | Catch-up race distance on the progress track; paced drift comparison |
-| [F1251](log/F1251.md) | 2026-12-09 | L32 wedged drift recovery against the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
