@@ -2764,47 +2764,7 @@ fn scene_app(
             ))
             .add_systems(FixedUpdate, touge_event::tick.after(drive_tick));
         }
-        if interactive {
-            cap_catch_up(&mut app);
-            // Captures step whole ticks and draw the last one as before.
-            app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
-            frame_pacing::install(&mut app);
-        }
-        app.insert_resource(driving)
-            .insert_resource(Time::<Fixed>::from_seconds(f64::from(
-                grid_tools::source_vehicle::DELTA,
-            )))
-            .add_systems(FixedUpdate, drive_tick)
-            .add_systems(Last, drive_exit_log)
-            .init_resource::<DeformationPresentation>()
-            .init_resource::<free_look::FreeLook>()
-            .add_systems(PostUpdate, driving_help_visibility.before(TransformSystems::Propagate))
-            .add_systems(
-                Update,
-                (
-                    drive_actions,
-                    free_look::update,
-                    drive_present,
-                    dynamic_props::present,
-                    dynamic_props::float_check,
-                )
-                    .chain(),
-            )
-            .add_systems(Update, update_start_lights);
-        damage_parts::install(&mut app, &root, &field.models, &field.car_model);
-        // Hidden pieces of unbroken props skip the per-entity passes (F574).
-        lean_pieces::install(&mut app);
-        // Static track parts and intact props drawn as merged meshes (F576).
-        static_batch::install(&mut app);
-        // Car parts drawn as one mesh per car and material (F584), opponents
-        // at the original's levels of detail (docs/CAR_LOD.md).
-        car_lod::load(&root);
-        car_batch::install(&mut app);
-        camera::install(&mut app, &root, field.models[0].stem(), profile.fov());
-        player_view_visibility::install(&mut app);
-        cockpit::install(&mut app);
-        track_environment::install(&mut app, &root, &route);
-        vehicle_lights::install(&mut app, mode, field.car_model.len());
+        install_driving(&mut app, driving, interactive, &root, &route, &field, &profile, mode);
         if let Some(units) = source_lighting_units { source_light_trial::install(&mut app, &graphics, units)?; }
         if let Some(p) = headlight_preparation.take() { headlight_pilot::install(&mut app, p, mode)?; }
         #[cfg(feature = "source-projector")]
