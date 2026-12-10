@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1271](F1271.md) | 2026-12-10 | Driver bodies read one shared scene-input texture |
 | [F1270](F1270.md) | 2026-12-10 | Restore authored scrolling laser cards |
 | [F1269](F1269.md) | 2026-12-10 | Verify the rear three-quarter camera of the diagonal Lacetti trace |
 | [F1268](F1268.md) | 2026-12-10 | Join the diagonal Lacetti telemetry to native presentation |

@@ -1042,7 +1042,7 @@ fn update_finish_light(
 
 /// The light's sixteen floats, one per RGBA8 texel in little-endian byte
 /// order; the shader rebuilds them exactly with `pack4x8unorm` and `bitcast`.
-fn finish_light_bytes(light: &SourceFinishLight) -> Vec<u8> {
+pub(crate) fn finish_light_bytes(light: &SourceFinishLight) -> Vec<u8> {
     [light.sun, light.back, light.ambient, light.direction]
         .iter()
         .flat_map(|row| row.to_array())

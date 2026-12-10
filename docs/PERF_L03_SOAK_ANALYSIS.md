@@ -193,3 +193,14 @@ After F1233 made Enhanced the ordinary desktop look, Le Mans 24 dropped to 5–6
 The fix moves these values into one shared texture that is updated in place, as F1243 did for the finish overlays. Timeline materials carry a constant marker instead. On `lm24-clock12k` under Enhanced, FPS goes from 4.5–4.9 to 37.7–38.2 and `r_bind` from 119–130 ms to 2.3–2.4 ms, with no visible change (see the log entry for this fix).
 
 race-le-mans under Enhanced (41 FPS) is limited by the GPU instead: `r_submit` is 11.7 ms there against 0.6 ms under Baseline. That remainder is the cost of Enhanced's GPU passes, not of bind groups.
+
+## 7. Driver bodies and the remaining per-frame rebounds (backlog row 173)
+
+After F1249, `perf_rebounded` on `lm24-clock12k` still showed about 77 unnamed entities (about 63.6k vertices) rebounded per frame. Naming each after its nearest named ancestor showed they were the opponents' authored driver parts (`unnamed<driver/carN+marked>`, five parts of about 4,213 vertices per car).
+
+`exterior_driver::body::update` rebuilt every driver `Body` material from the live scene inputs. While the timeline clock runs, Bevy then marks every mesh that draws a changed material, and `calculate_bounds` recomputes its `Aabb`.
+
+The fix moves these inputs into one shared texture that is updated in place, as F1243 and F1249 did (F1270). The driver rebounds drop to 0.7–2.5 entities per frame, `r_meshes` by about 0.3 ms, with 0 changed frames.
+
+Still open in row 173: night emission. `object_materials::update_night_emissive` rewrites the night-emissive `StandardMaterial`s, and `mapped_ornament::sync_night_emission` copies them into the mapped materials, whenever the emissive time moves by 1e-3 or more.
+

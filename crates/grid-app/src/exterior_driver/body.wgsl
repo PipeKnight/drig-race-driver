@@ -28,7 +28,8 @@ struct Inputs {
     fog_range: vec4f,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> body: Inputs;
+// The scene inputs, one float per Rgba8Unorm texel (exact bits).
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var body_inputs: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> suit: array<vec4f, 3>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var diffuse_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var body_sampler: sampler;
@@ -94,8 +95,26 @@ fn visibility(in: BodyVertex, normal: vec3f) -> f32 {
     return 1.0;
 }
 
+fn input_row(row: i32) -> vec4f {
+    var words: vec4f;
+    for (var i = 0; i < 4; i += 1) {
+        words[i] = bitcast<f32>(pack4x8unorm(textureLoad(body_inputs, vec2i(4 * row + i, 0), 0)));
+    }
+    return words;
+}
+
+fn scene_inputs() -> Inputs {
+    return Inputs(
+        FinishLight(input_row(0), input_row(1), input_row(2), input_row(3)),
+        input_row(4),
+        input_row(5),
+        input_row(6),
+    );
+}
+
 @fragment
 fn fragment(in: BodyVertex) -> @location(0) vec4f {
+    let body = scene_inputs();
 #ifdef VISIBILITY_RANGE_DITHER
     visibility_range_dither(in.position, in.dither);
 #endif

@@ -262,9 +262,9 @@ fn spawn(
         by_shader
             .entry((instance.shader.clone(), suit))
             .or_insert_with(|| {
-                if let (Some(scene), Some(maps)) = (scene.as_ref().filter(|scene| scene.exterior), &instance.body_textures)
+                if let (Some(_), Some(maps)) = (scene.as_ref().filter(|scene| scene.exterior), &instance.body_textures)
                     && let Some(material) = body::prepare(
-                        &model.textures, maps, suit, scene, &mut images, &mut body_images, &mut body_materials,
+                        &model.textures, maps, suit, &mut images, &mut body_images, &mut body_materials,
                     )
                 {
                     println!("exterior_driver_body material=authored shader={}", instance.shader);

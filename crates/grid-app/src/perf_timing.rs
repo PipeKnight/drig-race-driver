@@ -58,7 +58,7 @@ fn stop(started: &Mutex<Option<Instant>>, stage: Stage) {
 #[allow(clippy::type_complexity)]
 fn rebounded(
     query: Query<
-        (Option<&Name>, &Mesh3d),
+        (Option<&Name>, Ref<Mesh3d>, Option<&ChildOf>),
         (
             Or<(bevy::asset::prelude::AssetChanged<Mesh3d>, Changed<Mesh3d>)>,
             With<bevy::camera::primitives::Aabb>,
@@ -66,7 +66,7 @@ fn rebounded(
             Without<bevy::camera::visibility::NoAutoAabb>,
         ),
     >,
-    meshes: Res<Assets<Mesh>>,
+    (meshes, parents): (Res<Assets<Mesh>>, Query<(Option<&Name>, Option<&ChildOf>)>),
     (ranged, mut unranged): (
         Query<(), Added<bevy::camera::visibility::VisibilityRange>>,
         RemovedComponents<bevy::camera::visibility::VisibilityRange>,
@@ -77,10 +77,30 @@ fn rebounded(
 ) {
     churn.0 += ranged.iter().count() as u64;
     churn.1 += unranged.read().count() as u64;
-    for (name, mesh) in &query {
-        let key = name.map_or("unnamed", Name::as_str);
-        let vertices = meshes.get(mesh).map_or(0, |m| m.count_vertices() as u64);
-        let entry = totals.entry(key.to_owned()).or_default();
+    for (name, mesh, parent) in &query {
+        // An unnamed entity is keyed by its nearest named ancestor and by
+        // whether its `Mesh3d` was marked changed (a handle swap, a range or
+        // a material change: `marked`) or only its mesh asset changed.
+        let key = match name {
+            Some(name) => name.as_str().to_owned(),
+            None => {
+                let mut ancestor = parent.map(ChildOf::parent);
+                let mut found = "-".to_owned();
+                for _ in 0..8 {
+                    let Some(entity) = ancestor else { break };
+                    let Ok((name, next)) = parents.get(entity) else { break };
+                    if let Some(name) = name {
+                        found = name.as_str().to_owned();
+                        break;
+                    }
+                    ancestor = next.map(ChildOf::parent);
+                }
+                let cause = if mesh.is_changed() { "marked" } else { "asset" };
+                format!("unnamed<{found}+{cause}")
+            }
+        };
+        let vertices = meshes.get(&*mesh).map_or(0, |m| m.count_vertices() as u64);
+        let entry = totals.entry(key).or_default();
         entry.0 += 1;
         entry.1 += vertices;
     }

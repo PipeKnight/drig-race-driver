@@ -712,10 +712,10 @@ fn attach(
             SkinnedMesh { inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(driver.inverse_bind.clone())), joints },
             NoFrustumCulling,
         ));
-        if let (Some(light), Some(materials), Some(maps)) = (
+        if let (Some(_), Some(materials), Some(maps)) = (
             &light, &mut body_materials, driver.body_parts.get(name.as_str()),
         ) && let Some(material) = body::prepare(
-            &driver.body_textures, maps, driver.body_tints, light,
+            &driver.body_textures, maps, driver.body_tints,
             &mut images, &mut body_images, materials,
         ) {
             commands.entity(entity)

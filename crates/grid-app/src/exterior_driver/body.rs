@@ -15,7 +15,7 @@ use bevy::{
     },
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -23,8 +23,12 @@ use grid_formats::{track_environment::Lighting, track_lighting::Fog};
 use std::collections::BTreeMap;
 
 const SHADER: Handle<Shader> = uuid_handle!("be97972e-4d33-4ffd-b205-7d70efd407d8");
+/// The scene inputs every driver material reads, one float per texel.
+const INPUTS: Handle<Image> = uuid_handle!("7b1e4c2a-58d3-4f69-9a0e-2c6d81f4b357");
+/// Texels of [`INPUTS`]: the light's four rows, specular and AO, fog colour, fog range.
+const INPUT_TEXELS: u32 = 28;
 
-#[derive(Clone, Copy, PartialEq, ShaderType)]
+#[derive(Clone, Copy, PartialEq)]
 struct Inputs {
     light: SourceFinishLight,
     specular_ao: Vec4,
@@ -43,6 +47,29 @@ impl Inputs {
             fog_range: Vec4::X * fog.map_or(0., |f| f.distance.recip()),
         }
     }
+
+    /// [`INPUTS`]'s bytes: each float in little-endian order in one
+    /// `Rgba8Unorm` texel, rebuilt exactly by the shader.
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = crate::car_reflection_overlay::finish_light_bytes(&self.light);
+        bytes.extend(
+            [self.specular_ao, self.fog, self.fog_range]
+                .iter()
+                .flat_map(|row| row.to_array())
+                .flat_map(f32::to_le_bytes),
+        );
+        bytes
+    }
+}
+
+fn inputs_image(inputs: &Inputs) -> Image {
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: INPUT_TEXELS, height: 1, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        inputs.bytes(),
+        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::default(),
+    )
 }
 
 #[derive(Resource)]
@@ -92,8 +119,12 @@ impl Scene {
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub(crate) struct Body {
-    #[uniform(100)]
-    inputs: Inputs,
+    /// Always [`INPUTS`]. The scene inputs follow the clock in that one
+    /// texture: writing them into every material would mark every driver
+    /// mesh changed (Bevy re-extracts it and recomputes its bounds) each
+    /// frame while the clock runs (backlog row 173).
+    #[texture(100, visibility(fragment))]
+    inputs: Handle<Image>,
     #[uniform(101)]
     tints: [Vec4; 3],
     #[texture(102, visibility(fragment))]
@@ -171,7 +202,6 @@ pub(crate) fn prepare(
     bank: &BTreeMap<String, Vec<u8>>,
     names: &[String; 4],
     suit: Option<crate::suit::Tints>,
-    scene: &Scene,
     images: &mut Assets<Image>,
     textures: &mut BTreeMap<String, Handle<Image>>,
     materials: &mut Assets<Material>,
@@ -213,7 +243,7 @@ pub(crate) fn prepare(
             ..default()
         },
         extension: Body {
-            inputs: scene.current,
+            inputs: INPUTS,
             tints,
             diffuse,
             normal,
@@ -223,17 +253,11 @@ pub(crate) fn prepare(
     }))
 }
 
-fn update(scene: Res<Scene>, mut current: ResMut<Assets<Material>>) {
-    if scene.is_changed() {
-        let stale: Vec<_> = current
-            .iter()
-            .filter_map(|(id, m)| (m.extension.inputs != scene.current).then_some(id))
-            .collect();
-        for id in stale {
-            if let Some(mut material) = current.get_mut(id) {
-                material.extension.inputs = scene.current;
-            }
-        }
+/// Writes the scene inputs into [`INPUTS`] in place when they change.
+fn update(scene: Res<Scene>, mut images: ResMut<Assets<Image>>, mut written: Local<Option<Inputs>>) {
+    if *written != Some(scene.current) && let Some(mut image) = images.get_mut(&INPUTS) {
+        image.data = Some(scene.current.bytes());
+        *written = Some(scene.current);
     }
 }
 
@@ -242,7 +266,41 @@ pub(crate) fn install(app: &mut App) -> Result<(), bevy::asset::InvalidGeneratio
         SHADER.id(),
         Shader::from_wgsl(include_str!("body.wgsl"), "grid_exterior_driver_body.wgsl"),
     )?;
+    let initial = app.world().get_resource::<Scene>().map(|scene| scene.current);
+    let image = inputs_image(&initial.unwrap_or(Inputs::new(SourceFinishLight::default(), [0.; 3], 1., None)));
+    app.world_mut().resource_mut::<Assets<Image>>().insert(INPUTS.id(), image)?;
     app.add_plugins(MaterialPlugin::<Material>::default())
         .add_systems(PostUpdate, update.run_if(resource_exists::<Scene>));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inputs_texture_carries_every_float_exactly() {
+        let light = SourceFinishLight::default();
+        let fog = Fog { base_height: 0., top_height: 10., colour: [0.5, 0.25, 2.], brightness: 1.5, density_cap: 0.75, distance: 300. };
+        let inputs = Inputs::new(light, [0.5, 0.25, 3.0e-7], 0.75, Some(fog));
+        let bytes = inputs.bytes();
+        assert_eq!(bytes.len(), 4 * INPUT_TEXELS as usize);
+        let light_bytes = crate::car_reflection_overlay::finish_light_bytes(&light);
+        assert_eq!(bytes[..light_bytes.len()], light_bytes[..]);
+        let words: Vec<u32> = bytes[light_bytes.len()..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect();
+        let expected: Vec<u32> = [inputs.specular_ao, inputs.fog, inputs.fog_range]
+            .iter()
+            .flat_map(|row| row.to_array())
+            .map(f32::to_bits)
+            .collect();
+        assert_eq!(words, expected);
+        let image = inputs_image(&inputs);
+        assert_eq!(image.texture_descriptor.size.width, INPUT_TEXELS);
+        assert_eq!(image.data.as_deref(), Some(bytes.as_slice()));
+    }
 }
