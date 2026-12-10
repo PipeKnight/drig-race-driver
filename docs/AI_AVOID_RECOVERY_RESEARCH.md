@@ -867,6 +867,22 @@ would be an AUTHORED deviation to label.
    two front corners either way).
 8. 0x78B070 (a copy of the recovery offset helper without the on-track branch) has no
    direct caller found.
+9. A car stopped nose-first against a wall while on track [O, F1263]:
+   - The case is Yokohama route_2 Drift Battle, port car 4, which retires at tick 5800.
+   - At tick 3973, at 5.4 m/s, after a drift exit [I], it hits the building `function_01_a`
+     at the edge of the track limits. It stays against that building (boxes 2120, then 2116)
+     until it retires.
+   - Off track, recovery scores 17 and wins. Each obstruction contact flips the 2 s reverse
+     toggle. On the first contact the toggle comes up "forward", so the car pushes into the
+     wall for 2 s before it reverses.
+   - The 2 s reverse frees the car by about 1 m. Recovery then loses, and Drift drives the
+     car straight back into the wall.
+   - With the car back inside the limits, a frontal obstruction alone gives n = 1, a score
+     of 11. A fired drift test on a cornering link scores 12, so Drift holds at 0.06 m/s
+     with full throttle until the 20 s stuck timer retires the car.
+   - Every step follows the decompiled scores (0x78AB20, 0x78B360) and the toggle
+     (0x78EE70). Whether the original frees a car from this pose is open. Reproducing it
+     would need a scripted pose in the original.
 
 Live answers (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md), read-only trace of
 a 12-car race):
