@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1268](log/F1268.md) | 2026-12-10 | Join the diagonal Lacetti telemetry to native presentation |
 | [F1267](log/F1267.md) | 2026-12-10 | Build lock slots pass old-version waiters |
 | [F1266](log/F1266.md) | 2026-12-09 | Traffic car tra loads as staged row |
 | [F1265](log/F1265.md) | 2026-12-10 | Trace the original Lacetti with simultaneous horizontal and vertical look |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1211](log/F1211.md) | 2026-12-08 | HRTF listening test: gain, DC, limiter, InCar camera filter and the voice log |
 | [F1210](log/F1210.md) | 2026-12-08 | Ornament fade levels keep their spawn bounds |
 | [F1209](log/F1209.md) | 2026-12-08 | Frame-split smoke accepts a logged retirement as the end |
-| [F1208](log/F1208.md) | 2026-12-08 | L39 trees in reflections |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
