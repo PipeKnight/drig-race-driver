@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1308](log/F1308.md) | 2026-12-10 | Verify one-process Jarama dispatch after race confirmation |
 | [F1307](log/F1307.md) | 2026-12-10 | Verify the windscreen dust payloads and opacity equation |
 | [F1306](log/F1306.md) | 2026-12-10 | Identify the car shadow bias crossing the cockpit roof |
 | [F1305](log/F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1251](log/F1251.md) | 2026-12-09 | L32 wedged drift recovery against the original |
 | [F1250](log/F1250.md) | 2026-12-09 | L30 Milan start and bend against the original |
 | [F1249](log/F1249.md) | 2026-12-10 | Enhanced lamp, window and cabin optics read one shared timeline light |
-| [F1248](log/F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

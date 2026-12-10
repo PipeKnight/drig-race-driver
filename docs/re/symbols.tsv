@@ -1183,6 +1183,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005ECE20		func	not ported	docs/TOUGE.md:65				`set_state(2)` (off) from 0x5ECE20.
 0x005ED5A0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:522	F806	[V]		Cars.** 0x5ED5A0 calls 0x7E6220 for every vehicle whose +0x6C is not 3 or 4. 0x7E6220
 0x005ED920		func	not ported	docs/LE_MANS.md:105				0x5ED920): LMP1 1, LMP2 2, GT1 3, GT2 4, other cars 0.
+0x005ED9E0	scene_optional_update_forwarder	func	not ported	log/F1308.md	F1308	[V]		Live scheduler callback on the Jarama race. Reads the owner at this+4, then owner+0x22BC, and tail-calls its virtual slot +4 when present; otherwise returns and drops one argument. The forwarded identity is open.
 0x005EDA60		func	not ported	docs/RACE_RULES_RESEARCH.md:330		[V]		not a function entry in the master analysis; [V] Terminal damage is logged by 0x5EDA60 as "Human/Non human vehicle %d terminal damage due to %s".
 0x005F0EE0		func	crates/grid-tools/src/dynamic_props.rs:2751 grid-tools::dynamic_props::update_posts	docs/BODY_SLEEPING.md:183 ; docs/JOINTS_RESEARCH.md:411	F548 F509	[D]		0x7C4830, once per frame after the step and the breaks (0x5F0EE0):
 0x005F1100	DEFAULT_VIEW	func	crates/grid-app/src/camera.rs:117 grid-app::camera::DEFAULT_VIEW ; crates/grid-world/src/mechanical_damage.rs:13 grid-world::mechanical_damage::Damage	docs/CAMERA_VIEWS.md:81 ; docs/DRIVING_ASSISTS_RESEARCH.md:24 ; docs/FORCE_FEEDBACK.md:243	F349 F333	[D]	Damage	Default view of the original profile (0x5F1100: `current_camera`).
