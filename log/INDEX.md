@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1307](F1307.md) | 2026-12-10 | Verify the windscreen dust payloads and opacity equation |
 | [F1306](F1306.md) | 2026-12-10 | Identify the car shadow bias crossing the cockpit roof |
 | [F1305](F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
 | [F1304](F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1307](log/F1307.md) | 2026-12-10 | Verify the windscreen dust payloads and opacity equation |
 | [F1306](log/F1306.md) | 2026-12-10 | Identify the car shadow bias crossing the cockpit roof |
 | [F1305](log/F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
 | [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1250](log/F1250.md) | 2026-12-09 | L30 Milan start and bend against the original |
 | [F1249](log/F1249.md) | 2026-12-10 | Enhanced lamp, window and cabin optics read one shared timeline light |
 | [F1248](log/F1248.md) | 2026-12-09 | Preserve interpolated normals in authored vehicle lighting |
-| [F1247](log/F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
