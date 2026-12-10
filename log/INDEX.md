@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1283](F1283.md) | 2026-12-10 | Le Mans 24 drive_tick is the track's prop pieces |
 | [F1282](F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
 | [F1281](F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
 | [F1280](F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |

@@ -204,7 +204,7 @@ The fix moves these inputs into one shared texture that is updated in place, as 
 
 The last per-frame material writes came from night emission. `object_materials::update_night_emissive` rewrites the 28 night-emissive `StandardMaterial`s, and `mapped_ornament::sync_night_emission` copies them into the 27 mapped materials, whenever the emissive time moves by 1e-3 or more. That happens every frame under an accelerated clock, and about once a second at dusk in a race. On `lm24-clock12k` all 1,243 night draws use the mapped copies, so each write marked 380–970 meshes for re-extraction and bounds.
 
-The fix (F1279):
+The fix (F1282):
 - A mapped copy of a night-emissive source keeps the colour without the time factor.
 - One shared timeline float carries `unit * max(time, 0)`.
 - The shader multiplies the two in the same order as the CPU did, so the result is bit-exact.
@@ -215,3 +215,27 @@ During the night ramp, the mapped materials modified per frame drop from 15–24
 
 After this, Le Mans 24 `r_meshes` is 2.2 ms against 1.6 ms on race-le-mans. The remaining gap is layout size, which is rank 5 and backlog row 174.
 
+## 8. Le Mans 24 `drive_tick`: the track's prop pieces (backlog row 174)
+
+`GRID_PERF_TIMING=1` already splits the simulation tick into stages. It does so in every `perf_timing` line of the A/B runs. The figures below come from the base arms of F1282's runs `x28b1-lm24-clock12k` and `x28b1-race-le-mans`, at 12,000 ticks each.
+
+| stage, ms per tick | Le Mans 24 | race-le-mans | difference |
+|---|---|---|---|
+| `DriveTick` (whole tick) | 1.465 | 1.070 | +0.40 |
+| `WorldTick` | 1.442 | 0.912 | +0.53 |
+| `PieceContacts` | 0.121 | 0.013 | +0.11 |
+| `Continuous` (prop phase 2) | 0.130 | 0.024 | +0.11 |
+| `WorldAdvance` (solver, without the contact provider) | 0.223 | 0.112 | +0.11 |
+| `Commit` (with `PropCommit` 0.056 against 0.007 and `LiftSunk` 0.050 against 0.002) | 0.239 | 0.142 | +0.10 |
+| `VehicleStage` | 0.483 | 0.407 | +0.08 |
+| `IslandFrame`, summed per tick | 0.163 | 0.081 | +0.08 |
+| `WorldClone` | 0.050 | 0.014 | +0.04 |
+
+- The world holds 104 pieces on Le Mans 24 against 1.9 on race-le-mans: 120 bodies against 14, with 97.7 of them asleep on average.
+- The tick runs 1.76 times per rendered frame on Le Mans 24 and 1.59 times on race-le-mans. That gives 2.58 ms per frame against 1.70 ms, a gap of about 0.9 ms. The 2.3 against 0.4 ms in §5 was measured before F1191 to F1282, at a lower frame rate.
+- Interpretation:
+  - The gap is the per-tick cost of the track's mostly sleeping prop pieces, spread over several stages of about 0.1 ms each.
+  - The contact collection already skips sleeping pairs (`dynamic_props::contacts`). What remains is per-piece work that runs whether a piece sleeps or not: the continuous phase, the sunk-piece lift, the prop and world copies, and plain island frames (38.6k against 330 per run).
+  - None of it is car or AI cost.
+- Any fix lives in `grid-tools` (the full prepush tier, with the identity check). It must leave every result unchanged. The damage model stays as it is.
+- Do not sample the windowed `grid-app` with `tools/sample_profile.py`. A 6,000-tick Le Mans 24 run under the sampler did not finish in 40 minutes, and the build lock killed it. For a call-level profile, use the headless `grid-opponent-race` with props (docs/PERFORMANCE.md).
