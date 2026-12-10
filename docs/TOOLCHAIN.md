@@ -478,7 +478,12 @@ failed with access denied and killed a push_main. A waiter never deletes its own
 older than 10 s is dropped only when the pid in its name (`<ticks>-<pid>.json`) is gone; entry
 writes retry for up to 5 s on an I/O or access error; and the watchdog and `.ps1` commands always
 start Windows PowerShell 5.1 (`$PSHOME` of pwsh has no powershell.exe). A waiter whose entry was
-removed anyway writes it again (history event `requeued`).
+removed anyway writes it again (history event `requeued`). Queue and slot files are deleted through
+`Remove-BuildLockFile` (F1315): under PowerShell 5.1 Remove-Item threw a terminating error when
+another waiter had removed the same stale entry first, whatever `-ErrorAction` said; the throw
+ended that waiter, its entry went stale, and the race repeated until on 10 December the queue
+lost the waiters of seven checkouts within three seconds. Only the process that removed an entry
+writes its `dead-in-queue` history line.
 prepush.ps1 takes it once per gate, from Clippy through the tests (F626), update_prototype.ps1 for its tests and build,
 build_android.ps1 around cargo ndk and Gradle, release_playable.ps1 around each APK build, and
 build_gate.ps1 for the perf phase (so locked builds wait instead of disturbing the CPU timing;

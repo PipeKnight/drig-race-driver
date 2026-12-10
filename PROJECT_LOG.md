@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1315](log/F1315.md) | 2026-12-10 | Build lock: queue cleanup race killed waiters |
 | [F1314](log/F1314.md) | 2026-12-10 | Identify the exterior glass dust texture binding |
 | [F1313](log/F1313.md) | 2026-12-10 | Identify shell and glazing owners of the held cockpit shadow taps |
 | [F1312](log/F1312.md) | 2026-12-10 | Test the native cockpit shadow settings against the held roof leak |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1258](log/F1258.md) | 2026-12-10 | Reuse the authored garage camera in Race Day |
 | [F1257](log/F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
 | [F1256](log/F1256.md) | 2026-12-10 | Measure the original Le Mans Lacetti launch at 165 Hz |
-| [F1255](log/F1255.md) | 2026-12-10 | Identify the exterior cabin section behind cockpit pillar glare |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

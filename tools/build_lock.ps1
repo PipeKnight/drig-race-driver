@@ -134,6 +134,14 @@ function Get-BuildLockProcessStart([int]$ProcessId) {
 }
 
 # A record (lock content or queue entry) whose process is gone or was replaced.
+# Deletes a lock or queue file and says whether this call removed it. Several waiters clean the
+# same stale queue entry at once; under PowerShell 5.1 Remove-Item throws a terminating "An object at
+# the specified path ... does not exist" when another process deleted the file first, whatever
+# -ErrorAction says. The throw ended the waiter, its own entry went stale, and the next cleaners
+# raced on that one: on 10 December 2026 one race emptied the queue of every waiting session.
+function Remove-BuildLockFile([string]$Path) {
+    try { if (-not [IO.File]::Exists($Path)) { return $false }; [IO.File]::Delete($Path); return $true } catch { return $false }
+}
 function Test-BuildLockRecordDead($Record) {
     if (-not $Record -or -not $Record.pid) { return $true }
     $start = Get-BuildLockProcessStart ([int]$Record.pid)
@@ -383,7 +391,7 @@ function Enter-BuildLockSingle([string]$Purpose) {
     Write-Host "build_lock: build slots held at 1 while $Purpose runs (pid $PID)"
     return $f
 }
-function Exit-BuildLockSingle([string]$File) { if ($File) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue } }
+function Exit-BuildLockSingle([string]$File) { if ($File) { $null = Remove-BuildLockFile $File } }
 
 <#
 Whether the build-lock waiter at $Pos of $Queue may take a slot now. Returns Admit, Slots (the
@@ -463,8 +471,7 @@ function Get-BuildLockQueue([string]$Kind = 'build') {
             # can be unreadable for a moment while a delete or write of it is pending).
             $nameAlive = $namePid -and (Get-BuildLockProcessStart $namePid)
             if ($r -or ($f.LastWriteTime -lt (Get-Date).AddSeconds(-10) -and -not $nameAlive)) {
-                Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-                if ($r -and $r.pid) {
+                if ((Remove-BuildLockFile $f.FullName) -and $r -and $r.pid) {
                     $ev = Get-BuildLockHistoryBase $r 'left-queue'
                     $ev.outcome = 'dead-in-queue'; $ev.wait_s = Get-BuildLockSecondsSince $r.queued_utc; $ev.cleared_by = $PID
                     Write-BuildLockHistory (Get-BuildLockRoot $Kind) $ev
@@ -989,7 +996,7 @@ function Enter-BuildLock {
                     $me.job = if ($joined) { $jobName } else { $null }
                     $bytes = [Text.Encoding]::UTF8.GetBytes(($me | ConvertTo-Json -Compress))
                     foreach ($w in @(@($fs) + $extraStreams)) { $w.SetLength(0); $w.Write($bytes, 0, $bytes.Length); $w.Flush() }
-                    Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
+                    $null = Remove-BuildLockFile $entry
                     $waited = [int]($acquired - $began).TotalSeconds
                     $outside = Format-BuildLockOutsiders (Get-BuildLockOutsideProcesses $PID)
                     $note = if ($outside) { "; outside the lock: $outside" } else { '' }
@@ -1026,7 +1033,7 @@ function Enter-BuildLock {
         }
     } catch {
         $err = $_
-        Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
+        $null = Remove-BuildLockFile $entry
         $ev = Get-BuildLockHistoryBase $me 'left-queue'
         $ev.wait_s = [int]((Get-Date) - $began).TotalSeconds
         $ev.outcome = if ("$err" -match 'gave up after') { 'timed-out-in-queue' } else { 'left-queue' }

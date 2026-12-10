@@ -36,6 +36,7 @@ the final cleanup look only at those):
                    whose file-name pid is alive, and removes one whose pid is gone; while another
                    process holds an entry open while its delete is pending, a plain WriteAllText of it
                    fails and Write-BuildLockEntry succeeds once the handle closes.
+                   Remove-BuildLockFile neither throws on that entry nor on a missing file.
   history          history.jsonl: the normal case wrote queued, acquired and released (exit 3,
                    outcome failed) under one hold id; the wrapper timeout released with outcome
                    killed-at-limit (exit 124); the watchdog wrote a killed-at-limit event; and
@@ -185,6 +186,14 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; us
 $d = New-Object IO.FileStream($entry, 'Open', ([Security.AccessControl.FileSystemRights]'Delete,Read'), 'ReadWrite,Delete', 4096, 'None')
 if (-not [BuildLockTestDisposition]::MarkDelete($d.SafeFileHandle)) { $p += 'could not mark the entry for deletion' }
 $d.Dispose()
+# Several waiters delete the same stale entry: neither a delete during a pending delete nor one
+# of a file that is already gone may throw under ErrorActionPreference Stop (the 10 December race).
+$ErrorActionPreference = 'Stop'
+$ri = 'no throw'
+try { Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue } catch { $ri = "threw: $($_.Exception.GetType().Name)" }
+try { $null = Remove-BuildLockFile $entry } catch { $p += "Remove-BuildLockFile threw during a pending delete: $($_.Exception.Message)" }
+try { if (Remove-BuildLockFile "$entry.gone") { $p += 'Remove-BuildLockFile reported removing a missing file' } } catch { $p += "Remove-BuildLockFile threw on a missing file: $($_.Exception.Message)" }
+$ErrorActionPreference = 'Continue'
 $plain = 'succeeded'
 try { [IO.File]::WriteAllText($entry, '{}') } catch { $e = $_.Exception; if ($e.InnerException) { $e = $e.InnerException }; $plain = $e.GetType().Name }
 if ($plain -eq 'succeeded') { $p += 'control: plain write during a pending delete succeeded (the race no longer reproduces)' }
@@ -192,7 +201,7 @@ try { Write-BuildLockEntry $entry '{"ok":1}' } catch { $p += "Write-BuildLockEnt
 if ((Get-Content -Raw -LiteralPath $entry -ErrorAction SilentlyContinue) -notmatch 'ok') { $p += 'entry not written' }
 $null = $holder.WaitForExit(10000)
 Remove-Item -LiteralPath $entry, $marker -Force -ErrorAction SilentlyContinue
-[IO.File]::WriteAllText($Result, (@($p) + "plain write: $plain") -join "`n")
+[IO.File]::WriteAllText($Result, (@($p) + "plain write: $plain; Remove-Item during a pending delete: $ri") -join "`n")
 '@
 # The prepush step runner on a hung fake test.
 Set-Content -LiteralPath (Join-Path $work 'harness.ps1') -Encoding ascii -Value @'
