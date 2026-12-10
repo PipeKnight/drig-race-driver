@@ -201,6 +201,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1325](log/F1325.md) | 2026-12-11 | Verify both native index-buffer write witnesses in the cloth collector |
+| [F1324](log/F1324.md) | 2026-12-11 | Record the armed Jarama cloth observer access violation |
+| [F1323](log/F1323.md) | 2026-12-11 | Match native exterior glass dust uploads to the high general texture bank |
+| [F1322](log/F1322.md) | 2026-12-11 | Improve the moving Lacetti fixture against the retained colour pose |
 | [F1321](log/F1321.md) | 2026-12-10 | Accumulate vehicle dirt from live wheel contacts |
 | [F1320](log/F1320.md) | 2026-12-11 | Recover the shared scenery ripple wind publisher |
 | [F1319](log/F1319.md) | 2026-12-11 | Resolve the projected scenery colour and reflection pass split |
@@ -257,10 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1268](log/F1268.md) | 2026-12-10 | Join the diagonal Lacetti telemetry to native presentation |
 | [F1267](log/F1267.md) | 2026-12-10 | Build lock slots pass old-version waiters |
 | [F1266](log/F1266.md) | 2026-12-09 | Traffic car tra loads as staged row |
-| [F1265](log/F1265.md) | 2026-12-10 | Trace the original Lacetti with simultaneous horizontal and vertical look |
-| [F1264](log/F1264.md) | 2026-12-10 | Measure the original colour camera in the traced Lacetti control |
-| [F1263](log/F1263.md) | 2026-12-10 | Yokohama route 2 wedge contact trace |
-| [F1262](log/F1262.md) | 2026-12-10 | Replay the native Lacetti scene and final Type2 output |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

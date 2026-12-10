@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1325](F1325.md) | 2026-12-11 | Verify both native index-buffer write witnesses in the cloth collector |
+| [F1324](F1324.md) | 2026-12-11 | Record the armed Jarama cloth observer access violation |
+| [F1323](F1323.md) | 2026-12-11 | Match native exterior glass dust uploads to the high general texture bank |
+| [F1322](F1322.md) | 2026-12-11 | Improve the moving Lacetti fixture against the retained colour pose |
 | [F1321](F1321.md) | 2026-12-10 | Accumulate vehicle dirt from live wheel contacts |
 | [F1320](F1320.md) | 2026-12-11 | Recover the shared scenery ripple wind publisher |
 | [F1319](F1319.md) | 2026-12-11 | Resolve the projected scenery colour and reflection pass split |

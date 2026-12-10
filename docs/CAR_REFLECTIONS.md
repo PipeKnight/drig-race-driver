@@ -256,7 +256,11 @@ An untuned material keeps its saved `SpecularValues` (Lacetti paint 300 / 64, 1.
   the clean/crack diffuse RGB toward `DustColour` by `dust.r * dirtLevel`,
   then attenuates the Fresnel mix and glint by `sat(1 - 2 * dust)`. Sample
   the mask as linear data. The observed sampler is for this native colour
-  draw; the raw S2 block content was not compared to the installed bank.
+  draw. S2 `0x4e6285e0` was created at call `17580821`; all **7** tightly
+  packed DXT5 mips (**10,922/10,922** blocks) match `lac_glass_m1.tga` in
+  `cars/lac/lac_gen_high.pssg` byte for byte. The **256×128** low bank
+  has the same texture name but a different extent. This trace witnesses
+  the high-bank binding.
 - **GhostCarValues.** 0xA14540 sets (1, 1, 1, 0). The per-vehicle loop 0xA18460 rewrites it only when the car's render-record fade (float +0x60, kept at vehicle+0x3a34) changes: x = clamp(1 − fade, 0, 1), y = z = 1, w = 1 while x < 1, else 0. The writer of the fade is not traced. A normal car therefore draws with (1, 1, 1, 0): full alpha, glass alpha raised by its reflection, no shadow floor.
 - **Dust and mud set-up.**
   - Each track's `mud.xml` (`MUD` element; all 18 track folders have one) gives `mudcolour` and `dirtcolour` (#3B3834 everywhere), read by 0x9ABE70.
