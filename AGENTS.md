@@ -80,6 +80,11 @@ The owner's token, cost and usage-limit figures (Claude Code, Codex or any other
   - for superseded drafts and runs (`draft-NN`, an older `final-NN`) keep only the small summary files (`failure.md`, `validation.json`, logs) and delete raw dumps and copied executables;
   - do not create separate debug/release/native copies of identical captures.
   Intermediate cargo output goes to `C:/cargo-build` through `~/.cargo/config.toml` `build-dir`. Final binaries stay in `target/`.
+- Drive D: holds only the cloud cache (owner, 10 December 2026): the Yandex Disk sync folder, the rclone cache and the staging folder of the cloud-archive runbook.
+  - Builds, checkouts, captures, scratch and local copies of archives stay on C: (`local/`, `C:\cargo-build`).
+  - Cold data goes to the HSE cloud archive (docs/DISK_USAGE.md section 14), never to a second local copy.
+  - When C: runs short, archive or delete; never move project data to another drive.
+  - Section 15 lists the DRIG folders that were created on D: from 5 to 9 December and are now being emptied.
 - New worktree: before the first cargo command, run `powershell -NoProfile -File tools\seed_build_dir.ps1`. It copies the shared seed build (C:\cargo-build\seed) into this worktree's empty build dir, so dependencies such as Bevy do not rebuild for the release build, the release tests or the pre-push Clippy. Measured: 107 s instead of 1607 s. `tools/build_android.ps1` adds the seed's Android artifacts by itself.
 - The workspace links with rust-lld (`.cargo/config.toml`). A build dir made before that switch rebuilds every crate once; instead run `powershell -NoProfile -File tools\seed_build_dir.ps1 -Reseed` once, when no cargo is building in this worktree (docs/TOOLCHAIN.md, "Build and test cost").
 - The coordinator refreshes the seed with `tools/build_seed.ps1` (builds beside it, then swaps) when Cargo.lock or the toolchain changes.

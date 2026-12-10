@@ -401,3 +401,31 @@ The two raw apitrace files of that area are stored as 512 MiB parts in `R:\HSE\P
     py -I -c "import json,sys,hashlib;d,n,out=sys.argv[1:];i=json.load(open(d+'/'+n));h=hashlib.sha256();o=open(out,'wb');[(h.update(b),o.write(b)) for p in i['parts'] for b in [open(d+'/'+p['name'],'rb').read()]];o.close();print('sha ok' if h.hexdigest().upper()==i['sha256'] else 'SHA MISMATCH')" <folder> <inventory.json> <output.trace>
 
 If opening a file on R: hangs, read it with `rclone --config "%APPDATA%\rclone\pet-projects.conf" copyto hse_archive:HSE/Projects/grid/evidence/2026/<batch>/<file> <local path>` (the archive runbook's config file, used where it is; do not copy it). The log entry "Cold Codex archive: restore test and apitrace parts in HSE" records the restore test.
+
+## 15. Drive D: is for the cloud cache only (10 December 2026)
+
+The owner decided that D: holds only the cloud cache:
+- the Yandex Disk sync folder, `D:\YandexDisk-HSE`;
+- the rclone cache, `D:\RcloneCache`;
+- the staging folder of the cloud-archive runbook, `D:\PetProjectArchive-Staging`.
+
+Project data stays on C:, and cold data goes to the HSE cloud archive (section 14). AGENTS.md carries the rule.
+
+Between 5 and 9 December 2026 agents had put about 150 GiB of DRIG data on D:. None of it was an owner decision or recorded anywhere. Sizes measured on 10 December:
+
+| Folder | GiB | Created | By | Content |
+|---|---|---|---|---|
+| `D:\Grid-render-scratch` | 102.3 | 6 Dec | Codex | capture scratch, all written in the last week; the largest folders are `near-world-f1152` (63.4) and `material-coverage01` (25.2) |
+| `D:\Grid-private-archive` | 21.1 | 5 Dec | Codex | |
+| `D:\Grid-cargo-build` | 9.5 | 6 Dec | Codex | cargo build dirs outside `C:\cargo-build`, so `cap_build_dirs.ps1` does not see them |
+| `D:\Grid-source-staging` | 2.0 | 9 Dec | Codex | staging checkouts |
+| `D:\Grid-toolchain` | 0.1 | 9 Dec | Codex | |
+| `D:\backup\Grid-claude-cold` | 13.5 | 7 Dec | Claude | second local copies of the 7 December cloud ZIPs (F1152, F1161) |
+| `D:\backup\Grid-career-ui` | 0.4 | 6 Dec | OpenCode | second local copy of the F1144 cloud ZIPs |
+
+- The `D:\backup\Grid-*` copies are deleted once each ZIP's cloud copy has been checked by size and SHA-256 against its manifest.
+- Codex empties its `D:\Grid-*` folders itself:
+  - it archives cold runs to the cloud;
+  - it reduces superseded runs to their summaries;
+  - it moves its build dir and checkouts back under `C:\cargo-build` and the repo's `local/`.
+- `D:\backup\ishtar-2026-12-01` belongs to another project and is not DRIG's.

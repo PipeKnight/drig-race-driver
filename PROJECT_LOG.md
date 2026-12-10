@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1278](log/F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |
 | [F1277](log/F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 | [F1276](log/F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
 | [F1275](log/F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1221](log/F1221.md) | 2026-12-08 | AI track view reseeks only on events, like the original (L37) |
 | [F1220](log/F1220.md) | 2026-12-08 | A panel pinned against a stopped car stops being turned (L36) |
 | [F1219](log/F1219.md) | 2026-12-08 | Two drift-soak retirements examined (L32) |
-| [F1218](log/F1218.md) | 2026-12-08 | traffic-jarama and donington-race scenarios get automated checks (L33) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
