@@ -150,6 +150,17 @@ constants as a standalone correction in the existing port atlas and
 motivates separating the shell comparison from interior self-shadowing.
 It does not establish how the original populates its cockpit caster map.
 
+Shadow pixel histories identify all eight of the tighter rear taps as
+the same exterior paint draw. One front point has eight
+`interior_windscreen` winners; the other has four exterior paint,
+three windscreen, and one mirror. The draw triangles match the
+installed source positions exactly. Using a geometric-depth comparison
+only on the observed exterior paint winners and leaving the other
+winners biased gives **0/6/7** lit taps, compared with **8/6/8** for
+the cockpit constants alone. This is a fixed-winner diagnostic;
+independent shell depth would also account for an exterior caster
+whose depth was overwritten by a pane or interior draw.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
