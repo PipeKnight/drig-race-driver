@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1298](log/F1298.md) | 2026-12-10 | Le Mans 24 drive_tick: fewer pool tasks do not help |
 | [F1297](log/F1297.md) | 2026-12-09 | Restore the placed light shaft phase and fade |
 | [F1296](log/F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |
 | [F1295](log/F1295.md) | 2026-12-10 | Identify the head-cam colour writers and sample the native dispatch gate |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1241](log/F1241.md) | 2026-12-09 | Prioritize complete Race Day presentation before Career |
 | [F1240](log/F1240.md) | 2026-12-09 | Audit racing material coverage and restore the rear cockpit shell |
 | [F1239](log/F1239.md) | 2026-12-09 | Trace animated sign atlas and projected scenery inputs |
-| [F1238](log/F1238.md) | 2026-12-09 | L32: Drift Battle tooling runs the original's drift field; live drift capture of the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
