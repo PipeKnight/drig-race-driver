@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1303](log/F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
 | [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
 | [F1301](log/F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
 | [F1300](log/F1300.md) | 2026-12-10 | Measure the trace05 wheel dirt response through Type2 |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](log/F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
 | [F1244](log/F1244.md) | 2026-12-09 | Build lock night slots |
-| [F1243](log/F1243.md) | 2026-12-09 | Le Mans 24: car finish overlays keep their bounds and read one shared timeline light |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

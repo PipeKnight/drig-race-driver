@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1303](F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
 | [F1302](F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
 | [F1301](F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
 | [F1300](F1300.md) | 2026-12-10 | Measure the trace05 wheel dirt response through Type2 |
