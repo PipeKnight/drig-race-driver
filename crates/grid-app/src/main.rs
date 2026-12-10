@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod car_surfaces;
+use car_surfaces::*;
 mod scene_environment;
 use scene_environment::*;
 mod race_audio;
@@ -2535,58 +2537,32 @@ fn scene_app(
     if let Some(frames) = graphics.benchmark_frames {
         graphics_benchmark::install(&mut app, frames);
     }
-    if !lamp_signals_explicit && drive && !collision && !headless && native_smoke_context.is_none() {
-        // The isolated native smoke diagnostic requires lamps off in all three arms.
-        graphics.lamp_signals = lamp_signals::Mode::from_authored_state(
-            app.world().get_resource::<vehicle_lights::State>(),
-        );
-    }
-    if graphics.lamp_signals != lamp_signals::Mode::Off {
-        match lamp_signals::prepare(&root, &car, field.car_model.len().max(1)) {
-            Ok(prepared) => {
-                app.insert_resource(prepared);
-                lamp_signals::install(&mut app, graphics.track_grade)?;
-            }
-            Err(error) if graphics.lamp_signals == lamp_signals::Mode::Authored => {
-                eprintln!("lamp_signals authored source unavailable: {error}; using scene materials");
-                graphics.lamp_signals = lamp_signals::Mode::Off;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    lamp_materials::prepare_frames(&mut car, graphics.lamp_reflectors, graphics.lamp_lenses)?;
-    lamp_materials::validate(&car, graphics.lamp_reflectors, graphics.lamp_lenses)?;
-    if graphics.lamp_reflectors != lamp_materials::Mode::Off || graphics.lamp_lenses != lamp_materials::Mode::Off || graphics.lamp_signals != lamp_signals::Mode::Off {
-        lamp_materials::install(&mut app);
-    }
-    if !matches!(car_reflections_level, car_reflections::Level::Off | car_reflections::Level::Static)
-        && graphics.reflection_mode == 3
-    {
-        return Err("--car-reflections replaces --reflections probe; choose one".into());
-    }
-    let reference_vehicle = if reference && !drive { anchor } else { None };
-    let forward_track = track && !collision && !headless && !matches!(graphics.reflection_mode, 1 | 2);
-    car_reflections::install(
-        &mut app, car_reflections_level, &root, &route, reference_vehicle, forward_track,
-    );
-    if graphics.car_reflections.is_none() && track_cube && !headless {
-        app.add_systems(Startup, car_reflections::report_adapter);
-    }
-    if car_reflections_level != car_reflections::Level::Off {
-        let source_route = (track && !collision && !headless)
-            .then_some((root.as_path(), &route));
-        let full_source = graphics.enhanced() && graphics.track_grade;
-        let source_windows = matches!(graphics.anti_aliasing, 1 | 2)
-            && graphics.window_pilot == window_response::Mode::Off;
-        car_reflection_overlay::install(&mut app, source_route, full_source, source_windows)?;
-        pane_slab::install(&mut app);
-    }
-    if graphics.paint_environment > 0. {
-        paint_environment::install(&mut app)?;
-    }
-    if graphics.window_pilot != window_response::Mode::Off {
-        window_response::install(&mut app, graphics.window_pilot)?;
-    }
+    install_car_lamps(
+        &mut app,
+        &root,
+        &mut car,
+        &field,
+        &mut graphics,
+        lamp_signals_explicit,
+        drive,
+        collision,
+        headless,
+        &native_smoke_context,
+    )?;
+    let forward_track = install_car_reflections(
+        &mut app,
+        &root,
+        &route,
+        &graphics,
+        car_reflections_level,
+        anchor,
+        track_cube,
+        reference,
+        drive,
+        track,
+        collision,
+        headless,
+    )?;
     #[cfg(feature = "dlaa")]
     native_glazing::install(&mut app, &graphics)?;
     perf_timing::install(&mut app);
