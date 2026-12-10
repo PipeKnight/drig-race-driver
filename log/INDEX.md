@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1279](F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
 | [F1278](F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |
 | [F1277](F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 | [F1276](F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
