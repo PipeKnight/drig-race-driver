@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1289](F1289.md) | 2026-12-10 | Restore exact inputs for the queued graphics checks |
 | [F1288](F1288.md) | 2026-12-10 | Trace visual dirt scheduling and register a night receiver fixture |
 | [F1287](F1287.md) | 2026-12-10 | Verify dirt inputs for all four native wheel finishes |
 | [F1286](F1286.md) | 2026-12-10 | Move Codex evidence and build state off drive D |
