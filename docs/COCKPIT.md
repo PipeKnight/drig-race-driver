@@ -40,6 +40,18 @@ covered, the two forward mirror pictures are unobstructed, and the chase control
 to the installed build. The ordinary Lacetti window also rendered and advanced through tick 150
 with the scripted side look.
 
+The narrow bright strip above Lacetti's rear side window is a separate
+coverage issue from the large opening corrected by F1240. On the exact
+same pose the strip stays when the rear glass is omitted. Removing
+`main_body` exposes much more exterior, and reversing just its triangle
+winding makes different roof surfaces visible along the strip. Simply
+adding the low-detail exterior `main_interior` introduces a crossing cabin
+member but leaves the strip. This isolates an orientation-sensitive shell
+region; it does not yet distinguish individual back-facing roof triangles
+from an opening between separate authored surfaces. The probe changes
+private asset copies only. See
+[F1253](../log/F1253.md).
+
 ## Mirror
 
 ### What the original does [D]

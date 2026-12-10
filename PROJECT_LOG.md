@@ -102,6 +102,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - The [racing material census](docs/GRAPHICS_AUDIT.md#coverage-of-the-enhanced--type2-default) spans all 92 installed racing routes: 42 shader groups and 6,635 named static vehicle placements. New native coverage priorities are water probe publication, moving and emissive scenery, architecture/glass LOD, foliage and shafts, and night road reflectors.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
+- Six [vehicle finish programs](docs/TREAD_NORMAL_DETAIL.md#screen-space-mask-input-by-lighting-mode) consume projected-light RGB from the original's alternative NightLights mask; the CSM producer explicitly zeros these lanes. The vehicle overlay still needs the night term. The [wide head-cam roof probe](docs/COCKPIT.md#rear-body-in-the-wide-head-cam) isolates an orientation-sensitive shell strip above the rear side glass, separate from the large rear opening already fixed by F1240.
 - Per-wheel brake heat drives positive disc emission. The owner selected a cap of **0.50** at 500 °C, recorded under [intentional differences](docs/FIDELITY_BACKLOG.md#intentional-differences-from-the-original). The matched Lacetti LOD1 replay verifies the stronger glow with Enhanced + Type2 and the same **56/59** registered masks. Exact native Lacetti chase coverage remains open.
 - The installed Windows prototype and portable copy (`431ef74b`, EXE `3e2d606b5012`) default to Enhanced rendering with [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md), including track/camera/time-specific tint, bloom and vignette. Hosted normal and native DLAA windows and direct Supra/Jarama and Lacetti/Le Mans runs verify the default on the installed EXE. The original 59-region gate stays at **56/59**. Explicit Baseline comparisons and the mobile performance preset remain available.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
@@ -199,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1253](log/F1253.md) | 2026-12-10 | Trace vehicle mask channels and cockpit roof coverage |
 | [F1252](log/F1252.md) | 2026-12-09 | Catch-up race distance on the progress track; paced drift comparison |
 | [F1251](log/F1251.md) | 2026-12-09 | L32 wedged drift recovery against the original |
 | [F1250](log/F1250.md) | 2026-12-09 | L30 Milan start and bend against the original |
@@ -258,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1196](log/F1196.md) | 2026-12-07 | Match native wheel diffuse sampling |
 | [F1195](log/F1195.md) | 2026-12-08 | Match native body packed-map sampling |
 | [F1194](log/F1194.md) | 2026-12-08 | Bind opponent source finish to its low diffuse atlases |
-| [F1193](log/F1193.md) | 2026-12-08 | Admit authored wheel lighting in ordinary launcher graphics |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

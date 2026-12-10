@@ -380,6 +380,29 @@ moving Donington BMW/Lacetti field verifies the low bindings at LOD2–3,
 all six opponent livery uploads and a matched simulation endpoint.
 Solo graded controls still pass **56/59** with unchanged membership.
 
+#### Screen-space mask input by lighting mode
+
+A lane-dependency audit of six retained native pixel programs confirms
+the same mask contract for the sidewall, tread, rim, brake disc, shiny
+metal and matte variants: final RGB depends on mask RG, RB and RA,
+respectively. The shader uses red for sun visibility and adds the
+projected-light colour from GBA to the diffuse light before the base
+texture and occlusion. Output alpha is independent of the mask.
+
+The [source CSM producer](SOURCE_SKY_LIGHTING.md#shared-screen-space-lighting-mask-g332-static-recovery)
+writes `(visibility, 0, 0, 0)`. The sealed port Lacetti Day readback agrees
+about GBA: all 1,310,720 pixels are zero in all three lanes. Restoring
+these inputs therefore cannot correct the daytime Lacetti mismatch.
+The source's **alternative** NightLights producer writes
+`(1, light.r, light.g, light.b)` instead. The port's clustered lights
+already reach ordinary PBR; the authored vehicle overlay builds its own
+opaque diffuse term and omits that projected-light contribution. Use a
+matched illuminated and unilluminated night receiver with a road control
+before changing that path. The current trace establishes the receiver
+contract; it does not identify which lights hit a particular native wheel
+or exhaust pixel.
+See [F1253](../log/F1253.md).
+
 ## General model binding and explicit basis limits (3 November 2026, G353)
 
 Tread preparation now keeps an independent source key, admitted mesh-frame
