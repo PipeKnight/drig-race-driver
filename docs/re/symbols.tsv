@@ -1333,7 +1333,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00631E60	Settings	func	crates/grid-tools/src/career/ebay.rs:19 grid-tools::career::ebay::Settings	docs/CAREER_RESEARCH.md:729		[D]		`gameconfig/ebay.xml` (`EbaySettings`, parser 0x631E60) [D values].
 0x00632240	Listing	func	crates/grid-tools/src/career/ebay.rs:248 grid-tools::career::ebay::Listing					One of the player's cars on sale (0x34-byte listing, 0x632240).
 0x006326A0		func	not ported	docs/VEHICLE_STATE.md:21				The general vehicle-manager pointer is created by `0x006326a0`, stored at central object `+0x218c`, and uses a separate `0x13a0`-byte allocation. The origina...
-0x00632B10		func	not ported	docs/FRAME_STEPPING.md:62	F543			the task scheduler is embedded at game object `+0x20` (registrations in `632B10` and
+0x00632B10		func	not ported	docs/FRAME_STEPPING.md:62 ; docs/CAR_REFLECTIONS.md:199	F543	[D]		Registers game tasks, including the visual mud worker on the frame scheduler outside the fixed-period physics group.
 0x006333C0		func	not ported	docs/PROGRESS_AND_SPAWN.md:19				Expanded survey identifies start_standing/start_rolling/grid references in `0x00916bf0`, and a grid-positioning failure diagnostic in `0x006333c0`. Targeted ...
 0x00633482		label	not ported	docs/RACE_HUD.md:1059	F1072			inside 0x006333C0; path sets the group at 0x633482; `0x914560` falls back to type 1 with any subroute when its
 0x006358B0	wheel_debris_band	func	crates/grid-app/src/wheel_debris.rs:70 grid-app::wheel_debris::band ; crates/grid-tools/src/tyre_smoke.rs:1391 grid-tools::tyre_smoke::Intensity	docs/TYRE_SMOKE_RESEARCH.md:133 ; docs/GROUND_EFFECTS_RESEARCH.md:254	F313 F310	[V]	Intensity band intensity load_factor	> 6358B0). Surface -> PARTICLE material (`surface_materials.xml`) ->
@@ -1958,7 +1958,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00740810		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:37		[D]		[D] Loader `740810`: 0x60-byte records keyed by surface name; `offset` goes to global
 0x00740A20		label	not ported	docs/DIRT1_STUDY.md:138				inside 0x00740810; `FUN_008d0930`, `FUN_00740a20`, `FUN_008beff0`, `FUN_00743ee0`, `FUN_008b23c0` and `FUN_008b76f0` also call it.
 0x00740F90	particle_shadow_light_sample	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1178	F644	[V]		not a function entry in the master analysis; Sampler +4 is `0x740F90`: no ShadowMapPlugin → 1.0; otherwise `0x8F2300(x, z) > 0` → 0.0,
-0x00741080	return_zero_root_finalize	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:618		[A]		| `0x00741080` | ROOTNODE slot+0x20 returns zero; other classes unproven |
+0x00741080	return_zero_root_finalize	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:618 ; docs/REPLAY.md:80		[D]		Returns zero for ROOTNODE finalize and the mud recordable's flashback apply.
 0x007411E0	lighting_initialize_defaults	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md:98	F717	[V]		sets lighting+0x275 (`spec_linked`) to 1. `0x007411E0` supplies white specular RGB when
 0x007412A8	lighting_default_back_ambient_reconstruction	label	not ported	docs/SOURCE_SKY_LIGHTING.md	G330	[V]		Writes lighting+BD=1; calculation730F90 tests byte to select packedback/ambient reconstruction. No sourcekey or laterwriter identity proven.
 0x00741386		label	crates/grid-formats/src/track_lighting.rs:263 grid-formats::track_lighting::ParticleLight	docs/TYRE_SMOKE_RESEARCH.md:1226		[D]		inside 0x007411E0; (0x741386..0x7413AF). The completion also packs each colour to 8 bits by
@@ -3243,6 +3243,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0098C5C0	SPIN_RECORD	func	crates/grid-app/src/damage_parts.rs:828 grid-app::damage_parts::SPIN_RECORD ; crates/grid-tools/src/source_vehicle.rs:1058 grid-tools::source_vehicle (in loose_wheels)	docs/WHEEL_DETACHMENT.md:114	F346	[D]		98C5C0 maps the wheel parts 0x2E..0x31 (wheel_bl, _br, _fl, _fr; wheel | note: merge retained theirs comment: 98C5C0: the lost wheel takes the spin of its axle partner.
 0x0098C640		func	not ported	docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:255		[I]		panels these words keep what the new record holds [I: zero; 98C640 not read], so a panel leaves
 0x0098CAA0	surface_mud_rates_read	func	not ported	docs/CAR_REFLECTIONS.md:191		[D]		Reads four floats from MUD/dry and MUD/wet in a 16-byte material component.
+0x0098CCB0	mud_recordable_write_noop	func	not ported	docs/REPLAY.md:80		[D]		The mud recordable frame write callback returns without writing fields.
+0x0098CCC0	mud_recordable_read_noop	func	not ported	docs/REPLAY.md:80		[D]		The mud recordable frame read callback returns without restoring fields.
 0x0098CE10	NamedParameterRegistryAddress	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		returns shared E85FE0 registry; no arguments consumed
 0x0098CE20		func	crates/grid-tools/src/time_of_day.rs:14 grid-tools::time_of_day	docs/LE_MANS.md:184	F430 G130	[V]		evaluated linearly [V 0x9DD900, 0x98CE20, 0x9ACE90].
 0x0098D1D0	TimelineParameterDestinationsRegister	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		retain scalar or packed-colour destination pointers for day/night timeline
@@ -5350,6 +5352,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D14B10	car_material_texture_table	global	not ported	docs/TEAM_LIVERY.md:73		[V]		0xD14B10 maps `Car Body Paint`, `Matt`, `Shiny Metal`, `Bare Metal` and
 0x00D14C28		global	crates/grid-app/src/car_reflection_overlay/paint_normal.rs:23 grid-app::car_reflection_overlay::paint_normal (in body_atlas_role)	docs/TREAD_NORMAL_DETAIL.md:94				General-bank _main_nm. -> TNormalMap rows at 0xd14c28.
 0x00D14E20	tyre_wheel_texture_bindings	global	not ported	docs/TREAD_NORMAL_DETAIL.md:65	F1166	[V]		The installed executable's texture-binding table at `0x00D14E20`
+0x00D14F70	mud_recordable_vtable	vtable	not ported	docs/REPLAY.md:80		[D]		Secondary interface on the mud task at +4; no-op frame write and read, zero-returning apply.
 0x00D15028	CURVE_SCALE	global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.
 0x00D1502C		global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.
 0x00D15438		global	not ported	docs/VEHICLE_UPDATE.md:9				The registered car-job method `0x00a0a290` reads body pointer at job `+4` and f32 delta at job `+8`, invokes synchronization, calls `0x00a06a90` with that de...

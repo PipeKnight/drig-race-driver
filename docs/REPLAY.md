@@ -77,6 +77,11 @@ The original stores **state snapshots** and interpolates them; it does not re-si
   "broadcast: PFX collisions", "broadcast: audio collisions", "mud", "scratches", "loose parts",
   "replay cam" and the vehicle and physics channels. So skid marks, particle effects and the
   collision sounds are replay channels of their own [D]; their record formats were not traced.
+- The `mud` registration passes the dirt task's secondary interface (`task+4`;
+  vtable `0x00D14F70`). Its frame write/read slots `+4/+8` return without
+  serializing anything; its flashback apply slot `+0x1C` returns zero. This
+  excludes a direct dirt sample in this channel. A copy through another
+  channel or how the displayed dirt changes on seek still needs verifying.
 - Sound: not recorded as such; the replay states switch the audio mode
   (`set_audio_paused_replay`/`PausedReplay`, `StateAudioStopReplayMusic`) and the post-race replay
   plays `audio/music/replay%i.WIM` [D]. Only collision sounds have a channel of their own

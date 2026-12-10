@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1288](log/F1288.md) | 2026-12-10 | Trace visual dirt scheduling and register a night receiver fixture |
 | [F1287](log/F1287.md) | 2026-12-10 | Verify dirt inputs for all four native wheel finishes |
 | [F1286](log/F1286.md) | 2026-12-10 | Move Codex evidence and build state off drive D |
 | [F1285](log/F1285.md) | 2026-12-10 | Measure the native wheel dirt buildup within one trace |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1231](log/F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
 | [F1230](log/F1230.md) | 2026-12-09 | Check tyre warm-up by race mode and record brake fade request |
 | [F1229](log/F1229.md) | 2026-12-09 | Verify native Event History on whole-event retirement |
-| [F1228](log/F1228.md) | 2026-12-09 | Trace the original tyre warm-up index and grip switch |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

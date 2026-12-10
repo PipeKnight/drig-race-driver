@@ -435,6 +435,15 @@ contract; it does not identify which lights hit a particular native wheel
 or exhaust pixel.
 See [F1253](../log/F1253.md).
 
+The fixed Le Mans colour-palette pose below also provides a night control:
+the authored lamp at `(1049.11, 22.03, −965.51)` encloses all four wheel
+origins at **10.567–12.736 m** within its **29.9519 m** range. A planar
+projection of the registered road control also lies in the same lamp
+volume. Reuse this pose at **00:00** with the pass off and on to compare
+the actual pre-Type2 vehicle response against a lit road. This is a
+geometric qualification of the control, separate from the lamp-cookie
+sample and the rendered result.
+
 #### Le Mans daylight at 260.957 km/h
 
 The [F1269 frame](../log/F1269.md) supplies the original 1280×1024
