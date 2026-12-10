@@ -38,7 +38,7 @@ fn norm(a: [f32; 4]) -> Result<[f32; 4], Error> {
 /// above 1 gives 1, so a zero span sends `x / 0` to an endpoint). Equal endpoints are
 /// legal tuning: the traffic car `tra` leaves cells 340.. empty, so both pairs read 0.
 /// The original lets only the exact `0 / 0` through as NaN into a visual-only matrix;
-/// the port takes 0 there instead [I] (F-new-traffic-car-tra-loads-as-staged-d365).
+/// the port takes 0 there instead [I] (F1266).
 fn unit_ratio(n: f32, d: f32) -> f32 {
     let x = (n / d).clamp(0., 1.);
     if x.is_nan() && d == 0. { 0. } else { x }
