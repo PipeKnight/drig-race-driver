@@ -342,3 +342,61 @@ For native parity, record the sign texture's UV1 and selected frames through a f
 before Type2 and compare the final picture. A synchronized sign, the paused Milan sign and the
 static blimp distinguish the shared cases. For projected scenery, compare the sampler
 contribution on the same visible surface under light and shade.
+
+## Scenery ripple motion
+
+The installed `object_animated_ripple`, `object_emissive_ripple` and
+`object_ripple_no_specular` groups share the same vertex programs at each
+matching rigid or instanced colour, velocity/depth and shadow entry.
+The deformation is in model space. With vertex position `p`, vertex red
+`r`, model origin `origin` and the model's unnormalized world Z basis `Z`:
+
+```text
+phase = wrap_to_pi(p.x * sinscale + origin.x * origin.z + timer)
+offset = r * (sin(phase) * magnitude + dot(Z, winddirection) * windmagnitude)
+deformed = (p.x, p.y + abs(offset), p.z + offset)
+```
+
+Colour retains the authored UVs and the transformed **undeformed** normal.
+The velocity program transforms the same currently deformed point through
+the current and previous matrices. It does not evaluate a second ripple
+phase for the previous point. The directional caster uses the deformed
+position and authored normal for the slope term. These entry points are
+separate from cheap reflection techniques: follow the actual group's
+pass configuration. `object_emissive_ripple` has mask 16, but no mask 32;
+the rigid `object_animated_ripple` likewise has no mask 32, while its
+instanced group does.
+
+The six groups receive prepared global controls. `0x0097D400` initializes
+their names and endpoints; `0x009790E0` resolves the five parameter slots
+and attaches the WindPlugin. Each material update (`0x0095E330`) calls
+`0x0095DE20` for ripple. It uses `step = max(abs(step), 0.001)`, samples
+the ambient wind service at world origin, and normalizes its direction
+when the speed is at least **0.0001**. The target state is:
+
+| Control | Speed ≤ 1 m/s | Speed ≥ 7 m/s |
+|---|---:|---:|
+| Phase rate (rad/s) | 4 | 12 |
+| `magnitude` | 0.10 | 0.20 |
+| `sinscale` | 0.80 | 0.80 |
+| `windmagnitude` | 0 | 0.80 |
+
+Between the endpoints it interpolates linearly in wind speed. The new
+state moves from the previous state toward the target by
+`pow(0.01, 1 / (60 * step))`. The phase advances by the resulting rate
+times `step` and wraps at `2π`. Direction comes directly from the
+normalized query; without the wind service, it is zero and the four
+smoothed controls hold their previous values. The separate pixel
+`EmissiveTime` remains **3** in the observed Shibuya ripple draws.
+
+In the retained Shibuya G428 consecutive frames, all seven main-colour
+ripple draws in each frame receive the same controls. Phase advances
+**3.503590 → 3.897045**, `magnitude` **0.1743503 → 0.1745406**, and
+`windmagnitude` **0.5948023 → 0.5963253**. The live direction agrees with
+the track's saved base direction within **3×10⁻⁷** per component at the
+origin. The phase and recovered rate imply about **39.49 ms** for this
+render update; this is an inference from shader constants, separate from
+the measured Lacetti frame step. None of the **62** matched material
+instances in the retained six-package census saves any of the five
+vertex controls. A shared implementation needs runtime wind and the
+authored vertex red, rather than a per-material guessed animation.

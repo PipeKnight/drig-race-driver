@@ -3194,6 +3194,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0095D2A0	range	func	crates/grid-app/src/ornament_lod.rs:71 grid-app::ornament_lod::SCENERY_OVERLAP	docs/TRACK_LOD.md:16	F633	[O]	SCENERY_OVERLAP	levels whose range holds `v` (0x95D2A0, 0x96EC80): level 0 inside d0,
 0x0095D5D0		func	not ported	docs/TRACK_LOD.md:409				00619AD0, 00951E40, 0095D2A0, 00951C40, 0095D880, 0095D5D0, 0095D200, 00951CB0, 009514F0,
 0x0095D880		func	not ported	docs/TRACK_LOD.md:195		[O]		0x95D880 (append to the level's instance buffer).
+0x0095DE20	ornament_ripple_shader_update	func	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Sample ambient wind at origin, smooth four controls, and publish phase and direction to the six ripple shader groups.
+0x0095E330	ornament_material_clock_update	func	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Advance ornament material clocks and invoke the independent ripple wind publisher.
 0x0095FCE0	look_at	func	crates/grid-app/src/sky.rs:161 grid-app::sky::look_at ; crates/grid-tools/src/time_of_day.rs:228 grid-tools::time_of_day::sky_textures ; crates/grid-formats/src/sky.rs:8 grid-formats::sky	docs/LE_MANS.md:220 ; docs/SKY.md:58	F515 F430 G130	[V]	sky_textures	The look at day fraction `t` [V 0x95FCE0, 0x9ACE90]: slots from | note: merge retained additional port provenance: crates/grid-app/src/sky.rs:86 grid-app::sky::look_at
 0x0095FE90		func	not ported	docs/CAR_LOD.md:103 ; docs/SUN_SHADOWS.md:28	F616	[O]		the track/world list through 0x95FE90;
 0x009606D0		func	not ported	docs/SOURCE_VEGETATION.md:153				So the card (`+0xF0`, 0x9606D0) and the full tree (`+0xF4`, 0x970BE0 -> 0x962250) are both drawn
@@ -3225,14 +3227,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00972DA0		func	not ported		F998			0x972DA0 is game-side track and ambient-occlusion rendering. It had been tagged renderer through the generic `ShaderInstance` signature, which is now removed.
 0x00977200		func	crates/grid-formats/src/ground_cover.rs:3 grid-formats::ground_cover					See docs/GROUND_EFFECTS_RESEARCH.md (loader 97EAB0, sprites 977200).
 0x00977500		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:368	F706	[D]		[D] Scatter `977500 → 96CFA0 → 95BC90 → 95AF90`:
-0x009790E0	night_emissive_time_init	func	crates/grid-app/src/object_materials.rs:261 grid-app::object_materials::emissive_materials	docs/GRAPHICS_AUDIT.md:69 ; docs/LE_MANS.md:210	F781 F765	[I]	FORCED_NIGHT_EMISSIVE_TIME emissive_materials emissive_time	EmissivePower / 3` (EmissiveTime: 0x9790E0; the program also adds the map
+0x009790E0	night_emissive_time_init	func	crates/grid-app/src/object_materials.rs:261 grid-app::object_materials::emissive_materials	docs/GRAPHICS_AUDIT.md:69 ; docs/LE_MANS.md:210 ; docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F781 F765 F1320	[D]	FORCED_NIGHT_EMISSIVE_TIME emissive_materials emissive_time	Initialize emissive time and resolve all five vertex control slots for the six ripple groups; attach the ambient WindPlugin.
 0x00979430	REFERENCE_HALF_FOV	func	crates/grid-app/src/ornament_lod.rs:69 grid-app::ornament_lod::REFERENCE_HALF_FOV	docs/TRACK_LOD.md:193 ; docs/CAR_LOD.md:103 ; docs/SUN_SHADOWS.md:31		[O]		Reference FOV of the distances: 55 degrees (0x979430, tan(0.47996554)).
 0x00979590		func	not ported	docs/TRACK_LOD.md:193 ; docs/SUN_SHADOWS.md:31				ornaments (0x979430, plus a second list for cascade 1 only; 0x979590): level 1 (docs/TRACK_LOD.md section 4);
 0x0097A160	tree_pass_collect	func	not ported	docs/CAR_LOD.md:103 ; docs/SOURCE_VEGETATION.md:135 ; docs/SUN_SHADOWS.md:32		[I]		The tree pass 0x97A160 computes the ornament FOV factor `k` and calls 0x972500 per instance
 0x0097A250		func	not ported	docs/SOURCE_VEGETATION.md:176 ; docs/SUN_SHADOWS.md:32				the road under it [AUTHORED for trees: the original's tree shadow pass 0x97A250 is not traced].
 0x0097A630		func	crates/grid-tools/src/crowd_audio.rs:42 grid-tools::crowd_audio::Cell	docs/AUDIO_RESEARCH.md:1913 ; docs/TYRE_SMOKE_RESEARCH.md:1184		[I]		A visual crowd cell as the audio sees it (0x963D90, 0x97A630).
 0x0097CE80		func	not ported	docs/TRACK_LOD.md:71		[O]		("Too many LODs found", 0x97CE80) and level count = `lodCount + 1` [O].
-0x0097D400		func	not ported	docs/TRACK_LOD.md:208		[I]		(+0x84 = 1.0 from the constructor 0x97D400; no other writer found [I: constant]);
+0x0097D400		func	not ported	docs/TRACK_LOD.md:208 ; docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Ornament constructor sets +0x84 to 1.0 and initializes the shader group name table and ripple wind endpoints.
 0x0097D9D0		func	not ported	docs/TRACK_LOD.md:119				to the type builder 0x97D9D0 -> 0x97CE80 (`+0x15C = 1` for scenery). The +48 flag is passed as the
 0x0097E390		label	not ported	docs/SOURCE_VEGETATION.md:160		[I]		inside 0x0097E260; branch of 0x981D40 depend on manager +0x1EC, which only an initialiser stores (0x97E390) [I: off].
 0x0097EAB0		func	crates/grid-formats/src/ground_cover.rs:3 grid-formats::ground_cover	docs/GROUND_EFFECTS_RESEARCH.md:364		[V]		See docs/GROUND_EFFECTS_RESEARCH.md (loader 97EAB0, sprites 977200).
@@ -5370,6 +5372,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D10D6C		vtable	crates/grid-tools/src/race_flags.rs:2 grid-tools::race_flags	docs/RACE_RULES_RESEARCH.md:239	F759			system (vtable 0xD10D6C) driven by `gameconfig/rules.xml`
 0x00D11548		global	not ported	docs/CONTACT_REORIENTATION_RESEARCH.md:56 ; docs/BOX_CONTACTS.md:284 ; docs/DYNAMIC_PROPS_RESEARCH.md:404		[D]		against an up-facing triangle (face y > 0.707 at D11548, vertical ray through
 0x00D11698	SUBSETS	global	crates/grid-app/src/ground_detail.rs:29 grid-app::ground_detail::SUBSETS	docs/GROUND_EFFECTS_RESEARCH.md:378 ; docs/RUNTIME_LIMITS_AUDIT.md:324	F313	[V]		LOD subset of a cell, table 0xD11698 indexed [(u & 3) + (v & 3) * 4] [V].
+0x00D13160	ornament_ripple_winddirection_name	global	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		ASCII winddirection, cached at initialization for the ripple shader publisher.
+0x00D13170	ornament_ripple_windmagnitude_name	global	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		ASCII windmagnitude, cached at initialization for the ripple shader publisher.
+0x00D13180	ornament_ripple_sinscale_name	global	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		ASCII sinscale, cached at initialization for the ripple shader publisher.
+0x00D13548	ornament_animated_ripple_group_name	global	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		ASCII object_animated_ripple, the first of six ornament ripple shader group names.
 0x00D13C64		vtable	not ported	docs/TRACK_LOD.md:310		[O]		3.4 SURFACELOD weights 0x952CB0 (OrnamentSystem vtable 0xD13C64 slot 1) [O]
 0x00D1445C	car_general_glass_dust_suffix	global	not ported	docs/CAR_REFLECTIONS.md	F1314	[O]		ASCII _glass_m1. referenced by both exterior glass dust rows.
 0x00D14844		global	not ported		F1166			Follow-up to F1165: read the original installation's pinned PE (`dd7b0933…`) with Python 3.14.4. The first lookup in the documented general-bank table correc...
@@ -5559,6 +5565,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00E4F5A4		global	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:154				descriptor is at 0xE4F598–0xE4F5A4.
 0x00E4F5A8		global	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:153				`*_choreographer` (strings 0xD0EBE0–0xD0ED78, globals table 0xE4F5A8). The `highlite` debug
 0x00E4F91C		global	not ported	docs/TRACK_LOD.md:246				Per-pass level table at 0xE4F91C (11 passes x {level0, level1, level2 flags, float}); built per
+0x00E4FBE0	ornament_ripple_shader_group_names	global	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Six shader name pointers: animated, emissive and no-specular ripple, each rigid and instanced.
 0x00E4FC2C		global	not ported	docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:120 ; docs/IMPACT_GENERATION.md:9		[D]		A4B4[corner] × 25.0 [D E4FC2C], with the point transformed by **O's** pose
 0x00E4FC30		global	crates/grid-tools/src/bin/grid-opponent-race.rs:554 grid-tools::bin::grid-opponent-race (in run)	docs/MECHANICAL_DAMAGE.md:90	F333	[D]		scale 1.0 (global E4FC30), as the body handler 9EF360 would pass them.
 0x00E4FC38		global	not ported	docs/IMPACT_RESPONSE.md:9				Private evidence: `local/behavior/live-impact-20261009-09/capture.json`, SHA-256 `e8fb9ee3f04839e3c7652eb9cadbe86f87fcd029ac51b1690f20ff0b7ca1ec31`. Contact ...
