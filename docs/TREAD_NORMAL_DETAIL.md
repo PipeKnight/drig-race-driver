@@ -403,6 +403,69 @@ contract; it does not identify which lights hit a particular native wheel
 or exhaust pixel.
 See [F1253](../log/F1253.md).
 
+#### Le Mans daylight at 260.957 km/h
+
+The [F1269 frame](../log/F1269.md) supplies the original 1280×1024
+presented image and its Day, pre-Type2 RGB10 and Type2 merge stores.
+For comparing a vehicle in the colour scene, use the actual colour
+pass's skin palette, not the model matrix used to join the shadow pass
+to telemetry. The two origins differ by **2.0126 m** on this frame.
+The corrected pose and the same **52°** vertical projection line up the
+car and the background. The port's upright camera omits **0.0306°** of
+source roll. The camera's world transform is unchanged; its eye bearing
+from the colour-body rear is **40.899°**. The previously reported
+**58.920°** is relative to the shadow c226 origin.
+
+The trace joins 18 shadow and colour draws by the bound position and
+index buffers, including byte-identical slices in both passes. Native
+rim, sidewall and tread triangles each have 100% edge-length triplet
+membership in the installed Lacetti LOD1 stream at 20 µm tolerance.
+Their triangle counts differ from LOD0. Discs and aerials alone cannot
+distinguish the two LODs. Matches on several body streams are partial.
+The native paint draw's bound S0 diffuse upload identifies the installed
+high `livery_00` as its base: **98.24%** of BC1 blocks in the level-zero
+upload equal `lac_main.tga` in that package, with **2.03 RGB8** decoded
+MAE against **37.61** for the nearest alternate livery.
+
+The unchanged port renderer reproduced the source's 59 named colour
+transforms, including all 12 tyre, rim and disc joints, with a private
+asset overlay. With the native palette, the static comparison measures
+the following errors on projected regions. The source endpoint is the
+Type2 merge before HUD. Errors are RGB8-equivalent mean absolute
+channel errors; both port columns use the same palette-projected masks.
+
+| Region | Pixels | Port rest joints | Port colour-pass joints |
+|---|---:|---:|---:|
+| Tyre sidewall | 2,545 | 50.24 | 15.74 |
+| Tyre tread | 1,856 | 2.62 | 1.97 |
+| Rim | 6,911 | 48.44 | 23.25 |
+| Brake disc | 117 | 54.38 | 7.51 |
+| Exhaust outer wall | 191 | 4.45 | 4.63 |
+| Exhaust lip | 51 | 13.33 | 11.96 |
+| Exhaust liner | 208 | 4.55 | 4.04 |
+| Arch inner | 48 | 2.00 | 1.16 |
+| Arch painted edge | 179 | 1.68 | 1.93 |
+| Body paint | 111,729 | 5.29 | 5.26 |
+| Road control | 2,288 | 1.67 | 1.67 |
+
+This measures the effect of registration on the comparison; the static
+vehicle supplies neither native motion vectors nor physical wheel speed
+or temperature. The separate `--no-type2` run is a control.
+
+A matched GPU capture reproduced the ordinary port PNG byte for byte
+and retained its actual Day RGBA8, pre-Type2 RGB10, Type2 merge
+RGBA16F and screenshot-transfer stores. The pre-Type2 comparison
+measures **28.21 RGB8** on the rim, **17.82** on the sidewall, **0.97**
+on tread, **17.64** on the disc and **2.88** on the road. Day visibility
+red differs by **29.14 / 10.83 / 92.18 / 142.79 / 1.85** codes in those
+same regions. The differences are already present in Day and pre-Type2,
+but their size does not establish a Day sampler bug: this port
+fixture registers the colour palette, while the original Day pass
+draws its own shadow geometry and uses its own light state.
+The next step is to register shadow ownership, then trace the
+wheel fragment's inputs on both engines. Evidence and limits:
+[matching run](../log/F1277.md).
+
 ## General model binding and explicit basis limits (3 November 2026, G353)
 
 Tread preparation now keeps an independent source key, admitted mesh-frame

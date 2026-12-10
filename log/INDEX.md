@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1277](F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 | [F1276](F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
 | [F1275](F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
 | [F1274](F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
