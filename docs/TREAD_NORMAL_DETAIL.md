@@ -275,8 +275,28 @@ pre-Type2 RGB8 MAE from **27.13 to 13.03** for rim and **17.80 to
 22.12** for sidewall; the 90th percentiles change **94.89 → 35.41**
 and **46.20 → 55.08**. The clean port's geometry projection agrees
 with its GPU fragment positions within **0.02 px** on all six probes.
-The registration explains much of the rim discrepancy, while
-sidewall colour still needs an exact sampled-input comparison.
+The registration explains much of the rim discrepancy. A diagnostic
+replay of the unchanged native draw instructions writes the sampled
+diffuse, packed, Day and rim cube operands alongside the original
+fragment output. The extra pass uses private float targets and a
+private nearest-depth test. At **6/6** held neighbour points its
+quantized result exactly matches the actual RGB10 draw store, and the
+unmodified final Present is byte-identical.
+
+All six samples still have Day red **1** in both renderers, but the
+diffuse S0 channels differ by **3.67–12.64 RGB8** in absolute value.
+Across the three sidewall neighbours, evaluated lighting reproduces the
+stored native and clean port RGB to within **0.10 RGB8** using their
+own sampled input and normal, with the held port eye ray in both
+evaluations. At native `(405,687)` and port `(404,686)`, the normal
+vectors differ by **0.12052** in length of the difference. Native red
+Phong is **0.05376**; exchanging just the normal yields **0.13129**,
+and the complete clean port operands give **0.16307**. The calculated
+change from exchanging only S0 is **−15.13/−12.60/−10.90 RGB8** at
+that point; the packed map alone gives **+4.99/+4.20/+3.68**. This
+accounts for why matching the triangle and Day sample is insufficient
+at a steep specular gradient. It does not estimate an all-mask effect
+or justify retuning the sidewall constants.
 
 The private phased LOD1 A/B applies the exact level and tint **#3B3834**
 to the four wheel roles only, on one executable. The actual Day stores
