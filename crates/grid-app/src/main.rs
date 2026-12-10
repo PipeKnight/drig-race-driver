@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod race_events;
+use race_events::*;
 mod race_info;
 use race_info::*;
 mod app_plugins;
@@ -2635,79 +2637,22 @@ fn scene_app(
             }
             results_art::install(&mut app, &root);
         }
-        // Drift Battle on top of the race, Drift GP on top of the solo run
-        // (docs/DISCIPLINES.md).
-        if let Some(format) = drift_format {
-            let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
-            // The virtual race's driver skill: the player 1.0 (0x62B170 without a
-            // driver row), opponent k its characteristics row's virtual_performance.
-            let characteristics = match &ai_characteristics {
-                Some(path) => grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(path)?)?,
-                None => Vec::new(),
-            };
-            let performances: Vec<f32> = (0..12)
-                .map(|k| {
-                    characteristics
-                        .get(k % characteristics.len().max(1))
-                        .filter(|_| k > 0)
-                        .and_then(|r| r.get("virtual_performance").copied())
-                        .unwrap_or(1.)
-                })
-                .collect();
-            drift_event::install(
-                &mut app,
-                &root,
-                &route,
-                (format, cars, trial_laps.unwrap_or(1)),
-                ai_settings.difficulty,
-                &performances,
-            )?;
-            if let Some(mut post) = app.world_mut().get_resource_mut::<post_race::PostRace>() {
-                post.drift = true;
-            }
-        }
-        if !car_classes.is_empty() {
-            app.insert_resource(post_race::CarClasses(std::mem::take(&mut car_classes)));
-        }
-        if let Some(points) = &race_points {
-            app.insert_resource(post_race::RacePoints(points.clone()));
-        }
-        if demolition {
-            let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len());
-            let settings = grid_tools::demolition::Settings::load(&root)?;
-            println!("drive_demolition version=1 event=setup cars={cars} settings={settings:?}");
-            app.insert_resource(demolition_event::DemolitionEvent::new(settings, cars))
-                .add_systems(FixedUpdate, demolition_event::tick.after(drive_tick));
-        }
-        // Le Mans: the time-limited race, its class results and the time of
-        // day on the route that has one (docs/LE_MANS.md).
-        let mode_result = grid_tools::time_of_day::Mode::for_route(&root, &route);
-        let mode = if headlight_preparation.is_some() || source_projector_request.is_some() {
-            mode_result.map_err(|e| format!("requested headlight pilot: source route mode unavailable: {e}"))?
-        } else {
-            mode_result.unwrap_or(grid_tools::time_of_day::Mode::None)
-        };
-        if race_limit.is_some() || mode == grid_tools::time_of_day::Mode::Timeline {
-            let db = grid_tools::read_database(&root)?;
-            let mut cars = vec![driving.runtime.car().clone()];
-            if let Some(o) = &driving.opponents {
-                cars.extend(o.multi.cars.iter().skip(1).map(|c| c.car().clone()));
-            }
-            let classes = cars
-                .iter()
-                .map(|c| grid_tools::series::lemans_class(&db, c))
-                .collect::<Result<Vec<_>, _>>()?;
-            let timeline = grid_tools::time_of_day::Timeline::load(&root, &route)?;
-            println!(
-                "drive_time_of_day version=1 event=setup mode={mode:?} curves={} classes={}",
-                timeline.as_ref().map_or(0, |t| t.curves.len()),
-                classes.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(",")
-            );
-            app.insert_resource(le_mans_event::LeMansEvent::new(race_limit, mode, classes, timeline))
-                .add_systems(Startup, le_mans_event::spawn_hud)
-                .add_systems(Update, le_mans_event::show_hud)
-                .add_systems(FixedUpdate, le_mans_event::tick.after(drive_tick));
-        }
+        let mode = install_race_events(
+            &mut app,
+            &root,
+            &route,
+            &driving,
+            drift_format,
+            trial_laps,
+            &ai_characteristics,
+            &ai_settings,
+            &mut car_classes,
+            &race_points,
+            demolition,
+            &headlight_preparation,
+            &source_projector_request,
+            race_limit,
+        )?;
         install_race_info(&mut app, &root, &route, &player_car, &profile, &driving, &opponent_drivers);
         if let Some((next, length)) = touge_run.take() {
             app.insert_resource(touge_event::TougeEvent::new(
