@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1260](log/F1260.md) | 2026-12-10 | Trace the original Lacetti on the Mulsanne Straight |
 | [F1259](log/F1259.md) | 2026-12-10 | Cold Codex archive: restore test and apitrace parts in HSE |
 | [F1258](log/F1258.md) | 2026-12-10 | Reuse the authored garage camera in Race Day |
 | [F1257](log/F1257.md) | 2026-12-10 | Drive the original Lacetti to 263 km/h on the Mulsanne Straight |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1203](log/F1203.md) | 2026-12-08 | Backlog row 180: optional Shift-style crash and speed blur |
 | [F1202](log/F1202.md) | 2026-12-08 | Spatial audio: NFS Shift cockpit recipe assessed against sources and the original |
 | [F1201](log/F1201.md) | 2026-12-08 | Spatial audio realism second pass |
-| [F1200](log/F1200.md) | 2026-12-08 | Spatial audio realism research: racing games and middleware |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
