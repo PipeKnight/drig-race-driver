@@ -319,6 +319,8 @@ mod enhanced_material;
 use enhanced_material::*;
 mod headless;
 use headless::*;
+mod scene_objects;
+use scene_objects::*;
 mod track_rendering;
 use track_rendering::*;
 mod capture_research;
@@ -2649,42 +2651,22 @@ fn scene_app(
             .add_systems(Update, career_screen::track_top_speed)
             .add_systems(Last, career_screen::write_result);
     }
-    if graphics.object_coverage != object_materials::CoverageMode::Off {
-        println!("object_coverage mode={:?} target={} mapping=Bevy-A2c-remap-or-Mask35-authored-thickness source_parity=false samples_required={} aa={}", graphics.object_coverage, object_materials::COVERAGE_TARGET, if graphics.enhanced() { 1 } else { 4 }, graphics.anti_aliasing);
-        app.add_systems(PostStartup, object_materials::assert_coverage_msaa);
-    }
-    if crowd_preview != crowd_preview::Mode::Off {
-        let prepared = if let Some(request)=selected_actor_request.as_ref() {
-            crowd_preview::prepare_with_request(&root, &route, crowd_preview, Some(request))?
-        } else {
-            crowd_preview::prepare(&root, &route, crowd_preview)?
-        };
-        let flash = if crowd_flash_preview != flash_preview::Mode::Off {
-            let anchors = crowd_preview::flash_fixture_anchors(&root, &prepared)?;
-            Some(flash_preview::prepare(&root, crowd_flash_preview, &anchors)?)
-        } else { None };
-        crowd_preview::install(&mut app, prepared)?;
-        if let Some(flash) = flash { flash_preview::install(&mut app, flash)?; }
-    } else if (drive || parity_pose.is_some()) && !headless && track && !collision
-        && let Err(error) = crowd_billboards::install_route(&mut app, &root, &route)
-    {
-        warn!("Crowd population unavailable on {}: {error}", route.path());
-    }
-    // Private trial integration: historic target adapters require their old artifact.
-    if foundation_front != foundation_front::Mode::Off || foundation_backing != foundation_backing::Mode::Off
-        || graphics.object_coverage != object_materials::CoverageMode::Off || graphics.double_fence_wire {
-        return Err("normal source-coverage trial cannot combine with legacy panel/fence diagnostics".into());
-    }
-    app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
-        bevy::pbr::ReverseDirectionalShadowCulling,
-    >::default());
-    foundation_backing::register_source_material(&mut app)?;
-    object_samples::install(&mut app);
-    crowd_pairs::install(&mut app);
-    foundation_front::install(&mut app, foundation_front);
-    foundation_front_audit::install(&mut app, foundation_front);
-    mapped_ornament::register_cheap_module(&mut app)?;
-    foundation_backing::install(&mut app, foundation_backing)?;
+    install_scene_objects(
+        &mut app,
+        &root,
+        &route,
+        &graphics,
+        crowd_preview,
+        &selected_actor_request,
+        crowd_flash_preview,
+        foundation_front,
+        foundation_backing,
+        &parity_pose,
+        drive,
+        track,
+        collision,
+        headless,
+    )?;
     if exterior_drivers.is_some() || cockpit.as_ref().is_some_and(|c| c.driver.is_some()) {
         exterior_driver::body::install(&mut app)?;
     }
