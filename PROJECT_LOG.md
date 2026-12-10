@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1265](log/F1265.md) | 2026-12-10 | Trace the original Lacetti with simultaneous horizontal and vertical look |
 | [F1264](log/F1264.md) | 2026-12-10 | Measure the original colour camera in the traced Lacetti control |
 | [F1263](log/F1263.md) | 2026-12-10 | Yokohama route 2 wedge contact trace |
 | [F1262](log/F1262.md) | 2026-12-10 | Replay the native Lacetti scene and final Type2 output |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1208](log/F1208.md) | 2026-12-08 | L39 trees in reflections |
 | [F1207](log/F1207.md) | 2026-12-08 | Race-side achievements |
 | [F1206](log/F1206.md) | 2026-12-08 | Drive brake-disc emission from per-wheel temperature |
-| [F1205](log/F1205.md) | 2026-12-08 | Spatial audio: label the Shift cockpit recipe as an unsourced AI-generated hypothesis |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
