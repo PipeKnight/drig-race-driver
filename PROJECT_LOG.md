@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1301](log/F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
 | [F1300](log/F1300.md) | 2026-12-10 | Measure the trace05 wheel dirt response through Type2 |
 | [F1299](log/F1299.md) | 2026-12-10 | Restore authored normal maps for reflective road surfaces |
 | [F1298](log/F1298.md) | 2026-12-10 | Le Mans 24 drive_tick: fewer pool tasks do not help |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1244](log/F1244.md) | 2026-12-09 | Build lock night slots |
 | [F1243](log/F1243.md) | 2026-12-09 | Le Mans 24: car finish overlays keep their bounds and read one shared timeline light |
 | [F1242](log/F1242.md) | 2026-12-09 | Return from Race Day options before starting |
-| [F1241](log/F1241.md) | 2026-12-09 | Prioritize complete Race Day presentation before Career |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
