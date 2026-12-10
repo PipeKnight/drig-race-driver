@@ -796,8 +796,8 @@ impl AiData {
     }
 
     /// [`Self::load_for`] with the car's own `database.bin` `vehicle` row:
-    /// `ai_vehicle_type_config` selects the `ai_vehicle_config.xml` class,
-    /// `ai_vehicle_type_track` the route's class brake lines and
+    /// `ai_vehicle_type_config` selects the `ai_vehicle_config.xml` class
+    /// and the route's class brake lines, and
     /// `ai_vehicle_type_statistics` the brake tables [D]. Lacetti and BMW are
     /// `touring`/`touring` with their own stems, as the fixed class before.
     pub fn load_car(
@@ -836,6 +836,9 @@ impl AiData {
     }
 
     /// `classes` = (`ai_vehicle_config.xml` class, `ai_vehicle_track.xml` class).
+    /// The route's class brake lines are looked up under the config class
+    /// (the original's key, 0x79ED20); the track class only gates the
+    /// AUTHORED fallback.
     pub fn load_classes(
         root: &Path,
         route: &str,
@@ -861,12 +864,22 @@ impl AiData {
         let track = ai::track_named(&track_doc, ai_track, "optimal")?;
         let bytes = read_doc(&root.join(route).join("ai_vehicle_track.xml"))?;
         let vehicle_doc = binxml::read(&bytes)?;
-        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, track_class)?;
+        // [V] The per-line class map (0x78E820, 0x792C80) is keyed by the
+        // driver's first AI vehicle type (0x79ED20: slot 0 of the three
+        // types, in `database.bin` column order config, statistics, track),
+        // i.e. `ai_vehicle_type_config`, not `ai_vehicle_type_track`: the
+        // drift cars' `driftcor` etc. are listed on no route and drive on the
+        // lines' own data, muscle cars (`muscle`/`promuscle`) on `muscle`
+        // (item 3 of the overtaking series, drift lines matched to captures).
+        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, class)?;
         // [V] 0x792C80 falls back to the brake line's own data when the class
         // is absent. Haruna lists only streetgt, promuscle, muscle and clubgt,
         // and its own data has lines with all speeds 0, where a touring car
-        // would brake to a stop. AUTHORED: then the route's first class.
+        // would brake to a stop. AUTHORED, for a car the original never puts
+        // on such a route (neither of its classes listed): the route's first
+        // class.
         if class_lines.is_none()
+            && ai::class_brake_lines_on(&vehicle_doc, ai_track, track_class)?.is_none()
             && track.brake_lines.iter().any(|b| b.data.max_speed <= 0.)
             && let Some(first) = ai::class_names_on(&vehicle_doc, ai_track)?.first()
         {
@@ -5981,6 +5994,26 @@ mod tests {
             assert!(data.start.is_none(), "{route}");
             assert!(std::ptr::eq(data.on(RacingLine::Start), &data));
         }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_class_brake_lines_follow_the_config_class() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        // [D] 0x79ED20 keys the per-line class map by the car's config class
+        // (`ai_vehicle_type_config`). The drift cars' `driftcor` is listed on
+        // no route, so on Yokohama route 0 they keep every line's own data,
+        // while the route's `drift` class differs (the line at arc 493: own
+        // max/drift 36/36, `drift` 38/20; matched to the original's captures).
+        let route = "tracks/japan/yokohama_docks/route_0";
+        let bytes = read_doc(&root.join(route).join("ai_track.xml")).unwrap();
+        let track = ai::track_named(&binxml::read(&bytes).unwrap(), "default", "optimal").unwrap();
+        let own: Vec<_> = track.brake_lines.iter().map(|b| b.data).collect();
+        let data = |classes| AiData::load_classes(root, route, classes, "cor", None).unwrap();
+        let lines = |d: AiData| d.brake_lines.iter().map(|b| b.1).collect::<Vec<_>>();
+        assert_eq!(lines(data(("driftcor", "drift"))), own);
+        assert_ne!(lines(data(("drift", "drift"))), own);
     }
 
     #[test]

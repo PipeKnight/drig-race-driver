@@ -225,6 +225,34 @@ Static, read-only. Pseudocode is in the worktree fervent-napier-50814b
   read the class lines by position and rejected these routes ("AI IDs must follow declared
   order"); since F768 `ai::class_brake_lines_on` keys them by id and `track_lines` falls back to
   the track line's own data for an id the class does not list.
+- [D] Which class keys that map (F1278). 0x78E820 looks up `*(view+0x34)`, 0x792C80
+  `*(*(ctx+0x34)+4)`. The track view is driver+0x2DD0 (track_view_reset 0x79C1F0 runs on it
+  from driver_enable_ai_control 0x79DFE0), so the key is driver+0x2E04. Its only writer is
+  0x79ED20 (called from 0x79F350): at 0x79EE1D it stores 0x781410(0) on driver+0x9E4, the
+  driver's AI vehicle-type record, where index 0/1/2 selects +4/+8/+0xC. [I] The three slots
+  are the vehicle row's `ai_vehicle_type_config`, `_statistics` and `_track`, in the order of
+  their `database.bin` column descriptors (0xcaf640/644/648), so the key is the **config**
+  class. For most cars config and track are equal. Where they differ, the config class
+  wins: the drift cars (rx7, soa, imp, cor, gto, mop, s15: config `drift<x>`, track `drift`)
+  have a config class that no route lists, so they drive on every line's own data. The muscle
+  cars (vip, gtr, cam, cha: `muscle` / `promuscle`) use `muscle`, and `tra` uses `traffic`
+  (track `touring`).
+  - [O] Yokohama Docks drift captures (local/driving/drift-20261209, seven original cars)
+    match the lines' own data, not the `drift` class.
+    - Route_0, line at arc 291 (own drift 24, class 20): the original runs 23.5–23.7 m/s.
+    - Route_0, arc 493 (own 27/36/36, class 22.8/38/20): all seven cars run about 35 m/s
+      without braking.
+    - Route_0 port runs (per 10 m bin, mean of the field), before → after: arcs 470–490 from
+      20–25 to 34.4–36.3 m/s (original 34.9–35.4), and arcs 280–310 from 20.4–21.1 to
+      23.0–25.2 (original 22.3–23.3).
+    - Route_7 between arcs 573 and 690: in both builds the active line target is 40 m/s, and
+      the speed there comes from the slide itself. The port is still 2–3 m/s faster and runs
+      about 3 m further left than the original. That gap is not caused by the class.
+  - Port: `AiData::load_named` reads the route's class lines under the config class.
+  - AUTHORED: if neither the config class nor the track class is listed and the route has an
+    all-zero line, the route's first class supplies the data. This covers a car the original
+    never puts on such a route. The track-class check keeps the drift cars on their own data
+    on Yokohama route_7, whose line 7 is all zero.
 - Port: `next_brake_line` skips lines whose data is invalid (`brake_data_valid`), and the
   line-braking block requires it as well.
   - Before: the touring AI braked toward 0 m/s at Milan's lines 1 and 3. Solo it rolled past them

@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1291](log/F1291.md) | 2026-12-10 | AI class brake lines keyed by the config class (drift cars on the lines' own data) |
 | [F1290](log/F1290.md) | 2026-12-10 | Locate stock Race Day livery labels |
 | [F1289](log/F1289.md) | 2026-12-10 | Restore exact inputs for the queued graphics checks |
 | [F1288](log/F1288.md) | 2026-12-10 | Trace visual dirt scheduling and register a night receiver fixture |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1234](log/F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 | [F1233](log/F1233.md) | 2026-12-09 | Use Enhanced and Type2 for ordinary desktop races |
 | [F1232](log/F1232.md) | 2026-12-09 | Set the chosen hot brake-disc glow cap |
-| [F1231](log/F1231.md) | 2026-12-09 | Queue realistic temperature-dependent tyre grip |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

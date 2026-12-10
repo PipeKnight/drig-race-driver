@@ -2172,6 +2172,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0077FFE0	link_ref_fraction	func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:398		[V]		fraction between the two gate lines, clamped 0..1
 0x007804B0		func	crates/grid-tools/src/ai_driver.rs:291 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:172		[V]		gates G0, G3 (the link's start or end where none exists, 0x7804B0)
 0x00780520		func	crates/grid-tools/src/ai_driver.rs:292 grid-tools::ai_driver::curve	docs/AI_DRIVER_RESEARCH.md:176	F497	[V]		are moved by 0x780520 to G2 + 2·proj(G1 − G2 on G0 − G2) and
+0x00781410	vehicle_type_slot	func	crates/grid-tools/src/ai_driver.rs:874 grid-tools::ai_driver (in AiData::load_named)	docs/AI_DRIVER_PORT.md:228	F1278	[D]		slot 0/1/2 of the driver's AI vehicle-type record (driver+0x9E4) = +4/+8/+0xC; [I] the vehicle row's ai_vehicle_type_config/_statistics/_track in schema order
 0x00781AB0		func	not ported	docs/AI_DRIVER_PORT.md:120 ; docs/AI_DRIVER_RESEARCH.md:136		[D]		Defaults (vehicle config ctor 0x781AB0) 1, 20, 0, 0.5, 2.
 0x00782D20	stop_at_limits	func	crates/grid-tools/src/ai_driver.rs:2738 grid-tools::ai_driver::stop_at_limits	docs/FIRST_CORNER_LIVE.md:344 ; docs/FIDELITY_BACKLOG.md:90 ; docs/AI_DRIVER_RESEARCH.md:229	F674 F606 F455	[V]		0x782D20 as 0x7878F0 and 0x788030 use it: a positive offset stops at the
 0x00782FE0		func	not ported	docs/AI_DRIVER_RESEARCH.md:225 ; docs/FIRST_CORNER_LIVE.md:345				point moved inward by the half width (0x782FE0 with ∓view+0x60). If `s` lies between the line
@@ -2246,7 +2247,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0078CBD0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:580 ; docs/AI_OVERTAKING_RESEARCH.md:148		[I]		| visibility_loss | 0xCF8FE4 | 0x78CBD0 | 0x7776F0 | 0x777710 | 0x78CC10 |
 0x0078CC10		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:580 ; docs/AI_OVERTAKING_RESEARCH.md:148		[I]		| visibility_loss | 0xCF8FE4 | 0x78CBD0 | 0x7776F0 | 0x777710 | 0x78CC10 |
 0x0078DCD0		func	crates/grid-tools/src/ai_driver.rs:371 grid-tools::ai_driver::locate_in_window	docs/AI_AVOID_RECOVERY_RESEARCH.md:229 ; docs/DEMOLITION_DERBY.md:98 ; docs/FIDELITY_BACKLOG.md:93	F476	[V]		window (0x798C00 / 0x78DCD0, from 0x799B30 and 0x799DE0): `(arc,
-0x0078E820	ClassBrakeLines	func	crates/grid-formats/src/ai.rs:307 grid-formats::ai::ClassBrakeLines ; crates/grid-tools/src/ai_driver.rs:734 grid-tools::ai_driver (in track_lines)	docs/AI_DRIVER_PORT.md:214	F768 F425 G130	[V]		[V] 0x78E820 looks the line up in its per-class map and falls back
+0x0078E820	ClassBrakeLines	func	crates/grid-formats/src/ai.rs:307 grid-formats::ai::ClassBrakeLines ; crates/grid-tools/src/ai_driver.rs:734 grid-tools::ai_driver (in track_lines)	docs/AI_DRIVER_PORT.md:214	F768 F425 G130 F1278	[V]		[V] 0x78E820 looks the line up in its per-class map and falls back; key = driver+0x2E04 = the config class (0x79ED20, AI_DRIVER_PORT.md:228)
 0x0078E8A0		func	crates/grid-tools/src/ai_driver.rs:4261 grid-tools::ai_driver (in controls)	docs/AI_AVOID_RECOVERY_RESEARCH.md:497 ; docs/AI_DRIVER_PORT.md:46 ; docs/AI_DRIVER_RESEARCH.md:117	F459 F444 G130	[V]		Brake (0x78E8A0): line brake, spin; cap 1. An active heavy/light
 0x0078EB10		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:47				0x792260, calls 0x78EB10 when +0x38 is set. 0x78EB10 copies a 0x2C-byte record looked up
 0x0078EBB0		func	not ported	docs/DISCIPLINES.md:265				0x78EBB0(car) and the object at car +0x2C64 has a non-zero +0x2C; then it is that object's +0xC ≠ 0.
@@ -2331,6 +2332,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0079E050	driver_reseek_track_view	func	not ported	docs/AI_AVOID_RECOVERY_LIVE.md:236	F306	[V]		6. 0x79E050 when req+0xB5 is set.
 0x0079E240		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:314				`EnableAIControl` messages (handler 0x401380 → AI 0x79E240).
 0x0079EB34		label	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:144				inside 0x0079EA20; Built in the driver constructor (0x79EB34..) and reset at 0x79EFD2.
+0x0079ED20	driver_bind_vehicle_types	func	crates/grid-tools/src/ai_driver.rs:874 grid-tools::ai_driver (in AiData::load_named)	docs/AI_DRIVER_PORT.md:228	F1278	[D]		driver setup (from 0x79F350): stores vehicle_type_slot(0), the config class, at driver+0x2E04 = track view (driver+0x2DD0) +0x34, the class-map key of 0x78E820/0x792C80
 0x0079EE30		func	not ported	docs/AI_AVOID_RECOVERY_LIVE.md:225 ; docs/AI_MISTAKES_PACING_RESEARCH.md:117 ; docs/AI_DRIVER_RESEARCH.md:111	F306	[V]		Per AI car (0x79EE30 → 0x79C360 track view → **0x79CAA0**):
 0x0079EF70	driver_race_reset	func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:398		[V]		race (re)start and AI init: seek, behaviour reset
 0x0079EFD2		label	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:144				inside 0x0079EF70; Built in the driver constructor (0x79EB34..) and reset at 0x79EFD2.
@@ -2338,6 +2340,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0079F06F		label	not ported	docs/AI_AVOID_RECOVERY_LIVE.md:227				inside 0x0079F040; The per-driver update 0x79EE30 is called from 0x79F06F. It runs:
 0x0079F550		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:217				maxObservableVehiclesRear (+0xC34, 2) are copied by 0x79F550 to the observer manager
 0x0079FA60	load_class_brake_lines	func	crates/grid-formats/src/ai.rs:138 grid-formats::ai::records_by_id	docs/AI_DRIVER_PORT.md:218	F768	[D]	records_by_id	loader 0x79FA60 finds or inserts each line by its `id` attribute; DRIG
+0x0079FF80	load_vehicle_track_classes	func	crates/grid-formats/src/ai.rs:330 grid-formats::ai::class_brake_lines_on	docs/AI_DRIVER_PORT.md:228	F1278	[D]		reads ai_vehicle_track.xml vehicle_track/vehicle_types: each vehicle_type the field needs (filter via its argument's slot +0x30) is interned and its brake_lines loaded by 0x79FA60
 0x007A0000		label	not ported	docs/AI_DRIVER_RESEARCH.md:344				inside 0x0079FF80; with displacement 0xB3 in 0x770000–0x7A0000 found only those two; 0x7835F5 is
 0x007A0ED0		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:147		[V]		Gate +0x10 = position and gate +0x20 = normal are parsed by 0x7A0ED0 [V].
 0x007A2C80		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:398				(0x7A2C80), `req+0x9C` = dfOffsetMergeFactor (cfg+0x540, 2.5).
