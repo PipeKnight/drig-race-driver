@@ -382,13 +382,13 @@ To restore one cited run:
 Never recreate `E:\DRIG-local` or the junction targets by hand.
 
 Claude's October evidence in `local/`, two cold folders of the `mac-perf` worktree and most of `local/worktree-evidence` followed on 7 December into `R:\HSE\Projects\grid\evidence\2026\2026-12-07-*`. The log entry "Archive cold Claude local evidence to HSE" lists the batches and what stayed local. Those ZIPs use `local/...` member names and embed `_archive_inventory.json` (path, bytes, SHA-256); restore works the same way.
-`tools/restore_archive_zip.py` restores these ZIPs: it extracts members under `--dest` at their member path, checks each file's SHA-256 against `_archive_inventory.json`, never overwrites a different file and takes `--only <prefix>` for part of a ZIP. For example, `py -I tools/restore_archive_zip.py --dest . --only local/driving/ R:/HSE/Projects/grid/evidence/2026/2026-12-07-main-local-october/driving.zip` run in the main checkout puts `local/driving/` back. A second copy of the same ZIPs is in `D:\backup\Grid-claude-cold\2026-12-07-<batch>`.
+`tools/restore_archive_zip.py` restores these ZIPs: it extracts members under `--dest` at their member path, checks each file's SHA-256 against `_archive_inventory.json`, never overwrites a different file and takes `--only <prefix>` for part of a ZIP. For example, `py -I tools/restore_archive_zip.py --dest . --only local/driving/ R:/HSE/Projects/grid/evidence/2026/2026-12-07-main-local-october/driving.zip` run in the main checkout puts `local/driving/` back. The cloud copy is the only copy: the second local copies under `D:\backup\Grid-claude-cold` were deleted on 10 December 2026 after each ZIP's cloud copy matched its manifest by size and SHA-256 (log entry "Delete the D:\backup copies of the HSE evidence ZIPs").
 
 **The research copy of the game, `C:\Users\debros\Tools\grid-research\grid-compat`, is archived too (owner approval, 7 December 2026).** Many docs and tools launch or read `grid-compat\grid.exe` there (docs/OWNER_ASSISTED_TESTING.md, docs/COMPATIBILITY_MEMORY_PATCHES.md, docs/REFERENCE_DRIVING_INPUT.md, docs/GAMEPLAY_RECORDING_GUIDE.md, the `tools/capture_grid_*` and `tools/read_grid_*` scripts). Restore it before any of them, to the same non-Cyrillic path:
 
     py -I tools/restore_archive_zip.py --dest C:/Users/debros/Tools R:/HSE/Projects/grid/evidence/2026/2026-12-07-grid-compat
 
-Members are named `grid-research/grid-compat/...`; one ZIP per top folder (`grid-compat--cars.zip`, `grid-compat--audio.zip`, ...) plus `grid-compat--_files.zip` for the files at the top, including `grid.exe` and its two variants. After the restore, `grid.exe` must hash to `B1DA1B2D9469FB0C973DBAAAD29B230C1567F212C54DE849326F80B4AECE34A6`. The D: copy of the ZIPs is under `D:\backup\Grid-claude-cold\2026-12-07-grid-compat\<part>` (pass all three part folders). The original Steam installation is untouched.
+Members are named `grid-research/grid-compat/...`; one ZIP per top folder (`grid-compat--cars.zip`, `grid-compat--audio.zip`, ...) plus `grid-compat--_files.zip` for the files at the top, including `grid.exe` and its two variants. After the restore, `grid.exe` must hash to `B1DA1B2D9469FB0C973DBAAAD29B230C1567F212C54DE849326F80B4AECE34A6`. The ZIPs exist only in the cloud; their D: copy was deleted on 10 December 2026. The original Steam installation is untouched.
 
 **Cold Codex evidence followed on 10 December 2026** (owner's decision of 9 December). 359 cold folders of `C:\Users\debros\.codex\worktrees\grid-graphics-delivery\Reassembly\local\{graphics,reference,source-staging}` are in `R:\HSE\Projects\grid\evidence\2026\2026-12-09-codex-local\codex-<bundle>.zip`. Member names are `grid-graphics-delivery/Reassembly/local/...`. There is no D: copy. To restore one folder:
 
@@ -420,10 +420,10 @@ Between 5 and 9 December 2026 agents had put about 150 GiB of DRIG data on D:. N
 | `D:\Grid-cargo-build` | 9.5 | 6 Dec | Codex | cargo build dirs outside `C:\cargo-build`, so `cap_build_dirs.ps1` does not see them |
 | `D:\Grid-source-staging` | 2.0 | 9 Dec | Codex | staging checkouts |
 | `D:\Grid-toolchain` | 0.1 | 9 Dec | Codex | |
-| `D:\backup\Grid-claude-cold` | 13.5 | 7 Dec | Claude | second local copies of the 7 December cloud ZIPs (F1152, F1161) |
-| `D:\backup\Grid-career-ui` | 0.4 | 6 Dec | OpenCode | second local copy of the F1144 cloud ZIPs |
+| `D:\backup\Grid-claude-cold` | 13.5 | 7 Dec | Claude | second local copies of the 7 December cloud ZIPs (F1152, F1161); deleted 10 Dec |
+| `D:\backup\Grid-career-ui` | 0.4 | 6 Dec | OpenCode | second local copy of the F1144 cloud ZIPs; deleted 10 Dec |
 
-- The `D:\backup\Grid-*` copies are deleted once each ZIP's cloud copy has been checked by size and SHA-256 against its manifest.
+- The `D:\backup\Grid-*` copies were deleted on 10 December 2026, each only after its ZIP's cloud copy matched its manifest by size and SHA-256 in a fresh Disk 4.0 cloud read. The HSE cloud now holds the only copy of these ZIPs.
 - Codex empties its `D:\Grid-*` folders itself:
   - it archives cold runs to the cloud;
   - it reduces superseded runs to their summaries;

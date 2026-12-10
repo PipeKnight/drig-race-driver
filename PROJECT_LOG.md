@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1294](log/F1294.md) | 2026-12-10 | Delete the D:\backup copies of the HSE evidence ZIPs |
 | [F1293](log/F1293.md) | 2026-12-10 | AI line: the Yokohama route_7 drift remainder is vehicle force at large slip |
 | [F1292](log/F1292.md) | 2026-12-10 | Fix the renumbered AI overtaking and class-key references |
 | [F1291](log/F1291.md) | 2026-12-10 | AI class brake lines keyed by the config class (drift cars on the lines' own data) |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1237](log/F1237.md) | 2026-12-09 | L30: inter-car slipstream (car manager 0x9B2330) ported |
 | [F1236](log/F1236.md) | 2026-12-09 | AI-driven player slot uses the AI's aids |
 | [F1235](log/F1235.md) | 2026-12-09 | Install and verify Enhanced Type2 desktop playable |
-| [F1234](log/F1234.md) | 2026-12-09 | Le Mans 24: track surfaces, raw scenery and far cars read the timeline light from shared buffers |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
