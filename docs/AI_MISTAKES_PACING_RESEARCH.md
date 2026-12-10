@@ -136,7 +136,7 @@ Labels: **[V]** verified in disassembly/decompilation; **[D]** shipped data;
   - F302 observed the player record 0 and racing AI cars 1 live.
   - So state 2 is "participant status 4" [I: retired/removed], not a motion state.
   - The overtaking side checks that require state 0 apply to the player's car only; the port
-    follows this since F1270 (open question 1, answered).
+    follows this since F1273 (open question 1, answered).
 - **Mapping index order**: the 0xE4CE20 records are `(name, index, 0)`; indices 11–16 are
   corner_speed_in_ratio, corner_speed_out_ratio, corner_brake_distance_factor,
   throttle_corner_lift_start/end_angle and throttle_confidence (not the XML order). The
@@ -718,7 +718,7 @@ These are fields the ported vehicle already consumes (`wheel_history` grip_scale
 
 ## 8. Open questions
 
-1. Answered (F1270): the pass check 0x78F6F0, the follow setup 0x789700 and
+1. Answered (F1273): the pass check 0x78F6F0, the follow setup 0x789700 and
    the yield test 0x77B7D0 compare record +0xFC with 0, which only the player's car has.
    Between AI cars they pass on room alone, drop the alongside car as follow target and
    never yield (AI_OVERTAKING §5.1).

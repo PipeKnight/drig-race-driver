@@ -225,7 +225,7 @@ Static, read-only. Pseudocode is in the worktree fervent-napier-50814b
   read the class lines by position and rejected these routes ("AI IDs must follow declared
   order"); since F768 `ai::class_brake_lines_on` keys them by id and `track_lines` falls back to
   the track line's own data for an id the class does not list.
-- [D] Which class keys that map (F1278). 0x78E820 looks up `*(view+0x34)`, 0x792C80
+- [D] Which class keys that map (F1291). 0x78E820 looks up `*(view+0x34)`, 0x792C80
   `*(*(ctx+0x34)+4)`. The track view is driver+0x2DD0 (track_view_reset 0x79C1F0 runs on it
   from driver_enable_ai_control 0x79DFE0), so the key is driver+0x2E04. Its only writer is
   0x79ED20 (called from 0x79F350): at 0x79EE1D it stores 0x781410(0) on driver+0x9E4, the
@@ -413,7 +413,7 @@ Port of docs/AI_AVOID_RECOVERY_RESEARCH.md §7. The authored stuck recovery is d
 The racing-normally state 2 ("not racing") is mapped to a car moving against its nose [I].
 Live, racing AI records are in state 1 and the stationary player car is in state 0; state 2
 was not observed. The port marks the player's car with `Other::human` (state 0) for the pass,
-follow and yield checks (AI_OVERTAKING §5.1, F1270).
+follow and yield checks (AI_OVERTAKING §5.1, F1273).
 
 Live check (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md)):
 - The original's exclusion holds on 99.6% of race-traffic frames with ETA < 2 s.

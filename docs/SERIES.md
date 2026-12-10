@@ -28,7 +28,7 @@ New code:
 - `grid_formats::database`: the whole NDBS `database.bin` decoded by `schema.bin` (78 tables).
 - `grid_tools::car::Vehicle` / `Car::vehicle(root)`: a car's `vehicle` row (AI classes, statistics
   stem, class, drive type). `AiData::load_car` uses it, so every car uses its own
-  `ai_vehicle_type_config` (ai_vehicle_config.xml class; since F1278 also the route brake lines'
+  `ai_vehicle_type_config` (ai_vehicle_config.xml class; since F1291 also the route brake lines'
   class, as the original keys them), `ai_vehicle_type_track` (formerly the route brake lines)
   and `ai_vehicle_type_statistics` (brake tables). Lacetti and BMW are `touring`/`touring`, as the fixed
   class before, so their runs are unchanged. grid-opponent-race keeps `GRID_AI_CLASS` as an override.

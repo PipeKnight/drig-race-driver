@@ -210,7 +210,7 @@ live trace saw every racing AI record in state 1 and only the player's car in st
 state 0 single out the player's car [V live; reading state 0 as "human" is I]. Between AI
 cars: the pass check passes on room alone (§6.1), the follow setup drops an alongside car
 (§6.2) and the yield never fires (§8.3). The port carries this as `Other::human`
-(F1270).
+(F1273).
 
 Own car (context +0x1C/+0x24) uses the car-state layout directly: +0x20 centre, +0x30
 forward, +0x50 right, +0xA0 velocity, +0xB0 heading, +0xD0 speed, +0xF0 front point,
@@ -428,7 +428,7 @@ set at 0x78990B..0x78992C with the constant 0xCAFCD4 = 0.1 rad. A car that slide
 yields therefore brakes fully beside the other car. Ported in F753 (`ai_driver.rs`,
 `YIELD_SLIP_FULL_BRAKE`); before that the port only set the follow target and its brake cap.
 
-### 8.4 Opening-straight yields and the race-start stream (F1270)
+### 8.4 Opening-straight yields and the race-start stream (F1273)
 
 On the Milan opening straight the port's rear field braked to 35–38 m/s at 4–6 s after the
 start. The original field never brakes there: in the Milan route_0 capture every car is at
