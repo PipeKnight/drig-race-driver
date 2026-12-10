@@ -81,6 +81,20 @@ and a separate diagnosis of the bright fallback surface; a mask
 inferred from the colour difference retains bright gaps. See
 [opaque coverage follow-up](../log/F1284.md).
 
+The exact 640×360 Lacetti right-look replay resolves the colour owners
+before Type2. The three front-strip witnesses are written by exterior
+`Cabin` at draw **7489**; omitting it exposes authored opaque cockpit
+draw **7451** at all three. Two of three rear-strip witnesses use
+the same exterior draw; the third belongs to authored cockpit draw
+**7455** in both images. Of the three marked rear fallback points
+that did not respond to the opaque-interior knockout, all three are
+written by draw **7489**. Omitting it exposes bright exterior at two
+and a more complex resolve at the third. The comparisons use exact
+held PNGs and pin `--car-reflections original`. The front overlap
+and rear fallback therefore need separate coverage and lighting
+decisions, and a replay result at one point cannot stand for the
+whole rear strip.
+
 The original shaderpack has an `interior_pre_pass` bit (`0x100`, registered
 by `0x007421D0`). Only `mirror` and the `int_di_nm_sp_oc_am` /
 `int_di_nm_sp_oc_en_am` packed variants explicitly declare it. The plain
