@@ -395,14 +395,29 @@ guard ran). Rules (docs/TOOLCHAIN.md "Build lock"):
 - a waiter that would not be the only holder (held + $Pos >= 1) needs commit headroom >=
   min_headroom_gib x (1 + holders younger than ramp_minutes + $Pos): the builds that have not yet
   reached their peak get their share. The first holder is never memory-gated.
+- exception (F1244 follow-up, 2026-12-10): an old-version waiter (a copy of this script from
+  before the build slots, Codex in another checkout) can only ever take slot 1 (`lock`). A waiter
+  may pass old-version waiters ahead of it, never a new-version one, into slots 2..N only: it
+  needs held slots 2..N + new-version waiters ahead < N - 1. The old waiter keeps its claim on
+  slot 1; the memory guard still counts every waiter ahead. Without this one old waiter at the
+  front kept slot 2 empty all night.
 Read the queue before calling this: a waiter that acquires writes its slot record before it
 deletes its queue entry, so it is always counted once (or twice, which only delays).
 #>
+# A queue record written by a copy of build_lock.ps1 from before the build slots (F1244): it has
+# neither lock_format nor all_slots. Such a waiter only ever takes slot 1. An unreadable record
+# counts as new (it may be one being written).
+function Test-BuildLockOldClient($Record) {
+    if (-not $Record) { return $false }
+    $names = @($Record.PSObject.Properties | ForEach-Object { $_.Name })
+    return -not ($names -contains 'lock_format' -or $names -contains 'all_slots')
+}
+
 function Get-BuildLockAdmission($Queue, [int]$Pos, [switch]$AllSlots) {
     $sl = Get-BuildLockSlots
     $holders = @(Get-BuildLockHolders 'build')
     $held = @($holders | ForEach-Object { $_.Slot } | Sort-Object -Unique).Count
-    $res = [pscustomobject]@{ Admit = $false; Slots = @(); Reason = ''; Headroom = $null; Need = $null; Mode = $sl.Mode; SlotCount = $sl.Slots; Held = $held }
+    $res = [pscustomobject]@{ Admit = $false; Slots = @(); Reason = ''; Headroom = $null; Need = $null; Mode = $sl.Mode; SlotCount = $sl.Slots; Held = $held; PassedOld = 0 }
     for ($i = 0; $i -lt $Pos; $i++) {
         if ($Queue[$i].Record.all_slots) { $res.Reason = "behind an all-slots request (pid $($Queue[$i].Record.pid))"; return $res }
     }
@@ -411,7 +426,15 @@ function Get-BuildLockAdmission($Queue, [int]$Pos, [switch]$AllSlots) {
         if ($held -gt 0) { $res.Reason = "all-slots request waits for $held held slot(s) to free"; return $res }
         $res.Admit = $true; $res.Slots = @(1..$script:BuildLockMaxSlots); return $res
     }
-    if ($held + $Pos -ge $sl.Slots) { $res.Reason = "$($sl.Mode): $held of $($sl.Slots) slot(s) held"; return $res }
+    $upperOnly = $false
+    if ($held + $Pos -ge $sl.Slots) {
+        # Pass old-version waiters ahead (they only take slot 1), into slots 2..N only.
+        $old = 0
+        for ($i = 0; $i -lt $Pos; $i++) { if (Test-BuildLockOldClient $Queue[$i].Record) { $old++ } }
+        $heldHi = @($holders | Where-Object { $_.Slot -ge 2 } | ForEach-Object { $_.Slot } | Sort-Object -Unique).Count
+        if ($Pos -gt 0 -and $old -gt 0 -and $heldHi + ($Pos - $old) -lt $sl.Slots - 1) { $upperOnly = $true; $res.PassedOld = $old }
+        else { $res.Reason = "$($sl.Mode): $held of $($sl.Slots) slot(s) held"; return $res }
+    }
     if ($held + $Pos -ge 1) {
         $cfg = $sl.Config
         $young = @($holders | Where-Object { $s = Get-BuildLockSecondsSince $_.Record.started_utc; $null -eq $s -or $s -lt $cfg.ramp_minutes * 60 } | ForEach-Object { "$($_.Record.pid)" } | Sort-Object -Unique).Count
@@ -421,7 +444,7 @@ function Get-BuildLockAdmission($Queue, [int]$Pos, [switch]$AllSlots) {
         if ($hr -lt $need) { $res.Reason = ("{0}: slot free, but commit headroom {1:N1} GiB < {2:N0} GiB (memory guard)" -f $sl.Mode, $hr, $need); return $res }
     }
     $res.Admit = $true
-    $res.Slots = @(1..$sl.Slots)
+    $res.Slots = if ($upperOnly) { @(2..$sl.Slots) } else { @(1..$sl.Slots) }
     return $res
 }
 
@@ -863,6 +886,8 @@ function Enter-BuildLock {
         kind = $Kind
         priority = [bool]$Priority
         all_slots = [bool]$AllSlots
+        # 2 = knows the build slots (Test-BuildLockOldClient); entries without it are old clients.
+        lock_format = 2
         slot = $null
     }
     $ticks = $rawTicks
@@ -970,7 +995,7 @@ function Enter-BuildLock {
                     $note = if ($outside) { "; outside the lock: $outside" } else { '' }
                     $prio = if ($Priority) { ' (priority)' } else { '' }
                     $slotNote = ''
-                    if ($Kind -eq 'build') { $slotNote = if ($AllSlots) { ', all build slots' } elseif ($adm) { ", slot $slotNo of $($adm.SlotCount) ($($adm.Mode))" } else { '' } }
+                    if ($Kind -eq 'build') { $slotNote = if ($AllSlots) { ', all build slots' } elseif ($adm) { ", slot $slotNo of $($adm.SlotCount) ($($adm.Mode))$(if ($adm.PassedOld) { ", past $($adm.PassedOld) old-version waiter(s) that can only take slot 1" })" } else { '' } }
                     Write-Host "${label}: acquired for $Purpose$prio after $waited s, limit $HoldMinutes min$slotNote$note"
                     [Environment]::SetEnvironmentVariable($envName, "$PID", 'Process')
                     $ev = Get-BuildLockHistoryBase $me 'acquired'

@@ -537,7 +537,12 @@ commit limit with room to spare, a third one usually only after the others passe
 The 16 GiB per extra build covers the largest holder seen plus a margin; `ramp_minutes` covers
 the time to the peak. The guard watches commit, not physical memory: three builds at their peak
 can still page. The head tries slots 1..N; a later waiter tries
-N..2 only, so it never takes `lock` from an old-client head. `-AllSlots` (and `-Gpu -Exclusive`,
+N..2 only, so it never takes `lock` from an old-client head. An old-version waiter (a queue entry
+with neither `lock_format` nor `all_slots`, written by a copy of the script from before the build
+slots) can only ever take `lock`, so a waiter may pass old-version waiters ahead of it, never a
+new-version one, into slots 2..N: it needs held slots 2..N + new-version waiters ahead < N - 1,
+and the memory guard still counts every waiter ahead. Before this (2026-12-10 morning) one Codex
+waiter at the front kept slot 2 empty all night while four new waiters queued behind it. `-AllSlots` (and `-Gpu -Exclusive`,
 and build_gate's perf phase) waits at the head until no slot is held, then opens every slot file
 at once; every waiter behind it waits (`behind an all-slots request`), so a measurement still
 runs on a machine without compiles. The gpu lock and the push lock stay single.

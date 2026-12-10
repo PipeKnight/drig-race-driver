@@ -4,7 +4,7 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs fifteen cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs sixteen cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
@@ -56,6 +56,9 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
                    until 12:00 and the next night is automatic again; a live Enter-BuildLockSingle
                    (build_seed) holds the lock at 1 slot, a dead one does not.
   stale-slot       a dead pid's record in lock.2 is taken over (dead-holder-cleared, file lock.2).
+  pass-old         an old-version queue entry (no lock_format/all_slots) at the front: a new
+                   waiter behind it takes slot 2 while slot 1 is held, and by day (slot 1 free,
+                   the old waiter still first) does not take slot 1.
 
 About 4 min. Exit code 0 when every case passed.
 
@@ -116,10 +119,11 @@ if ($Mode -eq 'nested') {
     Exit-BuildLock $lock
     [IO.File]::WriteAllText($Result, (@{ code = $code; out = $out; seconds = ((Get-Date) - $t0).TotalSeconds } | ConvertTo-Json -Compress))
 } elseif ($Mode -eq 'hold') {
-    # Holds the build lock for 12 s; $Result is the marker written once it holds.
+    # Holds the build lock for 25 s (long enough for a second holder to start on a loaded PC,
+    # where a new PowerShell took up to 45 s); $Result is the marker written once it holds.
     $lock = Enter-BuildLock -Purpose "test hold $Tag" -HoldMinutes 1
     [IO.File]::WriteAllText($Result, 'held')
-    Start-Sleep -Seconds 12
+    Start-Sleep -Seconds 25
     Exit-BuildLock $lock
 } elseif ($Mode -eq 'order') {
     $lock = Enter-BuildLock -Kind gpu -Purpose "test order $Tag" -HoldMinutes 1
@@ -377,7 +381,7 @@ try {
         if (-not $gl.Count -or ($gl[-1] -split "`t").Count -ne 7) { $p += 'gpu holds.log has no 7-column line' }
         $status = & $ps -NoProfile -ExecutionPolicy Bypass -File $lockScript -Status | Out-String
         if ($status -notmatch 'gpu_lock: free' -or $status -notmatch 'push_lock: free' -or $status -notmatch 'build_lock: held') { $p += "-Status: $($status.Trim() -replace '\s+', ' ')" }
-        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'gpu' $p $(if ($m -and $m.Success) { "overlap $($m.Groups[1].Value) s" } else { '' })
@@ -398,7 +402,7 @@ try {
         $got = @(Get-Content -LiteralPath $order -ErrorAction SilentlyContinue) -join ','
         if ($got -ne 'priority,ordinary') { $p += "order $got" }
         if ($rb.Out -notmatch '\(priority\)') { $p += 'no (priority) in the acquired line' }
-        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'priority' $p ''
@@ -458,7 +462,7 @@ try {
         $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'day2 $tag'")
         if ($r.Code -ne 0 -or $r.Out -notmatch "day2 $tag") { $p += "day waiter exit $($r.Code)" }
         if ($r.Out -notmatch 'day: 1 of 1 slot\(s\) held' -or $r.Seconds -lt 4) { $p += "day waiter did not wait for the one slot ($($r.Seconds) s)" }
-        if (-not $h.WaitForExit(30000)) { $p += 'day holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'day holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     $env:GRID_BUILD_LOCK_TEST_NOW = $nightClock
     $t0 = Get-Date
@@ -466,14 +470,14 @@ try {
     $both = [int]((Get-Date) - $t0).TotalSeconds
     if (-not $h1 -or -not $h2) { $p += 'two night holders did not both get a slot' }
     else {
-        if ($both -gt 9) { $p += "second night holder waited: both held after $both s" }
+        if ($both -gt 20) { $p += "second night holder waited: both held after $both s" }
         $st = Get-Status
         if ($st -notmatch 'build_lock: mode night-auto, 2 slot') { $p += "-Status mode: $(($st -split "`n")[0].Trim())" }
         if (@([regex]::Matches($st, 'build_lock: held by')).Count -ne 2 -or $st -notmatch '\[slot 2\]') { $p += "-Status does not list two holders: $($st.Trim() -replace '\s+', ' ')" }
         $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'third $tag'")
         if ($r.Code -ne 0 -or $r.Out -notmatch "third $tag") { $p += "third waiter exit $($r.Code)" }
         if ($r.Out -notmatch 'night-auto: 2 of 2 slot\(s\) held' -or $r.Seconds -lt 3) { $p += "third waiter did not wait for a slot ($($r.Seconds) s)" }
-        foreach ($x in $h1, $h2) { if (-not $x.WaitForExit(30000)) { $p += 'night holder did not finish'; Stop-Process -Id $x.Id -Force -ErrorAction SilentlyContinue } }
+        foreach ($x in $h1, $h2) { if (-not $x.WaitForExit(60000)) { $p += 'night holder did not finish'; Stop-Process -Id $x.Id -Force -ErrorAction SilentlyContinue } }
         $note = "both night holders after $both s"
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
@@ -491,7 +495,7 @@ try {
         if ($r.Code -ne 0) { $p += "second exit $($r.Code)" }
         if ($r.Out -notmatch 'commit headroom 5[.,]0 GiB < \d+ GiB \(memory guard\)') { $p += 'no memory-guard wait line' }
         if ($r.Seconds -lt 4) { $p += "second ran after $($r.Seconds) s beside the holder" }
-        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     $env:GRID_BUILD_LOCK_TEST_HEADROOM_GIB = '100'
     if (-not (Test-Free)) { $p += 'lock not free' }
@@ -516,7 +520,7 @@ try {
         if ($rx.Out -notmatch 'all-slots request waits for 1 held slot') { $p += 'exclusive did not wait for the held slot' }
         if ($rx.Out -notmatch 'lock2 busy' -or $rx.Out -notmatch 'all build slots') { $p += 'exclusive did not hold every slot' }
         if ($ry.Out -notmatch 'behind an all-slots request') { $p += 'ordinary waiter did not wait behind the exclusive request' }
-        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'exclusive' $p ''
@@ -565,10 +569,37 @@ try {
         if ($r.Code -ne 0 -or $r.Seconds -gt 10) { $p += "exit $($r.Code) after $($r.Seconds) s" }
         if ($r.Out -notmatch "previous holder pid $dead .* of lock\.2 is gone" -or $r.Out -notmatch 'slot 2 of 2') { $p += 'did not take over lock.2' }
         if (-not @(Get-History | Where-Object { $_.event -eq 'dead-holder-cleared' -and $_.file -eq 'lock.2' -and "$($_.pid)" -eq "$dead" }).Count) { $p += 'no dead-holder-cleared event for lock.2' }
-        if (-not $h.WaitForExit(30000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'stale-slot' $p ''
+
+    # 16. pass-old: an old-version waiter at the front (no lock_format/all_slots) only takes
+    # slot 1; a new waiter behind it takes slot 2 while slot 1 is held, and leaves slot 1 alone.
+    $p = @()
+    $h = Start-BuildHolder 'pass-old-a'
+    if (-not $h) { $p += 'holder never took the build lock' }
+    else {
+        $sl = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'sleeper.ps1')`"", $tag)
+        $oldEntry = Join-Path $Root ('queue\{0:D19}-{1}.json' -f ([DateTime]::UtcNow.Ticks - 10000000), $sl.Id)
+        [IO.File]::WriteAllText($oldEntry, (@{ id = "build-$($sl.Id)-1"; pid = $sl.Id; purpose = "old client $tag"; kind = 'build'; priority = $false; queued_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress))
+        $r = Invoke-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'passed $tag'")
+        if ($r.Code -ne 0 -or $r.Out -notmatch "passed $tag") { $p += "exit $($r.Code)" }
+        if ($r.Seconds -gt 10) { $p += "waited $($r.Seconds) s behind the old-version waiter" }
+        if ($r.Out -notmatch 'slot 2 of 2 .*past 1 old-version waiter') { $p += "did not take slot 2 past the old waiter: $(($r.Out -split "`n" | Select-String 'acquired') -join ' ')" }
+        if (-not (Test-Path -LiteralPath $oldEntry)) { $p += 'the old waiter lost its queue entry' }
+        if (-not $h.WaitForExit(60000)) { $p += 'holder did not finish'; Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue }
+        # With slot 1 free and the old waiter still at the front, a new waiter must not take slot 1.
+        $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
+        $w = Start-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'tookone $tag'")
+        $rw = Wait-Wrapper $w 15
+        if ($rw.Out -match "(?m)^tookone $tag") { $p += 'by day a new waiter took slot 1 from the old-version waiter at the front' }
+        $env:GRID_BUILD_LOCK_TEST_NOW = $nightClock
+        Stop-Process -Id $sl.Id -Force -ErrorAction SilentlyContinue; $null = $sl.WaitForExit(10000)
+        Remove-Item -LiteralPath $oldEntry -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'pass-old' $p ''
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.
     foreach ($x in @(Get-Tagged) + @(Get-TestWatchdogs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
