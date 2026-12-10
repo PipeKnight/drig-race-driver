@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1276](F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
 | [F1275](F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
 | [F1274](F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
 | [F1273](F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |

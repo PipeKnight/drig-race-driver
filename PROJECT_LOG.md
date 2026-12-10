@@ -200,6 +200,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1276](log/F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
 | [F1275](log/F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
 | [F1274](log/F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
 | [F1273](log/F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |
@@ -259,7 +260,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1219](log/F1219.md) | 2026-12-08 | Two drift-soak retirements examined (L32) |
 | [F1218](log/F1218.md) | 2026-12-08 | traffic-jarama and donington-race scenarios get automated checks (L33) |
 | [F1217](log/F1217.md) | 2026-12-08 | The Washington Viper wrecks are pack cars entering flat kinks off line (L30) |
-| [F1216](log/F1216.md) | 2026-12-08 | The original clamps a long frame at 0.08 s and steps physics at most twice (L38) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

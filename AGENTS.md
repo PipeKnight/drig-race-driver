@@ -36,6 +36,11 @@ English, including entries that link to Russian-language documents.
 
 - Commit as the owner: `git -c user.name='Evgeniy Lupashin' -c user.email=34810566+PipeKnight@users.noreply.github.com commit ...`. No `Co-Authored-By`, "Generated with" or other AI trailers. History was rewritten on 2026-10-21; never merge or push anything with pre-rewrite ancestry.
 - Git hooks (owner, 20 November 2026): every commit runs `.githooks/` (`tools/hooks/check_commit.py`; installed per clone with `py -I tools/hooks/install.py`). Never bypass them with `--no-verify`. If a hook refuses, fix the cause; if a rule is wrong, fix the rule and its self-test (docs/TOOLCHAIN.md "Git hooks").
+- Worktrees and staging checkouts (owner, 10 December 2026): use one checkout per task, not one per variant.
+  - Try variants in that checkout, as commits or as saved patches. A separate frozen checkout may exist only while a build or capture runs from it.
+  - Before a task ends, every checkout it made either lands through push_main or is recorded as rejected: one log line, plus a patch under `local/` if the change may be needed again.
+  - Then remove the checkout: `tools\prune_build_dirs.ps1 -ForWorktree <path> -Apply`, `git worktree remove <path>`, and delete its branch.
+  - At session start, list your own checkouts and finish or remove those older than 3 days.
 - Hand-off notes live in the session's own worktree, `local/handoff/<session-name>.md`. Child sessions cannot write to the main checkout, so do not copy them there.
 - Long runs (builds, soaks, captures): start them in the background, continue useful independent work in the active response, and process their actual results without ending the response merely because a job is running (owner instruction, 30 October 2026). Preserve source freezes and the machine-wide build lock; do not duplicate jobs or repeatedly report unchanged status.
 
