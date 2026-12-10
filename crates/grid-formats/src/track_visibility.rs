@@ -17,7 +17,7 @@ pub struct Bounds {
 enum Cell {
     Split {
         axis: usize,
-        position: f32,
+        offset: f32,
         children: [usize; 2],
     },
     Leaf(Range<usize>),
@@ -27,6 +27,7 @@ struct Node {
     bounds: Bounds,
     ornaments: Vec<u16>,
     children: [Option<usize>; 2],
+    bitmap_bit: usize,
 }
 
 pub struct Visibility {
@@ -110,13 +111,13 @@ pub fn read(bytes: &[u8]) -> Result<Visibility> {
             )?));
         } else {
             let axis = word(bytes, at + 28)?;
-            let position = f32::from_bits(word(bytes, at + 24)? as u32);
-            if axis >= 3 || !position.is_finite() {
+            let offset = f32::from_bits(word(bytes, at + 24)? as u32);
+            if axis >= 3 || !offset.is_finite() {
                 return fail(at, "invalid visibility split");
             }
             cells.push(Cell::Split {
                 axis,
-                position,
+                offset,
                 children: [
                     child(left, at, kd, bvh, KD)?,
                     child(right, at, kd, bvh, KD)?,
@@ -159,10 +160,15 @@ pub fn read(bytes: &[u8]) -> Result<Visibility> {
                 *slot = Some(index);
             }
         }
+        let bitmap_bit = word(bytes, at + 0x6c)?;
+        if bitmap_bit >= node_count {
+            return fail(at + 0x6c, "visibility bitmap bit outside node table");
+        }
         nodes.push(Node {
             bounds: bounds(bytes, at),
             ornaments,
             children,
+            bitmap_bit,
         });
     }
     Ok(Visibility {
@@ -183,11 +189,21 @@ impl Visibility {
         loop {
             match cell {
                 Cell::Leaf(bits) => return Some(&self.payload[bits.clone()]),
+                // Native 0x00879310 uses an axis-aligned plane: its first
+                // child is on the strictly positive side of dot(eye, N) + d.
                 Cell::Split {
                     axis,
-                    position,
+                    offset,
                     children,
-                } => cell = &self.cells[children[usize::from(eye[*axis] >= *position)]],
+                } => {
+                    let [positive, nonpositive] = *children;
+                    let child = if eye[*axis] + *offset > 0. {
+                        positive
+                    } else {
+                        nonpositive
+                    };
+                    cell = &self.cells[child];
+                }
             }
         }
     }
@@ -207,10 +223,11 @@ impl Visibility {
         let visible = if use_pvs { self.bitmap(eye) } else { None };
         let mut stack = vec![0];
         while let Some(index) = stack.pop() {
-            if visible.is_some_and(|bits| bits[index / 8] & (1 << (index % 8)) == 0) {
+            let node = &self.nodes[index];
+            let bit = node.bitmap_bit;
+            if visible.is_some_and(|bits| bits[bit / 8] & (1 << (bit % 8)) == 0) {
                 continue;
             }
-            let node = &self.nodes[index];
             if !accepts(node.bounds, false) {
                 continue;
             }
@@ -221,5 +238,60 @@ impl Visibility {
             }
             stack.extend(node.children.into_iter().rev().flatten());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ornament_visibility_uses_signed_split_planes_and_saved_bit_indices() {
+        let bounds = Bounds {
+            min: [-20.; 3],
+            max: [20.; 3],
+        };
+        let visibility = Visibility {
+            cells: vec![
+                Cell::Split {
+                    axis: 0,
+                    offset: -3.,
+                    children: [1, 2],
+                },
+                Cell::Leaf(0..1),
+                Cell::Leaf(1..2),
+            ],
+            nodes: vec![
+                Node {
+                    bounds,
+                    ornaments: vec![],
+                    children: [Some(1), Some(2)],
+                    bitmap_bit: 1,
+                },
+                Node {
+                    bounds,
+                    ornaments: vec![0],
+                    children: [None, None],
+                    bitmap_bit: 2,
+                },
+                Node {
+                    bounds,
+                    ornaments: vec![1],
+                    children: [None, None],
+                    bitmap_bit: 0,
+                },
+            ],
+            boxes: vec![bounds; 2],
+            payload: vec![0b110, 0b011],
+        };
+        let query = |x, use_pvs| {
+            let mut ids = Vec::new();
+            visibility.visit_ornaments([x, 0., 0.], use_pvs, |_, _| true, |id| ids.push(id));
+            ids
+        };
+        assert_eq!(query(4., true), [0]);
+        assert_eq!(query(3., true), [1]);
+        assert_eq!(query(2., true), [1]);
+        assert_eq!(query(4., false), [0, 1]);
     }
 }

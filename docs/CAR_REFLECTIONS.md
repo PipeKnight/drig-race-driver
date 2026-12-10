@@ -39,9 +39,70 @@ Composition, traced statically in F801 [O structure, I meaning]: `env_map_face_b
 
 0x5B58F0 multiplies the face's view basis by the matrix at `+0x1960` and passes the result to 0xB9DC30 with `+0x194C`. The basis comes from 0x5B5630, a switch over the six faces: face 0 has right −Z, up +Y and forward +X, the D3D cube face order. It then makes one begin/bind/draw/end sequence through the device object at `+0x1A18` (vtable +0xC, +0x10, +0x20, +0x24, +0x28, +0x2C) on `+0x1950`, `+0x1944`, `+0x1958` and `+0x1954`, with the call (4,4,3) on `+0x1950` in between. [I] It draws the far cube's face as a background into the near face, and the near objects are drawn over it. Not traced: what 0xB9DC30 is (a shader constant set is likely), which states 0–3 the shipped settings reach, and when the far cube is linked.
 
-The port renders one cube with the far map's ranges (or `refmap_dist`). It has no separate near pass and no background composite. The difference this makes on screen is not measured.
+The port's ordinary dynamic path builds a near/far pair and publishes the
+composited near cube. Static and lower-cost reflection modes use separate
+paths.
 
-What the env passes draw: 0x5C1880 sets the pass mask at +0xA8 to 0x10 [D], and a draw uses the shaderpack pass of that mask. The static probes use the same class: `renderer_render_static_env_maps` (0x5FBA30) builds a temporary 0x5C1880 pass before `static_env_probes_render` (0x64C9B0). Among the trees only `tree_lowlod` (the distant cards) has a mask-16 pass, so the reflections show the cards, faced to the cube centre, and no other tree part [I, docs/SOURCE_VEGETATION.md "Trees in reflections (L39)"]. A separate pass named `reflections` is built by `reflections_pass_ctor` (0x5F7B40): mask 0x20, near 0.2 m, far 500 m, cull 200 m. Groups such as `object_simple` have a mask-32 pass, no tree group has one. What it renders into is not traced; the rear view mirror is a different pass (0x5F73F0, docs/COCKPIT.md).
+What the env passes draw: 0x5C1880 sets the pass mask at +0xA8 to 0x10 [D], and a draw uses the shaderpack pass of that mask. The static probes use the same class: `renderer_render_static_env_maps` (0x5FBA30) builds a temporary 0x5C1880 pass before `static_env_probes_render` (0x64C9B0). Among the trees only `tree_lowlod` (the distant cards) has a mask-16 pass, so the reflections show the cards, faced to the cube centre, and no other tree part [I, docs/SOURCE_VEGETATION.md "Trees in reflections (L39)"]. The separate pass named `reflections` (0x5F7B40, mask 0x20) supplies the [planar road reflection](ROAD_MATERIAL_RESPONSE.md); the rear view mirror uses a different pass (0x5F73F0, docs/COCKPIT.md).
+
+In the recorded Shibuya G428 frame, 23 scene car draws bind the six-face near
+cube. Its 58 writes consist of five far-map copies, one sky draw and 52
+indexed scenery draws; the far cube has five sky draws and 33 indexed scenery
+draws. The near scenery includes eight ordinary emissive AO draws, eleven
+fixed-fill emissive draws and eight timed ripple draws. These are bytecode
+families: the fixed-fill program is shared by several shaderpack groups, so
+the program identity alone cannot identify the mesh. The indexed scenery uses
+opaque replacement, depth writes and `GREATER 63` alpha test.
+
+The three cheap emissive programs keep the diffuse alpha. Their output RGB is
+lit diffuse plus the emissive map; ordinary AO applies only to lit diffuse,
+fixed fill scales backlight and ambient, and ripple adds
+`emissive.rgb × EmissivePower × EmissiveTime / 3` without the fixed-fill
+multiplier. Unlike the matching main-scene receiver, this pass has no
+recursive vehicle cube sampling or main-camera Day texture.
+
+Before correcting the split, the matched port frame's full 18-layer capture (far, copied near background,
+near final) and final screenshot are byte-identical with ordinary packed
+selection and with the writer pass disabled. A diagnostic that forces all
+prepared writers changes five near faces, but it does not select the
+original's scenery and leaves a large paint residual. The native near cube's
+origin derived from 29 draw matrices agrees with the port's origin within
+6 mm. Matrix matching joins 48 of 52 native near scenery submissions to
+installed placements. For the 42 without the separate group flag, the
+port's face frustum and size test alone admit all 42. The previous
+`track.vis` lookup chose the wrong bitmap at both probe origins and rejected
+all 42.
+
+The 42 submissions span 13 unique installed placements. The bitmap selected
+at the native main eye also admits none of these placements. Testing only
+the list-bearing node's bit (with no parent pruning) or reversing the bit
+order within each byte does not recover them at either eye. Other saved
+leaf bitmaps do include all 13, so this is not missing slot-2 data.
+
+The cube query runs through the visibility service's vtable `+0x48` at
+`0x0089BAC0`. Its KD leaf reader `0x00879310` selects child `+0x20` if
+`eye[axis] + splitOffset > 0`, otherwise `+0x24`. The saved value is a
+signed plane offset. The previous port treated it as a coordinate and
+reversed the child orientation. Using the source split recovers all 13
+placements at the native cube origin without bypassing the bitmap.
+`0x00879BD0` uses the BVH node's explicit bit index at `+0x6C`.
+`0x005BCEA0` feeds slot 2 from the face job to `0x00979430` and separately
+submits group contents through `0x00979590`. Recovering PVS membership
+does not supply the missing emissive material writers.
+
+With the corrected split, the live 256² GPU probe changes seven layers
+in the matched 18-layer capture, including two raw near faces. Whole-car
+RGB8 MAE versus native moves from 26.13 to 25.75 with the marker lights
+held on; median luma moves from 10.49 to 12.64 versus native 31.04.
+Both interactive AA modes produce swapchain screenshots and choose near
+geometry. The registered F1164 scenes retain their 56/59 result with the
+same three residuals.
+
+Joining placement transforms to their installed prototypes resolves all
+**80** matrix-matched writes from the two cubes. Near: **21** ordinary AO,
+**11** LOD emissive, **8** AO emissive and **8** ripple. Far: **17**, **3**,
+**5** and **7**, respectively. The LOD emissive pixel bytecode also has a
+catseye alias; none of those 14 matched calls is a catseye placement.
 
 ### 1.2 Settings
 

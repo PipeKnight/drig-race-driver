@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
 | [F1303](log/F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
 | [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
 | [F1301](log/F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1247](log/F1247.md) | 2026-12-10 | Archive cold Codex local evidence to HSE |
 | [F1246](log/F1246.md) | 2026-12-10 | Locate original Race Day menu art and transitions |
 | [F1245](log/F1245.md) | 2026-12-09 | Share Driver Assists controls for the Race Day setup |
-| [F1244](log/F1244.md) | 2026-12-09 | Build lock night slots |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

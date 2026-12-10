@@ -1233,6 +1233,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005FD310		func	not ported	docs/CAR_LOD.md:39		[O]		The real work happens in the call 0x608940 -> 0x5FD310 -> 0xA04660 -> 0x9F42A0. 0x5FD310 passes the active CameraPlugin camera (FOV in radians at `+0x50`, co...
 0x005FD640	frame_scene_and_reflection_plane	func	not ported	docs/CAMERA_VIEWS.md:419 ; docs/ROAD_MATERIAL_RESPONSE.md:69		[D]		Writes reflection height and live-minus-selected offset; caches a lower 40-unit bottom-centre sight-ray hit on eligible Static transitions.
 0x006006E0		func	not ported	docs/RACE_RULES_RESEARCH.md:332		[V]		`TerminalDamageMessage` (0x44C670, 0x6006E0, 0x6EBDF0, 0x70B030).
+0x00600A20	open_track_visibility_service	func	not ported	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Resolves VISIBILITY_SYSTEM and publishes the implementation from the service wrapper +4.
 0x006016C0	load_track_resources	func	not ported	docs/GARAGE_WORLD.md:38	F1056	[V]		[V, F1056] `StateLoadTrack` enters `load_track_resources` (0x6016C0) in its track-model branch. The loader calls the active game mode's virtual method at +0x...
 0x00601B30	hardware_settings_read_graphics	func	not ported	docs/SUN_SHADOWS.md:8 ; docs/COCKPIT.md:16	F652	[V]		MSAA is `<multisampling><rear_view_mirror level>`, read by `hardware_settings_read_graphics` (0x601B30): 0 in every option [V]. | note: multisampling levels incl. rear_view_mirror -> renderer +0xF4C
 0x00602137		label	not ported	docs/SUN_SHADOWS.md:23				inside 0x00601B30; `hardware_settings_read_graphics` reads `shadows size` into renderer +0xF48 and clamps it to 128..8192 (0x602137..0x602154); a missing key gives 0x400. (The ...
@@ -2816,6 +2817,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00875620		func	crates/grid-formats/src/kickup.rs:168 grid-formats::kickup	docs/GROUND_EFFECTS_RESEARCH.md:305 ; docs/TYRE_SMOKE_RESEARCH.md:125	F316	[V]		`agescale` initial and final width (defaults 1, emitter defaults 875620).
 0x00875AE0	particle_set_light_sampler	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1174				`0x875AE0`, which stores it in `mgr+0x3880` (the other writers are `0x868D50`, no direct
 0x00876BC0	PostprocessColourParamRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		four integer low bytes packed RGBA; not saturation
+0x008791B0	track_visibility_service_ctor	func	not ported	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Installs vtable 0x00D05838, whose +0x48 entry runs the cube-face collection.
+0x00879310	track_visibility_find_kd_leaf	func	crates/grid-formats/src/track_visibility.rs	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Tests eye[axis] plus the signed split offset; positive selects +0x20, otherwise +0x24.
+0x00879BD0	track_visibility_collect_bvh	func	crates/grid-formats/src/track_visibility.rs	docs/CAR_REFLECTIONS.md:88	F1295	[D]		Gates the BVH branch with the node's authored bit index at +0x6C before the frustum checks.
 0x0087E250		func	not ported	docs/FRAME_STEPPING.md:61 ; docs/LAUNCH_AND_GRID_START.md:23	F543			task records are 0x28 bytes, queued by `87E2D0` (every frame) and `87E250` (fixed period);
 0x0087E2D0		func	not ported	docs/FRAME_STEPPING.md:61 ; docs/LAUNCH_AND_GRID_START.md:22	F543			task records are 0x28 bytes, queued by `87E2D0` (every frame) and `87E250` (fixed period);
 0x0087EA50		func	not ported	docs/LAUNCH_AND_GRID_START.md:26				supplies the double to `5E7F30` was not located; a survey of `87EA50` reached OS version
@@ -2868,6 +2872,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00898DC0		func	crates/grid-tools/src/tyre_smoke.rs:860 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:214		[V]		Particle runtime (0x898DC0 system update, 0x898AD0 births, 0x89F1B0
 0x00898EB0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:126 ; docs/TRACK_LOD.md:407				`0x8A49A0`, `<System>` parser `0x898EB0`. All angles are degrees. The strings
 0x0089B440	postprocess_create_shader_stage	func	not ported	docs/ORIGINAL_POSTPROCESS.md:161		[D]		`0x0089B440` consumes the declared shader-group name and optional factory name.
+0x0089BAC0	track_visibility_collect_view	func	not ported	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Visibility service vtable +0x48. Selects the KD leaf, uses the bitmap when query +0x104 is set, and publishes typed lists.
 0x0089E740	task_scheduler_ctor	func	not ported	docs/FRAME_STEPPING.md		[V]		sub-scheduler at game +0x1050
 0x0089E7A0	task_scheduler_run	func	not ported	docs/FRAME_STEPPING.md		[V]		sub-scheduler: period 1/48 s, at most 2 runs
 0x0089F1B0		func	crates/grid-tools/src/tyre_smoke.rs:860 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:215 ; docs/RUNTIME_LIMITS_AUDIT.md:12				Particle runtime (0x898DC0 system update, 0x898AD0 births, 0x89F1B0
