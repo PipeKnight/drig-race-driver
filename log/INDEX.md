@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1338](F1338.md) | 2026-12-11 | Retry geometric cockpit ownership and verify the glass daylight gate |
 | [F1337](F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |
 | [F1336](F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
 | [F1335](F1335.md) | 2026-12-11 | Reach the native cloth actor and gate without early inline hooks |
