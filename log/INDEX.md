@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1358](F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |
 | [F1357](F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
 | [F1356](F1356.md) | 2026-12-10 | Recover a refused solo tick on the reset line; route traps at load (row 83) |
 | [F1355](F1355.md) | 2026-12-10 | End cleanly on GPU device loss (row 168) |

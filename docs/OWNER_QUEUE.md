@@ -28,7 +28,7 @@ Rules:
 
 | id | since | item | when | status | where |
 |---|---|---|---|---|---|
-| Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules | after the FPS work | in progress (child session) | row 143 |
+| Q1 | 2026-11-24 | Split `crates/grid-app/src/main.rs` into modules. Batch 1 (F1050) and batch 2 (F1332, cloud session, PR 109) are done: main.rs 10 850 -> 2 326 lines. Batch 3 is left: the option checks, scene and reference-car loading and the top-level assembly in `scene_app` (about 1 660 lines). Owner, 2026-12-11: "на следующей неделе можем заняться, в понедельник". | Monday 2026-12-14 | open | row 143 |
 | Q2 | 2026-11-27 | Dirt 3 (2011) read-only study of what the original-era engine did later | after the phone series | done (F1043) | row 156 |
 | Q3 | 2026-11-27 | The seven dev-process speed-ups (GPU lock, graph-based prepush tier, gate priority, log numbers at push, failed gates, nextest, merge queue) | after the weekly reset 2026-11-30 | done (F1046, F1047, F1048, F1090) | F993; F994 |
 | Q4 | 2026-11-24 | Spatial audio as in the original: reverb zones, multichannel output, placed player-car voices, recorded check. Then the optional HRTF headphone mode the owner approved ("It would be great to do even better than the original"). Start with row 154 | after release v0.1.0 (now past): next free slot | waiting (owner listening checklist, AUDIO_RESEARCH §47: five points with clips and launch lines; row 154 fixed in F1089, row 142 items 1–4 in F1092, the optional HRTF mode in F1127) | row 154; row 142; row 72 |
