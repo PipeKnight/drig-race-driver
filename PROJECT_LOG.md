@@ -149,7 +149,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F418), touch/tilt/pad controls (P11, F404), per-system profiling (F395); docs/ANDROID.md.
 - Open: lean default 33–38 FPS on a cool phone, throttled after 2 min to about 25 (cap 30: 28.6, 1.2 % frames ≥50 ms), dips are heavy views rounded to 50 ms (F933);
   MIUI votes the app to 60 Hz above its setFrameRate hint, only the phone's settings lift it; no sustained mode or Game Mode on MIUI (F933); Game Turbo game-list membership adds about 3.4 heavy GPU ms and ADPF opens no session (F948);
-  pad rumble and phone vibration are not felt on the phone yet (row 22); the dent cost on the phone is unmeasured (L27);
+  pad rumble and phone vibration are not felt on the phone yet (row 22); dents cost nothing steady but opponents' dents spike to 17–32 ms in one frame (F1374); the bundled profile APK of 4f0f9559 (2026-12-11) measures about 50 GPU ms and 18–25 FPS against 22 ms and 32 FPS on 1a741c53 (2026-11-25), `g_transp` 32 against 1.4 ms: a regression or a build difference, not bisected (F1374);
   `check_visibility` and light visibility run every frame (PERFORMANCE.md); the PostUpdate holder is unnamed (F891) and about 11 ms per frame of Render/PostUpdate exclusive time is outside any system span (F912).
 - Phone proxy (F919): `tools/phone_proxy.ps1 -Rev A -Compare B` predicts the Xiaomi frame delta from a
   desktop run in about 8 minutes (noise about 2 ms with 3 runs); scene-work gains are an upper bound.
@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1375](log/F1375.md) | 2026-12-11 | Phone bundle P: fast-filter halves, present-stall counter, bundle lists, ASTC decision |
 | [F1374](log/F1374.md) | 2026-12-12 | C: full at night: build dirs evicted to free space |
 | [F1373](log/F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
 | [F1372](log/F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1318](log/F1318.md) | 2026-12-11 | Record authored cockpit pane sampling controls and wheel operand replay |
 | [F1317](log/F1317.md) | 2026-12-11 | Verify live exterior glass dust sampling in the retained Lacetti trace |
 | [F1316](log/F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
-| [F1315](log/F1315.md) | 2026-12-10 | Build lock: queue cleanup race killed waiters |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

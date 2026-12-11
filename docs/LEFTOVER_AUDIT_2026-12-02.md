@@ -98,11 +98,11 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L25 | Phone A/B splitting the two halves of the fast shadow filter (about 4 GPU ms without the present stalls), and the check that the next APK has no present stalls | F997 | agent (phone) | S-M | open |
-| L26 | GPU cost of the original soft shadow filter (`GRID_SHADOW_CAR_SOFT`) on the phone | F677 | agent (phone) | S | open |
-| L27 | Cost of dent deformation on the phone | dent session | agent (phone) | S | open |
-| L28 | The slab_allocator fix (row 139) was never checked in an Android race log | F1024 | agent (phone) | S | open |
-| L29 | ASTC encoding for GPUs without BC: only ETC2/EAC was built. Low value unless ETC2 quality or size is a problem | F203–F335 | agent (phone) | M | open |
+| L25 | Phone A/B splitting the two halves of the fast shadow filter (about 4 GPU ms without the present stalls), and the check that the next APK has no present stalls | F997 | agent (phone) | S-M | done (F1375: Xiaomi 13 Ultra, APK 0cf6b488 at 4f0f9559 bundled profile, 2 runs per arm: neither half repeats `fast`'s stalls (F997: 240 in 82 of 92 runs); one stall ≥150 ms each in `world_tap` (filter 2) and `car_once` (filter 4), none in default or `bevy`. GPU median: default 52.8 ms, `world_tap` 46.8 (−6.0), `car_once` 48.0 (−4.8). No default change without zoomed crops) |
+| L26 | GPU cost of the original soft shadow filter (`GRID_SHADOW_CAR_SOFT`) on the phone | F677 | agent (phone) | S | done (F1375: original filter 1 against `bevy` (filter 0), same series: GPU median 52.8 against 40.5 ms (runs 44.0 and 36.9), median FPS 18.0 against 23.1; the original's soft filter costs about 12 GPU ms at this load) |
+| L27 | Cost of dent deformation on the phone | dent session | agent (phone) | S | done (F1375: no steady cost; opponents' dents `lap_dpn` run in about 22 of 185 one-second windows per race and peak at 17–32 ms in one frame, about 32 frames over 2 ms per 190 s run; own dents `lap_dpo` peak at 3–5 ms. A dip source, not a mean cost. The `GRID_DENT_FAST=0` ABAB was not run) |
+| L28 | The slab_allocator fix (row 139) was never checked in an Android race log | F1024 | agent (phone) | S | done (F1375: 0 `slab_allocator` lines in all 8 race logs of APK 0cf6b488; the owner's 31a276ca log of 2026-11-27 had 2) |
+| L29 | ASTC encoding for GPUs without BC: only ETC2/EAC was built. Low value unless ETC2 quality or size is a problem | F203–F335 | agent (phone) | M | decided: not built (F1375: ETC2 memory equals BC within 0.8 %; whole-frame PSNR against the BC path 71–79 dB, above the 52.6 dB between two desktop GPUs on the BC path; the owner's Adreno 740 takes the BC path; no maintained pure-Rust ASTC encoder; reopen if a real non-BC phone shows an ETC2 artefact) |
 
 ### Simulation and robustness (bundle S)
 

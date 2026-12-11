@@ -493,6 +493,13 @@ pub(crate) fn install(
     root: &Path,
     route: &Route,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Some tracks ship `ground_cover.xml` but no painted patches (Milan, San
+    // Francisco, the three menu garages): they have no ground cover, which is
+    // not a file error.
+    if !grid_formats::game_fs::is_file(root.join(route.track_file("grass.grs"))) {
+        println!("ground_detail enabled=false track={} reason=no-grass-patches", route.track());
+        return Ok(());
+    }
     let loaded = load(root, route)?;
     super::ground_effect_assets::install_timing(app);
     app.world_mut().resource_mut::<Assets<Shader>>().insert(

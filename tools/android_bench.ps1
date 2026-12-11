@@ -8,10 +8,12 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android_bench.ps1
 #   ... -Apk local\android\apk\X.apk -Seconds 450 -Ticks 30000 -NoInstall -PerfTest auto
 #   ... -NoInstall -PerfTest '' -Seconds 200 -PreRotation   (normal frames, Vulkan pre-rotation on)
+#   ... -GpuLogcat   (also keeps our process's and the GPU driver's logcat lines, logcat-gpu.txt; L25)
 #
 # adb use is limited to: install -r (keeps the app data), push of two small files into the
-# app's files folder (bench.ini, bench-args.txt), am start / am force-stop of our package,
-# logcat, dumpsys battery/power/window (temperature, screen, focus), input swipe on the VIEW and
+# app's files folder (bench.ini, bench-args.txt), am start / am force-stop of our package (one extra
+# start after a fresh install creates that folder),
+# logcat, pidof of our package (-GpuLogcat), dumpsys battery/power/window (temperature, screen, focus), input swipe on the VIEW and
 # LOOK touch zones while our package has the focus, pull of the new Download/GRID-Reassembly
 # log, rm of its own two files, and read-only cat of the Adreno clock files under
 # /sys/class/kgsl/kgsl-3d0 once a second during the run (gpu-clock.txt, docs/ANDROID_GPU.md
@@ -64,6 +66,10 @@ param(
     # [diagnostics] sustained_performance = on: Window.setSustainedPerformanceMode and the
     # GameManager game state at start-up (thermal soaks); the log line says if the phone supports it.
     [switch]$Sustained,
+    # Streams the whole logcat during the run and keeps only the lines of our game's process and
+    # those whose tag or text names the GPU driver (kgsl, Adreno, vulkan, gpu) in logcat-gpu.txt;
+    # the unfiltered stream is deleted. For driver faults such as F997's present stalls (L25).
+    [switch]$GpuLogcat,
     # [video] refresh_hz: the frame cap and display-rate hint (60, 90, 120 or system; F927 pacing A/B).
     [string]$RefreshHz = '',
     # Free text for run.txt, such as the phone's case (owner, 2026-11-25: runs before 18:50 were in the case).
@@ -144,6 +150,19 @@ if (-not $NoInstall) {
 } elseif (-not $installed) {
     Write-Output "VERDICT fail: $Package is not installed and -NoInstall was given"; exit 2
 }
+# After a fresh install the app's files folder does not exist yet, and adb may not create
+# folders under Android/data (Android 11+: "secure_mkdirs failed"). One start of the app makes
+# it; the stop is harmless (an interrupted first-start copy leaves no marker and runs again).
+if (-not ((Invoke-Adb @('shell', "test -d $files && echo yes || true")).Trim() -eq 'yes')) {
+    Invoke-Adb @('shell', 'am', 'start', '-n', "$Package/.LauncherActivity") | Out-Null
+    $made = [Diagnostics.Stopwatch]::StartNew()
+    do { Start-Sleep -Seconds 2 } until (((Invoke-Adb @('shell', "test -d $files && echo yes || true")).Trim() -eq 'yes') -or $made.Elapsed.TotalSeconds -gt 60)
+    Invoke-Adb @('shell', 'am', 'force-stop', $Package) | Out-Null
+    if (-not ((Invoke-Adb @('shell', "test -d $files && echo yes || true")).Trim() -eq 'yes')) {
+        Write-Output "VERDICT fail: $files did not appear within 60 s of the first start"; exit 2
+    }
+    Write-Output "created $files by one start of the app"
+}
 
 # 3. Bench files into the app's own folder.
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -190,6 +209,15 @@ Invoke-Adb @('shell', 'am', 'force-stop', $Package) | Out-Null
 Invoke-Adb @('logcat', '-c') | Out-Null
 Invoke-Adb @('shell', 'am', 'start', '-n', "$Package/.LauncherActivity") | Out-Null
 Write-Output "started at $(Get-Date -Format HH:mm:ss), battery $tempStart C; waiting $Seconds s"
+$rawLogcat = Join-Path (Resolve-Path $Out).Path 'logcat-raw.tmp'
+$logcatJob = $null
+if ($GpuLogcat) {
+    $logcatJob = Start-Job -ScriptBlock {
+        param($adb, $file)
+        & $adb logcat -v threadtime 2>$null | Set-Content -Path $file -Encoding utf8
+    } -ArgumentList $Adb, $rawLogcat
+}
+$gamePids = @{}
 # Start-Job runs in the user's Documents folder, so the job needs an absolute path.
 $gpuFile = Join-Path (Resolve-Path $Out).Path 'gpu-clock.txt'
 # One probe first: where the shell may not read the clock (MIUI, F948), the loop is not started,
@@ -228,6 +256,7 @@ if ($PressSeconds -gt 0) {
             Add-Content -Path $presses -Value "$at abort battery_c=$now"
             Write-Output "VERDICT fail: battery $now C above $AbortTempC C at $at s; run stopped, not counted"; exit 4
         }
+        if ($GpuLogcat) { (Invoke-Adb @('shell', "pidof $Package || true")).Trim() -split '\s+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { $gamePids[$_] = $true } }
         $focus = (Invoke-Adb @('shell', 'dumpsys', 'window')) -split "`n" | Where-Object { $_ -match 'mCurrentFocus=' } | Select-Object -First 1
         if ($focus -notmatch [regex]::Escape($Package)) {
             Add-Content -Path $presses -Value "$at $action skipped_not_focused"
@@ -247,6 +276,18 @@ if ($gpuJob) {
     Stop-Job $gpuJob -ErrorAction SilentlyContinue; Remove-Job $gpuJob -Force -ErrorAction SilentlyContinue
 }
 & $Adb logcat -d -s 'grid:*' 'AndroidRuntime:E' > (Join-Path $Out 'logcat.txt') 2>$null
+if ($logcatJob) {
+    Stop-Job $logcatJob -ErrorAction SilentlyContinue; Remove-Job $logcatJob -Force -ErrorAction SilentlyContinue
+    # threadtime: date time PID TID level tag: message. Keep our process and GPU driver lines only.
+    $gpuLog = Join-Path $Out 'logcat-gpu.txt'
+    $kept = @(Get-Content -LiteralPath $rawLogcat -ErrorAction SilentlyContinue | Where-Object {
+        $f = $_ -split '\s+', 4
+        ($f.Count -ge 3 -and $gamePids.ContainsKey($f[2])) -or $_ -match '(?i)kgsl|adreno|vulkan|\bgpu'
+    })
+    Set-Content -LiteralPath $gpuLog -Value (@("# pids=$($gamePids.Keys -join ',') (android_bench.ps1 -GpuLogcat)") + $kept) -Encoding utf8
+    Remove-Item -LiteralPath $rawLogcat -Force -ErrorAction SilentlyContinue
+    Write-Output "gpu logcat: $($kept.Count) lines, $(@($kept | Where-Object { $_ -match '(?i)kgsl|adreno|vulkan|\bgpu' }).Count) GPU-named ($gpuLog)"
+}
 Invoke-Adb @('shell', 'rm', '-f', "$files/bench.ini", "$files/bench-args.txt") | Out-Null
 
 # 5. Pull the log written by this run.
@@ -257,7 +298,7 @@ if (-not $after -or $after -eq $before) {
 $log = Join-Path $Out $after
 Invoke-Adb @('pull', "$logs/$after", $log) | Out-Null
 Set-Content -Path (Join-Path $Out 'run.txt') -Value @(
-    "apk=$Apk", "seconds=$Seconds", "ticks=$Ticks", "perf_test=$PerfTest", "pre_rotation=$PreRotation", "sustained=$Sustained", "render_height=$RenderHeight", "shadows=$Shadows", "refresh_hz=$RefreshHz",
+    "apk=$Apk", "seconds=$Seconds", "ticks=$Ticks", "perf_test=$PerfTest", "pre_rotation=$PreRotation", "sustained=$Sustained", "render_height=$RenderHeight", "shadows=$Shadows", "refresh_hz=$RefreshHz", "set_env=$($SetEnv -join ' ')",
     "temp_start_c=$tempStart", "temp_end_c=$tempEnd", "note=$Note", "log=$after")
 $seen = Select-String -Path $log -Pattern 'android_bench args|drive_autopilot enabled|drive_force_feedback|drive_opponents|render_pre_rotation|android_sustained_performance|android_frame_cap|android_frame_rate|android_display_hz|android_display_mode |mobile_preset|adpf version=1 event=open|event=step step=1 ' |
     Select-Object -First 16 | ForEach-Object { $_.Line }

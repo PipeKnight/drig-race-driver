@@ -498,6 +498,15 @@ the flashes (the bench logcat holds only the `grid` tag, so there is no kgsl lin
 it). Every build takes the quality's filter again (`shadow_layout::filter_mode`); `fast` stays a research switch.
 The phone gives back the ~4 heavy GPU ms (about 2 FPS cool).
 
+Halves (L25/L26, F1375): APK 0cf6b488 (4f0f9559, bundled profile), Donington bench, 200 s, 2 runs per arm, starts
+30–37 °C. `GRID_SHADOW_FILTER=world_tap` (filter 2: medium's single world tap, car smoothed) and `car_once`
+(filter 4: the car's disc once, world smoothed) each had one present stall ≥150 ms in two runs; default (filter 1)
+and `bevy` (filter 0) none. Neither half repeats `fast`'s rate, so the stalls need both halves together, or were
+never the shader. GPU median (`gpu_ms`): default 53.5/52.1, `world_tap` 46.8/46.8, `car_once` 48.0/48.1, `bevy`
+44.0/36.9; median FPS 17.7/18.3, 20.3/20.3, 19.4/19.8, 21.3/24.9. Absolute levels are about twice the GPU time of
+the 2026-11-25 logs (1a741c53: `gpu_ms` 21.9, `g_transp` 1.35; here `g_transp` 31–36): not explained, not bisected.
+Before a halve becomes a phone default it needs zoomed crops against filter 1 and a longer stall count.
+
 `-RenderHeight auto` on the phone (lean, 200 s, APK 28491de6): rows fall to 480 in the first 15 s and stay there
 (184 of 196 rows at 1026×480), so a player on auto gets the bench's fixed 480 (FPS 35.3, heavy GPU 25.39, the
 same as fixed-480 lean). Every step came from load and countdown hitches (frame_ms 45–75 with work_ms about 2),

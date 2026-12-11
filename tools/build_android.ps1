@@ -53,6 +53,9 @@ param(
     # build script reruns when JAVA_HOME changes, and that rerun makes every
     # Android crate built before it stale (docs/TOOLCHAIN.md "Build speed").
     [switch]$Clippy,
+    # -Priority: queue the build lock ahead of every ordinary waiter (Enter-BuildLock
+    # -Priority), for a phone run while the device is connected for a limited time.
+    [switch]$Priority,
     # -Event: the bundled event profile (push_android_data.ps1 -Event); a
     # non-default event adds -<event> to the APK name.
     [ValidateSet('donington', 'drift-nurburgring', 'washington')]
@@ -171,7 +174,7 @@ try {
     if (Test-Path -LiteralPath $jni) { Remove-Item -LiteralPath $jni -Recurse -Force }
     $started = Get-Date
     # One build at a time on this PC (tools/build_lock.ps1): cargo ndk and Gradle under one lock.
-    $lock = Enter-BuildLock -Purpose $(if ($Clippy) { 'build_android -Clippy' } elseif ($Player) { 'build_android -Player' } elseif ($Profile) { 'build_android -Profile' } else { 'build_android' }) -HoldMinutes 65  # 2 x 1617 s, the longest APK build (2026-11-23), plus the bundle check (F897)
+    $lock = Enter-BuildLock -Purpose $(if ($Clippy) { 'build_android -Clippy' } elseif ($Player) { 'build_android -Player' } elseif ($Profile) { 'build_android -Profile' } else { 'build_android' }) -HoldMinutes 65 -Priority:$Priority  # 2 x 1617 s, the longest APK build (2026-11-23), plus the bundle check (F897)
     # Without the seed a build dir compiles Bevy for aarch64 once per variant,
     # about 15 min each (docs/TOOLCHAIN.md, "Build and test cost").
     if (-not $NoSeed) {

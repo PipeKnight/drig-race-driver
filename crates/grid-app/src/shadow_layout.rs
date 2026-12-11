@@ -681,7 +681,9 @@ const LAYOUT_FETCH: &str = "fn fetch_directional_shadow(
 
 // 0: Bevy's filter; the original's with csm_smooth: 1 csm_wedge_shadow_1
 // (high), 2 csm_wedge_shadow_0 (medium: one centre tap per world cascade);
-// 3 fast [research]: medium's world tap, the car's disc once unsmoothed.
+// 3 fast [research]: medium's world tap, the car's disc once unsmoothed;
+// its halves for the phone A/B [research]: 2 at any quality is the world tap
+// alone, 4 the car's disc once alone (world smoothed).
 const GRID_FILTER: u32 = GRID_FILTER_VALUEu;
 // Scale of the original's disc radii (1: the original), and of the car's.
 const GRID_SOFT: f32 = GRID_SOFT_VALUE;
@@ -765,7 +767,7 @@ fn grid_cascade(
     }
     let array_index = i32((*light).depth_texture_base_index + cascade_index);
     let car = cascade_index == 0u;
-    if (!car && GRID_FILTER >= 2u) {
+    if (!car && (GRID_FILTER == 2u || GRID_FILTER == 3u)) {
         // The smooth of nine equal taps leaves the tap.
         return sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
     }
@@ -776,7 +778,7 @@ fn grid_cascade(
     }
     radius *= GRID_SOFT;
     let angle = dot(floor(frag_coord_xy), GRID_ANGLE_STEP);
-    if (GRID_FILTER == 3u) {
+    if (car && GRID_FILTER >= 3u) {
         // One kernel at the pixel's angle: 8 taps instead of 9 x 8.
         return grid_kernel(car, light_local.xy, light_local.z, array_index, angle, radius);
     }
@@ -853,16 +855,20 @@ const LAYOUT_IMPORT: &str = "sample_shadow_map, sample_shadow_map_pcss, sample_s
 /// 31a276ca: every phone run with it shows ~400 ms present stalls and flashing
 /// frames, none of the 118 runs with filter 1 do, so all builds take the
 /// quality's filter again. `GRID_SHADOW_FILTER=original` is that default.
+/// `world_tap` and `car_once` are the two halves of `fast` for the phone A/B
+/// that finds which one the driver stalls on (L25) [research].
 /// `GRID_SHADOW_SOFT` scales the disc radii and
 /// `GRID_SHADOW_CAR_SOFT` the car's again [research].
 /// `GRID_SHADOW_BIAS=bevy` keeps Bevy's depth and normal bias instead of the
 /// original's per-cascade depth offsets (comparisons).
 /// The baked `GRID_FILTER` for a `GRID_SHADOW_FILTER` value: 0 Bevy, 1 high's
-/// smoothed disc, 2 medium's world tap, 3 fast.
+/// smoothed disc, 2 medium's world tap, 3 fast, 4 the car's disc once.
 fn filter_mode(choice: &str, quality: Quality) -> u32 {
     match (choice, quality) {
         ("bevy", _) => 0,
         ("fast", _) => 3,
+        ("world_tap", _) => 2,
+        ("car_once", _) => 4,
         (_, Quality::Medium) => 2,
         (_, _) => 1,
     }
@@ -1065,6 +1071,8 @@ mod tests {
         assert_eq!(filter_mode("original", Quality::Medium), 2);
         assert_eq!(filter_mode("fast", Quality::High), 3);
         assert_eq!(filter_mode("bevy", Quality::High), 0);
+        assert_eq!(filter_mode("world_tap", Quality::Low), 2);
+        assert_eq!(filter_mode("car_once", Quality::Low), 4);
     }
 
     #[test]
