@@ -81,8 +81,18 @@ is type 3 too, with no clock scaling. `le_mans_series` stays a lap race
 ### 2.2 Clock [V]
 
 - All times are int64 µs. End = 24 h (0x908300(24,0,0,0)); scale = 24 h /
-  the event's real time limit (720 s → 120). The conversion of
-  `time_limit_seconds` / `minutes` into the limit was not traced [I: s × 1e6].
+  the event's real time limit (720 s → 120, 0x669700).
+- Free race (row 157, F1369): the start 0x4D4F40
+  reads the chosen `free_race_times.minutes` (getter 0x4D4C50 by the
+  option's id) and passes (time flag, value) through 0x67B790 to 0x646B70.
+  With the time flag set, 0x646B70 stores the limit as micros(minutes ×
+  60.0f) (0x908450: × 1e6 to int64) at record +0x10, and the laps at +8 as
+  the value only for the freestyle format (+0x4C == 4), otherwise 0
+  (unlimited). So the chosen minutes set the 24 Hours' length; laps are not
+  capped [V static]. The Broski readme's "always 24 minutes" is not what the
+  exe does (24 is one `free_race_times` entry). The career reads its event's
+  `time_limit_seconds` in 0x664C60 (around 0x664D0D) and keeps the event's
+  `num_laps` (8); where it stores the seconds was not traced.
 - The race clock (manager +0x28) starts on the `racestart` event (green
   light, 0x63E300 → 0x90DE60) and gains dt per manager update; it freezes at
   finalisation; a flashback restores it (0x90DEC0).
@@ -92,7 +102,8 @@ is type 3 too, with no clock scaling. `le_mans_series` stays a lap race
 ### 2.3 Laps, expiry, classification [V]
 
 - The gate handler 0x912170 records no finish in type 3; laps count up to
-  the event laps (8), unlimited for 0 or ≥ 52 (0x90E020: 50 and a flag).
+  the event laps (the career's 8; 0 in the free race), unlimited for 0 or
+  ≥ 52 (0x90E020: 50 and a flag).
 - At expiry the race ends at once (no last lap, no flag). Finalisation
   0x911F30 → 0x90F880 per car: when the human drove to the limit, every car
   still racing is classified (status 1) with time = the 24 h end. When the
@@ -179,13 +190,18 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   `CIRCUIT_SERIES`; `Event::prepare_on_grid` builds its field and grid as for
   the Le Mans Series.
 - grid-app: `[game] series = le_mans` makes the race time-limited
-  (`[drive] time_limit`, default 720 s; laps default 8, the cap); the
+  (`[drive] time_limit`, default 720 s; laps default 8, the career's cap);
+  the
   player's trial ends at the limit; `le_mans_event` keeps the clock, logs
   `drive_time_of_day` and `drive_lemans_result`, shows its own HUD line
   (clock, time remaining on the race clock, lights) and reorders the results
   by 0x4EC820 with the time on the race clock (the shared results table
   prints `1440:00.000`; the Class column comes from F413's `CarClasses`).
-  The event menu offers it (`Kind::LeMans`, `free_race_times` minutes).
+  The event menu offers it as the original's free race: `free_race_times`
+  minutes and no Laps row; it writes `laps = 52` (`UNLIMITED_LAPS`, the
+  original's laps 0, which `[drive] laps` does not accept) and `time_limit =
+  minutes × 60` (row 157). Before that it wrote 8 laps, which froze every
+  car's progress at 8 laps in races of an hour or more and broke the order.
 - Launcher `launchers/Play GRID Le Mans 24 Hours.cmd` (settings/le-mans-24.ini: DBR9,
   720 s, back of the GT1 group; no GRID_SERIES_EXPERIMENTAL since F420).
 - Row 58 points settled in F1347 (§2.7). AUTHORED: the clock while paused (the port's race time follows the simulation tick,

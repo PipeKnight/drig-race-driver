@@ -531,15 +531,22 @@ pub(crate) fn drive_tick(
                 if opponents.drivers[i - 1].removal_requested()
                     && opponents.standings.status(i) == Status::Racing
                 {
-                    opponents.standings.retire(i, Out::Wrecked);
+                    // A disqualified car (a final boundary, 0x5EBC90) stops
+                    // through the same retire drive: the car-state byte
+                    // +0xE3 is "status != 7" (0x401080) [V].
+                    let disqualified = opponents.multi.cars[i].disqualified();
+                    let out = if disqualified { Out::Disqualified } else { Out::Wrecked };
+                    opponents.standings.retire(i, out);
                     log_line!(
-                        "drive_ai_event version=1 segment={} tick={} car={i} retired=removal",
+                        "drive_ai_event version=1 segment={} tick={} car={i} retired=removal disqualified={}",
                         driving.segment,
-                        driving.runtime.ticks
+                        driving.runtime.ticks,
+                        u8::from(disqualified)
                     );
+                    let what = if disqualified { "disqualified" } else { "retired" };
                     driving
                         .notices
-                        .push(format!("{} retired", opponents.names[i]));
+                        .push(format!("{} {what}", opponents.names[i]));
                 }
             }
             if let Some(flags) = opponents.flags.as_mut() {

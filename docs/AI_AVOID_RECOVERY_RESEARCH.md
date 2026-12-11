@@ -469,7 +469,8 @@ The list is filled geometrically by the scan (0x783B20 → 0x7A45D0 [I that 0x7A
 
 ### 3.6 Others [V]
 
-- **is_terminally_damaged 0x777600** (type 18): own+0xE3 == 1.
+- **is_terminally_damaged 0x777600** (type 18): own+0xE3 == 1 (handling status != 7, set by
+  0x401080; docs/RESET_AND_RESPAWN_RESEARCH.md §9.3, F1369).
 - **lost_control 0x77ED50** (type 19):
   - +0xC = own speed, +0x10 = rtRetirementSpeed (cfg+0x478, XML 15) + 5;
   - fired if any of the 4 bytes from car vfunc +0x18 is 1 (per-wheel failure flags [I],

@@ -1,6 +1,6 @@
 address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00401000		func	crates/grid-tools/src/ai_pacing.rs:2 grid-tools::ai_pacing	docs/AI_MISTAKES_PACING_RESEARCH.md:40 ; docs/AI_CHOREOGRAPHER_PORT.md:69 ; docs/SPEECH_CAREER_PARAMETERS.md:58		[V]		not a function entry in the master analysis; choreographer (`ai/ai_choreographer.xml`, game code 0x401000-0x40C000) and
-0x00401080		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:341				damage component 3 (engine, also own+0x11C via 0x401080) = max(current,
+0x00401080	ai_car_state_update	func	crates/grid-tools/src/source_vehicle.rs grid-tools::source_vehicle::Runtime::not_running	docs/RESET_AND_RESPAWN_RESEARCH.md ; docs/AI_MISTAKES_PACING_RESEARCH.md:341	F1369	[V]		called from participant_record_state 0x406F50 (0x406F9A): record +0x11C = 0x99A4D0(3) engine temperature level; +0xE3 = 0x99A720(handling) = status != 7, the AI terminal byte; damage component 3 (engine, also own+0x11C via 0x401080) = max(current,
 0x00401100		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:339		[V]		not a function entry in the master analysis; Once per frame, 0x77B1F0 (called from 0x401100) sets own+0x120 = |sum| and own+0x130 =
 0x00401350		func	not ported	docs/DISCIPLINES.md:264		[I]		Detector permission +0x41 [I, partly traced]: true unless detector+0x48 ≠ 0 and 0x401350() and
 0x00401380		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:314				not a function entry in the master analysis; `EnableAIControl` messages (handler 0x401380 → AI 0x79E240).
@@ -69,7 +69,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0040B4F0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:65				not a function entry in the master analysis; 0xCAFC54 slot +0x18 = 0x40B4F0), filled through the virtual setter 0x40B640 (slot
 0x0040B640	adapter_set_failures	func	crates/grid-tools/src/ai_pacing.rs blow_tyre	docs/AI_MISTAKES_PACING_RESEARCH.md:65 ; docs/AI_MISTAKES_PACING_RESEARCH.md:422		[V]		not a function entry in the master analysis; 0xCAFC54 slot +0x18 = 0x40B4F0), filled through the virtual setter 0x40B640 (slot ; Car adapter slot +0x34: copies 4 failure bytes (wheel+0x7C) to adapter+0x254; called from 0x402D20 at 0x403701
 0x0040B700	ai_level	func	crates/grid-app/src/drift_event.rs:61 grid-app::drift_event::ai_level ; crates/grid-tools/src/drift.rs:375 grid-tools::drift::ai_level			[I]		`DifficultyBias` row [I: 0x40B700 returns the star level].
-0x0040B7A0	car_state_copy	func		docs/AI_MISTAKES_PACING_RESEARCH.md §1		[I]		copies car state incl. +0x14C record state (@0x40B8A8); copy ctor/assign
+0x0040B7A0	car_state_copy	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md §1 ; docs/RESET_AND_RESPAWN_RESEARCH.md §9.3	F1369	[I]		copies car state incl. +0x14C record state (@0x40B8A8); copy ctor/assign; copies the participant record into the AI car state +0xE0..+0x170
 0x0040BB00	remap_linear	func	crates/grid-tools/src/ai_driver.rs remap	docs/AI_DRIVER_RESEARCH.md:209 ; docs/AI_MISTAKES_PACING_RESEARCH.md:453 ; docs/AI_OVERTAKING_RESEARCH.md §6.1		[I]		pidPredictionMultiplierLow/HighSpeed −1/0.8)` (0x40BB00, clamped); ; remap(x, x0, x1, y0, y1) used for sep/sep2/mult
 0x0040C000		label	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:40 ; docs/AI_CHOREOGRAPHER_PORT.md:69		[V]		inside 0x0040BFD0; | Choreographer events (ai_choreographer.xml, 0x401000–0x40C000) | Mistakes (brake_lock, brake_spin, powerout_spin), tyre blow-outs, engine failures on AI ca...
 0x0040FD60		func	crates/grid-tools/src/ambience_audio.rs:346 grid-tools::ambience_audio (in spawn)	docs/AUDIO_RESEARCH.md:1847		[O]		0x40FD60: a free slot [I: the first].
@@ -750,6 +750,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D17D0	drift_best_combo_score	func	crates/grid-app/src/post_race.rs:1268 grid-app::post_race (in stat_page)	docs/RACE_HUD.md:975	F1094 F826	[D]		(0x4D17D0) through the same number formatter 0x4E3660, which
 0x004D1890		func	crates/grid-app/src/drift_event.rs:405 grid-app::drift_event (in board)	docs/DISCIPLINES.md:238	F362			The stats screen's count comes from 0x4D1890 (not traced); the
 0x004D27F0	tier_tile_unlocked	func	not ported	docs/CAREER_RESEARCH.md:798	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0
+0x004D4C50	free_race_minutes	func	not ported	docs/LE_MANS.md	F1369	[V]		getter of free_race_times.minutes by the option id
+0x004D4F40	free_race_start	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		free race start: reads the chosen minutes (0x4D4C50) and calls 0x67B790
 0x004D5420		func	not ported	docs/FLASHBACK.md:50		[D]		options 0x4D5420 and a career state 0x58ABC0) [D]:
 0x004D5730	results_driver_flag_file_string	func	not ported	docs/RACE_HUD.md:1154	F1080	[D]		localizes `first_name_string_id` and `surname_string_id`. `0x4D5730` resolves
 0x004D6300	is_team_mate	func	crates/grid-tools/src/career/state.rs:759 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499	F1134	[V]		mate (0x4D6300) and before the team takes a team mate (0x4DBE90;
@@ -1465,6 +1467,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00646320	virtual_race_new	func	crates/grid-tools/src/virtual_race.rs:236 grid-tools::virtual_race::new	docs/DISCIPLINES.md:466	F764	[V]	new	its set-up from the event (0x646320 free race, 0x646A90 career): the
 0x00646920		func	not ported	docs/VEHICLE_TUNING.md:45		[D]		Virtual set-up that reads event_track_pool / track_model_id and sets the civilian traffic switch +0x9E8.
 0x00646A90		func	crates/grid-tools/src/virtual_race.rs:10 grid-tools::virtual_race	docs/DISCIPLINES.md:466	F764	[V]		not a function entry in the master analysis; its set-up from the event (0x646320 free race, 0x646A90 career): the
+0x00646B70	free_race_length_setup	func	crates/grid-app/src/event_menu.rs grid-app::event_menu::le_mans_drive	docs/LE_MANS.md	F1369	[V]		(isTime, value, track): time limit +0x10 = micros(minutes x 60.0f); laps +8 = value for freestyle (+0x4C == 4), else 0 (unlimited)
 0x00647370	field_has_primary_team	func	crates/grid-tools/src/career/state.rs:814 grid-tools::career::state::update_guests	docs/CAREER_RESEARCH.md:697	F1134	[V]		one whose field had a car of a `primary_key` team (0x647370) marks
 0x006478E0		func	crates/grid-tools/src/career/rules.rs:155 grid-tools::career::rules	docs/CAREER_RESEARCH.md:200		[V]		Dense rank: equal points share a rank (0x6478E0) [V].
 0x00649320		func	crates/grid-tools/src/career/data.rs:320 grid-tools::career::data::Hireable	docs/CAREER_RESEARCH.md:386 ; docs/CAREER_SCREEN.md:230		[V]		candidate pool 0x662850, object 0x649320) [V]. The `team_mate` table is
@@ -2130,7 +2133,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00775E80		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:855				not a function entry in the master analysis; 0x799DE0, 0x797720, 0x78EE70, 0x774E80, 0x775E80 regions).
 0x00775EC0	car_state_ctor	func	not ported	docs/AI_DRIVER_PORT.md:150 ; docs/AI_MISTAKES_PACING_RESEARCH.md §1		[I]		The AI car state (class vtable 0xCAFC90, constructor 0x775EC0) is filled each tick by ; sets car state +0x14C = 3 (@0x775F89)
 0x00775FD0		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:336		[V]		+0x170) through 0x775FD0. Contacts are skipped when they are floor-like (normal y ≥ 0.1
-0x00776010	car_state_reset	func		docs/AI_MISTAKES_PACING_RESEARCH.md §1		[V]		resets car-state fields; +0x14C = 3, +0xE0..0xE2 = 1, unit basis vectors
+0x00776010	car_state_reset	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md §1 ; docs/RESET_AND_RESPAWN_RESEARCH.md §9.3	F1369	[V]		resets car-state fields; +0x14C = 3, +0xE0..0xE2 = 1, unit basis vectors; +0xE3 = 0
 0x00776100	race_status_ctor	func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:521		[V]		0x18-byte race status block (+2 finished, +3 retired)
 0x00776190		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:98				not a function entry in the master analysis; Type enumeration (0x776190, value/name pairs at 0xCF6FA0/0xCF6FA4, 16 entries): overtake 0,
 0x007762C0		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:135				not a function entry in the master analysis; | alongside | 0xCF9008 | 0x788E00 | 0x7762C0 (empty) | 0x7762D0 (empty) | 0x79C5A0 |
@@ -4485,6 +4488,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00B00000	neanim_ik_limb_solve	func	crates/grid-app/src/driver.rs:780 grid-app::driver::ik	docs/COCKPIT.md:354 ; docs/PHYSICAL_SCHEDULING.md:45	F631	[V]	driver_ik ik	not a function entry in the master analysis; The two-bone solver NeAnimIKLimb (0xB00000) with the flags GRID never
 0x00B008AB		func	not ported	docs/ANDROID_CPU.md:7				not a function entry in the master analysis; 1. Where the frame goes (lean default, APK b008ab / F928 bench)
 0x00B01ADC		func	not ported	docs/COCKPIT.md:361	F631	[V]		not a function entry in the master analysis; The description was checked by emulating every instruction of 0xB00000–0xB01ADC against a Python model: 150 random cases (in reach, out of reach, too close, ...
+0x00B04BC0	language_lookup	func	crates/grid-formats/src/language.rs grid-formats::language::Language::get	docs/CAREER_SCREEN.md	F1369	[V]		hash 0xB05E70, scan the bucket forward, strcmp 0xA66720, return the first matching id's text
+0x00B04ED0	language_table_build	func	not ported	docs/CAREER_SCREEN.md	F1369	[V]		builds the language hash table
+0x00B05370	language_load	func	not ported	docs/CAREER_SCREEN.md	F1369	[V]		loads a .lng file
+0x00B05E70	language_hash	func	not ported	docs/CAREER_SCREEN.md	F1369	[V]		h = h x mult + (signed char)c over the id; h % buckets
 0x00B07CA0	contact_list_push	func	not ported	docs/INDEX.md:219		[V]		[re/objdiff_pilot/neon/n17_contact_list_push.cpp](re/objdiff_pilot/neon/n17_contact_list_push.cpp) n17_contact_list_push.cpp — 0x00B07CA0: std::vector<Contac...
 0x00B08D30		func	not ported		F1168			Naming notes from workers (nothing renamed): CritSec vs CriticalSection; 0xA9BD70 and 0xB08D30 shared by the SmallString and CountedObject maps; str_copy ret...
 0x00B0AD10		func	not ported	docs/BOX_CONTACTS.md:188	F351	[D]		not a function entry in the master analysis; the one-field setter B0AD10, is referenced by no code or data (the chunk vtable

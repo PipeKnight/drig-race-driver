@@ -85,7 +85,9 @@ pub fn read(bytes: &[u8]) -> Result<Language> {
         let at = pairs_at + 12 + i * 8;
         let id = u32::from_be_bytes(pair[..4].try_into().unwrap()) as usize;
         let value = u32::from_be_bytes(pair[4..].try_into().unwrap()) as usize;
-        // Duplicate ids exist in the shipped tables; the first entry wins.
+        // Duplicate ids exist in the shipped tables; the first entry wins,
+        // as in the original's lookup 0xB04BC0, which scans the id's hash
+        // bucket forward and returns the first match [V].
         texts
             .entry(text(ids, id, at)?)
             .or_insert(text(texts_blob, value, at + 4)?);

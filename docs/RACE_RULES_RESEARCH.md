@@ -340,7 +340,8 @@ entry order; `grid_order` is not read.
 - [V, docs/AI_AVOID_RECOVERY_RESEARCH.md] AI cars retire through the AI `retire` behaviour:
   - damage above `damage_retirement_ratio`, or stuck for 20 s;
   - if they stand still when the race is finalised, they get state 3 (section 1).
-- [V, docs/RESET_AND_RESPAWN_RESEARCH.md §9] Terminal damage (AI car state +0xE3) moves the AI to
+- [V, docs/RESET_AND_RESPAWN_RESEARCH.md §9] Terminal damage (AI car state +0xE3: handling
+  status != 7, set by 0x401080, F1369) moves the AI to
   RacingStateRetire; its retire behaviour (score 23) brakes with no steer and requests removal below
   0.5 m/s. The entry stays in the race until finalisation.
 - Port (F755): the AI stops the same way; its removal request then retires it in the standings

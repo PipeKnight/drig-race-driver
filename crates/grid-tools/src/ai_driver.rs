@@ -2692,11 +2692,12 @@ pub struct View {
     /// No wheel touches the ground: car state +0xE2 is 0 (0x402D20 sets it
     /// to "fewer than four wheels without contact", 0x990FC0).
     pub airborne: bool,
-    /// The car is terminally damaged: handling status 3 or 4
-    /// ([`crate::source_vehicle::Runtime::terminal_wheel`]). The original's
-    /// AI car-state byte +0xE3 == 1, read by the retire test 0x784560 and the
-    /// racing-state transition 0x784870 (its setter is not traced; the
-    /// mapping to the handling status is [I]).
+    /// The car is out of the running: the original's AI car-state byte
+    /// +0xE3, read by the retire test 0x784560 and the racing-state
+    /// transition 0x784870. 0x401080 sets it every update to 0x99A720 of
+    /// the car's handling object, `status != 7`: terminal wheel damage,
+    /// a lost wheel, an engine failure or a disqualification [V]
+    /// ([`crate::source_vehicle::Runtime::not_running`]).
     pub terminal: bool,
 }
 
@@ -2723,7 +2724,7 @@ impl View {
             wheel_speeds: car.wheel_rolling_speeds(),
             driven: car.driven_wheels(),
             airborne: car.wheels_in_contact() == [false; 4],
-            terminal: car.terminal_wheel().is_some(),
+            terminal: car.not_running(),
         }
     }
 }

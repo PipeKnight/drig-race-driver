@@ -362,6 +362,7 @@ fn a_flipped_derby_car_is_disqualified_not_reset() {
         let mut car = Runtime::load(&root, &route, &stock, "slot_00", 200679).unwrap();
         let geometry = car.prepare_body_geometry(&root, &table).unwrap();
         let line = ResetLine::load(&root, &route).unwrap();
+        assert!(!car.not_running() && !crate::ai_driver::View::of(&car, [0.; 3]).terminal);
         car.set_pose_at_rest(flipped(car.pose()));
         let mut reset = PlayerReset {
             demolition: true,
@@ -381,6 +382,10 @@ fn a_flipped_derby_car_is_disqualified_not_reset() {
         }
         let tick = at.expect("the flipped derby car is disqualified");
         assert!(car.disqualified());
+        // The AI's car-state byte +0xE3 is "status != 7" (0x401080): an AI
+        // car disqualified here goes to its retire drive (row 157).
+        assert!(car.not_running() && car.terminal_wheel().is_none());
+        assert!(crate::ai_driver::View::of(&car, [0.; 3]).terminal);
         assert_eq!(reset.job, None);
         let pose = car.pose();
         assert!(pose[5] < 0.17, "still on its roof: {}", pose[5]);

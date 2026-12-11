@@ -253,6 +253,14 @@ impl Runtime {
     pub fn disqualified(&self) -> bool {
         self.state.car.owner.vehicle[0xd234 / 4] == 6
     }
+    /// The car is out of the running: its handling status +0x444 is not 7
+    /// (0x99A720 `[ecx+0x444] != 7`): terminal wheel damage (3), a lost
+    /// wheel (4), an engine failure (5, not ported) or a disqualification
+    /// (6). The original copies it into the AI car-state byte +0xE3 every
+    /// update (0x401080, from 0x406F50) [V].
+    pub fn not_running(&self) -> bool {
+        self.state.car.owner.vehicle[0xd234 / 4] != 7
+    }
     /// Whether the terminal damage is a lost wheel (status 4).
     pub fn lost_wheel(&self) -> bool {
         self.state.car.owner.vehicle[0xd234 / 4] == 4

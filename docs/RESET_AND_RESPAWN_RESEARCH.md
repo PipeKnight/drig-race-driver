@@ -483,8 +483,21 @@ between them does not activate it again.
   entry to reach the event laps, so a stopped AI blocks it; the race ends when the player
   finishes and finalisation 0x911F30 / 0x90FCD0 estimates or retires the others (cars below
   5 mph are retired).
-- No reader of req+0x38 was found (§7 item 3, §9.6). The setter of the car-state byte +0xE3 is
-  not traced either; the port maps it to handling status 3 or 4 (`terminal_wheel()`) [I].
+- No reader of req+0x38 was found (§7 item 3, §9.6).
+- The setter of the car-state byte +0xE3 (F1369, [V static]): participant_record_state
+  0x406F50 calls 0x401080 (at 0x406F9A), which writes the participant record's +0x11C (the
+  engine temperature level, 0x99A4D0(3)) and +0xE3 = 0x99A720(handling object), i.e.
+  `[handling+0x444] != 7`; 0x40B7A0 copies the record into the AI's car state (+0xE0..+0x170)
+  and 0x776010 initialises +0xE3 to 0. So "terminal" is any handling status other than running:
+  3 (terminal wheel damage), 4 (lost wheel), 5 (engine failure) and 6 (disqualified). The port
+  reads the same (`Runtime::not_running()`, `ai_driver::View::terminal`); until F1369 it took
+  only 3 and 4, so an AI disqualified at a final boundary (0x5EBC90) kept driving with its
+  controls disabled and never left the standings.
+- A heavily damaged AI whose status is still 7 keeps racing: the damage retirement (+0xD) waits
+  for the engine-failure gate, which only the choreographer's `blow_engine` event opens, and the
+  stuck retire waits while any racing car is within 100 m (§9.2). This is why totalled-looking
+  AI cars can stay on track in the original, more often with big fields (the Broski overhaul
+  readme's 20-car claim, row 157) [I for the field-size effect].
 - The physics side of terminal damage: status 3 sets +0x226C, which disables the controls,
   and the car rolls to rest (port: under 3 m/s within 4 s, the wheel-detach test).
 

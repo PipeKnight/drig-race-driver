@@ -1332,6 +1332,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !removed || standings.status(i) != Status::Racing {
                 continue;
             }
+            if car.disqualified() {
+                // A final boundary (0x5EBC90): the AI stops through its
+                // retire drive, the car-state byte +0xE3 being
+                // "status != 7" (0x401080) [V].
+                standings.retire(i, Out::Disqualified);
+                println!("retire tick={} car{i} reason=disqualified", multi.ticks);
+                continue;
+            }
             standings.retire(i, Out::Wrecked);
             if let Some(wheel) = car.terminal_wheel() {
                 // A lost wheel (status 4) names the wheel; the earlier wheel

@@ -556,8 +556,9 @@ impl Catalog {
                     stand_in_cars: stand_in,
                     default_laps: match kind {
                         Kind::Series => Some(3),
-                        // The career events' 8 laps cap the lap count [D].
-                        Kind::LeMans => Some(8),
+                        // The free race Le Mans is time only: 0x646B70 stores
+                        // the chosen minutes and laps 0 (unlimited) for every
+                        // format but freestyle [V]; see [`le_mans_drive`].
                         Kind::DriftBattle | Kind::DriftGp => Some(2),
                         // Western_states_D: 6 laps on both stadium routes [D].
                         Kind::Demolition => Some(6),
@@ -724,11 +725,7 @@ pub fn profile(kind: Kind, c: &Choice) -> String {
                 c.route,
                 c.car
             );
-            drive += &format!(
-                "laps = {}\ntime_limit = {}\n{field}",
-                c.laps,
-                c.minutes * 60
-            );
+            drive += &format!("{}{field}", le_mans_drive(c.minutes));
             AI
         }
         Kind::Demolition => {
@@ -1468,6 +1465,21 @@ pub fn menu_after(flags: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
 
 /// The menu's flags after a launcher's race: the launcher's, without its
 /// race profile (the menu reads its own saved choice).
+/// The `[drive]` length lines of a free race Le Mans of `minutes`: the
+/// original's free race start (0x4D4F40 → 0x67B790 → 0x646B70) stores
+/// `free_race_times.minutes` × 60 s as the race time limit and laps 0, which
+/// the race manager counts as unlimited (0x90E020) [V]. The career's 24 h
+/// events keep their `num_laps` 8 instead (`[drive] laps` default). The
+/// port's unlimited lap count is [`grid_tools::race::UNLIMITED_LAPS`]: laps
+/// 0 is not a valid `[drive] laps`.
+fn le_mans_drive(minutes: u32) -> String {
+    format!(
+        "laps = {}\ntime_limit = {}\n",
+        grid_tools::race::UNLIMITED_LAPS,
+        minutes * 60
+    )
+}
+
 pub(crate) fn launcher_menu_flags(args: &[String]) -> Vec<String> {
     let mut flags = forwarded_flags(args, false);
     // The player's window flags (the menu's window follows them).
@@ -3046,10 +3058,43 @@ env PATH=/x
                 want.time_limit = None;
                 menu.time_limit = None;
             }
+            if t.kind == Kind::LeMans {
+                // The launcher runs the career's 8-lap cap; the free race
+                // has no laps choice and counts laps without a cap.
+                assert_eq!(menu.laps, Some(grid_tools::race::UNLIMITED_LAPS), "{name}");
+                assert!(t.default_laps.is_none(), "{name}: no Laps row");
+                menu.laps = want.laps;
+            }
             assert_eq!(menu, want, "{name}");
             checked += 1;
         }
         assert!(checked >= 18, "{checked}");
+    }
+
+    /// Row 157 (claim 1): the free race Le Mans runs the chosen
+    /// `free_race_times` minutes with unlimited laps, as 0x646B70 sets it up
+    /// [V]. With the career's 8-lap cap a car past lap 8 would freeze at
+    /// 8 + fraction and fall behind a slower car still on lap 8.
+    #[test]
+    fn free_race_le_mans_runs_its_minutes_with_unlimited_laps() {
+        use grid_tools::race::{Standings, UNLIMITED_LAPS};
+        let choice = Choice {
+            key: "Le_Mans".into(),
+            route: route::LE_MANS.into(),
+            car: "dbr".into(),
+            minutes: 60,
+            ..Choice::default()
+        };
+        let s = parsed(&profile(Kind::LeMans, &choice));
+        assert_eq!(s.laps, Some(UNLIMITED_LAPS));
+        assert_eq!(s.time_limit, Some(3600.));
+        // 9.2 laps against 8.5 laps, an hour-long race.
+        let ahead = |laps| {
+            let s = Standings::on_loop(laps, 1000., &[9200., 8500.]).with_time_limit(3600.);
+            s.progress(0) > s.progress(1)
+        };
+        assert!(ahead(UNLIMITED_LAPS));
+        assert!(!ahead(8), "the capped count is the defect this avoids");
     }
 
     #[test]
