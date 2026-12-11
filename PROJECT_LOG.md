@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1371](log/F1371.md) | 2026-12-11 | Results screen names check |
+| [F1370](log/F1370.md) | 2026-12-11 | Career multi-round formats |
 | [F1369](log/F1369.md) | 2026-12-11 | Broski readme claims checked: Le Mans length, points label, totalled AI |
 | [F1368](log/F1368.md) | 2026-12-11 | Row 177: default output kept at auto, HRTF stutter from denormal tails, audio-thread load metric |
 | [F1367](log/F1367.md) | 2026-12-11 | Verify timed Race Day starts and trace the drift intro |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1314](log/F1314.md) | 2026-12-10 | Identify the exterior glass dust texture binding |
 | [F1313](log/F1313.md) | 2026-12-10 | Identify shell and glazing owners of the held cockpit shadow taps |
 | [F1312](log/F1312.md) | 2026-12-10 | Test the native cockpit shadow settings against the held roof leak |
-| [F1311](log/F1311.md) | 2026-12-10 | Measure wheel colour on registered triangle cohorts |
-| [F1310](log/F1310.md) | 2026-12-10 | Register native and port wheel samples by triangle |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

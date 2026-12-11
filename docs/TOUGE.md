@@ -159,6 +159,17 @@ After F406 all four races classify both cars:
 | 1 | 2:32.272, +1.696 | 2:28.320, +10.080 |
 | 4 | 3:05.232, +2.112 | 2:59.856, +8.864 |
 
+The career's touge and drift layouts (F1370; Skyline and Viper, CD01/BP01/DF01 and the characteristics, `local/r182-haruna/`). Both cars classify in every run; car contacts 0 except route 0 (44) and route 7 forwards (133):
+
+| Route | Forwards | Reverse |
+|---|---|---|
+| 0 | 1:25.472, +1.952 | no reverse grid |
+| 5 | 1:20.864, +2.512 | 1:22.560, +4.784 |
+| 6 | 1:21.696, +1.808 | 1:22.272, +4.496 |
+| 7 | 0:58.672, +2.032 | 0:55.488, +2.608 |
+
+Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
+
 Before F406, route 1 forwards ended with car 1 stopped after its first sector at (875.9, −803.4) and classified DNF at the tick limit. Both cars' runs had started (`Started` 0.16 s).
 
 Cars that finish drive on past the end of the road; terminal damage there happens after their finish.

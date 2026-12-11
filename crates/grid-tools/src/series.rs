@@ -85,11 +85,17 @@ pub fn is_le_mans_24(name: &str) -> bool {
 /// wrecks (Detroit 0/2, Washington 3/8, San Francisco 2) stay out. The career's head-to-head
 /// layouts were raced with their event cars (docs/CAREER_LOCATIONS.md):
 /// Washington route 0 (Viper; the Lacetti wrecks 1 km in) and Haruna
-/// routes 4 (787B) and 9 (350Z).
-pub const SURVEYED_ROUTES: [&str; 44] = [
+/// routes 4 (787B) and 9 (350Z). Haruna route 0 (one way) and routes
+/// 5/6/7 were raced with two cars for the career's touge and drift events
+/// (F1370).
+pub const SURVEYED_ROUTES: [&str; 48] = [
     "tracks/usa/washington/route_0",
     "tracks/japan/haruna/route_4",
     "tracks/japan/haruna/route_9",
+    "tracks/japan/haruna/route_0",
+    "tracks/japan/haruna/route_5",
+    "tracks/japan/haruna/route_6",
+    "tracks/japan/haruna/route_7",
     "tracks/usa/san_fran/route_1",
     "tracks/usa/san_fran/route_4",
     "tracks/usa/san_fran/route_5",
@@ -870,8 +876,9 @@ mod tests {
         // Yokohama (yoko_v1), Spa (spa_gp), Milan (milan_gp), Shibuya
         // (shib_drift_cir), San Francisco (san_francisco_gp) and Circuit de la
         // Sarthe (le_mans_circuit), plus the surveyed routes (F463) except
-        // the two Haruna roads, which are in no circuit pool.
-        assert_eq!(supported.len(), 26 + SURVEYED_ROUTES.len() - 2);
+        // the Haruna roads, which are in no circuit pool.
+        let haruna = SURVEYED_ROUTES.iter().filter(|r| r.starts_with("tracks/japan/haruna/")).count();
+        assert_eq!(supported.len(), 26 + SURVEYED_ROUTES.len() - haruna);
         for name in [
             "yoko_v1",
             "spa_gp",

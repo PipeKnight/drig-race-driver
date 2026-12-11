@@ -2089,7 +2089,14 @@ fn scene_app(
             &root,
             &route,
             &driving,
-            drift_format,
+            (
+                drift_format,
+                &drift_event::Rivals {
+                    count: profile.drift_rivals,
+                    base_result: profile.drift_base_result,
+                    names: opponent_names.clone().unwrap_or_default(),
+                },
+            ),
             trial_laps,
             &ai_characteristics,
             &ai_settings,

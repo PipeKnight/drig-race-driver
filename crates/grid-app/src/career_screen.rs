@@ -240,6 +240,96 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
     )
 }
 
+/// The event's format and the race row of a planned race (its layout).
+pub fn career_race<'a>(cat: &'a Catalogue, event_id: i32, next: &Planned) -> Option<(i32, &'a EventRace)> {
+    let event = cat.event(event_id)?;
+    let race = event.races.iter().find(|r| r.track_model_id == next.layout)?;
+    Some((event.competition_format_id, race))
+}
+
+/// `profile` with `key = value` in `[section]` (the old line dropped;
+/// `None` only drops it). A missing section is appended.
+fn set_key(profile: &str, section: &str, key: &str, value: Option<&str>) -> String {
+    let header = format!("[{section}]");
+    let mut out = String::new();
+    let mut current = String::new();
+    let mut placed = value.is_none();
+    for line in profile.lines() {
+        if line.starts_with('[') {
+            current = line.to_owned();
+        } else if current == header && line.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+        if line == header
+            && let Some(value) = value.filter(|_| !placed)
+        {
+            out.push_str(&format!("{key} = {value}\n"));
+            placed = true;
+        }
+    }
+    if let Some(value) = value.filter(|_| !placed) {
+        out.push_str(&format!("{header}\n{key} = {value}\n"));
+    }
+    out
+}
+
+/// A career race of another `competition_format` than `single_race`: the
+/// field profile set up the way the event menu sets up the discipline
+/// (`event_menu::profile`, docs/DISCIPLINES.md). `race` is the event's race
+/// row (its time limit and `base_result_list`); `seed` draws a Midnight
+/// Touge's direction.
+pub fn with_competition_format(profile: String, format: i32, race: &EventRace, seed: u32) -> String {
+    let set = |p: String, section: &str, key: &str, value: Option<&str>| set_key(&p, section, key, value);
+    // [D] the race's base_result_list, summed as 0x680CE0 sums a pool row's.
+    let base: i64 = race.base_results.iter().sum();
+    let base = (base > 0).then(|| base.to_string());
+    // A Drift GP or a freestyle runs the player alone: the field's other
+    // cars are virtual rivals named by `opponent_names` (no car models).
+    let solo = |p: String, discipline: &str| {
+        let rivals = p
+            .lines()
+            .find_map(|l| l.strip_prefix("opponents = "))
+            .unwrap_or("0")
+            .to_owned();
+        let p = set(p, "drive", "opponents", None);
+        let p = set(p, "drive", "grid_position", None);
+        let p = set(p, "game", "opponent_cars", None);
+        let p = set(p, "game", "opponent_liveries", None);
+        let p = set(p, "game", "teammate", None);
+        let p = set(p, "drive", "drift_rivals", Some(&rivals));
+        let p = set(p, "drive", "drift_base_result", base.as_deref());
+        set(p, "drive", "discipline", Some(discipline))
+    };
+    // A touge pair: the player behind the field's first car
+    // (`grid_position = back`).
+    let touge = |p: String| {
+        // The team mate drives only as that one opponent.
+        let mate = p.lines().find_map(|l| l.strip_prefix("teammate = ")).unwrap_or("0") == "1";
+        let p = set(p, "game", "teammate", Some(if mate { "1" } else { "0" }));
+        let p = set(p, "drive", "laps", Some("1"));
+        let p = set(p, "drive", "opponents", Some("1"));
+        let p = set(p, "drive", "grid_position", Some("back"));
+        set(p, "ai", "catchup", Some("touge"))
+    };
+    match format {
+        2 => set(profile, "drive", "discipline", Some("demolition_derby")),
+        3 => set(profile, "drive", "discipline", Some("drift_battle")),
+        4 => solo(profile, "drift_grand_prix"),
+        5 => {
+            let p = set(profile, "drive", "laps", None);
+            let p = set(p, "drive", "time_limit", Some(&race.time_limit_seconds.to_string()));
+            solo(p, "drift_freestyle")
+        }
+        6 => set(touge(profile), "drive", "discipline", Some("pro_touge")),
+        // [I] the original draws the direction (StateMidnightTouge: 2 →
+        // reverse, 3 → forwards; docs/TOUGE.md); AUTHORED seeded draw.
+        7 => set(touge(profile), "game", "subroute", Some(if seed & 1 == 1 { "1" } else { "0" })),
+        _ => profile,
+    }
+}
+
 /// The liveries mods add to the catalogue's car models
 /// ([`grid_formats::game_fs::extra_liveries`] whose package resolves, as the
 /// event menu lists them).
@@ -319,15 +409,19 @@ pub fn offers(
     for event in cat.events.values() {
         if !career.event_open(cat, event.id)
             || event.use_lemans_selection && event.head_to_head
-            || event.competition_format_id != 1
             || event.num_competitions < 1
         {
             continue;
         }
+        // Every format the port runs (row 182): the event menu's rule of
+        // routes per discipline decides the layouts.
+        let Some(kind) = crate::event_menu::Kind::from_competition_format(event.competition_format_id) else {
+            continue;
+        };
         let mut field_cars: Vec<String> = Vec::new();
         for v in &event.vehicles {
             if let Some(vehicle) = cat.vehicles.get(v)
-                && grid_tools::series::RACEABLE.contains(&vehicle.stem.as_str())
+                && crate::event_menu::runs_car(kind, &vehicle.stem)
                 && exists(&format!("cars/{}", vehicle.stem))
                 && !field_cars.contains(&vehicle.stem)
             {
@@ -345,24 +439,40 @@ pub fn offers(
         let Some(car) = field_cars.iter().find(|s| owned(s)).or(field_cars.first()).cloned() else {
             continue;
         };
+        // AUTHORED: the pool is cut to the layouts the port runs before the
+        // draw, so an event whose pool holds enough of them is offered on
+        // those (the original draws from the whole pool). An event with too
+        // few runnable layouts is not offered (no substitute layout).
+        let runnable: Vec<EventRace> = event
+            .races
+            .iter()
+            .filter(|r| match kind {
+                // A freestyle is one timed run.
+                crate::event_menu::Kind::Freestyle => r.time_limit_seconds > 0,
+                _ => r.laps > 0 && (r.time_limit_seconds == 0 || lemans_series(cat, event) == Some(LE_MANS_24)),
+            })
+            .filter(|r| {
+                routes
+                    .get(&r.track_model_id)
+                    .is_some_and(|route| crate::event_menu::supported(kind, route) && exists(route))
+            })
+            .cloned()
+            .collect();
         // The original's draw [V 0x67BC80]: by order_index on a first entry,
         // by the races driven per layout afterwards; venues first. [I] An
         // event counts as completed once it has been paid.
         let drawn = grid_tools::career::field::draw_races(
             cat,
-            &event.races,
+            &runnable,
             event.num_competitions as usize,
             !career.event_results.contains_key(&event.id),
             &career.layout_races,
         );
-        // AUTHORED: an event whose drawn races the port cannot run all is
-        // not offered (no substitute layout).
         let races: Vec<(EventRace, String)> = drawn
             .into_iter()
-            .filter(|r| r.laps > 0 && (r.time_limit_seconds == 0 || lemans_series(cat, event) == Some(LE_MANS_24)))
             .filter_map(|r| {
                 let route = routes.get(&r.track_model_id)?.clone();
-                (surveyed(&route) && exists(&route)).then_some((r, route))
+                Some((r, route))
             })
             .collect();
         if races.len() < event.num_competitions as usize {
@@ -1418,6 +1528,13 @@ pub fn race_out(
     }
 }
 
+/// The discipline resources `write_result` classifies by.
+type DisciplineEvents<'w> = (
+    Option<Res<'w, crate::drift_event::DriftEvent>>,
+    Option<Res<'w, crate::touge_event::TougeEvent>>,
+    Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
+);
+
 /// Writes the result when the race accepts its classification, at fade start
 /// (the process supervisor can start the destination before this race exits)
 /// or at AppExit without a fade. Once.
@@ -1431,6 +1548,7 @@ pub fn write_result(
     trial: Option<Res<crate::time_trial::Trial>>,
     top: Option<Res<TopSpeed>>,
     flashback: Option<Res<crate::flashback::Flashback>>,
+    (drift, touge, le_mans): DisciplineEvents,
 ) {
     let codes = [CAREER_NEXT_ROUND as u8, crate::event_menu::BACK_TO_MENU as u8, CAREER_RETIRE_EVENT as u8];
     let exiting = exits.read().find_map(|e| codes.into_iter().find(|code| *e == AppExit::from_code(*code)));
@@ -1451,7 +1569,14 @@ pub fn write_result(
         }
         return;
     }
-    let rows = crate::post_race::table(&driving, trial.as_deref());
+    // The results screen's order: drift scores, touge and Le Mans rules.
+    let rows = crate::post_race::classification(
+        &driving,
+        trial.as_deref(),
+        drift.as_deref(),
+        touge.as_deref(),
+        le_mans.as_deref(),
+    );
     let fb = flashback.map(|f| Flashbacks {
         used: f.manager.used,
         maximum: f.manager.maximum,
@@ -3482,7 +3607,17 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
         // A test offer runs solo (AUTHORED).
         race_profile(&e.car, &e.field_cars, next, offer.is_some_and(grid_tools::career::rules::is_test_offer))
     } else {
-        field_profile(&e.field, next, career.team_mate.as_ref().map(|t| t.driver_id))
+        let profile = field_profile(&e.field, next, career.team_mate.as_ref().map(|t| t.driver_id));
+        match career_race(cat, e.event_id, next) {
+            Some((format, race)) => {
+                // AUTHORED: the clock draws a Midnight Touge's direction.
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.subsec_nanos() >> 10);
+                with_competition_format(profile, format, race, seed)
+            }
+            None => profile,
+        }
     };
     let points = event_points(cat, e);
     if let Some(points) = &points {
@@ -5950,5 +6085,163 @@ speech_event_wins = 0
         assert_eq!(s.career.season_number, 2);
         assert_eq!(s.landing(Page::Home), Page::Home);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every career event on the purchased data is offered once its tier
+    /// and head-to-head are open (row 182: the multi-round formats run
+    /// through the shared career path), and every planned race's profile
+    /// loads with its format's discipline.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_career_event_is_offered_with_its_discipline() {
+        let (cat, routes, root) = catalogue();
+        let exists = |p: &str| grid_formats::game_fs::exists(root.join(p));
+        let mut c = new_career(&cat);
+        c.add_money(&cat, cat.start_money);
+        c.reputation = [2_000_000; 5];
+        c.head_to_heads = cat.events.values().filter(|e| e.head_to_head).map(|e| e.id).collect();
+        // The Le Mans 24 tiers open while Le Mans is pending (four counted
+        // entries, not refused).
+        let mut pending = c.clone();
+        pending.season = vec![grid_tools::career::state::SeasonEntry::Event(0); 4];
+        let mut offered: BTreeMap<i32, Offer> =
+            offers(&cat, &c, &routes, &Labels::default(), exists).into_iter().map(|o| (o.event_id, o)).collect();
+        for o in offers(&cat, &pending, &routes, &Labels::default(), exists) {
+            offered.entry(o.event_id).or_insert(o);
+        }
+        // Le Mans selection head-to-heads are the Le Mans tier's rival
+        // pairings, run through the Le Mans selection (docs/LE_MANS.md).
+        // The events of no career tier are the front end's other modes
+        // (garage, network, test drive, free race; CAREER_RESEARCH §1.3).
+        let career_events: Vec<_> = cat
+            .events
+            .values()
+            .filter(|e| !(e.use_lemans_selection && e.head_to_head) && cat.tier(e.tier_id).is_some())
+            .collect();
+        // An event left out must lack runnable layouts for its races: fewer
+        // pool layouts that its discipline runs than races (the layouts the
+        // port does not load or the AI does not finish, FIDELITY_BACKLOG
+        // rows 41 and 82).
+        let mut short = Vec::new();
+        for e in &career_events {
+            if offered.contains_key(&e.id) {
+                continue;
+            }
+            let kind = crate::event_menu::Kind::from_competition_format(e.competition_format_id)
+                .unwrap_or_else(|| panic!("event {} format {}", e.id, e.competition_format_id));
+            let runnable: std::collections::BTreeSet<&str> = e
+                .races
+                .iter()
+                .filter_map(|r| routes.get(&r.track_model_id))
+                .filter(|route| crate::event_menu::supported(kind, route) && exists(route))
+                .map(String::as_str)
+                .collect();
+            let cars = e.vehicles.iter().filter_map(|v| cat.vehicles.get(v)).any(|v| {
+                crate::event_menu::runs_car(kind, &v.stem) && exists(&format!("cars/{}", v.stem))
+            });
+            assert!(cars, "event {} {}: no car of its field runs", e.id, e.name);
+            assert!(
+                runnable.len() < e.num_competitions as usize,
+                "event {} {} not offered with {} runnable layouts for {} races",
+                e.id,
+                e.name,
+                runnable.len(),
+                e.num_competitions
+            );
+            short.push((e.id, e.name.as_str(), runnable.len(), e.num_competitions));
+        }
+        eprintln!("career events {} offered {} short of layouts {short:?}", career_events.len(), offered.len());
+        assert_eq!(offered.len() + short.len(), career_events.len());
+        let mut formats = BTreeMap::<i32, usize>::new();
+        for o in offered.values() {
+            let event = cat.event(o.event_id).unwrap();
+            *formats.entry(event.competition_format_id).or_default() += 1;
+            if event.use_lemans_selection {
+                continue;
+            }
+            let (field, planned) =
+                career_plan(&cat, &c, grid_tools::career::field::Entry::Event(o.event_id), &o.car, 0, &o.races, exists, 1);
+            assert_eq!(planned.len(), event.num_competitions as usize, "event {}", o.event_id);
+            for r in &planned {
+                let (format, race) = career_race(&cat, o.event_id, r).unwrap();
+                let profile = with_competition_format(field_profile(&field, r, None), format, race, 1);
+                let mut s = crate::settings::Settings::new();
+                s.apply(&profile, Path::new(".")).unwrap_or_else(|e| panic!("event {}: {e}\n{profile}", o.event_id));
+                let expected = match format {
+                    2 => Some("demolition_derby"),
+                    3 => Some("drift_battle"),
+                    4 => Some("drift_grand_prix"),
+                    5 => Some("drift_freestyle"),
+                    6 => Some("pro_touge"),
+                    _ => None,
+                };
+                assert_eq!(s.discipline.as_deref(), expected, "event {} format {format}", o.event_id);
+                match format {
+                    4 | 5 => {
+                        assert_eq!((s.opponents, s.grid_position), (None, None), "event {}", o.event_id);
+                        assert_eq!(s.drift_rivals, Some(r.cars.len()), "event {}", o.event_id);
+                        assert!(s.drift_base_result.is_some(), "event {}: base_result_list", o.event_id);
+                        assert_eq!(s.time_limit.is_some(), format == 5);
+                    }
+                    6 | 7 => {
+                        assert_eq!((s.opponents, s.laps), (Some(1), Some(1)), "event {}", o.event_id);
+                        assert_eq!(s.subroute.is_some(), format == 7);
+                    }
+                    _ => assert_eq!(s.opponents, Some(r.cars.len()), "event {}", o.event_id),
+                }
+            }
+        }
+        eprintln!("offered by format: {formats:?}");
+    }
+
+    /// The format lines of a career race (row 182): a Drift GP and a
+    /// freestyle run the player alone with the field as named virtual
+    /// rivals, a touge pair one opponent from the back.
+    #[test]
+    fn competition_formats_set_up_the_discipline() {
+        let field: Vec<FieldEntry> = (0..4)
+            .map(|k| FieldEntry {
+                entrant: if k == 0 { Entrant::Player } else { Entrant::Ai { driver: k, team: k } },
+                stem: "s15".into(),
+                livery: 2,
+                name: format!("Driver {k}"),
+            })
+            .collect();
+        let planned = Planned { route: "tracks/japan/haruna/route_1".into(), laps: 2, slot: 1, layout: 5, cars: vec![2, 1, 3] };
+        let race = EventRace {
+            id: 1,
+            track_model_id: 5,
+            laps: 2,
+            time_limit_seconds: 90,
+            order_index: 0,
+            player_grid_position_base: 0,
+            player_grid_position_range: 0,
+            base_results: vec![1_000, 148],
+        };
+        let load = |format: i32, seed: u32| {
+            let mut s = crate::settings::Settings::new();
+            s.apply(&with_competition_format(field_profile(&field, &planned, None), format, &race, seed), Path::new("."))
+                .unwrap();
+            s
+        };
+        let race_profile = load(1, 0);
+        assert_eq!((race_profile.discipline, race_profile.opponents), (None, Some(3)));
+        let gp = load(4, 0);
+        assert_eq!(gp.discipline.as_deref(), Some("drift_grand_prix"));
+        assert_eq!((gp.opponents, gp.grid_position, gp.drift_rivals), (None, None, Some(3)));
+        assert_eq!((gp.laps, gp.drift_base_result), (Some(2), Some(1_148.)));
+        assert_eq!(gp.opponent_names.as_deref().map(|n| n[0].as_str()), Some("Driver 2"));
+        let freestyle = load(5, 0);
+        assert_eq!(freestyle.discipline.as_deref(), Some("drift_freestyle"));
+        assert_eq!((freestyle.laps, freestyle.time_limit), (None, Some(90.)));
+        let pro = load(6, 0);
+        assert_eq!(pro.discipline.as_deref(), Some("pro_touge"));
+        assert_eq!((pro.laps, pro.opponents, pro.grid_position), (Some(1), Some(1), None));
+        assert_eq!(pro.grid_option, crate::settings::GridOption::parse("back"));
+        let (down, up) = (load(7, 0), load(7, 1));
+        assert_eq!((down.discipline, down.subroute, up.subroute), (None, Some(0), Some(1)));
+        assert_eq!(down.opponents, Some(1));
+        assert_eq!(load(2, 0).discipline.as_deref(), Some("demolition_derby"));
+        assert_eq!(load(3, 0).discipline.as_deref(), Some("drift_battle"));
     }
 }

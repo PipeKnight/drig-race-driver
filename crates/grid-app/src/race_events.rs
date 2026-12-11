@@ -11,7 +11,7 @@ pub(crate) fn install_race_events(
     root: &Path,
     route: &Route,
     driving: &Driving,
-    drift_format: Option<grid_tools::virtual_race::Format>,
+    (drift_format, rivals): (Option<grid_tools::virtual_race::Format>, &drift_event::Rivals),
     trial_laps: Option<u32>,
     ai_characteristics: &Option<PathBuf>,
     ai_settings: &grid_tools::ai_pacing::Settings,
@@ -32,7 +32,8 @@ pub(crate) fn install_race_events(
             Some(path) => grid_tools::ai_driver::read_characteristics(&grid_formats::game_fs::read_to_string(path)?)?,
             None => Vec::new(),
         };
-        let performances: Vec<f32> = (0..12)
+        // Up to 20 cars: a career field as virtual rivals.
+        let performances: Vec<f32> = (0..20)
             .map(|k| {
                 characteristics
                     .get(k % characteristics.len().max(1))
@@ -48,6 +49,7 @@ pub(crate) fn install_race_events(
             (format, cars, trial_laps.unwrap_or(1)),
             ai_settings.difficulty,
             &performances,
+            rivals,
         )?;
         if let Some(mut post) = app.world_mut().get_resource_mut::<post_race::PostRace>() {
             post.drift = true;

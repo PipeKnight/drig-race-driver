@@ -37,8 +37,17 @@ pub const SAN_FRANCISCO: &str = "tracks/usa/san_fran/route_0";
 pub const HARUNA: &str = "tracks/japan/haruna/route_1";
 /// The Haruna roads raced both ways, solo and with two cars: route 1, and
 /// the career head-to-heads' route 4 (`haruna_leg_top_mid`, 6.27 km) and
-/// route 9 (`haruna_ill_all`, 8.64 km) (docs/CAREER_LOCATIONS.md).
-pub const HARUNA_RACED: [&str; 3] = [HARUNA, "tracks/japan/haruna/route_4", "tracks/japan/haruna/route_9"];
+/// route 9 (`haruna_ill_all`, 8.64 km) (docs/CAREER_LOCATIONS.md), and
+/// the career touges' routes 5, 6 and 7 (two cars both ways,
+/// F1370; docs/TOUGE.md §4).
+pub const HARUNA_RACED: [&str; 6] = [
+    HARUNA,
+    "tracks/japan/haruna/route_4",
+    "tracks/japan/haruna/route_9",
+    "tracks/japan/haruna/route_5",
+    "tracks/japan/haruna/route_6",
+    "tracks/japan/haruna/route_7",
+];
 /// The Demolition Derby stadium (`detroit_stad_L`, 2.6 km figure of eight)
 /// and its short variant (`detroit_stad_s`, route 9) (docs/DEMOLITION_DERBY.md).
 pub const DETROIT_STADIUM: &str = "tracks/usa/detroit/route_8";

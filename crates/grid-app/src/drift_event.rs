@@ -45,6 +45,9 @@ pub(crate) struct DriftEvent {
     solo: Option<Solo>,
     /// AI difficulty level for the drift bias (`DifficultyBias`).
     ai_level: usize,
+    /// The names of the cars after the player (`[game] opponent_names`):
+    /// a career Drift GP's virtual rivals are the event's drivers.
+    names: Vec<String>,
     segment: u64,
     last_tick: u64,
 }
@@ -86,6 +89,7 @@ impl DriftEvent {
             flag_boxes: None,
             solo: None,
             ai_level,
+            names: Vec::new(),
             segment: 0,
             last_tick: 0,
         };
@@ -163,9 +167,21 @@ impl DriftEvent {
     }
 }
 
+/// A drift event's virtual rivals as the profile sets them (a career
+/// event): their count, the race's base result and the names of the cars
+/// after the player (`[drive] drift_rivals`, `drift_base_result`,
+/// `[game] opponent_names`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Rivals {
+    pub count: Option<usize>,
+    pub base_result: Option<f32>,
+    pub names: Vec<String>,
+}
+
 /// Loads `drift.xml`, the route's close-drift flags and the virtual race of
 /// the route's free-race pool row. `cars` are on the track; a Drift GP adds
-/// the pool's other cars as virtual rivals and runs the player alone.
+/// the pool's other cars as virtual rivals and runs the player alone. A
+/// career event's `rivals` replace the pool's count and base result.
 pub(crate) fn install(
     app: &mut App,
     root: &std::path::Path,
@@ -173,16 +189,33 @@ pub(crate) fn install(
     (format, cars, laps): (Format, usize, u32),
     ai_difficulty: f32,
     performances: &[f32],
+    rivals: &Rivals,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut settings = Settings::load(root)?;
     // [V] the drift_freestyle race setup sets settings +0x1C8 (0x5F8705).
     settings.ignore_progress = format == Format::DriftFreestyle;
     let flags = grid_tools::drift::close_drift_flags(root, route)?;
-    let pool = grid_tools::virtual_race::drift_pool(format, route.path());
+    let free = grid_tools::virtual_race::drift_pool(format, route.path());
+    // A career race's base result (0x646A90 sums the event pool row's list
+    // the way 0x646320 sums the free-race row's).
+    let career = rivals.base_result.map(|base_result| grid_tools::virtual_race::Pool {
+        base_result,
+        ..free.copied().unwrap_or(grid_tools::virtual_race::Pool {
+            format,
+            route: "",
+            max_cars: 1,
+            base_result,
+        })
+    });
+    let pool = career.as_ref().or(free);
     let level = ai_level(ai_difficulty);
-    // [D] free-race pools: up to 8 cars in a battle, 2 in most Drift GPs.
-    let rivals = match format {
-        Format::DriftGrandPrix => pool.map_or(1, |p| p.max_cars as usize).saturating_sub(1),
+    // [D] free-race pools: up to 8 cars in a battle, 2 in most Drift GPs;
+    // a career event names its rivals (the field's cars).
+    let names = rivals.names.clone();
+    let rivals = match (format, rivals.count) {
+        (Format::DriftBattle, _) => 0,
+        (_, Some(n)) => n,
+        (Format::DriftGrandPrix, None) => pool.map_or(1, |p| p.max_cars as usize).saturating_sub(1),
         _ => 0,
     };
     // AUTHORED seed (the original seeds its generator from the clock).
@@ -195,6 +228,7 @@ pub(crate) fn install(
         pool.map(|p| p.base_result)
     );
     let mut event = DriftEvent::new(settings, flags, (format, cars, rivals), laps, level, race);
+    event.names = names;
     for (p, &v) in event.performances.iter_mut().zip(performances) {
         *p = v;
     }
@@ -430,9 +464,10 @@ impl DriftEvent {
     ) -> Vec<crate::post_race::Row> {
         if let Some(player) = rows.iter().find(|r| r.car == 0).cloned() {
             for car in self.cars..self.entries.len() {
+                let name = self.names.get(car - 1).filter(|n| !n.is_empty()).cloned();
                 rows.push(crate::post_race::Row {
                     car,
-                    name: format!("AI {car}"),
+                    name: name.unwrap_or_else(|| format!("AI {car}")),
                     time: crate::post_race::Cell::Running,
                     estimated: false,
                     best: None,

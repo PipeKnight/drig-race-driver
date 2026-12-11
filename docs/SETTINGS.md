@@ -37,6 +37,8 @@ Grammar:
 | | `grid_position` | `front`, `middle`, `back` or `random` (the original's Race Options choice, docs/SCREEN_FLOW.md §3), `0` (pole, default) or 1..opponents+1 | `--grid-position` |
 | | `ai_characteristics` | private TSV; **used only when the file exists** | `--ai-characteristics` (must exist) |
 | | `discipline` | `race` (default) or `drift_battle` (needs `laps` and `opponents`; [DISCIPLINES.md](DISCIPLINES.md)) | `--discipline` |
+| | `drift_rivals` | a Drift GP or freestyle's virtual rivals, 1..20 (written by the career, row 182; default: the route's free-race pool) | – |
+| | `drift_base_result` | the base result of those rivals' estimates, > 0 (the career race's `base_results` sum; default: the pool's) | – |
 | `[private]` | `body_contacts` | `derive`, a CD01 path, or `off` | `--body-contacts PATH\|derive` |
 | | `body_events` | `derive`, a BP01 path, or `off` | `--body-events PATH\|derive` |
 | | `deformation` | `derive`, a DF01 path, or `off` | `--deformation PATH\|derive` |

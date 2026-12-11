@@ -777,6 +777,13 @@ pre-results scene, or on the grid) was not traced.
   freestyle (5) and the touge formats (6, 7). Career events by format: 58 single race, 5 Drift
   GP, 3 drift battle, 2 pro touge, 1 midnight touge, 1 demolition, 1 drift freestyle. Backlog
   row 182 carries that gap.
+- **Row 182 ported (F1370).** The career now offers these formats
+  through the free-race disciplines (CAREER_SCREEN "Career profiles by format"). A career Drift
+  GP or freestyle takes the event's drivers as its virtual rivals: up to 20 cars, named on the
+  results screen. Their base result is the sum of the race's `base_results`, in place of the
+  route's free-race pool. Settings: `[drive] drift_rivals` and `drift_base_result` (SETTINGS).
+  62 of the 65 career events are offered; Lng_Beach_battle, pro_am_drift_bat and
+  prototype_series lack runnable layouts (Washington route_3/8, Detroit route_0; rows 41, 82).
 - [D flow.bin] Pre-race, in career and free race: `c_pre_drift_gp_place_vehicles`
   (`state_drift_gp_pre_results`, StateDriftGPPreResults) places the cars, then
   `c_pre_drift_intro_audio_start`. Post-race: `c_post_drift_gp_set_audio_intro` (Intro audio
@@ -804,6 +811,29 @@ pre-results scene, or on the grid) was not traced.
   belong to the career GP of row 182. [O] No file of the installation other than grid.exe holds
   the cue names as text (packed or hashed), so the sounds are not located. Where the parked
   rival cars stand was not traced.
+- **Car placement traced (F1370) [D static].** StateDriftGPPreResults
+  (name 0xCDE28C, type 0xE5CCC8 registered at 0xC752F0, vtable 0xCD9A10, factory 0x5AA560) has
+  one own method, slot 3 = 0x58B460 (enter, after the base transition enter 0x479F60):
+  - it takes the current event (mode object 0x640020, vfunc +0x80) and walks a nested list of it
+    (outer count/get vfuncs +0x24/+0x28, inner +0x5C/+0x60), keeping the last entry whose +0x1C
+    is not 2 [I: the event's drivers, 2 = the player];
+  - it then calls 0x5C54D0(entry, 0) on the race-intro object.
+- 0x5C54D0 [D]:
+  - with argument 0 it acts only when the current event's +0x38 +0x10 is 3 (vfunc +0x84 then +0x7C);
+  - it finds the car whose driver (+0x68) is that entry (0x9AD030 count, 0x9EE370 car by index);
+  - it calls `select_race_grid_group` 0x914560(5, 0, 0, 1);
+  - it places the player's car (0x9EE380(0)) in slot 0 (0x915AB0) and the found car in slot 1.
+- Grid group type 5 is `drift_intro` in the start-type table 0xD0E3E0 (1 `start_standing`,
+  2 `start_rolling`, 3 `start_test_drive`, 4 `start_midnight_touge`, 5 `drift_intro`).
+- [D data] 84 of the 97 shipped `grids.pssg` hold a `grid_drift_intro_*` group, on every drift
+  location (Haruna, Okutama, Shibuya, Yokohama, Washington, Long Beach, Detroit and others). So
+  the rival's "waiting spot" is slot 1 of that group, beside the player in slot 0. The same state
+  runs before the race (`c_pre_drift_gp_place_vehicles`) and after it, so the intro and the
+  results scene stage the player and one rival on these two slots.
+- Of the StatePostRaceMoveCamera states, only `ko_screen_camera_instant` sets
+  `use_drift_slots`, so the generic Results camera does not use this group.
+- Not ported: the virtual rivals have no car to park, and the scene's own methods
+  (StateRaceIntroDrift slots other than 3, from 0x5AD5F0) are not decompiled.
 - [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 

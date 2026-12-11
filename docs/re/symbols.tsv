@@ -1064,9 +1064,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005A3FD0		func	not ported	docs/FRONT_END_FLOW.md:567		[V]		not a function entry in the master analysis; [V] `StateLoading` (vtable 0xCD8D60, GetType 0x5A3FD0):
 0x005A3FE0		func	not ported	docs/FRONT_END_FLOW.md:519		[V]		not a function entry in the master analysis; [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
 0x005A42B0		func	not ported	docs/DISCIPLINES.md:247 ; docs/RESET_AND_RESPAWN_RESEARCH.md:508				0x65F250, 0x5A42B0) with the Settings object at +8 (vtable 0xCEA030: 0x697D60, the parser 0x62FAE0,
+0x005A4850	StateDriftGPPreResults_type	func	not ported	docs/DISCIPLINES.md	F1370	[D]		Vtable slot 0: returns the type 0xE5CCC8.
 0x005A5630	MovePauseWorldToCamera_Build	func	not ported	docs/RACE_HUD.md:831				of the pause world; 0x5A5630 builds `MovePauseWorldToCamera`, dispatched by 0x4ED780; 0x4DCDF0
 0x005A5990		func	not ported	docs/RACE_HUD.md:505	F763	[D]		not a function entry in the master analysis; Wreck-screen delay [D]: `StateTerminalDamageDelay` (vtable 0xCDA548; 0x5A5990 is only a shared
 0x005A8C10		func	not ported	docs/FRONT_END_FLOW.md:594	F1121	[V]		[V] Main's `career` link enters `StateIsFirstCareerRace`. Its factory `0x5A8C10`
+0x005AA560	StateDriftGPPreResults_create	func	not ported	docs/DISCIPLINES.md	F1370	[D]		Factory: allocates 0x50 bytes and stores vtable 0xCD9A10.
 0x005AB610		func	not ported		F763			Wreck delay: `StateTerminalDamageDelay` (registered 0xC760D0, factory 0x5AB610, vtable 0xCDA548) only waits for a message (0x5A5990 sets a done bit); the sen...
 0x005AB670	state_terminal_damage_replay_factory	func	not ported	docs/REPLAY.md:152				factory 0x5AB670, enter 0x57F530), the state that applies TerminalFX_02, backs the ids
 0x005ABC80		func	not ported	docs/TEAM_LIVERY.md:14		[V]		and hand the result to 0x5ABC80.
@@ -3142,6 +3144,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00915710		label	not ported	docs/PROGRESS_AND_SPAWN.md:33				inside 0x00915270; Private function evidence: `local/behavior/20261006T0931492980963Z/` and `20261006T0932260722195Z/`. One intermediate run passed an unsupported nearby addres...
 0x009159D0		func	not ported	docs/PROGRESS_AND_SPAWN.md:29				Static chain: `0x00916f20` → `0x00915a40` → `0x009159d0` → `0x00911790` (choose available exact slot index) → `0x00915270`. The pose builder constructs its d...
 0x00915A40		func	not ported	docs/PROGRESS_AND_SPAWN.md:23				Follow-up establishes that `0x0090ab50` accepts slot IDs and constructs three world points from the marker's bounding box and transform. Its output is a rect...
+0x00915AB0	grid_place_car_in_slot	func	not ported	docs/DISCIPLINES.md	F1370	[D]		(car, slot, 1): places a car on slot N of the selected grid group; called by 0x5C54D0 [I from the call pattern].
 0x00915DE0		func	not ported	docs/TOUGE.md:59				Progress direction.** 0x915DE0 reads a progress route's `direction`: +0x19 is set unless it is `reverse` (0xCB00F8).
 0x00916730		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:718				0x911690, 0x9134F0, 0x916730, 0x9169D0, 0x4061D0;
 0x009169D0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:718				0x911690, 0x9134F0, 0x916730, 0x9169D0, 0x4061D0;
@@ -5224,6 +5227,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CDDD10		global	not ported	docs/FRONT_END_FLOW.md:590				| `StateRaceLoadCoordinator` | 0xCDDD10 |
 0x00CDDD4C		global	not ported	docs/FRONT_END_FLOW.md:587				| `StateLoading` | 0xCDDD4C |
 0x00CDDDEC		global	not ported	docs/FRONT_END_FLOW.md:586				| `StateLoadingScreenSelect` | 0xCDDDEC |
+0x00CDE28C	StateDriftGPPreResults_name	string	not ported	docs/DISCIPLINES.md	F1370	[D]		Class name, registered at 0xC752F0 (type 0xE5CCC8, base type 0xE5B790).
 0x00CDFA28		vtable	not ported	docs/BODY_SLEEPING.md:180	F548	[D]		5C6B90 is slot 1 of the EntityManager service (vtable CDFA28; constructor **5B4C10** names it
 0x00CE0624	resource_key_csm_shadow_mask	global	not ported	docs/SOURCE_SKY_LIGHTING.md		[D]		Pinned ASCII csm_shadow_mask; separate intermediate resource created into CSM+0x644.
 0x00CE0778		vtable	not ported	docs/CAR_REFLECTIONS.md:15				`env map`**: a pass object constructed by 0x5C1880, with vtable 0xCE0778. The renderer keeps it at +0xF20, and the global 0xE5E83C points to it.
@@ -5454,7 +5458,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D0DE88		global	not ported	docs/TRACK_LOD.md:54				`LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 0x00D0DEA0		vtable	not ported	docs/VEHICLE_STATE.md:19				The resulting bounded snapshot confirms twelve populated indexed components, consistent with the observed twelve-car race. All 56 requested blocks were reada...
 0x00D0E390		global	not ported	docs/DISCIPLINES.md:477				microseconds (0x908450: × 1e6 in 0xD0E390, truncated by 0xBF7786) into +0x28 + 8·i, summed into
-0x00D0E3E0	grid_group_types	global	not ported	docs/RACE_HUD.md:1174		[D]		at 0xD0E3E0 names 1 `start_standing` and 2 `start_rolling`, among other types.
+0x00D0E3E0	grid_group_types	global	not ported	docs/RACE_HUD.md:1174		[D]		at 0xD0E3E0 pairs (type, name): 1 `start_standing`, 2 `start_rolling`, 3 `start_test_drive`, 4 `start_midnight_touge`, 5 `drift_intro`, then 1 `start`.
 0x00D0E77C		vtable	not ported	docs/SPEECH_AUDIO_RESEARCH.md:441				`RaceResults` (helper 0x46CCE0, vtable 0xD0E77C) → 0x41BC60, which only returns 1;
 0x00D0E898		vtable	not ported	docs/RACE_RULES_RESEARCH.md:42 ; docs/SPEECH_AUDIO_RESEARCH.md:209	F308	[V]		Race entry getters are those of docs/RACE_RULES_RESEARCH.md §1 (vtable 0xD0E898).
 0x00D0E998		global	not ported	docs/TOUGE.md:58				Grid groups.** 0x916BF0 parses a grid group's name: a start-type table, then `atoi` of the text after `subroute_` (0xD0E998) into +0x34.
@@ -5725,6 +5729,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00E5AE50		global	not ported	docs/CONTACT_ROWS.md:33				First native run completed one case then faulted at original B0D5D5 initializing E5AE50: the harness left that private lazy sign-mask page read-only. Added t...
 0x00E5AF88		global	not ported	docs/RACE_RULES_RESEARCH.md:36				Race-state values in the original are XOR-obfuscated with a per-run random key (0xE5AF88, created
 0x00E5B000		global	not ported	docs/PHYSICAL_BODY_CONSTRUCTOR.md:53 ; docs/SOURCE_PHYSICAL_FACTORY.md:27 ; docs/STANDARD_CAR_CONSTRUCTOR.md:19	F509	[V]		Build `tools/build_vehicle_sync_probe.cmd` and `grid-vehicle-sync`, `grid-vehicle-force`, `grid-vehicle-bridge` in both profiles. Run `tools/validate_vehicle...
+0x00E5CCC8	StateDriftGPPreResults_typeinfo	global	not ported	docs/DISCIPLINES.md	F1370	[D]		Type record registered at 0xC752F0 via 0x863730.
 0x00E5E000		global	not ported	docs/PHYSICAL_BODY_CONSTRUCTOR.md:53 ; docs/SOURCE_PHYSICAL_FACTORY.md:27 ; docs/STANDARD_CAR_CONSTRUCTOR.md:19	F509	[V]		The native SC02 request is 1,732 bytes: tag, RNG seed, properties, points, radii and widths. Original A0C9F0 and its helpers execute without replacement code...
 0x00E5E83C		vtable	not ported	docs/CAR_REFLECTIONS.md:15				`env map`**: a pass object constructed by 0x5C1880, with vtable 0xCE0778. The renderer keeps it at +0xF20, and the global 0xE5E83C points to it.
 0x00E5EBE8		global	crates/grid-app/src/track_grade.rs:261 grid-app::track_grade (in timeline_effect)	docs/LE_MANS.md:273 ; docs/ORIGINAL_POSTPROCESS.md:422	F430 G130			The original reads this scalar from E5EBE8 in 618440; 9ACFB0

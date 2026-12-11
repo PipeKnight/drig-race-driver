@@ -1550,6 +1550,31 @@ impl PostRace {
 }
 
 /// The event resources the results depend on.
+/// The event's classification: the race table, ordered by the drift scores
+/// (with a Drift GP's virtual rivals), the touge rules or the Le Mans class
+/// results. The results screen shows it and the career writes it back, so
+/// both agree on every discipline.
+pub(crate) fn classification(
+    driving: &crate::Driving,
+    trial: Option<&crate::time_trial::Trial>,
+    drift: Option<&crate::drift_event::DriftEvent>,
+    touge: Option<&crate::touge_event::TougeEvent>,
+    le_mans: Option<&crate::le_mans_event::LeMansEvent>,
+) -> Vec<Row> {
+    let standings = driving.opponents.as_ref().map(|o| &o.standings);
+    let mut rows = table(driving, trial);
+    if let Some(d) = drift {
+        rows = d.results(standings, rows);
+    }
+    if let Some(t) = touge {
+        rows = t.results(rows);
+    }
+    if let Some(e) = le_mans {
+        rows = e.results(standings, rows);
+    }
+    rows
+}
+
 type Events<'w> = (
     Option<Res<'w, crate::time_trial::Trial>>,
     Option<Res<'w, crate::drift_event::DriftEvent>>,
@@ -1596,21 +1621,12 @@ fn present(
         *shown = None;
         return;
     }
-    let mut rows = table(&driving, trial.as_deref());
     let board = drift.as_ref().and_then(|d| d.board());
-    if let Some(d) = &drift {
-        rows = d.results(driving.opponents.as_ref().map(|o| &o.standings), rows);
-    }
-    if let Some(t) = &touge {
-        rows = t.results(rows);
-    }
+    let mut rows = classification(&driving, trial.as_deref(), drift.as_deref(), touge.as_deref(), le_mans.as_deref());
     if let Some(c) = &classes {
         for row in &mut rows {
             row.class = c.0.get(row.car).cloned();
         }
-    }
-    if let Some(e) = &le_mans {
-        rows = e.results(driving.opponents.as_ref().map(|o| &o.standings), rows);
     }
     if let Some(p) = &points {
         for row in &mut rows {

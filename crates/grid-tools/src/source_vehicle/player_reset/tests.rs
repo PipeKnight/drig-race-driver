@@ -174,7 +174,10 @@ fn flipped_on(route: Route) {
     let mut started = None;
     let mut placed = None;
     let mut ended = None;
-    for tick in 1..=1200u64 {
+    // A car flipped on a steep grid slides before it is still: about 15 s on
+    // Haruna route 6 reverse, 11 s on route 9 reverse. The window covers that
+    // and the job.
+    for tick in 1..=2400u64 {
         // Full throttle is offered during the fade: it must not reach the car.
         let fading = started.is_some() && placed.is_none();
         let controls = reset.controls(if fading { GO } else { HOLD });

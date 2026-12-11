@@ -94,7 +94,7 @@ Headless, `grid-opponent-race` with the event car (`local/locations/fix1/`):
   - series and drift pools that hold `washington_gp`;
   - the career's events and driver offers.
 - New careers now also get US driver offer 7, a time trial on Washington GP.
-- `route::HARUNA_RACED` (routes 1, 4, 9) are the touge layouts of the event menu.
+- `route::HARUNA_RACED` (routes 1, 4, 9; since F1370 also 5, 6 and 7) are the touge layouts of the event menu.
   - Midnight Touge offers its pool's raced roads: routes 1 and 9.
   - Pro Touge keeps the launcher's route 1, followed by its pool's route 4.
 - The career offers events 73, 75 and 77 once open, each with its event car and layout

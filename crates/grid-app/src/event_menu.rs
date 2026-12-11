@@ -321,9 +321,41 @@ fn names(db: Option<&grid_formats::database::Database>) -> Names {
     names
 }
 
+impl Kind {
+    /// The kind of a career event's `competition_format_id` [D
+    /// competition_format: 1 single_race, 2 single_demolition_race,
+    /// 3 drift_battle, 4 drift_grand_prix, 5 drift_freestyle, 6 pro_touge,
+    /// 7 midnight_touge, 8 endurance, 9 head_to_head]; `None` for the formats
+    /// no career event uses with a race of its own (8, 9).
+    pub fn from_competition_format(format: i32) -> Option<Self> {
+        Some(match format {
+            1 => Kind::Series,
+            2 => Kind::Demolition,
+            3 => Kind::DriftBattle,
+            4 => Kind::DriftGp,
+            5 => Kind::Freestyle,
+            6 => Kind::ProTouge,
+            7 => Kind::Touge,
+            _ => return None,
+        })
+    }
+}
+
+/// The Demolition Derby's stock car (`Stock_Car` discipline) [D].
+pub(crate) const DEMOLITION_CAR: &str = "stk";
+
+/// Whether a discipline's field takes a car: the demolition stock car, else
+/// the raceable cars (`series::RACEABLE`).
+pub(crate) fn runs_car(kind: Kind, stem: &str) -> bool {
+    match kind {
+        Kind::Demolition => stem == DEMOLITION_CAR,
+        _ => grid_tools::series::RACEABLE.contains(&stem),
+    }
+}
+
 /// Whether the port runs `route` for this kind of event (the routes the
-/// launchers and the checks have raced).
-fn supported(kind: Kind, route: &str) -> bool {
+/// launchers and the checks have raced). The career applies the same rule.
+pub(crate) fn supported(kind: Kind, route: &str) -> bool {
     match kind {
         Kind::Race | Kind::TimeTrial => route::CIRCUITS.contains(&route),
         Kind::Series | Kind::DriftBattle | Kind::DriftGp => {
@@ -509,7 +541,7 @@ impl Catalog {
                         (if found.len() == stems.len() { found } else { Vec::new() }, false)
                     }
                     // The event's stock car (`Stock_Car` discipline) [D].
-                    Kind::Demolition => (cars(&["stk"]), false),
+                    Kind::Demolition => (cars(&[DEMOLITION_CAR]), false),
                     // The pool's raceable cars (350Z, Skyline, Supra) after
                     // the launcher's Lacetti.
                     _ => {

@@ -51,20 +51,43 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 
 - Status (GRID World page; the other pages show the Bank Account line): money, total reputation and overall rank, the five regional reputations with each region's rank (`Career::rank`), licences out of 7 (`Career::licences`) and the season (`season_number`, `season_state`, counted entries).
 - Open events: `Career::event_open` events that the port can run:
-  - circuit races: `competition_format_id` 1, including head-to-heads (F478) and Le Mans selection events (F507), but not a Le Mans selection head-to-head;
-  - at least one `event_vehicle` model in `series::RACEABLE` whose `cars/<stem>` folder exists. The first one is the player's car, and every one is used for the field;
-  - `num_competitions` usable layouts in the event's `event_track_pool`: lap races (no time limit, except the time-limited Le Mans 24 Hours, F507) on a layout the port has raced (the `Series::supported_layouts` rule: `route::CIRCUITS` or a `series::SURVEYED_TRACKS` circuit), with the route folder present.
+  - every competition format the port has a discipline for (row 182, F1370): single race (1, including head-to-heads, F478, and Le Mans selection events, F507, but not a Le Mans selection head-to-head), demolition (2), drift battle (3), Drift GP (4), drift freestyle (5), pro touge (6) and midnight touge (7). The route must suit the format by the event menu's rule (`event_menu::supported`); see "Career profiles by format" below;
+  - at least one `event_vehicle` model the discipline runs (`event_menu::runs_car`: the stock car `stk` in a demolition, else `series::RACEABLE`) whose `cars/<stem>` folder exists. The first one is the player's car, and every one is used for the field;
+  - `num_competitions` usable layouts in the event's `event_track_pool`: lap races (no time limit, except the time-limited Le Mans 24 Hours, F507, and the drift freestyle, which runs on its time limit only) on a layout the format runs (`event_menu::supported`), with the route folder present.
 - During an event: its races, each finished place, the event standings so far, and the next race (layout, laps, grid slot), or Abandon event.
 - After the last race: the payout lines (Championship position, Prize Money, Teammate Prize Money, Team Win Bonus, Sponsorship Money, total, Balance, Season's Earnings, reputation with its base and bonus, new sponsor offers).
 - Text is plain English (AUTHORED). An event's name is `db_<name>` from the language file when that string exists, else the database name.
 - Controls: Up/Down, Select, Back/Escape (the page's parent, see the table; quits from GRID World, continues on a rewards page), and mouse: click a row, then click it again. Each page also has a Back row.
+
+## Career profiles by format
+
+`career_screen::with_competition_format` turns the race profile of a drawn race into the event's discipline. Each line below is what it writes into the profile, so the free-race paths of these disciplines run the career race:
+
+| Format | Profile |
+|---|---|
+| 1 single race | unchanged: the field as opponents |
+| 2 demolition | `[drive] discipline = demolition_derby`, the field as opponents |
+| 3 drift battle | `discipline = drift_battle`, the field as opponents |
+| 4 Drift GP | `discipline = drift_grand_prix`; the field becomes virtual rivals (`drift_rivals` = field size, names from `[game] opponent_names`); no opponents, grid or teammate |
+| 5 drift freestyle | as the Drift GP with `discipline = drift_freestyle`, and `time_limit` = the race's `time_limit_seconds` in place of laps |
+| 6 pro touge | `discipline = pro_touge`, 1 lap, 1 opponent (the first field car), `grid_position = back`, `[ai] catchup = touge` |
+| 7 midnight touge | as the pro touge without the discipline, plus `[game] subroute` 0 or 1 |
+
+- `drift_base_result` is the sum of the race's `base_results` (database `event_race`), the base of the virtual race's estimates (DISCIPLINES §4.2). A Drift GP or freestyle with no positive sum falls back to the route's free-race pool.
+- The results are written back through the shared post-race classification (`post_race::classification`): drift totals, touge points and Le Mans order. Before this change, the write-back read only the race standings.
+- AUTHORED:
+  - the midnight touge's direction, from the clock's sub-second nanoseconds. The original draws it from its own random source [not traced].
+  - Midnight touge traffic is not ported.
+- Tests:
+  - `every_career_event_is_offered_with_its_discipline` (ignored, needs the game) opens every career event (the Le Mans 24 tiers with Le Mans pending), checks each event's applied profile, and requires that every event not offered has fewer runnable pool layouts than races. The six events of no career tier (garage, skipfe, network, testdrive, freerace, first_race_event) are the front end's other modes.
+  - `competition_formats_set_up_the_discipline` checks the per-format profile on a synthetic race.
 
 ## Running an event
 
 1. **Draw** (F474, [V 0x67BC80], CAREER_RESEARCH.md §12.1): `career::field::draw_races`.
    - The pool is sorted stably: by `order_index` on a first entry, by the races driven per layout (`Career::layout_races`, saved) once the event has been paid [I: paid = completed].
    - Venues not taken yet come first, then the rest fills.
-   - An event whose drawn races are not all runnable in the port is not offered (AUTHORED).
+   - AUTHORED: the draw takes only the pool's runnable layouts (the rule above), so an event whose pool holds enough of them runs on those; the original draws from the whole pool. An event with fewer runnable layouts than races is not offered (F1370; before, an event was dropped when any drawn race was not runnable).
    - bmw_si_tour on a first entry: Nürburgring Sprint (3 laps), then GP reverse (2 laps).
 2. **Field** (F474, [V 0x673F20, 0x663D40, 0x66D350], §12.2): `career::field::field`, built once when the event is entered.
    - One AI car per `event_driver` row (driver, team, livery); 20 cars in bmw_si_tour.

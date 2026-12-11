@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1371](F1371.md) | 2026-12-11 | Results screen names check |
+| [F1370](F1370.md) | 2026-12-11 | Career multi-round formats |
 | [F1369](F1369.md) | 2026-12-11 | Broski readme claims checked: Le Mans length, points label, totalled AI |
 | [F1368](F1368.md) | 2026-12-11 | Row 177: default output kept at auto, HRTF stutter from denormal tails, audio-thread load metric |
 | [F1367](F1367.md) | 2026-12-11 | Verify timed Race Day starts and trace the drift intro |

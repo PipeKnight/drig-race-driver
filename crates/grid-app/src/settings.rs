@@ -549,6 +549,14 @@ pub struct Settings {
     /// career [D]) or of the Le Mans 24 Hours (`series = le_mans`, 720 in the
     /// career [D], docs/LE_MANS.md).
     pub time_limit: Option<f64>,
+    /// `[drive] drift_rivals`: the virtual rivals of a Drift GP or a
+    /// freestyle drift (the career field's cars, named by
+    /// `[game] opponent_names`); without it a Drift GP takes the free-race
+    /// pool's count and a freestyle has none (docs/DISCIPLINES.md).
+    pub drift_rivals: Option<usize>,
+    /// `[drive] drift_base_result`: the summed `base_result_list` of the
+    /// event's race (career drift events); without it the free-race pool's.
+    pub drift_base_result: Option<f32>,
     pub opponents: Option<usize>,
     pub grid_position: Option<usize>,
     /// `grid_position = front|middle|back|random`: the original's Race
@@ -899,6 +907,14 @@ impl Settings {
                 ("drive", "time_limit") => {
                     let seconds = value.parse::<f64>().map_err(|_| at(number(&key)))?;
                     self.time_limit = (seconds > 0.).then_some(seconds);
+                }
+                ("drive", "drift_rivals") => {
+                    let n = count(value).map_err(at)?;
+                    self.drift_rivals = Some(n);
+                }
+                ("drive", "drift_base_result") => {
+                    let score = value.parse::<f32>().map_err(|_| at(number(&key)))?;
+                    self.drift_base_result = (score > 0.).then_some(score);
                 }
                 ("drive", "laps") => {
                     let laps = value.parse::<u32>().map_err(|_| at(number(&key)))?;
