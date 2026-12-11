@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1350](log/F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |
 | [F1349](log/F1349.md) | 2026-12-11 | Touge run-2 slots |
 | [F1348](log/F1348.md) | 2026-12-11 | Stats cameras |
 | [F1347](log/F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1293](log/F1293.md) | 2026-12-10 | AI line: the Yokohama route_7 drift remainder is vehicle force at large slip |
 | [F1292](log/F1292.md) | 2026-12-10 | Fix the renumbered AI overtaking and class-key references |
 | [F1291](log/F1291.md) | 2026-12-10 | AI class brake lines keyed by the config class (drift cars on the lines' own data) |
-| [F1290](log/F1290.md) | 2026-12-10 | Locate stock Race Day livery labels |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

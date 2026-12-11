@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1350](F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |
 | [F1349](F1349.md) | 2026-12-11 | Touge run-2 slots |
 | [F1348](F1348.md) | 2026-12-11 | Stats cameras |
 | [F1347](F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
