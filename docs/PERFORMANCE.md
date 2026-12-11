@@ -1528,8 +1528,15 @@ per material into one mesh in the car's frame:
   its batch while it is at its rest place on the car (1 mm, 1e-4 on the axes), not hidden, and
   keeps its material and mesh. Otherwise it leaves and is drawn on its own: a loose or detached
   panel, smashed glass, cracked-glass material. A part back in place for 30 frames (a restart)
-  rejoins. When most of a car's parts disagree with its anchor, the car's batches hold for that
-  frame and the next part anchors;
+  rejoins. When most of a car's parts are out of their batch, the car holds: no part leaves or
+  joins. Its batches still follow the anchor's pose while most of its shown parts sit where that
+  pose puts them: parts out only for a range (the pipeline warm-up's dither phase, a fade), layer
+  or material say nothing against the anchor. Only when most shown parts disagree with the anchor
+  (it came loose) or it is hidden do the batches keep last frame's pose, and the next part anchors.
+  Before F1377 every hold froze the batches: when the warm-up
+  outlasted the start hold (`drive_start_hold … reason=limit`), every opponent stayed on the grid
+  until its ranges went and then jumped up to 480 m (Le Mans 24), a few of them after the cover
+  had lifted. `tools/present_cars_check.py` checks a `present_trace` run for this;
 - a deformed member mesh (body damage) rebuilds its batch the same frame, so the dents show as
   before.
 

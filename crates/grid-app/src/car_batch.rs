@@ -78,7 +78,7 @@ pub fn install(app: &mut App) {
         .init_resource::<Demoted>()
         .add_systems(
             PostUpdate,
-            (refresh, restore)
+            (refresh, restore, trace_drawn.run_if(|| crate::settings::diagnostics().present_trace))
                 .chain()
                 .after(AssetEventSystems)
                 .before(TransformSystems::Propagate)
@@ -237,6 +237,14 @@ struct CarBatches {
     fades: Vec<Option<LevelFade>>,
     /// The camera position of the last frame (cut detection).
     eye: Option<Vec3>,
+    /// Per car (slot): its batches kept last frame's pose this frame, and
+    /// its LOD0 parts out of and in place (`present_cars` trace).
+    held: Vec<bool>,
+    votes: Vec<[usize; 2]>,
+    /// Research: per car, its LOD0 parts by the first placement test they
+    /// fail (0 pose, 1 hidden, 2 layers, 3 shadowless, 4 ranged, 5 material,
+    /// 6 mesh, 7 no anchor pose).
+    why: Vec<[usize; 8]>,
     /// Cars with a [`ShadowBody`].
     shadow_cars: HashSet<usize>,
     /// Car-frames per level shown, level changes and time in [`refresh`],
@@ -382,22 +390,61 @@ fn refresh(
         member.placed = false;
         member.alive = false;
     }
+    let tracing = crate::settings::diagnostics().present_trace;
+    let mut why = vec![[0usize; 8]; if tracing { anchors.len() } else { 0 }];
+    // Per car, its shown LOD0 parts off and at their rest place by the pose.
+    let mut agree = vec![[0usize; 2]; anchors.len()];
     for (slot, transform, visibility, mesh, material, layers, shadowless, ranged) in &parts {
         let group = &mut state.groups[slot.group as usize];
         let pose = poses[group.slot];
         let member = &mut group.members[slot.member as usize];
         member.alive = true;
+        if tracing && group.level == 0 {
+            // Research: the first placement test each LOD0 part fails.
+            let ours = layers.is_some_and(|l| *l == hidden);
+            let reason = if *visibility == Visibility::Hidden {
+                1
+            } else if !(ours || crate::car_reflections::default_layers(layers)) {
+                2
+            } else if shadowless && !ours && !group.shadow_body {
+                3
+            } else if ranged {
+                4
+            } else if !same(&material.0, &group.material) {
+                5
+            } else if !same(&mesh.0, &member.mesh) {
+                6
+            } else if pose.is_none() {
+                7
+            } else if !in_place(transform.to_matrix(), pose.unwrap_or_default() * member.rest) {
+                0
+            } else {
+                usize::MAX
+            };
+            if reason != usize::MAX {
+                why[group.slot][reason] += 1;
+            }
+        }
         // A batched part carries our layer and no shadow of its own.
         let ours = layers.is_some_and(|l| *l == hidden);
+        let shown = *visibility != Visibility::Hidden;
+        // A merged low-detail part keeps no pose: it is on its car.
+        let (level, rest) = (group.level, member.rest);
+        let at_rest = |p: Mat4| level > 0 || in_place(transform.to_matrix(), p * rest);
+        if level == 0
+            && shown
+            && let Some(p) = pose
+        {
+            agree[group.slot][usize::from(at_rest(p))] += 1;
+        }
         member.placed = Some(group.slot) != loose_slot
-            && *visibility != Visibility::Hidden
+            && shown
             && (ours || crate::car_reflections::default_layers(layers))
             && (!shadowless || ours || group.shadow_body)
             && !ranged
             && same(&material.0, &group.material)
             && same(&mesh.0, &member.mesh)
-            // A merged low-detail part keeps no pose: it is on its car.
-            && pose.is_some_and(|p| group.level > 0 || in_place(transform.to_matrix(), p * member.rest));
+            && pose.is_some_and(at_rest);
     }
     // Placement votes count the LOD0 parts (the low levels always follow).
     let mut votes = vec![[0usize; 2]; anchors.len()];
@@ -411,6 +458,15 @@ fn refresh(
         .zip(&votes)
         .enumerate()
         .map(|(slot, (pose, [out, placed]))| Some(slot) != loose_slot && (pose.is_none() || out > placed))
+        .collect();
+    // A held car still follows its pose while most of its shown parts sit
+    // where the pose puts them: parts that left the batch for their range
+    // (the warm-up's dither, a fade), layer or material say nothing against
+    // the anchor (F1377).
+    let follows: Vec<bool> = poses
+        .iter()
+        .zip(&agree)
+        .map(|(pose, &[off, at])| followed(pose.is_some(), off, at))
         .collect();
     state.shown.resize(anchors.len(), 0);
     state.posed.resize(anchors.len(), 0);
@@ -532,7 +588,11 @@ fn refresh(
         }
     }
     // The batches' transform, once per car.
-    let transforms: Vec<Option<Transform>> = poses.iter().map(|p| p.map(Transform::from_matrix)).collect();
+    let transforms: Vec<Option<Transform>> = poses
+        .iter()
+        .zip(&follows)
+        .map(|(p, &f)| p.filter(|_| f).map(Transform::from_matrix))
+        .collect();
     let mut stats = [0usize; 2]; // members, batched
     for group in &mut state.groups {
         stats[0] += group.members.len();
@@ -554,6 +614,7 @@ fn refresh(
                     group.dirty |= member.batched;
                 }
             }
+            follow(group, &transforms, &state.shown, &state.fades, &mut batches);
             continue;
         }
         let mut reshaped = false;
@@ -605,16 +666,11 @@ fn refresh(
             state.patched += u64::from(patched);
             state.rebuild_ns += start.elapsed().as_nanos() as u64;
         }
-        // Batches of a level the car does not show keep their pose; a level
-        // fading out still follows the car.
-        if let Some(next) = transforms[group.slot].filter(|_| state.shown[group.slot] == group.level || fading) {
-            for &batch in &group.batches {
-                if let Ok((mut transform, ..)) = batches.get_mut(batch) {
-                    transform.set_if_neq(next);
-                }
-            }
-        }
+        follow(group, &transforms, &state.shown, &state.fades, &mut batches);
     }
+    state.held = held.iter().zip(&follows).map(|(h, f)| *h && !f).collect();
+    state.votes.clone_from(&votes);
+    state.why = why;
     // Shadow bodies follow their car while any of its parts is in place.
     for (body, mut transform, mut visibility) in &mut bodies {
         let Some(slot) = state.groups.iter().find(|g| g.car == body.car).map(|g| g.slot) else {
@@ -629,8 +685,9 @@ fn refresh(
             Visibility::Hidden
         });
     }
-    // The next anchor of a held car: its next part, in registration order.
-    for (slot, _) in held.iter().enumerate().filter(|(_, h)| **h) {
+    // The next anchor of a car its parts do not follow: its next part, in
+    // registration order.
+    for (slot, _) in held.iter().zip(&follows).enumerate().filter(|(_, (h, f))| **h && !**f) {
         let (g, m) = anchors[slot];
         let car = state.groups[g].car;
         anchors[slot] = if m + 1 < state.groups[g].members.len() {
@@ -665,6 +722,83 @@ fn refresh(
             state.shown_frames,
         );
     }
+}
+
+/// Whether a car's batches follow its pose: the anchor is shown and no more
+/// of the car's shown LOD0 parts are off their rest place by that pose than
+/// at it (an anchor that came loose disagrees with the rest of the car).
+fn followed(posed: bool, off: usize, at: usize) -> bool {
+    posed && off <= at
+}
+
+/// Moves `group`'s batches to its car's pose. Batches of a level the car
+/// does not show keep their pose; a level fading out still follows the car.
+fn follow(
+    group: &Group,
+    transforms: &[Option<Transform>],
+    shown: &[u8],
+    fades: &[Option<LevelFade>],
+    batches: &mut Query<(&mut Transform, &mut Visibility, &Mesh3d, &mut Aabb), With<Batch>>,
+) {
+    let fading = fades.get(group.slot).copied().flatten().is_some_and(|f| f.from == group.level);
+    let Some(next) = transforms[group.slot].filter(|_| shown[group.slot] == group.level || fading) else {
+        return;
+    };
+    for &batch in &group.batches {
+        if let Ok((mut transform, ..)) = batches.get_mut(batch) {
+            transform.set_if_neq(next);
+        }
+    }
+}
+
+/// Research (`[diagnostics] present_trace`): per drawn frame, where each
+/// opponent's shown level is drawn (its first batch) against the pose
+/// `drive_present` drew its parts at (`Driving::shown_pose`), whether its
+/// batches held their pose and its LOD0 parts out of and in place. One
+/// `present_cars` line: `car:drawn x,y,z:shown x,y,z:held:out/placed` per car.
+fn trace_drawn(
+    state: Res<CarBatches>,
+    batches: Query<&Transform, With<Batch>>,
+    driving: Option<Res<crate::Driving>>,
+    time: Res<Time<Real>>,
+) {
+    let Some(driving) = driving else {
+        return;
+    };
+    let mut line = String::new();
+    for slot in 0..state.anchors.len() {
+        let level = state.shown.get(slot).copied().unwrap_or(0);
+        let Some(group) = state.groups.iter().find(|g| g.slot == slot && g.level == level && !g.batches.is_empty()) else {
+            continue;
+        };
+        let Some(drawn) = group.batches.first().and_then(|&b| batches.get(b).ok()) else {
+            continue;
+        };
+        let Some(shown) = driving.shown_pose(group.car) else {
+            continue;
+        };
+        let (d, s) = (drawn.translation, shown.w_axis);
+        let [out, placed] = state.votes.get(slot).copied().unwrap_or_default();
+        line += &format!(
+            " {}:{:.3},{:.3},{:.3}:{:.3},{:.3},{:.3}:{}:{out}/{placed}:{}",
+            group.car,
+            d.x,
+            d.y,
+            d.z,
+            s.x,
+            s.y,
+            s.z,
+            u8::from(state.held.get(slot).copied().unwrap_or(false)),
+            state.why.get(slot).map(|w| w.map(|n| n.to_string()).join(",")).unwrap_or_default(),
+        );
+    }
+    println!(
+        "present_cars frame={} dt_ms={:.3} tick={} alpha={:.3}{line}",
+        state.frames,
+        time.delta_secs_f64() * 1e3,
+        driving.runtime.ticks,
+        driving.shown.alpha,
+    );
 }
 
 /// New car parts that can share a mesh: no wheel (it turns on the car), an
@@ -1466,6 +1600,91 @@ mod tests {
         assert!(drawn_soon(&group(3, true), &[0], &[0], true));
         // Not built yet: builds at once.
         assert!(drawn_soon(&group(3, false), &[0], &[0], false));
+    }
+
+    /// Parts posed the way `drive_present` poses them stay in place against
+    /// the pose read back from the anchor at every distance from the origin
+    /// a route reaches (Le Mans spans kilometres).
+    /// The warm-up gives every mesh a fade range for a while (its dither
+    /// phase); a fade does too. Such parts leave the placement vote, which
+    /// holds the car, but its batches must keep following the car: frozen,
+    /// they drew a moving opponent hundreds of metres behind until the
+    /// ranges went (the warm-up outlasting the start hold). A loose anchor
+    /// still holds the batches where they were.
+    #[test]
+    fn a_held_car_follows_its_pose_unless_its_anchor_came_loose() {
+        use bevy::{asset::RenderAssetUsages, mesh::Indices};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<CarBatches>()
+            .add_message::<AssetEvent<Mesh>>()
+            .add_systems(PostUpdate, refresh);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
+                .with_inserted_indices(Indices::U16(vec![0, 2, 1])),
+        );
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let rests: Vec<Mat4> = (0..4).map(|k| Mat4::from_translation(Vec3::new(k as f32 * 2., 0., 0.))).collect();
+        let parts: Vec<Entity> = rests
+            .iter()
+            .map(|&rest| {
+                app.world_mut()
+                    .spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_matrix(rest),
+                        Visibility::Inherited,
+                        Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                        crate::OpponentPart { car: 1, rest, wheel: None, lost_with_wheel: false },
+                    ))
+                    .id()
+            })
+            .collect();
+        // Poses the parts as drive_present does; `loose` moves the first part
+        // (the anchor: equal parts anchor on the first) off its place.
+        let drive = |app: &mut App, x: f32, loose: bool| {
+            for (k, (&part, &rest)) in parts.iter().zip(&rests).enumerate() {
+                let off = if loose && k == 0 { Mat4::from_translation(Vec3::Y * 0.5) } else { Mat4::IDENTITY };
+                *app.world_mut().get_mut::<Transform>(part).unwrap() =
+                    Transform::from_matrix(Mat4::from_translation(Vec3::X * x) * off * rest);
+            }
+            app.update();
+        };
+        let drawn = |app: &App| {
+            let state = app.world().resource::<CarBatches>();
+            assert_eq!(state.groups[0].batches.len(), 1);
+            app.world().get::<Transform>(state.groups[0].batches[0]).unwrap().translation
+        };
+        for x in [0., 0., 0., 1.] {
+            drive(&mut app, x, false);
+        }
+        assert_eq!(drawn(&app), Vec3::X);
+        // The warm-up's dither phase: every part ranged, the car held.
+        for &part in &parts {
+            app.world_mut().entity_mut(part).insert(crate::ornament_lod::fade_range(false, 0));
+        }
+        for x in [3., 9., 30.] {
+            drive(&mut app, x, false);
+            let state = app.world().resource::<CarBatches>();
+            assert_eq!(state.votes[0], [4, 0], "held: every part out of the vote");
+            assert_eq!(drawn(&app), Vec3::X * x, "a held car follows its pose");
+        }
+        for &part in &parts {
+            assert!(hidden(app.world().get::<RenderLayers>(part)), "held parts stay batched");
+            app.world_mut().entity_mut(part).remove::<VisibilityRange>();
+        }
+        drive(&mut app, 31., false);
+        assert_eq!(drawn(&app), Vec3::X * 31.);
+        // A loose anchor disagrees with the rest of the car: the batches hold
+        // their last pose for the frame, then the next part anchors.
+        drive(&mut app, 32., true);
+        assert_eq!(drawn(&app), Vec3::X * 31.);
+        drive(&mut app, 33., true);
+        assert_eq!(drawn(&app), Vec3::X * 33.);
     }
 
     #[test]

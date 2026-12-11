@@ -622,6 +622,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy | Phone proxy analysis: predict the phone frame split from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.py](phone_proxy.py) |  |
 | phone_proxy | Phone proxy: predicts how a source change moves the Xiaomi 13 Ultra frame from a phone-like desktop run (docs/PERFORMANCE.md "Phone proxy"). | [phone_proxy.ps1](phone_proxy.ps1) | [PERFORMANCE](../docs/PERFORMANCE.md) |
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
+| present_cars_check | Check that every opponent is drawn where the presentation poses it: `present_cars` lines of an interactive window run (F1377). | [present_cars_check.py](present_cars_check.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | probe_openal_backend | Measures the original 32-bit OpenAL backend (Creative router + wrap_oal, "Generic Software"): plays EFX low-pass (AL_LOWPASS_GAINHF) and AL_PITCH test signals and … | [probe_openal_backend.cpp](probe_openal_backend.cpp) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |

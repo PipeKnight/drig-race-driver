@@ -116,6 +116,10 @@ pub struct Diagnostics {
     /// Milliseconds slept in every vehicle tick: a forced slow tick for
     /// frame-rate checks (docs/FRAME_STEPPING.md).
     pub tick_delay_ms: Option<f64>,
+    /// Interactive window: `MS,EVERY` sleeps MS milliseconds on the main
+    /// thread every EVERY drawn frames, a forced long frame
+    /// (frame_pacing.rs, docs/FRAME_STEPPING.md §8). `None`: off.
+    pub frame_stall: Option<(f64, u32)>,
     /// Catch-up cap of the interactive app: at most this many fixed ticks per
     /// rendered frame; 0 restores Bevy's 250 ms clamp (docs/FRAME_STEPPING.md).
     pub max_ticks_per_frame: Option<u32>,
@@ -184,6 +188,7 @@ impl Default for Diagnostics {
             achievements_check: false,
             livery_carousel_off: false,
             tick_delay_ms: None,
+            frame_stall: None,
             max_ticks_per_frame: None,
             camera_fps: None,
             tick_interpolation: true,
@@ -229,6 +234,7 @@ impl Diagnostics {
             achievements_check: text("GRID_ACHIEVEMENTS_CHECK").is_some_and(|v| v == "1"),
             livery_carousel_off: text("GRID_LIVERY_CAROUSEL_OFF").is_some_and(|v| v == "1"),
             tick_delay_ms: text("GRID_TICK_DELAY_MS").and_then(|v| v.parse().ok()),
+            frame_stall: text("GRID_FRAME_STALL").and_then(|v| frame_stall(&v)),
             max_ticks_per_frame: text("GRID_MAX_TICKS_PER_FRAME").and_then(|v| v.parse().ok()),
             camera_fps: text("GRID_CAMERA_FPS").and_then(|v| v.parse().ok()),
             tick_interpolation: text("GRID_TICK_INTERPOLATION").is_none_or(|v| v != "0"),
@@ -276,6 +282,12 @@ impl Diagnostics {
             "achievements_check" => self.achievements_check = on(key, value)?,
             "livery_carousel_off" => self.livery_carousel_off = on(key, value)?,
             "tick_delay_ms" => self.tick_delay_ms = Some(value.parse().map_err(|_| number(key))?),
+            "frame_stall" => {
+                self.frame_stall = match value {
+                    "" | "off" => None,
+                    _ => Some(frame_stall(value).ok_or_else(|| number(key))?),
+                }
+            }
             "max_ticks_per_frame" => {
                 self.max_ticks_per_frame = Some(value.parse().map_err(|_| number(key))?)
             }
@@ -301,6 +313,14 @@ impl Diagnostics {
 }
 
 /// `START,SECONDS` (empty or `off`: none).
+/// `MS,EVERY`: a stall of MS milliseconds every EVERY frames (EVERY ≥ 1).
+fn frame_stall(value: &str) -> Option<(f64, u32)> {
+    let (ms, every) = value.split_once(',')?;
+    let ms: f64 = ms.trim().parse().ok()?;
+    let every: u32 = every.trim().parse().ok()?;
+    (ms >= 0.0 && every >= 1).then_some((ms, every))
+}
+
 fn frame_range(value: &str) -> Option<Vec<f32>> {
     seconds_list(value).filter(|v| v.is_empty() || v.len() == 2)
 }
@@ -1815,6 +1835,7 @@ autopilot = on
 prop_script_speed = 12.5
 max_ticks_per_frame = 2
 tick_delay_ms = 20
+frame_stall = 400, 90
 perf_test = auto
 pre_rotation = on
 sustained_performance = on
@@ -1885,6 +1906,7 @@ display_mode_hz = 30
         assert_eq!(s.diagnostics.display_mode_hz, Some(30.));
         assert_eq!(Diagnostics::default().display_mode_hz, None);
         assert_eq!(s.diagnostics.tick_delay_ms, Some(20.));
+        assert_eq!(s.diagnostics.frame_stall, Some((400., 90)));
     }
 
     #[test]

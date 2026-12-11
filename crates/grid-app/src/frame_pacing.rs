@@ -54,6 +54,16 @@ pub(crate) fn install(app: &mut App) {
     if !crate::settings::diagnostics().window_frames.is_empty() {
         app.add_systems(Last, window_frames.before(bevy::diagnostic::update_frame_count));
     }
+    if let Some((ms, every)) = crate::settings::diagnostics().frame_stall {
+        // A forced long frame: the next frame's delta spans several ticks
+        // (the catch-up cap, interpolation and car batches across it).
+        app.add_systems(Last, move |mut frames: Local<u32>| {
+            *frames += 1;
+            if frames.is_multiple_of(every) {
+                std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1e3));
+            }
+        });
+    }
     if !trace_on() {
         return;
     }

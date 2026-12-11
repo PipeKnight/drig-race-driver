@@ -420,6 +420,10 @@ Switches:
 - `[diagnostics] tick_interpolation = off` (`GRID_TICK_INTERPOLATION=0`) draws the last tick.
 - `[diagnostics] present_trace = on` (`GRID_PRESENT_TRACE=1`) prints `present_frame` and
   `present_done` (`frame_pacing.rs`). Both keys work on a phone through its settings file.
+  It also prints `present_cars` (`car_batch.rs`): where each opponent's batches are drawn against
+  its shown pose; `tools/present_cars_check.py` gives the verdict.
+- `[diagnostics] frame_stall = MS,EVERY` (`GRID_FRAME_STALL`) sleeps MS ms at the end of every
+  EVERY-th frame in a window: long frames on demand, to check that the drawn motion survives them.
 - `GRID_AUDIO=off` opens no audio device in a window, for silent research runs.
 
 ### Measurement matrix
