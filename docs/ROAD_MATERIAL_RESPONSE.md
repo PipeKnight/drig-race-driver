@@ -101,6 +101,18 @@ vehicle variants (`car_basic` cheap or reflection programs).
 None of the 83 binds the filtered `ReflectionMap` as an input.
 An ordinary scene render from a reflected camera, including the road
 and decal consumers, would not reproduce that pass selection.
+
+The G428 vehicle draws split across the focused Supra (**13** draws)
+and two NSXs plus a Skyline (**2** each), independently identified by
+their c12 origins and AO-volume transforms. Matching vertex count,
+triangle count and vertex stride against both installed geometry banks
+identifies an unambiguous section for **18/19** draws. The Supra uses
+high-bank **LOD1**, while all six opponent draws match low-bank **LOD5**.
+The Supra disc count matches three saved levels, but all contain the
+same disc material. The focused set includes paint, metal, cabin,
+tyre/rim, disc and light-pod materials. None is a `carglass.fx` draw.
+These are observed selected levels, not fixed player/opponent rules.
+
 The installed shaderpack has **87** exact mask-`0x20` groups, each with
 one matching pass. All **83/83** live producer draws match at least one
 eligible group by packed pixel-program identity. Aliases prevent a

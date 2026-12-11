@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1329](F1329.md) | 2026-12-11 | Identify native Shibuya planar vehicle sections |
 | [F1328](F1328.md) | 2026-12-11 | Verify native Shibuya screen AO fade publication |
 | [F1327](F1327.md) | 2026-12-11 | Verify wind call and return without patching native instructions |
 | [F1326](F1326.md) | 2026-12-11 | Localize the native cloth observer failure to wind publication |
