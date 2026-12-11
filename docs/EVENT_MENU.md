@@ -63,15 +63,23 @@ The selected stock or hero package is used to build the player's car
 on the track; the team entry uses the saved paint (or the authored
 default when applicable). Installs without the full data keep the
 existing plain and mod choices.
-- Look: hosted desktop Race Day uses the same garage scene and camera loader as
-  Main. The existing Career save selects the garage phase when present; a new
-  profile uses phase 1. Race Day requests `zone_01_sub` using the shared
-  `subzone` style. The three page titles use the installed garage glyphs
-  and their enter/exit/Back events; the value rows and preview cards remain
-  open. Shader warmup covers the garage behind the panel, so selection stays
-  available with its plain title during rendering setup. Android, the
-  process fallback and installs without the full garage assets retain the
-  plain background.
+
+### Garage presentation
+
+Hosted desktop Race Day uses the shared garage scene and camera loader.
+The Career save selects the garage phase when present; a new profile uses
+phase 1. Race Day requests `zone_01_sub` using the shared `subzone` style.
+
+Race Day, Race Options and Driving Assists bind their titles and available
+stock rows to the installed glyphs. Page transitions play the authored
+enter/exit/Back events. The row gadgets animate focus, including the value
+tint in the nested Race Day text gadget. Mouse hit areas follow the projected
+row geometry. The bottom panel retains Continue, Live Video / Performance
+Options and other port-only controls on their respective pages. The original
+car and route preview cards remain open.
+
+During shader warmup the plain panel stays usable. Android, the separate
+process fallback and installs without the full garage assets use that panel.
 
 ## Controls
 

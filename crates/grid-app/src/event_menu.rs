@@ -828,6 +828,24 @@ pub enum Row {
     Update,
 }
 
+impl Row {
+    fn garage_item(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Discipline => "discipline",
+            Self::Car => "car",
+            Self::Location => "track_select",
+            Self::Route => "track_type",
+            Self::Laps | Self::Time => "laps",
+            Self::Livery => "team",
+            Self::Difficulty => "difficulty",
+            Self::Grid => "gridpos",
+            Self::DriverAids => "driveraids",
+            Self::GoToRace => "race",
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Go To Race or launch the live video/performance settings.
@@ -848,6 +866,17 @@ enum Page {
     Selection,
     Options,
     DriverAids,
+}
+
+impl Page {
+    fn garage_screen(self) -> &'static str {
+        use crate::garage_menu::{RACE_DAY_AIDS, RACE_DAY_OPTIONS, RACE_DAY_SELECT};
+        match self {
+            Self::Selection => RACE_DAY_SELECT,
+            Self::Options => RACE_DAY_OPTIONS,
+            Self::DriverAids => RACE_DAY_AIDS,
+        }
+    }
 }
 
 /// The menu's state: the catalog, the current choice and the cursor.
@@ -2052,6 +2081,8 @@ struct Subtitle;
 struct RowText(usize);
 #[derive(Component)]
 struct Help;
+#[derive(Component)]
+struct Panel;
 
 /// Room for every selection row, including the Update row and mod livery.
 const ROWS: usize = 12;
@@ -2076,6 +2107,7 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
         .with_children(|screen| {
             screen
                 .spawn((
+                    Panel,
                     Node {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(px(24.)),
@@ -2085,6 +2117,7 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
+                    GlobalZIndex(0),
                 ))
                 .with_children(|panel| {
                     panel.spawn((Title, Text::new(""), font(30.), TextColor(Color::WHITE)));
@@ -2111,6 +2144,14 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
                         TextColor(Color::srgb(0.6, 0.65, 0.7)),
                     ));
                 });
+            for i in 0..ROWS {
+                screen.spawn((
+                    RowText(i),
+                    crate::garage_menu::RaceDayHit(i),
+                    Button,
+                    Node { display: Display::None, position_type: PositionType::Absolute, ..default() },
+                ));
+            }
         });
 }
 
@@ -2187,14 +2228,9 @@ fn update(
     if menu.page != page {
         log_line!("drive_event_menu version=1 event=page page={:?}", menu.page);
         if let Some(art) = art.as_deref_mut() {
-            let id = match menu.page {
-                Page::Selection => crate::garage_menu::RACE_DAY_SELECT,
-                Page::Options => crate::garage_menu::RACE_DAY_OPTIONS,
-                Page::DriverAids => crate::garage_menu::RACE_DAY_AIDS,
-            };
             let backwards = matches!((page, menu.page),
                 (Page::Options, Page::Selection) | (Page::DriverAids, Page::Options));
-            art.race_day_page(id, backwards);
+            art.race_day_page(menu.page.garage_screen(), backwards);
         }
     }
     if let Some(art) = art.as_deref_mut() {
@@ -2328,17 +2364,49 @@ fn present(
         Query<(&RowText, &mut Text, &mut TextColor, &mut Node)>,
         Query<&mut Text, With<Help>>,
     )>,
-    mut shown: Local<Option<View>>,
-    art: Option<Res<crate::garage_menu::Menu>>,
+    mut panel: Single<(&mut Node, &mut GlobalZIndex), (With<Panel>, Without<RowText>)>,
+    mut shown: Local<Option<(View, bool)>>,
+    mut art: Option<ResMut<crate::garage_menu::Menu>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let mut view = menu.view(&labels);
-    if art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready()) {
-        view.title.clear();
-    }
-    if shown.as_ref() == Some(&view) {
+    let authored = art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready());
+    if shown.as_ref().is_some_and(|(previous, was_authored)| previous == &view && *was_authored == authored) {
         return;
     }
+    *shown = Some((view.clone(), authored));
+    let mut bound = Vec::new();
+    if let Some(art) = art.as_deref_mut().filter(|_| authored) {
+        let page = menu.page.garage_screen();
+        let items = if menu.page == Page::DriverAids {
+            ["traction", "gearbox", "brake", "steering"].into_iter().map(Some).collect()
+        } else {
+            let timed = !menu.kind().times.is_empty();
+            menu.rows().into_iter()
+                .map(|row| if timed && row == Row::Laps { None } else { row.garage_item() })
+                .collect::<Vec<_>>()
+        };
+        let rows = items.into_iter().zip(&view.rows).enumerate()
+            .filter_map(|(index, (item, (header, value, _, selected)))| {
+                let item = item.filter(|item| art.has_race_day_row(page, item))?;
+                bound.push(index);
+                Some(crate::garage_menu::RaceDayRow {
+                    item, header: header.clone(), value: value.clone(), selected: *selected, index,
+                })
+            }).collect();
+        art.bind_race_day_rows(page, rows);
+        view.title.clear();
+        if menu.page != Page::DriverAids {
+            view.subtitle.clear();
+        }
+    }
+    let (node, layer) = &mut *panel;
+    node.align_self = if authored { AlignSelf::End } else { AlignSelf::Auto };
+    node.min_width = if authored { Val::Auto } else { px(520.) };
+    node.max_width = if authored { percent(94.) } else { px(760.) };
+    node.padding = UiRect::all(px(if authored { 12. } else { 24. }));
+    // The original's button help sits over the letterbox, below the fade.
+    layer.0 = if authored { i32::MAX - 1 } else { 0 };
     for mut text in &mut texts.p0() {
         text.0.clone_from(&view.title);
     }
@@ -2346,6 +2414,10 @@ fn present(
         text.0.clone_from(&view.subtitle);
     }
     for (row, mut text, mut colour, mut node) in &mut texts.p2() {
+        if bound.contains(&row.0) {
+            node.display = Display::None;
+            continue;
+        }
         let Some((label, value, _, selected)) = view.rows.get(row.0) else {
             node.display = Display::None;
             continue;
@@ -2366,7 +2438,6 @@ fn present(
     for mut text in &mut texts.p3() {
         text.0.clone_from(&view.help);
     }
-    *shown = Some(view);
 }
 
 #[cfg(test)]

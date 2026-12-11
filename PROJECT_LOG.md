@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](log/F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 | [F1351](log/F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |
 | [F1350](log/F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1296](log/F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |
 | [F1295](log/F1295.md) | 2026-12-10 | Identify the head-cam colour writers and sample the native dispatch gate |
 | [F1294](log/F1294.md) | 2026-12-10 | Delete the D:\backup copies of the HSE evidence ZIPs |
-| [F1293](log/F1293.md) | 2026-12-10 | AI line: the Yokohama route_7 drift remainder is vehicle force at large slip |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

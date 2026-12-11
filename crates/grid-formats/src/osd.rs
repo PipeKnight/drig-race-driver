@@ -813,28 +813,6 @@ pub fn animations(tree: &Tree<'_>) -> Result<Vec<Animation>> {
             _ => {}
         }
     }
-    let curves = |id: &str| -> Result<Vec<Curve>> {
-        let Some(&c) = channels.get(id) else {
-            return fail(0, "unresolved animation channel");
-        };
-        match tree.name(c) {
-            b"NEANIMCHANNEL_GROUPXYZ" => {
-                let mut out = Vec::new();
-                for child in children(tree, c, b"NEANIMCHILDCHANNELREF") {
-                    let sub = reference(tree, child, b"channel")?;
-                    let Some(&s) = channels.get(&sub) else {
-                        return fail(tree.nodes[child].offset, "unresolved child channel");
-                    };
-                    out.extend(keys(tree, &blocks, &reference(tree, s, b"timeBlock")?, &reference(tree, s, b"valueBlock")?, 1)?);
-                }
-                Ok(out)
-            }
-            name => {
-                let width = if name == b"NEANIMCHANNEL_BEZIERFLOAT4" { 4 } else { 1 };
-                keys(tree, &blocks, &reference(tree, c, b"timeBlock")?, &reference(tree, c, b"valueBlock")?, width)
-            }
-        }
-    };
     let mut out = Vec::new();
     for i in 0..tree.nodes.len() {
         if tree.name(i) != b"NEANIMATION" {
@@ -872,7 +850,11 @@ pub fn animations(tree: &Tree<'_>) -> Result<Vec<Animation>> {
                     package: package.to_owned(),
                     channel: id.to_owned(),
                 }),
-                _ => list.push(Channel { target, semantic, components: curves(&reference(tree, r, b"channel")?)? }),
+                _ => list.push(Channel {
+                    target,
+                    semantic,
+                    components: channel_curves(tree, &blocks, &channels, &reference(tree, r, b"channel")?)?,
+                }),
             }
         }
         out.push(Animation {
@@ -887,6 +869,56 @@ pub fn animations(tree: &Tree<'_>) -> Result<Vec<Animation>> {
     Ok(out)
 }
 
+/// Resolve channel ids from an already loaded companion package by their exact
+/// references, including channels that have no local animation owner.
+pub fn read_channel_curves<'a>(
+    tree: &Tree<'_>,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeMap<&'a str, Vec<Curve>>> {
+    let mut blocks = BTreeMap::new();
+    let mut channels = BTreeMap::new();
+    for i in 0..tree.nodes.len() {
+        match tree.name(i) {
+            b"NEANIMKEYDATABLOCK" => { blocks.insert(text(tree, i, b"id")?, i); }
+            b"NEANIMCHANNEL_BEZIERFLOAT" | b"NEANIMCHANNEL_BEZIERFLOAT4" | b"NEANIMCHANNEL_GROUPXYZ" => {
+                channels.insert(text(tree, i, b"id")?, i);
+            }
+            _ => {}
+        }
+    }
+    ids.into_iter()
+        .map(|id| Ok((id, channel_curves(tree, &blocks, &channels, id)?)))
+        .collect()
+}
+
+fn channel_curves(
+    tree: &Tree<'_>,
+    blocks: &BTreeMap<String, usize>,
+    channels: &BTreeMap<String, usize>,
+    id: &str,
+) -> Result<Vec<Curve>> {
+    let Some(&index) = channels.get(id) else {
+        return fail(0, "unresolved animation channel");
+    };
+    let scalar = |index, width| keys(
+        tree, blocks, &reference(tree, index, b"timeBlock")?, &reference(tree, index, b"valueBlock")?, width,
+    );
+    match tree.name(index) {
+        b"NEANIMCHANNEL_GROUPXYZ" => {
+            let mut out = Vec::new();
+            for child in children(tree, index, b"NEANIMCHILDCHANNELREF") {
+                let target = reference(tree, child, b"channel")?;
+                let Some(&sub) = channels.get(&target) else {
+                    return fail(tree.nodes[child].offset, "unresolved child channel");
+                };
+                out.extend(scalar(sub, 1)?);
+            }
+            Ok(out)
+        }
+        b"NEANIMCHANNEL_BEZIERFLOAT4" => scalar(index, 4),
+        _ => scalar(index, 1),
+    }
+}
 /// A string attribute, `None` when absent or empty.
 fn optional_text(tree: &Tree<'_>, node: usize, name: &[u8]) -> Option<String> {
     tree.string(node, name).ok().filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned())

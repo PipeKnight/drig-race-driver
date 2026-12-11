@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1353](F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 | [F1351](F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |
 | [F1350](F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |

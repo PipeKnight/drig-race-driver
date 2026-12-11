@@ -2,7 +2,7 @@
 
 use bevy::{asset::RenderAssetUsages, prelude::*, render::render_resource::TextureFormat};
 use grid_formats::{binxml, game_fs, osd, osd_glyph, pssg, texture};
-use std::{collections::HashMap, error::Error, path::Path};
+use std::{collections::{HashMap, HashSet}, error::Error, path::Path};
 
 use crate::{
     fe3d,
@@ -20,6 +20,13 @@ const RACE_DAY_MENUS: [(u8, &str); 3] = [
 ];
 const PERSISTENT: &str = "frontend/fePersistentDatabase.pssg";
 const BUNDLE: &str = "frontend/b_persistent.pssg";
+const ROW_GLYPHS: [&str; 3] = ["free_race_toggle", "option_toggle", "option_button"];
+const ROW_PARTS: [&str; 8] = [
+    "pill_free_race_half", "pill_free_race_toggle", "pill_option_arrow",
+    "pill_option_half", "pill_option_toggle", "pill_option_full", "options_arrow",
+    // The stock selection's value owns its own tint and opacity tracks.
+    "free_race_contetnt",
+];
 
 type MenuResult<T> = Result<T, Box<dyn Error>>;
 
@@ -165,6 +172,150 @@ struct Text {
     button: Option<usize>,
     focus_parent: Option<Mat4>,
     translations: Vec<(usize, Mat4)>,
+    race_row: Option<RowPiece>,
+}
+
+/// A Race Day value mapped to a named gadget in the shipped page.
+pub(crate) struct RaceDayRow {
+    pub(crate) item: &'static str,
+    pub(crate) header: String,
+    pub(crate) value: String,
+    pub(crate) selected: bool,
+    pub(crate) index: usize,
+}
+
+struct RowPiece {
+    item: String,
+    motion: usize,
+    translation: usize,
+    parent: Mat4,
+    material: Option<RowMaterial>,
+    bounds: [f32; 6],
+    text: Option<(osd::TextLayout, bool)>,
+}
+
+struct RowMaterial {
+    motion: usize,
+    colour: Option<usize>,
+    alpha: Option<usize>,
+    glow: Option<usize>,
+}
+
+struct GlyphFocus {
+    animation: osd::Animation,
+    activate: osd::Event,
+    deactivate: osd::Event,
+}
+
+impl GlyphFocus {
+    fn new(animation: osd::Animation) -> MenuResult<Self> {
+        Ok(Self {
+            activate: animation.event("activate").ok_or("missing row activation")?.clone(),
+            deactivate: animation.event("deactivate").ok_or("missing row deactivation")?.clone(),
+            animation,
+        })
+    }
+
+    fn frame(&self, cue: &mut Option<FocusCue>, selected: bool, now: f32) -> f32 {
+        FocusCue::frame(cue, selected, now, self.animation.default_frame,
+            &self.activate, &self.deactivate)
+    }
+
+    fn material(&self, motion: usize, id: &str) -> Option<RowMaterial> {
+        let channel = |parameter| {
+            self.animation.channels.iter().position(|channel| {
+                channel.target.split_once('#') == Some((id, parameter))
+            })
+        };
+        let colour = channel("DiffuseColour");
+        let alpha = channel("Alpha");
+        let glow = channel("GlowAmount");
+        (colour.is_some() || alpha.is_some() || glow.is_some()).then_some(RowMaterial {
+            motion, colour, alpha, glow,
+        })
+    }
+}
+
+fn row_animations(
+    scenes: &[&osd::Scene<'_>; 2],
+    trees: &[&pssg::Tree<'_>; 2],
+) -> MenuResult<Vec<GlyphFocus>> {
+    let mut animations = ROW_GLYPHS.into_iter().chain(ROW_PARTS).map(|glyph| {
+        let name = format!("{glyph}_root");
+        let (source, root) = scenes
+            .iter()
+            .enumerate()
+            .find_map(|(i, scene)| Some((i, scene.node(&name)?)))
+            .ok_or_else(|| format!("missing garage row glyph {glyph}"))?;
+        Ok(scenes[source]
+            .root_animations(trees[source], root)?
+            .into_iter()
+            .find(|animation| animation.event("activate").is_some())
+            .cloned()
+            .ok_or_else(|| format!("missing garage row activation {glyph}"))?)
+    }).collect::<MenuResult<Vec<_>>>()?;
+    let external = animations.iter().flat_map(|animation| &animation.external)
+        .map(|channel| channel.channel.clone()).collect::<HashSet<_>>();
+    let curves = osd::read_channel_curves(trees[1], external.iter().map(String::as_str))?;
+    for animation in &mut animations {
+        for link in animation.external.drain(..) {
+            if link.package != "fePersistentDatabase.pssg" {
+                return Err(format!("unloaded garage focus package {}", link.package).into());
+            }
+            animation.channels.push(osd::Channel {
+                target: link.target,
+                semantic: link.semantic,
+                components: curves[link.channel.as_str()].clone(),
+            });
+        }
+    }
+    animations.into_iter().map(GlyphFocus::new).collect()
+}
+
+fn row_piece(
+    scenes: &[&osd::Scene<'_>],
+    placed: &[osd_glyph::Placed],
+    index: usize,
+    motions: &[GlyphFocus],
+    material: &osd::Material,
+) -> Option<RowPiece> {
+    let node = |i: usize| &scenes[placed[i].scene].nodes[placed[i].node];
+    let ancestors = || std::iter::successors(placed[index].parent, |&i| placed[i].parent);
+    let (item, motion) = ancestors().find_map(|i| {
+        let name = node(i).name();
+        let (glyph, item) = name.strip_prefix("gadget/")?.split_once('=')?;
+        let motion = ROW_GLYPHS.iter().position(|&candidate| candidate == glyph)?;
+        Some((item, motion))
+    })?;
+    let animation = &motions[motion].animation;
+    let translation = animation.channels.iter().position(|channel| {
+        channel.semantic == osd::Semantic::Translation && channel.components.len() == 3
+    })?;
+    let animated = ancestors().find(|&i| crate::results_art::targets(&animation.channels[translation], node(i)))?;
+    let parent = placed[animated]
+        .parent
+        .map_or(Mat4::IDENTITY, |i| Mat4::from_cols_array(&placed[i].world));
+    let material = ancestors().find_map(|i| {
+        let glyph = osd_glyph::instance_glyph(node(i).name())?;
+        let part = ROW_PARTS.iter().position(|&candidate| candidate == glyph)? + ROW_GLYPHS.len();
+        motions[part].material(part, &material.id)
+    }).or_else(|| motions[motion].material(motion, &material.id));
+    let node = node(index);
+    let text = match node.name() {
+        "text=header" => Some((node.text.clone()?, false)),
+        "text=content" => Some((node.text.clone()?, true)),
+        _ if node.text.is_none() => None,
+        _ => return None,
+    };
+    Some(RowPiece {
+        item: item.to_owned(),
+        motion,
+        translation,
+        parent,
+        material,
+        bounds: node.bounds,
+        text,
+    })
 }
 
 /// Shared focus events of the authored `main_menu_button` gadget.
@@ -202,14 +353,7 @@ impl FocusArt {
     }
 
     fn frame(&self, cue: &mut Option<FocusCue>, selected: bool, now: f32) -> f32 {
-        let frame = cue.map_or(self.default, |cue| {
-            let event = if cue.selected { &self.activate } else { &self.deactivate };
-            event.at(cue.from, now - cue.started).0
-        });
-        if selected != cue.is_some_and(|cue| cue.selected) {
-            *cue = Some(FocusCue { selected, from: frame, started: now });
-        }
-        frame
+        FocusCue::frame(cue, selected, now, self.default, &self.activate, &self.deactivate)
     }
 }
 
@@ -218,6 +362,26 @@ struct FocusCue {
     selected: bool,
     from: f32,
     started: f32,
+}
+
+impl FocusCue {
+    fn frame(
+        cue: &mut Option<Self>,
+        selected: bool,
+        now: f32,
+        rest: f32,
+        activate: &osd::Event,
+        deactivate: &osd::Event,
+    ) -> f32 {
+        let frame = cue.map_or(rest, |cue| {
+            let event = if cue.selected { activate } else { deactivate };
+            event.at(cue.from, now - cue.started).0
+        });
+        if selected != cue.is_some_and(|cue| cue.selected) {
+            *cue = Some(Self { selected, from: frame, started: now });
+        }
+        frame
+    }
 }
 
 struct Screen {
@@ -234,6 +398,8 @@ struct Screen {
     buttons: Vec<Button>,
     selection: usize,
     texts: Vec<Text>,
+    race_items: Vec<String>,
+    race_rows: Vec<RaceDayRow>,
 }
 
 struct Prepared {
@@ -242,9 +408,11 @@ struct Prepared {
     images: HashMap<String, Image>,
     reflection: Image,
     focus: FocusArt,
+    motions: Vec<GlyphFocus>,
+    fonts: HashMap<String, osd_scene::Font>,
 }
 
-fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> MenuResult<Prepared> {
+fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> MenuResult<Prepared> {
     let read = |file: &str| game_fs::read(path.join(file));
     let source_bytes = read(crate::garage_world::DATABASE)?;
     let source_tree = pssg::read_tree(&source_bytes)?;
@@ -257,6 +425,11 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
     let focus = FocusArt::read(animations.into_iter().find(|animation| animation.event("activate").is_some())
         .ok_or("no garage button focus animation")?)?;
     let scenes = [&source, &persistent];
+    let motions = if race_day {
+        row_animations(&scenes, &[&source_tree, &persistent_tree])?
+    } else {
+        Vec::new()
+    };
     let room = source
         .node(&format!("{room_name}_root"))
         .ok_or("garage room root absent")?;
@@ -268,10 +441,10 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
     let mut screens = Vec::new();
     let mut materials = Vec::new();
     let mut material_indices = HashMap::new();
-    let menus: &[(u8, &'static str)] = if titles_only { &RACE_DAY_MENUS } else { &MENUS };
+    let menus: &[(u8, &'static str)] = if race_day { &RACE_DAY_MENUS } else { &MENUS };
     for &(zone, id) in menus {
         let definition = definition(&states, id)?;
-        if !titles_only && definition.buttons.is_empty() {
+        if !race_day && definition.buttons.is_empty() {
             return Err(format!("garage menu {id} has no selectable items").into());
         }
         let glyph_root = source
@@ -291,7 +464,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
         if slides.is_empty() {
             return Err(format!("{id} has no slide channel").into());
         }
-        if !titles_only {
+        if !race_day {
             slides.truncate(1);
         }
         let enter = animation
@@ -321,16 +494,16 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
         for (index, p) in placed.iter().enumerate() {
             let scene = scenes[p.scene];
             let node = &scene.nodes[p.node];
-            let (Some(layout), Some(render)) = (&node.text, &node.render) else {
+            let Some(render) = &node.render else {
                 continue;
             };
-            let Some(name) = node.name().strip_prefix("text=") else {
-                continue;
-            };
-            if titles_only && name != "title" {
+            let name = node.name().strip_prefix("text=");
+            let material = &scene.materials[render.material];
+            let race_row = race_day.then(|| row_piece(&scenes, &placed, index, &motions, material)).flatten();
+            if race_day && race_row.is_none() && name != Some("title") {
                 continue;
             }
-            let button = p
+            let button = if race_day { None } else { p
                 .parent
                 .and_then(|parent| {
                     scenes[placed[parent].scene].nodes[placed[parent].node]
@@ -342,12 +515,15 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
                         .buttons
                         .iter()
                         .position(|button| button.item == item)
-                });
-            let item = button.map_or(name, |index| &definition.buttons[index].item);
-            let Some(label) = definition.labels.get(&(item.to_owned(), name.to_owned())) else {
-                continue;
+                })
             };
-            let material = &scene.materials[render.material];
+            let label = name.and_then(|name| {
+                let item = button.map_or(name, |index| &definition.buttons[index].item);
+                definition.labels.get(&(item.to_owned(), name.to_owned()))
+            });
+            if race_row.is_none() && label.is_none() {
+                continue;
+            }
             let family = fe3d::family(&material.effect)
                 .ok_or_else(|| format!("unknown garage material {}", material.effect))?;
             let material_index = *material_indices
@@ -356,23 +532,28 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
                     materials.push(material.clone());
                     materials.len() - 1
                 });
-            if !fonts.contains_key(&layout.font) {
-                let font_path = ["PSSG", "pssg"]
-                    .iter()
-                    .map(|ext| path.join(format!("frontend/fonts/{}.{ext}", layout.font)))
-                    .find(|p| game_fs::is_file(p))
-                    .ok_or_else(|| format!("missing font {}", layout.font))?;
-                let bytes = game_fs::read(font_path)?;
-                let tree = pssg::read_tree(&bytes)?;
-                fonts.insert(layout.font.clone(), osd_scene::font(osd::read_font(&tree)?));
-            }
-            let text = osd_scene::text_mesh(
-                &fonts[&layout.font],
-                labels.get(label),
-                layout,
-                &node.bounds,
-            );
-            let translations = if titles_only {
+            let mesh = if let Some(layout) = &node.text {
+                if !fonts.contains_key(&layout.font) {
+                    let font_path = ["PSSG", "pssg"]
+                        .iter()
+                        .map(|ext| path.join(format!("frontend/fonts/{}.{ext}", layout.font)))
+                        .find(|p| game_fs::is_file(p))
+                        .ok_or_else(|| format!("missing font {}", layout.font))?;
+                    let bytes = game_fs::read(font_path)?;
+                    let tree = pssg::read_tree(&bytes)?;
+                    fonts.insert(layout.font.clone(), osd_scene::font(osd::read_font(&tree)?));
+                }
+                let text = osd_scene::text_mesh(
+                    &fonts[&layout.font],
+                    label.map_or("", |label| labels.get(label)),
+                    layout,
+                    &node.bounds,
+                );
+                fe3d::mesh(&text, &node.bounds, family)
+            } else {
+                fe3d::mesh(&render.mesh, &node.bounds, family)
+            };
+            let translations = if race_day {
                 let mut translations = Vec::new();
                 let mut ancestor = Some(index);
                 while let Some(index) = ancestor {
@@ -392,21 +573,27 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
                 vec![(0, Mat4::IDENTITY)]
             };
             texts.push(Text {
-                mesh: fe3d::mesh(&text, &node.bounds, family),
+                mesh,
                 shape: Mat4::from_cols_array(&p.world),
                 material: material_index,
                 button,
-                focus_parent: p.parent.filter(|_| button.is_some() && name == "header")
+                focus_parent: p.parent.filter(|_| button.is_some() && name == Some("header"))
                     .map(|parent| Mat4::from_cols_array(&placed[parent].world)),
                 translations,
+                race_row,
             });
         }
-        let expected = if titles_only { 1 } else { definition.buttons.len() + 1 };
-        if texts.len() < expected {
+        let expected = if race_day { 1 } else { definition.buttons.len() + 1 };
+        if texts.iter().filter(|text| text.race_row.is_none()).count() < expected {
             return Err(format!("{id} did not bind each button and its title").into());
         }
         let lights = fe3d::Lights::read(&params, room_name, Some(&format!("zone_{zone:02}")))
             .ok_or("no garage lighting group")?;
+        let race_items = texts.iter().filter_map(|text| {
+            let piece = text.race_row.as_ref()?;
+            let (_, value) = piece.text.as_ref()?;
+            (!value).then(|| piece.item.clone())
+        }).collect();
         screens.push(Screen {
             id,
             zone,
@@ -421,6 +608,8 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
             buttons: definition.buttons,
             selection: 0,
             texts,
+            race_items,
+            race_rows: Vec::new(),
         });
     }
     let bundle_bytes = read(BUNDLE)?;
@@ -454,6 +643,8 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, titles_only: bool) -> 
         images,
         reflection,
         focus,
+        motions,
+        fonts,
     })
 }
 
@@ -464,8 +655,15 @@ struct Label {
     button: Option<usize>,
     focus_parent: Option<Mat4>,
     focus: Option<FocusCue>,
+    material_focus: Option<FocusCue>,
     translations: Vec<(usize, Mat4)>,
+    race_row: Option<RowPiece>,
+    last_text: String,
 }
+
+/// Invisible Bevy UI button placed over the animated garage row.
+#[derive(Component)]
+pub(crate) struct RaceDayHit(pub(crate) usize);
 
 #[derive(Resource)]
 pub(crate) struct Menu {
@@ -476,6 +674,8 @@ pub(crate) struct Menu {
     requested_page: Option<&'static str>,
     backwards: bool,
     focus: FocusArt,
+    motions: Vec<GlyphFocus>,
+    fonts: HashMap<String, osd_scene::Font>,
     pub(crate) visible: bool,
 }
 
@@ -483,6 +683,17 @@ impl Menu {
     pub(crate) fn race_day_page(&mut self, page: &'static str, backwards: bool) {
         self.requested_page = Some(page);
         self.backwards = backwards;
+    }
+
+    pub(crate) fn bind_race_day_rows(&mut self, page: &str, rows: Vec<RaceDayRow>) {
+        if let Some(screen) = self.screens.iter_mut().find(|screen| screen.id == page) {
+            screen.race_rows = rows;
+        }
+    }
+
+    pub(crate) fn has_race_day_row(&self, page: &str, item: &str) -> bool {
+        self.screens.iter().find(|screen| screen.id == page)
+            .is_some_and(|screen| screen.race_items.iter().any(|candidate| candidate == item))
     }
 
     pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
@@ -512,7 +723,7 @@ pub(crate) fn install(
     root: &Path,
     room: &str,
     diagnostic: bool,
-    titles_only: bool,
+    race_day: bool,
 ) -> MenuResult<()> {
     let Prepared {
         mut screens,
@@ -520,7 +731,9 @@ pub(crate) fn install(
         images,
         reflection,
         focus,
-    } = prepare(root, room, &Labels::load(root), titles_only)?;
+        motions,
+        fonts,
+    } = prepare(root, room, &Labels::load(root), race_day)?;
     fe3d::plugin(app);
     let world = app.world_mut();
     let reflection = world.resource_mut::<Assets<Image>>().add(reflection);
@@ -558,7 +771,10 @@ pub(crate) fn install(
                     button: text.button,
                     focus_parent: text.focus_parent,
                     focus: None,
+                    material_focus: None,
                     translations: text.translations,
+                    race_row: text.race_row,
+                    last_text: String::new(),
                 },
                 Mesh3d(mesh),
                 MeshMaterial3d(handle),
@@ -572,9 +788,11 @@ pub(crate) fn install(
         active: None,
         entered: 0.,
         outgoing: None,
-        requested_page: titles_only.then_some(RACE_DAY_SELECT),
+        requested_page: race_day.then_some(RACE_DAY_SELECT),
         backwards: false,
         focus,
+        motions,
+        fonts,
         visible: true,
     })
     .add_systems(Update, draw.after(GarageCameraUpdate));
@@ -600,6 +818,14 @@ fn navigate(
     }
 }
 
+type SceneCamera<'w, 's> = Single<
+    'w,
+    's,
+    (&'static Camera, &'static Transform),
+    (With<crate::ViewerCamera>, Without<Label>),
+>;
+
+#[allow(clippy::too_many_arguments)]
 fn draw(
     time: Res<Time>,
     camera: Res<GarageCamera>,
@@ -608,8 +834,12 @@ fn draw(
         &mut Label,
         &mut Transform,
         &mut Visibility,
+        &mut Mesh3d,
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
     )>,
+    mut hits: Query<(&RaceDayHit, &mut Node)>,
+    viewer: Option<SceneCamera<'_, '_>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
@@ -654,13 +884,26 @@ fn draw(
             Some((screen, frame))
         })
         .collect();
-    for (mut label, mut transform, mut shown, material) in &mut labels {
+    let viewport = viewer.as_ref().and_then(|viewer| viewer.0.logical_viewport_rect());
+    let mut hit_areas = HashMap::<usize, Rect>::new();
+    for (mut label, mut transform, mut shown, mut mesh, material) in &mut labels {
+        let label = &mut *label;
         let Some(&(screen, page_frame)) = active.iter().find(|(screen, _)| screen.id == label.screen)
         else {
             *shown = Visibility::Hidden;
             label.focus = None;
+            label.material_focus = None;
             continue;
         };
+        let row = label.race_row.as_ref().and_then(|piece| {
+            Some((piece, screen.race_rows.iter().find(|row| row.item == piece.item)?))
+        });
+        if label.race_row.is_some() && row.is_none() {
+            *shown = Visibility::Hidden;
+            label.focus = None;
+            label.material_focus = None;
+            continue;
+        }
         *shown = Visibility::Visible;
         let mut shape = label.shape;
         let page_offset: Vec3 = label.translations.iter().map(|&(i, parent)| {
@@ -671,22 +914,92 @@ fn draw(
                 components[2].sample(page_frame),
             ))
         }).sum();
-        let frame = label.focus_parent.map(|parent| {
-            let selected = active_screen == Some(label.screen) && label.button == Some(screen.selection);
+        let selected_page = active_screen == Some(label.screen);
+        let main_frame = label.focus_parent.map(|parent| {
+            let selected = selected_page && label.button == Some(screen.selection);
             let frame = menu.focus.frame(&mut label.focus, selected, now);
             let offset = FocusArt::xyz(&menu.focus.header, frame)
                 - FocusArt::xyz(&menu.focus.header, menu.focus.default);
             shape = Mat4::from_translation(parent.transform_vector3(offset)) * shape;
             frame
         });
-        *transform = Transform::from_matrix(screen.mount * Mat4::from_translation(page_offset) * shape);
-        if let Some(mut material) = materials.get_mut(&material.0) {
-            if let Some(frame) = frame {
+        let mut material = materials.get_mut(&material.0);
+        if let Some((piece, row)) = row {
+            let motion = &menu.motions[piece.motion];
+            let default = motion.animation.default_frame;
+            let selected = selected_page && row.selected;
+            let frame = motion.frame(&mut label.focus, selected, now);
+            let curves = &motion.animation.channels[piece.translation].components;
+            let at = |key| Vec3::new(curves[0].sample(key), curves[1].sample(key), curves[2].sample(key));
+            shape = Mat4::from_translation(piece.parent.transform_vector3(at(frame) - at(default))) * shape;
+            if let Some(material) = material.as_deref_mut() {
+                if let Some(binding) = &piece.material {
+                    let motion = &menu.motions[binding.motion];
+                    let frame = motion.frame(&mut label.material_focus, selected, now);
+                    let channels = &motion.animation.channels;
+                    if let Some(channel) = binding.colour {
+                        for (i, curve) in channels[channel].components.iter().take(3).enumerate() {
+                            material.values.colour[i] = curve.sample(frame);
+                        }
+                    }
+                    if let Some(channel) = binding.alpha {
+                        material.values.colour.w = channels[channel].components[0].sample(frame);
+                    }
+                    if let Some(channel) = binding.glow {
+                        material.values.a.x = channels[channel].components[0].sample(frame);
+                    }
+                }
+                if let Some((layout, value)) = &piece.text {
+                    let text = if *value { &row.value } else { &row.header };
+                    if label.last_text != *text {
+                        let glyphs = osd_scene::text_mesh(&menu.fonts[&layout.font], text, layout, &piece.bounds);
+                        mesh.0 = meshes.add(fe3d::mesh(&glyphs, &piece.bounds, material.values.a.y as u32));
+                        label.last_text.clone_from(text);
+                    }
+                }
+            }
+        }
+        let world = screen.mount * Mat4::from_translation(page_offset) * shape;
+        *transform = Transform::from_matrix(world);
+        if let Some((piece, row)) = row.filter(|(piece, _)| selected_page && piece.text.is_none())
+            && let Some(viewer) = viewer.as_ref()
+            && let Some(bounds) = viewport
+        {
+            let view = GlobalTransform::from(*viewer.1);
+            let [x0, y0, _, x1, y1, z] = piece.bounds;
+            for corner in [Vec3::new(x0, y0, z), Vec3::new(x0, y1, z),
+                Vec3::new(x1, y0, z), Vec3::new(x1, y1, z)] {
+                if let Ok(point) = viewer.0.world_to_viewport(&view, world.transform_point3(corner)) {
+                    let point = (point - bounds.min) / bounds.size();
+                    let rect = Rect::from_corners(point, point);
+                    hit_areas.entry(row.index).and_modify(|area| *area = area.union(rect)).or_insert(rect);
+                }
+            }
+        }
+        if let Some(mut material) = material {
+            if let Some(frame) = main_frame {
                 material.values.colour = FocusArt::xyz(&menu.focus.diffuse, frame).extend(material.values.colour.w);
                 material.values.a.x = menu.focus.glow.sample(frame);
             }
             material.constants = screen.lights.constants(None, None, 0.);
         }
+    }
+    for (hit, mut node) in &mut hits {
+        let Some(area) = hit_areas.get(&hit.0) else {
+            node.display = Display::None;
+            continue;
+        };
+        let size = area.size() * 100.;
+        let left = percent(area.min.x * 100.);
+        let top = percent(area.min.y * 100.);
+        if node.display == Display::None || node.left != left || node.top != top {
+            trace!("Race Day row {} hit rectangle {:?}", hit.0, area);
+        }
+        node.display = Display::Flex;
+        node.left = left;
+        node.top = top;
+        node.width = percent(size.x);
+        node.height = percent(size.y);
     }
 }
 
@@ -704,9 +1017,10 @@ mod tests {
             assert_eq!(prepared.screens.len(), RACE_DAY_MENUS.len());
             for (screen, &(zone, id)) in prepared.screens.iter().zip(&RACE_DAY_MENUS) {
                 assert_eq!((screen.zone, screen.id), (zone, id));
-                assert_eq!(screen.texts.len(), 1, "{id}");
-                assert_eq!(screen.texts[0].translations.len(), 1, "{id}");
-                let target = &screen.slides[screen.texts[0].translations[0].0].target;
+                let titles: Vec<_> = screen.texts.iter().filter(|text| text.race_row.is_none()).collect();
+                assert_eq!(titles.len(), 1, "{id}");
+                assert_eq!(titles[0].translations.len(), 1, "{id}");
+                let target = &screen.slides[titles[0].translations[0].0].target;
                 let expected = match id {
                     RACE_DAY_SELECT => "text=title",
                     RACE_DAY_OPTIONS => "stacker_top=options",
@@ -714,6 +1028,30 @@ mod tests {
                 };
                 assert_eq!(target, expected);
                 assert_ne!(screen.exit.at(1., 0.5).0, screen.exit_back.at(1., 0.5).0);
+                let items: &[&str] = match id {
+                    RACE_DAY_SELECT => &["discipline", "car", "track_select", "track_type", "laps", "team"],
+                    RACE_DAY_OPTIONS => &["difficulty", "gridpos", "driveraids", "race"],
+                    _ => &["traction", "gearbox", "brake", "steering"],
+                };
+                for item in items {
+                    assert!(screen.race_items.iter().any(|name| name == item), "{id}: {item}");
+                    assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
+                        .is_some_and(|piece| piece.item == *item && piece.text.is_none())), "{id}: {item}");
+                }
+                if id == RACE_DAY_SELECT {
+                    for value in screen.texts.iter().filter_map(|text| text.race_row.as_ref())
+                        .filter(|piece| piece.text.as_ref().is_some_and(|(_, value)| *value))
+                    {
+                        let material = value.material.as_ref().expect("authored value tint");
+                        let focus = &prepared.motions[material.motion];
+                        let colour = &focus.animation.channels[material.colour.unwrap()].components[0];
+                        let settled = |event: &osd::Event| {
+                            colour.sample(event.at(focus.animation.default_frame, 1.).0)
+                        };
+                        assert!((settled(&focus.activate) - 0.1).abs() < 1e-5);
+                        assert!((settled(&focus.deactivate) - 0.82745105).abs() < 1e-5);
+                    }
+                }
             }
         }
     }
@@ -772,6 +1110,7 @@ mod tests {
             assert!(main.mount.w_axis.distance(career.mount.w_axis) > 0.5);
             let mut menu = Menu {
                 screens: prepared.screens, focus: prepared.focus,
+                motions: prepared.motions, fonts: prepared.fonts,
                 active: None, entered: 0., outgoing: None, visible: true,
                 requested_page: None, backwards: false,
             };
