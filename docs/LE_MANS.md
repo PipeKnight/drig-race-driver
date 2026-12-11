@@ -113,7 +113,7 @@ is type 3 too, with no clock scaling. `le_mans_series` stays a lap race
 - [V observation, I bug] 0x661830 takes best lap and time of result row i
   from classification position i instead of entry i (not ported).
 
-### 2.7 Career trigger, results factor, expiry observer (Fnew-le-mans-row-58-career-trigger-re-fa30)
+### 2.7 Career trigger, results factor, expiry observer (F1347)
 
 - **Results factor [D].** 0x4EC820 multiplies every entry's progress (entry
   vf +0x48) by one float of the race object (`race+0x70`, read once before
@@ -188,7 +188,7 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   The event menu offers it (`Kind::LeMans`, `free_race_times` minutes).
 - Launcher `launchers/Play GRID Le Mans 24 Hours.cmd` (settings/le-mans-24.ini: DBR9,
   720 s, back of the GT1 group; no GRID_SERIES_EXPERIMENTAL since F420).
-- Row 58 points settled in Fnew-le-mans-row-58-career-trigger-re-fa30 (§2.7). AUTHORED: the clock while paused (the port's race time follows the simulation tick,
+- Row 58 points settled in F1347 (§2.7). AUTHORED: the clock while paused (the port's race time follows the simulation tick,
   so it stops while paused, as inferred for the original). The estimator of
   an early end is ported (F1338); `lemans_progress_adjustment` was
   already ported (grid-tools race.rs, series.rs).

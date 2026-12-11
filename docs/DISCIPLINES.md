@@ -761,11 +761,43 @@ pre-results scene, or on the grid) was not traced.
   has the start lights; the port now gives the drift events the shared start-light sequence time
   (`StartSequence::seconds`) instead of the 3 s countdown.
 - [D flow.bin] Rounds: `c_full_drift_gp_next_round` → `next_race` loads the next event of the
-  career GP. The port runs one event per launch; the career round chain and the round counter
-  (`drift_gp_info.round`, 0x5A0CC0) are not ported.
-- [D flow.bin] The pre-results scene `drift_results_sequence` is a StateRaceIntroDrift camera
-  scene; the rival intros are front-end audio. Neither is ported (no camera scene in the port's
-  results path); where the parked rival cars stand was not traced.
+  career GP. **Settled [D database.bin]:** all five career Drift GPs (events 12, 21, 37, 46, 59;
+  format 4, points table 6) have `num_competitions` 1, so shipped data never takes the round
+  path; the port's generic round chain (`next_round`) would serve a multi-round GP anyway. Event
+  59 draws its one race from a pool of four Shibuya routes (route_0 and route_1 2 laps, route_2
+  and route_3 3 laps, each with its own base result).
+- [D database.bin] The career does not offer Drift GPs at all: `career_screen::offers` keeps
+  competition format 1 only, which also leaves out demolition (2), drift battle (3), drift
+  freestyle (5) and the touge formats (6, 7). Career events by format: 58 single race, 5 Drift
+  GP, 3 drift battle, 2 pro touge, 1 midnight touge, 1 demolition, 1 drift freestyle. Backlog
+  row 182 carries that gap.
+- [D flow.bin] Pre-race, in career and free race: `c_pre_drift_gp_place_vehicles`
+  (`state_drift_gp_pre_results`, StateDriftGPPreResults) places the cars, then
+  `c_pre_drift_intro_audio_start`. Post-race: `c_post_drift_gp_set_audio_intro` (Intro audio
+  mode) holds `c_post_drift_gp_pre_results_sequence` (StateDriftGPPreResults) →
+  `drift_intro_copy_game_pps` → `drift_intro_enable_blur` → `c_post_drift_gp_results_sequence`
+  (`drift_results_sequence`); `complete` goes on to `c_post_post_drift_audio_endofrace`, `loop`
+  back to the pre-results state.
+- [D states.bin] `drift_results_sequence` is one of six StateRaceIntroDrift scenes
+  (`race_intro_drift`, `race_intro_dd`, `race_intro_driver_offer`, `drift_results_sequence`,
+  `head_to_head_results_sequence`, `touge_round_2_results_sequence`). Its parameters:
+  `results_sequence` true, crowd back offset 2000, scene offsets back 530 / side 115 / up -20,
+  zoom 0 (speed 0.04, random rate 10), target vertical offset 60, target magnet speed 5, max
+  fraction 0.6, revert time 5 s, points count-up 5 s, pre-fade timeout 2 s, result text delay
+  1.2 s, score count delay 1 s, locked timestep 0.0333 s, driver 1/2 wheel locks -0.9/0.8,
+  momentum transfer ×7, smoke emitter rate 2. Not ported: the port's results path has no camera
+  scene, and the methods that place the cars (StateDriftGPPreResults) and run the scene are not
+  decompiled (the master Ghidra project has no function at 0x5A1BD0).
+- [D 0x5A1BD0] Rival intros: StateRaceIntroDrift (vtable 0xCDB7D0, stored by 0x5855F0 and
+  0x58D3D0) has at slot 3 (0x5A1BD0) a choice of front-end cue by the shown driver's id (record
+  +0x18): 24 `DriftGPIntro_Youichi`, 26 `DriftGPIntro_Nobushige`, 27 `DriftGPIntro_Kazuhiro`,
+  455 `DriftGPIntro_Madoka`; with no named cue (and 0x5A13A0 false) the generic `DriftGPIntro`.
+  Another branch plays `TougeIntro` or `DemoDerbyHighlight`. Each goes to 0x47B0A0 on the
+  object at game +0x50 [I: the cue player]. [D database.bin] The four drivers (Imamura,
+  Kumakubo, Tanaka, Hara) start in career Drift GPs 12, 37, 46 and 59 only, so the named intros
+  belong to the career GP of row 182. [O] No file of the installation other than grid.exe holds
+  the cue names as text (packed or hashed), so the sounds are not located. Where the parked
+  rival cars stand was not traced.
 - [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 

@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1349](F1349.md) | 2026-12-11 | Touge run-2 slots |
+| [F1348](F1348.md) | 2026-12-11 | Stats cameras |
+| [F1347](F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
+| [F1346](F1346.md) | 2026-12-11 | Drift GP row 54 RE: rounds settled, rival intros, career gap |
 | [F1345](F1345.md) | 2026-12-11 | Isolate uninstrumented native Jarama race loading |
 | [F1344](F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
 | [F1343](F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |

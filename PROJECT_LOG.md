@@ -201,6 +201,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1349](log/F1349.md) | 2026-12-11 | Touge run-2 slots |
+| [F1348](log/F1348.md) | 2026-12-11 | Stats cameras |
+| [F1347](log/F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
+| [F1346](log/F1346.md) | 2026-12-11 | Drift GP row 54 RE: rounds settled, rival intros, career gap |
 | [F1345](log/F1345.md) | 2026-12-11 | Isolate uninstrumented native Jarama race loading |
 | [F1344](log/F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
 | [F1343](log/F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
@@ -257,10 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1292](log/F1292.md) | 2026-12-10 | Fix the renumbered AI overtaking and class-key references |
 | [F1291](log/F1291.md) | 2026-12-10 | AI class brake lines keyed by the config class (drift cars on the lines' own data) |
 | [F1290](log/F1290.md) | 2026-12-10 | Locate stock Race Day livery labels |
-| [F1289](log/F1289.md) | 2026-12-10 | Restore exact inputs for the queued graphics checks |
-| [F1288](log/F1288.md) | 2026-12-10 | Trace visual dirt scheduling and register a night receiver fixture |
-| [F1287](log/F1287.md) | 2026-12-10 | Verify dirt inputs for all four native wheel finishes |
-| [F1286](log/F1286.md) | 2026-12-10 | Move Codex evidence and build state off drive D |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

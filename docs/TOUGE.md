@@ -239,7 +239,7 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 
   Both cars' listeners run on a mutual contact, so a head-on contact (each ahead of the other along its own axis) can penalise both. Example: L 4.4 m, c 0.9 m gives `m` 0.05, `h` 2.175, `t` 0.382 and `thr` 0.618.
 - **Rounds.** The pre-race decision 0x57AC40 (StateIngameTougeRoundDecisionMaker, vtable 0xCD881C) takes the flow link `midnight`, `round_1` or `round_2`. 0x4D9A50 is true for format 0xF or 0xA in round index 0. Flow [D]: `round_1` → `post_race_results_touge_round_1` → `c_post_end_race_finish_race` (the next race); `round_2` → the round-2 results → `touge_round_2_results_sequence` → the overall results. So the two runs are two races of the event, each with its own results screen.
-- **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (not midnight) and the round is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. No slot swap exists [D] (row 57, Fnew-touge-run-2-slots-de94):
+- **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (not midnight) and the round is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. No slot swap exists [D] (row 57, F1349):
   - 0x5D7630 switches on the mode (settings+0x50) and the event format; format 5 (pro_touge) calls 0x5B60B0, which sets car+0x2E4C (the grid slot) to the car's index, in both runs. Format 6 (midnight) calls 0x5B6050: the human in slot 0, cars with +0x6C == 4 in no slot, the others from slot 1. Formats 3 and 4 put human cars in slot 0 and the others in none.
   - car+0x2E54 (`reverse`, so the subroute index 0 or 1) is read by 0x915100 (`tracker_update`), which passes it to 0x912670 (`vehicle_tracker_route`) to pick the tracker's route, not by the grid placement.
   - The start order changes through the grid data instead. Every Haruna route with a reverse run has one standing-start group per subroute (`grid_start_standing_subroute_<N>_<id>`, two slots each). Measured from `grids.pssg` along each slot's own axis: on routes 2, 4, 5 and 7, slot_00 starts about 14 m from slot_01 on one side in subroute 0 and about 13 m on the other side in subroute 1, so the leader of run 1 starts behind in run 2; on routes 1, 3, 6, 8 and 9 the two slots stand side by side (5 m apart, under 0.11 m along) in both subroutes, each slot on the same side of its local frame.
@@ -255,7 +255,7 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 - **Rules** (`grid_tools::touge`): `Settings::load`, `Penalties::{contact, tick, seconds}` as above, `classify` by total time.
 - **AUTHORED:**
   - ~~Who takes a penalty.~~ Ported in F1338: `touge::fault` evaluates the alongside gate from each car's view (0x63C940/0x6441B0 above) and ORs the two answers.
-  - ~~Run 2 swaps the grid slots.~~ Fixed in Fnew-touge-run-2-slots-de94: each car keeps its slot number and takes it from the subroute-1 grid (0x5B60B0 [D]).
+  - ~~Run 2 swaps the grid slots.~~ Fixed in F1349: each car keeps its slot number and takes it from the subroute-1 grid (0x5B60B0 [D]).
   - Cars without both runs rank last.
 - **Headless:** `touge::run_pro_touge` and the probe `grid-pro-touge ROOT CD01 BP01 [ROUTE] [CARS] [TICKS]`.
 - **App:** `discipline = pro_touge` with one opponent (`settings/pro-touge.ini`, `launchers/Play GRID Pro Touge.cmd`).
