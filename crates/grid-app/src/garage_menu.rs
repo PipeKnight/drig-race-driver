@@ -11,6 +11,10 @@ use crate::{
     pause_menu::Labels,
 };
 
+#[path = "garage_menu_preview.rs"]
+mod preview;
+use preview::PreviewPiece;
+
 const MENUS: [(u8, &str); 2] = [(1, "g_main"), (2, "career_menu")];
 pub(crate) const RACE_DAY_SELECT: &str = "f_m_selectrace";
 pub(crate) const RACE_DAY_OPTIONS: &str = "f_m_event_options";
@@ -173,6 +177,21 @@ struct Text {
     focus_parent: Option<Mat4>,
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
+    card: Option<CardPiece>,
+    #[cfg(test)]
+    title: bool,
+}
+
+enum CardPiece {
+    CarImage,
+    RouteGrid,
+    Route(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RaceDayPreview {
+    pub(crate) picture: String,
+    pub(crate) route: Option<String>,
 }
 
 /// A Race Day value mapped to a named gadget in the shipped page.
@@ -184,6 +203,7 @@ pub(crate) struct RaceDayRow {
     pub(crate) index: usize,
 }
 
+#[derive(Clone)]
 struct RowPiece {
     item: String,
     motion: usize,
@@ -194,6 +214,7 @@ struct RowPiece {
     text: Option<(osd::TextLayout, bool)>,
 }
 
+#[derive(Clone)]
 struct RowMaterial {
     motion: usize,
     colour: Option<usize>,
@@ -410,6 +431,7 @@ struct Prepared {
     focus: FocusArt,
     motions: Vec<GlyphFocus>,
     fonts: HashMap<String, osd_scene::Font>,
+    pictures: preview::Pictures,
 }
 
 fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> MenuResult<Prepared> {
@@ -437,10 +459,14 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
     let states = binxml::read(&state_bytes)?;
     let common = game_fs::read_to_string(path.join("frontend/persistentdatacommon.xml"))?;
     let params = game_fs::read_to_string(path.join("frontend/fe_paramcontrol.xml"))?;
+    let no_record = labels.get("test_track_select_no_recorded_time");
+    let personal_best = labels.get("free_race_text_pbest").replace("[PB]", no_record);
+    let world_record = labels.get("free_race_text_wrecord").replace("[WR]", no_record);
     let mut fonts = HashMap::new();
     let mut screens = Vec::new();
     let mut materials = Vec::new();
     let mut material_indices = HashMap::new();
+    let mut unsupported_preview_effects = HashSet::new();
     let menus: &[(u8, &'static str)] = if race_day { &RACE_DAY_MENUS } else { &MENUS };
     for &(zone, id) in menus {
         let definition = definition(&states, id)?;
@@ -491,6 +517,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             },
         );
         let mut texts = Vec::new();
+        let mut title_bound = false;
         for (index, p) in placed.iter().enumerate() {
             let scene = scenes[p.scene];
             let node = &scene.nodes[p.node];
@@ -500,7 +527,9 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             let name = node.name().strip_prefix("text=");
             let material = &scene.materials[render.material];
             let race_row = race_day.then(|| row_piece(&scenes, &placed, index, &motions, material)).flatten();
-            if race_day && race_row.is_none() && name != Some("title") {
+            let preview = (id == RACE_DAY_SELECT)
+                .then(|| preview::preview_piece(&scenes, &placed, index)).flatten();
+            if race_day && race_row.is_none() && preview.is_none() && name != Some("title") {
                 continue;
             }
             let button = if race_day { None } else { p
@@ -521,11 +550,19 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 let item = button.map_or(name, |index| &definition.buttons[index].item);
                 definition.labels.get(&(item.to_owned(), name.to_owned()))
             });
-            if race_row.is_none() && label.is_none() {
+            if race_row.is_none() && label.is_none() && preview.is_none() {
                 continue;
             }
-            let family = fe3d::family(&material.effect)
-                .ok_or_else(|| format!("unknown garage material {}", material.effect))?;
+            title_bound |= name == Some("title") && label.is_some();
+            let Some(family) = fe3d::family(&material.effect) else {
+                if preview.is_some() {
+                    if unsupported_preview_effects.insert(material.effect.as_str()) {
+                        warn!("Skipping Race Day preview pieces with unsupported material {}", material.effect);
+                    }
+                    continue;
+                }
+                return Err(format!("unknown garage material {}", material.effect).into());
+            };
             let material_index = *material_indices
                 .entry((p.scene, render.material))
                 .or_insert_with(|| {
@@ -545,7 +582,11 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 }
                 let text = osd_scene::text_mesh(
                     &fonts[&layout.font],
-                    label.map_or("", |label| labels.get(label)),
+                    match preview {
+                        Some(PreviewPiece::PersonalBest) => &personal_best,
+                        Some(PreviewPiece::WorldRecord) => &world_record,
+                        _ => label.map_or("", |label| labels.get(label)),
+                    },
                     layout,
                     &node.bounds,
                 );
@@ -581,10 +622,17 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                     .map(|parent| Mat4::from_cols_array(&placed[parent].world)),
                 translations,
                 race_row,
+                card: match preview {
+                    Some(PreviewPiece::CarImage) => Some(CardPiece::CarImage),
+                    Some(PreviewPiece::RouteGrid) => Some(CardPiece::RouteGrid),
+                    Some(PreviewPiece::Route(key)) => Some(CardPiece::Route(key.to_ascii_lowercase())),
+                    _ => None,
+                },
+                #[cfg(test)]
+                title: name == Some("title"),
             });
         }
-        let expected = if race_day { 1 } else { definition.buttons.len() + 1 };
-        if texts.iter().filter(|text| text.race_row.is_none()).count() < expected {
+        if !title_bound || (!race_day && texts.len() < definition.buttons.len() + 1) {
             return Err(format!("{id} did not bind each button and its title").into());
         }
         let lights = fe3d::Lights::read(&params, room_name, Some(&format!("zone_{zone:02}")))
@@ -645,10 +693,18 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         focus,
         motions,
         fonts,
+        pictures: if race_day {
+            preview::Pictures::load(path).unwrap_or_else(|error| {
+                warn!("Race Day preview textures unavailable: {error}");
+                preview::Pictures::default()
+            })
+        } else {
+            preview::Pictures::default()
+        },
     })
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct Label {
     screen: &'static str,
     shape: Mat4,
@@ -659,6 +715,7 @@ struct Label {
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
     last_text: String,
+    car_picture: bool,
 }
 
 /// Invisible Bevy UI button placed over the animated garage row.
@@ -676,6 +733,7 @@ pub(crate) struct Menu {
     focus: FocusArt,
     motions: Vec<GlyphFocus>,
     fonts: HashMap<String, osd_scene::Font>,
+    preview: Option<RaceDayPreview>,
     pub(crate) visible: bool,
 }
 
@@ -694,6 +752,10 @@ impl Menu {
     pub(crate) fn has_race_day_row(&self, page: &str, item: &str) -> bool {
         self.screens.iter().find(|screen| screen.id == page)
             .is_some_and(|screen| screen.race_items.iter().any(|candidate| candidate == item))
+    }
+
+    pub(crate) fn bind_preview(&mut self, preview: RaceDayPreview) {
+        self.preview = Some(preview);
     }
 
     pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
@@ -733,6 +795,7 @@ pub(crate) fn install(
         focus,
         motions,
         fonts,
+        pictures,
     } = prepare(root, room, &Labels::load(root), race_day)?;
     fe3d::plugin(app);
     let world = app.world_mut();
@@ -741,6 +804,9 @@ pub(crate) fn install(
         .into_iter()
         .map(|(name, image)| (name, world.resource_mut::<Assets<Image>>().add(image)))
         .collect();
+    let route_grid = pictures.image(preview::ROUTE_GRID)
+        .map(|image| world.resource_mut::<Assets<Image>>().add(image));
+    let mut preview_bank = preview::Bank::new(pictures);
     for screen in &mut screens {
         for text in screen.texts.drain(..) {
             let material = &materials[text.material];
@@ -751,31 +817,45 @@ pub(crate) fn install(
                     .cloned()
                     .unwrap_or_default()
             };
+            let mut render_material = fe3d::Fe3dMaterial {
+                backdrop: false,
+                reflection: reflection.clone(),
+                dirt: texture("TDirt1"),
+                pattern: texture("TPattern"),
+                diffuse: texture("TDiffuseMap"),
+                values: fe3d::values(material).expect("known front-end family"),
+                constants: screen.lights.constants(None, None, 0.),
+            };
+            let label = Label {
+                screen: screen.id,
+                shape: text.shape,
+                button: text.button,
+                focus_parent: text.focus_parent,
+                focus: None,
+                material_focus: None,
+                translations: text.translations,
+                race_row: text.race_row,
+                last_text: String::new(),
+                car_picture: matches!(text.card, Some(CardPiece::CarImage)),
+            };
+            match text.card {
+                Some(CardPiece::Route(key)) => {
+                    preview_bank.add_route(key, label, text.mesh, render_material);
+                    continue;
+                }
+                Some(CardPiece::RouteGrid) => {
+                    let Some(grid) = route_grid.as_ref() else { continue };
+                    render_material.diffuse = grid.clone();
+                }
+                _ => {}
+            }
             let mesh = world.resource_mut::<Assets<Mesh>>().add(text.mesh);
-            let handle =
-                world
-                    .resource_mut::<Assets<fe3d::Fe3dMaterial>>()
-                    .add(fe3d::Fe3dMaterial {
-                        backdrop: false,
-                        reflection: reflection.clone(),
-                        dirt: texture("TDirt1"),
-                        pattern: texture("TPattern"),
-                        diffuse: texture("TDiffuseMap"),
-                        values: fe3d::values(material).expect("known front-end family"),
-                        constants: screen.lights.constants(None, None, 0.),
-                    });
+            let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(render_material);
+            if label.car_picture {
+                preview_bank.car_material = Some(handle.clone());
+            }
             world.spawn((
-                Label {
-                    screen: screen.id,
-                    shape: text.shape,
-                    button: text.button,
-                    focus_parent: text.focus_parent,
-                    focus: None,
-                    material_focus: None,
-                    translations: text.translations,
-                    race_row: text.race_row,
-                    last_text: String::new(),
-                },
+                label,
                 Mesh3d(mesh),
                 MeshMaterial3d(handle),
                 Transform::default(),
@@ -794,8 +874,13 @@ pub(crate) fn install(
         motions,
         fonts,
         visible: true,
+        preview: None,
     })
     .add_systems(Update, draw.after(GarageCameraUpdate));
+    if race_day {
+        app.insert_resource(preview_bank)
+            .add_systems(Update, preview::update.after(GarageCameraUpdate).before(draw));
+    }
     if diagnostic {
         app.add_systems(Update, navigate.before(GarageCameraUpdate));
     }
@@ -902,6 +987,10 @@ fn draw(
             *shown = Visibility::Hidden;
             label.focus = None;
             label.material_focus = None;
+            continue;
+        }
+        if label.car_picture && materials.get(&material.0).is_none_or(|m| m.diffuse == Handle::default()) {
+            *shown = Visibility::Hidden;
             continue;
         }
         *shown = Visibility::Visible;
@@ -1017,10 +1106,9 @@ mod tests {
             assert_eq!(prepared.screens.len(), RACE_DAY_MENUS.len());
             for (screen, &(zone, id)) in prepared.screens.iter().zip(&RACE_DAY_MENUS) {
                 assert_eq!((screen.zone, screen.id), (zone, id));
-                let titles: Vec<_> = screen.texts.iter().filter(|text| text.race_row.is_none()).collect();
-                assert_eq!(titles.len(), 1, "{id}");
-                assert_eq!(titles[0].translations.len(), 1, "{id}");
-                let target = &screen.slides[titles[0].translations[0].0].target;
+                let title = screen.texts.iter().find(|piece| piece.title).expect("page title");
+                assert_eq!(title.translations.len(), 1, "{id}");
+                let target = &screen.slides[title.translations[0].0].target;
                 let expected = match id {
                     RACE_DAY_SELECT => "text=title",
                     RACE_DAY_OPTIONS => "stacker_top=options",
@@ -1039,6 +1127,13 @@ mod tests {
                         .is_some_and(|piece| piece.item == *item && piece.text.is_none())), "{id}: {item}");
                 }
                 if id == RACE_DAY_SELECT {
+                    let ramp_routes: HashSet<_> = screen.texts.iter().filter_map(|piece| {
+                        let Some(CardPiece::Route(route)) = &piece.card else { return None };
+                        (fe3d::family(&prepared.materials[piece.material].effect) == Some(fe3d::RAMP))
+                            .then_some(route.as_str())
+                    }).collect();
+                    assert!(ramp_routes.len() >= 92, "room {room}: only {} route ramps", ramp_routes.len());
+                    assert!(["don_0", "nurburg_0", "le_mans_0"].iter().all(|route| ramp_routes.contains(route)));
                     for value in screen.texts.iter().filter_map(|text| text.race_row.as_ref())
                         .filter(|piece| piece.text.as_ref().is_some_and(|(_, value)| *value))
                     {
@@ -1111,6 +1206,7 @@ mod tests {
             let mut menu = Menu {
                 screens: prepared.screens, focus: prepared.focus,
                 motions: prepared.motions, fonts: prepared.fonts,
+                preview: None,
                 active: None, entered: 0., outgoing: None, visible: true,
                 requested_page: None, backwards: false,
             };

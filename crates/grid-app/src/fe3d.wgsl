@@ -1,5 +1,5 @@
 // The original's front-end materials fe3d_generic, fe3d_genericGD,
-// fe3d_genericGPD, fe3d_genericGMPD and fe3d_genericI, ported from the feig3d_* (in-game) vertex and fragment
+// fe3d_genericGPD, fe3d_genericGMPD, fe3d_genericI and fe3d_ramp, ported from the original vertex and fragment
 // programs of shaderpack.pssg (docs/RACE_HUD.md §6.7). The arithmetic runs
 // on raw (gamma-space) texture values as the original's does; the result is
 // converted for the sRGB target at the end.
@@ -8,7 +8,7 @@
 struct Material {
     // DiffuseColour, Alpha
     colour: vec4<f32>,
-    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD), Emmisive, SpecularLevel
+    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp), Emmisive, SpecularLevel
     a: vec4<f32>,
     // FresnelMin, FresnelMax, FresnelPower, SpecularPow
     b: vec4<f32>,
@@ -16,6 +16,8 @@ struct Material {
     c: vec4<f32>,
     // PatternBlend
     d: vec4<f32>,
+    ramp_colour_alpha: vec4<f32>,
+    ramp_limits: vec4<f32>,
 }
 
 struct Constants {
@@ -59,7 +61,7 @@ struct Out {
     @location(2) object_normal: vec3<f32>,
     // The local position scaled by the instance rows' lengths.
     @location(3) scaled: vec3<f32>,
-    // GD/GPD: the bounds-relative position; GMPD: TEXCOORD1.
+    // GD/GPD: bounds-relative position; GMPD: TEXCOORD1; ramp: COLOR.r in x.
     @location(4) bounds: vec3<f32>,
     @location(5) uv: vec2<f32>,
 }
@@ -116,6 +118,17 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
     if family == 3u {
         let t = textureSample(diffuse, diffuse_sampler, i.uv) * colour;
         return vec4(srgb_to_linear(t.rgb * lit + specular), saturate(t.a));
+    }
+    if family == 5u {
+        // The original fades toward the ramp colour outside the saved interval.
+        let outside = max(m.ramp_limits.x - i.bounds.x, i.bounds.x - m.ramp_limits.y);
+        let ramp = saturate(outside / m.ramp_limits.z);
+        let alpha = saturate(mix(colour.a, colour.a * m.ramp_colour_alpha.a, ramp));
+        if alpha <= 0.01 {
+            discard;
+        }
+        let rgb = mix(colour.rgb, m.ramp_colour_alpha.rgb, ramp) * lit + specular;
+        return vec4(srgb_to_linear(rgb), alpha);
     }
     // Triplanar dirt (and pattern) coordinates from the dominant object
     // normal axis: x → (z, y), z → (y, x), else (x, z).

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1365](F1365.md) | 2026-12-10 | Bind the active Race Day preview cards |
 | [F1364](F1364.md) | 2026-12-11 | Night build mode until 22:00 for the owner |
 | [F1363](F1363.md) | 2026-12-10 | AI and race-rules rows 32 34 37 38 39 123 124 161 |
 | [F1362](F1362.md) | 2026-12-11 | Row 178 reopened: side mirror comes away again |

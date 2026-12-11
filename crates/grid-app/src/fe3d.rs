@@ -320,6 +320,7 @@ pub const GD: u32 = 1;
 pub const GPD: u32 = 2;
 pub const I: u32 = 3;
 pub const GMPD: u32 = 4;
+pub const RAMP: u32 = 5;
 
 /// The shader family of a front-end effect, `None` for effects this module
 /// does not draw.
@@ -330,6 +331,7 @@ pub fn family(effect: &str) -> Option<u32> {
         "fe3d_genericGPD" => Some(GPD),
         "fe3d_genericI" => Some(I),
         "fe3d_genericGMPD" => Some(GMPD),
+        "fe3d_ramp" => Some(RAMP),
         _ => None,
     }
 }
@@ -347,6 +349,10 @@ pub struct Values {
     pub c: Vec4,
     /// PatternBlend.
     pub d: Vec4,
+    /// RampColour and RampAlpha.
+    pub ramp_colour_alpha: Vec4,
+    /// RampMin, RampMax, and RampSoftness.
+    pub ramp_limits: Vec4,
 }
 
 /// The values of a scene material of a known family.
@@ -354,12 +360,15 @@ pub fn values(m: &osd::Material) -> Option<Values> {
     let family = family(&m.effect)? as f32;
     let f = |n: &str, d: f32| m.floats(n).and_then(|v| v.first().copied()).unwrap_or(d);
     let colour = m.floats("DiffuseColour").filter(|v| v.len() >= 3).map_or(Vec3::ONE, |v| Vec3::new(v[0], v[1], v[2]));
+    let ramp_colour = m.floats("RampColour").filter(|v| v.len() >= 3).map_or(colour, |v| Vec3::new(v[0], v[1], v[2]));
     Some(Values {
         colour: colour.extend(f("Alpha", 1.)),
         a: Vec4::new(f("GlowAmount", 0.), family, f("Emmisive", 0.), f("SpecularLevel", 0.)),
         b: Vec4::new(f("FresnelMin", 0.), f("FresnelMax", 0.), f("FresnelPower", 1.), f("SpecularPow", 1.)),
         c: Vec4::new(f("DirtScale", 1.), f("DirtBlend", 0.), f("DirtGlowBlend", 0.), f("PatternScale", 1.)),
         d: Vec4::new(f("PatternBlend", 0.), 0., 0., 0.),
+        ramp_colour_alpha: ramp_colour.extend(f("RampAlpha", 1.)),
+        ramp_limits: Vec4::new(f("RampMin", 0.), f("RampMax", 1.), f("RampSoftness", 1.).max(1e-6), 0.),
     })
 }
 
@@ -447,12 +456,17 @@ impl Material for Fe3dMaterial {
 }
 
 /// The mesh of a front-end node of `family` for [`Fe3dMaterial`]:
-/// positions, normals, UVs and the [`ATTRIBUTE_BOUNDS`] glow vector.
+/// positions, normals, UVs and the [`ATTRIBUTE_BOUNDS`] effect inputs.
 pub fn mesh(m: &osd::Mesh, bounds: &[f32; 6], family: u32) -> Mesh {
     // The bounds vector matches the degenerate triangle of an empty mesh.
     let m = &*crate::osd_scene::drawable(m);
     let mut mesh = crate::osd_scene::mesh(m);
-    let q: Vec<[f32; 3]> = if family == GMPD {
+    let q: Vec<[f32; 3]> = if family == RAMP {
+        // fe3d_ramp passes COLOR.r as the ramp coordinate.
+        m.positions.iter().enumerate().map(|(i, _)| {
+            [m.colors_argb.get(i).map_or(0., |argb| f32::from(argb[1]) / 255.), 0., 0.]
+        }).collect()
+    } else if family == GMPD {
         // [D] o8 = TEXCOORD1.xyz; [I] zero without the stream.
         if m.texcoord1.len() == m.positions.len() { m.texcoord1.clone() } else { vec![[0.; 3]; m.positions.len()] }
     } else {

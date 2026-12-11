@@ -119,6 +119,8 @@ pub struct Layout {
     /// Venue (Location) and layout (Route) names.
     pub venue: String,
     pub name: String,
+    /// Authored Race Day layout-art key, from `track_model.minimap_file_string`.
+    minimap: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -254,8 +256,13 @@ fn label(labels: &Labels, id: &str, fallback: &str) -> String {
 /// Names of route folders from `track_model` and `track` [D].
 #[derive(Default)]
 struct Names {
-    /// route folder → (venue id, layout id)
-    routes: std::collections::HashMap<String, (String, String)>,
+    routes: std::collections::HashMap<String, RouteNames>,
+}
+
+struct RouteNames {
+    venue: String,
+    layout: String,
+    minimap: Option<String>,
 }
 
 impl Names {
@@ -264,15 +271,17 @@ impl Names {
         let track = parts.get(2).copied().unwrap_or(route);
         let leg = parts.get(3).copied().unwrap_or("");
         match self.routes.get(route) {
-            Some((venue, name)) => Layout {
+            Some(names) => Layout {
                 route: route.into(),
-                venue: label(labels, &format!("db_{venue}"), venue),
-                name: label(labels, &format!("db_{name}"), name),
+                venue: label(labels, &format!("db_{}", names.venue), &names.venue),
+                name: label(labels, &format!("db_{}", names.layout), &names.layout),
+                minimap: names.minimap.clone(),
             },
             None => Layout {
                 route: route.into(),
                 venue: track.replace('_', " "),
                 name: leg.replace('_', " "),
+                minimap: None,
             },
         }
     }
@@ -300,7 +309,13 @@ fn names(db: Option<&grid_formats::database::Database>) -> Names {
             .unwrap_or(file);
         names.routes.insert(
             format!("tracks/{folder}/{file}/{}", leg.to_ascii_lowercase()),
-            (venue.into(), name.into()),
+            RouteNames {
+                venue: venue.into(),
+                layout: name.into(),
+                minimap: m.text("minimap_file_string")
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_ascii_lowercase),
+            },
         );
     }
     names
@@ -2365,18 +2380,35 @@ fn present(
         Query<&mut Text, With<Help>>,
     )>,
     mut panel: Single<(&mut Node, &mut GlobalZIndex), (With<Panel>, Without<RowText>)>,
-    mut shown: Local<Option<(View, bool)>>,
+    mut shown: Local<Option<(View, bool, Option<crate::garage_menu::RaceDayPreview>)>>,
     mut art: Option<ResMut<crate::garage_menu::Menu>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     let mut view = menu.view(&labels);
     let authored = art.is_some() && menu.exit_prompt.is_none() && warmup.is_none_or(|warmup| warmup.ready());
-    if shown.as_ref().is_some_and(|(previous, was_authored)| previous == &view && *was_authored == authored) {
+    let preview = (authored && menu.page == Page::Selection).then(|| {
+        let car = &menu.choice.car;
+        let liveried = match menu.choice.livery {
+            Livery::Number(index) => format!("{car}_{index:02}"),
+            Livery::Hero => format!("{car}_hero"),
+            Livery::Team => format!("{car}_user"),
+        };
+        crate::garage_menu::RaceDayPreview {
+            picture: format!("car_free_race_{liveried}"),
+            route: menu.layout().minimap.clone(),
+        }
+    });
+    if shown.as_ref().is_some_and(|(previous, was_authored, previous_preview)| {
+        previous == &view && *was_authored == authored && previous_preview == &preview
+    }) {
         return;
     }
-    *shown = Some((view.clone(), authored));
+    *shown = Some((view.clone(), authored, preview.clone()));
     let mut bound = Vec::new();
     if let Some(art) = art.as_deref_mut().filter(|_| authored) {
+        if let Some(preview) = preview {
+            art.bind_preview(preview);
+        }
         let page = menu.page.garage_screen();
         let items = if menu.page == Page::DriverAids {
             ["traction", "gearbox", "brake", "steering"].into_iter().map(Some).collect()

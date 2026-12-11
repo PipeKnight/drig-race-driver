@@ -796,10 +796,11 @@ resuming Career-specific restoration. Work in this order:
    Restore the observed loading facts and menu behaviour through the normal player entry.
 2. Race starts: match the cameras, fades and lights in conventional and special disciplines.
 3. Race finishes: match Results and replay transitions, including finish, retirement and return.
-4. Camera shake: measure and restore the original behaviour in Race Day (Q21, backlog row 160).
-5. Garage: verify camera views, lighting and reflections across cars and garage variants.
-6. Career: resume Event History, sponsor objectives and the other Career-specific screens once
+4. Garage: verify camera views, lighting and reflections across cars and garage variants.
+5. Career: resume Event History, sponsor objectives and the other Career-specific screens once
    Race Day works end to end. Keep fixes used by both modes in the shared path.
+
+Camera shake (Q21, backlog row 160) is assigned to a separate agent as of 2026-12-11.
 
 **Main menu.** The desktop player start without flags (`run_main_menu`, F1091 leftover) and
 `--career` (`run_career`) use the same host as Race Day, with Career as the home screen: the
@@ -891,12 +892,14 @@ choose different lead-ins:
 | Demolition Derby | Career uses `race_intro_dd`; Race Day skips the intro. |
 | Le Mans 24 Hours | Career uses the ordinary grid reveal and Race Day skips it. Identify endurance by the event data, since Le Mans Series is a lap race. |
 
-Pause Restart bypasses the intro selector. The port's existing Results
-eligibility also uses the standard-grid test; it need not change when
-admitting Race Day Drift Battle and Derby to the common no-reveal start.
-The early start beep and the fallback drift HUD read the trial
-independently and must honor the same hold as the start board. These are
-static flow findings, pending special-discipline window checks.
+Pause Restart bypasses the intro selector. The port admits Race Day Drift
+Battle and Derby to the common no-reveal start, with their own Results
+paths. The [F1087 Windows checks](../log/F1087.md) covered Yokohama Docks
+and both Detroit layouts, with exterior and saved head-cam, including
+Pause Restart. The ordinary pan branch also admits timed Le Mans when
+launched via Race Day; that condition is code evidence, separate from a
+matched native window. Drift GP and Pro Touge are outside the ordinary
+start gate and still need their distinct `race_intro_drift` lead-ins.
 
 **Kept outside the host:**
 

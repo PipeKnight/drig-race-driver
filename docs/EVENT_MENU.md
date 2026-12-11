@@ -75,8 +75,16 @@ stock rows to the installed glyphs. Page transitions play the authored
 enter/exit/Back events. The row gadgets animate focus, including the value
 tint in the nested Race Day text gadget. Mouse hit areas follow the projected
 row geometry. The bottom panel retains Continue, Live Video / Performance
-Options and other port-only controls on their respective pages. The original
-car and route preview cards remain open.
+Options and other port-only controls on their respective pages.
+
+The selection page binds the original car and route cards. The car image
+uses the chosen livery's named thumbnail. The route uses the selected
+layout's `minimap_file_string`, matched without regard to ASCII case, and
+displays only that layout's authored meshes over the route grid. Its top
+mesh uses `fe3d_ramp`: vertex red is the ramp coordinate, and the saved
+range, softness, colour and alpha control the fade. An unsupported optional
+card material does not disable the page. Offline PB and WR use the original
+empty values until records with compatible route and car keys are available.
 
 During shader warmup the plain panel stays usable. Android, the separate
 process fallback and installs without the full garage assets use that panel.

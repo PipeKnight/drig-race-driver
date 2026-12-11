@@ -149,14 +149,19 @@ pub enum Wrap {
 pub fn wrap(tree: &Tree, id: &[u8]) -> Result<[Wrap; 2]> {
     for i in 0..tree.nodes.len() {
         if tree.name(i) == b"TEXTURE" && tree.string(i, b"id")? == id {
-            let one = |name: &[u8]| match tree.integer(i, name) {
-                Ok(2) => Wrap::Clamp,
-                _ => Wrap::Repeat,
-            };
-            return Ok([one(b"wrapS"), one(b"wrapT")]);
+            return Ok(wrap_at(tree, i));
         }
     }
     fail(0, "texture not found")
+}
+
+/// Addressing of an already located TEXTURE node.
+pub fn wrap_at(tree: &Tree<'_>, node: usize) -> [Wrap; 2] {
+    let one = |name| match tree.integer(node, name) {
+        Ok(2) => Wrap::Clamp,
+        _ => Wrap::Repeat,
+    };
+    [one(b"wrapS"), one(b"wrapT")]
 }
 
 /// Only the TEXTURE nodes whose id is listed; others (any format) are skipped.
