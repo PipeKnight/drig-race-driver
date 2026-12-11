@@ -742,3 +742,61 @@ pub(crate) fn drive_exit_log(
         }
     }
 }
+
+
+/// The driving systems of a race or test drive: the fixed tick and its
+/// presentation, the car parts and batches, the cameras and the track's
+/// lights and environment. `interactive`: a window on the real clock.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn install_driving(
+    app: &mut App,
+    driving: Driving,
+    interactive: bool,
+    root: &Path,
+    route: &Route,
+    field: &Field,
+    profile: &settings::Settings,
+    mode: grid_tools::time_of_day::Mode,
+) {
+    if interactive {
+        cap_catch_up(app);
+        // Captures step whole ticks and draw the last one as before.
+        app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
+        frame_pacing::install(app);
+    }
+    app.insert_resource(driving)
+        .insert_resource(Time::<Fixed>::from_seconds(f64::from(
+            grid_tools::source_vehicle::DELTA,
+        )))
+        .add_systems(FixedUpdate, drive_tick)
+        .add_systems(Last, drive_exit_log)
+        .init_resource::<DeformationPresentation>()
+        .init_resource::<free_look::FreeLook>()
+        .add_systems(PostUpdate, driving_help_visibility.before(TransformSystems::Propagate))
+        .add_systems(
+            Update,
+            (
+                drive_actions,
+                free_look::update,
+                drive_present,
+                dynamic_props::present,
+                dynamic_props::float_check,
+            )
+                .chain(),
+        )
+        .add_systems(Update, update_start_lights);
+    damage_parts::install(app, root, &field.models, &field.car_model);
+    // Hidden pieces of unbroken props skip the per-entity passes (F574).
+    lean_pieces::install(app);
+    // Static track parts and intact props drawn as merged meshes (F576).
+    static_batch::install(app);
+    // Car parts drawn as one mesh per car and material (F584), opponents
+    // at the original's levels of detail (docs/CAR_LOD.md).
+    car_lod::load(root);
+    car_batch::install(app);
+    camera::install(app, root, field.models[0].stem(), profile.fov());
+    player_view_visibility::install(app);
+    cockpit::install(app);
+    track_environment::install(app, root, route);
+    vehicle_lights::install(app, mode, field.car_model.len());
+}

@@ -1,0 +1,390 @@
+//! The start of a driven race: the player's controls, the vehicle runtime, the AI field and a Pro Touge's second run, moved out of `scene_app` in main.rs (FIDELITY_BACKLOG row 143).
+
+use super::*;
+
+/// The driving state of a race or test drive: the player's controls (into
+/// `drive_input`, with the phone's touch and tilt in `drive_touch`), the
+/// player's runtime on `route` from `player_slot`, the AI field with its
+/// standings, flags and pacing, and a Pro Touge's second run (into
+/// `touge_run`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_driving(
+    root: &Path,
+    route: &Route,
+    player_car: &CarModel,
+    opponent_cars: &Option<Vec<CarModel>>,
+    opponent_names: &Option<Vec<String>>,
+    input_settings: &input::Settings,
+    mut driver_aids: grid_tools::source_vehicle::assists::Assists,
+    ai_settings: &grid_tools::ai_pacing::Settings,
+    ai_characteristics: &Option<PathBuf>,
+    ai_format: Option<&str>,
+    body_events: &Option<settings::Private>,
+    contacts: &Option<Vec<u8>>,
+    deformation: &Option<Vec<u8>>,
+    opponents: Option<usize>,
+    trial_laps: Option<u32>,
+    race_limit: Option<f64>,
+    demolition: bool,
+    drift: bool,
+    pro_touge: bool,
+    smoke_boundary: smoke_boundary::Mode,
+    player_slot: usize,
+    drive_ticks: Option<u64>,
+    scripted: grid_tools::source_vehicle::Controls,
+    handbrake_from: Option<u64>,
+    drive_input: &mut Option<input::Actions>,
+    drive_touch: &mut Option<Option<tilt::Settings>>,
+    touge_run: &mut Option<(touge_event::NextRun, f64)>,
+) -> Result<Driving, Box<dyn std::error::Error>> {
+    input_settings.apply_class(&mut driver_aids);
+    #[cfg(target_os = "android")]
+    let touch_screen = android::touch_screen();
+    #[cfg(not(target_os = "android"))]
+    let touch_screen = false;
+    let touch = input_settings.touch_active(touch_screen);
+    let (actions, pad) = input::load(root, input_settings, touch)?;
+    // device=auto with a DirectInput wheel bound: the wheel class.
+    input_settings.apply_wheel(&mut driver_aids, actions.wheel());
+    if touch {
+        let tilt = input_settings.tilt_settings();
+        println!(
+            "drive_input {input_settings} pad_preset={pad} touch=on touch_screen={touch_screen} tilt={tilt:?}"
+        );
+        *drive_touch = Some(tilt);
+    } else {
+        println!("drive_input {input_settings} pad_preset={pad}");
+    }
+    *drive_input = Some(actions);
+    // One race of the event: the player's runtime and the AI field on
+    // `route` from `player_slot` (built again for a Pro Touge's second
+    // run, docs/TOUGE.md).
+    #[allow(clippy::type_complexity)]
+    let build_race = |route: &Route,
+                      player_slot: usize|
+     -> Result<
+        (
+            grid_tools::source_vehicle::Runtime,
+            Option<grid_tools::body_geometry::BodyGeometry>,
+            Option<Opponents>,
+        ),
+        Box<dyn std::error::Error>,
+    > {
+    let mut runtime = grid_tools::source_vehicle::Runtime::load(
+        root,
+        route,
+        player_car,
+        &format!("slot_{player_slot:02}"),
+        200679,
+    )?;
+    println!("drive_car car={player_car} label={:?}", player_car.label());
+    // The autopilot is an AI driver: it drives with the AI's aids, not the player's.
+    let driver_aids = if drive_ticks.is_some() && crate::settings::diagnostics().autopilot {
+        grid_tools::source_vehicle::assists::Assists::ai(driver_aids.damage)
+    } else {
+        driver_aids
+    };
+    runtime.set_assists(driver_aids)?;
+    println!("drive_assists {driver_aids}");
+    runtime.enable_lap_timing(root)?;
+    if route.ignores_progress() {
+        println!("drive_lap_timing enabled=false reason=progress-ignored");
+    } else {
+        println!(
+            "drive_lap_timing enabled=true gates={} required_gates={} finish=0 clock=successful-simulation-ticks policy=independent-ordered-route-splits",
+            runtime.lap_gate_count(),
+            runtime.lap_required_gate_count()
+        );
+    }
+    if let Some(source) = &body_events {
+        let bytes = source.bytes(root, "BP01")?;
+        if bytes.len() != 28 {
+            return Err("invalid private body event parameter extent".into());
+        }
+        runtime.body_events = Some(grid_tools::body_impact_parameters::read(&bytes)?);
+        println!(
+            "drive_body_events enabled=true scope=static-and-car-peers notifications=empty persistent-chains=absent"
+        );
+    }
+    let geometry = contacts.as_ref().map(|table| -> Result<_, Box<dyn std::error::Error>> {
+        if table.len() != 712 {
+            return Err("invalid private body sampling extent".into());
+        }
+        let mut geometry = runtime.prepare_body_geometry(root, table)?;
+        if let Some(bytes)=&deformation {
+            if bytes.len()!=252{return Err("invalid private deformation parameter extent".into());}
+            let (limit,bulk)=grid_tools::deformation_parameters::read(bytes)?;
+            runtime.enable_deformation(root,&mut geometry)?;
+            runtime.register_deformation_callbacks(limit,bulk,1)?;
+            println!("drive_deformation enabled=true scope=static-and-car-peers source=player-lod1 wheel-view=source-wheel-anchors crt_seed=00000001 body_graphics=independent-grid-projection");
+        }
+        println!("drive_body_geometry enabled=true pool=20 boundary=cqtc order=boundary-first-then-archive materials=shared damage=owned-rng notifications=guarded");
+        runtime.enable_dynamic_props(root)?;
+        println!("drive_dynamic_props enabled=true scope=constraint-free-breakables thresholds=physparams pieces=shared-world-bodies");
+        Ok(geometry)
+    }).transpose()?;
+    let opponents = opponents
+        .map(|n| -> Result<Opponents, Box<dyn std::error::Error>> {
+            let table = contacts.as_deref().ok_or("missing CD01")?;
+            let slots: Vec<String> = std::iter::once(player_slot)
+                .chain((0..=n).filter(|&i| i != player_slot))
+                .map(|i| format!("slot_{i:02}"))
+                .collect();
+            let refs: Vec<&str> = slots.iter().map(String::as_str).collect();
+            let parameters = deformation
+                .as_ref()
+                .map(|bytes| grid_tools::deformation_parameters::read(bytes))
+                .transpose()?;
+            // Car 0 is the player's model; opponent k cycles the list.
+            let field: Vec<CarModel> = std::iter::once(player_car.clone())
+                .chain((0..n).map(|i| {
+                    opponent_cars.as_ref().map_or_else(
+                        || player_car.clone(),
+                        |list| list[i % list.len()].clone(),
+                    )
+                }))
+                .collect();
+            let entries: Vec<(&str, &CarModel)> =
+                refs.iter().copied().zip(field.iter()).collect();
+            let mut multi = grid_tools::source_vehicle::multi::MultiRuntime::load_deforming_on(
+                root,
+                route,
+                &entries,
+                table,
+                runtime.body_events,
+                parameters,
+            )?;
+            multi.enable_dynamic_props(root)?;
+            use grid_tools::ai_driver::{AiData, AiDriver, Parameters};
+            // Every model's own AI classes and statistics (database vehicle row).
+            let mut by_model = BTreeMap::new();
+            for model in &field {
+                if !by_model.contains_key(model) {
+                    // A Drift Battle reads the drift_battle AI config (docs/DISCIPLINES.md).
+                    let data = AiData::load_route(
+                        root,
+                        route,
+                        model,
+                        ai_format,
+                    )?;
+                    by_model.insert(model.clone(), data);
+                }
+            }
+            let ai = by_model[player_car].clone();
+            let car_ai: Vec<AiData> = field[1..].iter().map(|m| by_model[m].clone()).collect();
+            let difficulty = ai_settings.difficulty;
+            let parameters = Parameters::new(&ai, difficulty, |_| 1.)?;
+            let characteristics = match &ai_characteristics {
+                Some(path) => grid_tools::ai_driver::read_characteristics(
+                    &grid_formats::game_fs::read_to_string(path)?,
+                )?,
+                None => Vec::new(),
+            };
+            // Opponent k uses driver row k (row 0 is the player's slot).
+            let drivers = (0..n)
+                .map(|i| -> Result<AiDriver, String> {
+                    let row = characteristics.get((i + 1) % characteristics.len().max(1));
+                    let p = Parameters::new(&car_ai[i], difficulty, |name| {
+                        row.and_then(|r| r.get(name).copied()).unwrap_or(1.)
+                    })?;
+                    Ok(AiDriver::new(p, 0x5eed + i as u32 + 1))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mistakes = (0..=n)
+                .map(|k| {
+                    characteristics
+                        .get(k % characteristics.len().max(1))
+                        .and_then(|r| r.get("mistakes").copied())
+                        .unwrap_or(1.)
+                })
+                .collect();
+            if !characteristics.is_empty() {
+                println!(
+                    "drive_ai_characteristics drivers={} source=private-table",
+                    characteristics.len()
+                );
+            }
+            println!(
+                "drive_opponents enabled=true count={n} world=shared car_contacts=two-body driver=original-ai-port difficulty={difficulty} deformation={}",
+                if deformation.is_some() { "per-car-static-peers" } else { "disabled" }
+            );
+            println!("drive_ai_pacing {ai_settings}");
+            let progress = grid_tools::lap_progress::load_route(root, route)?.progress;
+            let centre = |gate: &grid_formats::progress::Gate| -> [f32; 3] {
+                std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5)
+            };
+            let start = centre(&progress.gates[0]);
+            // A point-to-point run (Haruna) finishes at its last gate.
+            let run_finish = (progress.kind
+                == grid_formats::progress::TrackKind::PointToPoint)
+                .then(|| centre(progress.gates.last().unwrap()));
+            let mut positions = vec![{
+                let p = runtime.pose();
+                [p[12], p[13], p[14]]
+            }];
+            positions.extend(multi.cars.iter().skip(1).map(|c| {
+                let p = c.pose();
+                [p[12], p[13], p[14]]
+            }));
+            let standings = match run_finish {
+                Some(finish) => {
+                    grid_tools::race::Standings::new_run(&ai.line, start, finish, &positions)
+                }
+                None => {
+                    let standings = grid_tools::race::Standings::new(
+                        &ai.line,
+                        trial_laps.unwrap_or(1),
+                        start,
+                        &positions,
+                    )
+                    .with_estimator(grid_tools::virtual_race::circuit_estimator(
+                        root,
+                        route.path(),
+                        difficulty,
+                    )?);
+                    match race_limit {
+                        Some(limit) => standings.with_time_limit(limit),
+                        None => standings,
+                    }
+                }
+            };
+            // Lap races run the marshals' rules (race_start, serious_incident,
+            // end_race); point-to-point runs have no flags [I].
+            let flags = match run_finish {
+                Some(_) => None,
+                None => Some(grid_tools::race_flags::RaceFlags::load(
+                    root,
+                    demolition,
+                    &ai.line,
+                    positions.len(),
+                )?),
+            };
+            let pacing = grid_tools::ai_pacing::Field::new(
+                grid_tools::ai_pacing::Data::load_for(
+                    root,
+                    ai_settings,
+                    if drift { "drift_battle" } else { "circuit" },
+                )?,
+                ai_settings.clone(),
+                &ai.line,
+                trial_laps.unwrap_or(1),
+                start,
+                &positions,
+                0,
+                mistakes,
+                0x5eed,
+            )
+            .with_progress(&ai.line, &progress, &positions);
+            let names = std::iter::once("You".to_string())
+                .chain((1..=n).map(|i| {
+                    opponent_names
+                        .as_ref()
+                        .and_then(|v| v.get(i - 1))
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("AI {i}"))
+                }))
+                .collect();
+            let autopilot = (drive_ticks.is_some()
+                && crate::settings::diagnostics().autopilot)
+            .then(|| AiDriver::new(parameters.clone(), 0x5eed));
+            if autopilot.is_some() {
+                println!("drive_autopilot enabled=true scope=scripted-validation");
+            }
+            Ok(Opponents {
+                multi,
+                drivers,
+                ai,
+                standings,
+                names,
+                split_times: Default::default(),
+                autopilot,
+                after_finish: None,
+                throttles: vec![0.; n],
+                pacing,
+                ai_messages: Vec::new(),
+                car_ai,
+                flags,
+                yellow_flag: false,
+            })
+        })
+        .transpose()?;
+        Ok((runtime, geometry, opponents))
+    };
+    let (runtime, geometry, opponents) = build_race(route, player_slot)?;
+    if smoke_boundary == smoke_boundary::Mode::GroupedLiveDerby {
+        let valid_runtime = |r: &grid_tools::source_vehicle::Runtime| r.car().stem() == "stk"
+            && r.route().path() == "tracks/usa/detroit/route_8" && r.route().subroute() == 0
+            && r.body_events.is_some() && r.deformation_enabled && r.deformation_registration.is_some();
+        if player_slot != 11 || geometry.is_none() || !valid_runtime(&runtime)
+            || opponents.as_ref().is_none_or(|o| o.drivers.len() != 11
+                || o.multi.cars.len() != 12 || !o.multi.cars.iter().all(valid_runtime))
+        { return Err("Derby live actual 12-STK/11-driver/back-grid/damage runtime cohort differs".into()); }
+        println!("smoke_boundary_derby cohort=12 all_stk=true ai_drivers=11 player_slot=11 damage=true ai_seed_base=0x5eed renderer=Baseline4 full_world_state_proof=false");
+    }
+    // A Pro Touge's second run: the reverse subroute, the slots swapped
+    // [I] (docs/TOUGE.md §7).
+    if pro_touge {
+        let reverse = route.clone().with_subroute(1)?;
+        let (runtime, geometry, opponents) = build_race(&reverse, 1 - player_slot)?;
+        let length = |r: &Route| -> Result<f64, Box<dyn std::error::Error>> {
+            Ok(f64::from(grid_tools::lap_progress::load_route(root, r)?.progress.total_distance))
+        };
+        *touge_run = Some((
+            touge_event::NextRun {
+                runtime,
+                geometry,
+                opponents,
+                reset_line: Some(grid_tools::ai_driver::Line::load_route(root, &reverse)?),
+                reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, &reverse)?,
+                length: length(&reverse)?,
+            },
+            length(route)?,
+        ));
+        println!("drive_touge version=1 event=setup runs=2 run2=subroute_1 slots=swapped");
+    }
+    // Set-up for headless replays of this log (grid-soak replay-log).
+    println!(
+        "drive_replay version=1 route={} opponents={} grid_position={}{}",
+        route.path(),
+        opponents.as_ref().map_or(0, |o| o.drivers.len()),
+        player_slot + 1,
+        // Only a non-default field is named, so default logs keep their form.
+        match (&opponent_cars, player_car.is_default()) {
+            (None, true) => String::new(),
+            (list, _) => format!(
+                " car={player_car} opponent_cars={}",
+                list.as_ref().map_or(player_car.to_string(), |l| l
+                    .iter()
+                    .map(CarModel::stem)
+                    .collect::<Vec<_>>()
+                    .join(","))
+            ),
+        }
+    );
+    Ok(Driving {
+        shown: ShownPoses::default(),
+        runtime,
+        geometry,
+        paused: false,
+        failure: None,
+        notices: Vec::new(),
+        scripted_ticks: drive_ticks,
+        scripted,
+        handbrake_from,
+        last_controls: None,
+        segment: 0,
+        started: Instant::now(),
+        opponents,
+        // A derby disqualifies a flipped player instead (0x60D590).
+        auto_reset: grid_tools::source_vehicle::player_reset::PlayerReset::new(demolition),
+        // The Yokohama arenas have no AI line.
+        reset_line: if route.ignores_progress() {
+            grid_tools::ai_driver::Line::load_route(root, route).ok()
+        } else {
+            Some(grid_tools::ai_driver::Line::load_route(root, route)?)
+        },
+        // Every route has a progress line, the arenas a placeholder one.
+        reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, route)?,
+    })
+}
