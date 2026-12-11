@@ -443,7 +443,14 @@ impl BodyGeometry {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        let (matrix, car) = (placed.matrix, placed.bounds);
+        self.car_contacts_round_within(placed, shape, &Self::round_bounds(shape)?, capacity)
+    }
+
+    /// The world bounds of a round shape (its hull at its pose with its
+    /// margin), which `car_contacts_round_at` culls a car against.
+    pub fn round_bounds(
+        shape: &grid_world::round_contacts::RoundShape,
+    ) -> Result<[[f32; 4]; 2], Error> {
         let (pose, hull, margin) = match shape {
             grid_world::round_contacts::RoundShape::Cylinder(c) => (
                 c.matrix,
@@ -459,7 +466,23 @@ impl BodyGeometry {
                 s.margin,
             ),
         };
-        let other = hull.world_bounds(pose, margin)?;
+        hull.world_bounds(pose, margin)
+    }
+
+    /// `car_contacts_round_at` with the shape's [`Self::round_bounds`]
+    /// given: a caller testing one shape against several cars computes
+    /// them once.
+    pub fn car_contacts_round_within(
+        &self,
+        placed: &Placed,
+        shape: &grid_world::round_contacts::RoundShape,
+        other: &[[f32; 4]; 2],
+        capacity: usize,
+    ) -> Result<Vec<grid_world::contact_manifold::Contact>, Error> {
+        if capacity == 0 {
+            return Ok(Vec::new());
+        }
+        let (matrix, car) = (placed.matrix, placed.bounds);
         if (0..3).any(|j| car[0][j] > other[1][j] || car[1][j] < other[0][j]) {
             return Ok(Vec::new());
         }

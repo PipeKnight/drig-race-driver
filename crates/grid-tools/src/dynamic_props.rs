@@ -2309,6 +2309,11 @@ impl PropWorld {
                 }
             }
             let mut world_hull = None;
+            // A round shape and its bounds once for all cars: the bounds on
+            // first use, where the first car's test computed them (that car
+            // returns their error), and the same values for the cars after.
+            let round = spec.round_shape(&pose);
+            let mut round_bounds = None;
             for (c, car) in cars.iter().enumerate() {
                 let room = room0 - out.len();
                 if room == 0 {
@@ -2321,12 +2326,17 @@ impl PropWorld {
                 let place = |placed: &[std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>]| {
                     placed[c].get_or_init(|| car.geometry.placed(body)).clone()
                 };
-                let hits = if let Some(shape) = spec.round_shape(&pose) {
+                let hits = if let Some(shape) = &round {
                     if capacity == 0 {
                         Vec::new()
                     } else {
                         let at = place(placed)?;
-                        car.geometry.car_contacts_round_at(&at, &shape, capacity)?
+                        let bounds = match round_bounds {
+                            Some(bounds) => bounds,
+                            None => *round_bounds
+                                .insert(crate::body_geometry::BodyGeometry::round_bounds(shape)?),
+                        };
+                        car.geometry.car_contacts_round_within(&at, shape, &bounds, capacity)?
                     }
                 } else if spec.triangles.is_empty() || spec.triangles.len() > 4096 || capacity == 0 {
                     Vec::new()
@@ -2406,22 +2416,26 @@ impl PropWorld {
         parallel: bool,
     ) -> Result<usize, Error> {
         type Swept = Option<(Vec<grid_world::continuous::Hit>, [f32; 4], [f32; 4])>;
+        // Whether a body is swept at all: B15B70 sweeps against the road
+        // only with body byte +0x416, and only a fast body (one of its shapes
+        // is; every shape of a fast body is swept [I: a several-shape body's
+        // sweep set was not traced] and the responses are averaged as one
+        // body).
+        let swept = |spec: &PieceSpec, body: &contact_groups::Body| {
+            byte(body, COLLIDES_WITH_FIXED) != 0 && {
+                let (displacement, ..) = grid_world::continuous::step(body);
+                (spec.shapes.iter()).any(|shape| {
+                    grid_world::continuous::is_fast(grid_world::continuous::radius(shape.collider()), displacement)
+                })
+            }
+        };
         // One body's hits, `records` taken this step before it; `None` when
         // it does not collide with fixed shapes or is not fast.
         let sweep = |spec: &PieceSpec, body: &contact_groups::Body, records: usize| -> Result<Swept, Error> {
-            // B15B70 sweeps against the road only with body byte +0x416.
-            if byte(body, COLLIDES_WITH_FIXED) == 0 {
+            if !swept(spec, body) {
                 return Ok(None);
             }
             let (displacement, previous, start, end) = grid_world::continuous::step(body);
-            // B15B70: fast when one of its shapes is; every shape of a fast
-            // body is swept [I: a several-shape body's sweep set was not
-            // traced] and the responses are averaged as one body.
-            if !(spec.shapes.iter()).any(|shape| {
-                grid_world::continuous::is_fast(grid_world::continuous::radius(shape.collider()), displacement)
-            }) {
-                return Ok(None);
-            }
             let mut hits = Vec::new();
             for shape in &spec.shapes {
                 let query = convex_distance::ContactSettings {
@@ -2446,16 +2460,28 @@ impl PropWorld {
             indices.sort_unstable();
             indices.windows(2).all(|w| w[0] != w[1])
         };
-        let mut early = if parallel && own_bodies && parts.len() > 1 && crate::parallel::threads() > 1 {
-            let shared: &[contact_groups::Body] = bodies;
-            crate::parallel::map(parts.len(), true, |k| {
-                let (spec, index, _) = parts[k];
-                shared.get(index).map(|body| sweep(spec, body, 0))
-            })
-        } else {
-            Vec::new()
+        // Only the bodies that are swept go to the pool (most pieces rest):
+        // the others' sweeps are `None` in either pass. With each part on
+        // its own body, no body is moved before every early sweep is taken,
+        // so this pre-check equals the one in the pass below.
+        let mut early: Vec<Option<Result<Swept, Error>>> = Vec::new();
+        if parallel && own_bodies && crate::parallel::threads() > 1 {
+            let fast: Vec<usize> = (0..parts.len())
+                .filter(|&k| bodies.get(parts[k].1).is_some_and(|b| swept(parts[k].0, b)))
+                .collect();
+            if fast.len() > 1 {
+                let shared: &[contact_groups::Body] = bodies;
+                let results = crate::parallel::map(fast.len(), true, |j| {
+                    let (spec, index, _) = parts[fast[j]];
+                    sweep(spec, &shared[index], 0)
+                });
+                early.resize_with(parts.len(), || None);
+                for (k, result) in fast.into_iter().zip(results) {
+                    early[k] = Some(result);
+                }
+            }
         }
-        .into_iter();
+        let mut early = early.into_iter();
         let mut records = 0;
         let mut moved = 0;
         for &(spec, index, _) in &parts {
