@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1362](log/F1362.md) | 2026-12-11 | Row 178 reopened: side mirror comes away again |
 | [F1361](log/F1361.md) | 2026-12-11 | Archive retired worktree ZIPs and cold local folders to HSE |
 | [F1360](log/F1360.md) | 2026-12-11 | Qualify authored vehicle glass dirt controls |
 | [F1359](log/F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1305](log/F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
 | [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
 | [F1303](log/F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
-| [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
