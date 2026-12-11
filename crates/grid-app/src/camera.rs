@@ -1990,6 +1990,20 @@ impl Cameras {
         Some(tr)
     }
 
+    /// 0x823360 then 0x82CFB0 with the blend off (0x7F6E20(0)): cuts to the
+    /// view named `ident`, hidden or not, and returns the view it replaced;
+    /// None, and no change, when the car has no such view.
+    pub(crate) fn cut_to(&mut self, ident: &str) -> Option<usize> {
+        let to = self.views.0.iter().position(|v| v.ident == ident)?;
+        Some(self.cut_to_index(to))
+    }
+
+    /// Cuts to view `to` (no Change View blend); returns the view it replaced.
+    pub(crate) fn cut_to_index(&mut self, to: usize) -> usize {
+        self.transition = None;
+        std::mem::replace(&mut self.current, to.min(self.views.0.len() - 1))
+    }
+
     pub fn ident(&self) -> &str {
         &self.views.0[self.current].ident
     }

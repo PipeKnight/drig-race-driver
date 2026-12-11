@@ -110,12 +110,13 @@ pub(crate) fn drive_present(
             Option<Res<post_race::PostRace>>,
             Option<Res<post_race::ResultsCamera>>,
             Local<bool>,
+            Option<ResMut<post_race::StatsCamera>>,
         ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
     let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
-        (post_race, results_camera, mut results_shown)) = render_clock;
+        (post_race, results_camera, mut results_shown, mut stats_camera)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -369,14 +370,18 @@ pub(crate) fn drive_present(
     // holds the view's reverse camera; diagnostics look_back forces it.
     let results_camera = results_camera.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.shows_results()));
     let grid_presentation = grid_presentation.as_deref();
-    let camera_locked = grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some();
-    let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
-        || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let mut fallback = None;
     let cameras = match cameras.as_deref_mut() {
         Some(c) => c,
         None => fallback.insert(camera::Cameras::new(camera::Views::fallback(), "", None)),
     };
+    // The stats screen's replay views (post_race/stats_camera.rs) turn Look
+    // and Change View off while they hold the view.
+    let stats_view = stats_camera.as_mut().is_some_and(|s| s.update(post_race.as_deref(), cameras));
+    let camera_locked =
+        grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some() || stats_view;
+    let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
+        || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let grid_pan = grid_presentation.filter(|p| p.uses_pan_camera(cameras.is_head_cam()));
     // [I] The cameras restart their history at a reset placement, as at a
     // new segment: the car moved in the dark of the fade (row 43).

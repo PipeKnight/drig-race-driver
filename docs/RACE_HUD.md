@@ -732,8 +732,8 @@ Screens and their glyphs [D, states.bin]:
 - Behind the screens [D]: `post_race_increase_blur` blends the post effect to `fepause_final`
   (effects.xml id 17) over 2.0 s, the same effect as the pause menu (0.3 s there);
   `results_screen_camera_instant` moves the camera 1000 back and 215 up (`StatePostRaceMoveCamera`,
-  `post_race_stats_cam`); the stats screen runs the `stats_funky_camera` (`replay_roof2`, after 4 s,
-  3 s fade).
+  `post_race_stats_cam`); the stats screen runs the `stats_funky_camera` (`replay_roof2`, `timeDelay` 4 s,
+  `fade_on_time` 3 s): a hidden view of the player car, not a replay (Stats cameras below).
 
 Blockers for a port [V/D]:
 - Fixed in this change: the OSD reader (`grid_formats::osd::read_scene`) used to stop on
@@ -1022,17 +1022,41 @@ over the art (the stats screen has no pills).
   groups thousands with the currency separator (0x4DF2F0: comma for dollars and pounds, dot for
   euros and yen). The port groups the total like the detail (`drift_event::grouped`, comma).
 Tests: `stats_pages_time_out_into_the_results`, `stats_lines_fill_their_page`, game data
-`stats_screen_lays_out`, `stats_glyphs_rest_on_their_default_frame`. Not ported: `update_stats_lighting`, the
-replay camera switch between pages, the replay cameras behind the screen
-(`replay_roof1`, `stats_funky_camera`), the ghost-car details, the pages of the other stat ids.
-The camera switch [V, F1338] sits in the message handler 0x5426F0
-(LAB_00542836), on the cue after the big page (+0x1CA): it clears +0x1CA; when a local human car
-exists (0x9EE380(n) returns the nth car of the race list +0x4C/+0x50 with +0x6C = 0) it sets
-+0x238 = 1, looks up the camera named at +0x1F0 (0x823360/0x823570), stores the camera's time
-(vtbl+0x50) at +0x234 and, when that is negative, sets 0.05 s (vtbl+0x4C), sets the camera flag
-+0x100, activates it (0x82CFB0) and calls the presenter 0x53D460; with no local human car, unless
-`pause_on_final`, it sends Transition (gated on 0x4B3270). So the switch needs a replay running
-behind the screen; the port's replay (`replay.rs`) is not played there, which keeps this open.
+`stats_screen_lays_out`, `stats_glyphs_rest_on_their_default_frame`.
+
+Stats cameras (row 162, ported) [D unless marked]. The "replay cameras" are not a replay: they are
+hidden views of the player car's own `cars/<id>/cameras.xml` (all 44 files carry `replay_roof1`
+and `replay_roof2`), applied to the live car, which the camera manager frames every frame like
+the others (0x82C550).
+- Flow: in `f_post` (and the `c_`/`t_` copies) the node `*_post_stats_funky_camera`, state
+  `stats_funky_camera` (`StatePostRaceSetReplayCamera`, `camera_name="replay_roof2"`,
+  `timeDelay` 4.0, `fade_on_time` 3.0, `only_if_headcam` false), is the parent of the stats
+  decision maker, the stats looper and every stats screen (flow.xml nesting: a parent stays active
+  while its children run). The results screens lie outside it, so leaving to Results exits it.
+- Enter 0x584810: Look and Change View off (0x7EE8F0(0, −1)); the local human car (0x9EE380(0));
+  the current view saved (+0x50 = 0x823360 of the current camera's name); `camera_name` looked up
+  (+0x54, 0x823360); the view blend off (0x7F6E20(0)); the view entry fetched (0x823570, the camera
+  manager's list, stride 0x270, an out-of-range index gives the default entry at +0x140); its time
+  kept at +0x94 (0.05 s when negative); flag +0x100 set; the view applied (0x82CFB0).
+- Exit 0x5849F0: the time restored from +0x94, the saved view re-applied (0x82CFB0(+0x50)), the
+  blend on (0x7F6E10(1)), +0x100 cleared, Look and Change View on (0x7EE8F0(1, −1)).
+- The screen's switch (0x5426F0 LAB_00542836, F1338): on the cue after the big page (+0x1CA, set
+  only with more than one stat) it applies its `second_replay_cam` (+0x1F0; `replay_roof1` on every
+  `ScreenPostRaceStats`) the same way, then presents the next stat.
+- Port: `post_race::StatsCamera` (`post_race/stats_camera.rs`) reads both names from `states.bin`
+  and, from `drive_present`, cuts to `replay_roof2` when the stage enters Stats, to the screen's
+  `replay_roof1` after the big page (free race; a drift event's single page keeps `replay_roof2`),
+  and back to the saved view when the stage leaves Stats; while it holds the view, Look, Look Back
+  and Change View are off. `Cameras::cut_to` is 0x823360 + 0x82CFB0 with the blend off: it takes a
+  hidden view, and a car without the view keeps its own [I: the original would show the manager's
+  default entry]. Tests: `stats_cameras_cut_to_the_roof_views_and_back`,
+  `a_single_stat_screen_keeps_the_funky_camera`, `a_car_without_the_view_keeps_its_own`, game data
+  `stats_cameras_load_from_the_states_file`.
+- Not ported: `timeDelay`/`fade_on_time` (who reads them was not traced [I]; the port cuts at once);
+  `update_stats_lighting`, which is a front-end event of `fePersistentDatabase.pssg` (`feaeg920`):
+  one `material` trigger with `glyph=post_race_stats`, `zone=default` [D data], whose handler was
+  not traced; +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
+  pages of the other stat ids.
 
 Not ported: `fepause_final` behind the screen (the front-end session owns the blur).
 

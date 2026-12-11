@@ -138,5 +138,9 @@ pub(crate) fn install_player_screens(
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
         }
     }
+    match post_race::StatsCamera::load(root) {
+        Ok(camera) => { app.insert_resource(camera); }
+        Err(error) => warn!("stats cameras unavailable: {error}"),
+    }
     results_art::install(app, root);
 }

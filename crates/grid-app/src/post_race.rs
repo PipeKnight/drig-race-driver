@@ -29,7 +29,9 @@
 //! by a launcher closes the app, back to the launcher.
 //! The finish cutscene and some of the original presentation remain open.
 mod results_camera;
+mod stats_camera;
 pub(crate) use results_camera::ResultsCamera;
+pub(crate) use stats_camera::StatsCamera;
 
 use crate::input::{Actions, ShiftQueue};
 use crate::pause_menu::{Confirm, Labels, Nav, Repeat, Variant};
@@ -500,6 +502,11 @@ impl PostRace {
     /// and `post_race_stats_drift_scores` [D].
     pub fn stat_kinds(&self) -> &'static [StatKind] {
         if self.drift { &[StatKind::DriftTotal] } else { &[StatKind::Position, StatKind::FastestLap] }
+    }
+
+    /// The ScreenPostRaceStats id of the stats screen (`f_post` links [D]).
+    pub(crate) fn stats_screen(&self) -> &'static str {
+        if self.drift { "post_race_stats_drift_scores" } else { "post_race_stats_free_race" }
     }
 
     /// The stats screen shows each page for [`STAT_PAUSE`] seconds, then

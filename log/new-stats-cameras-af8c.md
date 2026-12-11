@@ -1,0 +1,23 @@
+Fnew-stats-cameras-af8c Stats cameras (2026-12-11, Claude Code).
+- Row 162 of [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md), the post-race stats screen's cameras, follows on F1341. Static RE through `tools/re/grid_re.py`; cached pseudocode stays in the main checkout's `local/re-cache/`. Findings are in [RACE_HUD](../docs/RACE_HUD.md) "Stats cameras".
+- [D] The "replay cameras" are not a replay. `stats_funky_camera` (`StatePostRaceSetReplayCamera`, `camera_name="replay_roof2"`) is the parent node of every stats screen in `flow.xml`, so it is active for the whole Stats stage and exits when Results starts.
+  - Its enter, 0x584810, turns Look and Change View off, saves the current view, looks up the named view of the local human car with 0x823360 and 0x823570 (`camera_view_entry`, stride 0x270), and applies it with the blend off (0x82CFB0).
+  - Its exit, 0x5849F0, restores the saved view.
+  - Both views, `replay_roof1` and `replay_roof2`, are hidden entries in every one of the 44 `cars/<id>/cameras.xml` files.
+  - The screen's own switch (0x5426F0, F1338) applies `second_replay_cam` (`replay_roof1`) after the big page.
+- Port:
+  - New `post_race::StatsCamera` (`crates/grid-app/src/post_race/stats_camera.rs`) reads the two names from `system/states.bin`.
+  - Driven from `drive_present`, it cuts to `replay_roof2` on entering Stats, to the screen's `replay_roof1` after the big page (free race; a drift event's single page keeps `replay_roof2`), and back to the saved view on leaving. While it holds the view, Look, Look Back and Change View are off.
+  - New `Cameras::cut_to`/`cut_to_index` (camera.rs).
+  - A car without the view keeps its own view [I: the original would show the manager's default entry].
+- symbols.tsv: 0x584810 `post_race_set_replay_camera_enter`, 0x5849F0 `post_race_set_replay_camera_exit`, 0x823570 `camera_view_entry`.
+- Tests:
+  - new `stats_cameras_cut_to_the_roof_views_and_back`, `a_single_stat_screen_keeps_the_funky_camera`, `a_car_without_the_view_keeps_its_own`;
+  - ignored game-data test `stats_cameras_load_from_the_states_file`;
+  - results are in the Checks line below.
+- Left on row 162:
+  - `timeDelay` 4 s and `fade_on_time` 3 s: the reader was not traced, so the port cuts at once.
+  - `update_stats_lighting`, a front-end material trigger whose handler was not traced.
+  - The enter's +0x1A4 = 30.0, meaning not traced.
+- Checks: `tools\prepush.ps1` (all four commits of this batch together, rebased on ffcca5a0c): `prepush: passed, tier crate, 2829 s`. Steps: sanity, clippy-crates, android-clippy, build-grid-app, build-test-grid-app, render-smoke, test-grid-app (1283 passed, 0 failed, nextest, ignored included). Logs: `local/prepush/20261211-094629`. A first run failed in clippy-crates: a stats-camera test called `Cameras::saved` instead of `views.saved`. The test was fixed before the commit.
+  - Stats camera tests: `stats_cameras_cut_to_the_roof_views_and_back`, `a_single_stat_screen_keeps_the_funky_camera`, `a_car_without_the_view_keeps_its_own`, and the ignored `stats_cameras_load_from_the_states_file` (run with the game data) all passed.
