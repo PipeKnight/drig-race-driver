@@ -2290,3 +2290,97 @@ fn purchased_mixed_model_tread_sources_do_not_leak_keys_or_readiness() {
             .contains("model index 99 absent")
     );
 }
+
+/// Row 178: the cockpit's side mirror glass is the exterior mirror's own glass
+/// seen from the seat. A crash dents the wing mirror housing by centimetres;
+/// the glass must take the same dents (scene setup gives exactly the draws
+/// `damage_parts::takes_exterior_dents` selects a `DeformingPart`), or the
+/// dented housing leaves it behind, as the owner saw at Milan.
+#[test]
+#[ignore = "requires purchased sources and private body/deformation inputs"]
+fn cockpit_side_glass_dents_with_its_wing_mirror() {
+    let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+    let root = Path::new(&root);
+    let read_env = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+    let mut runtime =
+        grid_tools::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
+    let mut geometry = runtime
+        .prepare_body_geometry(root, &read_env("GRID_CONTACT_DIRECTIONS"))
+        .unwrap();
+    runtime.enable_deformation(root, &mut geometry).unwrap();
+    let (limit, bulk) =
+        grid_tools::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS"))
+            .unwrap();
+    runtime.register_deformation_callbacks(limit, bulk, 1).unwrap();
+    runtime.body_events = Some(
+        grid_tools::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS"))
+            .unwrap(),
+    );
+    let (mut car, _) =
+        load(root, &Route::default(), (&CarModel::default(), 0), "LOD0_", false, false).unwrap();
+    let exterior = car.parts.len();
+    crate::cockpit::append(root, "lac", &mut car, Mat4::IDENTITY, None, &Default::default())
+        .unwrap();
+    let joint = |p: &crate::scene_load::Part| crate::damage_parts::Joint::new(&p.joint).name().to_string();
+    // The rule picks the two side glass draws of the cockpit and nothing else.
+    let glass: Vec<_> = car.parts[exterior..]
+        .iter()
+        .filter(|p| crate::damage_parts::takes_exterior_dents(&joint(p)))
+        .collect();
+    let mut names: Vec<_> = glass.iter().map(|p| joint(p)).collect();
+    names.sort();
+    assert_eq!(names, ["reflection_l", "reflection_r"]);
+    assert!(glass.iter().all(|p| p.material.starts_with("car0/interior/mirror/")));
+    let pairs: Vec<_> = glass
+        .iter()
+        .map(|g| {
+            let followed = crate::damage_parts::followed(true, &joint(g)).to_string();
+            let housing = car.parts[..exterior].iter().find(|p| joint(p) == followed).unwrap();
+            (followed, *g, housing)
+        })
+        .collect();
+    let mean_shift = |p: &crate::scene_load::Part, field: &grid_tools::body_deformation::Field| {
+        let raw = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => panic!("positions"),
+        };
+        let dented = body_damage::project(&p.mesh, p.matrices[0], field).unwrap();
+        let (before, after) = (raw(&p.mesh), raw(&dented));
+        let local = before
+            .iter()
+            .zip(&after)
+            .fold(Vec3::ZERO, |a, (b, d)| a + Vec3::from_array(*d) - Vec3::from_array(*b))
+            / before.len() as f32;
+        p.matrices[0].transform_vector3(local)
+    };
+    // Throttle into the barriers with a little steering: the hits dent both
+    // mirror housings and later hits move the dents again.
+    let mut last = None;
+    let mut housing_moved = vec![0f32; pairs.len()];
+    let mut gap = vec![0f32; pairs.len()];
+    for _ in 0..3000 {
+        runtime
+            .tick_with_deforming_body_geometry(
+                grid_tools::source_vehicle::Controls { throttle: 1., steering: 0.25, ..Default::default() },
+                &mut geometry,
+            )
+            .unwrap();
+        let field = grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle).unwrap();
+        if last.as_ref() == Some(&field.key()) {
+            continue;
+        }
+        last = Some(field.key());
+        for (k, (_, glass, housing)) in pairs.iter().enumerate() {
+            let (h, g) = (mean_shift(housing, &field), mean_shift(glass, &field));
+            housing_moved[k] = housing_moved[k].max(h.length());
+            gap[k] = gap[k].max((g - h).length());
+        }
+    }
+    for (k, (name, ..)) in pairs.iter().enumerate() {
+        eprintln!("{name}: housing moved up to {:.4} m, glass-housing gap up to {:.4} m", housing_moved[k], gap[k]);
+        // Undented, the glass would stand off its housing by the housing's
+        // whole shift; dented with it, it stays within a few millimetres.
+        assert!(housing_moved[k] > 0.015, "{name}: the crash must dent the housing");
+        assert!(gap[k] < 0.25 * housing_moved[k], "{name}");
+    }
+}

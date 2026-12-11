@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1373](log/F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
 | [F1372](log/F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
 | [F1371](log/F1371.md) | 2026-12-11 | Results screen names check |
 | [F1370](log/F1370.md) | 2026-12-11 | Career multi-round formats |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1316](log/F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
 | [F1315](log/F1315.md) | 2026-12-10 | Build lock: queue cleanup race killed waiters |
 | [F1314](log/F1314.md) | 2026-12-10 | Identify the exterior glass dust texture binding |
-| [F1313](log/F1313.md) | 2026-12-10 | Identify shell and glazing owners of the held cockpit shadow taps |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

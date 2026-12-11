@@ -393,6 +393,9 @@ pub(crate) fn setup(
         } else {
             None
         };
+        // The side mirror glass dents with its housing (row 178).
+        let follows_exterior =
+            interior && damage_parts::takes_exterior_dents(damage_parts::Joint::new(&part.joint).name());
         // Deforming body parts own their mesh per car (any car of the model).
         let deformable = driving.as_ref().is_some_and(|d| {
             d.runtime.deformation_enabled
@@ -402,7 +405,7 @@ pub(crate) fn setup(
         }) && model.is_some()
             && part.wheel.is_none()
             && part.material.split_once('/').map(|x| x.1) != Some("Aerials")
-            && !interior;
+            && (!interior || follows_exterior);
         // The player's model is drawn on the player; other models only on
         // the opponents that drive them.
         let player_part = model.is_none_or(|m| m == 0);

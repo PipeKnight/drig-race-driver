@@ -1191,6 +1191,14 @@ pub(crate) fn followed(interior: bool, joint: &str) -> &str {
     }
 }
 
+/// A cockpit draw that [`followed`] maps to an exterior part takes that
+/// part's dents as well as its pose: the side mirror glass is the exterior
+/// mirror's own glass seen from the seat, so a dented housing must not leave
+/// it behind (row 178). Every other cockpit draw keeps its rest shape.
+pub(crate) fn takes_exterior_dents(joint: &str) -> bool {
+    followed(true, joint) != joint
+}
+
 /// 9E99B0's hiding of a cockpit draw: its mirror glass while the wing
 /// mirror it follows is detached (`housing_lost`), and every draw in a
 /// [`crate::cockpit::Slots`] slot while that slot's window is smashed: the
@@ -2178,6 +2186,12 @@ mod tests {
         assert_eq!(followed(true, &joint("int_window_fr")), "window_fr");
         assert_eq!(followed(false, "reflection_l"), "reflection_l");
         assert_eq!(followed(false, &Joint::new("x0_wing_mirror_l").0), "wing_mirror_l");
+        // Only the side glass takes its housing's dents; the rest of the cockpit keeps its shape.
+        assert!(takes_exterior_dents(&joint("int_reflection_l")));
+        assert!(takes_exterior_dents(&joint("int_reflection_r")));
+        for other in ["int_reflection_m", "int_door_fl", "int_window_f", "int_rearview_mirror", "int_wiper_fl"] {
+            assert!(!takes_exterior_dents(&joint(other)), "{other}");
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1373](F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
 | [F1372](F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
 | [F1371](F1371.md) | 2026-12-11 | Results screen names check |
 | [F1370](F1370.md) | 2026-12-11 | Career multi-round formats |
