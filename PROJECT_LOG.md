@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1364](log/F1364.md) | 2026-12-11 | Night build mode until 22:00 for the owner |
 | [F1363](log/F1363.md) | 2026-12-10 | AI and race-rules rows 32 34 37 38 39 123 124 161 |
 | [F1362](log/F1362.md) | 2026-12-11 | Row 178 reopened: side mirror comes away again |
 | [F1361](log/F1361.md) | 2026-12-11 | Archive retired worktree ZIPs and cold local folders to HSE |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1307](log/F1307.md) | 2026-12-10 | Verify the windscreen dust payloads and opacity equation |
 | [F1306](log/F1306.md) | 2026-12-10 | Identify the car shadow bias crossing the cockpit roof |
 | [F1305](log/F1305.md) | 2026-12-10 | Join cockpit Day depth and exposed wheel shader operands |
-| [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
