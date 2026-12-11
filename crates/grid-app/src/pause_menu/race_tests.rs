@@ -277,6 +277,45 @@ pub(crate) fn advance(app: &mut App) -> bool {
     false
 }
 
+/// Whether the race's sounds count it as stopped
+/// (`engine_sound::Listening::stopped`).
+pub(crate) fn sounds_stopped(app: &mut App) -> bool {
+    use bevy::ecs::system::RunSystemOnce;
+    fn stopped(driving: Res<Driving>, listening: crate::engine_sound::Listening) -> bool {
+        listening.stopped(&driving)
+    }
+    app.world_mut().run_system_once(stopped).unwrap()
+}
+
+/// Backlog row 95: terminal damage retires the player (Wrecked), the race
+/// freezes, and its sounds stop with it; until then they held their last
+/// level. The terminal-damage word (vehicle +0xD234, `terminal_wheel`) is
+/// set directly.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn a_wreck_freezes_the_race_and_its_sounds() {
+    use grid_tools::race::{Out, Status};
+    big_stack(|| {
+        let mut app = race_app();
+        keys(&mut app).press(KeyCode::KeyW);
+        while ticks(&app) < 400 {
+            app.update();
+        }
+        assert!(!sounds_stopped(&mut app));
+        app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = 3;
+        let mut n = 0;
+        while advance(&mut app) {
+            n += 1;
+            assert!(n < 100, "the race did not freeze");
+        }
+        let d = app.world().resource::<Driving>();
+        let o = d.opponents.as_ref().unwrap();
+        assert_eq!(o.standings.status(0), Status::Out(Out::Wrecked));
+        assert!(o.standings.over());
+        assert!(sounds_stopped(&mut app));
+    });
+}
+
 pub(crate) fn big_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
@@ -640,12 +679,14 @@ fn retire_from_race_shows_the_results(route: &'static str, models: &'static [&'s
         if models.contains(&"bmw") {
             assert!(vehicles.iter().any(|v| v.contains("BMW")), "{vehicles:?}");
         }
-        // The race is frozen behind the results.
+        // The race is frozen behind the results, and so are its sounds
+        // (backlog row 95).
         let frozen = digest(&app);
         for _ in 0..20 {
             app.update();
         }
         assert_eq!(digest(&app), frozen);
+        assert!(sounds_stopped(&mut app), "{route}");
         // Restart Race (the fourth pill) after its confirmation.
         for _ in 0..3 {
             tap(&mut app, KeyCode::ArrowRight);

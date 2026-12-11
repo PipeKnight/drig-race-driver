@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1344](F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
+| [F1343](F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
 | [F1342](F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
 | [F1341](F1341.md) | 2026-12-10 | Discipline and race-HUD rows 48 54 57 58 59 68 162: static RE and ports |
 | [F1340](F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |

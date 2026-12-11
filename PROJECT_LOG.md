@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1344](log/F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
+| [F1343](log/F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
 | [F1342](log/F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
 | [F1341](log/F1341.md) | 2026-12-10 | Discipline and race-HUD rows 48 54 57 58 59 68 162: static RE and ports |
 | [F1340](log/F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1287](log/F1287.md) | 2026-12-10 | Verify dirt inputs for all four native wheel finishes |
 | [F1286](log/F1286.md) | 2026-12-10 | Move Codex evidence and build state off drive D |
 | [F1285](log/F1285.md) | 2026-12-10 | Measure the native wheel dirt buildup within one trace |
-| [F1284](log/F1284.md) | 2026-12-10 | Resolve the opaque coverage behind cockpit frame strips |
-| [F1283](log/F1283.md) | 2026-12-10 | Le Mans 24 drive_tick is the track's prop pieces |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

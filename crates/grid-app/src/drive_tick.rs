@@ -30,6 +30,21 @@ pub(crate) fn cap_catch_up(app: &mut App) {
     );
 }
 
+/// The race is frozen and `drive_tick` ticks no car: a single-car event at
+/// the player's finish, a field race once every car finished or is out. A
+/// field race freezes without the player's finish too: a wreck or Retire from
+/// Race finalises the standings, and so does F. The sounds stop on the same
+/// rule (`engine_sound::Listening::stopped`, backlog row 95).
+pub(crate) fn race_frozen(trial: Option<&time_trial::Trial>, driving: &Driving) -> bool {
+    trial.is_some_and(|t| frozen(t.finished(), driving.opponents.as_ref().map(|o| o.standings.over())))
+}
+
+/// [`race_frozen`] from the player's finish and, in a field race, whether
+/// the standings are over.
+pub(crate) fn frozen(finished: bool, over: Option<bool>) -> bool {
+    over.unwrap_or(finished)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_tick(
     mut driving: ResMut<Driving>,
@@ -77,12 +92,7 @@ pub(crate) fn drive_tick(
     // reconstructed controls engage the clutch with the handbrake (1640 ->
     // E34), so the car stays put and releasing it at GO launches with wheelspin.
     // Race over (every car finished or out, or ended with F): frozen result.
-    if trial.is_some()
-        && driving
-            .opponents
-            .as_ref()
-            .is_some_and(|o| o.standings.over())
-    {
+    if race_frozen(trial.as_deref(), &driving) {
         return;
     }
     // After the player's finish the opponents race on until every car has
@@ -799,4 +809,20 @@ pub(crate) fn install_driving(
     cockpit::install(app);
     track_environment::install(app, root, route);
     vehicle_lights::install(app, mode, field.car_model.len());
+}
+
+#[cfg(test)]
+mod frozen_tests {
+    /// Backlog row 95: a field race freezes once the standings are over,
+    /// finished or not (a wreck, Retire from Race, F); a single-car event at
+    /// the player's finish.
+    #[test]
+    fn a_field_race_freezes_when_the_standings_are_over() {
+        assert!(super::frozen(false, Some(true)), "wrecked or retired player");
+        assert!(super::frozen(true, Some(true)));
+        assert!(!super::frozen(true, Some(false)), "the opponents race on after the finish");
+        assert!(!super::frozen(false, Some(false)));
+        assert!(super::frozen(true, None));
+        assert!(!super::frozen(false, None));
+    }
 }

@@ -1810,6 +1810,26 @@ back, and the tick clears the flag. It logs `collision_audio version=2 event=hus
 play out as before. [I] Silence stands in for the fade the original's continuing simulation would
 give. Not heard (muted).
 
+**The fix missed a wreck and a retire (2026-12-10) [V code, test].**
+- `Listening::stopped` required the player's finish (`trial.finished() && standings.over()`).
+- A wreck finalises the standings (`drive_tick`, terminal damage or the autopilot's removal
+  request). Retire from Race and F do the same. In all three cases the ticks freeze, but the
+  player has not finished, so `stopped` stayed false.
+- The engine, tyre, collision, crowd and ambience voices therefore kept their last tick's level
+  behind the wreck and results screens. This is the reported symptom.
+- The F648 test only covered a pause and a drive failure, which use their own flags.
+- Fix: one shared rule, `drive_tick::race_frozen`. The tick freeze and `Listening::stopped` both
+  use it, so they can no longer disagree:
+  - a single-car event freezes at the player's finish;
+  - a field race freezes once the standings are over, whether or not the player finished.
+- Tests (grid-app):
+  - `a_field_race_freezes_when_the_standings_are_over`: unit test of the rule;
+  - `a_wreck_freezes_the_race_and_its_sounds` (purchased and private data): sets the
+    terminal-damage word (+0xD234), then checks that the player is Wrecked, the ticks stop and
+    `stopped` holds;
+  - the ten `retire_from_race_shows_the_results_on_*` tests now also check `stopped` behind the
+    results.
+
 ## 30. Location ambience ported (backlog row 70)
 
 30 October 2026, Claude Code. Static reading of the shared master (cache `local/re-cache/` of the
