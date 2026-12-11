@@ -154,6 +154,7 @@ struct Source {
     hud_on: f32,
     pan: Pan,
     reveal: Option<reveal::Reveal>,
+    pro_touge: bool,
 }
 
 impl Source {
@@ -178,6 +179,7 @@ impl Source {
         let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
         let tree = pssg::read_tree(&bytes)?;
         let scene = osd::read_scene(&tree)?;
+        let pro_touge = grid.as_ref().is_some_and(|grid| grid.pro_touge);
         let reveal = grid.and_then(|grid| {
             let route = grid.route;
             match reveal::Reveal::load(root, grid, &states, &tree, &scene) {
@@ -200,6 +202,7 @@ impl Source {
             hud_on: seconds(attribute(pan, "osd_on_time"))?,
             pan: Pan::read(&tree, &scene)?,
             reveal,
+            pro_touge,
         })
     }
 }
@@ -210,6 +213,7 @@ enum Phase {
     Prepare,
     Reveal,
     Approach,
+    Handoff(u8),
     Pan,
     PreLights,
     Lights,
@@ -251,12 +255,12 @@ impl Presentation {
     }
 
     pub(crate) fn camera_locked(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Pan)
+        matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Handoff(_) | Phase::Pan)
     }
 
     pub(crate) fn uses_pan_camera(&self, head_cam: bool) -> bool {
         self.phase == Phase::Pan
-            || matches!(self.phase, Phase::Waiting | Phase::Prepare) && !head_cam
+            || matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Handoff(_)) && !head_cam
     }
 
     pub(crate) fn hud_hidden(&self) -> bool {
@@ -264,11 +268,14 @@ impl Presentation {
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
+        if !self.reveals() {
+            return None;
+        }
         let reveal = self.source.reveal.as_ref()?;
         let elapsed = match self.phase {
             Phase::Waiting | Phase::Prepare => 0.,
             Phase::Reveal => self.elapsed,
-            Phase::Approach => return Some(reveal.approach_shot(&self.approach)),
+            Phase::Approach | Phase::Handoff(_) => return Some(reveal.approach_shot(&self.approach)),
             _ => return None,
         };
         Some(reveal.shot(elapsed))
@@ -299,19 +306,23 @@ impl Presentation {
         if !ready || self.lights() {
             return;
         }
+        let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
+        let handoff = if self.source.pro_touge { Phase::Handoff(2) } else { next_view };
         if self.phase == Phase::Waiting {
             self.phase = Phase::Prepare;
+        } else if let Phase::Handoff(frames) = self.phase {
+            self.phase = if frames == 1 { next_view } else { Phase::Handoff(frames - 1) };
+            self.elapsed = 0.;
         } else {
             self.elapsed += dt;
-            let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
             let (duration, next) = match self.phase {
-                Phase::Prepare => (self.source.prepare, if self.reveals() { Phase::Reveal } else { next_view }),
+                Phase::Prepare => (self.source.prepare, if self.reveals() { Phase::Reveal } else { handoff }),
                 Phase::Reveal => (self.source.reveal.as_ref().unwrap().duration, Phase::Approach),
                 Phase::Approach => {
                     let (track, focus) = scene.map_or((None, None), |(track, focus)| (Some(track), focus));
                     if self.source.reveal.as_ref().unwrap().advance_approach(&mut self.approach, dt, focus, track) {
                         self.elapsed = 0.;
-                        self.phase = next_view;
+                        self.phase = handoff;
                     }
                     return;
                 }
@@ -357,7 +368,8 @@ fn advance(
     }
     let before = presentation.phase;
     let head_cam = cameras.as_deref().is_some_and(crate::camera::Cameras::is_head_cam);
-    let wait_for_fade = before == Phase::Prepare && head_cam && !presentation.reveals();
+    let wait_for_fade = head_cam
+        && (matches!(before, Phase::Handoff(_)) || before == Phase::Prepare && !presentation.reveals());
     let ready = !driving.paused
         && driving.failure.is_none()
         && matches!(
@@ -494,6 +506,79 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn pro_touge_reveals_once_then_uses_the_same_lights_on_both_runs() {
+        use grid_tools::{route, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for path in route::HARUNA_RACED {
+            let route = route::Route::new(path).unwrap();
+            let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            for (head_cam, player_slot) in [(false, 0), (true, 1)] {
+                let source = Source::load(&root, Some(Grid {
+                    route: &route,
+                    track: &track,
+                    cars: 2,
+                    player_slot,
+                    focus_car: None,
+                    pro_touge: true,
+                })).unwrap();
+                let reveal = source.reveal.as_ref().unwrap();
+                let duration = reveal.duration;
+                assert!(duration > 2. && duration < 2.4);
+                let mut p = Presentation::new(source);
+                p.advance(0., true, head_cam, None);
+                p.advance(0.1, true, head_cam, None);
+                assert_eq!(p.phase, Phase::Reveal);
+                let opening = p.reveal_shot().unwrap();
+                p.advance(duration, true, head_cam, None);
+                assert_eq!(p.phase, Phase::Approach);
+                for _ in 0..50 {
+                    p.advance(0.1, true, head_cam, None);
+                }
+                let driver = p.reveal_shot().unwrap();
+                assert!(driver.eye.distance(opening.eye) > 1., "{path}");
+                assert!(driver.rotation.is_normalized());
+                assert_eq!(p.phase, Phase::Approach);
+                for _ in 0..30 {
+                    if p.phase == Phase::Approach {
+                        p.advance(0.1, true, head_cam, None);
+                    }
+                }
+                let check_handoff = |p: &mut Presentation| {
+                    assert_eq!(p.phase, Phase::Handoff(2));
+                    p.advance(0.1, false, head_cam, None);
+                    assert_eq!(p.phase, Phase::Handoff(2));
+                    p.advance(0.1, true, head_cam, None);
+                    assert_eq!(p.phase, Phase::Handoff(1));
+                    p.advance(0.1, true, head_cam, None);
+                    assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
+                    assert!(p.reveal_shot().is_none() && !p.lights());
+                    if !head_cam {
+                        p.advance(2.5, true, head_cam, None);
+                    }
+                    p.advance(0.99, true, head_cam, None);
+                    assert!(!p.lights());
+                    p.advance(0.02, true, head_cam, None);
+                    assert!(p.lights());
+                };
+                check_handoff(&mut p);
+
+                // A restart advances the segment just like run 2. Neither
+                // path should show even a frame of the initial reveal.
+                for segment in [1, 2] {
+                    p.reset(segment);
+                    assert!(p.reveal_shot().is_none());
+                    p.advance(0., true, head_cam, None);
+                    p.advance(0.1, true, head_cam, None);
+                    assert!(p.reveal_shot().is_none());
+                    check_handoff(&mut p);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn race_start_places_the_shipped_reveal_then_hands_off_to_the_saved_view() {
         use grid_tools::{route::Route, track::Track};
 
@@ -514,7 +599,7 @@ mod tests {
             let route = Route::new(&format!("tracks/{path}")).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let mut p = Presentation::new(Source::load(&root, Some(reveal::Grid {
-                route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot),
+                route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot), pro_touge: false,
             })).unwrap());
             let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let tree = pssg::read_tree(&grids).unwrap();

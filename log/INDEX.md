@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1367](F1367.md) | 2026-12-11 | Verify timed Race Day starts and trace the drift intro |
+| [F1366](F1366.md) | 2026-12-11 | Trace both Pro Touge starts and the Race Day grid choice |
 | [F1365](F1365.md) | 2026-12-10 | Bind the active Race Day preview cards |
 | [F1364](F1364.md) | 2026-12-11 | Night build mode until 22:00 for the owner |
 | [F1363](F1363.md) | 2026-12-10 | AI and race-rules rows 32 34 37 38 39 123 124 161 |

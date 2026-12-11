@@ -70,7 +70,16 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - The 0x23E4 object is the drift manager: 0x668720 constructs its settings at +8 with 0x6683D0, the drift-settings constructor with the rating table 500…10000.
   - So the byte is settings +0x1C8, `ignore_progress`. DISCIPLINES.md had this as [I]; it is now [V].
 - **Brake data.** 0x792C80 takes the class brake data, or the brake line's own data at +0x10 when the class is absent. It does not treat zero speeds specially.
-- **Not found.** Where a pro touge's second round sets `+4 = 1` (and so the reverse subroute) was not found. Pattern scans for stores to `[obj+4]` after loads of `[race+0x23EC]` found only the reset 0x63C710 (`+4 = 0` in state 0). F412 shows that `+4` indexes the per-run penalty counters (§7), so `+4` is the run and run 2 is the reverse subroute; the store itself is still not found.
+- **Pro round writer [D].** `StateEndRace::enter` reaches the Touge state through
+  `game+0x4C` → `+0x10`, then calls `0x63C6D0` at `0x58EA00` for state kind 0.
+  That advances round index `+4` from 0 to 1, or from a nonzero index to 4
+  (after the second round), clearing the open penalty windows. When
+  `StatePostRaceExit` sees index 1 and the state is eligible, it emits
+  `next_leg`. `StateRestartLeg` (`0x59B040`) posts the reset message with byte
+  1, so `0x65B2C0` preserves the round and penalties and selects subroute 1.
+  `StateRestartRace` (`0x59B1B0`) posts byte 0; `0x65B2C0` runs `0x63C710`
+  before grid selection, clearing both runs' penalty counters and resetting
+  the Pro round index to 0.
 
 ## 3. Port
 
@@ -238,12 +247,12 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
   - otherwise (side by side) no penalty.
 
   Both cars' listeners run on a mutual contact, so a head-on contact (each ahead of the other along its own axis) can penalise both. Example: L 4.4 m, c 0.9 m gives `m` 0.05, `h` 2.175, `t` 0.382 and `thr` 0.618.
-- **Rounds.** The pre-race decision 0x57AC40 (StateIngameTougeRoundDecisionMaker, vtable 0xCD881C) takes the flow link `midnight`, `round_1` or `round_2`. 0x4D9A50 is true for format 0xF or 0xA in round index 0. Flow [D]: `round_1` → `post_race_results_touge_round_1` → `c_post_end_race_finish_race` (the next race); `round_2` → the round-2 results → `touge_round_2_results_sequence` → the overall results. So the two runs are two races of the event, each with its own results screen.
-- **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (not midnight) and the round is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. No slot swap exists [D] (row 57, F1349):
-  - 0x5D7630 switches on the mode (settings+0x50) and the event format; format 5 (pro_touge) calls 0x5B60B0, which sets car+0x2E4C (the grid slot) to the car's index, in both runs. Format 6 (midnight) calls 0x5B6050: the human in slot 0, cars with +0x6C == 4 in no slot, the others from slot 1. Formats 3 and 4 put human cars in slot 0 and the others in none.
+- **Rounds.** The pre-race decision 0x57AC40 (StateIngameTougeRoundDecisionMaker, vtable 0xCD881C slot 7) checks Midnight's state kind first (0x4CACE0), then the Touge discipline and round index 0 (0x4D9A50). The latter accepts discipline 0xF (Pro) or 0xA (Midnight), separate from competition formats 5/6 (0x4C8A20, 0x4C8750). Career and Race Day both route round 1 through `race_intro_drift`, using the occupied standing pair with the ordinary `drift_intro_reveal`, and round 2 straight to the camera decision after the no-intro overlay and frame delay. Post-race flow [D]: `round_1` → `post_race_results_touge_round_1` → `c_post_end_race_finish_race` (the next race); `round_2` → the round-2 results → `touge_round_2_results_sequence` → the overall results. Each run has its own results screen.
+- **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (Touge enabled) and the round index is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. Pro uses standing groups 0 and 1 in the two runs:
+  - 0x5D7630 switches on the mode (settings+0x50) before considering the event format. In the format-indexed branch Pro (format 5) calls 0x5B60B0, which sets car+0x2E4C (the grid slot) to the car's index in both runs (F1349). Race Day (mode 5) calls 0x5B60F0 for Pro, using setup+0x58. The visible Grid Position control in `f_m_event_options` defaults to index 3 (Random); its `grid_position_index` setter 0x507F10 maps the option and calls 0x4CF000 to write that same field. On the in-place restart-leg path, `0x6333C0` passes the existing race seed at `+0x241C` to `0x5D7630`, which reseeds the grid's local generator before `0x5B60F0` draws the slot. With option and field size unchanged this predicts the same slot number for Random in both rounds; the effective option and slot still need a native window check. Midnight (format 6) calls 0x5B6050: the human in slot 0, cars with +0x6C == 4 in no slot, the others from slot 1. In the format-indexed branch the drift formats 3 and 4 put human cars in slot 0 and the others in none.
   - car+0x2E54 (`reverse`, so the subroute index 0 or 1) is read by 0x915100 (`tracker_update`), which passes it to 0x912670 (`vehicle_tracker_route`) to pick the tracker's route, not by the grid placement.
   - The start order changes through the grid data instead. Every Haruna route with a reverse run has one standing-start group per subroute (`grid_start_standing_subroute_<N>_<id>`, two slots each). Measured from `grids.pssg` along each slot's own axis: on routes 2, 4, 5 and 7, slot_00 starts about 14 m from slot_01 on one side in subroute 0 and about 13 m on the other side in subroute 1, so the leader of run 1 starts behind in run 2; on routes 1, 3, 6, 8 and 9 the two slots stand side by side (5 m apart, under 0.11 m along) in both subroutes, each slot on the same side of its local frame.
-  - The writer of the round index (+4) was not traced.
+   - The round index writer is `0x63C6D0` (§2).
   - 0x631210: when no window is open, the window becomes `ignoreCollisionTime` and a minor penalty is pending.
   - 0x631240: the same with major, and it also upgrades a pending minor penalty in an open window.
 - **Counting.** Each tick in a pro touge (state +8 == 0), 0x64E1E0 counts the window down. When it falls below zero, a pending penalty is counted once in the current run's minor or major counter, provided the car has not finished (+0x2E64 [I]). The minor/major HUD calls 0x6B3500/0x6B3630 show the seconds (`osd_minor`/`osd_major`).

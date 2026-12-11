@@ -1996,16 +1996,23 @@ fn scene_app(
         // pan/head-cam and lights. Keep their separate Results branches.
         let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
             && (drift_format == Some(Format::DriftBattle) || demolition);
-        if standard_grid || no_intro_discipline {
+        let touge_intro = offline_grid && pro_touge;
+        if standard_grid || no_intro_discipline || touge_intro {
             let reveal = driving.opponents.as_ref()
-                .filter(|_| career_result.is_some() && profile.career_grid_reveal)
+                .filter(|_| touge_intro || career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
                     // The native speech list can nominate the front eligible car.
                     // Use that candidate until the other speech selectors are ported.
-                    let focus_car = (1..cars)
-                        .find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first());
-                    race_start::Grid { route: &route, track: driving.runtime.track(), cars, player_slot, focus_car }
+                    let focus_car = if touge_intro {
+                        None
+                    } else {
+                        (1..cars).find(|&car| car_classes.is_empty() || car_classes.get(car) == car_classes.first())
+                    };
+                    race_start::Grid {
+                        route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
+                        pro_touge: touge_intro,
+                    }
                 });
             if let Err(error) = race_start::install(&mut app, &root, reveal) {
                 warn!("Grid presentation unavailable; starting with the route's countdown: {error}");

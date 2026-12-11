@@ -887,8 +887,8 @@ choose different lead-ins:
 | Discipline | Installed lead-in before the common hand-off |
 |---|---|
 | Drift Battle | Ordinary offline branch skips the intro; Career head-to-head can branch earlier to the drift scene. |
-| Drift GP | `StateDriftGPPreResults` places cars, then `race_intro_drift`; keep the rival placement and drift-specific cues. |
-| Touge | Pro round 1 and Midnight use `race_intro_drift`; Pro round 2 skips it. |
+| Drift GP | `StateDriftGPPreResults` stages a separate pair on `grid_drift_intro` before `race_intro_drift`, then restores the standing grid. |
+| Touge | Pro round 1 uses `race_intro_drift` over the occupied standing pair; Pro round 2 skips it. Midnight also uses `race_intro_drift`, with its own reveal selection. |
 | Demolition Derby | Career uses `race_intro_dd`; Race Day skips the intro. |
 | Le Mans 24 Hours | Career uses the ordinary grid reveal and Race Day skips it. Identify endurance by the event data, since Le Mans Series is a lap race. |
 
@@ -896,10 +896,41 @@ Pause Restart bypasses the intro selector. The port admits Race Day Drift
 Battle and Derby to the common no-reveal start, with their own Results
 paths. The [F1087 Windows checks](../log/F1087.md) covered Yokohama Docks
 and both Detroit layouts, with exterior and saved head-cam, including
-Pause Restart. The ordinary pan branch also admits timed Le Mans when
-launched via Race Day; that condition is code evidence, separate from a
-matched native window. Drift GP and Pro Touge are outside the ordinary
-start gate and still need their distinct `race_intro_drift` lead-ins.
+Pause Restart. The [timed Le Mans window checks](../log/F1367.md)
+covered a 720-second clock and 312 Lights-to-Go ticks on the first start
+and Pause Restart in both saved views.
+
+**Drift-style camera starts.** The original's `0x5986F0` places
+`C.drift_gp` from the two occupied grid records, the camera offsets in
+`states.bin` and an upward ground ray. `0x5A1BD0` binds the eye and target
+under `drift_gp_dolly.drift_gp_cam`. The PSSG reveal emits `reveal_end`,
+then `0x59D4F0` starts `drift_intro`. The `end` cue arms the 1.1-second
+pre-fade hold. `0x59D220` requests the exit once the hold has elapsed and
+the cue subsystem is idle or has spent over 10 seconds busy (`0x57DFC0`).
+`0x57DF40` waits for the transition to clear before reporting `complete`.
+Both `complete` and `force_exit` join the two-frame delay, head-cam/pan
+decision and start lights.
+
+- **Drift GP:** `0x58B460` selects the displayed rival from the event;
+  `0x5C54D0` uses the type-5 grid at subroute 0, with a standing fallback.
+  The local player goes in slot 0 and the selected loaded rival in slot 1.
+  `0x5BF7E0` restores the standing race grid at teardown. Of 92 shipped
+  race grid packages, 84 have the dedicated pair and eight have a fallback
+  with both slots. `0x913630` selects the smallest excess above the loaded
+  field's maximum body width and length, or the largest group if none fits;
+  shipped race packages have only one matching group for this request.
+  The port still needs the staged rival and handoff.
+- **Pro Touge:** `0x57AC40` routes the first round through intro audio and
+  the drift PPS chain, then the drift scene. The second runs the common
+  intro audio and an immediate overlay-off, then joins the usual handoff.
+  The camera's first-round placement uses the standing pair, without
+  Drift GP staging. Pro Touge's `0xF` discipline and index 0 select
+  `drift_intro_reveal` even on Haruna; the `haruna_drift_intro_reveal`
+  variant also needs the Midnight discipline or its direction index.
+  The port uses this authored camera on the first start and the common
+  pan/head-cam countdown on the reverse start and Pause Restart.
+  See [Touge round and grid rules](TOUGE.md#7-pro-touge-f412) and the
+  [verification](../log/F1366.md).
 
 **Kept outside the host:**
 

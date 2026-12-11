@@ -1,4 +1,4 @@
-//! The opening and distance-driven Career camera before the grid pan.
+//! The opening and approach cameras before the grid pan.
 mod focus;
 
 use super::attribute;
@@ -14,6 +14,7 @@ pub(crate) struct Grid<'a> {
     pub cars: usize,
     pub player_slot: usize,
     pub focus_car: Option<usize>,
+    pub pro_touge: bool,
 }
 
 pub(super) struct Reveal {
@@ -26,13 +27,18 @@ pub(super) struct Reveal {
     approach_duration: f32,
     parent: Mat4,
     dolly: [f32; 16],
-    movement: [osd::Channel; 2],
+    movement: Vec<osd::Channel>,
     eye: Mat4,
     target: Vec3,
     fov: f32,
     near: f32,
-    focus: focus::Source,
+    motion: Motion,
     pub(super) focus_car: Option<usize>,
+}
+
+enum Motion {
+    Focus(Box<focus::Source>),
+    Scripted { exit_time: f32 },
 }
 
 #[derive(Default)]
@@ -40,6 +46,7 @@ pub(super) struct Playback {
     focus: focus::Playback,
     height: HeightLock,
     pose: Option<Pose>,
+    scripted_time: f32,
 }
 
 impl Playback {
@@ -57,18 +64,18 @@ impl Reveal {
         scene: &osd::Scene<'_>,
     ) -> Result<Self, Box<dyn Error>> {
         let route = grid.route;
+        let state = if grid.pro_touge { "race_intro_drift" } else { "race_intro" };
         let intro = states
             .elements
             .iter()
-            .find(|node| {
-                node.name == "StateRaceIntro" && attribute(node, "id") == Some("race_intro")
-            })
-            .ok_or("race_intro state missing")?;
+            .find(|node| attribute(node, "id") == Some(state))
+            .ok_or("intro state missing")?;
         let common = xml_document::read(&read(root.join("frontend/persistentdatacommon.xml"))?)?;
         let doc = common.document();
         let route_id = route.path().rsplit('/').next().unwrap();
         let layout = doc.elements.iter().find(|node| {
-            node.name == "route"
+            !grid.pro_touge
+                && node.name == "route"
                 && attribute(node, "id") == Some(route_id)
                 && node.parent.is_some_and(|parent| {
                     let track = &doc.elements[parent];
@@ -103,9 +110,16 @@ impl Reveal {
                 })
                 .ok_or_else(|| format!("intro camera node {name:?} missing"))
         };
-        let glyph = child(camera_root, authored_glyph.unwrap_or("straight"))?;
-        let dolly = child(glyph, name("camera_track").unwrap_or("straight_dolly"))?;
-        let instance = child(dolly, name("camera_name").unwrap_or("straight_cam"))?;
+        let (glyph, dolly, instance) = if grid.pro_touge {
+            ("drift_gp", "drift_gp_dolly", "drift_gp_cam")
+        } else {
+            (authored_glyph.unwrap_or("straight"),
+             name("camera_track").unwrap_or("straight_dolly"),
+             name("camera_name").unwrap_or("straight_cam"))
+        };
+        let glyph = child(camera_root, glyph)?;
+        let dolly = child(glyph, dolly)?;
+        let instance = child(dolly, instance)?;
         let nodes =
             osd_glyph::expand_with(&[scene], 0, instance, &results_art::IDENTITY, &|_, n| {
                 scene.nodes[n].local
@@ -129,14 +143,18 @@ impl Reveal {
         let (animation, opening) = animations
             .into_iter()
             .find_map(|animation| {
-                let event = animation
-                    .event(&variant)
-                    .or_else(|| animation.event("intro_reveal"))?;
+                let event = if grid.pro_touge {
+                    // The Haruna-specific cue is for Midnight's discipline or
+                    // direction state, not the first Pro round (0x5A2950).
+                    animation.event("drift_intro_reveal")
+                } else {
+                    animation.event(&variant).or_else(|| animation.event("intro_reveal"))
+                }?;
                 Some((animation, event))
             })
             .ok_or("intro_reveal event missing")?;
         let approach = animation
-            .event("race_intro")
+            .event(if grid.pro_touge { "drift_intro" } else { "race_intro" })
             .ok_or("race_intro event missing")?;
         let channel = |semantic| {
             animation
@@ -152,7 +170,11 @@ impl Reveal {
                 .ok_or("intro dolly channel missing")
         };
         let start = animation.default_frame;
-        let duration = opening.seconds(start);
+        let duration = if grid.pro_touge {
+            cue_time(opening, start, "reveal_end")?
+        } else {
+            opening.seconds(start)
+        };
         let (approach_start, cues, _) = opening.at(start, duration);
         if duration <= 0. || !cues.contains(&"reveal_end") {
             return Err("intro_reveal has no timed completion".into());
@@ -175,14 +197,20 @@ impl Reveal {
             Some(0) => grid.player_slot,
             Some(car) => car - usize::from(car <= grid.player_slot),
         };
-        let focus = focus::Source::load(
-            tree,
-            scene,
-            Mat4::from_cols_array(&nodes[0].world),
-            intro,
-            layout,
-            focus_slot,
-        )?;
+        let mut movement = vec![channel(osd::Semantic::Translation)?, channel(osd::Semantic::Rotation)?];
+        let motion = if grid.pro_touge {
+            movement.push(channel(osd::Semantic::Scale)?);
+            // The authored end cue arms the pre-fade hold (0x59D79E).
+            // This takes the no-busy-voice path; the cue player and its
+            // transition/PPS effects are not installed for this scene yet.
+            let exit_time = cue_time(approach, approach_start, "end")?
+                + super::seconds(attribute(intro, "pre_fade_timeout"))?;
+            Motion::Scripted { exit_time }
+        } else {
+            Motion::Focus(Box::new(focus::Source::load(
+                tree, scene, Mat4::from_cols_array(&nodes[0].world), intro, layout, focus_slot,
+            )?))
+        };
 
         let parent = if authored_glyph.is_some() {
             Mat4::from_cols_array(&scene.world(glyph))
@@ -195,20 +223,17 @@ impl Reveal {
             approach: approach.clone(),
             start,
             approach_start,
-            lock_height: cues.contains(&"lock_camera_height"),
+            lock_height: !grid.pro_touge && cues.contains(&"lock_camera_height"),
             duration,
             approach_duration,
             parent,
             dolly: scene.nodes[dolly].local,
-            movement: [
-                channel(osd::Semantic::Translation)?,
-                channel(osd::Semantic::Rotation)?,
-            ],
+            movement,
             eye: Mat4::from_cols_array(&eye.world),
             target: Vec3::from_array(target.world[12..15].try_into().unwrap()),
             fov: lens.fov_degrees.to_radians(),
             near: lens.near,
-            focus,
+            motion,
             focus_car: grid.focus_car,
         })
     }
@@ -224,13 +249,21 @@ impl Reveal {
             .approach
             .at(self.approach_start, playback.animation_time)
             .0;
-        let (eye, target) = self.focus.pose(playback);
+        let Motion::Focus(focus) = &self.motion else {
+            unreachable!("only the grid approach uses driver focus");
+        };
+        let (eye, target) = focus.pose(playback);
         self.camera(frame, eye, target)
     }
 
     fn camera(&self, frame: f32, eye: Mat4, target: Vec3) -> Pose {
-        let dolly =
-            results_art::animated(&self.dolly, &[&self.movement[0], &self.movement[1]], frame);
+        let translation = &self.movement[0];
+        let rotation = &self.movement[1];
+        let dolly = if let Some(scale) = self.movement.get(2) {
+            results_art::animated(&self.dolly, &[translation, rotation, scale], frame)
+        } else {
+            results_art::animated(&self.dolly, &[translation, rotation], frame)
+        };
         let world = self.parent * Mat4::from_cols_array(&dolly);
         let camera = world * eye;
         Pose {
@@ -241,10 +274,14 @@ impl Reveal {
     }
 
     pub(super) fn approach_shot(&self, playback: &Playback) -> Shot {
-        playback
-            .pose
-            .unwrap_or_else(|| self.approach_camera(&playback.focus))
-            .shot(self.fov, self.near)
+        let pose = match self.motion {
+            Motion::Scripted { .. } => {
+                let frame = self.approach.at(self.approach_start, playback.scripted_time).0;
+                self.camera(frame, self.eye, self.target)
+            }
+            Motion::Focus(_) => playback.pose.unwrap_or_else(|| self.approach_camera(&playback.focus)),
+        };
+        pose.shot(self.fov, self.near)
     }
 
     pub(super) fn begin_approach(&self, playback: &mut Playback, track: &Track) {
@@ -266,7 +303,14 @@ impl Reveal {
         target: Option<Vec3>,
         track: Option<&Track>,
     ) -> bool {
-        let complete = self.focus.advance(
+        let focus = match &self.motion {
+            Motion::Focus(focus) => focus,
+            Motion::Scripted { exit_time } => {
+                playback.scripted_time += dt;
+                return playback.scripted_time > *exit_time;
+            }
+        };
+        let complete = focus.advance(
             &mut playback.focus,
             dt,
             target,
@@ -277,10 +321,27 @@ impl Reveal {
         if let Some(track) = track {
             pose = playback.height.apply(pose, track);
         }
-        pose.target = self.focus.aim(&mut playback.focus, pose, target);
+        pose.target = focus.aim(&mut playback.focus, pose, target);
         playback.pose = Some(pose);
         complete
     }
+}
+
+/// Locate the authored cue in seconds using the same eased event as the player.
+fn cue_time(event: &osd::Event, start: f32, cue: &str) -> Result<f32, Box<dyn Error>> {
+    let (mut low, mut high) = (0f32, event.seconds(start));
+    if high <= 0. || !event.at(start, high).1.contains(&cue) {
+        return Err(format!("{} has no timed {cue} cue", event.name).into());
+    }
+    for _ in 0..24 {
+        let mid = low.midpoint(high);
+        if event.at(start, mid).1.contains(&cue) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Ok(high)
 }
 
 /// 0x487A80 / 0x47E140: the two receivers retain their own ground clearance.
@@ -368,6 +429,9 @@ fn grid_basis(
     if grid.cars < 2 {
         return Err("reveal requires a front row".into());
     }
+    if grid.pro_touge && (grid.cars != 2 || grid.player_slot >= 2) {
+        return Err("Pro Touge reveal requires two occupied grid slots".into());
+    }
     let offset = |key| scalar(intro, key).map(|value| value * 0.01);
     let bytes = read(root.join(grid.route.file("grids.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
@@ -378,14 +442,19 @@ fn grid_basis(
             grid.route.subroute(),
         )
     };
-    let front = marker(0)?;
-    let next = marker(1)?;
-    let last = marker(grid.cars - 1)?;
-    let [a0, _, _] = front.corners.map(Vec3::from_array);
-    let [a1, b1, c1] = next.corners.map(Vec3::from_array);
-    let [_, _, last_c] = last.corners.map(Vec3::from_array);
-    let origin = a0.midpoint(b1);
-    let aim = (b1 - a1 + c1).midpoint(last_c);
+    let (origin, aim) = if grid.pro_touge {
+        // 0x5986F0: the first record is the player's occupied slot, then
+        // the other car. Both stay on the already selected standing grid.
+        let other_slot = 1 - grid.player_slot;
+        let [a0, b0, c0] = marker(grid.player_slot)?.corners.map(Vec3::from_array);
+        let [a1, _, c1] = marker(other_slot)?.corners.map(Vec3::from_array);
+        (b0.midpoint(a1), (b0 - a0 + c0).midpoint(c1) + Vec3::Y * offset("target_vertical_offset")?)
+    } else {
+        let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
+        let [a1, b1, c1] = marker(1)?.corners.map(Vec3::from_array);
+        let [_, _, last_c] = marker(grid.cars - 1)?.corners.map(Vec3::from_array);
+        (a0.midpoint(b1), (b1 - a1 + c1).midpoint(last_c))
+    };
     let forward = (aim - origin)
         .try_normalize()
         .ok_or("degenerate reveal grid direction")?;
@@ -406,7 +475,8 @@ fn grid_basis(
         )?
         .hit
         .ok_or("reveal grid camera has no ground hit")?;
-    eye.y = hit.contact.fraction * (2. * reach) - reach + offset("scene_upwards_offset")? * up.y;
+    let up_factor = if grid.pro_touge { 1. } else { up.y };
+    eye.y = hit.contact.fraction * (2. * reach) - reach + offset("scene_upwards_offset")? * up_factor;
     Ok(Mat4::from_cols(
         right.extend(0.),
         up.extend(0.),
@@ -437,6 +507,7 @@ mod tests {
                     cars: 12,
                     player_slot: 0,
                     focus_car: None,
+                    pro_touge: false,
                 }),
             )
             .unwrap();
