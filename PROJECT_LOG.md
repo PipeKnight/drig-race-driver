@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1359](log/F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
 | [F1358](log/F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |
 | [F1357](log/F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
 | [F1356](log/F1356.md) | 2026-12-10 | Recover a refused solo tick on the reset line; route traps at load (row 83) |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
 | [F1301](log/F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
 | [F1300](log/F1300.md) | 2026-12-10 | Measure the trace05 wheel dirt response through Type2 |
-| [F1299](log/F1299.md) | 2026-12-10 | Restore authored normal maps for reflective road surfaces |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
