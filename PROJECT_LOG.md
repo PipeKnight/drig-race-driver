@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1339](log/F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
 | [F1338](log/F1338.md) | 2026-12-11 | Retry geometric cockpit ownership and verify the glass daylight gate |
 | [F1337](log/F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |
 | [F1336](log/F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1282](log/F1282.md) | 2026-12-10 | Night-emissive mapped copies take their scale from the shared timeline |
 | [F1281](log/F1281.md) | 2026-12-10 | Owner queue: AGENTS.md public/private split later |
 | [F1280](log/F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |
-| [F1279](log/F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

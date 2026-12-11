@@ -72,8 +72,11 @@ deflated (`body + 0x22E0 + wheel`) and detached (`+0x22E4 + wheel`)
 wheels. It averages the world Y of each eligible local wheel center,
 after applying the local-Y displacement and subtracting current radius,
 using the body transform at `+0x15E0`. If no wheel qualifies, it queries
-height at the focus X/Z via `0x009ADC00` with a 10,000-unit range operand;
-a miss yields zero.
+height at the focus X/Z via `0x009ADC00`. The caller supplies absolute
+Y = +10,000; the wrapper casts down to absolute Y = −10,000 at the same
+X/Z, regardless of focus height. A miss yields zero. The port's
+`ground_below` helper starts at focus Y + 0.5 and reaches focus Y − 100
+for detached parts, so it does not provide this fallback.
 
 The camera-dependent branch tracks the current camera pointer at
 scene-feeder `+0x24`. On a change to a type-2 camera (`camera+0x6C`) whose
