@@ -990,6 +990,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md) Leftover audit of 2 December 2026: unfinished work that no tracker held — On 2 December 2026 the owner asked for a scan of every active and archived session for unfinished work and emphasized …
 - [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md) Light shafts: the god-ray cards (row 107) — Owner's report (2026-11-02, Washington, screenshots 29-32, 35): long black "drops" in the air.
 - [LINUX.md](LINUX.md) Native Linux build — Builds the Rust engine for Linux x86_64 and packages it as a code-only `.tar.gz` and AppImage (backlog row 135).
+- [MEMORY_ATTRIBUTION.md](MEMORY_ATTRIBUTION.md) Desktop process memory per asset family (backlog row 176) — 11 December 2026, Claude Code (F1366).
 - [MODS.md](MODS.md) Mods folder (files that shadow the original install) — 27 November 2026, Claude Code.
 - [MUSIC_RESEARCH.md](MUSIC_RESEARCH.md) Race music: codec, stem manager and port sizing (research) — Static analysis of `local/compatibility/grid-unpacked.exe` (cache `local/re-cache`) and of the purchased …
 - [NATIVE_DLAA.md](NATIVE_DLAA.md) Optional native-resolution DLAA — 19 October2026.

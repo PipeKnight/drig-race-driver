@@ -301,6 +301,11 @@ use std::{
 // Areas split out of main.rs (FIDELITY_BACKLOG row 143).
 mod scene_load;
 use scene_load::*;
+mod mem_report;
+/// Memory attribution build (backlog row 176): tags every heap block with its load phase.
+#[cfg(feature = "mem-attrib")]
+#[global_allocator]
+static ALLOCATOR: mem_report::Tagged = mem_report::Tagged;
 mod car_load;
 use car_load::*;
 mod driving_state;
@@ -661,6 +666,7 @@ fn scene_app(
     profile: settings::Settings,
     hosted_garage: Option<(Route, garage_world::GarageCamera, garage_world::HostedMenu)>,
 ) -> Result<Option<App>, Box<dyn std::error::Error>> {
+    let _memory_tag = mem_report::enter(mem_report::Tag::Scene);
     let headlight_lumens = headlight_pilot::requested()?;
     let temporal_pair = temporal_audit::pair_requested()?;
     let source_lighting_units = source_light_trial::requested()?;
@@ -1431,6 +1437,7 @@ fn scene_app(
     let mut drive_touch: Option<Option<tilt::Settings>> = None;
     let mut touge_run = None;
     let driving = if drive {
+        let _memory_tag = mem_report::enter(mem_report::Tag::Physics);
         track = true;
         reference = true;
         collision = false;
@@ -1520,11 +1527,13 @@ fn scene_app(
     }
     let mut livery_origins = Vec::new();
     let (mut car, route_cloth) = if collision {
+        let _memory_tag = mem_report::enter(mem_report::Tag::Track);
         (
             load_collision(&root, &route)?,
             route_cloth_cache::Loaded::default(),
         )
     } else {
+        let _memory_tag = mem_report::enter(mem_report::Tag::Track);
         load_with_livery(&root, &route, (&player_car, &player_livery_package), &lod, track, include_batches)?
     };
     // Distinct car models of the field (0 = the player's) and each car's model.
@@ -1638,7 +1647,9 @@ fn scene_app(
         } else {
             anchor.unwrap()
         };
+        let cars_tag = mem_report::enter(mem_report::Tag::Cars);
         let exterior = append_car(&root, &lod, &mut car, model, &player_car, 0, Some(&player_livery_package))?;
+        drop(cars_tag);
         if player_livery != 0 || use_hero {
             println!("player_livery_loaded package={player_livery_package}");
         }
@@ -1704,7 +1715,9 @@ fn scene_app(
             for (m, model) in field.models.iter().enumerate().skip(1) {
                 let k = field.car_model.iter().position(|&c| c == m).unwrap();
                 let append_anchor = model_offset(&opponents.multi.cars[k]);
+                let cars_tag = mem_report::enter(mem_report::Tag::Cars);
                 append_car(&root, &lod, &mut car, append_anchor, model, m, None)?;
+                drop(cars_tag);
                 if let Some(p) = &mut headlight_preparation { p.retain_anchor(m, append_anchor)?; }
                 if let Some(p) = &mut night_preparation { p.retain_anchor(m, append_anchor)?; }
                 #[cfg(feature = "source-projector")]
@@ -2042,7 +2055,9 @@ fn scene_app(
             app.insert_resource(dynamic_props::PropScript(pursuit));
         }
         // Offscreen captures never open an audio device or play sound.
+        let audio_tag = mem_report::enter(mem_report::Tag::Audio);
         install_race_audio(&mut app, &root, &route, &field, &driving, &profile, &opponent_drivers, player_slot);
+        drop(audio_tag);
         // The track's particle light colours; absent keys or file keep the
         // original's (1, 1, 1).
         let particle_light = match read(&root.join(route.track_file("lighting.xml"))) {
@@ -2239,6 +2254,9 @@ fn scene_app(
     // The phone prints it too, for the mip skip's bytes (F956).
     if graphics.enhanced() || mobile::enabled() {
         app.add_systems(Last, graphics_texture_state);
+    }
+    if mem_report::interval().is_some() {
+        app.add_systems(Last, mem_report::report);
     }
     #[cfg(feature = "paint-specular")]
     app.insert_resource(body_specular);

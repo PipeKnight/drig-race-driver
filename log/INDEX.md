@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1372](F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
 | [F1371](F1371.md) | 2026-12-11 | Results screen names check |
 | [F1370](F1370.md) | 2026-12-11 | Career multi-round formats |
 | [F1369](F1369.md) | 2026-12-11 | Broski readme claims checked: Le Mans length, points label, totalled AI |

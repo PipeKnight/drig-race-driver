@@ -3910,6 +3910,13 @@ Owner rule (2026-12-08): desktop RAM up to 6 GB of private bytes is acceptable, 
 or more and most have 16–32 GB; the soak and nightly gates default to `-MemoryCapMB` 6144. The rule does
 not cover VRAM or Android.
 
+Attribution per asset family (row 176, [MEMORY_ATTRIBUTION](MEMORY_ATTRIBUTION.md)): `GRID_MEM_REPORT=SECONDS`
+prints a `mem_report` line with private bytes, the Windows heap totals (allocated, committed), the Bevy
+images and meshes that keep a CPU copy and the raw car DDS; a build with `--features mem-attrib` adds
+live heap bytes per family (scene, track, cars, textures, physics, audio, other) through a tagging
+allocator. Result: Baseline stays at 5.9-6.0 GB on Le Mans 24; Enhanced ends there at 7.5-8.5 GB,
+and SSAO alone costs 0.8-1.7 GB of it, mostly Vulkan driver memory outside the heaps.
+
 Same work, longer stages and neither counter up points to slower cores (power or thermal state).
 `tools/frame_dips.py` prints them with each worst window.
 

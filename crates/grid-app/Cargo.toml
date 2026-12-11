@@ -46,6 +46,10 @@ trace = ["bevy/trace_chrome"]
 # On-device per-system profile tables in the log (docs/PERFORMANCE.md "Phone
 # bisection"); a separate APK, since Bevy's spans cost time. Rebuilds Bevy.
 profile = ["bevy/trace", "bevy/debug"]
+# Memory attribution (backlog row 176, docs/MEMORY_ATTRIBUTION.md): a global
+# allocator that tags every heap block with its load phase; GRID_MEM_REPORT
+# then prints live bytes per tag. Diagnostic builds only.
+mem-attrib = []
 
 [[bin]]
 name = "grid-app"

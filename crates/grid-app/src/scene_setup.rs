@@ -76,6 +76,7 @@ pub(crate) fn setup(
     start: Option<Res<StartSequence>>,
     mut paint_masks: PaintMaskResources,
 ) {
+    let _memory_tag = crate::mem_report::enter(crate::mem_report::Tag::Scene);
     let RouteMeshes {
         mut meshes,
         mut cloth,

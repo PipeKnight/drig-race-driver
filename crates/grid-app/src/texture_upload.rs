@@ -614,6 +614,7 @@ fn image_with_color_space(
     world: bool,
     path: u8,
 ) -> Result<Image, TextureError> {
+    let _memory_tag = crate::mem_report::enter(crate::mem_report::Tag::Textures);
     let mut image = Image::from_buffer(
         dds,
         ImageType::Extension("dds"),
