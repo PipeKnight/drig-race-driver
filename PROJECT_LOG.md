@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1331](log/F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
+| [F1330](log/F1330.md) | 2026-12-11 | Isolate the Jarama publisher and view probes |
 | [F1329](log/F1329.md) | 2026-12-11 | Identify native Shibuya planar vehicle sections |
 | [F1328](log/F1328.md) | 2026-12-11 | Verify native Shibuya screen AO fade publication |
 | [F1327](log/F1327.md) | 2026-12-11 | Verify wind call and return without patching native instructions |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1274](log/F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
 | [F1273](log/F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |
 | [F1272](log/F1272.md) | 2026-12-09 | Keep the start cover through water probe publication |
-| [F1271](log/F1271.md) | 2026-12-10 | Driver bodies read one shared scene-input texture |
-| [F1270](log/F1270.md) | 2026-12-10 | Restore authored scrolling laser cards |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

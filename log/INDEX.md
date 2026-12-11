@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1331](F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
+| [F1330](F1330.md) | 2026-12-11 | Isolate the Jarama publisher and view probes |
 | [F1329](F1329.md) | 2026-12-11 | Identify native Shibuya planar vehicle sections |
 | [F1328](F1328.md) | 2026-12-11 | Verify native Shibuya screen AO fade publication |
 | [F1327](F1327.md) | 2026-12-11 | Verify wind call and return without patching native instructions |
