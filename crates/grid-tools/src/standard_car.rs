@@ -98,6 +98,30 @@ impl Car {
         self.word(0x18c0, 0);
         self.word(0x1858, 0);
     }
+    /// The chassis noise tables `996AD0` (docs/VEHICLE_CHASSIS.md "Noise
+    /// tables"), called by the outer constructor `A0E880` and by the car reset
+    /// `A09CE0`: zero both phases (car +0x60/+0x64), then 60 pairs of CRT
+    /// `rand()` draws, `((rand() & 0xFF) - 127.5) / 127.5`, into the table at
+    /// car +0x68 and the table at car +0x158 (interleaved, +0x68 first). The
+    /// chassis model `vehicle_chassis::apply` reads them for the body's
+    /// standstill and speed tremble (row 160). Returns the CRT state after the
+    /// 120 draws. [I] The original's CRT state here is whatever earlier draws
+    /// left; the caller passes its own per-car state.
+    pub fn fill_chassis_noise(&mut self, mut crt_state: u32) -> u32 {
+        let mut draw = || {
+            crt_state = crt_state.wrapping_mul(214013).wrapping_add(2531011);
+            (((crt_state >> 16) & 0xff) as f32 - 127.5) * f32::from_bits(0x3c00_8081)
+        };
+        self.set(0x60, 0.);
+        self.set(0x64, 0.);
+        for i in 0..60 {
+            let first = draw();
+            self.set(0x68 + i * 4, first);
+            let second = draw();
+            self.set(0x158 + i * 4, second);
+        }
+        crt_state
+    }
     fn word(&mut self, offset: usize, value: u32) {
         self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -788,6 +812,101 @@ fn initialize_owned(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Row 160 measurement (ignored, GRID_GAME_ROOT): a standing car's model
+    /// frame (car +0x10 up row) over 10 s of idle with throttle blips, run in
+    /// lockstep with the same car on zeroed tables (the port before row 160).
+    /// The chassis matrix feeds no physics, so the difference is the noise.
+    #[test]
+    #[ignore]
+    fn standing_cars_tremble_on_the_chassis_noise() {
+        use crate::{
+            car::Car as Model,
+            route::Route,
+            source_vehicle::{Controls, Runtime},
+        };
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = std::path::Path::new(&root);
+        let up = |car: &Runtime| {
+            let b = &car.state.car.owner.vehicle;
+            [f32::from_bits(b[0x20 / 4]), f32::from_bits(b[0x28 / 4])]
+        };
+        let mut failures = 0;
+        for stem in ["lac", "bmw", "vip", "c5r", "sky", "stk"] {
+            let model = Model::new(stem).unwrap();
+            let load = || Runtime::load(root, &Route::default(), &model, "slot_00", 200679).unwrap();
+            let (mut filled, mut zero) = (load(), load());
+            let n = zero.state.car.frame.body.len();
+            for w in &mut zero.state.car.owner.vehicle[0x68 / 4..0x248 / 4] {
+                *w = 0;
+            }
+            let prefix = zero.state.car.owner.vehicle[..n].to_vec();
+            zero.state.car.frame.body.copy_from_slice(&prefix);
+            // The app's grid hold (drive_tick): handbrake, engine free to rev.
+            let hold = Controls { handbrake: true, ..Default::default() };
+            let (mut largest, mut squares, mut step, mut moved, mut base, mut pose_differs) = (0f32, 0f64, 0f32, 0, 0f32, false);
+            let mut speed = 0f32;
+            let mut last = [0f32; 2];
+            for i in 0..1200 {
+                let blip = i >= 200 && i % 200 < 30;
+                let controls = Controls { throttle: if blip { 1. } else { 0. }, ..hold };
+                filled.tick(controls).unwrap();
+                zero.tick(controls).unwrap();
+                pose_differs |= filled.pose() != zero.pose();
+                if i < 200 {
+                    continue;
+                }
+                let (f, z) = (up(&filled), up(&zero));
+                let d = [f[0] - z[0], f[1] - z[1]];
+                let tilt = d[0].hypot(d[1]);
+                largest = largest.max(tilt);
+                squares += f64::from(tilt * tilt);
+                step = step.max((d[0] - last[0]).hypot(d[1] - last[1]));
+                moved += usize::from(d != last);
+                last = d;
+                base = base.max(z[0].hypot(z[1]));
+                let b = &filled.state.car.owner.vehicle;
+                speed = speed.max(f32::from_bits(b[0x1648 / 4]));
+            }
+            let b = &filled.state.car.owner.vehicle;
+            let fields: Vec<f32> = (0x14a8..0x14d0).step_by(4).map(|o| f32::from_bits(b[o / 4])).collect();
+            println!(
+                "row160 car={stem} noise_max_deg={:.5} noise_rms_deg={:.5} noise_max_step_deg={:.6} changed={moved}/1000 other_tilt_max_deg={:.4} pose_differs={pose_differs} max_speed={speed:.4} fields_14a8={fields:?}",
+                largest.to_degrees(),
+                (squares / 1000.).sqrt().to_degrees(),
+                step.to_degrees(),
+                base.to_degrees()
+            );
+            failures += usize::from(pose_differs || speed > 0.5 || largest <= 1e-5 || largest > 0.0004 * 1.42);
+        }
+        assert_eq!(failures, 0);
+    }
+
+    #[test]
+    fn chassis_noise_tables_follow_996ad0() {
+        let mut car = Car { bytes: vec![0; 0x21000], driven: Vec::new(), random_state: 0 };
+        car.set(0x60, 7.);
+        car.set(0x64, 9.);
+        // MSVC rand() from state 1: 41, 18467, 6334, ... (& 0xFF: 41, 35, 190).
+        let state = car.fill_chassis_noise(1);
+        assert_eq!((car.get(0x60), car.get(0x64)), (0., 0.));
+        let unit = |byte: f32| (byte - 127.5) * f32::from_bits(0x3c00_8081);
+        assert_eq!(car.get(0x68), unit(41.));
+        assert_eq!(car.get(0x158), unit(35.));
+        assert_eq!(car.get(0x6c), unit(190.));
+        let mut expected = 1u32;
+        for _ in 0..120 {
+            expected = expected.wrapping_mul(214013).wrapping_add(2531011);
+        }
+        assert_eq!(state, expected);
+        for i in 0..60 {
+            for table in [0x68, 0x158] {
+                let x = car.get(table + i * 4);
+                assert!((-1. ..=1.).contains(&x) && x != 0.);
+            }
+        }
+        // The neighbouring activation flags at +0x248 stay untouched.
+        assert_eq!(car.bytes[0x248], 0);
+    }
     #[test]
     fn incomplete_last_region_preserves_car_rng_and_unrelated_fields() {
         use grid_formats::binxml::{Document, Element};

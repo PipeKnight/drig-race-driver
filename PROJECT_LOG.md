@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1376](log/F1376.md) | 2026-12-11 | Chassis noise tables and the drawn body on the model frame (row 160) |
 | [F1375](log/F1375.md) | 2026-12-11 | Phone bundle P: fast-filter halves, present-stall counter, bundle lists, ASTC decision |
 | [F1374](log/F1374.md) | 2026-12-12 | C: full at night: build dirs evicted to free space |
 | [F1373](log/F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1319](log/F1319.md) | 2026-12-11 | Resolve the projected scenery colour and reflection pass split |
 | [F1318](log/F1318.md) | 2026-12-11 | Record authored cockpit pane sampling controls and wheel operand replay |
 | [F1317](log/F1317.md) | 2026-12-11 | Verify live exterior glass dust sampling in the retained Lacetti trace |
-| [F1316](log/F1316.md) | 2026-12-11 | Qualify authored cockpit windscreen source inputs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -407,6 +407,9 @@ impl Runtime {
         car.configure_damage_regions(&ned)?;
         car.configure_handling(&settings, true)?;
         car.reset_engine();
+        // The reset A09CE0 calls 996AD0 after 996C70; the car's loader seed
+        // stands in for the CRT state, so each car gets its own tables [I].
+        car.fill_chassis_noise(seed);
         let mut owner = car.bytes().to_vec();
         owner.resize(source_physical::CAR_BYTES, 0);
         let factory = source_physical::initialize(

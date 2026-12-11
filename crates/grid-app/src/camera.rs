@@ -588,14 +588,9 @@ impl Sample {
         let f = |o: usize| f32::from_bits(b[o / 4]);
         let [vx, vy, vz, _] = runtime.velocity();
         let [wx, wy, wz, _] = runtime.angular_velocity();
-        let rows = std::array::from_fn(|r| Vec3::new(f(0x10 + 16 * r), f(0x14 + 16 * r), f(0x18 + 16 * r)));
+        let (rows, translation, offset) = chassis(runtime);
         Self {
-            pose: model_frame(
-                Mat4::from_cols_array(&runtime.pose()),
-                rows,
-                Vec3::new(f(0x40), f(0x44), f(0x48)),
-                Vec3::new(f(0x1630), f(0x1634), f(0x1638)),
-            ),
+            pose: model_frame(Mat4::from_cols_array(&runtime.pose()), rows, translation, offset),
             velocity: Vec3::new(vx, vy, vz),
             angular_velocity: Vec3::new(wx, wy, wz),
             rate_known: true,
@@ -610,6 +605,26 @@ impl Sample {
             segment,
         }
     }
+}
+
+/// The car words [`model_frame`] reads: the chassis-motion rows car
+/// +0x10/+0x20/+0x30, its translation row car +0x40 and the model offset car
+/// +0x1630.
+pub fn chassis(runtime: &grid_tools::source_vehicle::Runtime) -> ([Vec3; 3], Vec3, Vec3) {
+    let b = &runtime.state.car.owner.vehicle;
+    let f = |o: usize| f32::from_bits(b[o / 4]);
+    let v = |o: usize| Vec3::new(f(o), f(o + 4), f(o + 8));
+    ([v(0x10), v(0x20), v(0x30)], v(0x40), v(0x1630))
+}
+
+/// The pose a car is drawn at: the original's car scene node takes the model
+/// frame each frame (0xA18460 → 0x9AE3A0), so the body, wheels, cockpit and
+/// driver share the camera's chassis sway and noise tremble (row 160). Given
+/// in the body frame the parts' rest matrices use: the model frame moved back
+/// by the model offset, so an identity chassis matrix gives `pose` itself.
+pub fn drawn_frame(pose: Mat4, (rows, translation, offset): ([Vec3; 3], Vec3, Vec3)) -> Mat4 {
+    let offset = if offset.is_finite() { offset } else { Vec3::ZERO };
+    model_frame(pose, rows, translation, offset) * Mat4::from_translation(-offset)
 }
 
 /// The car's model frame, which the camera target answers (0x9AE3A0; target
@@ -2376,6 +2391,28 @@ mod tests {
             out.push('\n');
         }
         std::fs::write(output, out).unwrap();
+    }
+
+    #[test]
+    fn drawn_body_shares_the_camera_chassis_frame() {
+        // Row 160: the body is drawn on the model frame (0xA18460), so a
+        // chassis tremble moves body and mounted camera together.
+        let pose = Mat4::from_rotation_translation(Quat::from_rotation_y(0.7), Vec3::new(3., 1., -2.));
+        let offset = Vec3::new(0., -0.39144, -0.14642);
+        let still = drawn_frame(pose, ([Vec3::X, Vec3::Y, Vec3::Z], Vec3::ZERO, offset));
+        assert!(still.abs_diff_eq(pose, 1e-6));
+        let tilt = Mat3::from_rotation_x(0.0004) * Mat3::from_rotation_z(-0.0003);
+        let rows = [tilt.x_axis, tilt.y_axis, tilt.z_axis];
+        let lift = Vec3::new(0., 0.001, 0.);
+        let drawn = drawn_frame(pose, (rows, lift, offset));
+        let mount = model_frame(pose, rows, lift, offset);
+        // Any point fixed to the model frame (a bonnet or cockpit eye) is the
+        // same point of the drawn body.
+        for eye in [Vec3::new(0., 1.1, 0.4), Vec3::new(-0.4, 1.2, -0.3)] {
+            let on_body = drawn.transform_point3(offset + eye);
+            assert!(on_body.abs_diff_eq(mount.transform_point3(eye), 1e-5));
+        }
+        assert!(!drawn.abs_diff_eq(pose, 1e-5));
     }
 
     #[test]

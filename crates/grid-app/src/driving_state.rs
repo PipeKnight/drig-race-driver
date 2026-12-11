@@ -156,12 +156,19 @@ impl Driving {
     }
 
     /// The pose car `car` (0 the player) is drawn at this frame ([`ShownPoses`]).
+    /// Drawn on the car's model frame ([`camera::drawn_frame`]): the physics
+    /// pose turned by the chassis matrix of the latest tick.
     pub(crate) fn shown_pose(&self, car: usize) -> Option<Mat4> {
         let now = Mat4::from_cols_array(&self.pose_of(car)?);
-        Some(match self.shown.previous.get(car) {
+        let pose = match self.shown.previous.get(car) {
             Some(previous) => between_poses(Mat4::from_cols_array(previous), now, self.shown.alpha),
             None => now,
-        })
+        };
+        let runtime = match car {
+            0 => Some(&self.runtime),
+            k => self.opponents.as_ref().and_then(|o| o.multi.cars.get(k)),
+        };
+        Some(runtime.map_or(pose, |r| camera::drawn_frame(pose, camera::chassis(r))))
     }
 
     /// Every car's pose before the tick about to run (or not run: then the

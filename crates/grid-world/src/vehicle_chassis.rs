@@ -250,6 +250,51 @@ mod tests {
         assert_eq!(unit_ratio(0.25, 1.), 0.25);
     }
     #[test]
+    fn filled_noise_tables_tremble_a_standing_car() {
+        // Row 160: the shipped CSV columns 348-355 (every car) and tables
+        // filled as 996AD0 does; at standstill the up row tilts by at most the
+        // standstill amplitude, 0.0004 rad, and moves every tick.
+        let run = |filled: bool| {
+            let mut b = fixture();
+            for (o, x) in [
+                (0x14a8, 30f32),
+                (0x14ac, 10.),
+                (0x14b0, 0.002),
+                (0x14b4, 0.0004),
+                (0x14b8, 1.),
+                (0x14bc, 1.),
+                (0x14c0, 0.05),
+                (0x14c4, -0.45),
+                (0x14c8, 0.1),
+                (0x14cc, 1.),
+            ] {
+                set(&mut b, o, x);
+            }
+            if filled {
+                let mut state = 1u32;
+                for i in 0..60 {
+                    for table in [0x68, 0x158] {
+                        state = state.wrapping_mul(214013).wrapping_add(2531011);
+                        let byte = ((state >> 16) & 0xff) as f32;
+                        set(&mut b, table + i * 4, (byte - 127.5) * f32::from_bits(0x3c00_8081));
+                    }
+                }
+            }
+            let mut tilts = Vec::new();
+            for _ in 0..300 {
+                apply(&mut b, 0.01).unwrap();
+                tilts.push((f(&b, 0x20), f(&b, 0x28)));
+            }
+            tilts
+        };
+        assert!(run(false).iter().all(|&(x, z)| x == 0. && z == 0.));
+        let tilts = run(true);
+        let largest = tilts.iter().map(|&(x, z)| x.hypot(z)).fold(0f32, f32::max);
+        assert!(largest > 0.0001 && largest <= 0.0004 * 1.42, "{largest}");
+        let moved = tilts.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(moved > 200, "{moved}");
+    }
+    #[test]
     fn normalization_overflow_preserves_filtered_state_and_matrix() {
         let mut b = fixture();
         set(&mut b, 0x14a0, f32::MAX);

@@ -41,6 +41,50 @@ The joined path has 312 chassis-matrix and acceleration changes, 292 phase chang
 
 All **134 library tests** pass: 113 world, 20 formats and one tools. Formatting and all-target warnings-denied Clippy pass. Python syntax and the final report audit are recorded with private evidence.
 
+## Noise tables (row 160, December 2026)
+
+The two owned sample tables are filled once per car by **0x996AD0** (`chassis_noise_tables_init`) [D]. The outer car constructor A0E880 calls it at 0xA0EB52. The car reset A09CE0 calls it again at 0xA09DB0, in the `param_1 == 0` branch after 996C70, 996BE0 and 996D80. The routine:
+
+1. zeroes both phases at car +0x60 and +0x64;
+2. loops 60 times. Each pass draws two CRT `rand()` values (0xBF4DA7) and maps each one as `((rand() & 0xff) − 127.5) · 0.0078431377`. The SSE single-precision constants are at 0xD15434 and 0xD15430 (bits 0x3C008081, about 1/127.5). The first value goes to table 0 (car +0x68 + 4i), the second to table 1 (car +0x158 + 4i).
+
+Every entry is therefore one of 256 evenly spaced values in [−1, 1]. Table 1 ends at +0x247. The flag bytes +0x248/+0x249 are not touched.
+
+The port ran the chassis model on zero tables: `interp(table, phase)` was always 0, so the noise term vanished at every speed. That is the missing standing-car tremble the owner reported (row 160).
+
+Since row 160, `StandardCar::fill_chassis_noise` (grid-tools) ports 996AD0, and `Runtime::load` calls it for every car: the player, opponents and soak cars.
+
+- **[I] seed.** The CRT stream is per OS thread and starts at 1 (docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md Q3). The original's values depend on how many `rand()` calls that thread made before the car was built, so they cannot be reproduced statically. The port uses the car's loader seed (200679 for the player, 200679 + i for opponents) as the CRT state. The distribution and the amplitude are the original's; the exact sample sequence is not.
+- **Not ported.** The refill on reset (A09CE0) is not ported. The tables keep their load-time values, which changes only the sample sequence.
+
+The noise amplitude comes from the shipped CSV, the same for every car:
+
+| Field | CSV column | Value | Meaning |
+|---|---|---|---|
+| 0x14B4 | 351 | 0.0004 | amplitude at standstill and up to 10 m/s |
+| 0x14B0 | 350 | 0.002 | amplitude from 30 m/s up |
+| 0x14AC | 349 | 10 | low speed endpoint |
+| 0x14A8 | 348 | 30 | high speed endpoint |
+| 0x14C4 | 353 | −0.45 | table 0 scale: lower bound |
+| 0x14C0 | 352 | 0.05 | table 0 scale: upper bound |
+| 0x14C8 | 354 | 0.1 | rate of phase 1 (+0x64) |
+| 0x14CC | 355 | 1.0 | rate of phase 0 (+0x60) |
+
+The noise adds at most `amp · √2` to the up normal's X/Z before normalisation. At a standstill that is a tilt of at most 0.0004 · √2 rad, about 0.032°. The phase-0 rate gives 20 samples per second, so the samples come from a 3 s loop. Because the scale is clamped from table 0, part of that time is still.
+
+**Measured in the port** (ignored test `standing_cars_tremble_on_the_chassis_noise`, GRID_GAME_ROOT). Six cars (lac, bmw, vip, c5r, sky, stk) on the Donington grid, held as the app holds them in the countdown (handbrake, idle, a full-throttle blip of 0.48 s every 3.2 s), 1000 ticks after 200 ticks of settling, run in lockstep with the same car on zeroed tables:
+
+- the noise tilts the up row by at most 0.0305° (RMS 0.0115°, at most 0.0178° from one tick to the next) and changes it on 730 of 1000 ticks;
+- the numbers are the same for every car, because the CSV values and the seed are the same;
+- the car never exceeds 0.06 m/s, so the amplitude is the standstill 0.0004;
+- the physics pose is bit-identical with and without the tables: the chassis matrix feeds nothing back.
+
+0.0305° is within the 0.032° bound above. On a 1080p frame with a 70° vertical field of view it is about one pixel at the edge of a mounted view.
+
+**Live evidence of the original.** None so far. The F470 captures (CM02, run C) write a row only when the physical pose changes. The pose stayed bit-identical through the first 1.23 s of the run (the start countdown), so there are no standing rows of car +0x10. It is open whether the original runs 9BE1E0 while the car is held at the start. The port ticks the car through the countdown, so its noise shows there. A check of the original needs a capture that samples car +0x10 on a timer, not on pose changes, while the car stands at the start, idles and revs. That needs the game in the foreground with macro input.
+
+The original draws the car on the same frame. car_scene_update 0xA18460 calls model_frame 0x9AE3A0 for the car's scene node, so the body, the cockpit (`interiorRoot`) and the mounted cameras all carry this matrix. Since row 160 the app draws every car on `camera::drawn_frame` (model frame · T(−car +0x1630)), through `DrivingState::shown_pose`. With identity rows this is exactly the physics pose. The drawn body therefore also gets the acceleration lean and the suspension roll and pitch that row 66 listed as missing.
+
 ## Failures, scope and next work
 
 - Native compilation initially rejected a shadowed local under `/WX`; it was renamed before execution. An unnecessary Rust parenthesis warning was removed. Refactoring the shared integration test removed its implicit `f32` type anchor; an explicit float type fixed the compile error before running it.

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1376](F1376.md) | 2026-12-11 | Chassis noise tables and the drawn body on the model frame (row 160) |
 | [F1375](F1375.md) | 2026-12-11 | Phone bundle P: fast-filter halves, present-stall counter, bundle lists, ASTC decision |
 | [F1374](F1374.md) | 2026-12-12 | C: full at night: build dirs evicted to free space |
 | [F1373](F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
