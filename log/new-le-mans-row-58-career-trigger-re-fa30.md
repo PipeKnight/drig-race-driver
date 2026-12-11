@@ -1,0 +1,19 @@
+Fnew-le-mans-row-58-career-trigger-re-fa30 Le Mans row 58: career trigger, results factor, expiry observer (2026-12-11, Claude Code).
+- Row 58 of [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md), the Le Mans 24 Hours leftovers of F1338. Static RE only; findings are in [LE_MANS](../docs/LE_MANS.md) §2.7. The row is now closed.
+- **Results factor [D].**
+  - 0x4EC820 reads one float, `race+0x70`, before its loop.
+  - Each entry's value is progress (entry vf +0x48) × factor, × `lemans_progress_adjustment` when estimated. The (index, value) pairs are then sorted descending (0x4FDC60).
+  - A positive factor cannot change the order, so the port leaves it out.
+  - Its writer was not found: there is no store to `[P+0x70]` with P loaded from `game+0x64`, and the float stores to +0x70 nearby belong to other classes (0x4F27B0).
+- **Expiry observer [D].**
+  - `tracker+0xF1E4` is written only by 0x908F90 `tracker_set_race_listener`, called from 0x67AB33 with `app+0x2280` + 8: the race listener of the achievement manager (0x5C42C0, vtable 0xCE09A4).
+  - The tracker calls its vf2, 0x5D0EF0 `race_achievement_tick` (already ported in `achievements/race.rs`), at the time limit (0x90E1B0) and at the human's line crossings (0x912170).
+  - It drives achievements, not the race.
+- **Career trigger [I].**
+  - The career mode's +0x50 byte (getter 0x67F5C0, constructor 0x643370 at vtable 0xCE8DA0) has no direct writer: none of the 159 byte stores to +0x50 in .text targets it. Two other candidates were ruled out: 0x62A0C0 is a controller/camera config parser, and 0x63C6D0/0x63C710 reset another struct. The byte is probably filled by the database row load.
+  - The database columns are `use_lemans_selection` (field serialiser 0x62AA10) and `lemans_24`.
+  - The port's existing rule (`career_screen::lemans_series`: a `use_lemans_selection` event in a `le_mans`-region tier runs the 24 Hours) stays [I].
+- **Time of day and headlights:** already drawn (G390, G399, F781; docs/NIGHT_LIGHTS.md). Only the graphics side's `renderScale`, exposure target and renderer branches stay open (LE_MANS §3.5).
+- symbols.tsv: 0x908F90, 0x62AA10, 0x643370 `career_mode_ctor`, 0x67F5C0 `career_is_lemans_24`.
+- No code change. Docs and symbols only.
+- Checks: docs and symbols only; gated together with the code commits of this batch (`prepush: passed, tier crate`, logs `local/prepush/20261211-094629`).

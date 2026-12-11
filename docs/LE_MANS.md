@@ -113,6 +113,38 @@ is type 3 too, with no clock scaling. `le_mans_series` stays a lap race
 - [V observation, I bug] 0x661830 takes best lap and time of result row i
   from classification position i instead of entry i (not ported).
 
+### 2.7 Career trigger, results factor, expiry observer (Fnew-le-mans-row-58-career-trigger-re-fa30)
+
+- **Results factor [D].** 0x4EC820 multiplies every entry's progress (entry
+  vf +0x48) by one float of the race object (`race+0x70`, read once before
+  the loop) and, for an estimated entry, by `lemans_progress_adjustment`,
+  then sorts the (index, value) pairs descending (0x4FDC60). A positive
+  factor scales every car alike, so it cannot change the order; the port
+  leaves it out. Its writer is not traced: no store to `[P+0x70]` with P
+  loaded from `game+0x64` exists in the master analysis, and the nearby
+  float stores to +0x70 belong to other classes (0x4F27B0 is a material
+  zone constructor).
+- **Expiry observer [D].** `tracker+0xF1E4` is set only by 0x908F90 (a
+  plain setter), called once from 0x67AB33 with `app+0x2280` + 8:
+  the race listener inside the achievement manager (0x5C42C0, vtable at +8
+  0xCE09A4). The tracker calls its vf2, 0x5D0EF0 `race_achievement_tick`,
+  when the race clock passes the time limit (0x90E1B0) and at the human's
+  line crossings (0x912170, twice). It drives achievements only, not the
+  race; the port's achievement checks run from `achievements/race.rs`.
+- **Career trigger [I].** The career mode's +0x50 byte (getter 0x67F5C0,
+  constructor 0x643370 clears it) has no direct writer: none of the 159
+  byte stores to `+0x50` in .text targets the career object, so it is
+  probably filled by the database row load. The database columns are
+  `use_lemans_selection` (event table, field serialiser 0x62AA10) and
+  `lemans_24` (series rows). The port's rule: a `use_lemans_selection`
+  event in a tier of the `le_mans` region runs the 24 Hours, any other the
+  Le Mans Series (`career_screen::lemans_series`).
+- **Time of day and headlights.** Drawn since G390/G399 and F781: the
+  timeline drives sun, sky, fog and grading (§3.5) and the shared
+  night-light pass draws the beams and street lights (docs/NIGHT_LIGHTS.md).
+  Open on the graphics side only: `renderScale`, the exposure target and the
+  renderer branches listed in §3.5.
+
 ### 2.4 Results screen [V]
 
 Headers 0x52E2C0 (`le_mans_leaderboard`): Pos, Driver, Class
@@ -156,9 +188,7 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
   The event menu offers it (`Kind::LeMans`, `free_race_times` minutes).
 - Launcher `launchers/Play GRID Le Mans 24 Hours.cmd` (settings/le-mans-24.ini: DBR9,
   720 s, back of the GT1 group; no GRID_SERIES_EXPERIMENTAL since F420).
-- AUTHORED / not ported: the career trigger (+0x50 setter), the race-wide
-  results factor, the expiry observer (+0xF1E4),
-  the clock while paused (the port's race time follows the simulation tick,
+- Row 58 points settled in Fnew-le-mans-row-58-career-trigger-re-fa30 (§2.7). AUTHORED: the clock while paused (the port's race time follows the simulation tick,
   so it stops while paused, as inferred for the original). The estimator of
   an early end is ported (F1338); `lemans_progress_adjustment` was
   already ported (grid-tools race.rs, series.rs).
@@ -293,6 +323,4 @@ the street-light binding are ported (docs/NIGHT_LIGHTS.md).
 - Route 1 (`le_mans_classic`) wrecks solo; the C6R stops at about 0.99 laps
   near (−775, −1160) in both GT fields (cause not traced); four cars of the
   12-car GT field wreck early at speed.
-- The career 24 h trigger, the race-wide results
-  factor (the AI lap estimator 0x67FFB0 of a timed race is ported since F1338).
-- Rendering the time of day (section 3.5) and drawn headlights.
+- The writer of the career +0x50 byte (§2.7); the port's rule for it is [I].
