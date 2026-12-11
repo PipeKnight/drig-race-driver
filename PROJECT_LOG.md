@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1335](log/F1335.md) | 2026-12-11 | Reach the native cloth actor and gate without early inline hooks |
 | [F1334](log/F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
 | [F1333](log/F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 | [F1332](log/F1332.md) | 2026-12-10 | Split grid-app main.rs, batch 2 |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1278](log/F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |
 | [F1277](log/F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 | [F1276](log/F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
-| [F1275](log/F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
