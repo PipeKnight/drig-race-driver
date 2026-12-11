@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1340](F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |
 | [F1339](F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
 | [F1338](F1338.md) | 2026-12-11 | Retry geometric cockpit ownership and verify the glass daylight gate |
 | [F1337](F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |

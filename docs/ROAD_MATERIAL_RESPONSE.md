@@ -179,6 +179,14 @@ maps while S1 retains the previous car's binding. The installed shaderpack
 has blended depth-writing mask-32 glass passes; the lack of glass in
 this retained producer does not establish a general glass exclusion.
 
+The retained G428 vertex-creation catalog confirms the **19/19**
+vehicle draws' exact installed vertex bytes. The paired vertex and pixel
+programs are present under mask 32 in all **19** cases. Restricting them
+to the selector family of the installed geometry section leaves a unique
+group candidate for **10** draws; the other **9** retain between two and
+six groups. The exact program pair can validate what was submitted even
+when it cannot identify a unique effective group.
+
 The two consumers do different shading. The decal decodes normal RGB
 as `2 * normal.rgb - 1`; its reflected UV offset uses that sample's XY
 and `trackReflectionScales.y`. It adds `ReflectionMap.rgb * specular.g *
