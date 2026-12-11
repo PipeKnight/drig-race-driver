@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1345](F1345.md) | 2026-12-11 | Isolate uninstrumented native Jarama race loading |
 | [F1344](F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
 | [F1343](F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
 | [F1342](F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
