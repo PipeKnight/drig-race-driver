@@ -14,8 +14,22 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 /// The car-audio table entries (43D59D…43D6A3) with a CollisionInfo.
 pub const INFOS: [&str; 6] = ["GearClucks", "Detonations", "TurboHiss", "TurboSpindle", "TurboDump", "TurboPip"];
 /// The gear whine's CollisionInfo (variety table +0xB0, 44BAD0); its
-/// samples are the bank's `01_gear`…`08_gear`, in gear order.
+/// samples are the bank's `01_gear`…`08_gear`, in that order.
 pub const WHINE: &str = "Gearwhine";
+/// How many whine samples the mec bank holds (`01_gear`…`08_gear`).
+pub const WHINE_SAMPLES: usize = 8;
+
+/// The slot of a GearPreset sample name in the bank's whine samples
+/// (`05_gear` is 4), or None for a name the bank does not hold. 4377F0
+/// plays the sample that entry k of the preset names (preset +0x20, entry
+/// +8), and a preset may name one sample for several gears: ten cars play
+/// `05_gear` in gear 7.
+pub fn whine_sample(name: &str) -> Option<usize> {
+    (0..WHINE_SAMPLES).find(|&k| whine_sample_name(k) == name)
+}
+fn whine_sample_name(slot: usize) -> String {
+    format!("{:02}_gear", slot + 1)
+}
 /// The handbrake's varieties (43CF10 resolves them into M+0x128/+0x12C;
 /// 43C320 plays them). They have no CollisionInfo: 421B70 plays them at
 /// 0 dB and pitch 1, from the `car_genmec` bank.
@@ -122,9 +136,9 @@ impl Bank {
                 attr(variety, "preset").and_then(|p| presets.get(p).copied()).unwrap_or((1., 2.));
             out.insert(info.to_owned(), Info { curve, samples, min_distance, max_distance });
         }
-        // The Gearwhine variety names no samples: 4377F0 plays the car's
-        // GearPreset entry (`01_gear`…) from the mec bank, at the variety's
-        // preset distances.
+        // The Gearwhine variety names no samples: 4377F0 plays the sample
+        // the car's GearPreset entry names (`01_gear`…) from the mec bank, at
+        // the variety's preset distances.
         let curve = curves.get(WHINE).ok_or("CollisionInfo Gearwhine absent")?.clone();
         let (min_distance, max_distance) = doc
             .elements
@@ -134,8 +148,8 @@ impl Bank {
             .and_then(|p| presets.get(p).copied())
             .ok_or("Gearwhine preset absent")?;
         let mut samples = Vec::new();
-        for gear in 1..=8 {
-            let sample = format!("{gear:02}_gear");
+        for slot in 0..WHINE_SAMPLES {
+            let sample = whine_sample_name(slot);
             let i = bank
                 .samples
                 .iter()
@@ -313,12 +327,12 @@ impl Voices {
     }
 
     /// The gear whine's voice (+0x850 of the 4518E0 object): 4377F0
-    /// (re)starts GearPreset entry `entry` on a change of gear (`restart`,
-    /// or a different entry playing); 444280 sets its level and pitch each
+    /// (re)starts whine sample `sample` ([`whine_sample`]) on a change of
+    /// gear (`restart`, or a different sample playing); 444280 sets its level and pitch each
     /// frame while the handle lives. A sample that ended (no loop flag) is
     /// not restarted until the next change of gear.
-    pub fn whine(&mut self, entry: usize, restart: bool, db: f32, pitch: f32) {
-        let Some(&sound) = self.bank.infos.get(WHINE).and_then(|i| i.samples.get(entry)) else { return };
+    pub fn whine(&mut self, sample: usize, restart: bool, db: f32, pitch: f32) {
+        let Some(&sound) = self.bank.infos.get(WHINE).and_then(|i| i.samples.get(sample)) else { return };
         let other = self.voices.iter().any(|v| v.info == WHINE && v.sound != sound);
         if restart || other {
             self.voices.retain(|v| v.info != WHINE);

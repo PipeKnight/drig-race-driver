@@ -1484,6 +1484,23 @@ whine adds an RMS of 0.027–0.032 against the engine's 0.12–0.15 (`local/mech
 minus `clunk.wav`). The other variants are bit-identical to `render-02`. The authored 4 s tail
 has no whine, since it has no vehicle. Not compared with the original by ear or capture.
 
+**A preset entry plays the sample it names (backlog row 167, 2026-12-10) [O, V test].**
+- 4377F0 takes `idx = [ecx+0xC]+0x504 − 1` (the gear − 1; reverse, 8, gives entry 0). It starts
+  the sample named by the field at preset `[+0x20] + 8 + idx·0xC`. The entry selects a sample by
+  name; it is not a slot number in the bank.
+- Ten cars' presets name `05_gear` again for entry 7: spk, dbr, 911, esp, lam, sal, tch, ccx, zon
+  and ccg. F578 refused any preset whose entry k was not `{k+1:02}_gear`, so these cars played
+  no whine at all (98 `whine_failed` lines in the L03 night gate, F1146).
+- Port: `mech_audio::whine_sample` maps a sample name to its slot among the bank's
+  `01_gear`…`08_gear`. `engine_audio_whine::Settings::samples` holds each entry's slot, and
+  `Voice::sample` carries the slot, not the entry. A preset is refused only for a name the bank
+  lacks. No car-specific code.
+- Tests (grid-tools):
+  - `a_preset_entry_plays_the_sample_it_names`: a 7-gear preset whose 7th entry names `05_gear`
+    plays slot 4 in 7th gear;
+  - `the_cars_with_a_shared_seventh_gear_sample_load` (purchased data): all ten cars load, and
+    their entry 7 maps to slot 4.
+
 ## 25. Opponents' mechanical sounds; the voice pool (F582)
 
 26 October 2026, Claude Code (car-series, owner task "the remaining missing sounds", item 1). Static

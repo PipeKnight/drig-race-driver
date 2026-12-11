@@ -1,0 +1,18 @@
+Fnew-row-167-gear-whine-plays-the-sam-4fb4 Row 167: gear whine plays the sample its preset entry names (2026-12-10, Claude Code).
+- Task: coordinator sprint item 2, backlog row 167. Ten cars played no gear whine: spk, dbr, 911, esp, lam, sal, tch, ccx, zon and ccg (98 `whine_failed` lines in the L03 night gate, F1146).
+- Original [O, `grid_re.py decompile` of 0x4377F0]:
+  - `idx = [ecx+0xC]+0x504 − 1` (the gear − 1; reverse gives entry 0);
+  - it starts the sample named by the field at preset `[+0x20] + 8 + idx·0xC`;
+  - so a preset entry selects a bank sample by name. The ten cars' presets name `05_gear` again for entry 7.
+- Cause: F578 indexed the mec bank in gear order and refused any preset whose entry k was not `{k+1:02}_gear`, so those cars had no whine at all.
+- Fix, in the shared loader, with no car-specific code:
+  - `mech_audio::whine_sample` maps a sample name to its slot among the bank's `01_gear`…`08_gear` (`WHINE_SAMPLES`);
+  - `engine_audio_whine::Settings::samples` holds each preset entry's slot;
+  - `Voice::sample` (formerly `entry`) carries the slot, and `Voices::whine` takes it;
+  - a preset is refused only for a name the bank lacks.
+- Tests (grid-tools):
+  - new `a_preset_entry_plays_the_sample_it_names`: a 7-gear preset playing `05_gear` in 7th gives slot 4, with the pitch and the shift path;
+  - new `the_cars_with_a_shared_seventh_gear_sample_load` (ignored, purchased data): all ten cars load, and their entry 7 maps to slot 4.
+  - Results (2026-12-11, release, `local/scratch/row95_167_tests.ps1` under the build lock): `cargo test --release --tests -p grid-tools` passed with 0 failed in all binaries (lib 329 passed, 153 ignored); `-- --ignored whine` ran 2 tests, both passed (the ten cars and the Lacetti).
+- Docs: AUDIO_RESEARCH §24 "A preset entry plays the sample it names"; backlog row 167 is closed.
+- Not done: no listening check. The whine is quiet (Gearbox group −18 dB) and gear 7 occurs only on these cars.

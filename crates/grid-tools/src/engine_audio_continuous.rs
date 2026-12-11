@@ -352,7 +352,7 @@ impl Mixer {
             // 4518E0 between 451770 and 44D840: the whine.
             match self.whine {
                 Some(w) => {
-                    mech.whine(w.entry, self.whine_start != Some(w.start), w.db, w.pitch);
+                    mech.whine(w.sample, self.whine_start != Some(w.start), w.db, w.pitch);
                     self.whine_start = Some(w.start);
                 }
                 None => {

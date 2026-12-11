@@ -20,6 +20,9 @@ const MPH: f32 = 2.236_936_3;
 pub struct Settings {
     /// The car's GearPreset entries (car record +0x20): basePitch, maxPitch.
     pub gears: Vec<[f32; 2]>,
+    /// Each entry's sample, as its slot in the mec bank's whine samples
+    /// (`mech_audio::whine_sample`).
+    pub samples: Vec<usize>,
     /// `[Envelope]` Length (+0x100), Volume (+0x104) and Pitch (+0x304).
     length: f32,
     volume: [f32; ENVELOPE],
@@ -105,19 +108,24 @@ impl Settings {
     }
 
     pub fn parse(setup: &audio_car_setup::Setup, gear: &str, engine: &str, info: [f32; 2]) -> Result<Self, String> {
-        // 4377F0 plays entry k of the preset; the port's mec bank holds the
-        // samples in gear order (`mech_audio::WHINE`).
-        for (k, g) in setup.gears.iter().enumerate() {
-            if g.sample != format!("{:02}_gear", k + 1) {
-                return Err(format!("GearPreset entry {} plays {}", k + 1, g.sample));
-            }
-        }
+        // 4377F0 plays the sample entry k of the preset names (preset +0x20,
+        // entry +8); several entries may name one sample.
+        let samples = setup
+            .gears
+            .iter()
+            .enumerate()
+            .map(|(k, g)| {
+                crate::mech_audio::whine_sample(g.sample)
+                    .ok_or_else(|| format!("GearPreset entry {} plays {}, which the mec bank lacks", k + 1, g.sample))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         // 42F770: engine.ini GearWhine = N; N ≥ 2 reads the upshift wobble
         // (else its defaults), N ≥ 3 also the 0 mph frequencies (unused).
         let level = key(engine, "Physics", "GearWhine")?.map_or(Ok(0), |v| v.parse::<u32>().map_err(|_| "invalid GearWhine".to_owned()))?;
         let upshift = |name: &str, default: f32| if level >= 2 { number(engine, "Physics", name) } else { Ok(default) };
         Ok(Self {
             gears: setup.gears.iter().map(|g| [g.base_pitch, g.max_pitch]).collect(),
+            samples,
             length: number(gear, "Envelope", "Length")?,
             volume: table(gear, "Volume")?,
             pitch: table(gear, "Pitch")?,
@@ -193,32 +201,33 @@ impl Input {
     }
 }
 
-/// What the whine plays this frame: GearPreset `entry` at `db` (voice level
+/// What the whine plays this frame: whine sample `sample` (the slot of the
+/// sample the gear's GearPreset entry names, `Settings::samples`) at `db` (voice level
 /// before group and distance) and `pitch`. `start` counts 437A20's and
 /// 4377F0's (re)starts of the sample (one per change of gear) modulo 16, so
 /// a player restarts it once per change even when a frame repeats or drops.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Voice {
-    pub entry: usize,
+    pub sample: usize,
     pub start: u8,
     pub db: f32,
     pub pitch: f32,
 }
 
 impl Voice {
-    /// One mailbox word: db bits, pitch × 10⁴, entry + 1 (0: none), start.
+    /// One mailbox word: db bits, pitch × 10⁴, sample + 1 (0: none), start.
     pub fn pack(voice: Option<Self>) -> u64 {
         voice.map_or(0, |v| {
             u64::from(v.db.to_bits())
                 | ((v.pitch.clamp(0., 6.) * 10_000.).round() as u64) << 32
-                | ((v.entry as u64).min(14) + 1) << 48
+                | ((v.sample as u64).min(14) + 1) << 48
                 | u64::from(v.start & 15) << 52
         })
     }
     pub fn unpack(word: u64) -> Option<Self> {
-        let entry = (word >> 48) & 15;
-        (entry != 0).then(|| Self {
-            entry: entry as usize - 1,
+        let sample = (word >> 48) & 15;
+        (sample != 0).then(|| Self {
+            sample: sample as usize - 1,
             start: ((word >> 52) & 15) as u8,
             db: f32::from_bits(word as u32),
             pitch: ((word >> 32) & 0xffff) as f32 / 10_000.,
@@ -364,7 +373,7 @@ impl Whine {
             g => g as usize - 1,
         };
         if gear == 0 {
-            return Some(Voice { entry: entry.min(s.gears.len().saturating_sub(1)), start: self.starts & 15, db: -48., pitch: 1. });
+            return Some(Voice { sample: *s.samples.get(entry).or(s.samples.last())?, start: self.starts & 15, db: -48., pitch: 1. });
         }
         let [base, max] = *s.gears.get(entry).or(s.gears.last())?;
         let t = (self.speed - input.bottom) / (input.top - input.bottom);
@@ -394,7 +403,7 @@ impl Whine {
             if x >= 1. { s.factor } else if x <= 0. { 0. } else { s.factor * x }
         };
         Some(Voice {
-            entry: entry.min(s.gears.len() - 1),
+            sample: *s.samples.get(entry).or(s.samples.last())?,
             start: self.starts & 15,
             db: (input.throttle - 1.) + lin2db(level * volume * factor) + s.trim,
             pitch: wobble * shimmer_load * pitch,
@@ -409,6 +418,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             gears: vec![[0.75, 1.12], [0.85, 1.023], [0.95, 1.023]],
+            samples: vec![0, 1, 2],
             length: 7.,
             volume: [0.5; ENVELOPE],
             pitch: [1.; ENVELOPE],
@@ -432,7 +442,7 @@ mod tests {
         let mut w = Whine::new(settings(), 7);
         let input = Input { gear: 2, shift_time: 5., wheel_speed: 20., airborne: 0, fuel: true, throttle: 1., top: 30., bottom: 10. };
         let first = w.frame(0.016, input).unwrap();
-        assert_eq!((first.entry, first.start), (1, 1));
+        assert_eq!((first.sample, first.start), (1, 1));
         let mut v = first;
         for _ in 0..400 {
             v = w.frame(0.016, input).unwrap();
@@ -470,11 +480,53 @@ mod tests {
         assert!((steady - (0.75 + 0.37 / 3.)).abs() < 1e-4, "{steady}");
         let second = 0.85 + 0.173 / 3.;
         let shifted = w.frame(0.016, Input { gear: 2, shift_time: 0.015, ..input }).unwrap();
-        assert_eq!((shifted.entry, shifted.start), (1, 2));
+        assert_eq!((shifted.sample, shifted.start), (1, 2));
         assert!((shifted.pitch / second - 1.).abs() > 1e-3, "{shifted:?}");
         let late = w.frame(0.016, Input { gear: 2, shift_time: 1., ..input }).unwrap();
         assert_eq!(late.start, 2);
         assert!((late.pitch - second).abs() < 1e-4, "{late:?}");
+    }
+
+    /// A preset that names one sample for two gears (entry 7 plays `05_gear`,
+    /// as for ten cars, row 167) plays that sample in both; a name outside
+    /// the bank is refused.
+    #[test]
+    fn a_preset_entry_plays_the_sample_it_names() {
+        let mut s = settings();
+        s.gears = vec![[0.75, 1.12], [0.85, 1.023], [0.9, 1.02], [0.92, 1.02], [0.95, 1.023], [0.97, 1.02], [1.0, 1.05]];
+        s.samples = ["01_gear", "02_gear", "03_gear", "04_gear", "05_gear", "06_gear", "05_gear"]
+            .iter()
+            .map(|n| crate::mech_audio::whine_sample(n).unwrap())
+            .collect();
+        assert_eq!(s.samples, [0, 1, 2, 3, 4, 5, 4]);
+        assert_eq!(crate::mech_audio::whine_sample("08_gear"), Some(7));
+        assert_eq!(crate::mech_audio::whine_sample("09_gear"), None);
+        assert_eq!(crate::mech_audio::whine_sample("5_gear"), None);
+        let mut w = Whine::new(s, 7);
+        let input = Input { gear: 7, shift_time: 5., wheel_speed: 60., airborne: 0, fuel: true, throttle: 1., top: 80., bottom: 50. };
+        let v = w.frame(0.016, input).unwrap();
+        assert_eq!(v.sample, 4);
+        // Its pitch still comes from entry 7: 1.0 + (1.05 − 1.0)·1/3.
+        let mut v = v;
+        for _ in 0..300 {
+            v = w.frame(0.016, input).unwrap();
+        }
+        assert!((v.pitch - (1.0 + 0.05 / 3.)).abs() < 1e-4, "{v:?}");
+        assert_eq!(w.frame(0.016, Input { gear: 6, shift_time: 0.5, ..input }).unwrap().sample, 5);
+    }
+
+    /// The ten cars whose preset entry 7 names `05_gear` (row 167) load and
+    /// play it in gear 7.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_cars_with_a_shared_seventh_gear_sample_load() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for stem in ["spk", "dbr", "911", "esp", "lam", "sal", "tch", "ccx", "zon", "ccg"] {
+            let car = Car::new(stem).unwrap_or_else(|e| panic!("{stem}: {e}"));
+            let s = Settings::load(&root, &car).unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_eq!(s.samples.len(), s.gears.len(), "{stem}");
+            assert_eq!(s.samples.get(6), Some(&4), "{stem}: {:?}", s.samples);
+        }
     }
 
     /// The Lacetti's parameters: preset holden, the shared gear.ini and
@@ -495,7 +547,7 @@ mod tests {
 
     #[test]
     fn the_mailbox_word_round_trips() {
-        let v = Voice { entry: 3, start: 9, db: -7.25, pitch: 1.0625 };
+        let v = Voice { sample: 3, start: 9, db: -7.25, pitch: 1.0625 };
         assert_eq!(Voice::unpack(Voice::pack(Some(v))), Some(v));
         assert_eq!(Voice::unpack(Voice::pack(None)), None);
     }
