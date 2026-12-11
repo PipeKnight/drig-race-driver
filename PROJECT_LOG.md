@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1326](log/F1326.md) | 2026-12-11 | Localize the native cloth observer failure to wind publication |
 | [F1325](log/F1325.md) | 2026-12-11 | Verify both native index-buffer write witnesses in the cloth collector |
 | [F1324](log/F1324.md) | 2026-12-11 | Record the armed Jarama cloth observer access violation |
 | [F1323](log/F1323.md) | 2026-12-11 | Match native exterior glass dust uploads to the high general texture bank |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1269](log/F1269.md) | 2026-12-10 | Verify the rear three-quarter camera of the diagonal Lacetti trace |
 | [F1268](log/F1268.md) | 2026-12-10 | Join the diagonal Lacetti telemetry to native presentation |
 | [F1267](log/F1267.md) | 2026-12-10 | Build lock slots pass old-version waiters |
-| [F1266](log/F1266.md) | 2026-12-09 | Traffic car tra loads as staged row |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
