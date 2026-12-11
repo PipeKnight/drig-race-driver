@@ -135,6 +135,9 @@ pub(crate) struct EventRounds {
     pub tick: u64,
 }
 
+/// The fewest cars a derby needs for Last Man Standing (0x64E130 [V]).
+const DERBY_MIN_FIELD: usize = 8;
+
 impl Progress {
     pub(crate) fn path(data: &Path) -> PathBuf {
         data.join("achievements").join("progress.json")
@@ -503,9 +506,11 @@ impl Tracker {
         {
             out.push(Achievement::YouAgain);
         }
+        // 0x64E130 (its only caller is the award routine 0x5D4200): at least
+        // 8 cars, the human not out and every AI out [V].
         if self.kind.derby
             && !matches!(player, Status::Out(_))
-            && f.status.len() > 1
+            && f.status.len() >= DERBY_MIN_FIELD
             && rivals().all(|(st, _)| matches!(st, Status::Out(_)))
         {
             out.push(Achievement::LastManStanding);
@@ -1072,21 +1077,18 @@ mod tests {
             ..Kind::default()
         });
         let mut s = driving(5.);
-        s.field = Some(field(
-            0,
-            &[Status::Racing, Status::Out(Out::Wrecked), Status::Racing],
-            &[0.; 3],
-        ));
+        let derby = |n: usize, racing_rival: bool| {
+            let mut status = vec![Status::Out(Out::Wrecked); n];
+            status[0] = Status::Racing;
+            status[n - 1] = if racing_rival { Status::Racing } else { Status::Out(Out::Disqualified) };
+            field(0, &status, &vec![0.; n])
+        };
+        s.field = Some(derby(8, true));
         assert!(t.tick(&s, "car", &mut p).is_empty());
-        s.field = Some(field(
-            0,
-            &[
-                Status::Racing,
-                Status::Out(Out::Wrecked),
-                Status::Out(Out::Disqualified),
-            ],
-            &[0.; 3],
-        ));
+        // Below 8 cars there is no award.
+        s.field = Some(derby(7, false));
+        assert!(t.tick(&s, "car", &mut p).is_empty());
+        s.field = Some(derby(8, false));
         assert_eq!(t.tick(&s, "car", &mut p), [Achievement::LastManStanding]);
         // Out with the last rival is no survivor; a circuit race is no derby.
         let mut t = Tracker::new(Kind {

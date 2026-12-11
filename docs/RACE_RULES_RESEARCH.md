@@ -295,6 +295,8 @@ F401 correction (docs/SERIES.md "Grid fill"): 0x5BE470 and 0x5C2AC0 below belong
 entry order; `grid_order` is not read.
 
 - [D] `grid_order` has a single row, `random`.
+- [V F1338] The menu index maps to the slot option by 0x503670: 0 → 0 (front), 1 → 2 (middle),
+  2 → 1 (back), 3 → 3 (random), anything else 4.
 - [D] Free-race options are `event_options_grid_position_front/middle/back/random`. The owner's reference
   race used Random, 12 cars, start 5/12 (docs/REFERENCE_RACE.md, docs/DONINGTON_RACE_VIDEO_2026-10-09.md).
 - [V] Player slot (0x5BE470):

@@ -19,11 +19,11 @@
 //! - A run's penalty time is minor × minorPenaltyTimePenalty + major ×
 //!   majorPenaltyTimePenalty (0x63C830).
 //!
+//! - Which car of a contact is penalised: the alongside gate of 0x6441B0
+//!   and 0x63C940 ([`fault`]); each car's contact listener runs it from its
+//!   own side, so both views are evaluated.
+//!
 //! AUTHORED / [I]:
-//! - Which car of a contact is penalised: the original decides with the
-//!   alongside geometry of 0x6441B0/0x63C940 (not ported); here the car
-//!   behind on race progress takes the penalty, both cars when they are
-//!   alongside (closer than `ALONGSIDE` m).
 //! - Run 2 swaps the two grid slots [I: "swapped start order"].
 //! - The result orders by total time (both runs plus penalties); a car
 //!   without both runs comes last [I: the post-race "Round 1 / Round 2 /
@@ -71,9 +71,74 @@ impl Settings {
     }
 }
 
-/// AUTHORED: cars closer than this along the road are alongside, and a
-/// contact between them penalises both.
-pub const ALONGSIDE: f64 = 4.5;
+/// A car as the alongside gate sees it (0x63C940): body origin, forward
+/// axis and the body dimensions of 0x9B8750 (collision hull front +0xED6C,
+/// rear +0xED88, half width +0xED70; no tyre growth).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+    pub length: f32,
+    pub half_width: f32,
+}
+
+impl Frame {
+    pub fn of(car: &crate::source_vehicle::Runtime) -> Self {
+        let pose = car.pose();
+        let e = car.body_extents();
+        Self {
+            position: [pose[12], pose[13], pose[14]],
+            forward: [pose[8], pose[9], pose[10]],
+            length: e.front - e.rear,
+            half_width: e.half_width,
+        }
+    }
+    /// 0x63C940: the forward axis flattened to the ground (Y up) and
+    /// normalised, and the cosine of the angle from it to the car's corner,
+    /// the half length shortened by `min(alongsideLengthOffset,
+    /// alongsideThresholdTweakMax × length) / 2`.
+    fn gate(&self, settings: &Settings) -> ([f32; 3], f32) {
+        let f = [self.forward[0], 0., self.forward[2]];
+        let n = (f[0] * f[0] + f[2] * f[2]).sqrt();
+        let forward = if n > 0. { [f[0] / n, 0., f[2] / n] } else { [0.; 3] };
+        let m = settings
+            .alongside_length_offset
+            .min(settings.alongside_threshold_tweak_max * self.length);
+        let h = (self.length - m) * 0.5;
+        let c = self.half_width;
+        let r = (h * h + c * c).sqrt();
+        (forward, if r > 0. { c / r } else { 1. })
+    }
+}
+
+/// 0x6441B0 from car `a`'s contact listener: `Some(true)` penalises `a`,
+/// `Some(false)` penalises `b`, `None` when the cars are alongside. The
+/// contact is nose-to-tail when the mean of |direction · forward| over both
+/// cars exceeds `1 − (t_a + t_b) / 2`; the car with the other one ahead of
+/// it takes the penalty.
+pub fn fault_from(a: &Frame, b: &Frame, settings: &Settings) -> Option<bool> {
+    let (fa, ta) = a.gate(settings);
+    let (fb, tb) = b.gate(settings);
+    let d: [f32; 3] = std::array::from_fn(|k| b.position[k] - a.position[k]);
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if n <= 0. {
+        return None;
+    }
+    let dot = |f: [f32; 3]| (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / n;
+    let (da, db) = (dot(fa), dot(fb));
+    ((da.abs() + db.abs()) * 0.5 > 1. - (ta + tb) * 0.5).then_some(da > 0.)
+}
+
+/// Which cars of a contact between `a` and `b` take a penalty: both cars'
+/// listeners run [`fault_from`] on a mutual contact [V 0x644520 per car].
+pub fn fault(a: &Frame, b: &Frame, settings: &Settings) -> (bool, bool) {
+    let from_a = fault_from(a, b, settings);
+    let from_b = fault_from(b, a, settings);
+    (
+        from_a == Some(true) || from_b == Some(false),
+        from_a == Some(false) || from_b == Some(true),
+    )
+}
 
 /// One car's penalty record (the touge state's 0x50-byte car record).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -133,15 +198,6 @@ impl Penalties {
     }
 }
 
-/// Which cars of a contact between `a` and `b` (race progress in metres)
-/// take a penalty (AUTHORED, see the module notes).
-pub fn penalised(progress_a: f64, progress_b: f64) -> (bool, bool) {
-    if (progress_a - progress_b).abs() < ALONGSIDE {
-        (true, true)
-    } else {
-        (progress_a < progress_b, progress_b < progress_a)
-    }
-}
 
 /// One car's result over both runs.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,11 +287,33 @@ mod tests {
         assert_eq!(q.counts, [[0, 0]; 2]);
     }
 
+    fn frame(x: f32, z: f32, heading: [f32; 2]) -> Frame {
+        Frame {
+            position: [x, 0.3, z],
+            forward: [heading[0], 0., heading[1]],
+            length: 4.4,
+            half_width: 0.9,
+        }
+    }
+
     #[test]
-    fn the_car_behind_is_penalised_unless_alongside() {
-        assert_eq!(penalised(100., 120.), (true, false));
-        assert_eq!(penalised(120., 100.), (false, true));
-        assert_eq!(penalised(100., 102.), (true, true));
+    fn the_alongside_gate_penalises_the_car_that_drives_into_the_other() {
+        let s = shipped();
+        // Gate of a 4.4 x 1.8 m car: t = 0.9 / sqrt(2.175² + 0.9²) = 0.382.
+        let (_, t) = frame(0., 0., [0., 1.]).gate(&s);
+        assert!((t - 0.382).abs() < 1e-3, "{t}");
+        let ahead = frame(0., 5., [0., 1.]);
+        let behind = frame(0.2, 0., [0., 1.]);
+        assert_eq!(fault(&behind, &ahead, &s), (true, false));
+        assert_eq!(fault(&ahead, &behind, &s), (false, true));
+        // Side by side: no penalty.
+        assert_eq!(fault(&frame(0., 0., [0., 1.]), &frame(1.9, 0.5, [0., 1.]), &s), (false, false));
+        // Head-on: each car has the other ahead of it.
+        assert_eq!(fault(&frame(0., 0., [0., 1.]), &frame(0., 4.6, [0., -1.]), &s), (true, true));
+        // A right-angle hit is not nose-to-tail: mean |d·f| 0.5 < 0.618.
+        let struck = frame(0., 0., [1., 0.]);
+        let striking = frame(0., -3., [0., 1.]);
+        assert_eq!(fault(&striking, &struck, &s), (false, false));
     }
 
     #[test]
@@ -345,7 +423,6 @@ pub fn run_pro_touge(
             centre(progress.gates.last().unwrap()),
             &positions(&multi),
         );
-        let length = f64::from(progress.total_distance);
         for p in &mut penalties {
             p.reset_window();
         }
@@ -380,8 +457,7 @@ pub fn run_pro_touge(
                     .cars
                     .iter()
                     .any(|c| (c.state.car.owner.vehicle[0xba5 / 4] >> 8) & 255 != 0);
-                let at = |i| standings.laps_covered(i) * length;
-                let (a, b) = penalised(at(0), at(1));
+                let (a, b) = fault(&Frame::of(&multi.cars[0]), &Frame::of(&multi.cars[1]), &settings);
                 for (i, hit) in [a, b].into_iter().enumerate() {
                     if hit {
                         penalties[i].contact(&settings, damaged);

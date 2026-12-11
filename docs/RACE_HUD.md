@@ -694,8 +694,17 @@ order (`drift_osd::DriftOsd::update`).
   grouped text (0x6A63B0) goes to `numbers` and `points_total_echo`; a new total (0x6B4700) starts
   a new roll from the shown value; the resets 0x6B8C10 and 0x6B8CE0 roll back to 0. Port:
   `drift_osd` `roll`, one second per roll.
-- Not ported: `drift_message` (attach 0x6A8620, its feeder not traced) and the battle position
-  multiplier, which the plain text panel showed.
+- `drift_message` [V, F1338]: the element class (constructor 0x6A83D0,
+  size 0x1B0) binds in 0x6A8620 `drift_message_text.rd4text` (+0x170) and the pills
+  `message_pill_middle/left/right.tag` (+0x174, +0x178, +0x17C). The OSD manager binds
+  `object/drift_message=drift_message.driftMessage` (0xCECD10) in 0x6B0540 into its +0x228. The only
+  feeder found is the race start/reset 0x6BD480, which calls 0x6B6DA0(5.0): when the format
+  (+0x268→+0x5C) is 2, 3 or 4 (a drift format), the car's drift counters (+0x264→+0x22F0, +0x104 +
+  +0x108 + +0x10C) are all zero and +0x2AC→+0x655 is clear, it shows `osd_drift_handbrake`
+  (0xCED4F4) for 5 s through 0x6BF830; otherwise it hides the element (0x6C1380). So the element is
+  a 5 s start hint in drift events before the first drift. Not ported (a hint text, no rule).
+- Battle position multiplier: no writer or text was found beyond the scorer's battle flag
+  (format 2, DISCIPLINES.md §7); the port's combo panel shows the combo multiplier only.
 
 ### 6.6 Original post-race art (row 69)
 
@@ -1014,8 +1023,16 @@ over the art (the stats screen has no pills).
   euros and yen). The port groups the total like the detail (`drift_event::grouped`, comma).
 Tests: `stats_pages_time_out_into_the_results`, `stats_lines_fill_their_page`, game data
 `stats_screen_lays_out`, `stats_glyphs_rest_on_their_default_frame`. Not ported: `update_stats_lighting`, the
-replay camera switch between pages (0x9EE380: +0x238, camera object +0x1F0, time +0x234 at least 0.05 s), the replay cameras behind the screen
+replay camera switch between pages, the replay cameras behind the screen
 (`replay_roof1`, `stats_funky_camera`), the ghost-car details, the pages of the other stat ids.
+The camera switch [V, F1338] sits in the message handler 0x5426F0
+(LAB_00542836), on the cue after the big page (+0x1CA): it clears +0x1CA; when a local human car
+exists (0x9EE380(n) returns the nth car of the race list +0x4C/+0x50 with +0x6C = 0) it sets
++0x238 = 1, looks up the camera named at +0x1F0 (0x823360/0x823570), stores the camera's time
+(vtbl+0x50) at +0x234 and, when that is negative, sets 0.05 s (vtbl+0x4C), sets the camera flag
++0x100, activates it (0x82CFB0) and calls the presenter 0x53D460; with no local human car, unless
+`pause_on_final`, it sends Transition (gated on 0x4B3270). So the switch needs a replay running
+behind the screen; the port's replay (`replay.rs`) is not played there, which keeps this open.
 
 Not ported: `fepause_final` behind the screen (the front-end session owns the blur).
 

@@ -61,7 +61,17 @@ pub(crate) fn install_player_screens(
     }
     let labels = pause_menu::Labels::load(root);
     if !opponent_drivers.is_empty() || profile.results_team.is_some() {
-        app.insert_resource(post_race::DriverRoster::load(root, profile, opponent_drivers, &labels));
+        let roster = post_race::DriverRoster::load(root, profile, opponent_drivers, &labels);
+        // The race HUD names the drivers the event's roster put on the
+        // grid; a profile alias keeps its place (docs/SERIES.md "Grid fill").
+        if let Some(opponents) = driving.opponents.as_mut() {
+            for (car, name) in opponents.names.iter_mut().enumerate().skip(1) {
+                if let Some(roster_name) = roster.name(car) {
+                    *name = roster_name.to_owned();
+                }
+            }
+        }
+        app.insert_resource(roster);
     }
     // The original's overlay fade and loading screen
     // (docs/SCREEN_FLOW.md): black with "Loading" until the

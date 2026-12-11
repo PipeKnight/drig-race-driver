@@ -193,7 +193,7 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Pro Touge (F412, §7): the alongside fault geometry, the round sequence and decision state, the penalty HUD pills. Midnight Touge: traffic and the random direction (state 1) in the app.
+- Pro Touge (F412, §7): the round sequence runs as one app event with a 30 s wait (AUTHORED; the original runs two races with a results screen between them, §7 Rounds); the writer of the round index; the slot swap [I]. Midnight Touge: traffic and the random direction (state 1) in the app.
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
 - Route 9 forward grid; AI behaviour at the road end.
 - The app race and freestyle runs were measured before F406 and not rerun.
@@ -225,6 +225,21 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
   - minor/major counters at +0x1C/+0x20 + 12 × run.
 - **Contacts.** A per-car listener 0x644520 copies the car's +0xBA5 into record +0x31. +0xBA5 is the byte the impact handler 0x9EF360 stores from the damage dispatcher 0x9E6660 (BODY_IMPACT_HANDLER.md). The listener then runs 0x6441B0 when the contact is with the other touge car.
   - Past the alongside geometry gate (0x63C940 on both cars, using `alongsideLengthOffset` and `alongsideThresholdTweakMax`), the contact is major (0x631240) when either record's +0x31 is set, else minor (0x631210).
+- **Alongside gate (F1338, 2026-12-10).** 0x63C940(car) returns the car's position, its forward axis flattened to the ground plane and normalised, and a cosine `t`. The extents come from 0x9B8750: front (+0xED6C), rear (+0xED88) and half width `c` (+0xED70).
+  - `L = front − rear` (the body length);
+  - `m = min(alongsideLengthOffset, alongsideThresholdTweakMax × L)`;
+  - `h = (L − m) / 2`;
+  - `t = c / sqrt(h² + c²)`: the cosine of the angle from the car's axis to its corner, shortened by `m`.
+
+  0x6441B0 (this = the record of car A, the car whose listener fired):
+  - `thr = 1 − (t_A + t_B) / 2`;
+  - `d = normalize(pos_B − pos_A)`, `d_A = d·fwd_A`, `d_B = d·fwd_B`;
+  - when `(|d_A| + |d_B|) / 2 > thr` the contact is nose-to-tail and penalised: car A when `d_A > 0` (B is ahead of A, so A drove into it), else car B;
+  - otherwise (side by side) no penalty.
+
+  Both cars' listeners run on a mutual contact, so a head-on contact (each ahead of the other along its own axis) can penalise both. Example: L 4.4 m, c 0.9 m gives `m` 0.05, `h` 2.175, `t` 0.382 and `thr` 0.618.
+- **Rounds.** The pre-race decision 0x57AC40 (StateIngameTougeRoundDecisionMaker, vtable 0xCD881C) takes the flow link `midnight`, `round_1` or `round_2`. 0x4D9A50 is true for format 0xF or 0xA in round index 0. Flow [D]: `round_1` → `post_race_results_touge_round_1` → `c_post_end_race_finish_race` (the next race); `round_2` → the round-2 results → `touge_round_2_results_sequence` → the overall results. So the two runs are two races of the event, each with its own results screen.
+- **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (not midnight) and the round is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. No explicit slot swap was found [I: the reverse grid group's slot order makes the swap]. The writer of the round index (+4) was not traced.
   - 0x631210: when no window is open, the window becomes `ignoreCollisionTime` and a minor penalty is pending.
   - 0x631240: the same with major, and it also upgrades a pending minor penalty in an open window.
 - **Counting.** Each tick in a pro touge (state +8 == 0), 0x64E1E0 counts the window down. When it falls below zero, a pending penalty is counted once in the current run's minor or major counter, provided the car has not finished (+0x2E64 [I]). The minor/major HUD calls 0x6B3500/0x6B3630 show the seconds (`osd_minor`/`osd_major`).
@@ -235,7 +250,7 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 
 - **Rules** (`grid_tools::touge`): `Settings::load`, `Penalties::{contact, tick, seconds}` as above, `classify` by total time.
 - **AUTHORED:**
-  - Who takes a penalty. The alongside gate is not ported: the car behind on race progress is penalised, both cars when closer than 4.5 m.
+  - ~~Who takes a penalty.~~ Ported in F1338: `touge::fault` evaluates the alongside gate from each car's view (0x63C940/0x6441B0 above) and ORs the two answers.
   - Run 2 swaps the grid slots [I].
   - Cars without both runs rank last.
 - **Headless:** `touge::run_pro_touge` and the probe `grid-pro-touge ROOT CD01 BP01 [ROUTE] [CARS] [TICKS]`.

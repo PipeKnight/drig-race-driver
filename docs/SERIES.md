@@ -542,11 +542,18 @@ took and gives the rest, in order, as opponents 1..n; the app's opponent k then 
 grid slot (as the original's car order) and wears the recovered livery package (`bmw_02` → `livery_02`).
 AUTHORED: the seeding (vehicle draws `Mt::new(seed)`, manager `Mt::new(seed + 1)`, seed from
 GRID_SERIES_SEED or the clock), keeping fewer than `max_cars − 1` opponents when the settings ask for
-fewer (the first ones), and the player's grid slot (the app's existing `grid_position`). Not ported:
-drivers' names and skills (the port has no driver roster), the free_race_teams list (no reader found).
+fewer (the first ones). The player's grid slot is the `grid_position` option (row 48, F1338):
+the Race Options screen's menu index maps to the slot option by 0x503670 [V] (menu 0 → 0 front,
+1 → 2 middle, 2 → 1 back, 3 → 3 random, else 4), the port's `GridOption::MENU` and `code()`. The race
+HUD names the drivers of the event's roster (`DriverRoster`, the `driver` table's first and surname
+strings, a profile alias kept) since F1338. Not ported: the drivers' skills by driver id (the
+private skill table).
 
-Unknown: the reader of the free_race_teams list (M+0x228); how the front/middle/back/random option maps
-to the slot option; whether car index follows entry order (0x649C60); 0x663860 and 0x649E90; the
+**free_race_teams (F1338).** The list at M+0x228 has a builder 0x65FE40, a constructor
+0x65FCF0, a destructor 0x65CF20 and the vtable 0xCEA080; a scan of the image for other readers of
+the manager's +0x228 found none [V within the manager's methods; I: the list is unused by the race].
+
+Unknown: whether car index follows entry order (0x649C60); 0x663860 and 0x649E90; the
 cursor order of `vehicle_livery` rows ([I] table order, which reproduces bmw_00/02/03).
 
 ## Verification

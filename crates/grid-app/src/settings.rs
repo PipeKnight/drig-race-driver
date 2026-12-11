@@ -1631,7 +1631,9 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
 /// lists Front, Middle, Back, Random (0x5035D0 [D]) with Random the default
 /// (`default_index=3` [D]); the race reads the option in the encoding of
 /// 0x5D7630 -> 0x5B60F0 (docs/SERIES.md "Grid", [V]): 0 front, 1 back,
-/// 2 middle, 3 random. The menu index -> option mapping by name is [I].
+/// 2 middle, 3 random. The menu index -> option mapping is that of 0x503670
+/// [V]: menu 0 -> 0, 1 -> 2, 2 -> 1, 3 -> 3 (anything else 4), so `MENU`
+/// below reads Front, Middle, Back, Random.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GridOption {
     Front,

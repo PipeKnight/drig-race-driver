@@ -35,7 +35,7 @@ pub(crate) fn start_driving(
     handbrake_from: Option<u64>,
     drive_input: &mut Option<input::Actions>,
     drive_touch: &mut Option<Option<tilt::Settings>>,
-    touge_run: &mut Option<(touge_event::NextRun, f64)>,
+    touge_run: &mut Option<touge_event::NextRun>,
 ) -> Result<Driving, Box<dyn std::error::Error>> {
     input_settings.apply_class(&mut driver_aids);
     #[cfg(target_os = "android")]
@@ -327,20 +327,13 @@ pub(crate) fn start_driving(
     if pro_touge {
         let reverse = route.clone().with_subroute(1)?;
         let (runtime, geometry, opponents) = build_race(&reverse, 1 - player_slot)?;
-        let length = |r: &Route| -> Result<f64, Box<dyn std::error::Error>> {
-            Ok(f64::from(grid_tools::lap_progress::load_route(root, r)?.progress.total_distance))
-        };
-        *touge_run = Some((
-            touge_event::NextRun {
-                runtime,
-                geometry,
-                opponents,
-                reset_line: Some(grid_tools::ai_driver::Line::load_route(root, &reverse)?),
-                reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, &reverse)?,
-                length: length(&reverse)?,
-            },
-            length(route)?,
-        ));
+        *touge_run = Some(touge_event::NextRun {
+            runtime,
+            geometry,
+            opponents,
+            reset_line: Some(grid_tools::ai_driver::Line::load_route(root, &reverse)?),
+            reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, &reverse)?,
+        });
         println!("drive_touge version=1 event=setup runs=2 run2=subroute_1 slots=swapped");
     }
     // Set-up for headless replays of this log (grid-soak replay-log).

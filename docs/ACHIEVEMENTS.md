@@ -131,7 +131,7 @@ mechanism that runs in every player race, on every track, layout, car and discip
 | 23 | Keep Rolling | `roll-over-20-times` | during the race (saved count) |
 | 24 | Sunday Drivers | `win-a-lap-clear` | at the player's win |
 | 25 | You Again? | `lap-a-rival` | during the race |
-| 26 | Last Man Standing | `win-demolition-derby` | when the last rival is out |
+| 26 | Last Man Standing | `win-demolition-derby` | when the last rival is out, in a field of at least 8 cars (0x64E130 via 0x5D4200 [V], F1338) |
 | 27 | Le Mans Rookie | `finish-le-mans-endurance` | at the end of the Le Mans race |
 | 28 | Keep Drifting | `drift-five-seconds` | during the race |
 | 39 | Speed Demon | `career-reach-200-mph` | during the race |

@@ -1638,6 +1638,16 @@ impl Runtime {
             share != 0.
         })
     }
+    /// The body dimensions of 0x9B8750 alone: the collision hull's front
+    /// (+0xED6C, maximum Z), rear (+0xED88, minimum Z) and half width
+    /// (+0xED70, maximum X), without the body offset or the tyres.
+    pub fn body_extents(&self) -> crate::ai_driver::Extents {
+        crate::ai_driver::Extents {
+            half_width: self.hull.max[0],
+            front: self.hull.max[2],
+            rear: self.hull.min[2],
+        }
+    }
     pub fn ai_extents(&self) -> crate::ai_driver::Extents {
         crate::ai_driver::Extents::from_vehicle(self.hull, &self.state.car.owner.vehicle)
     }

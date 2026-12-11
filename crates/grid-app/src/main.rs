@@ -1914,8 +1914,10 @@ fn scene_app(
             output.is_none() && !race && route.is_default() && player_car.is_default(),
         )?;
         trial.race = race;
-        if race {
-            // Races use the shipped start-light sequence time.
+        // Races and the solo drift events (Drift GP, freestyle) use the shipped
+        // start-light sequence time: every race start, the drift ones included,
+        // runs the flow's `startseq` state [D flow.bin, docs/DISCIPLINES.md §7].
+        if race || drift_format.is_some() {
             trial.state = grid_tools::time_trial::State::new(
                 laps,
                 f64::from(grid_tools::source_vehicle::DELTA),
@@ -2091,12 +2093,8 @@ fn scene_app(
             race_limit,
         )?;
         install_race_info(&mut app, &root, &route, &player_car, &profile, &driving, &opponent_drivers);
-        if let Some((next, length)) = touge_run.take() {
-            app.insert_resource(touge_event::TougeEvent::new(
-                grid_tools::touge::Settings::load(&root)?,
-                length,
-                next,
-            ))
+        if let Some(next) = touge_run.take() {
+            app.insert_resource(touge_event::TougeEvent::new(grid_tools::touge::Settings::load(&root)?, next))
             .add_systems(FixedUpdate, touge_event::tick.after(drive_tick));
         }
         install_driving(&mut app, driving, interactive, &root, &route, &field, &profile, mode);

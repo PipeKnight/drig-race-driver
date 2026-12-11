@@ -98,7 +98,10 @@ is type 3 too, with no clock scaling. `le_mans_series` stays a lap race
   still racing is classified (status 1) with time = the 24 h end. When the
   human ended early (race time < limit), the human retires and each AI car
   is projected to the limit lap by lap with the AI lap estimator and marked
-  estimated (entry +0xBF4).
+  estimated (entry +0xBF4). Ported in F1338: `Standings::finalize_timed`
+  runs the estimator lap by lap from each car's last crossing until a lap
+  would pass the limit and adds that lap as a fraction (mean speed only
+  without the private table).
 - Live order (0x908CF0/0x90B5B0): classified cars first, by progress (laps +
   lap fraction), then the rest by progress. Class position = rank within the
   class bucket `clamp(lemans_sort_order, 0, 5)` (vehicle +0x2E58, written by
@@ -156,7 +159,9 @@ LMP1s, four Courage C65 LMP2s, lam); Spyker 17.
 - AUTHORED / not ported: the career trigger (+0x50 setter), the race-wide
   results factor, the expiry observer (+0xF1E4),
   the clock while paused (the port's race time follows the simulation tick,
-  so it stops while paused, as inferred for the original), the estimator.
+  so it stops while paused, as inferred for the original). The estimator of
+  an early end is ported (F1338); `lemans_progress_adjustment` was
+  already ported (grid-tools race.rs, series.rs).
 
 ## 3. Time of day
 
@@ -289,5 +294,5 @@ the street-light binding are ported (docs/NIGHT_LIGHTS.md).
   near (−775, −1160) in both GT fields (cause not traced); four cars of the
   12-car GT field wreck early at speed.
 - The career 24 h trigger, the race-wide results
-  factor, the AI lap estimator 0x67FFB0 in a timed race (ported for lap races, F759).
+  factor (the AI lap estimator 0x67FFB0 of a timed race is ported since F1338).
 - Rendering the time of day (section 3.5) and drawn headlights.

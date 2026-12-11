@@ -10,7 +10,7 @@
 //! the original's round sequence (`touge_round_2_sequence`, the round
 //! decision state) is not ported. Restart Race restarts the current run.
 use bevy::prelude::*;
-use grid_tools::touge::{Penalties, Settings, Standing, classify, penalised};
+use grid_tools::touge::{Frame, Penalties, Settings, Standing, classify, fault};
 
 /// Seconds the event waits after the player's run-1 finish for the other
 /// car before ending the run (AUTHORED).
@@ -23,8 +23,6 @@ pub(crate) struct NextRun {
     pub opponents: Option<crate::Opponents>,
     pub reset_line: Option<grid_tools::ai_driver::Line>,
     pub reset_tracker: Option<grid_tools::source_vehicle::player_reset::ResetLine>,
-    /// Run length (m) of the reverse direction.
-    pub length: f64,
 }
 
 /// The player's latest counted penalty, for the HUD pill (0x64E1E0 calls
@@ -53,14 +51,13 @@ pub(crate) struct TougeEvent {
     /// S seconds after GO in run 1, so an interactive check sees the pill
     /// whether or not the autopilot touches the other car.
     smoke_contact: Option<f64>,
-    length: f64,
     waiting: f64,
     last_tick: u64,
     reported: bool,
 }
 
 impl TougeEvent {
-    pub fn new(settings: Settings, length: f64, next: NextRun) -> Self {
+    pub fn new(settings: Settings, next: NextRun) -> Self {
         Self {
             settings,
             run: 0,
@@ -69,7 +66,6 @@ impl TougeEvent {
             times: [[None; 2]; 2],
             pill: None,
             smoke_contact: crate::dev::var("GRID_SMOKE_CONTACT").ok().and_then(|v| v.parse().ok()),
-            length,
             waiting: 0.,
             last_tick: 0,
             reported: false,
@@ -160,8 +156,7 @@ pub(crate) fn tick(
         }
         if !o.multi.contact_pairs().is_empty() {
             let hit = damaged(&driving.runtime) || o.multi.cars.iter().skip(1).any(damaged);
-            let at = |i| o.standings.laps_covered(i) * event.length;
-            let (a, b) = penalised(at(0), at(1));
+            let (a, b) = fault(&Frame::of(&driving.runtime), &Frame::of(&o.multi.cars[1]), &event.settings);
             for (i, on) in [a, b].into_iter().enumerate() {
                 if on {
                     event.penalties[i].contact(&event.settings, hit);
@@ -229,7 +224,6 @@ pub(crate) fn tick(
     driving.last_controls = None;
     driving.failure = None;
     driving.notices.clear();
-    event.length = next.length;
     event.run = 1;
     event.last_tick = 0;
     for p in &mut event.penalties {

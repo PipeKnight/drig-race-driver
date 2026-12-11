@@ -139,6 +139,12 @@ impl DriverRoster {
         Self(identities)
     }
 
+    /// The database name of runtime car `car` (0 is the player, who has none;
+    /// `None` also where the profile gives an alias or the driver is unknown).
+    pub(crate) fn name(&self, car: usize) -> Option<&str> {
+        self.0.get(car).and_then(|driver| driver.name.as_deref())
+    }
+
     pub(crate) fn flag_textures(&self) -> impl Iterator<Item = &str> {
         self.0.iter().filter_map(|driver| driver.flag.as_deref())
     }

@@ -756,9 +756,22 @@ drifts alone; the rivals do not drive (every behaviour off) and their results ar
 race's estimates at the race end. Where the original keeps the rivals' cars (parked for the
 pre-results scene, or on the grid) was not traced.
 
+**Rows 54 and 68 (F1338).**
+- [D flow.bin] A Drift GP start runs the flow's `startseq` state like every race start, so it
+  has the start lights; the port now gives the drift events the shared start-light sequence time
+  (`StartSequence::seconds`) instead of the 3 s countdown.
+- [D flow.bin] Rounds: `c_full_drift_gp_next_round` → `next_race` loads the next event of the
+  career GP. The port runs one event per launch; the career round chain and the round counter
+  (`drift_gp_info.round`, 0x5A0CC0) are not ported.
+- [D flow.bin] The pre-results scene `drift_results_sequence` is a StateRaceIntroDrift camera
+  scene; the rival intros are front-end audio. Neither is ported (no camera scene in the port's
+  results path); where the parked rival cars stand was not traced.
+- [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
+  battle position multiplier of format 2 has no writer found outside the scorer.
+
 **Port.**
 - `[drive] discipline = drift_grand_prix` / `--discipline drift_grand_prix` (laps, no opponents):
-  the solo run with the time-trial event (3 s countdown, AUTHORED: no start lights) and a
+  the solo run with the time-trial event (the start-light sequence since F1338; before it a 3 s countdown) and a
   `DriftEvent` of one car on the track plus the pool's other cars as virtual rivals (Long Beach:
   1); the player's race progress comes from a one-car `Standings` on the reset line; impacts from
   `Runtime::impacts_off_track` (no flag touches in the solo world, AUTHORED); at the finish the

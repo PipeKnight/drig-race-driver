@@ -170,6 +170,50 @@ fn estimate_laps(
     car.finish = Some(seconds(total));
 }
 
+/// 0x90F880 in a timed race for an AI car still racing when the human ended
+/// early: estimate the lap it is on and the laps after it (skill 1.0) and add
+/// them while they end before `limit`; the lap the limit falls in adds the
+/// covered fraction, `(limit - lap start) / lap time` [V], interpolated from
+/// the car's place at `time` on the lap it is on [I]. Laps past the event's
+/// lap cap add distance but no lap times (`progress` caps them).
+fn estimate_until(
+    estimator: &mut LapEstimator,
+    car: &mut Car,
+    (length, cap): (f64, Option<usize>),
+    time: f64,
+    limit: f64,
+) {
+    /// A guard against a degenerate estimate; 24 h of 30 s laps is 2,880.
+    const MAX_LAPS: usize = 100_000;
+    let done = car.laps.len();
+    let mut start = car.laps.last().copied().unwrap_or(0.);
+    let mut previous = (done > 0).then(|| {
+        let before = if done > 1 { car.laps[done - 2] } else { 0. };
+        LapRecord::new(micros(start - before))
+    });
+    let mut fraction = (car.distance / length - done as f64).clamp(0., 1.);
+    let (mut from, mut laps) = (time, done as f64);
+    let mut lap = LapRecord::new(micros(time - start));
+    for _ in 0..MAX_LAPS {
+        estimator.estimate(&mut lap, 1., previous.as_ref(), fraction as f32, true);
+        let end = start + seconds(lap.total);
+        if end > limit || end <= from {
+            if end > from {
+                fraction += (1. - fraction) * (limit - from) / (end - from);
+            }
+            car.distance = (laps + fraction.clamp(0., 1.)) * length;
+            return;
+        }
+        laps += 1.;
+        if cap.is_none_or(|cap| car.laps.len() < cap) {
+            car.laps.push(end);
+        }
+        (start, from, fraction) = (end, end, 0.);
+        previous = Some(std::mem::take(&mut lap));
+    }
+    car.distance = laps * length;
+}
+
 impl Standings {
     /// `start` is a point on the start-finish line; `positions` are the cars' grid positions.
     pub fn new(line: &Line, laps: u32, start: [f32; 3], positions: &[[f32; 3]]) -> Self {
@@ -440,11 +484,13 @@ impl Standings {
     /// Time-limited finalisation [V 0x911F30, 0x90F880]: at or past the limit
     /// every car still racing is classified with the limit as its time; a
     /// human ending the race early retires and every AI car still racing is
-    /// projected to the limit and marked estimated. Projection (AUTHORED, as
-    /// in [`Self::finalize`]): the car's mean race speed so far; the original
-    /// adds AI-estimator laps (0x67FFB0, not ported).
+    /// projected to the limit and marked estimated. Projection: with a lap
+    /// estimator the original's estimator laps until the limit, the last one
+    /// as a fraction [V 0x90F880, 0x67FFB0]; without one (AUTHORED, as in
+    /// [`Self::finalize`]) the car's mean race speed so far.
     fn finalize_timed(&mut self, speeds: &[f64], time: f64, limit: f64, humans: &[usize]) {
         let short = time < limit;
+        let (length, cap) = (self.length, self.lap_cap());
         for (i, (car, &speed)) in self.cars.iter_mut().zip(speeds).enumerate() {
             if car.status != Status::Racing {
                 continue;
@@ -454,6 +500,10 @@ impl Standings {
                 car.status = Status::Finished;
             } else if humans.contains(&i) {
                 car.status = Status::Out(Out::Retired);
+            } else if let Some(estimator) = self.estimator.as_mut() {
+                estimate_until(estimator, car, (length, cap), time, limit);
+                car.finish = Some(limit);
+                car.status = Status::Estimated;
             } else {
                 let mean = if car.distance > 0. && time > 0. {
                     car.distance / time
@@ -968,6 +1018,27 @@ mod tests {
         s.finalize(&[30., 30.], 200., &[0]);
         assert_eq!(s.status(0), Status::Finished);
         assert_eq!(s.status(1), Status::Finished);
+    }
+
+    #[test]
+    fn an_early_human_end_projects_estimator_laps_to_the_limit() {
+        // 1000 m laps; car 1 has run 1500 m of a 48 s-record track in 100 s.
+        let mut s = standings(8, &[1000., 1500.])
+            .with_time_limit(400.)
+            .with_estimator(estimator(48., 3));
+        s.cars[1].laps = vec![60.];
+        s.finalize(&[30., 30.], 100., &[0]);
+        assert_eq!(s.status(1), Status::Estimated);
+        let laps = s.lap_times(1).len();
+        let progress = s.progress(1);
+        // Every estimated lap ended before the limit, the next one after it.
+        assert!(s.cars[1].laps.iter().all(|&t| t <= 400.), "{:?}", s.cars[1].laps);
+        assert!(progress >= laps as f64 && progress < laps as f64 + 1., "{progress} {laps}");
+        assert!(laps >= 3, "{laps}");
+        // The same car without the estimator keeps the mean-speed projection.
+        let mut m = standings(8, &[1000., 1500.]).with_time_limit(400.);
+        m.finalize(&[30., 30.], 100., &[0]);
+        assert!((m.progress(1) - 6.).abs() < 1e-9);
     }
 
     #[test]
