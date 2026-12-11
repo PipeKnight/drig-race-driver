@@ -358,11 +358,18 @@ fn read_package(
         let bytes = read(&root.join(&path))?;
         let tree = pssg::read_tree(&bytes)?;
         let is_general = !track && path == model.file("_gen_high.pssg");
+        let glass_dust = is_general.then(|| model.texture("glass_m1"));
         let mut general_ids = Vec::new();
         for texture in texture::read_textures(&tree)? {
             let id = String::from_utf8(texture.id.to_vec())?;
             if is_general { general_ids.push(id.clone()); }
-            let (dds, levels) = texture.validated_dds();
+            let (dds, levels) = if glass_dust.as_ref() == Some(&id) {
+                let dds = crate::texture_upload::packed_lamp_dds(&texture);
+                let levels = u32::from_le_bytes(dds[28..32].try_into()?).max(1);
+                (dds, levels)
+            } else {
+                texture.validated_dds()
+            };
             println!(
                 "texture {:?} validated_mip_levels={levels}",
                 String::from_utf8_lossy(texture.id)

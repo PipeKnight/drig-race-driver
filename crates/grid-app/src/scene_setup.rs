@@ -88,9 +88,9 @@ pub(crate) fn setup(
         mut animated_atlases,
     } = geometry;
     let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
-    let cockpit_surfaces = match (cockpit, cockpit_light, cockpit_surfaces) {
+    let cockpit_surfaces = match (cockpit.as_deref(), cockpit_light.as_deref(), cockpit_surfaces) {
         (Some(cockpit), Some(light), Some(mut materials)) =>
-            cockpit::surface::prepare(&cockpit, &light, &mut images, &mut materials),
+            cockpit::surface::prepare(cockpit, light, &mut images, &mut materials),
         _ => BTreeMap::new(),
     };
     let (graphics, track_range, render_adapter) = lighting;
@@ -383,10 +383,11 @@ pub(crate) fn setup(
             && let Some(windscreens) = windscreens.as_mut()
         {
             Some(windscreen_handles.entry(material.id()).or_insert_with(|| {
-                windscreens.add(cockpit::windscreen::Material {
-                    base: materials.get(&material).expect("prepared windscreen material").clone(),
-                    extension: cockpit::windscreen::Pane {},
-                })
+                cockpit::windscreen::Variants::prepare(
+                    cockpit.as_deref().filter(|_| cockpit_light.is_some()), &part.material,
+                    materials.get(&material).expect("prepared windscreen material"),
+                    &mut images, windscreens,
+                )
             }))
         } else {
             None
@@ -494,7 +495,7 @@ pub(crate) fn setup(
             }
             if let Some(entity) = &mut entity {
                 if let Some(pane) = &windscreen {
-                    entity.insert(MeshMaterial3d((*pane).clone()));
+                    pane.attach(entity);
                 } else if let Some(surface) = cockpit_surface {
                     entity.insert(MeshMaterial3d(surface.clone()));
                 } else if let Some(source_material) = &source_material {
@@ -541,6 +542,7 @@ pub(crate) fn setup(
             }
             if let Some(entity) = &mut entity {
                 car_reflection_overlay::lamp_linear_trial::Cabin::attach(entity, &part.material);
+                car_reflection_overlay::ExteriorGrill::attach(entity, &part.material);
             }
             if car_reflection_overlay::is_exterior_window(&part.material)
                 && let Some(entity) = &mut entity
@@ -726,6 +728,7 @@ pub(crate) fn setup(
                     ));
                     car_reflection_overlay::DiscWheel::attach(&mut opponent, car, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut opponent, &part.material);
+                    car_reflection_overlay::ExteriorGrill::attach(&mut opponent, &part.material);
                     if car_reflection_overlay::is_exterior_window(&part.material) {
                         opponent.insert(car_reflection_overlay::ExteriorWindow);
                         #[cfg(feature = "dlaa")]
@@ -847,6 +850,7 @@ pub(crate) fn setup(
                     ));
                     car_reflection_overlay::DiscWheel::attach(&mut entity, k, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut entity, &part.material);
+                    car_reflection_overlay::ExteriorGrill::attach(&mut entity, &part.material);
                     if car_reflection_overlay::is_exterior_window(&part.material) {
                         entity.insert(car_reflection_overlay::ExteriorWindow);
                         #[cfg(feature = "dlaa")]

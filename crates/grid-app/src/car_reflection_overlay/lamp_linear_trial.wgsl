@@ -1,6 +1,7 @@
 // Authored vehicle materials; compatible main views blend in scene codes.
 #import bevy_pbr::{
     forward_io::VertexOutput,
+    mesh_bindings::mesh,
     mesh_view_bindings::{view, lights},
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     pbr_fragment::pbr_input_from_standard_material,
@@ -36,7 +37,6 @@ struct Parameters {
 #import grid::vehicle_cube_transfer::unpack_colour
 
 #ifdef BINDLESS
-#import bevy_pbr::mesh_bindings::mesh
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube}
 struct Indices {
     parameters: u32,
@@ -50,6 +50,7 @@ struct Indices {
     packed_cube_sampler: u32,
     packed_validity: u32,
     shared_light: u32,
+    vehicle_display: u32,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<storage> lamp_indices: array<Indices>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage> lamp_parameters: array<Parameters>;
@@ -65,6 +66,18 @@ struct Indices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(58) var packed_cube_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(59) var packed_validity: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(60) var lamp_shared_light: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(61) var vehicle_display: texture_2d<f32>;
+#endif
+
+#ifdef GRID_LINEAR_LAMP_COVER
+fn display_word(index: u32, column: i32, row: i32) -> f32 {
+#ifdef BINDLESS
+    let bits = textureLoad(bindless_textures_2d[index], vec2i(column, row), 0);
+#else
+    let bits = textureLoad(vehicle_display, vec2i(column, row), 0);
+#endif
+    return bitcast<f32>(pack4x8unorm(bits));
+}
 #endif
 
 // One float of the shared timeline light (one Rgba8Unorm texel, exact bits).
@@ -367,7 +380,7 @@ fn fragment(
 #endif
 #endif
     let c = saturate(dot(n, v));
-    let fresnel = mix(k.fresnel.x, k.fresnel.y,
+    var fresnel = mix(k.fresnel.x, k.fresnel.y,
         1.0 / (1.0 + pow(k.environment.w, 20.0*c - 10.0)));
     // Native screen visibility is independent of the normal map. Keep
     // the existing Bevy shadow lookup and its geometric-normal bias.
@@ -379,7 +392,7 @@ fn fragment(
     let angle = dot(n, k.light.direction.xyz);
     let incident = sun * saturate(angle) * mix(1.0, shadow, k.light.sun.w)
         + 0.5 * (1.0 - angle) * k.light.back.rgb + k.light.ambient.rgb;
-    let diffuse = transfer::linear_to_srgb(diffuse_rgb) * incident;
+    var albedo = transfer::linear_to_srgb(diffuse_rgb);
     var code_reflection = transfer::linear_to_srgb(max(cube.rgb, vec3f(0.0)));
     if cube_is_packed {
         code_reflection = unpack_colour(cube);
@@ -391,10 +404,45 @@ fn fragment(
     // The projected lamp emission atlas is an existing linear UNORM upload.
     let signal = pbr.material.emissive.rgb;
 #ifdef GRID_LINEAR_LAMP_COVER
-    let glint = 0.5 * spec;
+    var dust_gate = 1.0;
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    // S2 and the clean/crack input use the same material UV lane. Keep
+    // its gradients outside instance-dependent control flow.
+    let dust_uv = shading_input.uv;
+    let dx = dpdx(dust_uv);
+    let dy = dpdy(dust_uv);
+    if (k.window & 2u) != 0u {
+        let car_row = i32(mesh[in.instance_index].tag >> 3u);
+        if car_row > 0 {
+#ifdef BINDLESS
+            let display_index = ix.vehicle_display;
+            let dust_red = textureSampleGrad(bindless_textures_2d[ix.packed],
+                bindless_samplers_filtering[ix.packed_sampler], dust_uv, dx, dy).r;
+#else
+            let display_index = 0u;
+            let dust_red = textureSampleGrad(lamp_packed, lamp_packed_sampler, dust_uv, dx, dy).r;
+#endif
+            let dust = dust_red * display_word(display_index, 0, car_row) *
+                display_word(display_index, 3, 0);
+            if dust > 0.0 {
+                let tint = vec3f(
+                    display_word(display_index, 0, 0),
+                    display_word(display_index, 1, 0),
+                    display_word(display_index, 2, 0),
+                );
+                albedo = mix(albedo, tint, dust);
+                dust_gate = saturate(1.0 - 2.0 * dust);
+            }
+        }
+    }
+#endif
+#endif
+    fresnel *= dust_gate;
+    let glint = 0.5 * spec * dust_gate;
     // Both intact glazing families use GhostCarValues=(1,1,1,0) in a race.
     let alpha = saturate(saturate(4.5 * texel.a) * (mix(texel.a, 1.0, fresnel) + glint));
-    let code = mix(diffuse, reflected, fresnel) + sun * glint + select(signal, vec3f(0.0), window);
+    let code = mix(albedo * incident, reflected, fresnel) + sun * glint + select(signal, vec3f(0.0), window);
 #else
     // Captured opaque pod: AO = 1 + occlusionMapScale * (mask.g - 1).
     // Scale comes from the same material tuning record as the highlight.
@@ -405,7 +453,7 @@ fn fragment(
 #endif
     let gate = saturate(2.0 * packed.a);
     let alpha = 1.0;
-    let code = mix(diffuse * ao, reflected * saturate(ao + k.fresnel.z),
+    let code = mix(albedo * incident * ao, reflected * saturate(ao + k.fresnel.z),
         fresnel * gate) + sun * spec * packed.a + signal;
 #endif
     let fogged = pbr_functions::main_pass_post_lighting_processing(

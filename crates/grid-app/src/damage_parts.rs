@@ -539,6 +539,10 @@ impl DamageParts {
     pub(crate) fn smashed_windows(&self, index: usize) -> [bool; 6] {
         self.cars.get(index).map_or([false; 6], |car| car.windows.map(|w| w == Glass::Smashed))
     }
+
+    pub(crate) fn cracked_windows(&self, index: usize) -> [bool; 6] {
+        self.cars.get(index).map_or([false; 6], |car| car.windows.map(|w| w == Glass::Cracked))
+    }
     /// Read-only lamp cluster state for the optional signal presentation.
     pub(crate) fn light_smashed(&self, index: usize, joint: &str) -> bool {
         let Some(car) = self.cars.get(index) else { return false; };

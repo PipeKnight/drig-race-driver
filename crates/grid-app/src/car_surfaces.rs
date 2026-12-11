@@ -76,9 +76,11 @@ pub(crate) fn install_car_reflections(
     if graphics.car_reflections.is_none() && track_cube && !headless {
         app.add_systems(Startup, car_reflections::report_adapter);
     }
+    let source_route = (track && !collision && !headless).then_some((root, route));
+    if car_reflections_level != car_reflections::Level::Off || (drive && !collision && !headless) {
+        car_reflection_overlay::install_vehicle_display(app, source_route)?;
+    }
     if car_reflections_level != car_reflections::Level::Off {
-        let source_route = (track && !collision && !headless)
-            .then_some((root, route));
         let full_source = graphics.enhanced() && graphics.track_grade;
         let source_windows = matches!(graphics.anti_aliasing, 1 | 2)
             && graphics.window_pilot == window_response::Mode::Off;

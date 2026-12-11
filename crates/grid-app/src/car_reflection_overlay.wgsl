@@ -368,6 +368,7 @@ fn fragment(
 #endif
     let program = sun_program.y;
     let window = program == 2.0;
+    let has_glass_dust = window && sun_program.z > 0.0;
     let standard_surface = program >= 3.0;
 #ifdef GRID_NIGHT_VEHICLE_RECEIVER
     let night_unit = finish_light_row(light_index, 2).w;
@@ -385,9 +386,7 @@ fn fragment(
     let tag = mesh[in.instance_index].tag;
     let car_row = tag >> 3u;
     let disc_wheel = tag & 7u;
-    // Glazing needs its own authored dust mask; the opaque finish texture
-    // cannot supply that input.
-    if car_row > 0u && !window {
+    if car_row > 0u {
         dirt = vehicle_display_word(display_index, 0u, car_row) *
             vehicle_display_word(display_index, 3u, 0u);
         if disc_wheel > 0u && k.has_disc_emissive > 0.0 {
@@ -456,7 +455,7 @@ fn fragment(
     var shadow = 1.0;
     if paint.x > 0.0 || program > 0.0 {
 #ifdef VERTEX_UVS_A
-        if paint.x > 0.0 {
+        if paint.x > 0.0 || has_glass_dust {
 #ifdef BINDLESS
             m1 = textureSample(bindless_textures_2d[ix.mask], bindless_samplers_filtering[ix.mask_sampler], uv);
 #else
@@ -475,9 +474,8 @@ fn fragment(
         shadow = 1.0;
     }
 #endif
-    // Dust: the packed map's red times the dirt level; half a layer removes
-    // the reflection. The legacy glass overlay stays clean without its mask.
-    let dust_amount = m1.r * dirt;
+    // Absent glass masks leave existing stock glazing intact.
+    let dust_amount = select(m1.r * dirt, 0.0, window && !has_glass_dust);
     let dust_gate = saturate(1.0 - 2.0 * dust_amount);
     // The paint program: the packed map's alpha gates the weight, its green
     // occludes the environment, and the sun's shadow darkens it.

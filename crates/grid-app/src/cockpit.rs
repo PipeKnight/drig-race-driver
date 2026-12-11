@@ -59,6 +59,7 @@ pub struct Cockpit {
     /// sits in one ([`Slots`]).
     pub slots: BTreeMap<String, Slots>,
     surface: surface::Prepared,
+    panes: windscreen::Prepared,
 }
 
 /// The cockpit nodes 9E99B0 hides when glass breaks, plus a rear-windscreen
@@ -588,6 +589,10 @@ pub(crate) fn append(
         eprintln!("cockpit_surface stem={stem} unavailable: {error}");
         surface::Prepared::default()
     });
+    let panes = windscreen::Prepared::read(&tree).unwrap_or_else(|error| {
+        eprintln!("cockpit_windscreen stem={stem} unavailable: {error}");
+        windscreen::Prepared::default()
+    });
     let sources = mesh::read_static_meshes(&tree)?;
     let draws = scene::read_static_draws(&tree, &sources)?;
     let mut animated = crate::interior_anim::Interior::load(root, stem, &tree, anchor)?;
@@ -754,7 +759,7 @@ pub(crate) fn append(
             r.lengths,
         );
     }
-    Ok(Cockpit { active, surround, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface })
+    Ok(Cockpit { active, surround, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface, panes })
 }
 
 /// Extended head look can see behind the authored camera's coverage. Keep the

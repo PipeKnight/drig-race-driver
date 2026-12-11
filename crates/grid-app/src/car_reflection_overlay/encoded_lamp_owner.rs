@@ -184,7 +184,7 @@ fn extract(
         covers.materials.extend(
             draws
                 .iter()
-                .filter(|(_, draw)| matches!(draw.kind, DrawKind::Cover | DrawKind::Window))
+                .filter(|(_, draw)| matches!(draw.kind, DrawKind::Cover | DrawKind::Window | DrawKind::Grill))
                 .map(|(entity, draw)| {
                     (
                         entity.into(),

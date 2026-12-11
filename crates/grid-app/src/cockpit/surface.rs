@@ -38,7 +38,7 @@ use std::{
 const SHADER: Handle<Shader> = uuid_handle!("e61e650e-3724-45ee-a750-1f5f75bbe1c4");
 /// One light uniform shared by every cockpit surface, so a time-of-day step
 /// rewrites one buffer instead of re-preparing every material (F1183).
-const LIGHT: Handle<ShaderBuffer> = uuid_handle!("8c3d7a41-6e2b-4f95-a0d8-17b4c9e2f356");
+pub(super) const LIGHT: Handle<ShaderBuffer> = uuid_handle!("8c3d7a41-6e2b-4f95-a0d8-17b4c9e2f356");
 
 #[derive(Clone, Copy, PartialEq, ShaderType)]
 struct Inputs {
@@ -47,8 +47,8 @@ struct Inputs {
     environment: Vec4,
 }
 
-#[derive(Clone, Copy, PartialEq, ShaderType)]
-struct Light {
+#[derive(Clone, Copy, Default, PartialEq, ShaderType)]
+pub(super) struct Light {
     sun: Vec4,
     back: Vec4,
     ambient: Vec4,

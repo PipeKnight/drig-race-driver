@@ -1,6 +1,7 @@
 //! Authored vehicle optics, with encoded blending on compatible main views.
 use super::{
-    Environment, ExteriorWindow, HasOverlay, Overlay, Reflective, SourceFinishLight, Tuning,
+    DISPLAY_ROWS, Environment, ExteriorGrill, ExteriorWindow, HasOverlay, Overlay, Reflective,
+    SourceFinishLight, Tuning, VEHICLE_DISPLAY,
 };
 use crate::lamp_association::{BankKey, OpticalKind as Kind, Package};
 use crate::track_surface::{NormalBasis, SOURCE_BINORMAL, SOURCE_TANGENT};
@@ -10,7 +11,7 @@ use bevy::{
     core_pipeline::oit::OrderIndependentTransparencySettings,
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     platform::collections::HashMap,
-    mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
+    mesh::{MeshTag, MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         MaterialExtractionSystems, MeshExtractionSystems, MeshPipelineKey,
@@ -261,7 +262,7 @@ impl Settings {
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[data(50, Parameters, binding_array(101))]
-#[bindless(index_table(range(50..61), binding(100)))]
+#[bindless(index_table(range(50..62), binding(100)))]
 #[bind_group_data(OpticsPipelineKey)]
 pub struct LampOptics {
     #[texture(51, dimension = "cube")]
@@ -282,6 +283,8 @@ pub struct LampOptics {
     /// carries the timeline marker.
     #[texture(60)]
     shared_light: Handle<Image>,
+    #[texture(61)]
+    vehicle_display: Handle<Image>,
     parameters: Parameters,
 }
 
@@ -292,6 +295,7 @@ pub struct Parameters {
     specular: Vec4,
     light: SourceFinishLight,
     fog: Vec4,
+    /// Bit 0 selects carglass optics; bit 1 enables the resolved S2 dust map.
     window: u32,
     cube_mode: u32,
     cabin: u32,
@@ -445,7 +449,14 @@ enum DrawKind {
     Pod,
     Cover,
     Window,
+    Grill,
     Cabin,
+}
+
+impl DrawKind {
+    fn is_glass(self) -> bool {
+        matches!(self, Self::Window | Self::Grill)
+    }
 }
 
 #[derive(Component)]
@@ -578,12 +589,18 @@ fn sync(
             Entity,
             Option<&Source>,
             Has<ExteriorWindow>,
+            Has<ExteriorGrill>,
             Has<Cabin>,
             &MeshMaterial3d<StandardMaterial>,
             Option<&Draw>,
-            Has<crate::damage_parts::Original>,
+            Option<&crate::damage_parts::Original>,
+            Has<crate::car_batch::LodPart>,
+            Option<&crate::car_batch::Batch>,
+            Has<crate::MovingPart>,
+            Option<&crate::OpponentPart>,
+            Option<&MeshTag>,
         ),
-        Or<(With<Source>, With<ExteriorWindow>, With<Cabin>)>,
+        Or<(With<Source>, With<ExteriorWindow>, With<ExteriorGrill>, With<Cabin>)>,
     >,
     stock: Res<Assets<StandardMaterial>>,
     mut authored: ResMut<Assets<Material>>,
@@ -627,9 +644,9 @@ fn sync(
     }
     let light = if shared { timeline_marker() } else { *light };
     let fog = if shared { None } else { fog };
-    for (entity, source, window, cabin, handle, current, damaged) in &parts {
+    for (entity, source, window, grill, cabin, handle, current, original, loose_low, batch, moving, opponent, tag) in &parts {
         let input = cube.as_ref().zip(stock.get(handle.id())).and_then(|(cube, base)| {
-            if !supported || (damaged && !cabin) {
+            if !supported || (original.is_some() && !(cabin || window || grill)) {
                 return None;
             }
             if let Some(source) = source {
@@ -670,10 +687,16 @@ fn sync(
                 };
                 return Some((cube, base, DrawKind::Cabin, diffuse, diffuse, None, parameters));
             }
-            if !window || !config.windows || base.alpha_mode != AlphaMode::Blend {
+            if !(window || grill) || !config.windows || base.alpha_mode != AlphaMode::Blend {
                 return None;
             }
-            let controls = reflective.0.get(&handle.id())?.controls;
+            let source = original.map_or(handle.id(), |part| part.0.id());
+            let response = reflective.0.get(&source)?;
+            let controls = response.controls;
+            let glass_dust = response.glass_dust(loose_low || batch.is_some_and(|batch| batch.level > 0));
+            if grill && !controls.glass_dust {
+                return None;
+            }
             let lighting = controls.lighting?;
             let diffuse = base.base_color_texture.as_ref()?;
             let parameters = Parameters {
@@ -682,12 +705,12 @@ fn sync(
                 specular: lighting.specular.extend(0.).extend(0.),
                 light,
                 fog: Vec4::ZERO,
-                window: 1,
+                window: if glass_dust.is_some() { 3 } else { 1 },
                 cube_mode: cube.cube_mode(),
                 cabin: 0,
             };
-            // The common bind layout also expects a packed texture. Only pods read it.
-            Some((cube, base, DrawKind::Window, diffuse, diffuse, None, parameters))
+            let kind = if window { DrawKind::Window } else { DrawKind::Grill };
+            Some((cube, base, kind, diffuse, glass_dust.unwrap_or(diffuse), None, parameters))
         });
         let Some((cube, base, kind, diffuse, packed, normal, parameters)) = input else {
             if current.is_some() {
@@ -697,7 +720,16 @@ fn sync(
         };
         let packed_cube = cube.current_packed.as_ref().map(|packed| &packed.cube);
         let packed_validity = cube.current_packed.as_ref().map(|packed| &packed.validity);
-        let diffuse = if kind == DrawKind::Window {
+        if kind.is_glass() {
+            let car = batch.map(|part| part.car).or_else(|| opponent.map(|part| part.car))
+                .or_else(|| moving.then_some(0));
+            let display_tag = car.filter(|&car| car < DISPLAY_ROWS - 1)
+                .map_or(0, |car| (car as u32 + 1) << 3);
+            if tag.is_none_or(|tag| tag.0 != display_tag) {
+                commands.entity(entity).insert(MeshTag(display_tag));
+            }
+        }
+        let diffuse = if kind.is_glass() {
             if !window_images.contains_key(&diffuse.id())
                 && let Some(mut window) = images.get(diffuse).cloned()
                 && window.data.is_some()
@@ -738,7 +770,8 @@ fn sync(
                     .get(&draw.material)
                     .is_some_and(|material| {
                         material.extension.normal.as_ref() == normal
-                            && (!matches!(kind, DrawKind::Window | DrawKind::Cabin)
+                            && material.extension.packed == *packed
+                            && (!(kind.is_glass() || kind == DrawKind::Cabin)
                                 || material.base.base_color_texture.as_ref() == Some(diffuse))
                     })
         }) {
@@ -779,7 +812,7 @@ fn sync(
             };
             // The native lamp cover culls like its pod; only exterior windows
             // use the two-sided carglass pass (G537 and G576).
-            base.cull_mode = (kind != DrawKind::Window).then_some(Face::Back);
+            base.cull_mode = (!kind.is_glass()).then_some(Face::Back);
             base.double_sided = false;
             base.specular_transmission = 0.;
         }
@@ -793,6 +826,7 @@ fn sync(
                 packed_cube: packed_cube.cloned(),
                 packed_validity: packed_validity.cloned(),
                 shared_light: SHARED_LIGHT,
+                vehicle_display: VEHICLE_DISPLAY,
                 parameters,
             },
         });
@@ -858,7 +892,7 @@ fn redirect(
             current.parents.insert(entity.into(), id);
             match draw.kind {
                 DrawKind::Pod => pods += 1,
-                DrawKind::Cover => covers += 1,
+                DrawKind::Cover | DrawKind::Grill => covers += 1,
                 DrawKind::Window => windows += 1,
                 DrawKind::Cabin => cabins += 1,
             }

@@ -65,7 +65,7 @@ const SHADER: Handle<Shader> = uuid_handle!("6f1c2d8a-41b7-4f0e-9a53-2c7e1b9d4a6
 const CUBE_TRANSFER: Handle<Shader> = uuid_handle!("3457ba41-6002-4661-922c-fcf691de2828");
 /// The live timeline finish light, shared by every overlay ([`finish_light_image`]).
 const FINISH_LIGHT: Handle<Image> = uuid_handle!("b6e1f0a4-7c2d-4e59-8a13-5d9c0f2e7b48");
-const VEHICLE_DISPLAY: Handle<Image> = uuid_handle!("b8790e83-e19f-49ff-83f0-36df026d286e");
+pub(crate) const VEHICLE_DISPLAY: Handle<Image> = uuid_handle!("b8790e83-e19f-49ff-83f0-36df026d286e");
 const DISPLAY_ROW_WORDS: usize = 5;
 const DISPLAY_ROW_BYTES: usize = DISPLAY_ROW_WORDS * size_of::<f32>();
 const DISPLAY_ROWS: usize = 256; // The replay format supports at most 255 cars.
@@ -85,6 +85,7 @@ pub struct Controls {
     /// The tuned sun terms of a paint or window glass program part.
     pub lighting: Option<Lighting>,
     source_surface: Option<SourceSurface>,
+    glass_dust: bool,
     diffuse_sampler: DiffuseSampler,
 }
 
@@ -132,13 +133,14 @@ pub(crate) enum GeneralMap {
     DiscNormal,
     Scratch,
     DiscEmissive,
+    GlassDust,
     LowTreadDiffuse,
     LowDiscDiffuse,
 }
 
-const GENERAL_MAPS: [&str; 9] = [
+const GENERAL_MAPS: [&str; 10] = [
     "wheel_tm_m1", "tread_tm_m1", "tread_tm_nm", "lights_m1", "lights_nm", "main_sc",
-    "lights_on", "tread_tm", "lights",
+    "lights_on", "glass_m1", "tread_tm", "lights",
 ];
 pub(crate) type GeneralBanks<T> = Vec<[[Option<T>; 2]; GENERAL_MAPS.len()]>;
 
@@ -344,6 +346,7 @@ impl Controls {
                 metallic: Vec3::ZERO,
             }),
             source_surface: Some(surface),
+            glass_dust: false,
             diffuse_sampler: match surface {
                 SourceSurface::Sidewall | SourceSurface::Tread | SourceSurface::Disc =>
                     DiffuseSampler::RepeatTrilinear,
@@ -358,6 +361,9 @@ impl Controls {
             Some(SourceSurface::Tread) => Some(GeneralMap::TreadPacked),
             Some(SourceSurface::Disc) => Some(GeneralMap::DiscPacked),
             None if self.paint.is_some() && name.trim() == "Wheel" => Some(GeneralMap::WheelPacked),
+            None if self.glass_dust && matches!(name.trim(), "Window Glass" | "Grills Glass") => {
+                Some(GeneralMap::GlassDust)
+            }
             _ => None,
         }
     }
@@ -384,7 +390,8 @@ impl Controls {
     }
 
     /// From a shader instance's constants and, for a tuned material, its
-    /// [`Tuning`] record; `None` when it does not reflect.
+    /// [`Tuning`] record. Glass can still respond to dirt and light without
+    /// a cube reflection.
     pub fn from_constants(
         group: &[u8],
         values: &std::collections::BTreeMap<&[u8], Vec<f32>>,
@@ -413,6 +420,7 @@ impl Controls {
                     metallic: Vec3::new(r[2], r[3], r[4]),
                 }),
                 source_surface: None,
+                glass_dust: group == b"carglass.fx",
                 diffuse_sampler: DiffuseSampler::Paint,
             },
             None => Self {
@@ -425,11 +433,17 @@ impl Controls {
                 floors: Vec2::ZERO,
                 lighting: None,
                 source_surface: None,
+                glass_dust: group == b"carglass.fx",
                 diffuse_sampler: DiffuseSampler::Paint,
             },
         };
-        (controls.colour.max_element() > 0. && controls.min.max(controls.max) > 0.)
-            .then_some(controls)
+        // A zero environment contribution only disables the cube term.
+        // Carglass still applies its own diffuse, dust and sun response.
+        (controls.glass_dust || controls.has_cube_reflection()).then_some(controls)
+    }
+
+    fn has_cube_reflection(self) -> bool {
+        self.colour.max_element() > 0. && self.min.max(self.max) > 0.
     }
 }
 
@@ -450,7 +464,7 @@ pub struct Response {
     pub(crate) ordinary_source: bool,
     /// Its car's packed body paint map, linear.
     pub mask: Option<Handle<Image>>,
-    /// Wheel/lights packed maps from the model's high and low general banks.
+    /// Wheel, light or glass packed maps from the model's high and low general banks.
     pub(crate) general_masks: Option<[Option<Handle<Image>>; 2]>,
     /// Body scratch or disc emission atlas (mutually exclusive), high then low.
     pub(crate) detail_maps: [Option<Handle<Image>>; 2],
@@ -466,6 +480,11 @@ impl Response {
             Some(banks) => banks[usize::from(low)].clone(),
             None => self.mask.clone(),
         }
+    }
+
+    fn glass_dust(&self, low: bool) -> Option<&Handle<Image>> {
+        (self.glass && self.controls.glass_dust).then_some(())?;
+        self.general_masks.as_ref()?[usize::from(low)].as_ref()
     }
 }
 
@@ -501,6 +520,20 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert!(metallic.ordinary_source_finish("Wheel"));
     assert!(metallic.ordinary_source_finish("Bare Metal"));
     assert!(!metallic.ordinary_source_finish("Car Body Paint"));
+    for role in ["Window Glass", "Grills Glass"] {
+        let glass = Controls::for_material(role, b"carglass.fx", &paint_values, Some(tuning)).unwrap();
+        assert_eq!(name(glass.general_packed_map(role)), Some("glass_m1"));
+        let other = Controls::for_material(role, b"car.fx", &paint_values, Some(tuning)).unwrap();
+        assert!(other.general_packed_map(role).is_none());
+    }
+    let mut unreflective = tuning;
+    unreflective[7..=8].fill(0.);
+    for role in ["Window Glass", "Grills Glass"] {
+        let glass = Controls::for_material(role, b"carglass.fx", &paint_values, Some(unreflective)).unwrap();
+        assert!(!glass.has_cube_reflection());
+        assert_eq!(name(glass.general_packed_map(role)), Some("glass_m1"));
+    }
+    assert!(Controls::for_material("Grills", b"car.fx", &paint_values, Some(unreflective)).is_none());
 
     let mut images = Assets::<Image>::default();
     let body = images.add(Image::default());
@@ -589,6 +622,20 @@ pub(crate) fn is_exterior_window(label: &str) -> bool {
 
 #[derive(Component)]
 pub(crate) struct ExteriorWindow;
+
+/// `Grills Glass` uses carglass optics without joining the window-only temporal pass.
+#[derive(Component)]
+pub(crate) struct ExteriorGrill;
+
+impl ExteriorGrill {
+    pub(crate) fn attach(entity: &mut EntityCommands<'_>, material: &str) {
+        if crate::part_model(material).is_some()
+            && material.split_once('/').is_some_and(|(_, role)| role == "Grills Glass")
+        {
+            entity.insert(Self);
+        }
+    }
+}
 
 /// The base level's mean alpha (the reflection gate) and green (occlusion),
 /// and the share of texels whose alpha opens the gate fully (≥ 0.5).
@@ -701,7 +748,13 @@ impl Masks {
                     Some(ids.each_ref().map(|id| {
                         let mut matches = textures.iter().filter(|texture| texture.id == id.as_bytes());
                         let map = matches.next()?;
-                        matches.next().is_none().then(|| map.validated_dds().0)
+                        matches.next().is_none().then(|| {
+                            if id == &ids[GeneralMap::GlassDust as usize] {
+                                crate::texture_upload::packed_lamp_dds(map)
+                            } else {
+                                map.validated_dds().0
+                            }
+                        })
                     }))
                 }).unwrap_or_default();
             let mut low = low.into_iter();
@@ -1141,12 +1194,6 @@ pub fn install(
     }
     let light = app.world().get_resource::<SourceFinishLight>().copied().unwrap_or_default();
     app.world_mut().resource_mut::<Assets<Image>>().insert(FINISH_LIGHT.id(), finish_light_image(&light))?;
-    let dust = source_route.and_then(|(root, route)| {
-        dust_colour(root, route)
-            .inspect_err(|error| eprintln!("vehicle_display dirt tint unavailable: {error}"))
-            .ok()
-    });
-    app.world_mut().resource_mut::<Assets<Image>>().insert(VEHICLE_DISPLAY.id(), vehicle_display_image(dust))?;
     // Bevy resolves every import before applying variant shader definitions.
     // Even the daylight overlay needs this module registered.
     crate::night_lights::install_vehicle_receiver(app)?;
@@ -1167,12 +1214,28 @@ pub fn install(
             PostUpdate,
             (
                 follow,
-                publish_vehicle_display,
                 follow_bounds.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
                 .in_set(Systems)
                 .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
         );
+    Ok(())
+}
+
+/// Display state is shared by the exterior finish and the cockpit panes,
+/// including views with exterior reflections disabled.
+pub(crate) fn install_vehicle_display(
+    app: &mut App,
+    source_route: Option<(&std::path::Path, &grid_tools::route::Route)>,
+) -> Result<(), bevy::asset::InvalidGenerationError> {
+    let dust = source_route.and_then(|(root, route)| {
+        dust_colour(root, route)
+            .inspect_err(|error| eprintln!("vehicle_display dirt tint unavailable: {error}"))
+            .ok()
+    });
+    app.world_mut().resource_mut::<Assets<Image>>().insert(VEHICLE_DISPLAY.id(), vehicle_display_image(dust))?;
+    app.add_systems(PostUpdate, publish_vehicle_display.in_set(Systems)
+        .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
     Ok(())
 }
 
@@ -1428,7 +1491,9 @@ fn follow(
         // A cracked pane's material is a copy of its intact one with the
         // crack map (damage_parts).
         let source = original.map_or(material.id(), |o| o.0.id());
-        let Some(response) = reflective.0.get(&source) else {
+        let Some(response) = reflective.0.get(&source)
+            .filter(|response| !response.controls.glass_dust || response.controls.has_cube_reflection())
+        else {
             if let Some(HasOverlay(child)) = existing {
                 commands.entity(*child).despawn();
                 commands.entity(entity).remove::<HasOverlay>();
@@ -1529,7 +1594,7 @@ fn follow(
                             (Some(_), Some(_)) => 1.,
                             (Some(_), None) => 2.,
                         }, SourceSurface::program),
-                        0.,
+                        f32::from(u8::from(response.glass_dust(low_bank).is_some())),
                         cube.cube_mode() as f32,
                     ),
                     ghost: GHOST,
@@ -1649,6 +1714,7 @@ mod tests {
             floors: Vec2::ZERO,
             lighting: None,
             source_surface: None,
+            glass_dust: false,
             diffuse_sampler: DiffuseSampler::Paint,
         };
         let response = Response {
@@ -1729,7 +1795,7 @@ mod tests {
     }
 
     #[test]
-    fn controls_need_a_colour_and_a_weight() {
+    fn cube_reflection_needs_colour_and_weight_but_glass_keeps_its_controls() {
         let mut values = std::collections::BTreeMap::new();
         values.insert(b"EnvironmentColour".as_slice(), vec![0.537, 0.537, 0.537]);
         values.insert(b"FresnelPower".as_slice(), vec![1.]);
@@ -1758,9 +1824,13 @@ mod tests {
         assert_eq!(paint.lighting, None);
         let lamp = Controls::from_constants(b"car_light_glass.fx", &values, Some(record));
         assert_eq!(lamp.unwrap().lighting, None);
-        // A record of no weight turns the reflection off.
+        // Zero weight turns off the cube reflection, but leaves glass optics.
         let off = [1., 0., 1., 0., 0.19, 1.04, 3.95, 0., 0.];
-        assert_eq!(Controls::from_constants(b"carglass.fx", &values, Some(off)), None);
+        let glass = Controls::from_constants(b"carglass.fx", &values, Some(off)).unwrap();
+        assert!(!glass.has_cube_reflection());
+        assert!(glass.glass_dust);
+        assert_eq!(glass.lighting.unwrap().specular, Vec2::new(1., 0.));
+        assert_eq!(Controls::from_constants(b"carpaint_metallic.fx", &values, Some(off)), None);
         values.insert(b"EnvironmentColour".as_slice(), vec![0., 0., 0.]);
         let dark = Controls::from_constants(b"carpaint_metallic.fx", &values, Some(record));
         assert_eq!(dark, None);
@@ -1877,6 +1947,7 @@ mod tests {
                     floors: if lighting.is_some() { FLOORS } else { Vec2::ZERO },
                     lighting,
                     source_surface: None,
+                    glass_dust: false,
                     diffuse_sampler: DiffuseSampler::Paint,
                 };
                 let response = Response {
@@ -1981,6 +2052,7 @@ mod tests {
                 floors: Vec2::ZERO,
                 lighting: None,
                 source_surface: None,
+                glass_dust: false,
                 diffuse_sampler: DiffuseSampler::Paint,
             },
             glass: true,

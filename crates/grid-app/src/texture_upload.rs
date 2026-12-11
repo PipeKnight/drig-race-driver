@@ -311,8 +311,9 @@ pub(crate) fn crowd_billboard_dds(texture: &grid_formats::texture::Texture<'_>) 
     rectangular_bc_prefix(texture).unwrap_or(base)
 }
 
-/// Vehicle packed-light banks in this allocation layout store the original
-/// sampler's tightly packed levels through 8×4 before the remaining bytes.
+/// Packed vehicle lights and exterior glass dust in this allocation layout
+/// store the original sampler's tightly packed levels through 8×4 before
+/// the remaining bytes.
 pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> Vec<u8> {
     use grid_formats::texture::Format::{Bc1, Bc2, Bc3, Bgra8};
     let block_bytes = match texture.format {
@@ -360,6 +361,36 @@ fn rectangular_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option
     }
     .validated_dds();
     (levels == mip_levels + 1).then_some(dds)
+}
+
+#[test]
+fn packed_vehicle_bc3_banks_keep_the_source_mip_prefix() {
+    use grid_formats::texture::{Format, Texture};
+
+    for (width, height, levels, allocation_bytes) in [
+        (512_u32, 256, 7, 175_808),
+        (256, 128, 6, 44_224),
+    ] {
+        let packed_bytes: usize = (0..levels)
+            .map(|level| Format::Bc3.level_size(width >> level, height >> level))
+            .sum();
+        let base_len = Format::Bc3.level_size(width, height);
+        let mut bytes = vec![0x4a; allocation_bytes];
+        bytes[packed_bytes..].fill(0xc5);
+        let texture = Texture {
+            id: b"glass_m1.tga",
+            width,
+            height,
+            format: Format::Bc3,
+            declared_mip_levels: width.ilog2(),
+            base_blocks: &bytes[..base_len],
+            remaining_data: &bytes[base_len..],
+        };
+        assert_eq!(texture.validated_dds().1, 1);
+        let dds = packed_lamp_dds(&texture);
+        assert_eq!(u32::from_le_bytes(dds[28..32].try_into().unwrap()), levels);
+        assert_eq!(&dds[128..], &bytes[..packed_bytes]);
+    }
 }
 
 #[test]
