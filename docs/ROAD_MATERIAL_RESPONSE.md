@@ -135,6 +135,17 @@ the same filtered image in this frame. Both samplers clamp U/V, use
 linear minification/magnification without mip filtering, and request
 1× anisotropy and zero bias.
 
+For the planar producer's ten hardware-instanced G428 draws, six
+stream-1 uploads contain **25 unique 32 B records**. The first three
+little-endian floats in every record match a unique saved placement
+origin exactly: **16** from route 0 `ornaments.bin`, **9** from route 0
+`objects.ens`. Draw `93811073` uses the red concrete block; geometry and
+program alone had also matched the white variant. The five grandstand
+draws reuse the same four placement records. The nine railings are
+startup entities, not ornament-file placements. This identifies the
+submitted instances independently of the program and geometry; it
+does not identify the selection predicates for the other placements.
+
 The two consumers do different shading. The decal decodes normal RGB
 as `2 * normal.rgb - 1`; its reflected UV offset uses that sample's XY
 and `trackReflectionScales.y`. It adds `ReflectionMap.rgb * specular.g *
@@ -150,6 +161,41 @@ not write depth; its separate alpha factors are both zero. The archived
 opt-in renderer is a prototype; its scene and reflections did not meet
 the visual target. The port still uses its existing lighting approximation
 without a dynamic `ReflectionMap`.
+
+### Vehicle screen AO fade texture
+
+The reflective road and marking pixel programs sample the same
+half-resolution screen AO input with linear/clamp, no mips, and a
+half-AO-texel offset from the unperturbed screen UV. They apply the AO
+to the sum of authored lighting and reflection before fog.
+
+`0x00975990` initializes a per-vehicle **2×4** `AmbientOcclusionFadeMap`
+to white, binds `TFadeMap`, and retains the wrapper at render object
+`+0x21FC`. `0x00A08C84` passes the deformation view to `0x00958AF0`,
+which copies the wheel bytes from view `+0x540..543` to texels
+**0/1/6/7**, leaving the four middle texels white. The byte producer
+(`0x009D1820`) is already implemented in `grid-world::deformation_publication`;
+the screen AO consumer is still experimental.
+
+`FadeMapTS` transforms the bounds of the first loaded render LOD root
+(`0x008F5C50`, eight slots at `+0xF0`, root bounds at `+0xD0/+0xE0`)
+into AO-volume space, contracts the X/Z ranges to **85%** about their
+midpoints, and maps the contracted ends to `(0.25, 0.125)` and
+`(0.75, 0.875)`. The atlas box itself comes from `_AO.pssg`. At G428,
+the four native volume matrices give U decreasing with model X and V
+decreasing with model Z. The reconstructed fade endpoints match the
+applicable saved Supra, two NSX, and Skyline render bounds within
+**0.034 / 0.061 / 0.104 / 0.178 mm**, versus **16–67 mm** for collision
+bounds. These are fixture-level observations; the first loaded root is
+the selection rule.
+
+At original Present **93826116**, all four S2 bindings
+(`93814496/93814508/93814519/93814531`) read distinct **2×4 D3DFMT_L8**
+textures. Their last complete uploads have **4 B** row pitch; stripping
+the row padding gives **32/32** white texels, including all **16** wheel
+texels. Across those same texture lifetimes before the volume draws,
+all **10** complete writes leave all wheel texels white. This trace
+verifies neutral fade but cannot identify asymmetric wheel response.
 
 ## Next shared implementation boundary
 
