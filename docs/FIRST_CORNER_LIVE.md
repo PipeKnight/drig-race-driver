@@ -54,8 +54,9 @@ Static:
   - Not held: +0xA8 = S when S ≠ 0.
 
 So this restart held the field in state 1, then for the last 3.04 s in state 0 with full
-throttle. The port's app and soak hold use states 2 then 3 (AUTHORED [I], F298). Who writes
-S, and whether a normal race start (not a restart) uses 2/3, are not found yet.
+throttle. The port's app and soak hold use states 2 then 3 (AUTHORED [I], F298). The writers
+of S are now found (§22): a race start uses 1 then 0, and states 2/3 only come from
+cinematic cameras.
 
 The grid hold does not explain the launch gap. The port's held engine sits at the limiter
 (~900 rad/s, `vehicle+0x1894`) at the go, and its launch is the same with or without the
@@ -128,8 +129,8 @@ characteristics.
 
 ## 6. Next
 
-1. Who writes the start state S ([[ctx+0x38]+0x18]) and the held object. Then port the hold
-   (states 1 and 0, full throttle) in place of the authored 2/3 schedule.
+1. Answered in §22: the start controller writes S. Port the hold (states 1 and 0, full
+   throttle) in place of the authored 2/3 schedule (§22.4).
 2. A live capture of a normal race start (not a restart) at the 60 Hz lock, adding car-state
    +0xD0 and the wheels' grip scale (+0x80) and slip, to settle the launch.
 3. The deeper braking in Redgate (AI braking session).
@@ -912,3 +913,83 @@ to contact and lock, the same gap §20 measured: with the same inputs the port's
 60% of the original's rate. Next, still needing an original capture: the per-car pacing torque and
 grips, a steady cornering comparison at 25–30 m/s and 5–15° slip, and the side-contact impulse on
 yaw.
+
+## 22. Who writes the start state S; the grid hold for every track (row 161)
+
+Static reading. Addresses are in docs/re/symbols.tsv once the symbol rows land.
+
+### 22.1 The value path [V]
+
+- S is the per-car start state at drv+0x3168. The request setup 0x7978D0 copies it into
+  request +0xA8, and the throttle 0x783180 passes it to the grid rev 0x775BF0 (§2).
+- The held object X of §2 is the behaviour-test array at ctx+0x30, read through its
+  fired flags (+8):
+  - stop test 0x77E7D0 (type 2);
+  - wait_for_start test 0x77EC10 (type 3).
+- While the car is in PreLights with S < 2, the setup writes throttle cap 0 and the force
+  brake (request +0xA5). That is the brake system, not the handbrake.
+- In AtLights with S ≤ 0 it sets request +0xAC, so 0x783180 returns exactly 1.0. S = 1 gives
+  0, and S ≥ 2 gives the 0x775BF0 pulses.
+
+### 22.2 The writer: the start controller at race-manager +0xAF0 [V]
+
+The controller has vtable 0xCAFF68. Its constructor 0x407C40 sets the per-car array at +0x10
+(capacity 0x14) and a 10.0 s value at +0xC0 (.rdata 0xCAFA58).
+
+| Function | Effect |
+|---|---|
+| 0x4045C0 | set S for every car |
+| 0x404570 | set S for one car (index, S) |
+| 0x4044A0 | begin a hold |
+| 0x404500 | end the hold: S = 0 for every car |
+| 0x401A00 | clear +0xC8/+0xD0 and set `[ctrl+0xC4]+0xE44` = 1 |
+| 0x401A30 | per-car timer |
+
+Callers by value:
+- **S = 1, all cars**: the intro and pan camera sequences (calls at 0x57A8B3, 0x5978DC,
+  0x598070, 0x59A889, 0x59BDCD, 0x59C52B, 0x59D1D4, 0x59D330/0x59D3DE).
+- **S = 3, all cars**: only 0x59D10E, in 0x59D050 (vtable 0xCDB7D0 slot 5, StateRaceIntroDrift,
+  DISCIPLINES.md: a cinematic intro state). It uses 3 when its state +0x178 is 0, else 1.
+- **One car**: S = 2 at 0x597825 and 0x59E1D7, and S = 3 at 0x59C33A. These are cinematic
+  shots that feature one car.
+- **Restore S = 0**: 0x57AACE, 0x58BED2 and 0x5985E5, through 0x404500.
+
+### 22.3 What a race start does [V writers, I sequence]
+
+1. **PreLights**: the intro or pan camera holds the whole field with S = 1, so throttle is 0
+   with the force brake. This is the 3.7 s throttle-0 phase of §2, and its length is the
+   intro's length.
+2. **AtLights**: the camera sequence ends, 0x404500 restores S = 0, and every car holds
+   throttle exactly 1.0 until the go. This is the 3.04 s full-throttle phase of §2.
+3. The random rev pulses of 0x775BF0 (states 2 and 3) appear only while a cinematic camera
+   holds S = 2/3: replays, attract mode and featured-car shots. No race-start path writes
+   2 or 3 for the whole field.
+
+Still unknown:
+- the writer of the AI status byte +1 (owner +0x209C/+0x20A0 are bound by 0x775750);
+  [I] it is the start-lights flag;
+- the `[ctx+0x14]+0x1C` flag;
+- adapter +0x24A/+0x24B (readers 0x408630, 0x508A6F, 0x520xxx, 0x52Fxxx);
+- the meaning of `[ctrl+0xC4]+0xE44`.
+
+### 22.4 Port plan (every track and car; no per-track data)
+
+- `crates/grid-app/src/drive_tick.rs` (≈227–228 `rev_state`, 273 `grid_rev`) and
+  `crates/grid-tools/src/soak.rs` (≈1162–1170, 1192), held branch:
+  - during the light countdown, set throttle 1.0 every tick (S = 0 semantics) and call no
+    `grid_rev`;
+  - if the port adds a pre-lights phase (an intro camera before the countdown), set
+    throttle 0 there (S = 1).
+- Keep `AiDriver::grid_rev` (states 2/3) for a future replay or cinematic path only, and
+  remove the authored "2 then 3" schedule.
+- The original holds the car with the force brake (request +0xA5), not the handbrake.
+  - The port's reconstructed controls engage the clutch with the handbrake (drive_tick.rs
+    ≈77).
+  - Change the hold input only after a launch comparison: the clutch behaviour may differ,
+    and §3 shows the launch gap is not caused by the hold.
+- Validation:
+  - a unit test that every held tick returns throttle 1.0 for each start-lights length
+    (Donington 4.0 s, the 5.0 s tracks, Yokohama 2.0 s from `start_lights.rs`);
+  - one matched Donington start against the §7 capture: engine speed at the go and the
+    0–3 s gaps.
+

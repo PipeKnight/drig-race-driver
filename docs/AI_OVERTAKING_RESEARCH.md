@@ -201,7 +201,7 @@ Each other car is seen through an *observed record* filled from that car's AI ca
 (0x777940 + 0x777A80/0x77F970): rec +0x10 = speed (state +0xD0), +0x20 centre position
 (+0x20), +0x30 forward (+0x30), +0x40 right (+0x50), +0x90 velocity (+0xA0), +0xA0 heading
 (+0xB0), **+0xC0 id**, **+0xD0 front point** (+0xF0), **+0xE0 rear point** (+0x100),
-**+0xF0 half width** (+0x110), +0xF4 (+0x114), +0xF8 (+0x140), **+0xFC motion state**
+**+0xF0 half width** (+0x110), +0xF4 (+0x114), +0xF8 (+0x140), **+0xFC record state**
 (+0x14C; constructor 0x777A20 sets 3). Front/rear naming is inferred from the yield test
 (§7.3), where a larger respect fraction makes the AI yield more [I, strongly supported].
 0x406F50 sets it from the participant status: 0 → 0, 4 → 2, anything else → 1. The F302
@@ -211,6 +211,30 @@ state 0 single out the player's car [V live; reading state 0 as "human" is I]. B
 cars: the pass check passes on room alone (§6.1), the follow setup drops an alongside car
 (§6.2) and the yield never fires (§8.3). The port carries this as `Other::human`
 (F1273).
+
+Status 4, and so record state 2, is the controller type the grid builder 0x603420 gives the
+extra "car %u" entries of a midnight touge (touge state +8 == 1): traffic [I, strong; the
+HUD hides status 4 on the minimap 0x6BA460 and blanks its name 0x6138D0]. State 3 is the
+default of the record ctor 0x777A20, the car-state ctor 0x775EC0 and its reset 0x776010
+before 0x406F50 runs. Every reader of +0xFC in 0x770000–0x7B0000 [V, field scan]:
+
+| Reader | Test | Use | Port |
+|---|---|---|---|
+| 0x77B7D0 yield | == 0 | player only | F1273 |
+| 0x789700 follow setup | == 0 | player only | F1273 |
+| 0x78F6F0 pass check | == 0 | player only | F1273 |
+| 0x78B560 path scan @0x78B8F3 | == 0 | same-heading point: player front +0xD0, else rear +0xE0 | `backwards()` with the polarity inverted |
+| 0x77E3B0 retire stuck @0x77E4D2 | == 0 | "player within rtPlayerDistance" blocks the retire | `!backwards()` (any car) |
+| 0x79A530 avoid exclusion @0x79A54E | == 2 | traffic is never "racing" | `!backwards()` |
+| 0x77DB90 attempt_overtake @0x77DED6 | == 2 | oncoming-traffic target (§7.1) | missing |
+
+The motion-derived `Other::backwards()` has no counterpart in the original.
+
+Headings [V, 0x402D20 @0x40324B–0x403263]: car state +0xB0 = velocity +0xA0 / |velocity|
+(rcpps + one Newton step) when the speed +0xD0 > 0.0 (constant 0xD85A50), else the forward
++0x30 computed in the same update (0x402EAC). It is 3-D, not flattened. Record +0xA0 copies
+it. Every "heading" in §6 and in the path scan is this travel direction, not the body
+forward.
 
 Own car (context +0x1C/+0x24) uses the car-state layout directly: +0x20 centre, +0x30
 forward, +0x50 right, +0xA0 velocity, +0xB0 heading, +0xD0 speed, +0xF0 front point,
@@ -253,9 +277,16 @@ id**, +0x18 pass side (1 = clear on the +right side). Uses the path obstacle rec
    allowed..0)` with `allowed = remap(max(gapL,gapR) − buf, 0..avPassMaxSpareRoom(4) →
    avPassSideSpeedNear(2)..avPassSideSpeedFar(10))`. On pass: +0x14 = r id, +0x18 = gapR > buf.
 3. **Brake check** (only when no pass vehicle):
-   - same heading (`dot > |cos(avSimilarDirectionMaxAngle)|`, 0.5): `dist` = gap from own
-     front to r's rear along own heading (0x7A2D30), `closing = own.speed − r.speed`;
-     otherwise a path-relative distance from r's nearest corner (detail I).
+   - same heading (`dot(own +0xB0, r +0xA0) > |cos(avSimilarDirectionMaxAngle)|`, 0.5):
+     `dist = 0x7A2D30(own heading +0xB0, own front +0xF0, r rear +0xE0)`,
+     `closing = own.speed − r.speed` [V].
+   - different heading (0x78FB5C) [V]: `box = 0x77B400(own, 0.0)` (unbuffered own corners),
+     `k = 0x774B00(4, r.centre +0x20, box)[0]` (own corner nearest to r's centre),
+     `dist = 0x7A2D30(PO+0x00 relVel, box[k], PO+0x10 hit point)`,
+     `closing = |PO+0x00|` (rsqrtps + Newton; exactly 0 for a zero vector). PO is the kept
+     path obstacle (AI_PATH_OBSTACLE_SCAN §1.4).
+   - 0x7A2D30(dir, a, b) = `dot(normalize(dir), b − a)`, rsqrtps + one Newton step, no zero
+     guard [V].
    - `sep = remap(closing, 0..avSeparationSpeedDiff(5) → map[3] ssd_small(2.5)..map[2]
      ssd_large(10))`, `sep2 = remap(own.speed, 0..avSlowSpeed(40) → 0..sep)`,
      `avail = max(|dist| − sep2, 0)`.
@@ -306,7 +337,10 @@ with own front `F`, own forward `f` (normalised xz), `d = r.rear − F`:
     and `along/closing < ovTime (3 s)`; or (`closing ≤ 0.1`) `along < ovSlowRejectDistance
     (12)` and `r.speed < ovSlowSpeed (12)`.
 - Oncoming rule (does not update best): `r.state == 2`, `0 < along < 4·ovRejectDistance`,
-  `dot(own.vel, r.vel) < 0`.
+  `dot(own.vel, r.vel) < 0` [V, @0x77DED6: reached when the record fails the candidate
+  tests; 4.0 is 0xCB0F28; it sets +8 and +0xC = r id]. State 2 is midnight-touge traffic
+  (§5.1), so this rule targets oncoming traffic; drive 0x78A330 maps such a target to
+  overtake state 1. Not in the port (`attempt_overtake` in ai_driver.rs has no state test).
 - When it stops firing it calls +8 (clears +0xC).
 
 ### 7.2 Behaviour state [V]
@@ -600,10 +634,10 @@ the owner permits one.
 ## 12. Open questions
 
 1. Observable-list selection (how 5/2/200 m are applied, sort key) — routine not located.
-2. Exact corridor geometry of the path obstacle 0x78B560 and the different-heading branch of
-   brake_for_vehicle; `braking_buffer_distance` consumer.
-3. Record state values 1/3 and the 0x777A20 → racing transition. (+0xB2 is the full-brake
-   flag, §8.3.)
+2. Answered: the path obstacle geometry is AI_PATH_OBSTACLE_SCAN §2 and the
+   different-heading brake branch is §6.1 [V]. Still open: `braking_buffer_distance` consumer.
+3. Answered (§5.1): 3 is the constructor default, 0 the player, 1 every other racer, 2
+   midnight-touge traffic [I]. (+0xB2 is the full-brake flag, §8.3.)
 4. Signs: right vector orientation of the car state (+0x50) relative to offset sign — the side
    rules are self-consistent but should be confirmed with a live sample.
 5. asOffsetMultiplier consumer; avoid side selection details (0x799B30/0x799DE0).

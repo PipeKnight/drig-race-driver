@@ -42,11 +42,13 @@ From docs/AI_AVOID_RECOVERY_RESEARCH.md (F301), re-read for this question:
 | Retired | drive 0x79C6E0: terminal damage or stuck → force brake + no-steer; below rtStoppedSpeed 0.5 m/s, req+0x38 = 1 | ported (force brake + no-steer; the removal request since F620, section 8) |
 
 New details [V]:
-- req+0x38 belongs to the request's first 0x3C bytes. They form a message object: vtable
-  0xCF7218, clone 0x7794A0/0x774E20, setter 0x7A3130, getter 0x7A3150. Its vfunc +0xC,
-  0x792260, calls 0x78EB10 when +0x38 is set. 0x78EB10 copies a 0x2C-byte record looked up
-  by key +0x34. The reader of the flag outside the AI was not found. Nothing that removes
-  a car from the world was found on this path [I: the stopped car stays as an obstacle].
+- req+0x38 is a byte of the AI request that the per-tick request reset 0x783490 clears
+  every tick, together with +0x39 and +0x3A. No reader was found (§9.6).
+  - Correction (row 124): the message object with vtable 0xCF7218 is a different class, the
+    AI input device. Its +0x38 is a separate "AI control enabled" flag, so F620's link from
+    req+0x38 to 0x792260/0x78EB10 was a conflation.
+  - Nothing that removes a car from the world was found [I: the stopped car stays as an
+    obstacle].
 - Retire activate 0x77D570 loads `rtRetirementResetTimer` (cfg+0x48C; XML 12.0) into the
   behaviour's +0x34. Its consumer was not traced.
 - Failures and damage (retire score 10) drive to a retire point at `rtRetirementSpeed` 15
@@ -309,8 +311,9 @@ Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on 
 2. The readers of vehicle +0x88/+0x89/+0x8C and the 0x5F9AE0 / 0x5F18C0 messages sent
    at the fade's start and end: whether they drive a screen fade, a camera cut or a car
    visibility fade. The port's black fade and camera cut are [I].
-3. The target of vehicle+0x2C90 vfunc +0x38; the reader of req+0x38 (still unknown after
-   F620's look, section 8); and the `ResetCarToTrack`, `VehicleDisqualified` and
+3. The target of vehicle+0x2C90 vfunc +0x38; the reader of req+0x38 (none found in the AI or
+   in a whole-image byte scan; §9.6 shows it is a per-tick request byte, not the AI device
+   flag); and the `ResetCarToTrack`, `VehicleDisqualified` and
    `EnableAIControl` messages (handler 0x401380 → AI 0x79E240).
 4. ~~What ResetLines' 0x20-byte elements (race+0x22AC) hold~~: answered in section 10.1 (F806). The reset path above does not
    read them.
@@ -405,19 +408,35 @@ The AI driver keeps its racing state as a name string. Nine globals hold a point
 | ai::RacingStateRetire | 0xCF92AC | 0xE4CDC8, 0xE4CDCC |
 | ai::RacingStateStopping | 0xCF92C4 | 0xE4CDF0 |
 
-The state objects' transition vfuncs (vtable slots 0xCF772C … 0xCF7804) read a status record
-`p = [ebx+0x158]`, `status[p+4]`:
+The state objects' transition vfuncs are at vtable slot 4 (+0x10); slot 0 is 0x7A3D30 in
+every state. The transitions read a context pair `p = [obj+0x158]` (= machine+0x209C,
+bound by the state ctors 0x77F180 … 0x77F880 and 0x79CE10). [p+0] is the own car state
+(driver+0x2A98) and [p+4] the race status block (driver+0x2A9C); 0x78E320 and 0x79EE30
+refresh both every tick. Status bytes are compared with == 1. The vtable order fixes the
+state of each vfunc (corrected for row 123; the earlier table put 0x784870 under Racing):
 
-| vfunc | from (by the names it returns) [I] | transition |
-|---|---|---|
-| 0x7846A0 | AtLights | → Racing |
-| 0x784870 | Racing | own car state +0xE3 == 1 or status byte 3 → Retire; byte 2 → RaceComplete; else stays |
-| 0x784A80 | Cruise/Stopping [I] | byte 2 → RaceComplete; byte 3 → Retire |
-| 0x784760 | RaceComplete | [+0x15C] == 1 → Cruise, else Stopping |
-| 0x7849C0 | PreLights | → AtLights |
-| 0x784990, 0x77F720 | Retire, Inactive [I] | none |
+| vtable | state | transition vfunc | transition |
+|---|---|---|---|
+| 0xCF77D0 | PreLights | 0x7849C0 | status+1 == 1 → AtLights |
+| 0xCF771C | AtLights | 0x7846A0 | → Racing |
+| 0xCF77F4 | Racing | 0x784A80 | status+2 → RaceComplete; else status+3 → Retire |
+| 0xCF7764 | Crashed | 0x784870 | car state +0xE3 == 1 or status+3 → Retire; status+2 → RaceComplete; else → Racing |
+| 0xCF7740 | RaceComplete | 0x784760 | byte [obj+0x15C] == 1 → Cruise, else → Stopping |
+| 0xCF7788 | Cruise | 0x784990 | none (terminal) |
+| 0xCF7F1C | Stopping | 0x784CE0 | own speed (car state +0xD0) < 1e-4 (0xCBA1F0) → Inactive |
+| 0xCF77AC | Inactive | 0x77F720 | none (terminal) |
+| 0xCF8C74 | Retire | 0x78CE20 | → Stopping at once (context set); also sets +0x160 = −1 |
 
-No transition leads out of Retire. Readers of the state in the behaviour tests:
+- The Crashed name global (0xE4CD00) has no code reference, so nothing enters Crashed
+  [I: dead state]. Terminal damage (+0xE3) therefore does not change the racing state: the
+  retire behaviour runs while the state stays Racing. Only status+3 moves a car to Retire,
+  and its writer was not found (§9.5).
+- Stopping: ctor 0x784B90; on-enter slot 1 0x7778A0 stores its argument at +0x15C; slot 2
+  0x784DA0 sets +0x15C = −1. Retire: ctor 0x78CCD0 (own name 0xE4CDC4, allowed target
+  Stopping).
+
+Retire leads to Stopping, then Inactive (corrected; F755 said no transition leaves Retire).
+Readers of the state in the behaviour tests:
 - the retire stuck timer 0x77E3B0 runs only in Racing (0xE4CDA0);
 - the cruise test 0x77E060 (type 4) fires in RaceComplete, Retire, Cruise and Stopping;
 - the stop test 0x77E7D0 (type 2) fires in PreLights (with its +0x1C), RaceComplete, Retire,
@@ -464,7 +483,7 @@ between them does not activate it again.
   entry to reach the event laps, so a stopped AI blocks it; the race ends when the player
   finishes and finalisation 0x911F30 / 0x90FCD0 estimates or retires the others (cars below
   5 mph are retired).
-- The reader of req+0x38 is not traced (§7 item 3). The setter of the car-state byte +0xE3 is
+- No reader of req+0x38 was found (§7 item 3, §9.6). The setter of the car-state byte +0xE3 is
   not traced either; the port maps it to handling status 3 or 4 (`terminal_wheel()`) [I].
 - The physics side of terminal damage: status 3 sets +0x226C, which disables the controls,
   and the car rolls to rest (port: under 3 m/s within 4 s, the wheel-detach test).
@@ -472,8 +491,10 @@ between them does not activate it again.
 ### 9.4 Port (F755)
 
 `AiDriver::retire_test` (ai_driver.rs):
-- terminal damage (`View::terminal`) moves the driver to the Retire racing state (`retiring`);
-  the stuck timer then stays reset, as outside RacingStateRacing;
+- terminal damage (`View::terminal`) fires the test but does not change the racing state
+  (corrected in §9.5: no terminal-damage path writes the state; until row 123 the port moved
+  the driver to a Retire state here); the stuck timer stays reset outside
+  `RacingState::Racing`;
 - the stuck timer keeps the sticky latch and a per-tick fired flag;
 - fired = terminal, the failure/damage branch, or the stuck timer;
 - the score is 23 for terminal, latched, or once the failure drive holds its retire point
@@ -491,9 +512,183 @@ retires earlier so that an AI-only field (autopilot, headless) still ends by its
 HUD list drops cars that will never move again. A terminal AI is no longer retired on the
 spot: it first stops. A pursuit driver (no retire drive) still retires on terminal damage.
 
-Not ported: the RaceComplete, Cruise and Stopping states after an AI finishes (it keeps
-racing at pace), the stop test's state list, and the status byte 3 that moves the Racing
-state to Retire (writer not traced).
+The post-finish states were ported for row 123 (§9.5 "Port"). Still not ported: the status
+byte 3 that moves the Racing state to Retire (writer not traced).
+
+### 9.5 Post-finish states (backlog row 123)
+
+Static analysis, 10 December 2026; no game run.
+
+**Who writes the race status block [V].**
+- The block is 0x18 bytes: ctor 0x776100, map entry 0x7ABD50. Bytes +0..+3 are flags; dwords
+  sit at +4/+8, floats at +0xC/+0x10 and a dword at +0x14.
+- The game-side participant state machine writes the bytes. Each state's on-enter gets the
+  block through `[obj+0x168]` vfunc +0x1C with the participant id `[obj+0x164]`.
+
+| on-enter | state name (string) | writes |
+|---|---|---|
+| 0x5EA310 | "Racing Intro State" (0xCE372C) | +0 = 1; +1/+2/+3 = 0; +0xC = 0 |
+| 0x5EA440 | "Racing Start State" (0xCE3768) | +1 = 1; others 0 |
+| 0x5EA3D0 | "Racing Race State" (0xCE3754) | all 0; `[edx+0x43C]` = 4 |
+| 0x5EA370 | "Racing Over State" (0xCE3740) | **+2 = 1 (finished)**, +3 = 0, +0xC = 1.0 |
+
+- The states are per participant (id at +0x164) [I: each car enters "Racing Over" at its own
+  finish].
+- **No direct byte write of status+3 = 1 (retired) exists** in a scan of all byte stores.
+  The copy ctors 0x5E22B0 and 0x776140 copy the whole block. Who sets +3 remains open.
+- 0x78E320 (AI job tick): status +0x14 == 3 → packet brake (+4) = 1.0 and mode +0x24 = 3
+  [V; the meaning of value 3 is I].
+
+**The RaceComplete flag [obj+0x15C] [V].**
+- The ctor 0x77F2B0 writes 0 at 0x77F2F1.
+- The only other writer is 0x78CED0, called at 0x79DF27 (in 0x79DEF0) and at 0x79ED6D (in
+  driver_bind_vehicle_types 0x79ED20).
+- For each state named RaceComplete, 0x78CED0 sets +0x15C = (argument == 1), then forces the
+  machine to PreLights (0xAB8720 with 0xE4CD78).
+- The argument is the result of the AI-manager interface's vfunc +0x2C. The interface is
+  passed 0x79F620 → 0x79F350 → 0x79ED20.
+- What vfunc +0x2C reports is open [I: a session or race mode; 1 = cruise after the finish,
+  otherwise stop].
+
+**What a finished AI does [V].** After Racing → RaceComplete, the next tick picks Cruise
+(flag 1) or Stopping (flag 0).
+
+Tests:
+
+| Test | Fires in | Notes |
+|---|---|---|
+| cruise 0x77E060 (type 4) | RaceComplete, Retire, Cruise, Stopping | |
+| race_finished 0x77EC80 (type 16) | the cruise test's four states, plus Inactive | |
+| stop 0x77E7D0 (type 2) | RaceComplete, Retire, Stopping, Inactive (not Cruise) | also in PreLights when `(ctx+0x14)+0x1C == 0`, and whenever the track view is invalid (view+0x88 == 0); +0xC = speed < minimumMovingSpeed (cfg+0xC48, 1.0) |
+
+Common setup 0x7978D0 runs after the request reset 0x783490:
+- stop fired → req+0xA5 force brake = 1, plus req+0xA6 no-steer when +0xC is set;
+- cruise fired → req+0x84 desired speed = vehicle cfg+0x680 `endOfRaceCruiseSpeed`. The
+  built-in value is 40.0 (0xCB504C). decoded-011 gives 40 by default and 30 for stock cars.
+
+**Cruise behaviour** (vtable 0xCF8F04, priority 3; AI_AVOID_RECOVERY_RESEARCH §4.5):
+- score 0x78AAE0 = 3 when race_finished fired;
+- the car stays on the racing line plus a random lateral offset within
+  ±deviation_from_racing_line_large;
+- the offset is re-picked every `raOffsetGenerateTime` (cfg+0x608; 5.0, 2.0 for a second
+  driver type);
+- it merges at `raOffsetMergeFactor` (cfg+0x5CC, 1.0) inside track limits 3/4, at throttle
+  cap 1.0.
+
+**Stopping:**
+- every behaviour gets the forced brake;
+- below 1.0 m/s, controlled_stop (score 20) also holds the steering;
+- below 1e-4 m/s the state becomes Inactive, where the stop test keeps braking.
+
+**Answer to row 123 [V]:**
+- A finished AI never leaves the track or pulls aside.
+- In cruise mode it laps on at `endOfRaceCruiseSpeed` with a slowly wandering line offset.
+- Otherwise it brakes to a stop on the racing line and stays there as a stationary obstacle
+  (§9.6).
+
+**Port plan (row 123).** In `crates/grid-tools/src/ai_driver.rs`:
+- Add `RacingState { PreLights, AtLights, Racing, RaceComplete, Cruise, Stopping, Inactive,
+  Retire }` to `AiDriver`.
+- Transitions:
+  - the session's finish flag moves Racing → RaceComplete;
+  - RaceComplete → Cruise when the session asks for cruise, else → Stopping. Until vfunc
+    +0x2C is known, use cruise for a race the player watches on (AUTHORED);
+  - Retire → Stopping, and Stopping → Inactive below 1e-4 m/s.
+- Set `Pace.stop` (today never set) in RaceComplete, Retire, Stopping and Inactive, and for
+  an invalid view. Below `minimumMovingSpeed`, controlled_stop (20) then wins.
+- Add `Behaviour::Cruise` (score 3):
+  - `desired_speed` = vehicle `endOfRaceCruiseSpeed`, `throttle_cap` 1.0, merge `ra_merge`;
+  - track limits 3/4;
+  - offset = RNG in ±`deviation_large`, first pick after 0.5 s, then every
+    `ra_generate_time`.
+- All values come from the shared driver and vehicle XML, so no track or car whitelist is
+  needed.
+
+**Port (row 123, 10 December 2026).** `AiDriver` has `racing_state: RacingState` (Racing,
+RaceComplete, Cruise, Stopping, Inactive) and two inputs the runner sets each tick:
+- `finished`: the car's own finish (race status +2). grid-app (`drive_tick`, the opponents
+  and the after-finish autopilot) and grid-opponent-race set it from `Standings::status`;
+- `cruise_after_finish` (default true, AUTHORED for the unknown vfunc +0x2C).
+
+Per tick, before arbitration: Racing → RaceComplete on `finished`; RaceComplete → Cruise or
+Stopping by `cruise_after_finish`; Stopping → Inactive below 1e-4 m/s.
+- The stop test fires in RaceComplete, Stopping and Inactive (and for `Pace::stop`, which no
+  caller sets: the invalid-view case is not ported). It forces the brake, no-steer below
+  `minimumMovingSpeed`, and it zeroes the recovery score; controlled_stop scores 20 only
+  while it fires and the car is below `minimumMovingSpeed`.
+- The cruise test fires in every post-finish state but Inactive: desired speed =
+  `endOfRaceCruiseSpeed` (vehicle XML, default 40) and the Cruise behaviour scores 3.
+- `Behaviour::Cruise`: activation keeps the current offset with a 0.5 s timer; the drive sets
+  throttle cap 1, `ra_merge`, track limits 3/4, and a new offset `uniform × deviation_large`
+  every `ra_generate_time`.
+- Mistakes stop once the racing state leaves Racing.
+- Not modelled: PreLights/AtLights (the runners' start hold covers them), Crashed (dead in
+  the original), Retire (writer of status +3 unknown).
+
+### 9.6 req+0x38 and the stopped wreck (backlog row 124)
+
+[V]
+- 0x783490 resets the request every tick:
+  - +0x34 = −1;
+  - +0x38/+0x39/+0x3A are cleared as one dword, and +0x3C = 0.0;
+  - +0x40/+0x44/+0x48 = −1;
+  - +0x78/+0x7C = 1.0 and +0x80/+0x84 = 15.0 (0xCB3BA8);
+  - bytes +0xA4..+0xC9 = 0.
+- The request ctors 0x789DD0 and 0x79C750 also clear +0x38..+0x3A.
+- Writers:
+  - the retire drive 0x79C6E0 sets +0x38 below `rtStoppedSpeed` (cfg+0x4F0, 0.5);
+  - the retire-point drive 0x79A090 sets +0x38/+0x39, and +0x3A with the float +0x3C
+    (0x79A0F1, 0x79A307);
+  - 0x77D530 (a slot of the vtable at 0xCF8FBC) sets +0xA5/+0xA6.
+- A whole-image scan of byte reads at +0x38..+0x3A found **no reader** in AI code. It also
+  found none in any function that touches request fields +0xA4..+0xB6.
+  - The seven candidates outside the AI are unrelated structs.
+  - For example, 0x751E9F copies bytes +0x35..+0x38 of another record, and 0x7C6FE8 lies
+    in scaled_shape.
+- The class with vtable 0xCF7218 is the AI input device:
+  - ctor 0x774DE0, made by the car set-up 0x606E80;
+  - owner +4 from 0x401350; key +0x34 = −1;
+  - flag +0x38 = 1 is "AI control enabled": setter 0x7A3130 (slot +0x14), getter 0x7A3150
+    (slot +0x18); slot +0x1C returns "ai";
+  - its update 0x792260 calls 0x78EB10 when that flag is set;
+  - 0x78EB10 copies a 0x2C-byte stored control packet into the device packet at +8. The
+    source is the owner+0x10 map, key +0x34, entry +0x1C..+0x47.
+
+[I]
+- req+0x38/+0x39 are written but either never consumed by the shipped code, or consumed by
+  a bulk copy of the request head that a byte scan cannot see.
+- No path that removes, hides, de-collides or teleports a retired AI was found.
+- The original leaves a retired car where it stopped. Race finalisation (§9.3) retires it
+  in the standings.
+
+How other AIs handle the wreck [V]:
+- The path obstacle scan 0x78B560 skips a car only when two speeds are both at or below
+  `avStoppedSpeed` (cfg+0x8D8, 1.0): the own speed (car state +0xD0) and the other car's
+  speed (record +0x10). This is the comparison at 0x78B80F–0x78B82A.
+  - So a moving AI always scans a wreck.
+  - Avoid's target speed 0x77B5A0 then uses `avStoppedTargetSpeed` (cfg+0x8EC, 30) for an
+    obstacle below `avStoppedSpeed`.
+- None of 0x78B560, 0x78F6F0 (brake_for_vehicle), 0x77B7D0 or 0x789700 reads the other
+  car's racing state or retire flag. Their only per-car filter is the controller type
+  record+0xFC (player or traffic; AI_OVERTAKING_RESEARCH §5).
+- The collision callback counts slow cars (< 2 m/s) as static obstructions
+  (AI_AVOID_RECOVERY_RESEARCH §3.3).
+
+**Port check (row 124, 10 December 2026).** The port already matches, for every track and
+car: `ai_driver.rs` skips a car in the path scan only when both speeds are at or below
+`av_stopped_speed`, avoid uses `av_stopped_target` for a car below `av_stopped_speed`, and the
+removal request only retires the entry in the standings (grid-app and grid-opponent-race
+keep the body in the world). Open: the req+0x38 reader (live watch, below).
+
+**Port plan (row 124).** Keep the wreck as a physical obstacle for every track and car, as
+the port does now.
+- Keep the removal request as a standings event only. It must not despawn or de-collide the
+  body.
+- Check that the port's obstacle scan skips a car only when both speeds are ≤
+  `av_stopped_speed`, with no state-based exclusion.
+- Check that avoid uses `av_stopped_target` (30) for such a car.
+- Static analysis cannot close the reader question. Finding it needs a live write/read
+  watch on req+0x38 in the original.
 
 ## 10. Reset lines: final boundaries (F806)
 

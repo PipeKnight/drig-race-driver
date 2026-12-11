@@ -325,7 +325,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (0..cars).map(|i| characteristic(i, "mistakes")).collect(),
                 0x5eed,
             )
-            .with_progress(&data.line, &progress, &positions_of(&multi)))
+            .with_progress(&data.line, &progress, &positions_of(&multi))
+            .with_classes(
+                &data.line,
+                grid_tools::series::lemans_sort_orders(root, multi.cars.iter().map(|c| c.car())),
+                &positions_of(&multi),
+            ))
         }
         None => None,
     };
@@ -700,6 +705,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // reach the wheels here, as the grip application 0x408710 does.
         for (i, driver) in drivers.iter_mut().enumerate() {
             if let Driver::Ai(ai) = driver {
+                // The car's own finish starts the post-finish racing states.
+                ai.finished = standings.status(i) == Status::Finished;
                 ai.race = grid_tools::ai_driver::RaceView {
                     place: standings.position(i).saturating_sub(1) as u32,
                     cars: cars as u32,

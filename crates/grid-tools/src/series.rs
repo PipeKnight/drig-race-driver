@@ -565,6 +565,21 @@ pub fn class_key(db: &Database, car: &Car) -> Result<String, Box<dyn std::error:
         .ok_or_else(|| format!("no vehicle class for {car}").into())
 }
 
+/// Each car's `lemans_sort_order` for the AI manager's class rules
+/// ([`crate::ai_pacing::Field::with_classes`]): 0 (unclassed) for a car
+/// without a vehicle row and for every car when the database cannot be read.
+pub fn lemans_sort_orders<'a>(
+    root: &std::path::Path,
+    cars: impl IntoIterator<Item = &'a Car>,
+) -> Vec<i32> {
+    let Ok(db) = crate::read_database(root) else {
+        return Vec::new();
+    };
+    cars.into_iter()
+        .map(|c| lemans_sort_order(&db, c).unwrap_or(0))
+        .collect()
+}
+
 /// `vehicle_class.lemans_sort_order` of a car (LMP1 1, LMP2 2, GT1 3, GT2 4).
 pub fn lemans_sort_order(db: &Database, car: &Car) -> Result<i32, Box<dyn std::error::Error>> {
     let row = table(db, "vehicle")?

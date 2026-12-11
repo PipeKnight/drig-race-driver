@@ -445,3 +445,50 @@ The same pattern with 8-byte entries [V].
 | 0x40AC50 | `eh_vector_constructor_iterator` |
 | 0xA35670 | `vec4_trivial_ctor` |
 | 0xBF523A | `libm_sse2_cos` |
+
+## 6. Headings, consumers and port deltas (FIDELITY_BACKLOG rows 32/34, 2026-12-10)
+
+Static analysis, same image.
+
+**Headings [V].** The car-state update 0x402D20 writes:
+- velocity +0xA0;
+- speed +0xD0;
+- heading +0xB0 = `velocity · rcp'(speed)` (rcpps + one Newton step) when `speed > 0.0`
+  (0xD85A50), else the forward +0x30 computed earlier in the same call (0x402E99/0x402EAC).
+
+So `ownH` (+0xB0) and `recDir` (record +0xA0, copied from +0xB0) are the **3-D travel
+direction**, not the body forward. A drifting car's heading differs from its forward by the
+slip angle.
+
+**Record state at step (b) [V].** @0x78B8F3: `rec+0xFC == 0` picks front +0xD0, any other
+value picks rear +0xE0. State 0 is the player only (AI_OVERTAKING §5.1). So for every AI
+record the "ahead" test (c) uses its rear bumper. For the player's car it uses the front
+point, so an overlapping player car still counts as ahead.
+
+**Consumers of the kept obstacle.**
+- PO+0x20/+0x24/+0x28 feed avoid 0x79A960 (AI_AVOID_RECOVERY §2).
+- PO+0x00 (relative velocity) and PO+0x10 (hit point) feed the different-heading branch of
+  brake_for_vehicle 0x78F6F0 [V] (formula in AI_OVERTAKING §6.1):
+  - `dist = dot(normalize(PO.relVel), PO.hit − ownBox0[nearest_order(rec.centre, ownBox0)[0]])`,
+    where `ownBox0 = 0x77B400(own, 0.0)`;
+  - `closing = length(PO.relVel)`.
+- The brake test's view cone 0x7A2F30 uses `0x77F9F0(rec, 0.0)` corners.
+
+**Port deltas in `crates/grid-tools/src/ai_driver.rs` `path_obstacle_scan` (F585 port)
+[V, compared on 2026-12-10].**
+1. The same-heading point uses `if rec.backwards() { rear } else { front }`. The original
+   uses `if rec.human { front } else { rear }`. `P` feeds only the "ahead" test (c). So the
+   port keeps a same-heading AI car whose front is ahead of the own centre. The original
+   requires its rear to be ahead, so it drops a car that is alongside or half a length
+   ahead.
+2. `heading = horizontal(own.forward)` and `direction = horizontal(rec.forward)` (moving).
+   The original uses the unflattened travel directions +0xB0 and +0xA0 above. The original
+   flattens only the bumper-extension forward.
+3. `ObstacleEntry.point` (PO+0x10) is kept but unused, because the brake different-heading
+   branch uses the scan's sweep distance and `closing = speed − r.speed()`, not the formula
+   above.
+
+The contacted-vehicle refinement (`contact_classify`) and the swept test are ported. The
+AI_DRIVER_PORT.md table rows "AUTHORED corridor" / "two-corner refinement not ported" and
+the ai_driver.rs module header ("straight corridor along the own heading") are stale since
+F585.

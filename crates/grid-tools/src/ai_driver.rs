@@ -15,9 +15,8 @@
 //! attempt_overtake and alongside tests feed a per-tick request; behaviours
 //! arbitrate by priority (alongside 8 > overtake 5 > race 1); the follow
 //! throttle (0x77A630) and brake (0x77A1E0) consume the request's follow
-//! fields. AUTHORED where not recovered: the path-obstacle scan is a straight
-//! corridor along the own heading, the alongside yield and far-side squeeze
-//! are omitted and cars on both sides hold the planned offset.
+//! fields. The path-obstacle scan 0x78B560 and brake_for_vehicle's two
+//! heading branches follow the original (docs/AI_PATH_OBSTACLE_SCAN.md).
 //!
 //! The race manager (`crate::ai_pacing`) sets the corner-speed scale A and
 //! floor B, the let-pass flag, failures and engine damage, and arms
@@ -1011,6 +1010,9 @@ pub struct Parameters {
     ra_alone_on: f32,
     ra_alone_off: f32,
     ra_generate_time: f32,
+    /// endOfRaceCruiseSpeed (vehicle cfg+0x680; built-in 40, stock cars 30):
+    /// the desired speed the cruise test sets after the finish (0x7978D0).
+    end_of_race_cruise_speed: f32,
     cornering_curvature: f32,
     st_ang_vel_factor: f32,
     st_angle_factor: f32,
@@ -1117,6 +1119,9 @@ pub struct Faults {
     retirement_speed: f32,
     /// rtStoppedSpeed (cfg+0x4F0, built-in 0.5).
     stopped_speed: f32,
+    /// coSpinSpeed (cfg+0xB94, built-in 1.6 rad/s): the spun test's
+    /// "spinning fast" yaw rate.
+    spin_speed: f32,
     damage_retirement_ratio: f32,
     /// coLetPassDistance (built-in 30) and coLetPassThrottleRatio.
     let_pass_distance: f32,
@@ -1191,6 +1196,17 @@ const BACKWARDS_BRAKE_SPEED: f32 = 0.5;
 const BRAKE_LINE_CANCEL_FACTOR: f32 = 0.8;
 const SLOW_SPEED: f32 = 3.;
 const MINIMUM_MOVING_SPEED: f32 = 1.;
+/// Stopping becomes Inactive below this speed (0x784CE0, .rdata 0xCBA1F0).
+const STOPPED_SPEED: f32 = 1e-4;
+/// Cruise behaviour score (0x78AAE0) and its first offset pick after
+/// activation (0x7836E0 timer +0x34).
+const CRUISE_SCORE: u8 = 3;
+const CRUISE_FIRST_PICK: f32 = 0.5;
+/// Start state S during the light countdown (row 161): the start controller
+/// at race manager +0xAF0 holds the field at S = 1 while the intro cameras
+/// run, then 0x404500 restores S = 0 for every car, so the field holds full
+/// throttle until the go (FIRST_CORNER_LIVE §22.3).
+pub const START_STATE_AT_LIGHTS: u8 = 0;
 /// Alongside gaps above this are "no car on that side" (0xCBD664 = 2000).
 const ALONGSIDE_EMPTY_GAP: f32 = 2000.;
 const SLIDE_LIFT_MIN_SPEED: f32 = 5.;
@@ -1255,6 +1271,7 @@ impl Parameters {
             ra_alone_on: d("raAloneDistanceOn")?,
             ra_alone_off: d("raAloneDistanceOff")?,
             ra_generate_time: d("raOffsetGenerateTime")?,
+            end_of_race_cruise_speed: v_or("endOfRaceCruiseSpeed", 40.),
             cornering_curvature: d("crMaxTrackCurvature")?,
             st_ang_vel_factor: v("stAngVelFactor")?,
             st_angle_factor: v("stAngleFactorMin")?,
@@ -1435,6 +1452,7 @@ impl Parameters {
                 crash_min_speed: v("crashMinSpeed")?,
                 retirement_speed: d("rtRetirementSpeed")?,
                 stopped_speed: d_or("rtStoppedSpeed", 0.5),
+                spin_speed: d_or("coSpinSpeed", 1.6),
                 damage_retirement_ratio: m("damage_retirement_ratio")?,
                 let_pass_distance: d_or("coLetPassDistance", 30.),
                 let_pass_throttle: d_or("coLetPassThrottleRatio", 0.8),
@@ -1600,6 +1618,10 @@ pub struct Other {
     /// 0, so the side checks that require state 0 (pass, follow, yield)
     /// treat AI cars differently from the player [V live; "human" is I].
     pub human: bool,
+    /// Record state 2: participant status 4, the extra "car %u" entries the
+    /// grid builder 0x603420 adds to a midnight touge (traffic) [I, strong].
+    /// The avoid exclusion 0x79A530 never counts such a car as racing.
+    pub traffic: bool,
 }
 
 impl Other {
@@ -1613,6 +1635,7 @@ impl Other {
             left: [pose[0], pose[1], pose[2]],
             extents,
             human: false,
+            traffic: false,
         }
     }
     /// The same record, marked as the human player's car (state 0).
@@ -1639,10 +1662,16 @@ impl Other {
     fn rear(&self) -> [f32; 3] {
         std::array::from_fn(|k| self.position[k] + self.forward[k] * self.extents.rear)
     }
-    /// Record state 2 (not racing) when the car moves against its nose [I].
-    fn backwards(&self) -> bool {
-        let v = [self.velocity[0], self.velocity[1], self.velocity[2]];
-        self.speed() > MINIMUM_MOVING_SPEED && dot3(v, self.forward) < 0.
+    /// Heading, car state +0xB0 (record +0xA0): the 3-D travel direction
+    /// velocity / |velocity| while the speed is above 0, else the forward
+    /// (0x402D20 @0x40324B) [V].
+    fn heading(&self) -> [f32; 3] {
+        let s = self.speed();
+        if s > 0. {
+            std::array::from_fn(|k| self.velocity[k] / s)
+        } else {
+            self.forward
+        }
     }
 }
 
@@ -2037,7 +2066,6 @@ fn contact_classify(own: &Other, rec: &Other, margin: f32) -> Option<u8> {
 #[derive(Clone, Copy, Debug)]
 struct ObstacleEntry {
     relative: [f32; 3],
-    #[allow(dead_code)]
     point: [f32; 3],
     other: usize,
     distance: f32,
@@ -2104,7 +2132,8 @@ fn path_obstacle_scan(
     let own_front: [f32; 3] = std::array::from_fn(|k| front[k] + buffer * fwd[k]);
     let own_rear: [f32; 3] = std::array::from_fn(|k| rear[k] - buffer * fwd[k]);
     let centre = own.position;
-    let heading = fwd;
+    // Own heading +0xB0: the travel direction, not flattened (§6).
+    let heading = own.heading();
     let cos_similar = (f64::from(cfg.similar_angle).cos() as f32).abs();
     let mut best_time = f32::MAX;
     for (index, rec) in others.iter().enumerate() {
@@ -2117,13 +2146,15 @@ fn path_obstacle_scan(
             continue;
         }
         let direction = if rec.speed() > cfg.stopped_speed {
-            horizontal(rec.forward)
+            rec.heading()
         } else {
             rec.forward
         };
         let hdot = dot3(direction, heading);
         let p = if hdot > cos_similar {
-            if rec.backwards() { rec.rear() } else { rec.front() }
+            // @0x78B8F3: the player's record (state 0) by its front point,
+            // every other car by its rear point.
+            if rec.human { rec.front() } else { rec.rear() }
         } else {
             rec.position
         };
@@ -2251,6 +2282,24 @@ pub enum Behaviour {
     Drift,
     /// The standing start (0x78A740, score 14 while active).
     RaceStart,
+    /// After the finish (vtable 0xCF8F04, score 3 while race_finished fires):
+    /// the racing line plus a slowly re-picked random offset.
+    Cruise,
+}
+
+/// AI racing state (the name-string state machine of
+/// docs/RESET_AND_RESPAWN_RESEARCH.md §9.1). PreLights and AtLights are the
+/// runners' grid hold; Crashed has no code reference and is never entered;
+/// Retire is entered only through race status +3, whose writer is not
+/// found, so the port does not model it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RacingState {
+    #[default]
+    Racing,
+    RaceComplete,
+    Cruise,
+    Stopping,
+    Inactive,
 }
 
 /// The car's place in the race, read by the drift test (test context +0x14
@@ -2430,7 +2479,8 @@ const NEXT_CORNER_DISTANCE: f32 = 20.;
 /// drv+0x3150): corner-speed scale A (+0x3154) and floor B (+0x3158), the
 /// backwards/yield flag (+0x316C), the engine-failure damage gate (+0x316D)
 /// with the engine damage value (own+0x11C), the per-wheel failure flags
-/// (car adapter +0x254) and a controlled-stop request.
+/// (car adapter +0x254) and `stop`, the stop test 0x77E7D0 fired for a
+/// reason outside the racing state (the original's invalid track view).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
     pub a: f32,
@@ -2487,12 +2537,24 @@ const MISTAKE_CANCEL_SPEED: f32 = 10.;
 const BRAKE_SPIN_EXCESS: [f32; 2] = [8., 12.];
 const POWEROUT_THROTTLE: f32 = 0.6;
 const POWEROUT_SPEED: f32 = 10.;
-/// lost_control: failed-wheel grip (0x776AB0), wobble rear grip, brake cap
-/// and wobble period (0x77CF10).
+/// lost_control: failed-wheel grip (0x776AB0, .rdata 0xCAFCD4), wobble brake
+/// cap (0xE4D0D8), period (0xE4D0B8), largest amplitude (0xCB1790) and the
+/// speed of the largest amplitude (0xE4D0E0) (0x77CF10).
 const FAILED_WHEEL_GRIP: f32 = 0.1;
-const WOBBLE_REAR_GRIP: f32 = 0.3;
 const WOBBLE_BRAKE_CAP: f32 = 0.15;
 const WOBBLE_PERIOD: f32 = 1.;
+const WOBBLE_MAX: f32 = 3.;
+const WOBBLE_FULL_SPEED: f32 = 40.;
+
+/// Wobble amplitude of 0x77CF10: `clamp(3 - 3(v - 40)/(v_rt - 40), 0, 3)`
+/// m, 3 m at 40 m/s and above, falling linearly to 0 at rtRetirementSpeed.
+fn wobble_amplitude(speed: f32, retirement_speed: f32) -> f32 {
+    let span = retirement_speed - WOBBLE_FULL_SPEED;
+    if span.abs() < f32::EPSILON {
+        return WOBBLE_MAX;
+    }
+    (WOBBLE_MAX - WOBBLE_MAX * (speed - WOBBLE_FULL_SPEED) / span).clamp(0., WOBBLE_MAX)
+}
 /// race_damaged: desired speed, throttle cap and side re-choice period (0x799FB0).
 const DAMAGED_SPEED: f32 = 50.;
 const DAMAGED_THROTTLE: f32 = 0.6;
@@ -2503,6 +2565,8 @@ const DAMAGED_PERIOD: f32 = 1.;
 #[derive(Clone, Copy, Default)]
 struct Failure {
     crash: bool,
+    /// Spin mode (+0x75): spun and spinning fast below crashMinSpeed.
+    spin: bool,
     wobble_timer: f32,
     wobble_offset: f32,
     side_timer: f32,
@@ -2778,16 +2842,27 @@ pub struct AiDriver {
     alongside_fired: bool,
     avoid: Avoid,
     spun: bool,
+    /// The spun test's +0xC: |yaw rate about the car's up axis| > coSpinSpeed.
+    spinning_fast: bool,
     recovery: Recovery,
     /// recover_tbone timer (+0x34).
     tbone: f32,
     /// Retire stuck timer: reference position, time and the sticky latch
     /// (test +0x20, +0x18, +0x14; 0x77E3B0).
     stuck: Option<([f32; 3], f32, bool)>,
-    /// The AI racing state is ai::RacingStateRetire (0x784870 leaves
-    /// RacingStateRacing on terminal damage); the stuck timer runs only in
-    /// RacingStateRacing (0x77E3B0 compares the state name with 0xE4CDA0).
-    retiring: bool,
+    /// AI racing state (§9.1); the stuck timer runs only in Racing
+    /// (0x77E3B0 compares the state name with 0xE4CDA0). Terminal damage
+    /// does not change it (Crashed 0x784870 is a dead state).
+    racing_state: RacingState,
+    /// Cruise behaviour offset and pick timer (+0x30, +0x34).
+    cruise: (f32, f32),
+    /// The car's race is finished (race status +2, set by the participant's
+    /// "Racing Over State" 0x5EA370), set before each update.
+    pub finished: bool,
+    /// RaceComplete leads to Cruise (true) or Stopping (+0x15C from the AI
+    /// manager's vfunc +0x2C, 0x78CED0). AUTHORED: what that vfunc reports
+    /// is not recovered; the port cruises.
+    pub cruise_after_finish: bool,
     lines: BrakeLineState,
     /// Published (slewed) packet: throttle, brake, steering.
     throttle: f32,
@@ -2980,10 +3055,14 @@ impl AiDriver {
             alongside_fired: false,
             avoid: Avoid::default(),
             spun: false,
+            spinning_fast: false,
             recovery: Recovery::default(),
             tbone: -1.,
             stuck: None,
-            retiring: false,
+            racing_state: RacingState::Racing,
+            cruise: (0., -1.),
+            finished: false,
+            cruise_after_finish: true,
             lines: BrakeLineState {
                 active: None,
                 target: 0.,
@@ -3020,10 +3099,24 @@ impl AiDriver {
         (self.random >> 8) as f32 / (1u32 << 24) as f32 * 2. - 1.
     }
 
+    /// Throttle while held on the grid by start state S (drv+0x3168, read by
+    /// 0x783180): S = 0 gives exactly 1.0, S = 1 gives 0 (the intro-camera
+    /// hold, with the force brake), S = 2/3 the cinematic pulses of
+    /// [`Self::grid_rev`]. A race start writes only 1 and 0: see
+    /// [`START_STATE_AT_LIGHTS`] (FIRST_CORNER_LIVE §22, row 161).
+    pub fn held_throttle(&mut self, state: u8, dt: f32) -> f32 {
+        if state == START_STATE_AT_LIGHTS {
+            self.rev = (state, false, 0.);
+            return 1.;
+        }
+        self.grid_rev(state, dt)
+    }
+
     /// Throttle while held on the grid (0x775BF0): random on/off pulses.
     /// State 3: on 0.20..0.48 s, off 0.01..0.70 s; state 2: on 0.08..0.18 s,
-    /// off 0.60..1.15 s (.rdata constants); other states give 0. Which start
-    /// state applies when is not recovered; the random stream is authored.
+    /// off 0.60..1.15 s (.rdata constants); other states give 0. Only the
+    /// cinematic cameras write S = 2/3 (one featured car, or the race-target
+    /// shot 0x59D050); no race start does. The random stream is authored.
     pub fn grid_rev(&mut self, state: u8, dt: f32) -> f32 {
         let ranges = match state {
             3 => [[0.2, 0.48], [0.01, 0.7]],
@@ -3112,6 +3205,19 @@ impl AiDriver {
         } else {
             0.
         };
+        // Racing-state transition (slot 4 of the state vtables, §9.1): one
+        // step per tick.
+        self.racing_state = match self.racing_state {
+            RacingState::Racing if self.finished => RacingState::RaceComplete,
+            RacingState::RaceComplete if self.cruise_after_finish => RacingState::Cruise,
+            RacingState::RaceComplete => RacingState::Stopping,
+            RacingState::Stopping if speed < STOPPED_SPEED => RacingState::Inactive,
+            state => state,
+        };
+        let finished = self.racing_state != RacingState::Racing;
+        let stop_fired = self.stop_fired();
+        // Cruise test 0x77E060 (type 4): every post-finish state but Inactive.
+        let cruise_fired = finished && self.racing_state != RacingState::Inactive;
 
         // Line choice (0x794870): before the start line (race progress
         // negative) the `start` kind, after it the `drift` kind when the drift
@@ -3203,7 +3309,7 @@ impl AiDriver {
             box_corners(r, 0.)
                 .iter()
                 .any(|&c| dot3(horizontal(sub(c, own_rear)), f) > cone)
-                .then_some((*r, e.distance))
+                .then_some((*r, e))
         });
         let candidate = scan_target.map(|(r, _)| r);
         if let Some(r) = candidate {
@@ -3211,7 +3317,9 @@ impl AiDriver {
             let w = own.half_width() + r.half_width();
             let lat = dot3(sub(r.position, position), right_vec);
             let (gap_r, gap_l) = (lat - w, -lat - w);
-            let same = dot3(f, horizontal(r.forward));
+            // Own heading +0xB0 against the record's +0xA0 (travel directions).
+            let own_heading = own.heading();
+            let same = dot3(own_heading, r.heading());
             let closing = speed - r.speed();
             if same > tr.pass_angle.cos().abs() && (gap_r > tr.buffer || gap_l > tr.buffer) {
                 let allowed = remap(
@@ -3237,12 +3345,20 @@ impl AiDriver {
             }
             if pass_vehicle.is_none() {
                 let similar = same > tr.similar_angle.cos().abs();
-                let dist = if similar {
-                    dot3(sub(r.rear(), own_front), f)
+                let (dist, closing) = if similar {
+                    (dot3(sub(r.rear(), own_front), own_heading), closing)
+                } else if let Some((_, e)) = scan_target {
+                    // 0x78FB5C: along the kept obstacle's relative velocity,
+                    // from the own (unbuffered) corner nearest the other car's
+                    // centre to the scan's hit point; closing = |relative|.
+                    let own_box = box_corners(&own, 0.);
+                    let k = nearest_order(r.position, &own_box)[0];
+                    (
+                        dot3(normalize(e.relative), sub(e.point, own_box[k])),
+                        dot3(e.relative, e.relative).sqrt(),
+                    )
                 } else {
-                    // [I] The path-relative distance from the obstacle's
-                    // nearest corner is the scan's sweep distance.
-                    scan_target.map_or(0., |(_, distance)| distance)
+                    (0., closing)
                 };
                 let sep = remap(
                     closing,
@@ -3389,6 +3505,8 @@ impl AiDriver {
                 && (held_slip.abs() > SPUN_HOLD_SLIP
                     || view_heading.abs() > SPUN_HOLD_HEADING
                     || speed < SPUN_HOLD_SPEED));
+        let yaw_rate = dot3([view.angular[0], view.angular[1], view.angular[2]], up);
+        self.spinning_fast = yaw_rate.abs() > self.parameters.faults.spin_speed;
         // on_track (0x79B250): more than half the wheels inside the track-limit
         // chords of the view's link, which the gate progress 0x793F60 keeps
         // from the gate lines and the car's front point (car +0xF0, copied to
@@ -3443,13 +3561,20 @@ impl AiDriver {
             + usize::from(!on_track)
             + usize::from(obstruction && !on_track)
             + usize::from(frontal);
-        let recovery_score = if n == 0 { 0 } else { RECOVERY_SCORES[n - 1] };
+        // The recovery score is 0 while the stop test fires.
+        let recovery_score = if n == 0 || stop_fired {
+            0
+        } else {
+            RECOVERY_SCORES[n - 1]
+        };
         let faults = self.fault_scores(speed);
         let (retire_behaviour, retire_score) =
             self.retire_test(view.terminal, position, dt, speed, || {
                 others.iter().any(|o| {
                     let d = sub(o.position, position);
-                    !o.backwards() && dot3(d, d) < rs.rt_player_distance_sq
+                    // 0x77E3B0: only a state-0 record (the player's car)
+                    // within rtPlayerDistance holds the retire back.
+                    o.human && dot3(d, d) < rs.rt_player_distance_sq
                 })
             });
 
@@ -3467,7 +3592,7 @@ impl AiDriver {
             let (_, r_direction, _, _) = data.line.at(r_arc);
             let wrong_way = r_direction.map(|x| -x);
             let racing = r.speed() >= rs.av_min_racing_speed
-                && !r.backwards()
+                && !r.traffic
                 && dot2(f, horizontal(r.forward)) >= 0.
                 && dot2(horizontal(r.forward), wrong_way).clamp(-1., 1.).acos()
                     > rs.av_max_racing_angle;
@@ -3602,6 +3727,11 @@ impl AiDriver {
                     0
                 },
             ),
+            // race_finished 0x77EC80 (type 16) fires in every post-finish state.
+            (
+                Behaviour::Cruise,
+                if finished { CRUISE_SCORE } else { 0 },
+            ),
             (Behaviour::Race, 1),
         ];
         let next = scores
@@ -3649,6 +3779,9 @@ impl AiDriver {
                     self.activate_failure(next, speed)
                 }
                 Behaviour::Retire => self.failure.point = false,
+                // Activate 0x7836E0: the planned offset stays, the first
+                // pick follows after 0.5 s.
+                Behaviour::Cruise => self.cruise = (self.offset, CRUISE_FIRST_PICK),
                 _ => {}
             }
         }
@@ -3682,6 +3815,16 @@ impl AiDriver {
             grip: [p.faults.racing_grip; 4],
             brake_cap: 1.,
         };
+        // Common setup: the stop test forces the brake for every behaviour
+        // and holds the steering below minimumMovingSpeed; the cruise test
+        // sets the desired speed to endOfRaceCruiseSpeed.
+        if stop_fired {
+            request.force_brake = true;
+            request.no_steer = speed < MINIMUM_MOVING_SPEED;
+        }
+        if cruise_fired {
+            request.desired_speed = p.end_of_race_cruise_speed;
+        }
         let corner =
             clamp01((self.curvature.abs() - tr.ov_corner[0]) / (tr.ov_corner[1] - tr.ov_corner[0]));
         // Request +0xC8: drift mode (set by the drift drive).
@@ -3730,6 +3873,25 @@ impl AiDriver {
                 if self.let_pass(others, own_rear, f) {
                     request.throttle_cap = p.throttle_confidence * p.faults.let_pass_throttle;
                 }
+            }
+            Behaviour::Cruise => {
+                // Drive 0x783660 with the offset picker 0x77C920: every
+                // raOffsetGenerateTime a uniform offset within
+                // deviation_from_racing_line_large, merged at
+                // raOffsetMergeFactor inside the track limits.
+                request.throttle_cap = 1.;
+                request.merge = p.ra_merge;
+                request.track_limits = true;
+                if self.cruise.1 < 0. {
+                    self.cruise.0 = if p.deviation_large > 0. {
+                        self.uniform() * p.deviation_large
+                    } else {
+                        0.
+                    };
+                    self.cruise.1 = p.ra_generate_time;
+                }
+                request.desired_offset = self.cruise.0;
+                self.cruise.1 -= dt;
             }
             Behaviour::RaceStart => {
                 // Drive 0x78A740. Below slowSpeed the request offset is our
@@ -4720,6 +4882,16 @@ impl AiDriver {
         }
     }
 
+    /// Stop test 0x77E7D0 (type 2): RaceComplete, Stopping and Inactive
+    /// (not Cruise), or the race manager's stop input.
+    fn stop_fired(&self) -> bool {
+        self.pace.stop
+            || matches!(
+                self.racing_state,
+                RacingState::RaceComplete | RacingState::Stopping | RacingState::Inactive
+            )
+    }
+
     /// The retire test 0x784560 with its stuck timer 0x77E3B0 and score
     /// 0x78B300: the retire drive branch and its score for this tick.
     /// `racer_near` tells whether a racing car is within
@@ -4733,19 +4905,13 @@ impl AiDriver {
         racer_near: impl FnOnce() -> bool,
     ) -> (Behaviour, u8) {
         let rs = &self.parameters.rescue;
-        // Racing-state transition 0x784870: terminal damage (car state
-        // +0xE3) moves the AI from RacingStateRacing to RacingStateRetire;
-        // no transition leads back [I].
-        if terminal {
-            self.retiring = true;
-        }
         // retire stuck timer (0x77E3B0): outside RacingStateRacing, or after
         // moving rtStuckDistanceSq (5 m), the reference, timer and latch
         // reset. After rtStuckTime (20 s) the latch +0x14 and the test's
         // fired flag +8 are set unless a racing record (+0xFC == 0) is within
         // rtPlayerDistanceSq (100 m); then neither is touched, so a latch set
         // earlier stays while the test does not fire.
-        let moved = self.retiring
+        let moved = self.racing_state != RacingState::Racing
             || self.stuck.is_none_or(|(reference, _, _)| {
                 let d = sub(position, reference);
                 dot3(d, d) >= rs.rt_stuck_distance_sq
@@ -4784,19 +4950,27 @@ impl AiDriver {
     }
 
     /// Scores of lost_control (21), controlled_stop (20), the retire
-    /// failure/damage branch (10) and race_damaged (9). The damage tests run
-    /// only with the engine-failure gate drv+0x316D (§2.8). The spun-and-fast
-    /// lost_control branch is not ported (coSpinSpeed's default is not recovered).
+    /// failure/damage branch (10) and race_damaged (9). controlled_stop
+    /// (0x78AA50) scores only when the stop test fired and the car is below
+    /// minimumMovingSpeed (its +0xC). The damage tests run
+    /// only with the engine-failure gate drv+0x316D (§2.8). lost_control
+    /// (0x78B180) also scores when the spun test fired and the car spins
+    /// faster than coSpinSpeed.
     fn fault_scores(&self, speed: f32) -> [u8; 4] {
         let f = &self.parameters.faults;
         let pace = &self.pace;
         let failed = pace.failures.iter().any(|&x| x);
-        let lost = failed && speed > f.retirement_speed + 5.;
+        let lost =
+            (failed && speed > f.retirement_speed + 5.) || (self.spun && self.spinning_fast);
         let retire = failed || (pace.damage_gate && pace.damage > f.damage_retirement_ratio);
         let damaged = pace.damage_gate && pace.damage >= 0.5;
         [
             if lost { 21 } else { 0 },
-            if pace.stop { 20 } else { 0 },
+            if self.stop_fired() && speed < MINIMUM_MOVING_SPEED {
+                20
+            } else {
+                0
+            },
             if retire { 10 } else { 0 },
             if damaged { 9 } else { 0 },
         ]
@@ -4888,6 +5062,7 @@ impl AiDriver {
         match behaviour {
             Behaviour::LostControl => {
                 self.failure.crash = speed > self.parameters.faults.crash_min_speed;
+                self.failure.spin = !self.failure.crash && self.spun && self.spinning_fast;
                 self.failure.wobble_timer = 0.;
             }
             _ => {
@@ -4918,9 +5093,9 @@ impl AiDriver {
     /// Drives of lost_control (0x776B80), controlled_stop (0x78AA90),
     /// race_damaged (0x799FB0) and the retire failure branch (0x79A090).
     /// AUTHORED where not recovered: the crash PID, spin/flip angles and
-    /// inertia factor are not ported (normal steering, no flip); the wobble
-    /// amplitude is deviation_from_racing_line_large; the retire point is the
-    /// nearer track limit, where the car stops.
+    /// inertia factor are not ported (normal steering, no flip), nor the
+    /// wobble's speed-scheduled PID gains; the retire point is the nearer
+    /// track limit, where the car stops.
     fn drive_failure(
         &mut self,
         data: &AiData,
@@ -4942,18 +5117,30 @@ impl AiDriver {
                     f.crash_front_grip,
                 ];
             }
+            Behaviour::LostControl if self.failure.spin => {
+                // Spin mode: normal grips and the reverse request.
+                request.grip = [1.; 4];
+                request.reverse = true;
+            }
             Behaviour::LostControl => {
+                // Wobble 0x77CF10 at rtRetirementSpeed; the grip slots of the
+                // activation 0x776AB0: the first failed wheel 0.1, the rest
+                // 1.0 (failure bytes RL, RR, FL, FR in the port's grip order).
                 request.desired_speed = f.retirement_speed;
                 request.brake_to_speed = true;
                 request.brake_cap = WOBBLE_BRAKE_CAP;
                 self.failure.wobble_timer -= dt;
                 if self.failure.wobble_timer <= 0. {
                     self.failure.wobble_timer = WOBBLE_PERIOD;
-                    self.failure.wobble_offset = self.uniform() * self.parameters.deviation_large;
+                    let amplitude = wobble_amplitude(speed, f.retirement_speed);
+                    self.failure.wobble_offset = self.uniform() * amplitude;
                 }
                 request.desired_offset = self.failure.wobble_offset;
-                request.grip[0] = WOBBLE_REAR_GRIP;
-                request.grip[1] = WOBBLE_REAR_GRIP;
+                request.merge = f32::MAX;
+                request.grip = [1.; 4];
+                if let Some(w) = self.pace.failures.iter().position(|&x| x) {
+                    request.grip[w] = FAILED_WHEEL_GRIP;
+                }
             }
             Behaviour::ControlledStop => {
                 request.force_brake = true;
@@ -5026,8 +5213,8 @@ impl AiDriver {
     /// Mistake slot update 0x787620: a new brake line clears active types
     /// 0-3/6 and may draw a random mistake (only with generateMistakes, false
     /// in shipped data); timers; then the grip overrides of the active type.
-    /// AUTHORED: a failed wheel (blow_tyre) keeps grip 0.1, standing in for
-    /// the vehicle's failed-wheel parameter, which the port does not model.
+    /// A failed wheel keeps its grip outside lost_control: the 0.1 cut is
+    /// only lost_control's (0x776AB0), retire drives on normal grips.
     fn mistake_update(&mut self, line: usize, dt: f32, grip: &mut [f32; 4]) {
         let f = self.parameters.faults.clone();
         if self.mistake.line != Some(line) {
@@ -5036,7 +5223,11 @@ impl AiDriver {
             {
                 self.mistake.active = None;
             }
-            if f.generate && self.mistake.pending.is_none() {
+            // req+0xB4 = generateMistakes unless race_finished fired.
+            if f.generate
+                && self.racing_state == RacingState::Racing
+                && self.mistake.pending.is_none()
+            {
                 self.mistake.counter += 1;
                 if self.mistake.counter > f.lines_before && self.unit() <= f.probability {
                     let r = self.unit();
@@ -5066,11 +5257,6 @@ impl AiDriver {
                 grip[self.mistake.wheel] = f.lock_grip;
             }
             _ => {}
-        }
-        for (g, &failed) in grip.iter_mut().zip(&self.pace.failures) {
-            if failed {
-                *g = g.min(FAILED_WHEEL_GRIP);
-            }
         }
     }
 }
@@ -5264,6 +5450,33 @@ mod tests {
     }
 
     #[test]
+    fn held_throttle_is_full_for_every_start_lights_length() {
+        let Some(root) = std::env::var_os("GRID_GAME_ROOT") else {
+            return;
+        };
+        let data = AiData::load(
+            Path::new(&root),
+            "tracks/europe/donington/route_0",
+            "touring",
+            "lac",
+        )
+        .unwrap();
+        let mut driver = AiDriver::new(
+            Parameters::new(&data, NORMAL_DIFFICULTY, |_| 1.).unwrap(),
+            7,
+        );
+        let dt = crate::source_vehicle::DELTA;
+        // Start lights of 2.0 s (Yokohama), 4.0 s (Donington) and 5.0 s.
+        for seconds in [2., 4., 5.] {
+            for _ in 0..(seconds / dt).ceil() as usize {
+                assert_eq!(driver.held_throttle(START_STATE_AT_LIGHTS, dt), 1.);
+            }
+            // The intro hold (S = 1) gives no throttle.
+            assert_eq!(driver.held_throttle(1, dt), 0.);
+        }
+    }
+
+    #[test]
     fn grid_rev_pulses_stay_within_shipped_ranges() {
         let Some(root) = std::env::var_os("GRID_GAME_ROOT") else {
             return;
@@ -5390,11 +5603,12 @@ mod tests {
         assert_eq!(d.mistake().0, Some(BRAKE_SPIN));
         d.mistake_update(line, 0.2, &mut [1.; 4]);
         assert_eq!(d.mistake().0, None);
-        // A failed wheel keeps grip 0.1; corner speed scale and floor.
+        // A failed wheel keeps its grip outside lost_control (the 0.1 cut is
+        // lost_control's own); corner speed scale and floor.
         d.pace.failures[3] = true;
         let mut grip = [1.; 4];
         d.mistake_update(line, 0.016, &mut grip);
-        assert_eq!(grip, [1., 1., 1., 0.1]);
+        assert_eq!(grip, [1.; 4]);
         assert_eq!(d.corner_speed_ratio(0.6454), 0.6454);
         d.pace.a = 1.1;
         assert_eq!(d.corner_speed_ratio(0.5), 1.1 * 0.5);
@@ -5411,6 +5625,22 @@ mod tests {
         assert_eq!(d.fault_scores(25.), [0, 0, 10, 9]);
         d.pace.damage = 0.5;
         assert_eq!(d.fault_scores(25.), [0, 0, 0, 9]);
+        // lost_control's spun-and-fast branch, at any speed.
+        d.pace.damage = 0.;
+        d.spun = true;
+        d.spinning_fast = true;
+        assert_eq!(d.fault_scores(5.), [21, 0, 0, 0]);
+        d.spinning_fast = false;
+        assert_eq!(d.fault_scores(5.), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn wobble_amplitude_falls_from_forty_to_the_retirement_speed() {
+        assert_eq!(wobble_amplitude(15., 15.), 0.);
+        assert!((wobble_amplitude(30., 15.) - 1.8).abs() < 1e-5);
+        assert_eq!(wobble_amplitude(40., 15.), 3.);
+        assert_eq!(wobble_amplitude(60., 15.), 3.);
+        assert_eq!(wobble_amplitude(10., 15.), 0.);
     }
 
     #[test]
@@ -5467,13 +5697,15 @@ mod tests {
         d.retire_test(false, [5.1, 0., 0.], tick, 0., || false);
         assert_eq!(d.stuck, Some(([5.1, 0., 0.], 0., false)));
 
-        // Terminal damage: RacingStateRetire, score 23, stop on the spot;
-        // the stuck timer no longer runs.
+        // Terminal damage: score 23, stop on the spot; the racing state
+        // stays Racing (Crashed is a dead state, §9.1).
         assert_eq!(
-            d.retire_test(true, at, tick, 30., || unreachable!()),
+            d.retire_test(true, at, tick, 30., || false),
             (Behaviour::Retire, RETIRE_STUCK_SCORE)
         );
-        assert!(d.retiring);
+        assert_eq!(d.racing_state, RacingState::Racing);
+        // After the finish the stuck timer no longer runs.
+        d.racing_state = RacingState::Stopping;
         for _ in 0..100 {
             d.retire_test(false, at, tick, 0., || unreachable!());
         }
@@ -5668,6 +5900,7 @@ mod tests {
             left: [1., 0., 0.],
             extents,
             human: false,
+            traffic: false,
         };
         let own = car([0.; 3], long);
         assert_eq!(own.front(), [0., 0., 2.]);
@@ -5688,6 +5921,7 @@ mod tests {
                 rear: -2.,
             },
             human,
+            traffic: false,
         };
         let ai = car(2, false);
         let slots = |strict| [Some((0.5, strict, ai)), None];
@@ -5737,6 +5971,7 @@ mod tests {
             left: [1., 0., 0.],
             extents,
             human: false,
+            traffic: false,
         };
         let own = car(0, 0., 0., 20.);
         let cfg = ScanConfig {
@@ -5780,6 +6015,7 @@ mod tests {
             left: [1., 0., 0.],
             extents,
             human: false,
+            traffic: false,
         };
         let own = car(0, 0., 0.);
         // 1 ahead (gap 5), 2 far ahead, 3 behind in lane, 4 far behind,
@@ -5825,6 +6061,7 @@ mod tests {
                 rear: -2.24,
             },
             human: false,
+            traffic: false,
         };
         let own = car([0.; 3], [0., 0., 1.]);
         // Other car's rear overlapping our nose, offset 0.3 m to our left (the

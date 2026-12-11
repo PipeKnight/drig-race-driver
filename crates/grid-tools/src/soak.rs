@@ -1050,6 +1050,10 @@ impl Session {
                 let gate = &route_gates.gates[0];
                 std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5)
             };
+            let classes = crate::series::lemans_sort_orders(
+                root,
+                std::iter::once(runtime.car()).chain(multi.cars.iter().skip(1).map(|c| c.car())),
+            );
             let mut race = Race {
                 multi,
                 drivers,
@@ -1072,7 +1076,8 @@ impl Session {
                         .collect(),
                     0x5eed,
                 )
-                .with_progress(&ai.line, &route_gates, &[]),
+                .with_progress(&ai.line, &route_gates, &[])
+                .with_classes(&ai.line, classes, &[]),
             };
             let positions = race.positions(&runtime);
             race.pacing.reset(&ai.line, &positions);
@@ -1159,15 +1164,6 @@ impl Session {
                 .enumerate()
                 .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
                 .collect();
-            // Gentle blips first, hard revving in the second half of the countdown.
-            let rev_state = match self.countdown.as_ref().map(State::phase) {
-                Some(Phase::Countdown(left))
-                    if f64::from(*left) * f64::from(DELTA) > self.start_sequence / 2. =>
-                {
-                    2
-                }
-                _ => 3,
-            };
             // The app's race manager (no standings here: retired cars stop racing).
             if !held {
                 let racing: Vec<bool> = (0..race.multi.cars.len())
@@ -1189,7 +1185,7 @@ impl Session {
                 let car = &race.multi.cars[i + 1];
                 all.push(if held {
                     Controls {
-                        throttle: driver.grid_rev(rev_state, DELTA),
+                        throttle: driver.held_throttle(crate::ai_driver::START_STATE_AT_LIGHTS, DELTA),
                         handbrake: true,
                         ..Default::default()
                     }

@@ -11,12 +11,15 @@
 //! The manager needs a reference car (the human player). Without one nothing
 //! is computed and no vehicle field is written, so AI-only runs are unchanged.
 //!
-//! AUTHORED where not recovered: race distance is the distance along the AI
-//! racing line (the original uses the progress track); the choreographer
-//! RNG is a seeded MT19937 (the original uses the
-//! game's global instance, whose stream depends on everything else that
-//! draws from it); the conveyor runs in a single-class field (the live
-//! Touring race showed one car at A = 1.1); places are 0-based.
+//! Race distance is progress-track metres when [`Field::with_progress`] maps
+//! it, as in the original. The conveyor and the `fast_higher_classes` floor
+//! follow the cars' Le Mans classes ([`Field::with_classes`], 0x403D80).
+//!
+//! AUTHORED where not recovered: the choreographer RNG is a seeded MT19937
+//! (the original uses the game's global instance, whose stream depends on
+//! everything else that draws from it); places are 0-based [I strong]; the
+//! team-mate conveyor slots (state 5) and team-mate yield are not ported
+//! (the port has no teams).
 use crate::ai_driver::{AiDriver, Line, NORMAL_DIFFICULTY};
 use grid_formats::{
     ai::{self, EventKind},
@@ -434,6 +437,9 @@ pub struct Field {
     triggers: Vec<TriggerState>,
     running: Option<Running>,
     slots: Vec<Slot>,
+    /// Per car `vehicle_class.lemans_sort_order` (drv+0x2E58; LMP1 1, LMP2
+    /// 2, GT1 3, GT2 4, others 0); empty = unclassed.
+    classes: Vec<i32>,
     /// Diagnostics of the last tick (events, conveyor changes).
     pub log: Vec<String>,
     /// The choreographer messages of the last tick.
@@ -526,6 +532,31 @@ impl Metric {
 fn wrap(delta: f64, length: f64) -> f64 {
     (delta + length / 2.).rem_euclid(length) - length / 2.
 }
+/// Least conveyor sleep distance: the threshold 0x4027B0 draws
+/// uniform(+0xC, +0x10) of the conveyor record, and +0xC is 1.0 (0xCAF888).
+const MIN_SLEEP_DISTANCE: f32 = 1.;
+
+/// 0x403D80: every one of the `n` cars has a Le Mans class 1..4.
+fn fully_classed(classes: &[i32], n: usize) -> bool {
+    n > 0 && classes.len() >= n && classes[..n].iter().all(|c| (1..=4).contains(c))
+}
+
+/// The `fast_higher_classes` floor of 0x404C90: in a fully classed field,
+/// `car` is of a faster class (lower sort order) than `reference`.
+fn faster_class(classes: &[i32], n: usize, car: usize, reference: usize) -> bool {
+    fully_classed(classes, n) && classes[car] < classes[reference]
+}
+
+/// Runner step 3 of 0x408E50: an event still pending (state 1) is aborted
+/// unless this tick selects the same event on the same car again, which
+/// includes a tick without any selection.
+fn runner_aborts(
+    pending: Option<(u8, (usize, usize, usize))>,
+    selection: Option<(usize, usize, usize)>,
+) -> bool {
+    matches!(pending, Some((1, key)) if selection != Some(key))
+}
+
 fn speed(v: [f32; 4]) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
@@ -561,11 +592,23 @@ impl Field {
             triggers: Vec::new(),
             running: None,
             slots: Vec::new(),
+            classes: Vec::new(),
             log: Vec::new(),
             messages: Vec::new(),
         };
         field.reset(line, positions);
         field
+    }
+
+    /// The same field with each car's Le Mans class (`lemans_sort_order`,
+    /// [`crate::series::lemans_class`]). A fully classed field (every car in
+    /// 1..4) runs no conveyor, and with `fast_higher_classes` a car of a
+    /// faster class than the reference keeps the corner-speed floor B = 1.
+    /// Records are rebuilt as at race start.
+    pub fn with_classes(mut self, line: &Line, classes: Vec<i32>, positions: &[[f32; 3]]) -> Self {
+        self.classes = classes;
+        self.reset(line, positions);
+        self
     }
 
     /// The same field measuring race distance on the progress track, as the
@@ -675,12 +718,14 @@ impl Field {
             .collect();
         self.slots.clear();
         // Conveyor start (0x407940): one front-third car will drop back, one
-        // back-third car will push forward.
+        // back-third car will push forward; not in a fully classed field
+        // (0x403D80).
         if let Some(c) = self
             .manager_on()
             .then(|| self.data.choreographer.conveyor.clone())
             .flatten()
             && n >= c.min_grid_size as usize
+            && !fully_classed(&self.classes, n)
         {
             let n = n as i64;
             let back = self.rng.int(0, n / 3);
@@ -692,7 +737,7 @@ impl Field {
                     .find(|&i| self.records[i].grid as i64 == g)
                 {
                     let threshold = self.records[car].distance
-                        + f64::from(self.rng.uniform(0., c.max_sleep_distance));
+                        + f64::from(self.rng.uniform(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
                     self.slots.push(Slot {
                         car,
                         state,
@@ -910,7 +955,7 @@ impl Field {
                 2 | 4 => {
                     s.state = if s.state == 2 { 3 } else { 1 };
                     s.threshold = self.records[car].distance
-                        + f64::from(self.rng.uniform(0., c.max_sleep_distance));
+                        + f64::from(self.rng.uniform(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
                     self.log.push(format!(
                         "conveyor car={car} state={} place={p} threshold={:.0}",
                         s.state, s.threshold
@@ -955,10 +1000,14 @@ impl Field {
             let Some(driver) = car.driver.as_deref().filter(|_| i != self.reference) else {
                 continue;
             };
+            let faster = m.fast_higher_classes
+                && faster_class(&self.classes, cars.len(), i, self.reference);
             let r = &mut self.records[i];
             let d = r.distance as f32;
             if reference < d && d < m.race_start_distance[0] {
                 r.power = m.race_start_factor[0];
+                r.b = 1.;
+            } else if faster {
                 r.b = 1.;
             }
             r.grip = grip_factor(
@@ -1063,22 +1112,27 @@ impl Field {
                 break;
             }
         }
-        // Runner.
-        match (self.running, selection) {
-            (None, Some(s)) => self.start(cars, s),
-            (Some(r), Some(s)) if r.state == 1 && (r.trigger, r.event, r.car) != s => {
-                if let EventKind::Mistake { .. } = chor.events[r.event].kind
-                    && let Some(d) = cars[r.car].driver.as_deref_mut()
-                {
-                    d.disarm_mistake();
-                }
-                self.log.push(format!(
-                    "event={} car={} aborted",
-                    chor.events[r.event].name, r.car
-                ));
-                self.start(cars, s);
+        // Runner: a pending (state 1) event is aborted when this tick selects
+        // another event or none (0x408E50).
+        let pending = self.running.map(|r| (r.state, (r.trigger, r.event, r.car)));
+        if runner_aborts(pending, selection)
+            && let Some(r) = self.running
+        {
+            if let EventKind::Mistake { .. } = chor.events[r.event].kind
+                && let Some(d) = cars[r.car].driver.as_deref_mut()
+            {
+                d.disarm_mistake();
             }
-            _ => {}
+            self.log.push(format!(
+                "event={} car={} aborted",
+                chor.events[r.event].name, r.car
+            ));
+            self.running = None;
+        }
+        if self.running.is_none()
+            && let Some(s) = selection
+        {
+            self.start(cars, s);
         }
         let Some(mut r) = self.running else {
             return;
@@ -1272,6 +1326,35 @@ mod tests {
         assert_eq!(torque_factor(0.05), 0.1);
         assert_eq!(torque_factor(2.5), 2.);
         assert_eq!(torque_factor(1.05 * 1.2), 1.05 * 1.2);
+    }
+
+    #[test]
+    fn conveyor_class_gate_and_fast_higher_classes() {
+        // Unclassed (no data, or any class-0 car): conveyor on, no class floor.
+        assert!(!fully_classed(&[], 4));
+        assert!(!fully_classed(&[0, 0, 0, 0], 4));
+        assert!(!fully_classed(&[1, 2, 0, 4], 4));
+        // Le Mans field: every car in LMP1..GT2.
+        assert!(fully_classed(&[1, 2, 3, 4], 4));
+        assert!(!fully_classed(&[1, 2, 3, 5], 4));
+        let le_mans = [3, 1, 2, 3, 4];
+        assert!(faster_class(&le_mans, 5, 1, 0));
+        assert!(faster_class(&le_mans, 5, 2, 0));
+        assert!(!faster_class(&le_mans, 5, 3, 0), "same class");
+        assert!(!faster_class(&le_mans, 5, 4, 0), "slower class");
+        assert!(!faster_class(&[0, 1, 2], 3, 1, 0), "not fully classed");
+    }
+
+    #[test]
+    fn runner_aborts_a_pending_event_without_the_same_selection() {
+        let key = (1, 2, 3);
+        assert!(!runner_aborts(None, Some(key)));
+        assert!(!runner_aborts(Some((1, key)), Some(key)));
+        assert!(runner_aborts(Some((1, key)), Some((1, 2, 4))));
+        assert!(runner_aborts(Some((1, key)), None), "no selection aborts too");
+        // An executing (3) event is never aborted.
+        assert!(!runner_aborts(Some((3, key)), None));
+        assert!(!runner_aborts(Some((3, key)), Some((0, 0, 0))));
     }
 
     #[test]

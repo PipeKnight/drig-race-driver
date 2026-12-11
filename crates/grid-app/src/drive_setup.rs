@@ -274,7 +274,16 @@ pub(crate) fn start_driving(
                 mistakes,
                 0x5eed,
             )
-            .with_progress(&ai.line, &progress, &positions);
+            .with_progress(&ai.line, &progress, &positions)
+            .with_classes(
+                &ai.line,
+                grid_tools::series::lemans_sort_orders(
+                    root,
+                    std::iter::once(runtime.car())
+                        .chain(multi.cars.iter().skip(1).map(|c| c.car())),
+                ),
+                &positions,
+            );
             let names = std::iter::once("You".to_string())
                 .chain((1..=n).map(|i| {
                     opponent_names

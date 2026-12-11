@@ -325,6 +325,15 @@ Inputs: `h = |view+0x64|` (heading error to the planned look-ahead target).
 - controlled_stop (score 20 when fired and slow) holds the car: force brake, req+0x98 =
   view+0xE0, no-steer.
 - The recovery score is 0 while stop fires.
+- Trigger, row 39 (corrected state list, docs/RESET_AND_RESPAWN_RESEARCH.md §9.1/§9.5) [V]:
+  - controlled_stop score 0x78AA50 returns 20 only when the stop test fired **and** +0xC
+    (slow).
+  - Its drive 0x78AA90 sets req+0xA5 = 1, req+0x98 = view+0xE0 (planned offset), and
+    req+0xA6 = 1 when +0xC.
+  - So outside an invalid view, controlled_stop runs only after the finish or retirement:
+    in RaceComplete, Retire, Stopping or Inactive, once below minimumMovingSpeed. It is
+    never in Cruise.
+  - In the port, `Pace.stop` is never set: the drive matches, but the trigger is missing.
 
 ### 3.3 collided_obstruction 0x776FE0 (type 10) [V]
 
@@ -638,11 +647,35 @@ obstruction contact) or something higher wins.
     crashFront/RearGrip, spin/flip angles, req+0xD0 flip;
   - spin mode → grip multipliers 1.0 and **req+0xAF = 1** (reverse request while spinning);
   - otherwise 0x77CF10: desired speed rtRetirementSpeed with brake-to-speed, brake cap 0.15,
-    speed-scheduled PID, random lateral wobble every 1 s, rear grip 0.3.
+    speed-scheduled PID, random lateral wobble every 1 s. It writes no grips: the
+    earlier "rear grip 0.3" has no source in 0x77CF10 and is no longer ported
+    (AI_MISTAKES_PACING_RESEARCH §2.9).
   - Then it writes the request grip multipliers +0xB8..+0xC4.
 
 Not a recovery from real loss of control (apart from the spin-mode reverse request). Out
 of scope for the port's recovery work.
+
+### 4.5 cruise (vtable 0xCF8F04, score 3) — after the finish [V]
+
+- Score 0x78AAE0 = 3 when the race_finished test 0x77EC80 (type 16) fired. That test fires
+  in RaceComplete, Retire, Cruise, Stopping and Inactive.
+- Activate 0x7836E0: timer +0x34 = 0.5 s; track limits 3/4; planned offset = current lateral.
+- Drive 0x783660:
+  - req+0x7C (throttle cap) = 1.0;
+  - req+0x9C = raOffsetMergeFactor (cfg+0x5CC, 1.0);
+  - track limits 3/4 (conditional);
+  - then the offset picker 0x77C920.
+- 0x77C920, when the timer +0x34 drops below 0:
+  - +0x30 = 0. If the ctx+0x28 deviation record +0x10 (deviation_from_racing_line_large; the
+    race drive 0x78A594 uses +0x14 _small when alone) has a value +8 > 0, then +0x30 = a
+    uniform random value in [−w, w] (RNG 0xA683B0 on ctx+0xC);
+  - the timer = raOffsetGenerateTime (cfg+0x608; 5.0, 2.0 for a second driver type).
+- 0x77C920, every tick: req+0x98 = +0x30; the timer −= dt (ctx+0x40).
+- Common setup 0x7978D0: the cruise test 0x77E060 (type 4) sets req+0x84 =
+  endOfRaceCruiseSpeed (vehicle cfg+0x680; built-in 40, stock 30).
+- Net effect: a finished car in cruise mode laps at that speed on the racing line, with a
+  random offset re-picked every few seconds, inside the track limits. Port plan in
+  docs/RESET_AND_RESPAWN_RESEARCH.md §9.5.
 
 ## 5. From req+0xAF to the car [V unless marked]
 
@@ -863,6 +896,8 @@ would be an AUTHORED deviation to label.
    0xE4CD50) and the retire stuck-reset mode 0xE4CDA0.~~ Resolved (F755): they are the AI
    racing states PreLights, RaceComplete, Retire, Stopping, Inactive and Racing
    (docs/RESET_AND_RESPAWN_RESEARCH.md §9.1).
+   - The §9.1 table was corrected for row 123: 0x784870 is Crashed (a dead state), 0x784A80
+     is Racing, and Retire → Stopping → Inactive.
 7. Corner order of the contact boxes relative to the left/right naming (types 1/2 are the
    two front corners either way).
 8. 0x78B070 (a copy of the recovery offset helper without the on-track branch) has no
@@ -883,6 +918,22 @@ would be an AUTHORED deviation to label.
    - Every step follows the decompiled scores (0x78AB20, 0x78B360) and the toggle
      (0x78EE70). Whether the original frees a car from this pose is open. Reproducing it
      would need a scripted pose in the original.
+
+10. Backlog row 39, status after the row-123/124 static pass:
+    - (a) The reverse consumer is answered: §5 item 8, 0x828670. The backlog text is stale.
+    - (b) Obstruction magnitude: no new evidence. The callback thresholds come from F302.
+      The magnitude scale stays [I].
+    - (c) The controlled_stop trigger is recovered (§3.2): the stop test in the
+      post-finish/retire states plus slow.
+    - (d) The retired car's braking phase exists in the original: retire drive force brake,
+      or the retire-point drive with the stopping brake 0x788A90. F755 ported it.
+      After a retire, the Retire → Stopping → Inactive states keep the stop test braking.
+11. Stopped cars as obstacles [V, row 124]:
+    - The path scan 0x78B560 skips a car only when both the own speed and the other car's
+      speed are ≤ avStoppedSpeed (cfg+0x8D8, 1.0), at 0x78B80F–0x78B82A.
+    - No scan or test filters by the other car's racing state.
+    - A wreck therefore stays a normal avoid/brake target (avStoppedTargetSpeed 30).
+      docs/RESET_AND_RESPAWN_RESEARCH.md §9.6.
 
 Live answers (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md), read-only trace of
 a 12-car race):

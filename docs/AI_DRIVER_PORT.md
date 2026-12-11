@@ -395,6 +395,10 @@ Without the table every car uses 1.0 as before.
     (.rdata constants read from the analysis image); other states give 0.
 - AUTHORED/[I]: state 2 in the first half of the countdown and state 3 in the second; authored
   random stream.
+- Superseded by the static reading in docs/FIRST_CORNER_LIVE.md §22. A race start writes
+  S = 1 (throttle 0, force brake) during the intro camera and S = 0 (throttle exactly 1.0,
+  no pulses) during the lights. States 2/3 come only from cinematic cameras. The port still
+  uses the authored 2/3 schedule (row 161); FIRST_CORNER_LIVE §22.4 gives the change.
 - Opponents rev on the handbrake and stay on their slots (look-back render at tick 240).
 - Unit test: pulse lengths stay within the shipped ranges.
 
@@ -566,16 +570,18 @@ Code:
 
 The manager needs a reference car (the human). Without one nothing is computed or written.
 
-1. Race distances along the AI racing line from the start-finish gate (AUTHORED; the original
-   uses the progress track). Places are 0-based by distance.
+1. Race distances along the progress track (F1249). Places are 0-based by distance.
 2. Choreographer, while the reference races:
    - reset: power and grip factor 1, B 0, backwards off; A persists;
-   - conveyor (fields of 6 or more): one front-third car sleeps U(0, 1000) m, then has power
+   - conveyor (fields of min_grid_size or more, and not when every car has a Le Mans class
+     1..4 from the database `lemans_sort_order`, 0x403D80): one front-third car sleeps
+     U(1, max_sleep_distance) m, then has power
      and A at 0.7 and the backwards flag until it is in the last two places; one back-third
      car has power and A at 1.1 until it reaches place 2–3; then they swap roles;
    - events (with `mistakes`);
    - lapping yield (backwards flag when a car is within 50 m of lapping it);
-   - race start: power 1.05 and B 1 for cars ahead of the player in the first 100 m; grip 1.25
+   - race start: power 1.05 and B 1 for cars ahead of the player in the first 100 m (B 1 also
+     for a car of a faster class in a fully classed field, `fast_higher_classes`); grip 1.25
      below 750 m; after that the off-line assist `1 + clamp(t·m, 0, m)`, t = |lat|/4 m,
      m = 0.25 inside or 0.5 outside. Which side the original calls inside is [I].
 3. Catch-up (the Race Day config of the difficulty, `rd_2_star` at Normal, F439):
@@ -629,8 +635,12 @@ Mechanics:
   - any active mistake ends at or below 10 m/s;
   - the random generator is ported but off (`generateMistakes` false in the data).
 - lost_control (21): a failed wheel above rtRetirementSpeed + 5 (20 m/s).
-  - Above crashMinSpeed (50): crash mode, full brake, rear grip 0.1.
-  - Otherwise a wobble at 15 m/s with brake cap 0.15 and rear grip 0.3.
+  It also fires when the spun test fired and the yaw rate exceeds coSpinSpeed (1.6 rad/s).
+  - Above crashMinSpeed (50): crash mode, full brake.
+  - Else, spun and fast: spin mode, all grips 1.0 and the reverse request.
+  - Otherwise a wobble: desired speed rtRetirementSpeed, brake cap 0.15, a random lateral
+    offset in ±clamp(3 − 3(v − 40)/(v_rt − 40), 0, 3) m every 1 s, merge factor FLT_MAX,
+    and the first failed wheel's grip at 0.1 (0x776AB0).
 - Retire failure branch (10): failures, or gated damage above damage_retirement_ratio.
   - It drives to the nearer track limit at 15 m/s, stops there and requests removal; the
     race then retires the car (`Out::Wrecked`).
@@ -640,16 +650,15 @@ Mechanics:
 - Let-pass: while the backwards flag is set, throttle cap × 0.8 with a car within 30 m
   behind.
 
-AUTHORED where not recovered:
+AUTHORED where not recovered (most items are now recovered statically; see
+docs/AI_MISTAKES_PACING_RESEARCH.md §2.9 and its port plan §7.7. The port still runs the
+authored versions listed here):
 - crash PID, spin/flip angles and the inertia factor +0x21C0 (normal steering, no flip);
-- the wobble amplitude (deviation_from_racing_line_large);
 - the retire point (the nearer track limit);
-- a failed wheel keeps grip 0.1 (stands in for the vehicle's failed-wheel parameter, which
-  the port does not model);
+- blow_tyre does not deflate the vehicle's wheel (car+0x22E0+w); the failure acts through
+  the lost_control grip cut only;
 - engine and radiator damage only drive the AI gate; they do not change the engine. The
   mechanical-damage work owns that;
-- the spun-and-fast lost_control branch is not ported: the built-in coSpinSpeed is not
-  recovered;
 - visibility_loss is not ported: no smoke value exists in the simulation;
 - block and draft stay off as in the data;
 - the brake_lock wheel and wobble draws use the driver's authored LCG; the choreographer
@@ -693,4 +702,10 @@ Open:
 - About half of the armed mistakes are aborted before they activate (another trigger's
   selection replaces them). This follows the documented runner rule, but the original's
   behaviour in that case is not observed.
+  - Static update (docs/AI_MISTAKES_PACING_RESEARCH.md §4.6): the original runner 0x408E50
+    aborts a waiting event on any tick whose selection is not the same event and car. That
+    includes a tick with **no** selection: the target leaves the ahead window, the window
+    ends, or the target drops below min_speed. The port aborts only on a different
+    selection. So the original aborts at least as often as the port, and the abort share is
+    not a port defect.
 - Contact records in a paced 12-car race are about 4.7 times the unpaced count.

@@ -52,7 +52,6 @@ pub(crate) fn drive_tick(
     mut shifts: ResMut<input::ShiftQueue>,
     mut trial: Option<ResMut<time_trial::Trial>>,
     mut prop_script: Option<ResMut<dynamic_props::PropScript>>,
-    start: Option<Res<StartSequence>>,
     // Last `drive_input` record (segment, controls, hold) for `grid-soak replay-log`.
     mut recorded: Local<Option<(u64, grid_tools::source_vehicle::Controls, bool)>>,
     // The player's inputs for Flashback (logged, or given back when ticks run again).
@@ -136,6 +135,10 @@ pub(crate) fn drive_tick(
             .map(|(i, c)| Other::of(i as u32 + 1, c))
             .collect();
         let view = View::of(car, opponents.multi.obstruction(0));
+        // The car's own finish (race status +2) starts the post-finish
+        // racing states: cruise after the line.
+        pilot.finished =
+            opponents.standings.status(0) == grid_tools::race::Status::Finished;
         pilot.race = grid_tools::ai_driver::RaceView {
             place: opponents.standings.position(0).saturating_sub(1) as u32,
             cars: opponents.standings.len() as u32,
@@ -233,17 +236,6 @@ pub(crate) fn drive_tick(
             .enumerate()
             .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
             .collect();
-        // Start state while held [I]: gentle blips first, hard revving in the
-        // second half of the countdown.
-        let rev_state = match trial.as_ref().map(|t| t.state.phase()) {
-            Some(grid_tools::time_trial::Phase::Countdown(left))
-                if f64::from(*left) * f64::from(grid_tools::source_vehicle::DELTA)
-                    > start.as_ref().map_or(START_SEQUENCE_SECONDS, |s| s.seconds) / 2. =>
-            {
-                2
-            }
-            _ => 3,
-        };
         let ai_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::AiDrivers);
         // Race manager (catch-up, choreographer) before the AI update.
         if !held {
@@ -280,7 +272,10 @@ pub(crate) fn drive_tick(
             let car = &opponents.multi.cars[i + 1];
             all.push(if held {
                 grid_tools::source_vehicle::Controls {
-                    throttle: driver.grid_rev(rev_state, grid_tools::source_vehicle::DELTA),
+                    throttle: driver.held_throttle(
+                        grid_tools::ai_driver::START_STATE_AT_LIGHTS,
+                        grid_tools::source_vehicle::DELTA,
+                    ),
                     handbrake: true,
                     ..Default::default()
                 }
@@ -293,6 +288,8 @@ pub(crate) fn drive_tick(
                     .collect();
                 let view = View::of(car, opponents.multi.obstruction(i + 1));
                 // Race place for the drift test (read only in drift events).
+                driver.finished = opponents.standings.status(i + 1)
+                    == grid_tools::race::Status::Finished;
                 driver.race = grid_tools::ai_driver::RaceView {
                     place: opponents.standings.position(i + 1).saturating_sub(1) as u32,
                     cars: opponents.standings.len() as u32,
