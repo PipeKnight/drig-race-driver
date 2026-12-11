@@ -1104,6 +1104,11 @@ impl GpuInner {
     /// of a buffer whose map failed is a validation error that Bevy turns into
     /// a render error. The caller polls the device first.
     fn collect(&mut self, device: &wgpu::Device) -> (Vec<ReadFrame>, u32) {
+        // A lost device invalidates the readback buffers: mapping one panics
+        // inside wgpu (row 168). gpu_loss ends the game at the next frame.
+        if crate::gpu_loss::is_lost() {
+            return (Vec::new(), 0);
+        }
         let mut read = Vec::new();
         let mut lost = 0;
         for (i, slot) in self.slots.iter_mut().enumerate() {

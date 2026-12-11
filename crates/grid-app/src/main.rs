@@ -154,6 +154,7 @@ mod pipeline_warmup;
 mod transition;
 mod frame_pacing;
 mod gpu_passes;
+mod gpu_loss;
 mod fixed_ticks;
 mod frame_split;
 mod mesh_upload_probe;

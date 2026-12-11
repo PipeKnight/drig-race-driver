@@ -140,6 +140,11 @@ pub fn read_vcqtc(bytes: &[u8]) -> Result<Chunk<'_>> {
                 list.push(current as u16);
             }
         }
+        // grid-world `leaf_query` visits at most 256 triangles per leaf (an
+        // authored bound): refuse a longer list here rather than per tick.
+        if list.len() > 256 {
+            return fail(start + reference_offset, "collision leaf over 256 triangles");
+        }
         references.insert(start, list);
     }
     for (i, &node) in nodes.iter().enumerate() {

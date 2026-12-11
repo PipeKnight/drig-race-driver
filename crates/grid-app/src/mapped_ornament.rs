@@ -713,7 +713,7 @@ pub(crate) fn install(
     if mode == Mode::Timeline {
         light.direction.w = 0.;
     }
-    let bytes = std::fs::read(root.join(route.track_file("patchup_ot.pssg")))?;
+    let bytes = grid_formats::game_fs::read(root.join(route.track_file("patchup_ot.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
     if ambient_main {
         ambient_main::install(app, root, &tree, maps, &light)?;

@@ -106,3 +106,18 @@ fn rejects_truncated_bad_variant_sections_indices_dimensions_and_references() {
         assert!(collision::read_vcqtc(&bad).is_err(), "byte {offset}");
     }
 }
+#[test]
+fn refuses_a_leaf_over_the_query_bound_at_load() {
+    let leaf = |len: usize| {
+        let mut bytes = fixture(300);
+        bytes.truncate(bytes.len() - 3);
+        bytes.extend([0, 0]);
+        bytes.extend(std::iter::repeat_n(1, len - 1));
+        bytes.push(255);
+        bytes
+    };
+    let (full, over) = (leaf(256), leaf(257));
+    assert_eq!(collision::read_vcqtc(&full).unwrap().references[&0].len(), 256);
+    let error = collision::read_vcqtc(&over).unwrap_err().to_string();
+    assert!(error.contains("collision leaf over 256 triangles"), "{error}");
+}

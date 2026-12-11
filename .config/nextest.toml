@@ -18,7 +18,7 @@ gpu = { max-threads = 1 }
 
 [[profile.default.overrides]]
 # Every integration test of grid-app opens a device; the in-binary ones run through in_own_process.
-filter = 'package(grid-app) & (kind(test) | test(=frame_split::tests::readback_slot_is_reused_after_a_timed_out_or_failed_map) | test(=pane_slab::tests::copies_run_only_where_standard_material_is_bindless))'
+filter = 'package(grid-app) & (kind(test) | test(=frame_split::tests::readback_slot_is_reused_after_a_timed_out_or_failed_map) | test(=pane_slab::tests::copies_run_only_where_standard_material_is_bindless) | test(=gpu_loss::tests::a_destroyed_device_reports_the_loss))'
 test-group = 'gpu'
 threads-required = 'num-test-threads'
 retries = 2

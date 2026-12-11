@@ -534,3 +534,59 @@ retired car 5 at tick 2419. Replay: main checkout `local/lemans/soak/quick-37-40
   Redgate; the main difference is its much harder launch, not the alongside logic.
   F444 ported the AI traction control and ABS cap (the launch); the Jarama route 1 12-car race
   now has no retirement.
+
+## 11. GPU device loss (backlog row 168)
+
+10 December 2026, Claude Code.
+
+**Failure [V].** In the L03 night gate (F1146) an NVIDIA driver fault lost the device of two
+grid-app processes at once. Bevy 0.19.1 logged "Caught DeviceLost", but the frame already running
+went on. The swap-chain texture failed, and the frame-split readback (`frame_split.rs`, `collect`)
+mapped a buffer that wgpu 29 had invalidated together with the device. `Buffer::get_mapped_range`
+then panicked in the compute task pool, and the process ended with a panic report.
+
+Bevy's own reaction to a loss is `RenderErrorHandler`, whose default returns `AppExit::error()`
+and `StopRendering`. It runs only at the next extract, after the frame that panicked.
+
+**Original [D].** GRID's D3D9 renderer recovers:
+
+| Address | Role |
+|---|---|
+| 0x00A9DE2E | Inside the frame function. When `Present` returns `D3DERR_DEVICELOST` or `D3DERR_DRIVERINTERNALERROR`, it calls the "lost" helper and sets the lost flag. |
+| 0x00A9DB40 | The "lost" helper. It logs "[D3D] Device lost" (string 0xD34F08) and releases the default-pool resources. |
+| 0x00A9DC70 | The frame function. While the flag is set, it calls `TestCooperativeLevel` and skips rendering until the result is `D3DERR_DEVICENOTRESET`. |
+| 0x00A9DB60 | The reset. It logs "[D3D] Device reset" (string 0xD34F1C), calls `IDirect3DDevice9::Reset` and rebuilds the released resources. |
+
+**Port [V], exit instead of recovery.** Bevy's `RenderErrorPolicy::Recover` replaces only the
+device, the queue and the pipeline cache. Every prepared mesh and image, the mesh allocator's slabs
+and the port's own render resources (texture cache uploads, frame-split readbacks, pane slabs)
+keep buffers of the lost device, so a recovered device would draw with dead resources.
+
+Until a reset re-prepares all of them, `crates/grid-app/src/gpu_loss.rs` ends the process:
+
+- **Exit code.** The code is 30 (`DEVICE_LOST`), with one line: "GPU device lost (…): the game
+  cannot continue without it; restart it."
+- **Detection.** A device-lost callback is installed after Bevy's on every device (`RenderStartup`).
+  It records the loss.
+- **The frame that is running.** The frame-split readback skips mapping once the loss is known.
+  A panic after the loss, on any thread, ends the process with the same line, not a crash report.
+- **Ending the process.** A `First` system ends the process on the next frame. A 10 s watchdog
+  covers a main thread that is stuck on the dead device.
+- **Error handler.** It is replaced. It exits with 30 on `DeviceLost` or after a recorded loss.
+  For any other render error it keeps Bevy's behaviour (error log, `AppExit::error()`,
+  `StopRendering`).
+
+**Test.**
+- `gpu_loss::tests::a_destroyed_device_reports_the_loss` destroys a real device in its own process.
+  `wgpu::Device::destroy` is the closest a test can get to a driver fault: wgpu invalidates every
+  resource and calls the callback.
+- `GRID_SIMULATE_DEVICE_LOST=FRAMES` (developer builds) destroys the running game's device after
+  that many frames, for a smoke run of the whole path. The simulation records the loss itself just
+  before `destroy`. The vendored wgpu-core calls the callback of a real loss (`Device::lose`,
+  `device/resource.rs`) at once, before any call can fail. It delays the callback of `destroy` to
+  the next device maintain, though, and the first smoke run showed what that does: the
+  frame-split mapping panicked first, the hook did not know of the loss yet, and Bevy exited with 1.
+
+**Open.** A real reset like the original's needs a "re-prepare everything" pass: Bevy's render
+assets, the mesh allocator, and every port resource that owns a buffer or a texture.
+

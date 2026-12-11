@@ -465,3 +465,64 @@ fn a_reset_onto_another_car_steps_back_along_the_line() {
         check_placed(&player, &r, false);
     });
 }
+
+/// A refused solo tick (here a car moved 200 km away, past the 1e5 port
+/// domain of the track queries) is recovered at once: the car is upright at
+/// rest on the reset line, its damage kept, and drives on. A second refused
+/// tick inside the window is not recovered (the caller pauses).
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_refused_solo_tick_is_recovered_on_the_reset_line() {
+    run(|| {
+        let (root, table) = assets();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::lacetti_on(&root, &route, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(&root, &table).unwrap();
+        let line = ResetLine::load(&root, &route).unwrap().unwrap();
+        let mut reset = PlayerReset::default();
+        for _ in 0..100 {
+            car.tick_with_body_geometry(GO, &geometry).unwrap();
+            reset.update(&mut car, None, Some(&line), 100.).unwrap();
+        }
+        let damage = car.state.car.owner.vehicle[0xcdf0 / 4..0xce30 / 4].to_vec();
+        let lost = |car: &mut Runtime| {
+            let mut pose = car.pose();
+            pose[12] += 2e5;
+            car.set_pose_at_rest(pose);
+        };
+        lost(&mut car);
+        let error = car.tick_with_body_geometry(GO, &geometry).unwrap_err();
+        println!("refused: {error}");
+        let tick = car.ticks;
+        let r = reset.recover(&mut car, Some(&line), tick).unwrap();
+        check_placed(&car, &r, false);
+        assert_eq!(car.state.car.owner.vehicle[0xcdf0 / 4..0xce30 / 4], damage[..]);
+        assert_eq!(reset.job, None);
+        // Drives on: placed at rest in the gear it had (the reset job's
+        // controls-off tail is skipped), so it pulls away slower than after
+        // the job (first run: 4.7 m in 4 s); the test asks that it moves
+        // and gains speed, not a launch time.
+        let (from, gear) = (car.pose(), car.gear());
+        let mut speeds = Vec::new();
+        for _ in 0..250 {
+            car.tick_with_body_geometry(GO, &geometry).unwrap();
+            reset.update(&mut car, None, Some(&line), 100.).unwrap();
+            speeds.push(speed(&car));
+        }
+        let p = car.pose();
+        let driven = (p[12] - from[12]).hypot(p[14] - from[14]);
+        println!("drives on from gear {gear}: {driven} m, speed {} -> {}, gear {}", speeds[124], speeds[249], car.gear());
+        assert!(driven > 2., "drives on: {driven} m");
+        assert!(speeds[249] > speeds[124] && speeds[249] > 1., "gains speed: {} -> {}", speeds[124], speeds[249]);
+        // Refused again inside the window: no second recovery.
+        lost(&mut car);
+        assert!(car.tick_with_body_geometry(GO, &geometry).is_err());
+        let now = car.ticks;
+        assert!(reset.recover(&mut car, Some(&line), now).is_err());
+        // Without a line or for a derby car: refused.
+        let mut fresh = PlayerReset::default();
+        assert!(fresh.recover(&mut car, None, now).is_err());
+        let mut derby = PlayerReset::new(true);
+        assert!(derby.recover(&mut car, Some(&line), now).is_err());
+    });
+}

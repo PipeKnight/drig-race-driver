@@ -368,6 +368,51 @@ pub(crate) fn drive_tick(
         driving.runtime.tick(controls)
     };
     let _race_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::RaceUpdate);
+    // A refused solo tick (practice, time trial) places the car back on the
+    // reset line at once instead of pausing (S3, docs/RUNTIME_LIMITS_AUDIT.md);
+    // the shared world retires the failing car inside `MultiRuntime::tick`.
+    let result = match result {
+        Err(error) if driving.opponents.is_none() => {
+            let tick = driving.runtime.ticks + 1;
+            match driving.auto_reset.recover(
+                &mut driving.runtime,
+                driving.reset_tracker.as_ref(),
+                tick,
+            ) {
+                Ok(placed) => {
+                    log_line!(
+                        "drive_recovered version=1 segment={} tick={tick} error={:?} point={:?} distance={}",
+                        driving.segment,
+                        error.0,
+                        placed.point,
+                        placed.distance
+                    );
+                    driving.report("recovered", controls);
+                    driving
+                        .notices
+                        .push(format!("Car reset after a simulation error: {error}"));
+                    if let Some(trial) = trial.as_mut()
+                        && !trial.invalidate(driving.runtime.ticks, &driving.runtime.lap_events)
+                        && let Some(lap) = &mut driving.runtime.lap
+                        && lap.elapsed().is_some()
+                    {
+                        lap.current_valid = false;
+                    }
+                    return;
+                }
+                Err(refused) => {
+                    log_line!(
+                        "drive_recovered version=1 segment={} tick={tick} error={:?} refused={:?}",
+                        driving.segment,
+                        error.0,
+                        refused.0
+                    );
+                    Err(error)
+                }
+            }
+        }
+        other => other,
+    };
     if let Err(error) = result {
         let text = format!("tick {}: {error}; R resets", driving.runtime.ticks + 1);
         error!("driving paused: {text}");

@@ -222,6 +222,9 @@ pub(crate) fn with_profile(
     // Every app the game opens uploads its BC textures on the path its own
     // device takes (GitHub issue 102).
     let plugins = plugins.add(texture_upload::UploadPlugin);
+    // A lost GPU device ends the game with one clear line and exit code 30
+    // instead of a render-thread panic (backlog row 168).
+    let plugins = plugins.add(crate::gpu_loss::GpuLossPlugin);
     #[cfg(feature = "dlaa")]
     let plugins = native_dlaa::plugins(plugins, _temporal_scene);
     #[cfg(feature = "profile")]

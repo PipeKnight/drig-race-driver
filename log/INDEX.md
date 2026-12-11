@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1357](F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
+| [F1356](F1356.md) | 2026-12-10 | Recover a refused solo tick on the reset line; route traps at load (row 83) |
+| [F1355](F1355.md) | 2026-12-10 | End cleanly on GPU device loss (row 168) |
+| [F1354](F1354.md) | 2026-12-10 | Case-insensitive game reads off Windows (row 86) |
 | [F1353](F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 | [F1351](F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |

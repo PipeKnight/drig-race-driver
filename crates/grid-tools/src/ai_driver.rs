@@ -764,6 +764,11 @@ fn track_lines(
             .unwrap_or(b.data);
         brake_lines.push((line.start[line.gate_index[b.gate]], data));
     }
+    // `next_brake_line` relies on at least one line; `ai::track_named`
+    // already refuses an empty list, this keeps the invariant local.
+    if brake_lines.is_empty() {
+        return Err("AI track without brake lines".into());
+    }
     Ok((line, brake_lines))
 }
 
@@ -4627,6 +4632,7 @@ fn next_brake_line(data: &AiData, arc: f32) -> (usize, f32) {
             .map(|(i, &(s, _))| (i, (s - arc).rem_euclid(data.line.length)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     };
+    // Not empty: `track_lines` refuses a track without brake lines.
     ahead(true).or_else(|| ahead(false)).expect("brake lines")
 }
 

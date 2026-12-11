@@ -81,7 +81,13 @@ pub struct PlayerReset {
     pub placements: u32,
     /// A pause-menu request waiting for the next update.
     requested: bool,
+    /// Tick of the last [`Self::recover`] placement.
+    recovered_at: Option<u64>,
 }
+
+/// AUTHORED: a second refused tick within this many ticks (5 s) of a
+/// recovery is not recovered again ([`PlayerReset::recover`]).
+pub const RECOVERY_WINDOW: u64 = 312;
 
 /// A performed placement: the line point and heading the car was placed at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -228,6 +234,43 @@ impl PlayerReset {
     /// Screen darkness of the reset fade, 0 (clear) to 1 (black).
     pub fn darkness(&self) -> f32 {
         self.job.map_or(0., |j| j.darkness())
+    }
+
+    /// AUTHORED port containment (S3, docs/RUNTIME_LIMITS_AUDIT.md): after
+    /// a refused solo tick `tick`, place the player's car at rest on `line`
+    /// at its tracked trackpos at once, the reset job's placement without
+    /// the fade. The original has no refused tick to recover from; its
+    /// answer to a car that cannot go on is this reset. A refused tick
+    /// commits nothing before the car state (`Runtime::tick_owned`), and
+    /// the placement rewrites the car's vehicle, physical record and
+    /// caches. Refused without a line, for a derby car, within
+    /// [`RECOVERY_WINDOW`] ticks of the last recovery (the failure is not
+    /// the car's state) or when the placement fails: the caller then stops
+    /// the run as before.
+    pub fn recover(
+        &mut self,
+        player: &mut Runtime,
+        line: Option<&ResetLine>,
+        tick: u64,
+    ) -> Result<Reset, Error> {
+        let line = line.ok_or(Error("no reset line to recover on"))?;
+        if self.demolition {
+            return Err(Error("a derby car is not recovered"));
+        }
+        if self
+            .recovered_at
+            .is_some_and(|t| tick.saturating_sub(t) < RECOVERY_WINDOW)
+        {
+            return Err(Error("refused again right after a recovery"));
+        }
+        let reset = place(player, None, line, self.tracker.distance)?;
+        self.tracker.update(&line.line, reset.point);
+        self.job = None;
+        self.requested = false;
+        self.detector = Detector::default();
+        self.placements = self.placements.wrapping_add(1);
+        self.recovered_at = Some(tick);
+        Ok(reset)
     }
 
     /// `R` restarts the whole event (the derby mode stays).

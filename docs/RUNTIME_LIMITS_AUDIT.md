@@ -406,7 +406,19 @@ The original design notes for this group follow.
 - Reports in a race count only the player's body records (`body_contacts_of(0)`). The after-finish AI's continuous controls no longer trigger a report, and a retired player's contacts do not either.
 - `log_line!` replaces `println!` on the per-tick and per-event paths (reports, lap, trial, race-result, retirement, damage, prop-break and audio events). Startup prints are unchanged.
 - Observed side effect: a car parked directly behind a held car stays blocked (car 7 behind car 5 in the test). F332 correction: that test drives every car with fixed throttle and no AI. With the ported AI the field avoids or recovers past a held car, and the original never respawns AI cars (docs/RESET_AND_RESPAWN_RESEARCH.md).
-- Not done: single-car `Runtime::tick` failures (practice and time trial) still pause, with the message now in the HUD; the R restart is still the only recovery.
+- ~~Not done: single-car `Runtime::tick` failures (practice and time trial) still pause.~~ **Done (backlog row 83, 10 December 2026; AUTHORED port containment, the original has no refused tick):**
+  - A refused solo tick now calls `PlayerReset::recover`. It places the car at rest on the route's reset line at its tracked trackpos at once: the reset job's placement (0x612C90 event 4) without the fade. Damage is kept and the trial lap is invalidated.
+  - grid-app logs `drive_recovered version=1 ... point= distance=`, writes a `recovered` drive sample and shows "Car reset after a simulation error: ...".
+  - `Runtime::tick_owned` commits the car state only after its fallible stages (`self.state = state`). The loose-part and lap steps after that commit are rewritten by the placement's vehicle, physical record and caches.
+  - The old pause ("Simulation paused ... R resets") remains the fallback in four cases: no reset line, a derby car, a placement error, or a second refused tick within `RECOVERY_WINDOW` (312 ticks, 5 s). The last case means the failure is not the car's state.
+  - Test: `player_reset::tests::a_refused_solo_tick_is_recovered_on_the_reset_line` (ignored, needs the game) moves the car 200 km away, past the 1e5 query domain, so the tick is refused. The test then checks the placement, the kept damage, the drive-on, and that a second refusal in the window is not recovered.
+  - The soak `Session` still reports the refused tick as a failure (the harness must see it), so `grid-soak replay-log` of a recovered app run stops at that tick.
+- Route traps (10 December 2026):
+  - `next_brake_line`'s `expect` is unreachable: `ai::track_named` refuses an empty list, and `track_lines` now refuses one too.
+  - Unsupported breakable kinds are counted in `Catalog::unported` instead of failing.
+  - Chunk materials (16) and boundary CQTC (1–8) are checked at load.
+  - A track-chunk leaf over the 256-triangle query bound is now refused at load (`collision::read_vcqtc`) instead of per tick.
+  - Test: `track::tests::every_route_collision_archive_loads` (ignored) loads all 100 shipped `track.jpk` files.
 
 ### S4. Coordinate domains for other routes (R03, R11, A27)
 

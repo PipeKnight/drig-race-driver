@@ -481,3 +481,43 @@ impl Track {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every shipped route's `track.jpk` loads, so the load-time limits
+    /// (chunk materials, the 256-triangle leaf of the query) refuse none of
+    /// them (row 83, docs/RUNTIME_LIMITS_AUDIT.md S3).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn every_route_collision_archive_loads() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut files = Vec::new();
+        let mut stack = vec![root.join("tracks")];
+        while let Some(dir) = stack.pop() {
+            for entry in grid_formats::game_fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("track.jpk"))
+                {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        assert!(files.len() > 40, "{} track.jpk files", files.len());
+        let failed: Vec<_> = files
+            .iter()
+            .filter_map(|path| {
+                let bytes = grid_formats::game_fs::read(path).unwrap();
+                super::Track::read(&bytes)
+                    .err()
+                    .map(|e| format!("{}: {e}", path.display()))
+            })
+            .collect();
+        println!("{} collision archives", files.len());
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+}

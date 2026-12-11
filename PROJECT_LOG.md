@@ -201,6 +201,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1357](log/F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
+| [F1356](log/F1356.md) | 2026-12-10 | Recover a refused solo tick on the reset line; route traps at load (row 83) |
+| [F1355](log/F1355.md) | 2026-12-10 | End cleanly on GPU device loss (row 168) |
+| [F1354](log/F1354.md) | 2026-12-10 | Case-insensitive game reads off Windows (row 86) |
 | [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](log/F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 | [F1351](log/F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |
@@ -257,10 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1300](log/F1300.md) | 2026-12-10 | Measure the trace05 wheel dirt response through Type2 |
 | [F1299](log/F1299.md) | 2026-12-10 | Restore authored normal maps for reflective road surfaces |
 | [F1298](log/F1298.md) | 2026-12-10 | Le Mans 24 drive_tick: fewer pool tasks do not help |
-| [F1297](log/F1297.md) | 2026-12-09 | Restore the placed light shaft phase and fade |
-| [F1296](log/F1296.md) | 2026-12-10 | Recover the original tyre warm-up observations from retained runs |
-| [F1295](log/F1295.md) | 2026-12-10 | Identify the head-cam colour writers and sample the native dispatch gate |
-| [F1294](log/F1294.md) | 2026-12-10 | Delete the D:\backup copies of the HSE evidence ZIPs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

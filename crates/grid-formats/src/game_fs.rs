@@ -5,6 +5,14 @@
 //! an installed [`Overlay`] it returns the path unchanged, so a run without mods
 //! reads exactly the bytes it read before the mods folder existed.
 //!
+//! Case: the data files name each other with Windows casing, and the code
+//! derives names the same way, while the files on a case-sensitive filesystem
+//! (Linux, Android storage, a case-sensitive macOS volume) may be spelled
+//! differently. When `path` does not exist there, [`resolve`] returns the
+//! spelling on disk whose components match ignoring ASCII case
+//! ([`case_variant`], backlog row 86). Windows ignores case itself, so it
+//! never takes that branch.
+//!
 //! An overlay maps game-relative paths (ASCII case ignored, `/` separators) to
 //! files in the mods folder: `<mods>/<mod name>/<game-relative path>`. Mods are
 //! applied in ascending order of their folder names (ASCII case ignored), so a
@@ -406,12 +414,57 @@ pub fn overlay() -> Option<&'static Overlay> {
     OVERLAY.get()
 }
 
-/// The file to read for `path`: the mod file that shadows it, else `path`.
+/// The file to read for `path`: the mod file that shadows it, else `path`,
+/// else (on a case-sensitive filesystem) its spelling on disk.
 pub fn resolve(path: &Path) -> Cow<'_, Path> {
-    match OVERLAY.get().and_then(|o| o.lookup(path)) {
-        Some(found) => Cow::Owned(found.to_path_buf()),
-        None => Cow::Borrowed(path),
+    if let Some(found) = OVERLAY.get().and_then(|o| o.lookup(path)) {
+        return Cow::Owned(found.to_path_buf());
     }
+    if !cfg!(windows)
+        && !path.exists()
+        && let Some(found) = case_variant(path)
+    {
+        return Cow::Owned(found);
+    }
+    Cow::Borrowed(path)
+}
+
+/// The existing path that differs from `path` only in the ASCII case of the
+/// components that do not exist as spelled: the deepest existing ancestor is
+/// kept, and each later component is looked up in its directory, exactly
+/// first, else ignoring ASCII case (the byte-wise smallest of several such
+/// names, so the choice does not depend on listing order). None when `path`
+/// exists as spelled or a component has no match. Only a miss lists
+/// directories, one per missing component.
+pub fn case_variant(path: &Path) -> Option<PathBuf> {
+    case_variant_by(path, Path::exists)
+}
+
+/// [`case_variant`] with the existence check as a parameter: the test checks
+/// the exact spelling, which Windows' own check ignores.
+fn case_variant_by(path: &Path, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    let mut base = path;
+    while !base.as_os_str().is_empty() && !exists(base) {
+        missing.push(base.file_name()?);
+        base = base.parent()?;
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    let mut found = base.to_path_buf();
+    for name in missing.into_iter().rev() {
+        let wanted = name.to_str()?;
+        let dir = if found.as_os_str().is_empty() { Path::new(".") } else { found.as_path() };
+        let real = fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.file_name())
+            .filter(|n| n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(wanted)))
+            .min_by(|a, b| (a != name).cmp(&(b != name)).then_with(|| a.cmp(b)))?;
+        found.push(real);
+    }
+    Some(found)
 }
 
 /// [`Overlay::extra_liveries`] of the installed overlay (none without one).
@@ -444,16 +497,23 @@ pub fn is_file(path: impl AsRef<Path>) -> bool {
     resolve(path.as_ref()).is_file()
 }
 
-/// [`Path::is_dir`], also true for a directory only a mod supplies.
+/// [`Path::is_dir`] through [`resolve`], also true for a directory only a mod
+/// supplies.
 pub fn is_dir(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
-    path.is_dir() || OVERLAY.get().is_some_and(|o| o.has_dir(path))
+    resolve(path).is_dir() || OVERLAY.get().is_some_and(|o| o.has_dir(path))
 }
 
 /// [`Path::exists`] through [`resolve`] and [`is_dir`].
 pub fn exists(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
     resolve(path).exists() || OVERLAY.get().is_some_and(|o| o.has_dir(path))
+}
+
+/// [`fs::read_dir`] through [`resolve`]: lists the directory as spelled on
+/// disk (a mod's own directories are not merged in).
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
+    fs::read_dir(resolve(path.as_ref()))
 }
 
 #[cfg(test)]
@@ -599,6 +659,41 @@ mod tests {
         assert!(overlay.is_empty());
         assert_eq!(overlay.report().mods, vec![("empty-mod".into(), 0)]);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A name the data spells in another case than the file on disk resolves
+    /// to the file on disk (row 86). The walk is tested directly with an
+    /// exact-spelling existence check because Windows' filesystem already
+    /// ignores case, so `resolve` never needs it there; a name that exists as
+    /// spelled is not walked.
+    #[test]
+    fn case_variant_finds_the_spelling_on_disk() {
+        let root = temp("case");
+        write(&root.join("tracks/usa/Washington/route_0/Track.PSSG"), b"x");
+        write(&root.join("cars/lac/lac.ned"), b"y");
+        // Exists with every component below `root` spelled as on disk.
+        let exact = |path: &Path| {
+            let Ok(rel) = path.strip_prefix(&root) else { return path.exists() };
+            let mut dir = root.clone();
+            rel.iter().all(|name| {
+                let listed = fs::read_dir(&dir).is_ok_and(|mut list| list.any(|e| e.is_ok_and(|e| e.file_name() == name)));
+                dir.push(name);
+                listed
+            })
+        };
+        let case_variant = |path: &Path| case_variant_by(path, exact);
+        let found = case_variant(&root.join("TRACKS/usa/washington/Route_0/track.pssg")).unwrap();
+        let on_disk: Vec<_> = found.strip_prefix(&root).unwrap().iter().map(|c| c.to_str().unwrap().to_owned()).collect();
+        assert_eq!(on_disk, ["tracks", "usa", "Washington", "route_0", "Track.PSSG"]);
+        assert_eq!(fs::read(found).unwrap(), b"x");
+        assert_eq!(case_variant(&root.join("cars/lac/lac.ned")), None, "an existing path is not walked");
+        assert_eq!(case_variant(&root.join("cars/LAC/missing.ned")), None, "a missing file stays missing");
+        assert_eq!(case_variant(&root.join("cars/lac/lac.ned/x")), None, "a file is no directory");
+        if !cfg!(windows) {
+            assert_eq!(read(root.join("TRACKS/USA/WASHINGTON/ROUTE_0/TRACK.PSSG")).unwrap(), b"x");
+            assert!(is_dir(root.join("Tracks/USA")));
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// Without an installed overlay every wrapper reads the path itself.

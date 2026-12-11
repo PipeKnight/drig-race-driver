@@ -639,5 +639,25 @@ the packed world's vertical query, a brute-force test of every packed triangle, 
   (section "Long Beach tyre stacks (F357)"); a candidate for seed 1085.
 - The boundary sheet's and the car hull's own shape margins are not established
   (both 0 in the port).
-- `Session` mirrors `drive_tick` as of F323 (retired cars, the player's own
-  contact count). Keep it in step when the app's tick changes.
+- `Session` against `drive_tick`, re-read on 10 December 2026 (backlog row 84).
+  - **What still matches:** the core tick, in order:
+    - held controls, `auto_reset.controls`, the race manager, then the opponent AI with grid revs;
+    - `set_ai_packet` on cars 1..;
+    - the swap into slot 0, one `MultiRuntime::tick`, the swap back;
+    - `last_body_contacts`, then the reset job.
+
+    The R restart also matches for solo runs and for races without standings.
+  - **Divergences that change results:** none is exercised by the soak's own scenarios, but each makes `replay-log` drift on such an app log.
+    1. The app stops ticking at a finished solo trial or when `standings.over()`; `Session::step` ticks on.
+    2. After the finish, the app's autopilot drives the player with an AI packet (gearbox mode 3). Soak has no autopilot, and the logged controls cannot carry the packet.
+    3. The diagnostics autopilot is passed to `pacing.tick_with_player`; soak passes `None`.
+    4. Which cars count as racing for the race manager: the app requires standings status `Racing` and the car not retired; soak only checks that the car is not retired.
+    5. Soak never fills an opponent's `driver.race` (place, car count, laps). It is read only in drift events.
+    6. The reset-job clock: the app counts race time from GO; soak uses `ticks × DELTA`, which is ahead by the countdown.
+    7. A reset-job error: the app ends the job and drives on; soak propagates it (`?`).
+    8. The windowed offline grid: before the lights, the app holds the countdown and drops shifts; `AppLog` ignores the logged `hold=` field.
+    9. Trial bookkeeping (`trial.tick` and `invalidate`, lap state only) is not mirrored.
+    10. Gear shifts: soak applies one under any transmission; the app only with a manual gearbox. This is latent, because chaos shifts only manual gearboxes.
+    11. Since row 83, the app recovers a refused solo tick on the reset line, while soak reports it as a failure and stops the segment.
+  - **Constructor:** soak uses the default `ai_pacing::Settings` and the circuit AI data. The app uses the profile's or `--ai` settings, and `drift_battle` data for drift events. Soak sets no race or freestyle time limit.
+  - **No test compares them:** `grid-soak replay-log` checks poses only when run by hand. Items 1–8 are the ones to port if replay-log should verify race logs.
