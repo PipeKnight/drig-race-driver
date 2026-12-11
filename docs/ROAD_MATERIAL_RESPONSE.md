@@ -158,6 +158,24 @@ startup entities, not ornament-file placements. This identifies the
 submitted instances independently of the program and geometry; it
 does not identify the selection predicates for the other placements.
 
+Select a vehicle's effective shader group before looking up its mask-32
+pass. In the retained 19 vehicle draws, a direct lookup of the saved
+geometry group gives the wrong program for three `Wheel` and two
+diffuse-only sections. The shared `car` and `car_cutout` selectors
+(`0x0061B2E0`, `0x0061B730`) test the resolved diffuse and scratch handles,
+normal handle and `NormalMapScale`, the three `EnvironmentColour` lanes,
+and whether any dust, specular, occlusion or mud handle is present.
+They choose an exact flag set or the first superset in source order.
+The metallic selector (`0x0061BB80`) instead tests diffuse, scratch and
+normal handle presence. Its reduced variants both run the packed cheap
+reflection program rather than the full metallic reflection program.
+An inherited sampler binding in the D3D9 device state is not evidence that
+the current material's corresponding handle was present during selection.
+For example, the two NSX wheel draws bind their own diffuse and packed
+maps while S1 retains the previous car's binding. The installed shaderpack
+has blended depth-writing mask-32 glass passes; the lack of glass in
+this retained producer does not establish a general glass exclusion.
+
 The two consumers do different shading. The decal decodes normal RGB
 as `2 * normal.rgb - 1`; its reflected UV offset uses that sample's XY
 and `trackReflectionScales.y`. It adds `ReflectionMap.rgb * specular.g *

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1334](F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
+| [F1333](F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 | [F1332](F1332.md) | 2026-12-10 | Split grid-app main.rs, batch 2 |
 | [F1331](F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
 | [F1330](F1330.md) | 2026-12-11 | Isolate the Jarama publisher and view probes |

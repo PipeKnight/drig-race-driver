@@ -1283,6 +1283,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006195F0	MAX_WORLD_BODIES	func	crates/grid-world/src/continuous.rs:32 grid-world::continuous::MAX_RECORDS ; crates/grid-world/src/lib.rs:432 grid-world::::MAX_WORLD_BODIES	docs/COLLISION_GAPS_RESEARCH.md:117 ; docs/WORLD_STEPPING_RESEARCH.md:23 ; docs/DYNAMIC_PROPS_RESEARCH.md:152	F402 F317 F285	[D]	MAX_RECORDS MAX_WORLD_CONTACTS	Collision world +0x958, `maxContinuousCollisions` (config +0x3C, 0x6195F0
 0x00619AD0		func	not ported	docs/TRACK_LOD.md:409				00619AD0, 00951E40, 0095D2A0, 00951C40, 0095D880, 0095D5D0, 0095D200, 00951CB0, 009514F0,
 0x00619DA0		func	not ported	docs/LACETTI_GRAPHICS_MATERIALS.md:97				not a function entry in the master analysis; Research corrections retained: the first analyzed-containing query failed because no analyzed function covered0x61a255; Ghidra nevertheless returned process ...
+0x0061B2E0	SelectCarMaterialVariant	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md		[D]		Resolved sampler handles and scalar flags select the exact or first-superset car group.
+0x0061B730	SelectCutoutCarMaterialVariant	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md		[D]		The same input predicates select among the ordered cutout car groups.
+0x0061BB80	SelectMetallicCarMaterialVariant	func	not ported	docs/LACETTI_GRAPHICS_MATERIALS.md ; docs/ROAD_MATERIAL_RESPONSE.md		[D]		Diffuse, scratch and normal handle presence select one of three metallic groups.
 0x0061FD50	subscribe_terminal_damage	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:442				`TerminalDamageMessage` (helper 0x61FD50, type name at 0xCB14FC) → 0x41BC70 → 0x417C10;
 0x00620A20	rear_view_mirror_slot_visitor	func	not ported					note: scene visitor (vtable 0xCE41E0) -> 0x5F9F80 for render nodes
 0x00628EF0	licence_covers_rank	func	not ported	docs/CAREER_RESEARCH.md:798	F771	[V]		0x4D27F0 (`tier_tile_unlocked`): a tier tile is unlocked when the tile is valid and 0x628EF0

@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1334](log/F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
+| [F1333](log/F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 | [F1332](log/F1332.md) | 2026-12-10 | Split grid-app main.rs, batch 2 |
 | [F1331](log/F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
 | [F1330](log/F1330.md) | 2026-12-11 | Isolate the Jarama publisher and view probes |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1277](log/F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 | [F1276](log/F1276.md) | 2026-12-10 | Worktree rule: one checkout per task, remove when done |
 | [F1275](log/F1275.md) | 2026-12-09 | Animate scenery emissive atlases from their source UV1 |
-| [F1274](log/F1274.md) | 2026-12-10 | Trace Race Day rows and preview mesh slots |
-| [F1273](log/F1273.md) | 2026-12-10 | AI opening-straight braking: record state and seed mixing |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
