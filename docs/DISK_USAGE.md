@@ -396,6 +396,13 @@ Members are named `grid-research/grid-compat/...`; one ZIP per top folder (`grid
 
 The log entry "Archive cold Codex local evidence to HSE" lists what stayed on C: and why.
 
+**On 11 December 2026 two more batches followed.**
+
+- `R:\HSE\Projects\grid\evidence\2026\2026-12-11-worktree-evidence-1211\worktree-evidence--<name>.zip` holds the `local.zip` of the eight worktrees retired that day, each stored whole as the single member `local/worktree-evidence/<name>/local.zip`. Their `handoff/` folders and `NOT-COPIED.tsv` stay in `local/worktree-evidence/<name>/`.
+- `R:\HSE\Projects\grid\evidence\2026\2026-12-11-main-local-cold\<folder>.zip` holds 51 October folders of the main checkout's `local/` that no tracked code reads.
+- Both batches use the same inventory format and restore the same way, for example `py -I tools/restore_archive_zip.py --dest C:/Dev/Reassembly R:/HSE/Projects/grid/evidence/2026/2026-12-11-main-local-cold/opponents.zip`. There is no local copy.
+- The log entry "Archive retired worktree ZIPs and cold local folders to HSE" lists the folders and what stayed on C: and why.
+
 The two raw apitrace files of that area are stored as 512 MiB parts in `R:\HSE\Projects\grid\evidence\2026\2026-12-10-codex-apitrace\`. Each one has a sidecar `<folder>--<apitrace dir>--original.trace.inventory.json` that lists every part's offset, size and SHA-256, and the SHA-256 of the whole file. To restore one, copy its parts and its inventory into one folder, then join the parts in the inventory's order and check the result:
 
     py -I -c "import json,sys,hashlib;d,n,out=sys.argv[1:];i=json.load(open(d+'/'+n));h=hashlib.sha256();o=open(out,'wb');[(h.update(b),o.write(b)) for p in i['parts'] for b in [open(d+'/'+p['name'],'rb').read()]];o.close();print('sha ok' if h.hexdigest().upper()==i['sha256'] else 'SHA MISMATCH')" <folder> <inventory.json> <output.trace>

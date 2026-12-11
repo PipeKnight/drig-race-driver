@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1361](F1361.md) | 2026-12-11 | Archive retired worktree ZIPs and cold local folders to HSE |
 | [F1360](F1360.md) | 2026-12-11 | Qualify authored vehicle glass dirt controls |
 | [F1359](F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
 | [F1358](F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |

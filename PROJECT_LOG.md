@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1361](log/F1361.md) | 2026-12-11 | Archive retired worktree ZIPs and cold local folders to HSE |
 | [F1360](log/F1360.md) | 2026-12-11 | Qualify authored vehicle glass dirt controls |
 | [F1359](log/F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
 | [F1358](log/F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1304](log/F1304.md) | 2026-12-10 | Use signed visibility planes for vehicle reflections |
 | [F1303](log/F1303.md) | 2026-12-10 | Verify a matched LOD0 response to native wheel dirt |
 | [F1302](log/F1302.md) | 2026-12-10 | Trace the native cockpit windscreen dirt inputs |
-| [F1301](log/F1301.md) | 2026-12-10 | Three-day sprint plan and build-lock rule for non-compile jobs |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
