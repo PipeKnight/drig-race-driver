@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1337](log/F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |
 | [F1336](log/F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
 | [F1335](log/F1335.md) | 2026-12-11 | Reach the native cloth actor and gate without early inline hooks |
 | [F1334](log/F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1280](log/F1280.md) | 2026-12-10 | Owner queue: fresh desktop FPS matrix later |
 | [F1279](log/F1279.md) | 2026-12-10 | Retire completed Codex worktrees and preserve experiment patches |
 | [F1278](log/F1278.md) | 2026-12-10 | Drive D: holds only the cloud cache |
-| [F1277](log/F1277.md) | 2026-12-10 | Match the port to the existing native Lacetti at 261 km/h |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
