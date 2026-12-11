@@ -1,6 +1,6 @@
 //! Pro Touge (docs/TOUGE.md §7): two runs against one AI car on a Haruna
-//! road, the second in the reverse direction from the swapped grid slots,
-//! collision penalties per run (`grid_tools::touge`), and the results by
+//! road, the second in the reverse direction from the subroute's own grid
+//! slots, collision penalties per run (`grid_tools::touge`), and the results by
 //! total time with the Round 1, Round 2 and Total Times columns
 //! (`touge_round_one_results_table_title`, `touge_round_two_results_table_title`,
 //! `touge_race_results_table_title` [D]).
@@ -16,7 +16,7 @@ use grid_tools::touge::{Frame, Penalties, Settings, Standing, classify, fault};
 /// car before ending the run (AUTHORED).
 pub const RUN_WAIT: f64 = 30.;
 
-/// The second run, built at start-up: reverse subroute, swapped slots.
+/// The second run, built at start-up: reverse subroute, the same slot numbers.
 pub(crate) struct NextRun {
     pub runtime: grid_tools::source_vehicle::Runtime,
     pub geometry: Option<grid_tools::body_geometry::BodyGeometry>,
@@ -230,7 +230,7 @@ pub(crate) fn tick(
         p.reset_window();
     }
     trial.reset();
-    log_line!("drive_touge version=1 event=run_start run=2 subroute=1 slots=swapped");
+    log_line!("drive_touge version=1 event=run_start run=2 subroute=1 slots=kept");
 }
 
 #[cfg(test)]

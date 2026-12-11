@@ -1,0 +1,18 @@
+Fnew-touge-run-2-slots-de94 Touge run-2 slots (2026-12-11, Claude Code).
+- Row 57 of [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md), the Pro Touge second run's start slots. F1341 had left the slot swap [I]. Static RE: [TOUGE](../docs/TOUGE.md) §7.
+- [D] The original has no swap.
+  - 0x5D7630 places the field by competition format: 5 (pro touge) through 0x5B60B0 `grid_place_by_index` (car i in grid slot i, car+0x2E4C), 6 through 0x5B6050 `grid_place_midnight`, 3/4 for the drift formats.
+  - It does this in both runs. Car+0x2E54 is the subroute index, which the tracker reads through 0x915100 → 0x912670.
+  - The writer of the round index itself was not traced.
+- [D data] `grids.pssg` (read with `tools/survey_pssg_payloads.py`, NEANIM nodes added in a scratch copy) shows the order reversal is in the grid data:
+  - Haruna routes 2, 4, 5 and 7 stagger the two slots about 14 m apart and reverse that between subroute 0 and subroute 1;
+  - routes 1, 3, 6, 8 and 9 place them side by side (5 m) on the same side in both.
+- Fixed:
+  - `drive_setup.rs` now builds run 2 with the same slot number (`build_race(&reverse, player_slot)`, was `1 - player_slot`), log `run2=subroute_1 slots=kept`;
+  - comments updated in `touge_event.rs` and `settings/pro-touge.ini`;
+  - TOUGE.md §7 and backlog row 57 updated;
+  - symbols.tsv rows 0x5B6050 and 0x5B60B0.
+- The change is general: every pro touge route takes its run-2 slot from its own subroute-1 grid.
+- Not run in the app: the run-2 start is the same `build_race` path with another slot index; the Checks line below gives the unit tests.
+- Checks: `tools\prepush.ps1` (all four commits of this batch together, rebased on ffcca5a0c): `prepush: passed, tier crate, 2829 s`. Steps: sanity, clippy-crates, android-clippy, build-grid-app, build-test-grid-app, render-smoke, test-grid-app (1283 passed, 0 failed, nextest, ignored included). Logs: `local/prepush/20261211-094629`. A first run failed in clippy-crates: a stats-camera test called `Cameras::saved` instead of `views.saved`. The test was fixed before the commit.
+  - No new unit test: `build_race` and the touge tests (`touge_event::tests`) pass unchanged with the kept slot.

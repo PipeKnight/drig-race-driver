@@ -322,11 +322,13 @@ pub(crate) fn start_driving(
         { return Err("Derby live actual 12-STK/11-driver/back-grid/damage runtime cohort differs".into()); }
         println!("smoke_boundary_derby cohort=12 all_stk=true ai_drivers=11 player_slot=11 damage=true ai_seed_base=0x5eed renderer=Baseline4 full_world_state_proof=false");
     }
-    // A Pro Touge's second run: the reverse subroute, the slots swapped
-    // [I] (docs/TOUGE.md §7).
+    // A Pro Touge's second run: the reverse subroute, each car in its own
+    // slot again. [D] 0x5D7630 places a pro touge field with 0x5B60B0 (car i
+    // in slot i) in both runs; the subroute-1 grid's own slot layout reverses
+    // the start order (docs/TOUGE.md §7).
     if pro_touge {
         let reverse = route.clone().with_subroute(1)?;
-        let (runtime, geometry, opponents) = build_race(&reverse, 1 - player_slot)?;
+        let (runtime, geometry, opponents) = build_race(&reverse, player_slot)?;
         *touge_run = Some(touge_event::NextRun {
             runtime,
             geometry,
@@ -334,7 +336,7 @@ pub(crate) fn start_driving(
             reset_line: Some(grid_tools::ai_driver::Line::load_route(root, &reverse)?),
             reset_tracker: grid_tools::source_vehicle::player_reset::ResetLine::load(root, &reverse)?,
         });
-        println!("drive_touge version=1 event=setup runs=2 run2=subroute_1 slots=swapped");
+        println!("drive_touge version=1 event=setup runs=2 run2=subroute_1 slots=kept");
     }
     // Set-up for headless replays of this log (grid-soak replay-log).
     println!(
