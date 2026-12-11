@@ -415,6 +415,16 @@ the pushed commit (F1118; both self-tests cover it).
 `new --numbered` (or `--number N`) keeps the old behaviour. Self-test:
 `py -I tools/log_entry_test.py`.
 
+A number can still be taken twice: once push_main has numbered an entry, the number sits in the
+commit, and when main moves before the push (another round, a batch, a reboot) another session
+may push the same number. The next round's `check --fix` then moves the entry to a free number
+(`renumbered F<a> -> F<b>`). Since F1351 that move also rewrites
+F<a> and its file link to F<b> in the lines this change added to the files it touches, and stages
+them (`replaced F<a> with F<b> in <file>`); lines already on main may mean main's F<a> and only
+get a note. Before, every mention got only a note, so the docs kept the first number (the class
+brake-line entry was numbered F1278 and pushed as F1291, and six docs still said F1278; F1292
+fixed them by hand). The self-test's `renumber` case covers this.
+
 ### Why full gates failed (F994 item 5)
 
 Data: every prepush `summary.md` under C:\Dev, the Codex worktrees and E:\DRIG-local (512 runs),

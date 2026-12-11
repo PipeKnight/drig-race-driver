@@ -2280,7 +2280,8 @@ struct DriftState {
     before_start: bool,
     state: u8,
     /// The previous update's next brake line: (drift speed, distance), the
-    /// request fields +0x1C/+0x28 the test reads (0x78CB30).
+    /// request fields +0x1C/+0x28 the test reads (0x78CB30); `None` when the
+    /// request's line record is invalid (0x7798C0), which skips the refusal.
     line: Option<(f32, f32)>,
 }
 
@@ -4277,13 +4278,13 @@ impl AiDriver {
             ),
             _ => (distance, line_target, true),
         };
-        // Request +0x1C/+0x28 as the next drift test reads them; an early
-        // return leaves the reset values 0 [I: provider kept valid].
-        self.drift.line = Some(if line_valid {
-            (line.drift_speed, distance)
-        } else {
-            (0., 0.)
-        });
+        // Request +0x1C/+0x28 as the next drift test reads them. The common
+        // setup resets the record every tick (0x783490: key +0x34 = -1,
+        // speeds and distance 0) and 0x792C80 returns early within the
+        // advance, so the record is then invalid; the refusal 0x78CB30 asks
+        // the record's validity first (0x7798C0: key set, distance > 0 and
+        // positive brake data) and skips an invalid one.
+        self.drift.line = drift_request_line(line_valid, distance, &line);
 
         // Mistake slot update (0x787620), after the behaviour drive.
         self.mistake_update(id, dt, &mut request.grip);
@@ -4635,6 +4636,15 @@ fn next_brake_line(data: &AiData, arc: f32) -> (usize, f32) {
 /// and 3, formula3 also 7).
 fn brake_data_valid(b: &ai::BrakeData) -> bool {
     b.max_speed > 0. && b.min_speed > 0. && b.distance_modifier > 0.
+}
+
+/// The request's line record as the drift test's refusal sees it: (drift
+/// speed +0x1C, distance +0x28) when the brake-line pass wrote the record and
+/// the record is valid (distance > 0, positive brake data), else `None`, the
+/// record the per-tick reset left (key -1), which the refusal skips. The
+/// addresses are at the call in `controls`.
+fn drift_request_line(written: bool, distance: f32, b: &ai::BrakeData) -> Option<(f32, f32)> {
+    (written && distance > 0. && brake_data_valid(b)).then_some((b.drift_speed, distance))
 }
 
 /// brake_lock slot order: drawn index 0..3 -> request +0xC0, +0xC4, +0xB8,
@@ -5916,6 +5926,28 @@ mod tests {
         };
         assert!(gaining.test(race(3, 1.), 0.5, &draw));
         assert!(!gaining.test(race(5, 1.), 0.5, &draw));
+    }
+
+    #[test]
+    fn drift_refusal_skips_an_unwritten_line_record() {
+        let b = ai::BrakeData {
+            min_speed: 20.,
+            max_speed: 30.,
+            drift_speed: 24.,
+            distance_modifier: 1.,
+            hold_time: -1.,
+        };
+        assert_eq!(drift_request_line(true, 35., &b), Some((24., 35.)));
+        // Within driftBrakeLineAdvance 0x792C80 returns before writing: the
+        // reset record is invalid and does not refuse (was (0, 0), F1293).
+        assert_eq!(drift_request_line(false, 0., &b), None);
+        assert_eq!(drift_request_line(true, 0., &b), None);
+        let unbraked = ai::BrakeData {
+            min_speed: 0.,
+            max_speed: 0.,
+            ..b
+        };
+        assert_eq!(drift_request_line(true, 35., &unbraked), None);
     }
 
     #[test]

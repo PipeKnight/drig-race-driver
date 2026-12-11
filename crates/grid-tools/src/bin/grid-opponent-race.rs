@@ -439,6 +439,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(_) => None,
     };
+    // GRID_FIELD_EXTRA="17a0:120,1990:540" (hex vehicle offset:length pairs,
+    // with GRID_FIELD_TRACE): also writes TRACE.extra.tsv, per tick and car the
+    // little-endian hex of each range, in the layout tools/capture_grid_field.py
+    // writes for the original, so one decoder reads both.
+    let mut field_extra = match (std::env::var("GRID_FIELD_EXTRA"), std::env::var("GRID_FIELD_TRACE")) {
+        (Ok(ranges), Ok(path)) => {
+            let ranges = ranges
+                .split(',')
+                .filter(|r| !r.is_empty())
+                .map(|r| {
+                    let (o, n) = r.split_once(':').ok_or("GRID_FIELD_EXTRA=offset:length,...")?;
+                    Ok((usize::from_str_radix(o, 16)?, usize::from_str_radix(n, 16)?))
+                })
+                .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+            if ranges.iter().any(|&(o, n)| o % 4 != 0 || n % 4 != 0 || n == 0) {
+                return Err("GRID_FIELD_EXTRA ranges must be word aligned".into());
+            }
+            let mut t = std::io::BufWriter::new(std::fs::File::create(format!("{path}.extra.tsv"))?);
+            let list: Vec<String> = ranges.iter().map(|(o, n)| format!("{o:x}:{n:x}")).collect();
+            writeln!(t, "#FX01	{}", list.join(","))?;
+            Some((t, ranges))
+        }
+        _ => None,
+    };
     // GRID_PROP_TRACE=local/X.tsv: every solved car-against-prop-box contact
     // of every tick (box index, template, point, normal, impulse), and the
     // car's speed, to find the boxes a field hits.
@@ -1063,6 +1087,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        if let Some((t, ranges)) = &mut field_extra {
+            write!(t, "{}", multi.ticks)?;
+            for car in &multi.cars {
+                let words = &car.state.car.owner.vehicle;
+                write!(t, "	")?;
+                for &(o, n) in ranges.iter() {
+                    for w in (o / 4..(o + n) / 4).map(|k| words.get(k).copied().unwrap_or(0)) {
+                        for b in w.to_le_bytes() {
+                            write!(t, "{b:02x}")?;
+                        }
+                    }
+                }
+            }
+            writeln!(t)?;
+        }
         if let Some(t) = &mut field_trace {
             write!(t, "{}", multi.ticks)?;
             for (i, (car, c)) in multi.cars.iter().zip(&controls).enumerate() {
@@ -1085,7 +1124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
-                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}",
+                            "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}",
                             m.behaviour,
                             m.offset,
                             m.line_error,
@@ -1100,7 +1139,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             car.gear(),
                             car.wheels_in_contact().iter().filter(|&&c| c).count(),
                             m.overtake_state,
-                            u8::from(m.following)
+                            u8::from(m.following),
+                            u8::from(m.drift_fired),
+                            m.drift_state,
+                            m.curvature,
+                            m.look_ahead
                         )
                     }
                     Driver::Ai(ai) if Some(i) != parked_car => {

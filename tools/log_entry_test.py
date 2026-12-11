@@ -11,6 +11,12 @@ log_entry.py, then checks:
                G entry G0001, deletes the new- files, replaces the token and the link in a
                CRLF doc (line endings kept) and in the other entry, stages everything, and
                `check` passes after the amend.
+  renumber     a second push round: after the numbered F3 was committed, the other clone pushes
+               its own F0003 and a mention of F3 in docs/b.md; rebasing makes log/F0003.md
+               conflict, `check --fix` moves this entry to F4, rewrites F3 to F4 in the lines
+               this change added to docs/a.md, link included (CRLF kept) and stages it, and leaves docs/b.md
+               alone; the check after `rebase --continue` passes. Earlier renumberings only
+               printed notes, so docs kept the first number (F1351).
   untracked    an untracked draft log/new-<slug>.md (a session's next entry, placeholder bullet
                still in it) sits in the working tree during that push: `check --fix` passes with
                a "not tracked" note, leaves the draft as it was and does not stage it, and the
@@ -168,6 +174,44 @@ def main():
                     failures.append("untracked: " + "; ".join(untracked))
                 else:
                     done.append("untracked")
+        if "push" in done:
+            # renumber: a second push round after main took F3
+            (b / "log" / "F0003.md").write_text("F3 Third from b (2026-11-03, test).\n- three\n", encoding="utf-8")
+            (b / "docs" / "b.md").write_bytes(b"# B\r\n\r\nSee F3.\r\n")
+            git(b, "pull", "-q", "--rebase", "origin", "main")
+            tool(b, "index", check=True)
+            git(b, "add", "-A")
+            git(b, "commit", "-qm", "b: F3")
+            git(b, "push", "-q", "origin", "HEAD:main")
+            draft.unlink()
+            git(a, "fetch", "-q", "origin")
+            git(a, "rebase", "-q", "origin/main", check=False)
+            r = tool(a, "check", "--fix", "--no-fetch")
+            staged = git(a, "diff", "--cached", "--name-only").stdout.split()
+            doc = (a / "docs" / "a.md").read_bytes()
+            problems = []
+            if "renumbered F3 -> F4: log/F0004.md" not in r.stdout or "replaced F3 with F4 in docs/a.md" not in r.stdout:
+                problems.append("check --fix: %s" % r.stdout[-400:])
+            if b"See F4 ([log](../log/F0004.md))" not in doc or b"\n" in doc.replace(b"\r\n", b""):
+                problems.append("doc %r" % doc)
+            if "docs/a.md" not in staged:
+                problems.append("docs/a.md not staged: %r" % staged)
+            if (a / "docs" / "b.md").read_bytes() != b"# B\r\n\r\nSee F3.\r\n":
+                problems.append("docs/b.md changed")
+            if not problems:
+                git(a, "add", "-A")
+                os.environ["GIT_EDITOR"] = "true"
+                git(a, "rebase", "--continue")
+                tool(a, "check", "--fix", "--no-fetch")
+                git(a, "add", "-A")
+                git(a, "commit", "-q", "--amend", "-m", "work: F4")
+                r = tool(a, "check", "--no-fetch")
+                if r.returncode != 0:
+                    problems.append("check after rebase %s" % r.stdout[-300:])
+            if problems:
+                failures.append("renumber: " + "; ".join(problems))
+            else:
+                done.append("renumber")
     except RuntimeError as e:
         if str(e) != "stop":
             failures.append(str(e))
@@ -176,7 +220,7 @@ def main():
     if failures:
         print("log_entry_test: FAIL " + " | ".join(failures))
         return 1
-    print("log_entry_test: PASS %d/4: %s" % (len(done), ", ".join(done)))
+    print("log_entry_test: PASS %d/5: %s" % (len(done), ", ".join(done)))
     return 0
 
 

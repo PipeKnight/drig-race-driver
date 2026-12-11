@@ -370,7 +370,13 @@ flag [I] taken as clear). Traffic is not ported (Haruna ships it).
   improved and the car does not lead, it stops and the timer draws a pause U(15 + 15f, 5 + 10f) s;
 - a fired test runs 0x78CB30: with a valid brake line in the request and speed above its drift speed
   (+0x1C), a braking distance 0x7A6650 above the request's line distance (+0x28) refuses the drift
-  (not fired, timer 3 s).
+  (not fired, timer 3 s). Validity is the virtual +0xC of the line record at request +0x10 (vtable
+  0xCF7F04, set by the request constructor 0x78A240): 0x7798C0 needs key +0x34 ≠ −1, distance
+  +0x28 > 0 and max +0x14, min +0x18 and modifier +0x20 all > 0. The common setup's reset
+  0x783490 clears the key to −1 and the speeds and distance to 0 every tick, and 0x792C80 returns
+  before writing within driftBrakeLineAdvance, so there the record is invalid and the test is not
+  refused. Before F1351 the port stored a (0, 0) line there that
+  refused every tick: the route_7 drift exits F1293 saw.
 
 **Score 0x78B360**: drift test fired → 2; fired and the cornering test (0x77ED00: |κ| >
 crMaxTrackCurvature) fired → 12; behaviour state (+0x30) ≠ 1 → 13 (so a started drift holds against

@@ -257,6 +257,16 @@ Static, read-only. Pseudocode is in the worktree fervent-napier-50814b
       differs for some cars, but at matched power the port is still 3.5–4.7 m/s faster (car 3:
       0.47 and 23.8 m/s against 0.45 and 19.1). The remainder lies in the vehicle's force at
       large slip, not in the AI.
+    - F1351 [O] corrects F1293: the gap was the field, not
+      the vehicle. F1293's runs drew the default drift_battle field; the originals ran cor, cor,
+      cor, mop, soa, soa, s15, s15. With that field and the reference parked in the original
+      player's slot, per-car speeds, engine power (0.45–0.58 against 0.45–0.54) and the sliding
+      cars' wheel slip, grip request, drive and spin fall in the original's range.
+    - Same entry: the port refused the drift test every tick inside driftBrakeLineAdvance. It
+      stored a (0, 0) line where the original's request record is invalid and skipped
+      (DISCIPLINES.md, drift test); the drift then ended at the next curvature dip. Per 50 m of
+      route_7 the Corvettes' drift share now follows the original (arcs 600–650: 53 % → 95 %,
+      original 95–97 %).
   - Port: `AiData::load_named` reads the route's class lines under the config class.
   - AUTHORED: if neither the config class nor the track class is listed and the route has an
     all-zero line, the route's first class supplies the data. This covers a car the original

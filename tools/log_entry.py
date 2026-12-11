@@ -284,6 +284,7 @@ class Numbers:
     """Hands out free numbers above everything local and on the base."""
 
     def __init__(self, base):
+        self.base = base
         self.next = {s: highest(s, base) + 1 for s in "FG"}
 
     def take(self, series):
@@ -292,17 +293,56 @@ class Numbers:
         return n
 
 
+def renumber_added_lines(path, rel, base, series, old, new):
+    """Rewrite series+old to series+new in the lines of a text file that the base lacks.
+
+    A line this change added was written while the entry had its old number, so the mention
+    means this entry; a line already on the base may mean the base's entry of that number and
+    is left alone. Returns (rewritten, whether base lines still mention the old number)."""
+    pat = re.compile(r"(?<![A-Za-z0-9])%s0*%d(?!\d)" % (series, old))
+    link = re.compile(r"(?<![A-Za-z0-9])%s0*%d\.md" % (series, old))
+    base_text = show("%s:%s" % (base, rel)) if has_ref(base) else None
+    on_base = set(base_text.split("\n")) if base_text else set()
+    left = []
+
+    def fix(text):
+        out = []
+        for line in text.split("\n"):
+            if pat.search(line):
+                if line in on_base:
+                    left.append(line)
+                else:
+                    line = pat.sub("%s%d" % (series, new), link.sub(canonical(series, new), line))
+            out.append(line)
+        return "\n".join(out)
+
+    return rewrite_keeping_format(path, fix), bool(left)
+
+
 def move_entry(text, series, old, numbers, changed_files):
+    """Write the entry under the next free number; rewrite the old number where this change added it.
+
+    Mentions in the lines this change added to the files it touches (docs, symbols.tsv, other
+    entries) are rewritten and staged, as number_new does for Fnew-<slug>. Before F1351 they
+    were only printed as notes, so a renumbering after the entry had been numbered once (main
+    moved between push rounds) left the docs on the first number (the class brake-line
+    entry kept its first number in six docs). Mentions in lines already on the base may mean the base's entry and stay notes."""
     new = numbers.take(series)
     path = LOG / canonical(series, new)
     write(path, renumber_text(text, series, old, new))
     print("renumbered %s%d -> %s%d: %s" % (series, old, series, new, path.relative_to(ROOT).as_posix()))
+    own = {canonical(series, old), canonical(series, new)}
     for f in changed_files:
         p = ROOT / f
-        other = strip_state_block(read(p)) if p == STATE else read(p) if p.is_file() else ""
-        if not f.startswith("log/") and re.search(r"(?<![A-Za-z0-9])%s%d(?!\d)" % (series, old), other):
-            print("  note: %s mentions %s%d; if it means this entry, change it to %s%d" % (
-                f, series, old, series, new))
+        if p == STATE or not p.is_file() or (f.startswith("log/") and Path(f).name in own):
+            continue
+        changed, left = renumber_added_lines(p, f, numbers.base, series, old, new)
+        if changed:
+            git("add", "--", f)
+            print("  replaced %s%d with %s%d in %s" % (series, old, series, new, f))
+        if left:
+            print("  note: %s mentions %s%d in lines already on %s; if one means this entry, change it to %s%d" % (
+                f, series, old, numbers.base, series, new))
     return path
 
 

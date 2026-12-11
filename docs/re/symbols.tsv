@@ -2141,6 +2141,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007792C0	segment_intersect_xz	func	crates/grid-tools/src/ai_driver.rs:1819 grid-tools::ai_driver::segment_intersect_xz	docs/AI_PATH_OBSTACLE_SCAN.md:110		[V]		0x7792C0: intersection of segments a0→a1 and b0→b1 in the xz plane:
 0x007794A0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:46				0xCF7218, clone 0x7794A0/0x774E20, setter 0x7A3130, getter 0x7A3150. Its vfunc +0xC,
 0x00779800		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:174		[V]		2.2 Weights and probability (0x779800, end of the mapping updater 0x793310) [V]
+0x007798C0	brake_line_record_valid	func	crates/grid-tools/src/ai_driver.rs grid-tools::ai_driver::drift_request_line	docs/DISCIPLINES.md:374	F1351	[D]		virtual +0xC of the request line record (vtable 0xCF7F04): true iff key +0x34 != -1, distance +0x28 > 0, max +0x14, min +0x18 and modifier +0x20 > 0; the drift refusal 0x78CB30 skips an invalid record.
 0x00779990	arm_mistake	func	crates/grid-tools/src/ai_driver.rs:4542 grid-tools::ai_driver::arm_mistake	docs/AI_MISTAKES_PACING_RESEARCH.md:168	F303	[I]		Arm a mistake (0x779990 SetPending), as the choreographer's mistake
 0x007799B0	activate_mistake	func	crates/grid-tools/src/ai_driver.rs:4870 grid-tools::ai_driver::activate_mistake	docs/AI_MISTAKES_PACING_RESEARCH.md:169 ; docs/AI_DRIVER_RESEARCH.md:341	F303	[V]		Activation 0x7799B0 of an armed mistake of one of `kinds`.
 0x00779A20	update_look_ahead	func	crates/grid-tools/src/ai_driver.rs:2958 grid-tools::ai_driver::update_look_ahead	docs/AI_DRIVER_RESEARCH.md:112 ; docs/AI_AVOID_RECOVERY_LIVE.md:230 ; docs/AI_CHOREOGRAPHER_PORT.md:103				(0x779A20), brake-line corner speed (0x792C80), brake-line braking against the
@@ -2247,6 +2248,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00789D30	reset_track_view_timer	func	not ported	docs/FIDELITY_BACKLOG.md:90 ; docs/FIRST_CORNER_LIVE.md:862	F753	[V]		| 30 | AI | F753: the alongside yield's full-brake flag +0xB2 (slip > 0.1 rad) is ported, and the shared race drive's backwards brake 0x7764C0; 0x789D30/0x77...
 0x00789D90		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:396 ; docs/AI_OVERTAKING_RESEARCH.md:138				| draft | 0xCF8E2C | 0x789D90 | 0x776660 | 0x776670 | 0x789DD0 |
 0x00789DD0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:397 ; docs/AI_OVERTAKING_RESEARCH.md:138				| draft | 0xCF8E2C | 0x789D90 | 0x776660 | 0x776670 | 0x789DD0 |
+0x0078A240		func	not ported	docs/DISCIPLINES.md:374	F1351	[D]		AI request constructor; sets the line record at request +0x10 to vtable 0xCF7F04.
 0x0078A2C0		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:133				| overtake | 0xCF8E50 | 0x78A2C0 | 0x77BCF0 | 0x7766B0 | 0x78A330 |
 0x0078A330		func	crates/grid-tools/src/ai_driver.rs:3672 grid-tools::ai_driver (in controls)	docs/AI_OVERTAKING_RESEARCH.md:133				not a function entry in the master analysis; Drive 0x78A330: decide a side every ovDecisionTimeOut or on a new target.
 0x0078A490		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:134				| race | 0xCF8E74 | 0x78A490 | 0x7766D0 | 0x7766F0 | 0x78EDF0 |
@@ -2271,7 +2273,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0078B3C0	next_state	func	crates/grid-tools/src/ai_driver.rs:2293 grid-tools::ai_driver::next_state	docs/DISCIPLINES.md:378	F386 F367	[V]	drive_drift	Drift behaviour state update 0x78B3C0: 1 approach, 2 initiate (a
 0x0078B560	path_obstacle_scan	func	crates/grid-tools/src/ai_driver.rs:1975 grid-tools::ai_driver::PathObstacle	docs/AI_PATH_OBSTACLE_SCAN.md:1 ; docs/AI_AVOID_RECOVERY_RESEARCH.md:98 ; docs/AI_OVERTAKING_RESEARCH.md:68	F585	[V]	PathObstacle	Path-obstacle scan 0x78B560 result: the kept obstacle (smallest unclamped | note: merge retained theirs comment: Path-obstacle scan 0x78B560 result: the kept obstacle (smallest unclamped | note: merge retained additional doc provenance: docs/AI_OVERTAKING_RESEARCH.md:56 ; docs/AI_DRIVER_PORT.md:372
 0x0078CA20		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:259				0x78CA20 decides it is still safe when `closing ≤ 0`, or when
-0x0078CB30		func	crates/grid-tools/src/ai_driver.rs:2215 grid-tools::ai_driver	docs/DISCIPLINES.md:371	F367	[D]		request fields +0x1C/+0x28 the test reads (0x78CB30).
+0x0078CB30		func	crates/grid-tools/src/ai_driver.rs:2215 grid-tools::ai_driver	docs/DISCIPLINES.md:371	F367 F1351	[D]		request fields +0x1C/+0x28 the test reads (0x78CB30). Asks the line record's validity (0x7798C0) first and skips an invalid record.
 0x0078CBD0		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:580 ; docs/AI_OVERTAKING_RESEARCH.md:148		[I]		| visibility_loss | 0xCF8FE4 | 0x78CBD0 | 0x7776F0 | 0x777710 | 0x78CC10 |
 0x0078CC10		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:580 ; docs/AI_OVERTAKING_RESEARCH.md:148		[I]		| visibility_loss | 0xCF8FE4 | 0x78CBD0 | 0x7776F0 | 0x777710 | 0x78CC10 |
 0x0078DCD0		func	crates/grid-tools/src/ai_driver.rs:371 grid-tools::ai_driver::locate_in_window	docs/AI_AVOID_RECOVERY_RESEARCH.md:229 ; docs/DEMOLITION_DERBY.md:98 ; docs/FIDELITY_BACKLOG.md:93	F476	[V]		window (0x798C00 / 0x78DCD0, from 0x799B30 and 0x799DE0): `(arc,
@@ -5294,6 +5296,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CF7804		vtable	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:408				The state objects' transition vfuncs (vtable slots 0xCF772C … 0xCF7804) read a status record
 0x00CF785C		global	not ported	docs/AI_DRIVER_RESEARCH.md:172		[V]		0x798E90 builds that object on the stack with 0x787870 + 0x7804B0 (vtables 0xCF785C,
 0x00CF7EF8		vtable	not ported	docs/AI_DRIVER_RESEARCH.md:136				0x781AB0 (vtable 0xCF7EF8) build tables of 20-byte entries
+0x00CF7F04		vtable	not ported	docs/DISCIPLINES.md:374	F1351	[D]		vtable of the request line record (request +0x10); +0xC = 0x7798C0 validity.
 0x00CF7F14		global	not ported	docs/AI_PATH_OBSTACLE_SCAN.md:113				| 0xCF7F14 | 0.45 | 0x783B20 rear two-corner case |
 0x00CF7F18	HIGH_ABOVE	global	crates/grid-app/src/lean.rs:13 grid-app::lean::HIGH_ABOVE	docs/AI_PATH_OBSTACLE_SCAN.md:112				The high point above the low one (0xCF7F18).
 0x00CF7FAC		vtable	not ported	docs/AI_CHOREOGRAPHER_PORT.md:161		[I]		the track-view vtable 0xCF7FAC at driver+0x2DD0; drivers at stride 0x4FE0). Evidence: main
