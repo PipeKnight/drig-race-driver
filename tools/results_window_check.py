@@ -2,7 +2,7 @@
 
 Usage: py -I tools/results_window_check.py EXE OUT_DIR [--data-dir local] [--art-off]
        [--shot-after S] [--laps N] [--opponents N] [--route ROUTE] [--discipline D] [--timeout S]
-       [--follow S]
+       [--follow S] [--series NAME]
 
 Starts EXE silently (GRID_AUDIO=off, sound volumes 0) in a 1280x800 window with the autopilot
 (GRID_AUTOPILOT=1, `--drive-ticks`) on a short race written to OUT_DIR/race.ini. When the car
@@ -25,7 +25,8 @@ its board line ends in `screen=DriftScoreboard`, the stats screen's in `screen=S
 game running S seconds after the shot, so the stats pages and GRID_RESULTS_CONTINUE (SHOT_AFTER +
 6 s) leave their screens, and requires a second enter that slides, and an exit line for every
 left screen other than the stats screen: with a drift discipline the scoreboard slides out and
-the results slide in. The log and
+the results slide in. `--series NAME` (settings `[game] series`, e.g. pro_tuned) fills the grid from
+that series' roster, so the results rows carry the drivers' names (row 48). The log and
 `result.txt` stay in OUT_DIR. Windows only.
 """
 import argparse
@@ -53,6 +54,7 @@ def main():
     ap.add_argument('--follow', type=float, default=0.,
                     help='keep running this long after the shot (GRID_RESULTS_CONTINUE leaves the screen) '
                          'and require the exit of the leaving screen and the enter of the next')
+    ap.add_argument('--series', help='[game] series: the grid and driver names of this series (e.g. pro_tuned)')
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -65,7 +67,8 @@ def main():
     if not settings.exists():
         settings.write_text('[sound]\neffects = 0\nspeech = 0\nmusic = 0\n')
     race = out / 'race.ini'
-    race.write_text((f'[game]\nroute = {args.route}\n' if args.route else '')
+    game = (f'route = {args.route}\n' if args.route else '') + (f'series = {args.series}\n' if args.series else '')
+    race.write_text((f'[game]\n{game}' if game else '')
                     + f'[drive]\nenabled = on\nlaps = {args.laps}\nopponents = {args.opponents}\n'
                     + (f'discipline = {args.discipline}\n' if args.discipline else '')
                     + 'grid_position = back\n'

@@ -1,0 +1,11 @@
+Fnew-results-screen-names-check-1097 Results screen names check (2026-12-11, Claude Code).
+- Row 48 of [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) asked for a check that the race results screen shows the roster's driver names. F1338 had checked this only in the race HUD.
+- The offscreen harness already reaches the results screen. `results_shot` saves the window once the board shows, and `GRID_RESULTS_CONTINUE` presses Continue. `tools/results_window_check.py` drives both in a real window, so no new smoke step was needed.
+- Added `--series NAME` to `tools/results_window_check.py`. It writes `[game] series` into the race profile, so the grid fills from that series' roster.
+- Run: `results_window_check.py target/release/grid-app.exe local/r48/results --data-dir local/r48/data --series pro_tuned --route tracks/europe/donington/route_0 --shot-after 7` under the gpu lock, 124 s.
+  - Verdict: `PASS`.
+  - Boards: Stats, Stats, then Results with 74 items drawn. Results entered with a 0.4 s slide.
+  - Shot: `local/r48/results/window-shot-results.png`, 1280x800.
+- [O] The shot shows the Race Results board with POS, NAME, TEAM, VEHICLE and TIME columns. The seven AI rows carry driver names, nationality flags and team names from the pro_tuned roster, for example "Andy Cook, MTG Motoracing" in first place. The player's row reads "You" with no flag and no team; whether the original fills those cells for the player in a free-race series was not checked.
+- Row 48 updated: names on the results screen verified. Left: the driver skills by driver id (private table); the series and LMS seeds stay AUTHORED.
+- Checks: docs and tool script only (prepush tier docs). The tool change was used in the run above.
