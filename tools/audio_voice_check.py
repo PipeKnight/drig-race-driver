@@ -22,6 +22,11 @@
 # The master stage writes a `master` row per half second (the deepest limiter gain in dB and
 # the highest input peak); the tool reports the deepest reduction, where it happens and how
 # many rows reduce at all (information: the limiter keeps the output under -1 dBTP).
+# It also writes an `audio_load` row per half second: the share of it the audio thread spent
+# making frames, the slowest frame in microseconds and the headphone renderer's virtual
+# speakers still rendered. The check FAILS when a half second's load reaches LOAD_FAIL: the
+# device then runs dry and stutters or hisses, which the recording itself does not show
+# (owner listen test 3, row 177).
 # It also lists the loudest voices of the range (--start/--end) and, with --top, each window's
 # loudest voices, so a burst can be traced to its source. Standard library only.
 #   py -I tools/audio_voice_check.py [--start T0] [--end T1] [--window W] [--top N] DIR...
@@ -38,6 +43,7 @@ UNEXPLAINED_DB = 3.0
 QUIET_DB = -50.0
 FAR_DB = -80.0
 ROW_SECONDS = 0.5
+LOAD_FAIL = 80.0
 # Voices whose rows measure virtual-speaker energy in the headphone layout (the binaural
 # renderer's voice carries them to the ears).
 SPATIAL = {"engine_sound", "tyre_sound", "ambience", "crowd", "collision"}
@@ -53,6 +59,15 @@ def load_master(path, rate):
         f = line.split("	")
         if len(f) >= 4 and f[1] == "master":
             out.append((int(f[0]) / rate - ROW_SECONDS / 2, float(f[2]), float(f[3])))
+    return out
+
+
+def load_audio_load(path, rate):
+    out = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        f = line.split("\t")
+        if len(f) >= 5 and f[1] == "audio_load":
+            out.append((int(f[0]) / rate - ROW_SECONDS / 2, float(f[2]), float(f[3]), int(f[4])))
     return out
 
 
@@ -160,10 +175,19 @@ def check(folder, args):
         print(f"  master: deepest gain {g:.1f} dB at {t:.1f} s (input peak {pk:.2f}); {len(reduced)} of "
               f"{len(master)} half seconds reduce more than 0.1 dB"
               + (f", first {reduced[0][0]:.1f} s, last {reduced[-1][0]:.1f} s" if reduced else ""))
-    ok = not unexplained and not far
+    loads = [m for m in load_audio_load(tsv, rate) if s0 <= m[0] * rate < s1]
+    load_max = max((m[1] for m in loads), default=0.)
+    if loads:
+        t, peak, _, _ = max(loads, key=lambda m: m[1])
+        worst = max(m[2] for m in loads)
+        busy = len([m for m in loads if m[1] >= 50.])
+        print(f"  audio thread: load mean {sum(m[1] for m in loads) / len(loads):.1f} %, max {peak:.1f} % at "
+              f"{t:.1f} s, slowest frame {worst:.0f} us, {busy} of {len(loads)} half seconds at 50 % or more; "
+              f"headphone speakers rendered max {max(m[3] for m in loads)}, last {loads[-1][3]}")
+    ok = not unexplained and not far and load_max < LOAD_FAIL
     print(f"verdict={'PASS' if ok else 'FAIL'} dir={folder} windows={len(range(s0, s1, w))} "
           f"unexplained={len(unexplained)} far_voices={len(far)} coherent={len(coherent)} tail={tail} "
-          f"limiter_db={limiter:.1f}")
+          f"limiter_db={limiter:.1f} audio_load_max={load_max:.1f}")
     return ok
 
 

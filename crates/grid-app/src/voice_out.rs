@@ -32,7 +32,7 @@ use std::{
         LazyLock,
         atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const RATE: u32 = grid_tools::engine_audio::RATE;
@@ -42,6 +42,9 @@ pub(crate) use grid_tools::speaker_pan::Gains;
 pub(crate) use grid_tools::speaker_pan::front;
 
 static CHANNELS: AtomicU8 = AtomicU8::new(2);
+/// The headphone renderer's virtual speakers still rendered (`Renderer::active`), for the
+/// master voice's `audio_load` rows.
+static BINAURAL_ACTIVE: AtomicU32 = AtomicU32::new(0);
 static HRTF: AtomicBool = AtomicBool::new(false);
 
 /// The layout the 3D voices are panned to. Voices read it when they start; it is set once,
@@ -58,6 +61,16 @@ pub(crate) fn set_layout(layout: Layout) {
     HRTF.store(binaural, Ordering::Relaxed);
     let output = if binaural { Layout::Stereo } else { layout };
     CHANNELS.store(output.channels() as u8, Ordering::Relaxed);
+}
+
+/// `[sound] speakers` when it is not set: `auto`, the device's layout (stereo on headphones
+/// and the phone), with HRTF off (owner, 2026-12-11: "Auto, HRTF выкл.").
+pub(crate) const DEFAULT_SPEAKERS: &str = "auto";
+
+/// The layout for the profile's `[sound] speakers` and `[sound] hrtf`, unset ones at their
+/// defaults ([`DEFAULT_SPEAKERS`], HRTF off).
+pub(crate) fn profile_output(speakers: Option<&str>, hrtf: Option<bool>) -> Layout {
+    choose_output(speakers.unwrap_or(DEFAULT_SPEAKERS), hrtf.unwrap_or(false))
 }
 
 /// The layout for `[sound] speakers` and `[sound] hrtf`: the headphone mode only on a stereo
@@ -246,7 +259,7 @@ impl Dc {
             *v = y;
         }
         let k = std::f32::consts::TAU * 2. / RATE as f32;
-        self.mean += k * (removed - self.mean);
+        self.mean = grid_tools::audio_mix::flush(self.mean + k * (removed - self.mean));
         self.peak = self.peak.max(self.mean.abs());
     }
     /// The level monitor, on the voice's final frame.
@@ -669,6 +682,16 @@ mod tests {
         assert_eq!(choose_layout("7.1"), Layout::Surround71);
         assert_eq!(front([0.5, 0.25])[..3], [0.5, 0.25, 0.]);
     }
+
+    #[test]
+    fn the_default_output_is_auto_without_hrtf() {
+        // Owner, 2026-12-11: the device's layout, HRTF only when chosen.
+        assert_eq!(profile_output(None, None), choose_layout("auto"));
+        assert_ne!(profile_output(None, None), Layout::Binaural);
+        assert_eq!(profile_output(Some("stereo"), Some(true)), Layout::Binaural);
+        assert_eq!(profile_output(Some("5.1"), None), Layout::Surround51);
+        assert_eq!(profile_output(Some("headphones"), Some(false)), Layout::Stereo);
+    }
 }
 
 /// Installs the output stage's own voices: the master voice, the recorder (GRID_AUDIO_RECORD)
@@ -685,7 +708,13 @@ pub(crate) fn install(app: &mut bevy::prelude::App) {
 /// voices sum without a master gain, so a loud moment (a grid of identical engines in phase
 /// at the start) would otherwise pass full scale and clip on the device (row 177).
 /// With GRID_AUDIO_RECORD it writes `master GAIN_DB PEAK_IN` rows every half second: the
-/// deepest gain reduction and the highest input peak of that half second.
+/// deepest gain reduction and the highest input peak of that half second, and `audio_load
+/// LOAD_PERCENT WORST_FRAME_US SPEAKERS`: the share of that half second the audio thread spent
+/// making frames (the time between two of the master's frames inside one device callback; a
+/// gap of [`CALLBACK_GAP`] or more is the wait for the next callback), the slowest frame, and
+/// the headphone renderer's virtual speakers still rendered. A load near 100 % means the
+/// device runs dry: stutter and hiss on the device that the recording does not hold (owner
+/// listen test 3, row 177).
 pub(crate) mod master {
     use super::*;
     use bevy::{audio::AddAudioSource, prelude::*};
@@ -702,7 +731,14 @@ pub(crate) mod master {
         record: Cursor,
         frames: u32,
         peak: f32,
+        last: Option<Instant>,
+        window: Option<Instant>,
+        busy: Duration,
+        worst: Duration,
     }
+    /// A gap between two master frames at least this long is the wait between device
+    /// callbacks, not work.
+    pub(crate) const CALLBACK_GAP: Duration = Duration::from_millis(2);
     impl Iterator for Decoder {
         type Item = f32;
         fn next(&mut self) -> Option<f32> {
@@ -720,6 +756,13 @@ pub(crate) mod master {
                 self.frame = frame;
                 if let Some(record) = &*RECORD {
                     record.add(&mut self.record, &self.frame[..n]);
+                    let now = Instant::now();
+                    if let Some(gap) = self.last.replace(now).map(|last| now - last)
+                        && gap < CALLBACK_GAP
+                    {
+                        self.busy += gap;
+                        self.worst = self.worst.max(gap);
+                    }
                 }
                 self.frames += 1;
                 if self.frames >= RATE / 2 {
@@ -728,6 +771,14 @@ pub(crate) mod master {
                     let peak = std::mem::take(&mut self.peak);
                     if record::active() {
                         record::note_text("master", &format!("{:.2}\t{peak:.3}", 20. * gain.max(1e-6).log10()));
+                        let now = Instant::now();
+                        if let Some(wall) = self.window.replace(now).map(|start| now - start) {
+                            let load = 100. * self.busy.as_secs_f64() / wall.as_secs_f64().max(1e-6);
+                            let worst_us = self.worst.as_secs_f64() * 1e6;
+                            let speakers = BINAURAL_ACTIVE.load(Ordering::Relaxed);
+                            record::note_text("audio_load", &format!("{load:.1}\t{worst_us:.0}\t{speakers}"));
+                        }
+                        (self.busy, self.worst) = (Duration::ZERO, Duration::ZERO);
                     }
                 }
             }
@@ -768,6 +819,10 @@ pub(crate) mod master {
                 record: Cursor::default(),
                 frames: 0,
                 peak: 0.,
+                last: None,
+                window: None,
+                busy: Duration::ZERO,
+                worst: Duration::ZERO,
             }
         }
     }
@@ -816,6 +871,9 @@ pub(crate) mod binaural {
             let mut speakers = [0.; SPEAKERS];
             BINAURAL.take(&mut speakers);
             let ears = self.ears(&speakers);
+            if record::active() && BINAURAL.position().is_multiple_of(1024) {
+                BINAURAL_ACTIVE.store(self.renderer.active() as u32, Ordering::Relaxed);
+            }
             self.out.sample(|| Some((grid_tools::speaker_pan::front(ears), 0.)))
         }
     }

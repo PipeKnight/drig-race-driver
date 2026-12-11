@@ -21,6 +21,7 @@
 //! the same parameters: early reflections at the pre-delay, a four-line feedback delay network
 //! with the decay time at mid frequencies and decay × HF ratio at the 5 kHz HF reference, and
 //! the input shelved by GAINHF/GAINLF.
+use crate::audio_mix::flush;
 use grid_formats::binxml;
 use std::{collections::HashMap, path::Path};
 
@@ -224,7 +225,7 @@ struct OnePole {
 }
 impl OnePole {
     fn process(&mut self, x: f32) -> f32 {
-        self.y += self.a * (x - self.y);
+        self.y = flush(self.y + self.a * (x - self.y));
         self.y
     }
 }
@@ -345,7 +346,7 @@ impl Reverb {
         let low = self.lf_shelf.process(x);
         let x = x - low + low * self.lf_gain;
         let n = self.input.len();
-        self.input[self.at] = x;
+        self.input[self.at] = flush(x);
         let back = |d: usize| self.input[(self.at + n - d) % n];
         let mut early = [0f32; 2];
         for (k, (&tap, &(_, sign))) in self.taps.iter().zip(&TAPS).enumerate() {
@@ -364,7 +365,8 @@ impl Reverb {
         for (k, &mix) in h.iter().enumerate() {
             let damped = self.damping[k].process(mix * 0.5 * self.feedback[k]);
             let len = self.lines[k].len();
-            self.lines[k][self.line_at[k]] = into_late + damped;
+            // The tail ends at exact 0 instead of circulating subnormals (row 177).
+            self.lines[k][self.line_at[k]] = flush(into_late + damped);
             self.line_at[k] = (self.line_at[k] + 1) % len;
         }
         let late = [(outs[0] + outs[2]) * self.late, (outs[1] + outs[3]) * self.late];
@@ -392,6 +394,20 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn the_tail_ends_at_exact_silence() {
+        // Row 177: the tail ends at 0 instead of circulating subnormal floats.
+        let mut r = Reverb::new(RATE);
+        r.set(Some(preset(2.6, 1.)));
+        r.process(1.);
+        let mut last = [1f32; 2];
+        for _ in 0..RATE * 20 {
+            last = r.process(0.);
+        }
+        assert_eq!(last, [0.; 2]);
+        assert!(r.lines.iter().flatten().chain(&r.input).all(|&v| v == 0.));
     }
 
     #[test]

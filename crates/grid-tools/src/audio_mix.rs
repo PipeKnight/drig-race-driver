@@ -494,6 +494,19 @@ pub fn treble_gain_hf(treble_db: f32) -> f32 {
 /// The EFX low-pass reference frequency: AL_LOWPASS_GAINHF is the gain at 5 kHz.
 pub const LOWPASS_REFERENCE_HZ: f32 = 5000.;
 
+/// Below this magnitude (−200 dBFS, far under the 24-bit floor) a sample or a filter state is
+/// silence. Recursive filters clear their state under it, so a decaying tail ends at exact 0
+/// instead of settling in subnormal floats: a one-pole with a pole above 0.5 keeps the smallest
+/// subnormal forever, and every operation on a subnormal costs an x86 core about a hundred
+/// cycles. Owner listen test 3 (row 177): once a pack had passed, the filtered tails of every
+/// voice held all 24 headphone speakers busy and the device callback ran late (stutter, hiss).
+pub const SILENCE: f32 = 1e-10;
+/// `v`, or 0 when it is silence ([`SILENCE`]) or NaN.
+#[inline]
+pub fn flush(v: f32) -> f32 {
+    if v.abs() > SILENCE { v } else { 0. }
+}
+
 /// The EFX low-pass (AL_FILTER_LOWPASS, gain 1) at a given AL_LOWPASS_GAINHF: the one-pole
 /// low-pass y = (1 − a)·x + a·y₋₁ whose gain at 5 kHz is GAINHF. Measured on the original's
 /// "Generic Software" device (docs/AUDIO_RESEARCH.md §44): this form with no free parameter
@@ -525,10 +538,11 @@ impl Lowpass {
     pub fn gain_hf(&self) -> f32 {
         self.gain_hf
     }
-    /// One sample. At GAINHF 1 the pole is 0, so the output is the input exactly.
+    /// One sample. At GAINHF 1 the pole is 0, so the output is the input exactly. The kept
+    /// state ends at exact 0 once it falls under [`SILENCE`].
     pub fn process(&mut self, x: f32) -> f32 {
         let y = (1. - self.a) * x + self.a * self.y;
-        self.y = y;
+        self.y = flush(y);
         y
     }
 }
@@ -806,6 +820,21 @@ mod tests {
         f.set(1., rate);
         let tail: Vec<f32> = xs.iter().map(|&x| f.process(x)).collect();
         assert!(tail.iter().zip(&xs).all(|(y, x)| y == x));
+    }
+
+    #[test]
+    fn a_filtered_tail_ends_at_exact_silence() {
+        // Owner listen test 3 (row 177): a pole above 0.5 used to keep the smallest subnormal.
+        for gain_hf in [0.05, 0.22, 0.6] {
+            let mut f = Lowpass::default();
+            f.set(gain_hf, 48_000.);
+            f.process(1.);
+            let tail = (0..48_000).map(|_| f.process(0.)).last().unwrap();
+            assert_eq!(tail, 0., "GAINHF {gain_hf}");
+        }
+        assert_eq!(flush(SILENCE / 2.), 0.);
+        assert_eq!(flush(f32::NAN), 0.);
+        assert_eq!(flush(-1e-3), -1e-3);
     }
 
     #[test]

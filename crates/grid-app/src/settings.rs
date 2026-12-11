@@ -573,8 +573,8 @@ pub struct Settings {
     /// Music Volume; the port plays neither yet).
     pub sound_speech: Option<u8>,
     pub sound_music: Option<u8>,
-    /// `[sound] speakers`: `auto` (the output device's layout), `stereo`, `quad`, `5.1` or
-    /// `7.1` (voice_out.rs; FIDELITY_BACKLOG row 142).
+    /// `[sound] speakers`: `auto` (the default, voice_out::DEFAULT_SPEAKERS: the output device's
+    /// layout), `stereo`, `quad`, `5.1` or `7.1` (voice_out.rs; FIDELITY_BACKLOG rows 142, 177).
     pub sound_speakers: Option<String>,
     /// `[sound] hrtf`: on/off, the optional binaural headphone mode (crate grid-tools
     /// binaural.rs, docs/AUDIO_RESEARCH.md §43). Stereo output only; off by default, which

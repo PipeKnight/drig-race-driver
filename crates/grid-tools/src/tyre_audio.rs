@@ -850,7 +850,7 @@ impl Mixer {
                 } else {
                     0.
                 };
-                slot.gain += (target - slot.gain) * 0.002;
+                slot.gain = crate::audio_mix::flush(slot.gain + (target - slot.gain) * 0.002);
                 let pcm = &self.bank.samples[index];
                 let length = pcm.len() as f64;
                 let step = f64::from(voice.pitch.clamp(0.5, 2.))

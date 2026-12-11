@@ -538,9 +538,9 @@ impl Mixer {
                 continue;
             }
             for (g, t) in v.gain[..channels].iter_mut().zip(v.target) {
-                *g += (t - *g) * GLIDE;
+                *g = crate::audio_mix::flush(*g + (t - *g) * GLIDE);
             }
-            v.level += (v.target_level - v.level) * GLIDE;
+            v.level = crate::audio_mix::flush(v.level + (v.target_level - v.level) * GLIDE);
             let i = v.position as usize % frames;
             let frac = (v.position - v.position.floor()) as f32;
             let a = s.pcm[i * s.channels];

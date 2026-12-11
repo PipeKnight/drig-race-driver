@@ -45,7 +45,7 @@ Grammar:
 | `[ai]` | `difficulty` (0..1 or `normal`), `catchup` (`on` = `rd_{star+1}_star` of the difficulty, `touge` = its `_touge` variant, an explicit `rd_N_star`, `off`), `choreographer`, `mistakes` (`on`/`off`) | 0.606, `on` (`rd_2_star`), on, on (AI_DRIVER_PORT.md, "Mistakes, failures and race pacing") | `--ai` |
 | `[sound]` | `effects` | 0..100, percent (default 100): the pause menu's Effects Volume, engine and tyre sound | none |
 | | `speech`, `music` | 0..100, percent (default 100): the pause menu's Speech and Music Volume, saved for later (the port plays no speech or music yet) | none |
-| | `speakers` | `auto` (default: the output device's layout), `stereo` (also `headphones`), `quad`, `5.1`, `7.1` ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §40) | none |
+| | `speakers` | `auto` (default: the output device's layout, so stereo on headphones and the phone), `stereo` (also `headphones`), `quad`, `5.1`, `7.1` ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §40). The owner kept this default on 2026-12-11 ("Auto, HRTF выкл.") | none |
 | | `hrtf` | `on` / `off` (default): the optional binaural headphone mode, "3D headphones (HRTF)" in the pause menu's Sound Setup. Stereo output only (ignored with a log line otherwise); takes effect at the next race start ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md) §43) | none |
 | `[front_end]` | `show` | `on` (default) / `off`: the Race Options front end with Driver Aids before the race ([DRIVER_AIDS.md](DRIVER_AIDS.md)); never shown for scripted or autopilot runs | none |
 | `[front_end]` | `event_menu` | `on` (default) / `off`: Android starts in the event menu ([EVENT_MENU.md](EVENT_MENU.md)); off = the old direct start. The desktop opens the menu with `--menu` only | none |

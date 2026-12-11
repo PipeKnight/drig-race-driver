@@ -2598,7 +2598,9 @@ front pair.
 - bevy_audio opens the default device's default configuration (rodio `open_default_sink`), so
   `voice_out::device_layout` reads the same configuration's channel count through cpal 0.17.3 (the
   version rodio 0.22.2 uses). `[sound] speakers = auto | stereo | quad | 5.1 | 7.1` overrides it;
-  `stereo` (also `headphones`) forces two channels. The phone is always stereo.
+  `stereo` (also `headphones`) forces two channels. The phone is always stereo. `auto` with
+  `hrtf = off` stays the default (owner, 2026-12-11, "Auto, HRTF выкл.", after the stereo A/B of
+  listen test 3 had no problems); HRTF and the explicit multichannel layouts are opt-in.
 - `voice_out::Out` interleaves one voice's frames in the layout's channels; the engine, tyre,
   collision, crowd and ambience voices pan through it. HUD and speech stay two-channel sources;
   rodio's channel conversion plays them from the front pair.
@@ -3157,6 +3159,21 @@ voice log so that a recording can say which voice made which sound.
   stage, and they do not repeat: nothing in these recordings is choppy past the first quarter
   second. The 0.5 s level step reaches 7.7–10.7 dB (p95 2–4 dB) at hits and the start, against
   15.5 dB in the owner's recording.
+- **HRTF stutter and hiss from denormal tails [O] (row 177, 2026-12-11).** In listen test 3
+  (C9D07A76) the owner heard heavy stutter and hiss in HRTF mode from the first-corner pack on,
+  and in the replay and post-race menus; stereo was clean. The recording itself was clean (the
+  recorder runs inside the output callback), so the fault was a late callback. Exponential
+  glides and one-pole filters never reach zero: once a pack has passed on every side, every one
+  of a voice's 24 virtual-speaker channels held a denormal pan gain (`stereo::Stereo`,
+  `g += (t - g) * 0.002`) or filter state, and each denormal operation costs about a hundred
+  cycles. `audio_mix::flush` (|v| ≤ 1e-10 → 0) now ends the pan, ambience, collision-loop and
+  tyre glides, the camera low-pass, the DC monitor, the bus writes, the binaural chains and
+  the reverb at exact zero; an idle binaural chain sleeps again. voice_out records the audio
+  thread's load (`audio_load` rows, the share of time spent producing frames) and
+  `tools/audio_voice_check.py` fails at 80 %. Milan, 11 opponents, head-cam, HRTF: before,
+  the load rose from 45 % on the grid to 100 % after the corner and stayed there; after, 59 %
+  at most at the corner, then 33–35 %; stereo 22–28 %. Details in the row 177 log entry of
+  2026-12-11.
 
 ## Ordinary replay crowd updates (G386)
 

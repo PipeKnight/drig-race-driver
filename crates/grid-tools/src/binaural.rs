@@ -22,6 +22,7 @@
 //! equal-power pan lifted the bass of a voice between speakers by up to 3 dB and made a moving
 //! voice swell and dip (docs/AUDIO_RESEARCH.md §49). A voice straight ahead is as loud at each
 //! ear as the stereo centre.
+use crate::audio_mix::flush;
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, SQRT_2, TAU};
 
 /// Virtual speakers.
@@ -181,8 +182,8 @@ impl Biquad {
     }
     fn process(&mut self, x: f32) -> f32 {
         let y = self.b[0] * x + self.s[0];
-        self.s[0] = self.b[1] * x - self.a[0] * y + self.s[1];
-        self.s[1] = self.b[2] * x - self.a[1] * y;
+        self.s[0] = flush(self.b[1] * x - self.a[0] * y + self.s[1]);
+        self.s[1] = flush(self.b[2] * x - self.a[1] * y);
         y
     }
 }
@@ -276,7 +277,8 @@ impl Renderer {
     pub fn process(&mut self, frame: &[f32]) -> [f32; 2] {
         let mut out = [0.; 2];
         for (chain, &x) in self.chains.iter_mut().zip(frame) {
-            let x = if x.is_finite() { x } else { 0. };
+            // A tail under −200 dBFS counts as silence, so a speaker rings out.
+            let x = if x.is_finite() { flush(x) } else { 0. };
             if x == 0. {
                 if chain.silent >= IDLE {
                     continue;
@@ -320,6 +322,28 @@ mod tests {
     use super::*;
 
     const RATE: f32 = 48000.;
+
+    #[test]
+    fn a_filtered_tail_lets_the_speakers_ring_out() {
+        // Owner listen test 3 (row 177): a voice's low-pass tail on every virtual speaker
+        // kept them all rendered, on subnormal floats, long after the voice was silent.
+        let mut filters = [crate::audio_mix::Lowpass::default(); CHANNELS];
+        filters.iter_mut().for_each(|f| f.set(0.22, RATE));
+        let mut renderer = Renderer::new(RATE);
+        let mut out = [1f32; 2];
+        for n in 0..48_000 {
+            let x = if n == 0 { 1. } else { 0. };
+            let frame: Vec<f32> = filters.iter_mut().map(|f| f.process(x)).collect();
+            out = renderer.process(&frame);
+        }
+        assert_eq!((renderer.active(), out), (0, [0.; 2]));
+        // Input under -200 dBFS is silence too.
+        renderer.process(&[0.5; CHANNELS]);
+        for _ in 0..2 * IDLE {
+            out = renderer.process(&[1e-40; CHANNELS]);
+        }
+        assert_eq!((renderer.active(), out), (0, [0.; 2]));
+    }
 
     /// Each ear's impulse response to a voice in `direction`.
     fn response(direction: [f32; 3]) -> [Vec<f32>; 2] {
@@ -459,6 +483,41 @@ mod tests {
     /// CPU cost of the renderer, printed as `binaural_cost` lines (docs/AUDIO_RESEARCH.md
     /// §43): one voice ahead (two speakers rendered) and every speaker busy (a pack all
     /// around). Timing needs the release profile; the bound only catches gross regressions.
+    /// Owner listen test 3 (row 177): a cockpit-filtered voice that went silent. Its
+    /// `audio_mix::Lowpass` tail, fed to the virtual speakers, against true silence.
+    #[test]
+    #[ignore = "timing: run in release with --ignored --nocapture"]
+    fn subnormal_tail_cost() {
+        let mut lp = crate::audio_mix::Lowpass::default();
+        lp.set(0.22, RATE);
+        lp.process(1.);
+        let tail = (0..48_000).map(|_| lp.process(0.)).last().unwrap();
+        println!("subnormal_tail version=1 lowpass_tail={tail:e} subnormal={}", tail != 0. && !tail.is_normal());
+        let frames = 96_000;
+        for (name, x) in [("silence", 0f32), ("lowpass_tail", tail), ("tiny_normal", 1e-30)] {
+            let g = gains(dir(15., 0.));
+            let mut renderer = Renderer::new(RATE);
+            let mut frame = [0f32; CHANNELS];
+            for (v, w) in frame.iter_mut().zip(g) {
+                *v = x * w;
+            }
+            // Wake every chain once, as a pack all around does, then the tail.
+            renderer.process(&[0.2; CHANNELS]);
+            let mut sum = 0f32;
+            let start = std::time::Instant::now();
+            for _ in 0..frames {
+                let [l, r] = renderer.process(std::hint::black_box(&frame));
+                sum += l + r;
+            }
+            let ns = start.elapsed().as_nanos() as f64 / frames as f64;
+            println!(
+                "subnormal_tail version=1 case={name} rendered={} ns_per_frame={ns:.1} core_percent_at_48k={:.2} sum={sum:e}",
+                renderer.active(),
+                ns * 48_000. / 1e7
+            );
+        }
+    }
+
     #[test]
     #[ignore = "timing: run in release, e.g. `cargo test --release -p grid-tools binaural_cost -- --ignored --nocapture`"]
     fn binaural_cost() {

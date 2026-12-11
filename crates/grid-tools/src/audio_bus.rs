@@ -62,7 +62,8 @@ impl Bus {
         cursor.0 = Some(at + 1);
         let base = (at % BUS_FRAMES) as usize * self.channels;
         for (slot, &value) in self.slots[base..base + self.channels].iter().zip(frame) {
-            if value != 0. && value.is_finite() {
+            // Silence (a tail under −200 dBFS) is not written: the readers see exact 0.
+            if value.abs() > crate::audio_mix::SILENCE && value.is_finite() {
                 let _ = slot.try_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
                     Some((f32::from_bits(bits) + value).to_bits())
                 });
@@ -103,6 +104,18 @@ mod tests {
         let mut out = vec![0.; bus.channels()];
         bus.take(&mut out);
         out
+    }
+
+    #[test]
+    fn silence_is_not_written() {
+        let bus = Bus::new(1);
+        let mut a = Cursor::default();
+        next(&bus);
+        for v in [1e-40, 1e-12, 0.5] {
+            bus.add(&mut a, &[v]);
+        }
+        let read: Vec<f32> = (0..LATENCY + 8).map(|_| next(&bus)[0]).filter(|&v| v != 0.).collect();
+        assert_eq!(read, [0.5]);
     }
 
     #[test]

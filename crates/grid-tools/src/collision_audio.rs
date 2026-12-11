@@ -1032,9 +1032,9 @@ impl Mixer {
                 continue;
             }
             for (g, t) in l.gain[..channels].iter_mut().zip(l.target) {
-                *g += (t - *g) * LOOP_GLIDE;
+                *g = crate::audio_mix::flush(*g + (t - *g) * LOOP_GLIDE);
             }
-            l.level += (l.target_level - l.level) * LOOP_GLIDE;
+            l.level = crate::audio_mix::flush(l.level + (l.target_level - l.level) * LOOP_GLIDE);
             l.step += (l.target_step - l.step) * f64::from(LOOP_GLIDE);
             let i = l.position as usize % frames;
             let frac = (l.position - l.position.floor()) as f32;

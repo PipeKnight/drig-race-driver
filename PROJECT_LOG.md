@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1368](log/F1368.md) | 2026-12-11 | Row 177: default output kept at auto, HRTF stutter from denormal tails, audio-thread load metric |
 | [F1367](log/F1367.md) | 2026-12-11 | Verify timed Race Day starts and trace the drift intro |
 | [F1366](log/F1366.md) | 2026-12-11 | Trace both Pro Touge starts and the Race Day grid choice |
 | [F1365](log/F1365.md) | 2026-12-10 | Bind the active Race Day preview cards |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1311](log/F1311.md) | 2026-12-10 | Measure wheel colour on registered triangle cohorts |
 | [F1310](log/F1310.md) | 2026-12-10 | Register native and port wheel samples by triangle |
 | [F1309](log/F1309.md) | 2026-12-10 | Protect the desktop during full Jarama capture |
-| [F1308](log/F1308.md) | 2026-12-10 | Verify one-process Jarama dispatch after race confirmation |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

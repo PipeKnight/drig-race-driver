@@ -150,7 +150,8 @@ impl<D: Iterator<Item = f32>> Iterator for Stereo<D> {
             *frames = frames.wrapping_add(1);
             let mut frame = [0.; MAX_CHANNELS];
             for ((v, g), t) in frame[..channels].iter_mut().zip(gains.iter_mut()).zip(*target) {
-                *g += (t - *g) * GLIDE;
+                // Flushed: a gain gliding to zero would end in denormals (row 177).
+                *g = grid_tools::audio_mix::flush(*g + (t - *g) * GLIDE);
                 *v = value * *g;
             }
             Some((frame, value))
@@ -219,6 +220,12 @@ mod tests {
         }
         assert!(last[0].abs() < 1e-3 && (last[1].abs() - 0.5 * 2f32.sqrt()).abs() < 1e-3, "{last:?}");
         assert_eq!(s.channels().get(), 2);
+        // The left gain ends at exact zero, not in denormals (row 177).
+        for _ in 0..100_000 {
+            s.next();
+            s.next();
+        }
+        assert_eq!(s.gains[0], 0.);
     }
 
     #[test]
