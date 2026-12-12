@@ -45,9 +45,12 @@ pub(crate) fn prepare(
     }
     let bytes = read(root.join(route.file("grids.pssg")))?;
     let markers = grid::drift_intro_pair(&pssg::read_tree(&bytes)?, [width, length])?;
-    let player_pose = Mat4::from_cols_array(&player.grid_pose(&markers[0])?);
+    // [I] The intro scene places the pair with a fresh grid generator,
+    // player first (docs/START_FORMATION.md).
+    let mut formation = grid_tools::source_vehicle::Formation::default();
+    let player_pose = Mat4::from_cols_array(&player.grid_pose(&markers[0], &mut formation)?);
     let rival_runtime = Runtime::load(root, route, &rival.car, "slot_00", seed)?;
-    let rival_pose = Mat4::from_cols_array(&rival_runtime.grid_pose(&markers[1])?);
+    let rival_pose = Mat4::from_cols_array(&rival_runtime.grid_pose(&markers[1], &mut formation)?);
     let rival_model = field.models.len();
     let livery = rival.car.livery(rival.livery_index.unwrap_or(0));
     crate::append_car(

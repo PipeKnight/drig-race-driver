@@ -36,6 +36,8 @@ Reports: `local/behavior/live-spawn-replay-20261007-01/validation.json` (failed 
 
 `tools/probe_grid_alignment.c` independently isolates original routine `0x00915270` in the existing hash-guarded private PE mapper. It runs no entry point, imports, TLS or live-game injection. Authored stubs supply front/rear/side extents and zero speed, omit the reset/invalidation calls, and record the placement arguments. Only supported mode one with zero lateral displacement is exercised; random selection is excluded by a width/side guard. Code patch pages are restored executable after writes.
 
+The random lateral branch (slots wider than the car) was ported later and checked with its own isolated probe: [START_FORMATION](START_FORMATION.md).
+
 `tools/validate_grid_alignment.py` reconstructs source extents and offsets independently from `.ned`/CSV, checks existing marker provenance, runs the isolated original, and compares original/Rust/live values. **12/12 controlled cases, 60/60 X/Z/heading words agree between original and Rust.** All 36 raw source-heading words and 48 source body-offset words also match the live capture/snapshot. Evidence `local/behavior/isolated-grid-alignment-validation-20261007/validation.json`, with input/output, executable and resource hashes. First native compile failed because the C compiler rejected a thiscall typedef and function-pointer conversion; corrected ABI is fastcall with unused EDX and the inspected four stack arguments, and explicit integer patch targets. `/W4 /WX /O2 /MT /std:c17 /fp:strict /arch:SSE2` build then succeeds using MSVC 14.44.35207 / SDK 10.0.26100.0.
 
 | Body ordinal / source / slot | Captured incoming X | Source and isolated-original X | Absolute difference |

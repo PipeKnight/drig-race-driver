@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1407](log/F1407.md) | 2026-12-12 | Start formation: original grid lateral offsets ported |
 | [F1406](log/F1406.md) | 2026-12-12 | Stale doc text: Crashed mode, Career next race, achievement dependencies |
 | [F1405](log/F1405.md) | 2026-12-12 | Gap sweep: untracked open findings get backlog rows 192-270 |
 | [F1404](log/F1404.md) | 2026-12-12 | Row 189: the F1372 DeviceLost crash predates the row 168 exit path |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1350](log/F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |
 | [F1349](log/F1349.md) | 2026-12-11 | Touge run-2 slots |
 | [F1348](log/F1348.md) | 2026-12-11 | Stats cameras |
-| [F1347](log/F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

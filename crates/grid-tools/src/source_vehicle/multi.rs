@@ -382,8 +382,11 @@ impl MultiRuntime {
         // Every car is on `route`: parse its props once (most of a field's
         // load time, F382); each car's track shares them copy-on-write.
         let props = crate::entity_geometry::Props::read_route(root, route)?;
+        // One grid generator for the field, drawn in car order (0x916F20).
+        let mut formation = super::Formation::default();
         for (i, (slot, model)) in entries.iter().enumerate() {
-            let mut car = Runtime::load(root, route, model, slot, 200679 + i as u32)?;
+            let mut car =
+                Runtime::load_in_formation(root, route, model, slot, 200679 + i as u32, &mut formation)?;
             let mut body = car.prepare_body_geometry_with(root, table, props.clone())?;
             if let Some((limit, bulk)) = &deformation {
                 car.enable_deformation(root, &mut body)?;

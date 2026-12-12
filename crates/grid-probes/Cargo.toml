@@ -607,6 +607,11 @@ path = "src/bin/grid-source-physical.rs"
 test = false
 
 [[bin]]
+name = "grid-formation"
+path = "src/bin/grid-formation.rs"
+test = false
+
+[[bin]]
 name = "grid-spawn"
 path = "src/bin/grid-spawn.rs"
 test = false

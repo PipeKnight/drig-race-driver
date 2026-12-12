@@ -210,14 +210,49 @@ const PLACED_WORDS: [std::ops::Range<usize>; 3] = [
     0x190 / 4..0x230 / 4,
 ];
 
+/// Seed of the grid manager's generator (+0x24C): its constructor 0x916DB0
+/// seeds it with 0x12345678 and nothing reseeds it [D, docs/START_FORMATION.md].
+pub const FORMATION_SEED: u32 = 0x1234_5678;
+
+/// The start formation's random stream: one per placed field. Every car the
+/// original places through 0x915270 in mode one (all race, rolling, touge,
+/// test-drive and drift-intro groups) draws a lateral offset from it, in
+/// placement order, when its slot is wider than the car.
+#[derive(Clone)]
+pub struct Formation {
+    rng: crate::series::Mt,
+}
+
+impl Default for Formation {
+    fn default() -> Self {
+        Self { rng: crate::series::Mt::new(FORMATION_SEED) }
+    }
+}
+
+impl Formation {
+    /// 0x915270 mode one: the offset along B - A, `float(-slack, slack)`
+    /// (0xA683B0, `lo + u * (hi - lo)` with `u = genrand * 2^-32`, x87; the
+    /// port computes in f64), where `slack` is half the slot width less the
+    /// car's half width. No draw and 0 when the car fills the slot.
+    pub fn lateral(&mut self, marker: &grid::Marker, half_width: f32) -> Result<f32, Error> {
+        let Some(slack) = spawn::reference_lateral_slack(marker.corners, half_width)? else {
+            return Ok(0.);
+        };
+        let (lo, hi) = (f64::from(-0.0 - slack), f64::from(slack));
+        let u = f64::from(self.rng.next_u32()) * (1. / 4_294_967_296.);
+        Ok((lo + u * (hi - lo)) as f32)
+    }
+}
+
 fn grounded_grid_pose(
     track: &Track,
     owner: &[u32],
     marker: &grid::Marker,
     front_extent: f32,
+    lateral: f32,
     cache: &mut rectangle_cull::Cache,
 ) -> Result<[f32; 16], Error> {
-    let center = spawn::reference_front_aligned_center(marker.corners, front_extent, 0.)?;
+    let center = spawn::reference_front_aligned_center(marker.corners, front_extent, lateral)?;
     let heading = std::array::from_fn(|i| marker.corners[0][i] - marker.corners[2][i]);
     Ok(spawn::align_with_normalization(
         center,
@@ -376,13 +411,27 @@ impl Runtime {
         Self::load(root, route, &Car::default(), slot, seed)
     }
 
-    /// The given purchased car on the grid slot of the given route.
+    /// The given purchased car on the grid slot of the given route, placed
+    /// as the first car of a fresh [`Formation`].
     pub fn load(
         root: &Path,
         route: &Route,
         model: &Car,
         slot: &str,
         seed: u32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::load_in_formation(root, route, model, slot, seed, &mut Formation::default())
+    }
+
+    /// As [`Self::load`], drawing the slot's lateral offset from the field's
+    /// shared `formation`.
+    pub fn load_in_formation(
+        root: &Path,
+        route: &Route,
+        model: &Car,
+        slot: &str,
+        seed: u32,
+        formation: &mut Formation,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         if !slot.starts_with("slot_")
             || slot.len() > 32
@@ -512,7 +561,8 @@ impl Runtime {
         let shape = car_collision::read(&ned)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
         let mut cache = rectangle_cull::Cache::default();
-        let pose = grounded_grid_pose(&track, &owner, &marker, front_extent, &mut cache)?;
+        let lateral = formation.lateral(&marker, shape.bounds.max[0])?;
+        let pose = grounded_grid_pose(&track, &owner, &marker, front_extent, lateral, &mut cache)?;
         owner[0x15e0 / 4..0x1620 / 4].copy_from_slice(&pose.map(f32::to_bits));
         let bridge = vehicle_bridge::calculate(
             &vehicle_bridge::State {
@@ -1697,11 +1747,19 @@ impl Runtime {
     }
 
     /// The normal ground-aligned starting pose at an alternate marker,
-    /// without moving the live race car.
-    pub fn grid_pose(&self, marker: &grid::Marker) -> Result<[f32; 16], Error> {
+    /// without moving the live race car; the lateral offset comes from
+    /// `formation` as in [`Self::load_in_formation`].
+    pub fn grid_pose(
+        &self,
+        marker: &grid::Marker,
+        formation: &mut Formation,
+    ) -> Result<[f32; 16], Error> {
         let owner = &self.state.car.owner.vehicle;
         let front_extent = self.hull.max[2] + f32::from_bits(owner[0x1638 / 4]);
-        grounded_grid_pose(&self.track, owner, marker, front_extent, &mut rectangle_cull::Cache::default())
+        let lateral = formation.lateral(marker, self.hull.max[0])?;
+        grounded_grid_pose(
+            &self.track, owner, marker, front_extent, lateral, &mut rectangle_cull::Cache::default(),
+        )
     }
     pub fn ai_extents(&self) -> crate::ai_driver::Extents {
         crate::ai_driver::Extents::from_vehicle(self.hull, &self.state.car.owner.vehicle)
@@ -1793,6 +1851,71 @@ mod tests {
             timed.set_start_dirt(0.4);timed.reset();assert_eq!(timed.dirt(),0.4);timed.set_start_dirt(2.);assert_eq!(timed.dirt(),1.);timed.set_start_dirt(0.);timed.reset();assert_eq!(timed.dirt(),0.);
             eprintln!("source_lap_progress gates=71 points=389 sectors=3 ordered_kinematic_lap_valid=1 source_path_repeat_exact=1 reverse_path_valid_laps=0 actual_driving_ticks=300 actual_start_events={started} no_vehicle_world_feedback=1 late_timing_failure_atomic=1 reset_waits_for_finish=1");
         }).unwrap().join().unwrap();
+    }
+
+    fn marker(width: f32) -> grid::Marker {
+        let h = width * 0.5;
+        grid::Marker {
+            raw_transform: [0.; 16],
+            corners: [[h, 0., 2.], [-h, 0., 2.], [h, 0., -2.]],
+            center: [0.; 3],
+            forward: [0., 0., 1.],
+        }
+    }
+
+    #[test]
+    fn formation_draws_only_where_the_slot_is_wider_than_the_car() {
+        let mut reference = crate::series::Mt::new(FORMATION_SEED);
+        let mut formation = Formation::default();
+        // A car that fills its slot takes no draw from the field's stream.
+        assert_eq!(formation.lateral(&marker(1.612), 0.913).unwrap(), 0.);
+        for _ in 0..3 {
+            let slack = 1. - 0.913f32;
+            let u = f64::from(reference.next_u32()) / 4_294_967_296.;
+            let expected = (f64::from(-slack) + u * f64::from(2. * slack)) as f32;
+            let lateral = formation.lateral(&marker(2.), 0.913).unwrap();
+            assert!((lateral - expected).abs() < 1e-6, "{lateral} {expected}");
+            assert!(lateral.abs() <= slack);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires purchased GRID car and route resources"]
+    fn formation_offsets_follow_each_routes_slot_widths() {
+        // Validation over start layouts: Milan and Donington slots (1.61 m,
+        // 1.0 m) hold a Lacetti without room, Shibuya and the Detroit
+        // stadium (2.0 m) leave it 0.087 m each side; the Milan 1.61 m slots
+        // still leave room for the narrow open-wheelers (fmj).
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let half = |stem: &str| -> f32 {
+            let car = Car::new(stem).unwrap();
+            let bytes = read(root, &car.file(".ned"), 16 << 20).unwrap();
+            let ned = binxml::read(&bytes).unwrap();
+            car_collision::read(&ned).unwrap().bounds.max[0]
+        };
+        for (path, stem, room) in [
+            (crate::route::MILAN, "lac", false),
+            (crate::route::DONINGTON, "lac", false),
+            (crate::route::SHIBUYA, "lac", true),
+            (crate::route::DETROIT_STADIUM, "lac", true),
+            (crate::route::MILAN, "fmj", true),
+        ] {
+            let route = Route::new(path).unwrap();
+            let bytes = read(root, &route.file("grids.pssg"), 256 << 20).unwrap();
+            let tree = pssg::read_tree(&bytes).unwrap();
+            let half_width = half(stem);
+            let mut formation = Formation::default();
+            for slot in 0..8 {
+                let name = format!("slot_{slot:02}");
+                let m = grid::read_slot(&tree, name.as_bytes(), route.subroute()).unwrap();
+                let slack = spawn::reference_lateral_slack(m.corners, half_width).unwrap();
+                let lateral = formation.lateral(&m, half_width).unwrap();
+                assert_eq!(slack.is_some(), room, "{path} {stem} {name}");
+                assert!(lateral.abs() <= slack.unwrap_or(0.), "{path} {name}");
+                assert_eq!(lateral != 0., room, "{path} {stem} {name}");
+            }
+        }
     }
 
     #[test]

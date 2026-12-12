@@ -89,9 +89,38 @@ pub(crate) fn reference_seed(value: f32, reciprocal: bool) -> Result<f32, Error>
     }
 }
 
+/// SSE-reference length of a marker edge (the alignment's rsqrt arithmetic).
+fn reference_length(direction: [f32; 3]) -> Result<f32, Error> {
+    let squared = (direction[0] * direction[0] + direction[1] * direction[1])
+        + direction[2] * direction[2];
+    if !squared.is_finite() || squared <= f32::EPSILON * f32::EPSILON {
+        return Err(Error("degenerate marker rectangle"));
+    }
+    let seed = reference_seed(squared, false)?;
+    let root = seed * squared;
+    Ok((1. - root * seed) * (root * 0.5) + root)
+}
+
+/// Mode one's room for the random lateral offset (0x915270): half the slot
+/// width |B - A| (0.5 at 0xCAF88C) less the car's half width (0x9B8750,
+/// collision hull maximum X). `None` when the car fills the slot: the
+/// original then places it on the centre line without drawing.
+pub fn reference_lateral_slack(
+    corners: [[f32; 3]; 3],
+    half_width: f32,
+) -> Result<Option<f32>, Error> {
+    if !half_width.is_finite() {
+        return Err(Error("invalid marker alignment input"));
+    }
+    let transverse: [f32; 3] = std::array::from_fn(|i| corners[1][i] - corners[0][i]);
+    let slack = reference_length(transverse)? * 0.5 - half_width;
+    Ok((slack > 0.).then_some(slack))
+}
+
 /// Supported mode-one marker alignment with observed SSE length/reciprocal
 /// arithmetic. Corners are A, B, C; front extent includes the body Z offset.
-/// Random lateral selection, deformation and other alignment modes are separate.
+/// `lateral` is the offset along B - A (0x915270 draws it within
+/// [`reference_lateral_slack`]); deformation and other modes are separate.
 pub fn reference_front_aligned_center(
     corners: [[f32; 3]; 3],
     front_extent: f32,
@@ -107,18 +136,8 @@ pub fn reference_front_aligned_center(
     }
     let longitudinal: [f32; 3] = std::array::from_fn(|i| corners[0][i] - corners[2][i]);
     let transverse: [f32; 3] = std::array::from_fn(|i| corners[1][i] - corners[0][i]);
-    let length = |direction: [f32; 3]| -> Result<f32, Error> {
-        let squared = (direction[0] * direction[0] + direction[1] * direction[1])
-            + direction[2] * direction[2];
-        if !squared.is_finite() || squared <= f32::EPSILON * f32::EPSILON {
-            return Err(Error("degenerate marker rectangle"));
-        }
-        let seed = reference_seed(squared, false)?;
-        let root = seed * squared;
-        Ok((1. - root * seed) * (root * 0.5) + root)
-    };
-    let long_length = length(longitudinal)?;
-    let width = length(transverse)?;
+    let long_length = reference_length(longitudinal)?;
+    let width = reference_length(transverse)?;
     let long_inverse = reference_seed(long_length, true)?;
     let transverse_inverse = reference_seed(width, true)?;
     let displacement = long_length * 0.5 - front_extent;
@@ -296,6 +315,21 @@ pub fn align_below(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lateral_slack_is_half_the_slot_width_less_the_car() {
+        // A 2 m wide, 4 m long slot and a 1.6 m wide one.
+        let wide = [[1., 0., 2.], [-1., 0., 2.], [1., 0., -2.]];
+        let narrow = [[0.806, 0., 2.], [-0.806, 0., 2.], [0.806, 0., -2.]];
+        let slack = reference_lateral_slack(wide, 0.913).unwrap().unwrap();
+        assert!((slack - 0.087).abs() < 1e-5, "{slack}");
+        assert_eq!(reference_lateral_slack(narrow, 0.913).unwrap(), None);
+        assert_eq!(reference_lateral_slack(wide, 1.).unwrap(), None);
+        // The offset moves the centre along B - A.
+        let at = |lateral| reference_front_aligned_center(wide, 2., lateral).unwrap();
+        let moved = at(0.05);
+        let centre = at(0.);
+        assert!((moved[0] - centre[0] + 0.05).abs() < 1e-6 && moved[2] == centre[2]);
+    }
     fn wheels() -> [Wheel; 4] {
         [[1., 0., -2.], [-1., 0., -2.], [1., 0., 2.], [-1., 0., 2.]].map(|position| Wheel {
             position,
