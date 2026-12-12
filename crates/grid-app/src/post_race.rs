@@ -959,6 +959,11 @@ pub fn update(
             && replay.window(crate::replay::Kind::Full).is_some_and(|(start, end)| start < end)
         {
             post.stage = Stage::FinishReplay;
+            // The race ends here, not after the replay: the replay pauses the
+            // cars, so the classification is the same, and the cars still
+            // racing cannot tick (and sound) on the frame the replay exits
+            // before `Finalize` (row 276).
+            finalize_standings(&mut driving, trial.as_deref());
             replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
             log_line!(
                 "drive_post_race version=1 segment={} tick={} stage=finish_replay",
@@ -982,22 +987,7 @@ pub fn update(
         post.stage
     );
     match command {
-        Command::Finalize => {
-            let driving = &mut *driving;
-            if let Some(opponents) = &mut driving.opponents
-                && !opponents.standings.over()
-            {
-                let speeds = opponents.speeds(&driving.runtime);
-                let time = trial
-                    .as_ref()
-                    .and_then(|t| t.race_time(driving.runtime.ticks))
-                    .unwrap_or(0.);
-                opponents.standings.finalize(&speeds, time, &[0]);
-                for line in opponents.standings.classification(&opponents.names) {
-                    log_line!("drive_race_result {line}");
-                }
-            }
-        }
+        Command::Finalize => finalize_standings(&mut driving, trial.as_deref()),
         Command::Restart => crate::restart(&mut driving, trial.as_deref_mut()),
         Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
             leave.career_save_exit();
@@ -1028,6 +1018,21 @@ pub fn update(
             }
         }
 
+    }
+}
+
+/// Classify the cars still racing (`Standings::finalize`) once; the race is
+/// over from then on (`race_frozen`).
+fn finalize_standings(driving: &mut crate::Driving, trial: Option<&crate::time_trial::Trial>) {
+    if let Some(opponents) = &mut driving.opponents
+        && !opponents.standings.over()
+    {
+        let speeds = opponents.speeds(&driving.runtime);
+        let time = trial.and_then(|t| t.race_time(driving.runtime.ticks)).unwrap_or(0.);
+        opponents.standings.finalize(&speeds, time, &[0]);
+        for line in opponents.standings.classification(&opponents.names) {
+            log_line!("drive_race_result {line}");
+        }
     }
 }
 

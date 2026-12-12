@@ -260,11 +260,21 @@ fn tick(mut sound: ResMut<TyreSound>, driving: Res<super::Driving>, replay: Opti
 fn replayed(mut sound: ResMut<TyreSound>, driving: Res<super::Driving>, listening: super::engine_sound::Listening) {
     let sound = &mut *sound;
     let Some(session) = listening.replay_session().filter(|s| !s.words.is_empty()) else {
-        sound.replay_drivers.clear();
+        if !sound.replay_drivers.is_empty() {
+            // Back to the live race: its drivers start again on the next tick
+            // (`tick`); until then the replay's last voices must not sound.
+            sound.replay_drivers.clear();
+            let silent: Vec<_> = (0..sound.shared.len()).map(|car| sound.driver(car).voices()).collect();
+            restart_voices(&sound.shared, &silent);
+        }
         return;
     };
     if sound.replay_drivers.is_empty() {
         let drivers: Vec<Driver> = (0..sound.shared.len()).map(|car| sound.driver(car)).collect();
+        // The live race's last voices are still queued (row 276): a shown
+        // replay is audible at once, so they would sound until the first
+        // crossed replay tick. Start every car from its new driver's.
+        restart_voices(&sound.shared, &drivers.iter().map(Driver::voices).collect::<Vec<_>>());
         sound.replay_drivers = drivers;
     }
     for _ in 0..session.advanced {
@@ -283,6 +293,16 @@ fn replayed(mut sound: ResMut<TyreSound>, driving: Res<super::Driving>, listenin
             if let Ok(mut frame) = shared.lock() {
                 frame.voices.push(driver.voices());
             }
+        }
+    }
+}
+
+/// Replace each car's queued voices with `voices` (a new driver's), so the
+/// decoders hold nothing from the previous source (live race or replay).
+fn restart_voices(shared: &[Shared], voices: &[Voices]) {
+    for (shared, voices) in shared.iter().zip(voices) {
+        if let Ok(mut frame) = shared.lock() {
+            frame.voices = Paced::new(*voices);
         }
     }
 }
@@ -434,6 +454,27 @@ fn audibility(
 mod tests {
     use super::*;
     use bevy::audio::PlaybackMode;
+
+    /// A replay's start (or end) drops the live race's queued voices: the
+    /// decoder's next block is the new driver's, not the last skid (row 276).
+    #[test]
+    fn a_source_switch_drops_the_queued_voices() {
+        let loud = Voice { sample: Some(0), generation: 7, volume_db: 0., pitch: 1. };
+        let stale = [[loud; VOICES]; 4];
+        let shared: Shared = Arc::new(Mutex::new(Frame {
+            voices: Paced::new(stale),
+            levels: [[0.; VOICES]; 4],
+        }));
+        for _ in 0..3 {
+            shared.lock().unwrap().voices.push(stale);
+        }
+        let silent = [[Voice::default(); VOICES]; 4];
+        restart_voices(std::slice::from_ref(&shared), &[silent]);
+        let mut frame = shared.lock().unwrap();
+        assert_eq!(frame.voices.queued(), 0);
+        assert_eq!(frame.voices.take(), silent);
+        assert_eq!(frame.voices.latest(), silent);
+    }
 
     /// The voices never end; a looped player would keep every sample played
     /// so far (F482).

@@ -473,6 +473,9 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
         assert_eq!(stage(&app), Stage::Stats);
         tap(&mut app, KeyCode::Enter);
         assert_eq!(stage(&app), Stage::FinishReplay);
+        // The race ends when the replay is requested, so no car still racing
+        // ticks (or sounds) on the replay's exit frame (row 276).
+        assert!(app.world().resource::<Driving>().opponents.as_ref().unwrap().standings.over());
         let replay_tick = ticks(&app);
         let session = replay(&app).session.as_ref().expect("finish replay");
         assert_eq!((session.kind, session.origin), (Kind::Full, Origin::Results));
@@ -522,6 +525,7 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
         assert_eq!(stage(&app), Stage::FinishReplay, "the exit frame belongs to the replay");
         frame(&mut app);
         assert_eq!(stage(&app), Stage::Results);
+        assert_eq!(ticks(&app), replay_tick, "no tick between the replay's exit and the results");
         assert_eq!(app.world().resource::<Fade>().alpha(), 1.);
         assert!(!app.world().resource::<Fade>().done(), "Results reveals under the same overlay");
         assert!(!app.world().resource::<PauseMenu>().open);

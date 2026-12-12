@@ -1866,6 +1866,20 @@ give. Not heard (muted).
   gained a race-end stop (a time limit ends the trial mid-drive; engine, tyres and the collision
   loop must be silent 2 s later).
 
+**A replay's first frame and the finish replay's exit (2026-12-13, F1411, row 276) [V code, test].**
+- Tyres: each car's decoder holds a queue of voices (`Paced`). At the race freeze the queue keeps
+  the last live voices, muted only by the audibility flag. A shown replay makes the voices audible
+  at once, so those live voices sounded until the replay's first crossed tick, and at a replay's
+  end the replay's last voices sounded until the next live tick. `tyre_sound::replayed` now
+  replaces every car's queue with its new driver's voices at both switches (`restart_voices`).
+- Finish replay: the race was classified (`Standings::finalize`) only at `Finalize`, after the
+  replay. On the frame the replay exits, `driving.paused` returns to the race's value, so cars
+  still racing ticked once, audibly, behind black. post_race now classifies the race when it asks
+  for the finish replay; the replay holds the cars anyway, so the classification is the same.
+- Tests: `a_source_switch_drops_the_queued_voices` (tyre_sound); `the_finish_replay_keeps_results_hidden_until_exit`
+  now checks that the standings are over when the replay starts and that no tick ran between the
+  replay's exit and the results.
+
 ## 30. Location ambience ported (backlog row 70)
 
 30 October 2026, Claude Code. Static reading of the shared master (cache `local/re-cache/` of the

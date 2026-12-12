@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1411](F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
 | [F1409](F1409.md) | 2026-12-13 | Per-race AI start seed |
 | [F1408](F1408.md) | 2026-12-12 | Row 95: the crash replay no longer loops; held replay frames and AI engine mutes |

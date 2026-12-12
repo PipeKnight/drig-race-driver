@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1411](log/F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
 | [F1409](log/F1409.md) | 2026-12-13 | Per-race AI start seed |
 | [F1408](log/F1408.md) | 2026-12-12 | Row 95: the crash replay no longer loops; held replay frames and AI engine mutes |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1354](log/F1354.md) | 2026-12-10 | Case-insensitive game reads off Windows (row 86) |
 | [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](log/F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
-| [F1351](log/F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
