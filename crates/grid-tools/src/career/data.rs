@@ -36,6 +36,12 @@ fn float(row: &Row<'_>, column: &str) -> Result<f32> {
         .ok_or_else(|| Error(format!("database column {column} absent")))
 }
 
+/// A number column read as a float, zero when absent (0x832AA0 leaves the
+/// caller's value alone then).
+fn number_or_zero(row: &Row<'_>, column: &str) -> f32 {
+    row.float(column).or_else(|| row.int(column).map(|v| v as f32)).unwrap_or(0.)
+}
+
 fn text(row: &Row<'_>, column: &str) -> Result<String> {
     row.text(column)
         .map(str::to_owned)
@@ -237,7 +243,7 @@ pub struct Event {
 }
 
 /// A `vehicle` row's career fields [D].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Vehicle {
     pub id: i32,
     pub stem: String,
@@ -247,6 +253,11 @@ pub struct Vehicle {
     pub purchase_price: i64,
     pub sale_price: i64,
     pub can_enter_le_mans: bool,
+    /// The carried cosmetic maxima (0x63D0B0 reads them as floats; an absent
+    /// value leaves the level at zero) [D] (career/carry.rs).
+    pub max_maintained_dirt: f32,
+    pub max_maintained_scratches: f32,
+    pub max_maintained_dents: f32,
 }
 
 /// A `sponsor` row [D].
@@ -747,6 +758,9 @@ impl Catalogue {
                         purchase_price: int(&r, "purchase_price")? as i64,
                         sale_price: int(&r, "sale_price")? as i64,
                         can_enter_le_mans: int(&r, "can_enter_le_mans")? != 0,
+                        max_maintained_dirt: number_or_zero(&r, "max_maintained_dirt"),
+                        max_maintained_scratches: number_or_zero(&r, "max_maintained_scratches"),
+                        max_maintained_dents: number_or_zero(&r, "max_maintained_dents"),
                     },
                 ))
             })

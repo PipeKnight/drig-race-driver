@@ -556,6 +556,7 @@ impl super::Career {
             event_wins: car.event_wins,
             major_crashes: car.major_crashes,
             odometer_m: car.miles as f64 * 1.609344 * 1000.0,
+            carry: Default::default(),
         });
         self.ebay.spent += car.price;
         self.ebay.modifiers.push(Modifier {
@@ -778,6 +779,9 @@ mod tests {
                     purchase_price: price,
                     sale_price: price / 2,
                     can_enter_le_mans: false,
+                    max_maintained_dirt: 0.,
+                    max_maintained_scratches: 0.,
+                    max_maintained_dents: 0.,
                 },
             );
         }

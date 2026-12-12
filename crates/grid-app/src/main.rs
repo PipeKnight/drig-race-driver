@@ -1757,13 +1757,28 @@ fn scene_app(
     });
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
+    // Whether the player wears the team's user livery: the original carries
+    // an owned car's wear only for a `_user` livery (0x60F950, row 144).
+    let mut user_livery = false;
     if let Some(design) = &profile.team_livery {
         // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
         let paint_player = !use_hero && player_livery < livery_count(&root, &player_car);
         match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
-            Ok(painted) => println!("team_livery_applied cars={painted}"),
+            Ok(painted) => {
+                user_livery = paint_player && team_livery::available(&root, &field.models[0]);
+                println!("team_livery_applied cars={painted}");
+            }
             Err(error) => eprintln!("team livery skipped: {error}"),
         }
+    }
+    // The owned car's carried dirt starts each run of the race (0x5F87A0 →
+    // 0x656F80 when the cars load; docs/CAREER_DAMAGE_CARRY.md).
+    let mut driving = driving;
+    if let Some(dirt) = profile.career_dirt.filter(|_| user_livery) {
+        for runtime in driving.iter_mut().map(|d| &mut d.runtime).chain(touge_run.iter_mut().map(|r| &mut r.runtime)) {
+            runtime.set_start_dirt(dirt);
+        }
+        println!("drive_career_dirt start={dirt}");
     }
     let texture_override_keys = if let Some(path) = texture_override_path {
         if !graphics.enhanced() {
@@ -2296,7 +2311,8 @@ fn scene_app(
         }
         app.insert_resource(career_screen::ResultPath::new(path))
             .init_resource::<career_screen::TopSpeed>()
-            .add_systems(Update, career_screen::track_top_speed)
+            .insert_resource(career_screen::RaceDistance::new(user_livery))
+            .add_systems(Update, (career_screen::track_top_speed, career_screen::track_race_distance))
             .add_systems(Last, career_screen::write_result);
     }
     install_scene_objects(

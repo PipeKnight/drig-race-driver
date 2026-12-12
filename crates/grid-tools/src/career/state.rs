@@ -87,6 +87,9 @@ pub struct OwnedCar {
     pub event_wins: u32,
     pub major_crashes: u32,
     pub odometer_m: f64,
+    /// Carried cosmetic wear (livery history +0x18/+0x1C, career/carry.rs).
+    /// A new or bought car starts clean; selling drops it [D].
+    pub carry: super::carry::Carry,
 }
 
 /// The career's state between events.
@@ -273,6 +276,7 @@ impl Career {
                     event_wins: 0,
                     major_crashes: 0,
                     odometer_m: 0.0,
+                    carry: Default::default(),
                 });
             }
             return true;
@@ -597,6 +601,7 @@ impl Career {
                     event_wins: 0,
                     major_crashes: 0,
                     odometer_m: 0.0,
+                    carry: Default::default(),
                 });
                 added.push(v.id);
             }
@@ -623,8 +628,20 @@ impl Career {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            carry: Default::default(),
         });
         Ok(())
+    }
+
+    /// 0x60F950 [D]: a race end in an owned car's team livery adds the
+    /// race's distance and terminal damage to that car's carried wear
+    /// (career/carry.rs). False when the team does not own the car.
+    pub fn record_carried_wear(&mut self, vehicle_id: i32, distance_m: f32, terminal_damage: u32) -> bool {
+        let Some(car) = self.cars.iter_mut().find(|c| c.vehicle_id == vehicle_id) else {
+            return false;
+        };
+        car.carry.record_race(distance_m, terminal_damage);
+        true
     }
 
     /// Sells a car for its `sale_price` ("You will receive [VALUE]") [D].

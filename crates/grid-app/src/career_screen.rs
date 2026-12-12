@@ -881,6 +881,9 @@ pub struct RaceOut {
     /// The player's top speed in mph (speed-test offers; AUTHORED: sampled
     /// once per frame, the original's +0x28 is per result [V 0x655C80]).
     pub top_mph: Option<f32>,
+    /// Metres the player drove, when the race carries an owned car's wear
+    /// (the team's user livery; 0x60F950 adds stats+0x60, row 144).
+    pub distance_m: Option<f32>,
 }
 
 pub fn write_race_out(out: &RaceOut) -> String {
@@ -895,6 +898,9 @@ pub fn write_race_out(out: &RaceOut) -> String {
     }
     if let Some(t) = out.top_mph {
         s += &format!("top {t}\n");
+    }
+    if let Some(d) = out.distance_m {
+        s += &format!("distance {d}\n");
     }
     if let Some(f) = out.result.flashbacks {
         s += &format!("flashbacks {} {}\n", f.used, f.maximum);
@@ -917,12 +923,14 @@ pub fn read_race_out(text: &str) -> Result<RaceOut, String> {
         return Err("not a career race result".into());
     }
     let (mut result, mut settings, mut best_lap, mut top_mph, mut fb) = (None, None, None, None, None);
+    let mut distance_m = None;
     for line in lines {
         let mut f = line.split_whitespace();
         match f.next() {
             Some("settings") => settings = Some(parse_settings(f)?),
             Some("best") => best_lap = f.next().and_then(|v| v.parse().ok()),
             Some("top") => top_mph = f.next().and_then(|v| v.parse().ok()),
+            Some("distance") => distance_m = f.next().and_then(|v| v.parse().ok()).filter(|d: &f32| d.is_finite() && *d >= 0.),
             Some("order") => {
                 result = Some(RaceResult {
                     order: f.map(classified).collect::<Result<_, _>>()?,
@@ -944,6 +952,7 @@ pub fn read_race_out(text: &str) -> Result<RaceOut, String> {
         settings: settings.ok_or("no settings")?,
         best_lap,
         top_mph,
+        distance_m,
     })
 }
 
@@ -994,8 +1003,9 @@ impl InProgress {
         }
     }
 
-    fn accept_result(&mut self, mut out: RaceOut, career: &mut Career) {
+    fn accept_result(&mut self, mut out: RaceOut, career: &mut Career, cat: &Catalogue) {
         self.classify_result(&mut out, career);
+        self.carry_wear(&out, career, cat);
         if let Some(race) = self.next().filter(|race| race.layout > 0) {
             career.count_race(race.layout);
         }
@@ -1015,6 +1025,7 @@ impl InProgress {
             settings: self.settings.unwrap_or_default(),
             best_lap: self.best_lap,
             top_mph: self.top_mph,
+            distance_m: None,
         })
     }
 
@@ -1024,6 +1035,30 @@ impl InProgress {
 
     pub fn next(&self) -> Option<&Planned> {
         self.races.get(self.results.len())
+    }
+
+    /// Adds the race to the owned car's carried wear (row 144): the metres
+    /// driven and a terminal-damage count, as 0x60F950 does for a car in a
+    /// `_user` livery (stats+0x60, stats+0x98). The race reports a distance
+    /// only when the player wore the team's user livery.
+    fn carry_wear(&self, out: &RaceOut, career: &mut Career, cat: &Catalogue) {
+        let Some(distance) = out.distance_m else { return };
+        let Some(vehicle) = cat.vehicles.values().find(|v| v.stem == self.car) else { return };
+        let wrecked = out.result.order.iter().any(|c| c.entrant == Entrant::Player && !c.undamaged);
+        if career.record_carried_wear(vehicle.id, distance, u32::from(wrecked))
+            && let Some(car) = career.cars.iter().find(|c| c.vehicle_id == vehicle.id)
+        {
+            let level = grid_tools::career::carry::maintained(vehicle, &car.carry);
+            log_line!(
+                "drive_career version=1 event=carried_wear vehicle={} distance_m={distance} wrecked={wrecked} wash_m={} terminal_damage={} dirt={} scratches={} dents={}",
+                vehicle.id,
+                car.carry.wash_m,
+                car.carry.terminal_damage,
+                level.dirt,
+                level.scratches,
+                level.dents
+            );
+        }
     }
 
     pub fn add(&mut self, out: RaceOut) {
@@ -1485,6 +1520,45 @@ pub fn track_top_speed(driving: Res<crate::Driving>, mut top: ResMut<TopSpeed>) 
     }
 }
 
+/// In a career race where the player wears the team's user livery: the
+/// metres driven, for the owned car's carried wear (row 144; the original
+/// adds the race distance stats+0x60 at 0x60F950). AUTHORED: integrated
+/// per simulation tick like the HUD odometer; a restart keeps the metres
+/// already driven.
+#[derive(Resource, Default)]
+pub struct RaceDistance {
+    counts: bool,
+    metres: f64,
+    last: Option<u64>,
+}
+
+impl RaceDistance {
+    pub fn new(counts: bool) -> Self {
+        Self { counts, ..Self::default() }
+    }
+
+    /// The race's distance when it counts toward the car's wear.
+    pub fn metres(&self) -> Option<f32> {
+        self.counts.then_some(self.metres as f32)
+    }
+
+    fn sample(&mut self, ticks: u64, speed: f32) {
+        if let Some(last) = self.last.filter(|&last| ticks > last)
+            && speed.is_finite()
+        {
+            self.metres += f64::from(speed) * (ticks - last) as f64 * f64::from(grid_tools::source_vehicle::DELTA);
+        }
+        self.last = Some(ticks);
+    }
+}
+
+pub fn track_race_distance(driving: Res<crate::Driving>, mut distance: ResMut<RaceDistance>) {
+    if distance.counts {
+        let v = driving.runtime.velocity();
+        distance.sample(driving.runtime.ticks, (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt());
+    }
+}
+
 const MPS_TO_MPH: f32 = 3600. / 1609.344;
 
 /// The race's classification as car tokens (`post_race::table` order).
@@ -1493,6 +1567,7 @@ pub fn race_out(
     aids: &grid_tools::source_vehicle::assists::Assists,
     top_mps: f32,
     flashbacks: Option<Flashbacks>,
+    distance_m: Option<f32>,
 ) -> RaceOut {
     use grid_tools::source_vehicle::assists::{Level, Transmission};
     let order = rows
@@ -1525,6 +1600,7 @@ pub fn race_out(
         },
         best_lap: rows.iter().find(|r| r.car == 0).and_then(|r| r.best).map(|b| b.0),
         top_mph: (top_mps > 0.).then_some(top_mps * MPS_TO_MPH),
+        distance_m,
     }
 }
 
@@ -1546,7 +1622,7 @@ pub fn write_result(
     path: Res<ResultPath>,
     driving: Res<crate::Driving>,
     trial: Option<Res<crate::time_trial::Trial>>,
-    top: Option<Res<TopSpeed>>,
+    (top, distance): (Option<Res<TopSpeed>>, Option<Res<RaceDistance>>),
     flashback: Option<Res<crate::flashback::Flashback>>,
     (drift, touge, le_mans): DisciplineEvents,
 ) {
@@ -1581,7 +1657,7 @@ pub fn write_result(
         used: f.manager.used,
         maximum: f.manager.maximum,
     });
-    let out = race_out(&rows, &driving.runtime.assists, top.map_or(0., |t| t.0), fb);
+    let out = race_out(&rows, &driving.runtime.assists, top.map_or(0., |t| t.0), fb, distance.and_then(|d| d.metres()));
     if out.result.position(Entrant::Player).is_none() {
         log_line!("drive_career version=1 event=race_result_missing");
         return;
@@ -1735,7 +1811,7 @@ pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<
     let result = event
         .pending_result(&grid_formats::game_fs::read_to_string(&result_path)?, true)?
         .ok_or("pending result does not match the saved Career round")?;
-    event.accept_result(result, &mut career);
+    event.accept_result(result, &mut career, &cat);
     // Prepare the profile before committing the new event. If either write
     // fails, never launch the successor with an old or incomplete profile.
     write_next_profile(dir, &cat, &Labels::load(&root), &career, &event)?;
@@ -3275,7 +3351,7 @@ impl Screen {
                 retired = e.offer.is_none() && e.lemans.is_none() && e.results.len() + 1 < e.races.len()
                     && text.trim_end() == format!("retire_event {} {}", e.event_id, e.results.len());
             } else if let Some(out) = e.pending_result(&text, false)? {
-                e.accept_result(out, &mut self.career);
+                e.accept_result(out, &mut self.career, &self.cat);
                 crate::settings::write_replacing(&event_path, e.write()).map_err(|err| err.to_string())?;
             }
         }
@@ -3598,6 +3674,25 @@ fn team_livery_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String 
     format!("team_livery = {}\n", design.write())
 }
 
+/// `[game] career_dirt` (row 144, docs/CAREER_DAMAGE_CARRY.md): the owned
+/// car's carried dirt (0x63D0B0) in a race of the player's own team with a
+/// team livery; the race applies it only where the model has a
+/// `livery_user` package, as the original carries wear only for a `_user`
+/// livery. Nothing for a clean car.
+fn career_dirt_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String {
+    if career.team_livery.is_none() || e.offer.is_some() || !career.team_founded {
+        return String::new();
+    }
+    let Some(vehicle) = cat.vehicles.values().find(|v| v.stem == e.car) else {
+        return String::new();
+    };
+    let Some(car) = career.cars.iter().find(|c| c.vehicle_id == vehicle.id) else {
+        return String::new();
+    };
+    let dirt = grid_tools::career::carry::maintained(vehicle, &car.carry).dirt.clamp(0., 1.);
+    if dirt > 0. { format!("career_dirt = {dirt}\n") } else { String::new() }
+}
+
 fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Career, e: &InProgress) -> Result<(), String> {
     let next = e.next().ok_or("event finished")?;
     let offer = e.offer.and_then(|id| cat.driver_offers.get(&id));
@@ -3636,7 +3731,8 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let speech = speech_lines(cat, career, e, next, points.as_deref());
     let rival = rival_line(cat, e, next, points.as_deref());
     let livery = team_livery_line(cat, career, e);
-    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}"), 1);
+    let dirt = career_dirt_line(cat, career, e);
+    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}{dirt}"), 1);
     crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
     log_line!(
         "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",
@@ -3809,6 +3905,7 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
         settings: RaceSettings::default(),
         best_lap: None,
         top_mph: None,
+        distance_m: None,
     };
     let dir = std::env::temp_dir().join(format!("drig-loading-fixture-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -5034,6 +5131,7 @@ mod tests {
             },
             best_lap: None,
             top_mph: None,
+            distance_m: None,
         }
     }
 
@@ -5819,6 +5917,7 @@ speech_event_wins = 0
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            carry: Default::default(),
         });
         let car = career.cars.len() - 1;
         let dir = std::env::temp_dir().join(format!("grid-career-livery-{}", std::process::id()));
@@ -6243,5 +6342,120 @@ speech_event_wins = 0
         assert_eq!(down.opponents, Some(1));
         assert_eq!(load(2, 0).discipline.as_deref(), Some("demolition_derby"));
         assert_eq!(load(3, 0).discipline.as_deref(), Some("drift_battle"));
+    }
+}
+
+/// Row 144: an owned car's carried wear (docs/CAREER_DAMAGE_CARRY.md).
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+    use grid_tools::career::data::Vehicle;
+    use grid_tools::career::state::TeamLivery;
+
+    fn setup() -> (Catalogue, Career, InProgress) {
+        let mut cat = Catalogue::default();
+        cat.vehicles.insert(43, Vehicle {
+            id: 43,
+            stem: "bmw_si_tour".into(),
+            region: None,
+            class_id: 1,
+            purchasable: true,
+            purchase_price: 1000,
+            sale_price: 500,
+            can_enter_le_mans: false,
+            max_maintained_dirt: 0.8,
+            max_maintained_scratches: 0.5,
+            max_maintained_dents: 1.,
+        });
+        let mut career = Career::new();
+        career.money = 10_000;
+        career.team_founded = true;
+        career.team_livery = Some(TeamLivery { pattern: 0, colours: [0, 1, 2], number: 7 });
+        career.buy_car(&cat, 43).unwrap();
+        let e = InProgress::read(
+            "grid-career-event 1\nevent 7\ncar bmw_si_tour\nfield bmw_si_tour\n\
+             race tracks/europe/donington/route_0 1 0 0 1\n\
+             entrant p 0 0 bmw_si_tour 0 You\nentrant a 43 2 bmw_si_tour 0 Rival\n",
+        )
+        .unwrap();
+        (cat, career, e)
+    }
+
+    fn result(distance_m: Option<f32>, undamaged: bool) -> RaceOut {
+        RaceOut {
+            result: RaceResult {
+                order: [Entrant::Player, Entrant::Ai { driver: 43, team: 43 }]
+                    .map(|entrant| Classified { entrant, finished: true, undamaged: undamaged || entrant != Entrant::Player })
+                    .to_vec(),
+                flashbacks: None,
+            },
+            settings: RaceSettings::default(),
+            best_lap: None,
+            top_mph: None,
+            distance_m,
+        }
+    }
+
+    #[test]
+    fn a_race_in_the_user_livery_wears_the_owned_car_and_the_next_race_starts_dirty() {
+        let (cat, mut career, e) = setup();
+        assert_eq!(career_dirt_line(&cat, &career, &e), "", "a clean car carries nothing");
+        // Without a distance (no user livery) nothing is recorded.
+        e.carry_wear(&result(None, true), &mut career, &cat);
+        assert_eq!(career.cars[0].carry, Default::default());
+        // 40 233.6 m = 25 miles → a quarter of the car's maximum dirt.
+        e.carry_wear(&result(Some(40_233.6), false), &mut career, &cat);
+        assert_eq!(career.cars[0].carry.terminal_damage, 1);
+        let line = career_dirt_line(&cat, &career, &e);
+        let dirt: f32 = line.strip_prefix("career_dirt = ").and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| panic!("{line:?}"));
+        assert!((dirt - 0.2).abs() < 1e-4, "{line}");
+        let mut settings = crate::settings::Settings::new();
+        settings.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
+        assert_eq!(settings.career_dirt, Some(dirt));
+        // A driver offer, an unfounded team or no team livery carry nothing.
+        assert_eq!(career_dirt_line(&cat, &career, &InProgress { offer: Some(16), ..e.clone() }), "");
+        let mut plain = career.clone();
+        plain.team_livery = None;
+        assert_eq!(career_dirt_line(&cat, &plain, &e), "");
+        // Selling the car drops its wear.
+        let mut sold = career.clone();
+        sold.sell_car(&cat, 0).unwrap();
+        assert_eq!(career_dirt_line(&cat, &sold, &e), "");
+    }
+
+    #[test]
+    fn the_result_file_keeps_the_distance_and_rejects_a_bad_one() {
+        let out = result(Some(1234.5), true);
+        let text = write_race_out(&out);
+        assert!(text.contains("distance 1234.5\n"), "{text}");
+        assert_eq!(read_race_out(&text).unwrap(), out);
+        assert_eq!(read_race_out(&write_race_out(&result(None, true))).unwrap().distance_m, None);
+        let bad = text.replace("distance 1234.5", "distance -3");
+        assert_eq!(read_race_out(&bad).unwrap().distance_m, None);
+    }
+
+    #[test]
+    fn race_distance_counts_simulation_ticks_only_in_a_counted_race() {
+        let mut d = RaceDistance::new(true);
+        d.sample(10, 20.);
+        assert_eq!(d.metres(), Some(0.));
+        d.sample(15, 20.);
+        assert!((d.metres().unwrap() - 20. * 5. * grid_tools::source_vehicle::DELTA).abs() < 1e-3);
+        let before = d.metres();
+        // A restart (ticks back) keeps the metres driven and re-anchors.
+        d.sample(0, 20.);
+        assert_eq!(d.metres(), before);
+        d.sample(0, f32::NAN);
+        assert_eq!(d.metres(), before);
+        assert_eq!(RaceDistance::new(false).metres(), None);
+    }
+
+    #[test]
+    fn the_profile_rejects_a_dirt_level_outside_zero_to_one() {
+        let mut settings = crate::settings::Settings::new();
+        assert!(settings.apply("[game]\ncareer_dirt = 1.5\n", Path::new(".")).is_err());
+        assert!(settings.apply("[game]\ncareer_dirt = dirty\n", Path::new(".")).is_err());
+        settings.apply("[game]\ncareer_dirt = 0\n", Path::new(".")).unwrap();
+        assert_eq!(settings.career_dirt, Some(0.));
     }
 }

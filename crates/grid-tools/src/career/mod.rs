@@ -1,5 +1,6 @@
 //! The original's career ("GRID World"): catalogue, state, results and
 //! saves (docs/CAREER_RESEARCH.md).
+pub mod carry;
 pub mod data;
 pub mod ebay;
 pub mod field;
@@ -166,6 +167,9 @@ mod tests {
                     purchase_price: 55000,
                     sale_price: 30000,
                     can_enter_le_mans: false,
+                    max_maintained_dirt: 0.,
+                    max_maintained_scratches: 0.,
+                    max_maintained_dents: 0.,
                 },
             )]),
             sponsors: BTreeMap::new(),
@@ -885,6 +889,22 @@ mod tests {
     }
 
     #[test]
+    fn carried_wear_follows_the_owned_car_and_a_sale_drops_it() {
+        let cat = tiny();
+        let mut c = founded();
+        c.money = 200_000;
+        assert!(!c.record_carried_wear(43, 5000., 1), "not owned");
+        c.buy_car(&cat, 43).unwrap();
+        assert_eq!(c.cars[0].carry, carry::Carry::default(), "a bought car starts clean");
+        assert!(c.record_carried_wear(43, 5000., 0));
+        assert!(c.record_carried_wear(43, 3000., 1));
+        assert_eq!(c.cars[0].carry, carry::Carry { wash_m: 8000., terminal_damage: 1 });
+        c.sell_car(&cat, 0).unwrap();
+        c.buy_car(&cat, 43).unwrap();
+        assert_eq!(c.cars[0].carry, carry::Carry::default(), "0x5E96F0/0x5E96E0 at the sale");
+    }
+
+    #[test]
     fn saves_round_trip_and_reject_tampering() {
         let cat = tiny();
         let mut c = founded();
@@ -918,7 +938,17 @@ mod tests {
         c.leaderboards.drivers.push(leaderboard::Entry { id: -2, value: 5, rank: 1, change: -1 });
         c.leaderboards.drivers.push(leaderboard::Entry { id: 64, value: 9, rank: 0, change: 1 });
         c.leaderboards.teams.push(leaderboard::Entry { id: 54, value: 70, rank: 0, change: 0 });
+        c.cars.push(state::OwnedCar {
+            vehicle_id: 43,
+            livery: 2,
+            race_wins: 1,
+            event_wins: 0,
+            major_crashes: 0,
+            odometer_m: 0.0,
+            carry: carry::Carry { wash_m: 12345.5, terminal_damage: 2 },
+        });
         let text = save::write(&c).unwrap();
+        assert!(text.contains(" 12345.5 2\n"), "the carried wear is saved");
         assert!(text.contains("team_livery 3 1 22 40 17
 "));
         assert!(text.contains("season_event_wins 1
@@ -948,6 +978,16 @@ mod tests {
         assert_eq!(c.start_money, 40000);
         assert_eq!(c.initial_vehicle_id, 43);
         assert_eq!(c.vehicles[&43].stem, "bos");
+        // Row 144: the carried cosmetic maxima (0x63D0B0) for every car.
+        let mut maxima: BTreeMap<String, usize> = BTreeMap::new();
+        for v in c.vehicles.values() {
+            for m in [v.max_maintained_dirt, v.max_maintained_scratches, v.max_maintained_dents] {
+                assert!(m.is_finite() && m >= 0., "{} {m}", v.stem);
+            }
+            let key = format!("{} {} {}", v.max_maintained_dirt, v.max_maintained_scratches, v.max_maintained_dents);
+            *maxima.entry(key).or_default() += 1;
+        }
+        eprintln!("career_maintained_maxima vehicles={} dirt_scratches_dents={maxima:?}", c.vehicles.len());
         assert_eq!(c.reputation_fractions.len(), 15);
         assert_eq!(c.reputation_fractions[0], 0.5);
         let bmw = c.event(7).unwrap();

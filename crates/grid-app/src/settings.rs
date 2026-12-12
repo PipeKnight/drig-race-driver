@@ -530,6 +530,10 @@ pub struct Settings {
     /// (docs/TEAM_LIVERY.md). The player and the `teammate` car wear it when their model has a
     /// `livery_user` package.
     pub team_livery: Option<crate::team_livery::Design>,
+    /// `[game] career_dirt`: the player car's carried starting dirt, 0..1
+    /// (FIDELITY_BACKLOG row 144, grid_tools::career::carry). Written by the
+    /// career screen for an owned car in the team livery.
+    pub career_dirt: Option<f32>,
     /// `[game] rival`: the career rival whose name tag shows (`leader`, an opponent number
     /// from 1, or 0 for none; name_tag.rs `RivalRule`, docs/RACE_HUD.md "Driver name tags").
     pub rival: Option<crate::name_tag::RivalRule>,
@@ -855,6 +859,13 @@ impl Settings {
                 ("game", "rival") => {
                     self.rival = crate::name_tag::RivalRule::parse(value)
                         .ok_or_else(|| at("[game] rival needs leader or an opponent number".into()))?
+                }
+                ("game", "career_dirt") => {
+                    let dirt: f32 = value.parse().map_err(|_| at("[game] career_dirt needs a number".into()))?;
+                    if !(0. ..=1.).contains(&dirt) {
+                        return Err(at("[game] career_dirt must be 0 to 1".into()));
+                    }
+                    self.career_dirt = Some(dirt);
                 }
                 ("game", "team_livery") => {
                     self.team_livery = Some(crate::team_livery::Design::parse(value).map_err(|e| at(format!("[game] {e}")))?)

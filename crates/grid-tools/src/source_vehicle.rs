@@ -50,6 +50,9 @@ pub struct Runtime {
     pub ticks: u64,
     /// Display-only accumulator copied with the rest of a Flashback checkpoint.
     dirt: f32,
+    /// The race's starting dirt: a career car's carried level (0x656F80 →
+    /// 0x63D2B0 pushes it onto the mud task, career/carry.rs), else zero.
+    start_dirt: f32,
     /// Fresh body records from the last successful tick; diagnostics only.
     /// Failure preserves this count and reset clears it.
     pub last_body_contacts: usize,
@@ -298,6 +301,15 @@ impl Runtime {
 
     pub fn dirt(&self) -> f32 {
         self.dirt
+    }
+
+    /// Starts this race (and every reset of it) at `dirt`, clamped to 0..1:
+    /// the career's carried level (0x63D2B0 sets the mud task's starting
+    /// scalar; 0x9AC080 accumulates on top of it).
+    pub fn set_start_dirt(&mut self, dirt: f32) {
+        let dirt = if dirt.is_finite() { dirt.clamp(0., 1.) } else { 0. };
+        self.start_dirt = dirt;
+        self.dirt = dirt;
     }
 
     fn accumulate_dirt(&mut self) {
@@ -589,6 +601,7 @@ impl Runtime {
             pair,
             ticks: 0,
             dirt: 0.,
+            start_dirt: 0.,
             last_body_contacts: 0,
             last_active_contacts: 0,
             body_events: None,
@@ -1291,7 +1304,7 @@ impl Runtime {
         self.cache = self.initial_cache;
         self.pair_directions = Default::default();
         self.ticks = 0;
-        self.dirt = 0.;
+        self.dirt = self.start_dirt;
         self.last_body_contacts = 0;
         self.last_active_contacts = 0;
         if let Some(props) = &mut self.props {
@@ -1776,6 +1789,8 @@ mod tests {
             let before=timed.state.clone();let before_lap=timed.lap.clone();let cache=timed.cache;let tick=timed.ticks;
             assert!(timed.tick(controls).is_err());assert_eq!(timed.state.car.owner.vehicle,before.car.owner.vehicle);assert_eq!(timed.state.car.owner.physical,before.car.owner.physical);assert_eq!(timed.state.world.groups.contacts,before.world.groups.contacts);assert_eq!(timed.state.world.manager.rows,before.world.manager.rows);assert_eq!(timed.lap,before_lap);assert_eq!(timed.cache.plane,cache.plane);assert_eq!(timed.ticks,tick);
             timed.reset();assert_eq!(timed.ticks,0);assert!(timed.lap.as_ref().unwrap().elapsed().is_none());assert!(timed.lap_events.is_empty());
+            // Row 144: a carried start dirt survives a reset; it clamps to 0..1.
+            timed.set_start_dirt(0.4);timed.reset();assert_eq!(timed.dirt(),0.4);timed.set_start_dirt(2.);assert_eq!(timed.dirt(),1.);timed.set_start_dirt(0.);timed.reset();assert_eq!(timed.dirt(),0.);
             eprintln!("source_lap_progress gates=71 points=389 sectors=3 ordered_kinematic_lap_valid=1 source_path_repeat_exact=1 reverse_path_valid_laps=0 actual_driving_ticks=300 actual_start_events={started} no_vehicle_world_feedback=1 late_timing_failure_atomic=1 reset_waits_for_finish=1");
         }).unwrap().join().unwrap();
     }

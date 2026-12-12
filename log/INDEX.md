@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1387](F1387.md) | 2026-12-12 | Career carry-over of an owned car's dirt (row 144) |
 | [F1386](F1386.md) | 2026-12-12 | Milan first corner: car 9's three-wide loss is formation, not an AI rule |
 | [F1385](F1385.md) | 2026-12-12 | Stage and restore the Race Day Drift GP intro pair |
 | [F1384](F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |

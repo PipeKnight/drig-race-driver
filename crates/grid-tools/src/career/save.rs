@@ -62,8 +62,15 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     for car in &c.cars {
         put(format!(
-            "car {} {} {} {} {} {:?}",
-            car.vehicle_id, car.livery, car.race_wins, car.event_wins, car.major_crashes, car.odometer_m
+            "car {} {} {} {} {} {:?} {:?} {}",
+            car.vehicle_id,
+            car.livery,
+            car.race_wins,
+            car.event_wins,
+            car.major_crashes,
+            car.odometer_m,
+            car.carry.wash_m,
+            car.carry.terminal_damage
         ));
     }
     if let Some(t) = &c.team_mate {
@@ -208,6 +215,10 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 event_wins: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
                 major_crashes: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
                 odometer_m: f.next().map_or(Ok(0.0), |v| num(Some(v), key))?,
+                carry: crate::career::carry::Carry {
+                    wash_m: f.next().map_or(Ok(0.0), |v| num(Some(v), key))?,
+                    terminal_damage: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
+                },
             }),
             "team_mate" => {
                 c.team_mate = Some(HiredTeamMate {
@@ -318,4 +329,34 @@ pub fn store(path: &std::path::Path, c: &Career) -> Result<(), Box<dyn std::erro
 
 pub fn load(path: &std::path::Path) -> Result<Career, Box<dyn std::error::Error>> {
     Ok(read(&grid_formats::game_fs::read_to_string(path)?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A save written before the carry (row 144) ends its car line at the
+    /// odometer: the car reads back clean.
+    #[test]
+    fn an_older_car_line_reads_with_no_carried_wear() {
+        let mut c = Career::new();
+        c.cars.push(OwnedCar {
+            vehicle_id: 43,
+            livery: 1,
+            race_wins: 2,
+            event_wins: 1,
+            major_crashes: 0,
+            odometer_m: 1500.0,
+            carry: crate::career::carry::Carry { wash_m: 900.25, terminal_damage: 3 },
+        });
+        let text = write(&c).unwrap();
+        let body = &text[..text.rfind("checksum ").unwrap()];
+        assert!(body.contains("car 43 1 2 1 0 1500.0 900.25 3\n"), "{body}");
+        assert_eq!(read(&text).unwrap(), c);
+        let old = body.replace(" 900.25 3\n", "\n");
+        let old = format!("{old}checksum {:016x}\n", fnv1a(old.as_bytes()));
+        let back = read(&old).unwrap();
+        assert_eq!(back.cars[0].carry, Default::default());
+        assert_eq!(back.cars[0].odometer_m, 1500.0);
+    }
 }
