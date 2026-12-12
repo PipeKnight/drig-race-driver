@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1386](log/F1386.md) | 2026-12-12 | Milan first corner: car 9's three-wide loss is formation, not an AI rule |
 | [F1385](log/F1385.md) | 2026-12-12 | Stage and restore the Race Day Drift GP intro pair |
 | [F1384](log/F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
 | [F1383](log/F1383.md) | 2026-12-11 | Row 168: what a Bevy device reset would need |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1329](log/F1329.md) | 2026-12-11 | Identify native Shibuya planar vehicle sections |
 | [F1328](log/F1328.md) | 2026-12-11 | Verify native Shibuya screen AO fade publication |
 | [F1327](log/F1327.md) | 2026-12-11 | Verify wind call and return without patching native instructions |
-| [F1326](log/F1326.md) | 2026-12-11 | Localize the native cloth observer failure to wind publication |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

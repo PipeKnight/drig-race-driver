@@ -245,6 +245,7 @@ Follow-ups:
 - The port's Milan first corner: car 9 (d10) goes three wide at about 46 m/s into the wall on
   both runs and retires on terminal damage (port2 also car 8). It confounds rows 2 and 10 and
   is a first-corner topic (FIRST_CORNER_LIVE), not an AI-row finding.
+  FIRST_CORNER_LIVE §23 (F1386): no AI rule differs; car 9 is lost only with AI seed 0, and other seeds lose other cars (0–3 per seed).
 - Row 12 mistakes: a capture with a driving player (macro-driven or replayed input) on a route
   with a `circuit` choreographer set.
 - Row 10: a capture that forces a wall stop at low speed (reverse modes 3/5) and a T-bone.

@@ -993,3 +993,97 @@ Still unknown:
   - one matched Donington start against the §7 capture: engine speed at the go and the
     0–3 s gaps.
 
+## 23. Milan route 0: car 9's three-wide loss is the formation, not an AI rule (F1386)
+
+Coordinator's task: on the port's Milan first corner (the AI_LIVE_ROWS_2026_12 field: 12 cars,
+mixed BMW/Lacetti, car 11 parked), car 9 (d10) goes three wide at about 46 m/s into the wall and
+retires. Find the root cause in the shared AI path (braking point, line choice or side-by-side
+spacing) against the original. Evidence: the capture `local/driving/ai-rows-20261212/race1.dec.tsv`
+(main checkout) and the port runs `port1`/`port2` there. The worktree runs are under
+`local/fc/` (`dbg/`, `dbg3/`, `rp/`, `base/`), kept in the main checkout's `local/fc-milan-20261212/`.
+The port car k is the original's driver d(k+1).
+
+**The sequence in the port [O, port GRID_FIELD_DETAIL, AI seed 0].**
+- Cars 8 and 10 are both on car 9's right: slot R11 for car 9, slot L10 for cars 8 and 10. The gaps
+  are 3–5 m at t 31.4–32.2 (arc 690–740).
+- Into the right-hander the look-ahead limit clamp 0x782D20 brings every planned offset towards 0:
+  - car 8: +5.9 → +0.9 m;
+  - car 10: +6.2 → +1.0 m;
+  - car 9: held at 0.0, the same pattern as §15.
+- The gaps fall to 0 at tick 1440 (t 33.0). There are contacts (types 4/1/8), and the heading errors
+  of cars 8 and 9 grow to 0.65–0.69 rad. Both retire at tick 1490.
+
+**The corner braking point matches [O].**
+- The point where each car starts to brake, projected onto the original d2's path, is within ±7 m
+  of the original's for every car that brakes for the corner itself: d3 −5, d4 +6, d6 −7, d9 −7 m.
+- Car 9 brakes 18 m (0.3 s) later than the original d10. In the original, d10 was following d8
+  straight ahead: `fol` = d8 from t 32.4, then d9 from t 32.8. Like d9, it lifts at 32.4 because of
+  that follow.
+- In the port, car 9 has cars beside it and none ahead. Its onset, 371.6 m, lies inside the field's
+  corner-only spread of 355–378 m.
+
+**Brake for a vehicle and the path scan match the decompile [V].**
+- 0x78F6F0 (`brake_for_vehicle`) reads only the scan's kept obstacle.
+- The pass test is the heading dot above |cos pass_angle| and a lateral gap above the buffer.
+- On the similar-heading branch, the distance is the other car's rear minus our front along our
+  heading, and closing is the difference of the two speeds.
+- The separation is remapped by closing, then by speed. The multiplier runs from 1 to
+  extra_prediction + prediction_ratio. The 0x78CA20 safe test and the follow distance (sep2 below
+  cruise speed, else 100) are the ported code line for line.
+- 0x78B560 takes the relative velocity as own +0xA0 minus record +0x90 (both velocities), as the
+  port does.
+
+**What differs is the formation [O].**
+- When a car is straight ahead (8.5–12 m, |lateral| < 1.8 m, closing) and the own car is above
+  45 m/s in Alongside or Overtake:
+
+  | | frames | kept obstacle = that car | no obstacle | follows that car |
+  |---|---|---|---|---|
+  | Original | 718 | 0.65 | 0.15 | 0.52 |
+  | Port | 1129 | 0.31 | 0.45 | 0.12 |
+
+- The scan's skips in the port are mostly the lateral test of the 500 m sweep, with sideways relative
+  velocity, for example closing 0.8 m/s at 2 m/s lateral.
+- Against the car straight ahead (heading difference below 1.5°):
+
+  | Median | Original | Port |
+  |---|---|---|
+  | lateral relative speed | 1.5 m/s | 2.0 m/s |
+  | closing | 3.5 m/s | 1.9 m/s |
+
+  So the port's cars more often run beside a car than straight behind it. Each car's own lateral
+  speed is similar: median 1.5 m/s in the original and 1.7 m/s in the port.
+- The formation splits early, from the race-start draws:
+  - [O] The original d9 left race_start at t 21.16 at 46.2 m/s. The port's car 8 (d9) left it at
+    19.49 at 35.0 m/s, drifted across (offset +0.5 → +3.0), and car 9 picked the other side.
+  - [V] 0x78A8F0 draws the end speed uniformly from rsEndSpeed1/2 (30/50) per car. The
+    original's generator is not identified, so per-car draws cannot match. Both fields spread
+    over 31–49 m/s.
+  - [O] The offset jump at the race_start → race switch is original behaviour too: d3's offset goes
+    −1.39 → −0.29 m in one sample.
+- Partial throttle above 45 m/s in Alongside is 15% of frames in the original and 5% in the port.
+  This is an observation only; it may come from the pedal filter or the car's response (§20).
+
+**Seeds [O].** The same field and exe (main 6e9a2d6bb, `local/fc/rp.ps1`, 2500 ticks) over AI seed offsets 0–5. The parked reference car 11 retires as ai-failure at tick 1251 in every seed, as designed (§6 of AI_LIVE_ROWS_2026_12):
+
+| seed | first-corner losses |
+|---|---|
+| 0 | car 9 (tick 1541), car 8 (1592) |
+| 1 | car 1 (1275) |
+| 2 | none |
+| 3 | none |
+| 4 | cars 8, 2, 3 (1525–1663) |
+| 5 | cars 6, 2, 8 (1517–1678; car 8 lost a wheel) |
+
+Car 9 is lost only with seed 0, the default that `port1`/`port2` used, so "every run" was one seed run twice. The first corner still costs 0–3 cars per seed in this field, and the cars differ by seed. The single original capture lost none. That rate is open and stays with §20/§21 and CAPTURE_BACKLOG row 1.
+
+**Verdict.**
+- No AI rule on the path differs from the decompile: braking point, line choice, the
+  `brake_for_vehicle` scan and pass test, the alongside squeeze 0x799630 and the clamp 0x782D20.
+- The loss needs a formation that puts three cars abreast into the clamp. That formation comes from
+  per-car random draws, plus the car-response gap of §20/§21.
+- No code change was made, and no per-track change.
+- Still open:
+  - an original capture of a three-abreast entry, to see whether the original gives way there
+    (CAPTURE_BACKLOG row 1);
+  - the yaw response of §20.
