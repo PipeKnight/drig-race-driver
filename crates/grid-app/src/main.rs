@@ -145,6 +145,7 @@ mod free_look;
 mod hud_sound;
 mod geometry_ray;
 mod graphics;
+mod graphics_options;
 mod ground_ao;
 mod graphics_benchmark;
 mod perf_test;
@@ -1693,7 +1694,7 @@ fn scene_app(
             }
             // The drivers seen from outside, the opponents' included.
             let offsets: Vec<Mat4> = opponents.iter().map(model_offset).collect();
-            match exterior_driver::prepare(&root, &stems, &offsets, suits) {
+            match exterior_driver::prepare(&root, &stems, &offsets, suits, graphics.options.driver_quality) {
                 Ok(p) => exterior_drivers = p,
                 Err(error) => eprintln!("exterior drivers skipped: {error}"),
             }
@@ -2104,13 +2105,21 @@ fn scene_app(
                 }),
             Err(_) => Default::default(),
         };
-        tyre_smoke::install(&mut app, &root, smoke_order, particle_light);
+        // `[graphics] particles = off` and `skidmarks = off` (row 92) skip
+        // these the way a missing asset does.
+        if graphics.options.particles {
+            tyre_smoke::install(&mut app, &root, smoke_order, particle_light);
+        }
         if ground_effect_assets::enabled() {
             wheel_ground::install(&mut app);
-            if let Err(error) = skid_marks::install(&mut app, &root, &field.models, &field.car_model, skid_order, skid_reflectance) {
+            if graphics.options.skid_marks
+                && let Err(error) = skid_marks::install(&mut app, &root, &field.models, &field.car_model, skid_order, skid_reflectance)
+            {
                 warn!("Skid marks unavailable; driving continues: {error}");
             }
-            if let Err(error) = wheel_debris::install(&mut app, &root) {
+            if graphics.options.particles
+                && let Err(error) = wheel_debris::install(&mut app, &root)
+            {
                 warn!("Wheel debris unavailable; driving continues: {error}");
             }
         }
@@ -2349,6 +2358,7 @@ fn scene_app(
         headless,
         drive,
         interactive,
+        graphics.options.cloth,
     )?;
     app.insert_resource(body_occlusion)
         .insert_resource(reflection_masks)

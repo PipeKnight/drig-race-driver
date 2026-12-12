@@ -24,6 +24,8 @@ pub(crate) fn install_drivers_and_cloth(
     headless: bool,
     drive: bool,
     interactive: bool,
+    // `[graphics] cloth = off` (row 92): the cloth keeps its rest pose.
+    cloth_live: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if exterior_drivers.is_some() || cockpit.as_ref().is_some_and(|c| c.driver.is_some()) {
         exterior_driver::body::install(app)?;
@@ -43,7 +45,7 @@ pub(crate) fn install_drivers_and_cloth(
     if track && !headless && !collision {
         route_cloth_cache::colour::install(app, root, route)?;
     }
-    if has_moving_cloth && track && !headless && !collision {
+    if cloth_live && has_moving_cloth && track && !headless && !collision {
         let inspection = if route_cloth_live::inspection_enabled() && drive && eye.is_some()
             && app.world().contains_resource::<Capture>()
         {

@@ -39,6 +39,7 @@ pub(crate) fn install_scene_objects(
         crowd_preview::install(app, prepared)?;
         if let Some(flash) = flash { flash_preview::install(app, flash)?; }
     } else if (drive || parity_pose.is_some()) && !headless && track && !collision
+        && graphics.options.crowd
         && let Err(error) = crowd_billboards::install_route(app, root, route)
     {
         warn!("Crowd population unavailable on {}: {error}", route.path());

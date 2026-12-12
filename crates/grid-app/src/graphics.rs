@@ -140,6 +140,8 @@ pub struct Settings {
     pub(crate) shadow_distance_explicit: bool,
     /// `[video] shadows` with the original's layout (shadow_layout.rs).
     pub shadow_quality: super::shadow_layout::Quality,
+    /// The `[graphics]` options' scene switches (graphics_options.rs, row 92).
+    pub options: super::graphics_options::Knobs,
     /// Authored coverage-preserving leaf alpha mips (`--trees coverage`, the
     /// default); `--trees source` keeps the source mips.
     pub foliage_coverage: bool,
@@ -240,6 +242,7 @@ impl Default for Settings {
             shadow_distance_explicit: false,
             shadow_quality: super::shadow_layout::Quality::High,
             foliage_coverage: true,
+            options: super::graphics_options::Knobs::default(),
             clearcoat_prepass_fix: true,
             tread_normals: true,
             layered_car: true,

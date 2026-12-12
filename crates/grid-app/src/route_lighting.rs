@@ -114,7 +114,9 @@ pub(crate) fn load_route_lighting(
     if graphics.track_grade {
         graphics.saved_grade = Some(track_grade::load(root, route)?);
         if graphics.motion_shutter.is_none() && !graphics.type2_zero_motion {
-            graphics.type2_motion_blur = track_grade::load_motion_blur(root)?;
+            // `[graphics] motion_blur = off` (row 92) wins over the install's
+            // `postprocess blur`, as the original's option writes that key.
+            graphics.type2_motion_blur = graphics.options.motion_blur && track_grade::load_motion_blur(root)?;
         }
     }
     Ok(())

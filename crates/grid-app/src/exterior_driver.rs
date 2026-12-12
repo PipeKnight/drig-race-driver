@@ -41,9 +41,6 @@ pub(crate) mod body;
 
 /// The `lod_setting` names, in the parser's set order (0x848E50).
 const SETS: [&str; 7] = ["default", "low", "medium", "high", "ultra", "replay", "FE"];
-/// characterQuality, the "vehicleDrivers" option: the shipped default 2,
-/// "medium" (system/hardware_settings_config.xml).
-const QUALITY: usize = 2;
 /// The finest level a level-of-detail request can take (0x85D310 caps the
 /// desired level at 4: `_x6` is never drawn).
 const COARSEST: usize = 4;
@@ -125,18 +122,23 @@ pub struct Pending {
 
 /// Reads the model, the caps and each opponent's Neutral pose. `stems` and
 /// `offsets` list the opponents (cars 1..), the player excluded; `suits`
-/// every car's suit, the player's first.
+/// every car's suit, the player's first. `quality` is characterQuality, the
+/// "vehicleDrivers" option (graphics_options.rs; shipped default 2,
+/// "medium"): 0 draws no drivers (0x8F2A60), 1..4 pick the `lod_setting`
+/// set low..ultra.
 pub fn prepare(
     root: &Path,
     stems: &[&str],
     offsets: &[Mat4],
     suits: Vec<Option<crate::suit::Tints>>,
+    quality: usize,
 ) -> Result<Option<Pending>, Box<dyn Error>> {
-    if crate::dev::var("GRID_EXTERIOR_DRIVERS").is_ok_and(|v| v == "0") {
+    if quality == 0 || crate::dev::var("GRID_EXTERIOR_DRIVERS").is_ok_and(|v| v == "0") {
         return Ok(None);
     }
+    let set = SETS[quality.min(4)];
     let model = Model::read(root)?;
-    let caps = caps(root, SETS[QUALITY])?;
+    let caps = caps(root, set)?;
     let mut poses: BTreeMap<&str, Option<Neutral>> = BTreeMap::new();
     let mut opponents = Vec::new();
     for (k, (&stem, &offset)) in stems.iter().zip(offsets).enumerate() {
@@ -147,7 +149,7 @@ pub fn prepare(
     }
     println!(
         "exterior_drivers version=1 set={} caps={caps:?} opponents={} posed={}",
-        SETS[QUALITY],
+        set,
         opponents.len(),
         opponents.iter().filter(|o| o.2.is_some()).count()
     );
@@ -160,7 +162,7 @@ pub fn prepare_viewer(
     placement: Mat4,
     suit: Option<crate::suit::Tints>,
 ) -> Result<Option<Pending>, Box<dyn Error>> {
-    let Some(mut pending) = prepare(root, &[], &[], vec![suit])? else {
+    let Some(mut pending) = prepare(root, &[], &[], vec![suit], crate::graphics_options::Knobs::default().driver_quality)? else {
         return Ok(None);
     };
     let Some(neutral) = pending.model.neutral(root, stem)? else {

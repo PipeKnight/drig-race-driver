@@ -75,11 +75,12 @@ Performance Options.
   launchers' `GRID_PLAY_ASSISTS`/`local\assists.txt` still override the saved choice at the next
   start.
 
-- **Video** (F390, AUTHORED, not an original GRID screen; the PC version's graphics options are
-  not ported): a third Race Options item between Driver Assists and Go To Race, so the port's
+- **Video** (F390, AUTHORED, not an original GRID screen): a third Race Options item between Driver Assists and Go To Race, so the port's
   `[osd] fps` and `[video]` settings can be changed on a phone. Same controls as Driver Aids
   (Up/Down, Left/Right cycle, Ctrl/X undo, Back saves when changed; touch UP/DOWN, < >, OK, BACK).
-  Details: [ANDROID.md](ANDROID.md) "Frame rate".
+  Details: [ANDROID.md](ANDROID.md) "Frame rate". Its last two rows are the original PC
+  version's Graphics Detail (ultralow..ultra, or Custom) and Advanced, which opens the Advanced
+  Graphics Options list; both save `[graphics]` ([GRAPHICS_OPTIONS.md](GRAPHICS_OPTIONS.md)).
 
 ## 3. Graded Traction Control and Braking Assist (AUTHORED)
 

@@ -34,6 +34,7 @@ pub(crate) fn install_scene_environment(
     if track
         && !collision
         && ground_effect_assets::enabled()
+        && graphics.options.ground_cover
         && let Err(error) = ground_detail::install(app, root, route)
     {
         warn!("Ground cover unavailable; continuing: {error}");

@@ -851,7 +851,7 @@ pub(crate) fn install_driving(
     static_batch::install(app);
     // Car parts drawn as one mesh per car and material (F584), opponents
     // at the original's levels of detail (docs/CAR_LOD.md).
-    car_lod::load(root);
+    car_lod::load(root, profile.graphics_options.knobs().car_lod_quality);
     car_batch::install(app);
     camera::install(app, root, field.models[0].stem(), profile.fov());
     player_view_visibility::install(app);

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1390](log/F1390.md) | 2026-12-12 | Row 92: the original's PC graphics options |
 | [F1389](log/F1389.md) | 2026-12-12 | Phone GPU regression: crowd coverage replay skipped on the mobile base |
 | [F1388](log/F1388.md) | 2026-12-12 | Linux CI: case lookups return the on-disk spelling |
 | [F1387](log/F1387.md) | 2026-12-12 | Career carry-over of an owned car's dirt (row 144) |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1333](log/F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 | [F1332](log/F1332.md) | 2026-12-10 | Split grid-app main.rs, batch 2 |
 | [F1331](log/F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
-| [F1330](log/F1330.md) | 2026-12-11 | Isolate the Jarama publisher and view probes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

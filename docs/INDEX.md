@@ -681,6 +681,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [GRAPHICS_DEFECTS.md](GRAPHICS_DEFECTS.md) Graphics defects and acceptance checks — Owner observations are evidence of defects, not proof of their cause.
 - [GRAPHICS_DLSS_QUALITY.md](GRAPHICS_DLSS_QUALITY.md) Fixed DLSS Quality on the ordinary renderer — Initial source audit at cb6651c8.
 - [GRAPHICS_INTEGRATION.md](GRAPHICS_INTEGRATION.md) Graphics / engine integration — The [ordinary graphics reference acceptance](ORDINARY_GRAPHICS_PARITY.md) records the December 2026 renderer, the …
+- [GRAPHICS_OPTIONS.md](GRAPHICS_OPTIONS.md) PC graphics options: the original's presets and the port's switches — How the original's PC graphics options (`system/hardware_settings_options.xml`, the Graphics Options and Advanced …
 - [GRAPHICS_QUALITY_CONTRACT.md](GRAPHICS_QUALITY_CONTRACT.md) Visual quality and future renderer interfaces — Owner direction, 15 October 2026: preserve GRID 2008 atmosphere while improving the actual scene substantially.
 - [GRAPHICS_REMASTER.md](GRAPHICS_REMASTER.md) Lacetti / Donington graphics workstream — Current owner priority (15 October 2026): **image quality first; optimize later**.
 - [GRAPHICS_ROADMAP_RU.md](GRAPHICS_ROADMAP_RU.md) Russian-language edition

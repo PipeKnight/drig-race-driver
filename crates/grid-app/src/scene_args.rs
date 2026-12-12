@@ -160,10 +160,20 @@ pub(crate) fn parse(
     let mut target = None;
     let mut drive = profile.drive;
     let mut audio_check = false;
+    // The `[graphics]` options (row 92) set the defaults; `[video] shadows`
+    // and the command-line flags below win.
+    let options = profile.graphics_options.knobs();
     let mut graphics = graphics::Settings {
-        shadow_quality: profile.shadows.unwrap_or_else(|| shadow_layout::Quality::default_for(mobile::enabled())),
+        shadow_quality: profile
+            .shadows
+            .or(options.shadows)
+            .unwrap_or_else(|| shadow_layout::Quality::default_for(mobile::enabled())),
         ..default()
     };
+    options.apply(&mut graphics);
+    if profile.graphics_options != crate::graphics_options::Choice::default() {
+        println!("{}", options.log_line(&profile.graphics_options));
+    }
     let mut graphics_choice = None;
     let mut grade_choice = None;
     let mut source_haze = false;

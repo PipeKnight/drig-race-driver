@@ -30,6 +30,8 @@ pub enum Screen {
     DriverAids,
     Video,
     PerfTest,
+    /// The original's PC "Advanced Settings" graphics screen (row 92).
+    AdvancedGraphics,
 }
 
 /// Race Options items [D `event_options` itemflow, the ported subset].
@@ -247,8 +249,12 @@ pub enum VideoRow {
     CockpitFov,
     BonnetFov,
     ChaseFov,
+    /// The original's `graphicsDetail` preset (row 92).
+    Detail,
+    /// Opens the Advanced Settings screen (row 92).
+    Advanced,
 }
-const VIDEO_ROWS: [(VideoRow, &str, &str); 8] = [
+const VIDEO_ROWS: [(VideoRow, &str, &str); 10] = [
     (
         VideoRow::Fps,
         "FPS counter",
@@ -289,7 +295,20 @@ const VIDEO_ROWS: [(VideoRow, &str, &str); 8] = [
         "Chase view FOV",
         "Degrees added to the car's original field of view in the chase views. Default: Original. Applies at once.",
     ),
+    (
+        VideoRow::Detail,
+        "pc_gfx_title_overall",
+        "The original's graphics detail preset: it sets every Advanced Settings option. Custom: the options match no preset (this port's default). Applies at the next race.",
+    ),
+    (
+        VideoRow::Advanced,
+        "pc_gfx_goto_adv_screen",
+        "The original's advanced graphics options, each set on its own. Applies at the next race.",
+    ),
 ];
+
+/// The Advanced Settings screen's help line (AUTHORED: the port's own).
+const ADVANCED_HELP: &str = "Applies at the next race. Options the original has but this port does not draw differently yet are not listed (docs/GRAPHICS_OPTIONS.md).";
 
 /// The FOV offsets the Video screen steps through (the settings file takes
 /// any whole degree in `camera::Fov::RANGE`).
@@ -331,6 +350,8 @@ pub struct Video {
     pub frame_latency: Option<u32>,
     /// `[camera]` FOV offsets (owner deviation, row 103).
     pub fov: crate::camera::Fov,
+    /// `[graphics]` preset and advanced options (row 92).
+    pub graphics: crate::graphics_options::Choice,
 }
 
 impl Video {
@@ -342,6 +363,7 @@ impl Video {
             refresh_hz: s.video_refresh_hz(),
             frame_latency: s.frame_latency.map(|n| n.get()),
             fov: s.fov(),
+            graphics: s.graphics_options,
         }
     }
 
@@ -400,6 +422,8 @@ impl Video {
             VideoRow::CockpitFov => self.fov.cockpit = cycle(&FOV_STEPS, self.fov.cockpit, up),
             VideoRow::BonnetFov => self.fov.bonnet = cycle(&FOV_STEPS, self.fov.bonnet, up),
             VideoRow::ChaseFov => self.fov.chase = cycle(&FOV_STEPS, self.fov.chase, up),
+            VideoRow::Detail => self.graphics.step_detail(up),
+            VideoRow::Advanced => {}
         }
     }
 
@@ -428,6 +452,13 @@ impl Video {
             VideoRow::CockpitFov => fov_value(self.fov.cockpit),
             VideoRow::BonnetFov => fov_value(self.fov.bonnet),
             VideoRow::ChaseFov => fov_value(self.fov.chase),
+            // Language ids, looked up by the view.
+            VideoRow::Detail => self
+                .graphics
+                .shown_detail()
+                .map_or(crate::graphics_options::CUSTOM_LABEL, |d| crate::graphics_options::DETAILS[d].1)
+                .into(),
+            VideoRow::Advanced => String::new(),
         }
     }
 }
@@ -608,6 +639,29 @@ impl FrontEnd {
                 }
                 None
             }
+            Screen::AdvancedGraphics => {
+                use crate::graphics_options::SPECS;
+                let n = SPECS.len();
+                if nav.up {
+                    self.row = (self.row + n - 1) % n;
+                }
+                if nav.down {
+                    self.row = (self.row + 1) % n;
+                }
+                if nav.left || nav.right {
+                    self.video.graphics.step(SPECS[self.row].opt, nav.right);
+                }
+                if nav.button3 {
+                    self.video.graphics = self.video_undo.graphics;
+                }
+                if nav.back {
+                    // Back to the Video screen's Advanced Settings row; the
+                    // choice is saved when the Video screen is left.
+                    self.screen = Screen::Video;
+                    self.row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Advanced).unwrap_or(0);
+                }
+                None
+            }
             Screen::Video => {
                 let n = VIDEO_ROWS.len();
                 if nav.up {
@@ -618,6 +672,11 @@ impl FrontEnd {
                 }
                 if nav.left || nav.right {
                     self.video.change(VIDEO_ROWS[self.row].0, nav.right);
+                }
+                if nav.select && VIDEO_ROWS[self.row].0 == VideoRow::Advanced {
+                    self.screen = Screen::AdvancedGraphics;
+                    self.row = 0;
+                    return None;
                 }
                 if nav.button3 {
                     self.video = self.video_undo;
@@ -689,6 +748,26 @@ impl FrontEnd {
                     l("default_buttontext_back")
                 ),
             },
+            Screen::AdvancedGraphics => {
+                use crate::graphics_options::SPECS;
+                View {
+                    title: l("pc_gfx_screen_adv_title"),
+                    subtitle: ADVANCED_HELP.into(),
+                    rows: SPECS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            let level = self.video.graphics.level(s.opt) as usize;
+                            (l(s.title), l(s.levels[level].1), true, i == self.row)
+                        })
+                        .collect(),
+                    help: format!(
+                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
+                        l("default_buttontext_back"),
+                        l("default_buttontext_undo")
+                    ),
+                }
+            }
             Screen::Video => View {
                 title: "Video".into(),
                 subtitle: VIDEO_ROWS[self.row].2.into(),
@@ -696,7 +775,9 @@ impl FrontEnd {
                     .iter()
                     .enumerate()
                     .map(|(i, (row, name, _))| {
-                        ((*name).into(), self.video.value(*row, self.auto_rows), true, i == self.row)
+                        let value = self.video.value(*row, self.auto_rows);
+                        let value = if *row == VideoRow::Detail { l(&value) } else { value };
+                        (l(name), value, true, i == self.row)
                     })
                     .collect(),
                 help: format!(
@@ -1327,7 +1408,7 @@ mod tests {
         assert_eq!(front.screen, Screen::Video);
         let view = front.view(&Labels::default());
         assert_eq!(view.title, "Video");
-        assert_eq!(view.rows.len(), 8);
+        assert_eq!(view.rows.len(), 10);
         assert!(view.subtitle.starts_with("Shows frames per second"));
         // FPS toggles; Render height Auto -> 720 -> 900 -> 1080 -> Native wraps.
         front.step(press(|n| n.right = true));
@@ -1395,6 +1476,53 @@ mod tests {
             Some(Command::SaveVideo(chosen))
         );
         assert_eq!(front.screen, Screen::RaceOptions);
+    }
+
+    /// Row 92: Overall Detail steps the presets, Advanced Settings sets one
+    /// option (Custom), Back returns to its row, and leaving Video saves.
+    #[test]
+    fn graphics_detail_and_advanced_settings() {
+        use crate::graphics_options::{Choice, Opt, SPECS};
+        let mut front = FrontEnd::new(Assists::default(), video());
+        let start = front.video;
+        front.step(press(|n| n.up = true));
+        front.step(press(|n| n.select = true));
+        let detail = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Detail).unwrap();
+        for _ in 0..detail {
+            front.step(press(|n| n.down = true));
+        }
+        // The port's default matches no preset: Custom.
+        assert_eq!(front.view(&Labels::default()).rows[detail].1, "graphics_option_custom");
+        assert_eq!(front.view(&Labels::default()).rows[detail].0, "pc_gfx_title_overall");
+        // From Custom the first step picks the shipped default, medium.
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.view(&Labels::default()).rows[detail].1, "setting_quantifier_medium");
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.graphics.shown_detail(), Some(3));
+        // Advanced Settings: crowd off makes the choice Custom.
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.select = true));
+        assert_eq!(front.screen, Screen::AdvancedGraphics);
+        let view = front.view(&Labels::default());
+        assert_eq!(view.title, "pc_gfx_screen_adv_title");
+        assert_eq!(view.rows.len(), SPECS.len());
+        assert_eq!(view.rows[0], ("pc_gfx_title_adv_multisample".into(), "4x MSAA".into(), true, true));
+        let crowd = SPECS.iter().position(|s| s.opt == Opt::Crowd).unwrap();
+        for _ in 0..crowd {
+            front.step(press(|n| n.down = true));
+        }
+        front.step(press(|n| n.left = true));
+        assert_eq!(front.view(&Labels::default()).rows[crowd].1, "on_off_off");
+        assert_eq!(front.video.graphics.shown_detail(), None);
+        front.step(press(|n| n.back = true));
+        assert_eq!((front.screen, front.row), (Screen::Video, detail + 1));
+        let mut chosen = Choice::default();
+        chosen.pick_detail(3);
+        chosen.step(Opt::Crowd, false);
+        assert_eq!(
+            front.step(press(|n| n.back = true)),
+            Some(Command::SaveVideo(Video { graphics: chosen, ..start }))
+        );
     }
 
     #[test]

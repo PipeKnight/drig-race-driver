@@ -12,22 +12,22 @@ use std::sync::OnceLock;
 
 /// Levels the settings file can name (`lod_cap_0..7`, `lod_distance_0..7`).
 pub const LEVELS: usize = 8;
-/// Vehicle LOD quality: the option's default, 2 = "high" (0x5F48B0).
-const QUALITY: usize = 2;
 
 static SETTING: OnceLock<Option<Setting>> = OnceLock::new();
 
 /// Reads the race set from the game's `cars/carlodsettings.xml` once.
-pub fn load(root: &Path) {
+/// `quality` is lodQuality, the "vehicleLOD" option (graphics_options.rs):
+/// 0..3 = low..ultra, shipped default 2 = "high" (0x5F48B0).
+pub fn load(root: &Path, quality: usize) {
     let enabled = crate::dev::var("GRID_CAR_LOD").map_or(true, |v| v != "0");
     let setting = enabled
         .then(|| grid_formats::game_fs::read_to_string(root.join("cars/carlodsettings.xml")).ok())
         .flatten()
-        .and_then(|text| Setting::parse(&text, race_set(QUALITY)));
+        .and_then(|text| Setting::parse(&text, race_set(quality)));
     match &setting {
         Some(s) => println!(
             "car_lod version=1 set={} caps={:?} distances={:?}",
-            race_set(QUALITY),
+            race_set(quality),
             s.caps,
             s.distances
         ),

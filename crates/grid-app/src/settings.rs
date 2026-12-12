@@ -642,6 +642,9 @@ pub struct Settings {
     pub refresh_pacing: Option<crate::refresh_pace::Mode>,
     /// `[video] shadows`: off, low, medium, high or ultra (shadow_layout.rs).
     pub shadows: Option<crate::shadow_layout::Quality>,
+    /// `[graphics]`: the original's graphicsDetail preset and advanced options
+    /// (graphics_options.rs, docs/GRAPHICS_OPTIONS.md).
+    pub graphics_options: crate::graphics_options::Choice,
     /// `[video] window`: windowed or (borderless) fullscreen; the front end's
     /// window (`--fullscreen`, `--windowed`; docs/SETTINGS.md section 6).
     pub window: Option<WindowMode>,
@@ -743,6 +746,7 @@ impl Settings {
                     "front_end",
                     "event",
                     "video",
+                    "graphics",
                     "camera",
                     "diagnostics",
                     "update",
@@ -1100,6 +1104,7 @@ impl Settings {
                     self.event.retain(|(k, _)| *k != key);
                     self.event.push((key.to_string(), value.to_string()));
                 }
+                ("graphics", key) => self.graphics_options.set(key, value).map_err(at)?,
                 ("diagnostics", key) if crate::dev::ENABLED => self.diagnostics.set(key, value).map_err(at)?,
                 // The player build runs the default path (row 132).
                 ("diagnostics", _) => self.ignored_diagnostics += 1,
@@ -1397,6 +1402,7 @@ pub fn save_video(path: &Path, video: &crate::front_end::Video) -> Result<(), St
     let new = with_keys(&old, "osd", &[("fps", Some(if video.fps { "on" } else { "off" }.into()))]);
     let new = with_keys(&new, "video", &video.keys());
     let new = with_keys(&new, "camera", &video.camera_keys());
+    let new = with_keys(&new, "graphics", &video.graphics.keys());
     let mut check = Settings::new();
     check.apply(&new, path.parent().unwrap_or(Path::new(".")))?;
     if crate::front_end::Video::from_settings(&check) != *video {
@@ -2051,6 +2057,7 @@ display_mode_hz = 30
             refresh_hz: Some(120.),
             frame_latency: None,
             fov: crate::camera::Fov::DEFAULT,
+            graphics: Default::default(),
         };
         let new = with_keys(&new, "video", &video.keys());
         assert_eq!(
@@ -2074,6 +2081,39 @@ display_mode_hz = 30
         s.apply(&grid_formats::game_fs::read_to_string(&file).unwrap(), &dir).unwrap();
         assert_eq!(crate::front_end::Video::from_settings(&s), video);
         assert_eq!(s.osd_minimap, Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `[graphics]` (row 92): a preset with one override is saved and read
+    /// back; picking a preset again drops the override's key.
+    #[test]
+    fn graphics_options_are_saved_and_read_back() {
+        use crate::graphics_options::Opt;
+        let dir = std::env::temp_dir().join(format!("grid-graphics-save-{}", std::process::id()));
+        let file = dir.join("settings.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "[video]\nshadows = medium\n").unwrap();
+        let mut s = Settings::new();
+        s.apply("[video]\nshadows = medium\n", &dir).unwrap();
+        let mut video = crate::front_end::Video::from_settings(&s);
+        assert_eq!(video.graphics, Default::default());
+        video.graphics.pick_detail(4);
+        video.graphics.step(Opt::Crowd, true);
+        save_video(&file, &video).unwrap();
+        let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+        assert!(text.contains("[graphics]\ndetail = ultra\ncrowd = off\n"), "{text}");
+        let mut s = Settings::new();
+        s.apply(&text, &dir).unwrap();
+        assert_eq!(s.graphics_options, video.graphics);
+        assert_eq!(s.shadows, Some(crate::shadow_layout::Quality::Medium));
+        assert!(!s.graphics_options.knobs().crowd);
+        video.graphics.pick_detail(0);
+        save_video(&file, &video).unwrap();
+        let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+        assert!(text.contains("[graphics]\ndetail = ultralow\n") && !text.contains("crowd"), "{text}");
+        let mut bad = Settings::new();
+        assert!(bad.apply("[graphics]\nwind = on\n", &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

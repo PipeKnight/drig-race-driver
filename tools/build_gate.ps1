@@ -6,7 +6,9 @@
 #   2. memory: a 10-minute 12-Lacetti race (tools/build_gate/memory-race.ini); fails when private bytes grow faster than
 #              -SlopeLimit after a 2-minute warm-up (F482's audio leak grew 5-8 MB/s).
 #   3. smoke:  every launcher profile (settings/*.ini, the launchers/Play GRID*.cmd races; Codex's
-#              Graphics launchers excluded) and the event menu's default event, 60 s each.
+#              Graphics launchers excluded), the race at the original's ultralow and ultra
+#              graphics presets (tools/build_gate/graphics-*.ini, row 92) and the event menu's
+#              default event, 60 s each.
 #              Fails on an ERROR line, "driving paused", an audio source failure, a panic, an
 #              early exit, peak private bytes over -MemoryCapMB or average FPS under -FpsFloor.
 #   4. front-end-loops: grid-app --menu, menu -> race -> menu 8 times in one process, alone
@@ -155,7 +157,9 @@ if (-not $SkipMemory) {
     })
 }
 if (-not $SkipSmoke) {
-    foreach ($ini in Get-ChildItem -LiteralPath (Join-Path $repo 'settings') -Filter '*.ini' | Sort-Object Name) {
+    $profiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'settings') -Filter '*.ini' | Sort-Object Name) +
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'build_gate') -Filter 'graphics-*.ini' | Sort-Object Name)
+    foreach ($ini in $profiles) {
         $name = $ini.BaseName
         if ($Only -and $name -notmatch $Only) { continue }
         $specs.Add([pscustomobject]@{
