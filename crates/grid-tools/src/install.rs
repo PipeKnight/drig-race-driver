@@ -67,7 +67,7 @@ impl FileIndex {
     pub fn resolve(&self, relative: &str) -> PathBuf {
         let exact = self.root.join(relative);
         if grid_formats::game_fs::exists(&exact) {
-            return exact;
+            return on_disk(exact);
         }
         self.find(relative).unwrap_or(exact)
     }
@@ -84,9 +84,19 @@ impl FileIndex {
 pub fn resolve_case(root: &Path, relative: &str) -> PathBuf {
     let exact = root.join(relative);
     if grid_formats::game_fs::exists(&exact) {
-        return exact;
+        return on_disk(exact);
     }
     walk_case(root, relative).unwrap_or(exact)
+}
+
+/// `exact` as spelled on disk. Off Windows `game_fs::exists` also finds a
+/// name stored in another ASCII case (row 86), so the caller must not keep
+/// the derived spelling, which a case-sensitive filesystem does not open.
+fn on_disk(exact: PathBuf) -> PathBuf {
+    if exact.exists() {
+        return exact;
+    }
+    grid_formats::game_fs::case_variant(&exact).unwrap_or(exact)
 }
 
 /// The on-disk spelling of `root/relative`, matching each component exactly
