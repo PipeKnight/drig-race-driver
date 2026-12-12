@@ -15,6 +15,17 @@
 //!   cue after the big first page (+0x1CA, set only when the screen has more
 //!   than one stat) [D].
 //!
+//! - `stats_funky_camera` also has `timeDelay="4"` and `fade_on_time`. The
+//!   base loader 0x479EC0 reads `timeDelay` (+0x38) and the query 0x479FF0
+//!   answers `NEXT` once the elapsed time (+0x34, added by 0x479FA0)
+//!   reaches it; but the funky camera's flow nodes have no links and hold
+//!   the stats screens as children, so the answer moves nothing and the view
+//!   stays until the stats end [D states/flow, I flow resolution]. Its
+//!   loader 0x58B990 reads only `camera_name`: `fade_on_time` is read by
+//!   `StatePostRaceDetachCamera` alone (0x57D710; its update 0x57D740 asks
+//!   for a fade, 0x476890, once that time passes), a state no flow node uses
+//!   [D]. So neither attribute changes the port.
+//!
 //! The named views are hidden views of the car's camera file, framed every
 //! frame like the others (0x82C550), so no replay has to play behind the
 //! screen.
@@ -161,6 +172,23 @@ mod tests {
         post.on_stats_time(super::super::STAT_PAUSE);
         camera.update(Some(&post), &mut cameras);
         assert_eq!(cameras.ident(), "replay_roof2");
+    }
+
+    /// `stats_funky_camera` has `timeDelay=4`, so its query 0x479FF0
+    /// answers `NEXT` after 4 s, but its flow node has no links and the
+    /// stats screens are its children: the view holds until they end [D/I].
+    #[test]
+    fn the_funky_camera_holds_past_its_time_delay() {
+        let mut cameras = cameras();
+        let mut camera = stats_camera();
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.drift = true;
+        post.on_finish();
+        for _ in 0..100 {
+            post.on_stats_time(0.05);
+            assert!(camera.update(Some(&post), &mut cameras));
+            assert_eq!(cameras.ident(), "replay_roof2");
+        }
     }
 
     #[test]

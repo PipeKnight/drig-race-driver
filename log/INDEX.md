@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1379](F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
 | [F1378](F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
 | [F1377](F1377.md) | 2026-12-11 | Opponents no longer freeze while the warm-up outlasts the start hold |
 | [F1376](F1376.md) | 2026-12-11 | Chassis noise tables and the drawn body on the model frame (row 160) |

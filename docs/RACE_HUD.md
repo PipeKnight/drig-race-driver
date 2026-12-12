@@ -821,8 +821,8 @@ Front-end materials (`fe3d`, shared by every screen that draws front-end package
 - Lighting comes from `frontend/fe_paramcontrol.xml`, read as `FE::MaterialLibrary` does: zones
   0x4D04B0, values 0x4D6EE0, defaults 0x4CFA70 (used for every value a zone leaves out), zone change
   ease 0x4D0100, constant registration 0x4D0960. The global constants are built as 0x4DFC00 does,
-  with the light directions of 0x4CFE40 and the glow pulse. The results screen uses group `ingame`,
-  zone `leaderboards`.
+  with the light directions of 0x4CFE40 and the glow pulse. The results screens use group `ingame`,
+  zone `leaderboards`; the stats screen eases to zone `default` (Stats cameras below).
 - [I] A zero-extent bounds axis adds nothing to the glow falloff (the original divides by zero);
   no screen-space shadow mask (the zone's third light is black).
 - Reflection cubes [I]: the `TR1` slot takes a cube; the writer of the original's front-end
@@ -967,7 +967,7 @@ no y extent but a z extent lays its glyphs in that plane, line advance along −
 Stats screen (F826) [D unless marked]. `ScreenPostRaceStats`: factory 0xC71E70, vtable
 0xCD3078; load 0x5552B0, enter 0x542560, exit 0x51D820, message handler 0x5426F0, trigger handler
 0x51D940 (vtable slot 34), camera state 0x537170.
-- Enter 0x542560 sends `update_stats_lighting`, sets +0x1CA = 1 (the big first page) and calls the
+- Enter 0x542560 sends `update_stats_lighting` (a lighting zone change, Stats cameras below), sets +0x1CA = 1 (the big first page) and calls the
   presenter. With a single stat (the stat vector holds one stat and a null) +0x1CA = 0. When +0x1C9
   is set the cursor starts on the last stat with no big page [I: what sets +0x1C9 was not traced].
 - Presenter 0x53D460 clears `chunky.6.6`/`5.5`/`4.4` and `norm_01.1.1`/`2.2`/`3.3`, dispatches on
@@ -1052,10 +1052,41 @@ the others (0x82C550).
   default entry]. Tests: `stats_cameras_cut_to_the_roof_views_and_back`,
   `a_single_stat_screen_keeps_the_funky_camera`, `a_car_without_the_view_keeps_its_own`, game data
   `stats_cameras_load_from_the_states_file`.
-- Not ported: `timeDelay`/`fade_on_time` (who reads them was not traced [I]; the port cuts at once);
-  `update_stats_lighting`, which is a front-end event of `fePersistentDatabase.pssg` (`feaeg920`):
-  one `material` trigger with `glyph=post_race_stats`, `zone=default` [D data], whose handler was
-  not traced; +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
+- `timeDelay` and `fade_on_time` (F1379): the funky camera's class
+  (vtable 0xCDB624, constructor 0x5AA5C0, loader 0x58B990, update 0x57D790 = the base update only)
+  reads only `camera_name` (+0x54). `timeDelay` is read by the base loader 0x479EC0 (+0x38); the
+  base update 0x479FA0 adds the frame time to +0x34 and the query 0x479FF0 answers `NEXT` once
+  +0x34 reaches it [D]. The flow nodes `*_post_stats_funky_camera` have no links and hold the stats
+  screens as children, so that answer moves nothing and the view holds until the stats end [D
+  flow.bin; I how the flow treats an answer without a link: loader 0x4B0ED0 and link adder 0x4ADAC0
+  not traced]. `fade_on_time` is read only by `StatePostRaceDetachCamera` (vtable 0xCD99DC, loader
+  0x57D710 to +0x54, enter 0x57D6C0, update 0x57D740 requesting a fade, 0x476890(1, 0) [I], once
+  its elapsed time +0x50 passes it), a state no flow node uses [D]. Neither changes the port. Test:
+  `the_funky_camera_holds_past_its_time_delay`.
+- `update_stats_lighting` (same entry): a front-end event of `fePersistentDatabase.pssg`
+  (`feaeg920`) with one trigger `material`, `glyph=post_race_stats`, `zone=default` [D data]. The
+  front-end renderer's setup 0x4E2750 registers the trigger names with 0x4F41D0: `cameraspring`
+  0x4DCC20, `noisedampen`, `material` 0x4DCCE0, `camera_shake` 0x4D3A70 [D]. The `material`
+  handler 0x4DCCE0 takes the glyph's material library (0x4C9C70 by the glyph's library index),
+  reads `lerpdelay`, `lerpduration` and `zone`, and with a zone calls 0x4D73B0; with `glyph` it
+  finds that node (0x480800, a dotted path) and links it under the library (0x480BD0) [D]. 0x4D73B0
+  finds the zone (0x4D0930), sets the delay (+0x14C, default 0.25 s) and duration (+0x150, default
+  0.5 s), takes the zone it was entering (+0x144) as the one it leaves (+0x140; none when the
+  duration is 0 or the renderer's instant flags +0x6E/+0x70 are set), the new zone as +0x144 and the
+  elapsed time +0x148 = 0; without a zone to leave it copies the new values at once. Each frame
+  0x4DFC00 adds the frame time; until the delay the weight is 0, then `2u² − u³` of
+  `u = (elapsed − delay) / duration`, and past the end the old zone is dropped; 0x4D0100 blends
+  every light, reflection and glow value linearly (colours through 0x4F21E0, the locked flags
+  switch at weight 0.5) [D]. So the stats screen's entry eases the `ingame` library from
+  `leaderboards` to `default` over 0.25 + 0.5 s. Port: `fe3d::ZoneCue` (the handler),
+  `fe3d::ZoneBlend` (0x4D73B0 and the 0x4DFC00 timer), `fe3d::Lights::lerp` (0x4D0100); the results
+  art (`results_art::Lighting`) gives each screen its cue: the stats screen the event its enter
+  sends, the results list and the drift board the `enter` cues naming their `titles` and `title_01`
+  glyphs (zone `leaderboards`; [I] that those glyphs' `enter` plays when the screen enters). The
+  first zone is set at once [I]. [I] The port blends the ambient colour too, which 0x4D0100 leaves;
+  no `ingame` zone sets it. Tests: `material_cue_reads_zone_and_timing`,
+  `zone_blend_waits_eases_and_lands`, game data `screens_enter_their_lighting_zones`.
+- Not ported: +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
   pages of the other stat ids.
 
 Not ported: `fepause_final` behind the screen (the front-end session owns the blur).

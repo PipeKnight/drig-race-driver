@@ -100,6 +100,22 @@ struct Def {
     body: &'static [&'static str],
     /// Subtrees never drawn.
     hidden: &'static [&'static str],
+    /// What sets the lighting zone when the screen enters.
+    lighting: Lighting,
+}
+
+/// The front-end `material` cue that sets a screen's lighting zone
+/// ([`fe3d::ZoneCue`], handler 0x4DCCE0).
+#[derive(Clone, Copy, Debug)]
+enum Lighting {
+    /// The cues of the event the screen's enter function sends by name: the
+    /// stats screen's 0x542560 sends `update_stats_lighting` (glyph
+    /// `post_race_stats`, zone `default`) [D].
+    Event(&'static str),
+    /// The cue of an `enter` event that names this glyph of the screen: the
+    /// results list's `titles` and the drift title `title_01` go to zone
+    /// `leaderboards` [D cues; I that the screens' enter plays them].
+    Enter(&'static str),
 }
 
 const DEFS: [Def; 3] = [
@@ -119,6 +135,7 @@ const DEFS: [Def; 3] = [
             "text=timer",
             "{30}component/leaderboard_arrow=arrow",
         ],
+        lighting: Lighting::Enter("titles"),
     },
     Def {
         screen: "screen/drift_scoreboard=drift_scoreboard",
@@ -135,6 +152,7 @@ const DEFS: [Def; 3] = [
         title: &["title_01"],
         body: &[],
         hidden: &[],
+        lighting: Lighting::Enter("title_01"),
     },
     Def {
         screen: "screen/post_race_stats=post_race_stats",
@@ -151,6 +169,7 @@ const DEFS: [Def; 3] = [
         // The enter function 0x542560 hides the three statistic glyphs and
         // the presenter 0x53D460 writes only `chunky` and `norm_01` [D].
         hidden: &[STATS_SPARE],
+        lighting: Lighting::Event("update_stats_lighting"),
     },
 ];
 
@@ -171,6 +190,7 @@ const fn loading_def(screen: &'static str, content: &'static [(&'static str, Var
         title: &["title_1"],
         body: &["table_title"],
         hidden: &["text=timer", "text=title_0", "null=scrollbar", "component/leaderboard_noscroll=noscroll", "library/image_flag=flag"],
+        lighting: Lighting::Enter("titles"),
     }
 }
 
@@ -1445,7 +1465,43 @@ struct Prepared {
     fonts: HashMap<String, osd_scene::Font>,
     /// Per screen, the Bevy mesh of each static item.
     meshes: Vec<Vec<Option<Mesh>>>,
+    /// Per screen, the lighting zone its enter sets.
+    zones: Vec<ScreenZone>,
+}
+
+/// A screen's lighting zone of group `ingame` and the change's timing.
+#[derive(Clone, Debug, PartialEq)]
+struct ScreenZone {
+    zone: String,
     lights: fe3d::Lights,
+    delay: f32,
+    duration: f32,
+}
+
+/// The zone changes `lighting` sends, from the front-end packages' events.
+fn zone_cues(scenes: &[osd::Scene], lighting: Lighting) -> Vec<fe3d::ZoneCue> {
+    let events = || scenes.iter().flat_map(|s| &s.animations).flat_map(|a| &a.events);
+    match lighting {
+        Lighting::Event(name) => events()
+            .filter(|e| e.name == name)
+            .map(fe3d::ZoneCue::of_event)
+            .find(|c| !c.is_empty())
+            .unwrap_or_default(),
+        Lighting::Enter(glyph) => events()
+            .filter(|e| e.name == "enter")
+            .flat_map(fe3d::ZoneCue::of_event)
+            .filter(|c| c.glyph.as_deref() == Some(glyph))
+            .take(1)
+            .collect(),
+    }
+}
+
+/// The zone a screen enters: its last cue's, or [I] `leaderboards` at once
+/// when the data has none.
+fn screen_zone(xml: &str, cues: &[fe3d::ZoneCue]) -> ScreenZone {
+    let (zone, delay, duration) = cues.last().map_or(("leaderboards", 0., 0.), |c| (c.zone.as_str(), c.delay, c.duration));
+    let lights = fe3d::Lights::read(xml, "ingame", Some(zone)).unwrap_or_default();
+    ScreenZone { zone: zone.to_string(), lights, delay, duration }
 }
 
 const CONTINUE_ICONS: [&str; 2] = ["controller_icons_pc_enter", "controller_icons_xbox_a"];
@@ -1486,8 +1542,8 @@ fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
         })
         .collect();
     let xml = String::from_utf8_lossy(&read(PARAMS)?).into_owned();
-    let lights = fe3d::Lights::read(&xml, "ingame", Some("leaderboards")).unwrap_or_default();
-    Ok(Prepared { layouts, images, cubes, fonts, meshes, lights })
+    let zones = SCREENS.iter().map(|s| screen_zone(&xml, &zone_cues(&scenes, s.def().lighting))).collect();
+    Ok(Prepared { layouts, images, cubes, fonts, meshes, zones })
 }
 
 fn layout_textures(layouts: &[Layout], bundle: &pssg::Tree<'_>) -> Result<HashMap<String, Image>, String> {
@@ -1883,7 +1939,10 @@ struct Live {
     /// Per screen, in the order of [`SCREENS`].
     screens: Vec<LiveScreen>,
     fonts: HashMap<String, osd_scene::Font>,
+    /// The lighting now, eased between the screens' zones by `zone`.
     lights: fe3d::Lights,
+    zone: fe3d::ZoneBlend,
+    zones: Vec<ScreenZone>,
     pulse: fe3d::Pulse,
     camera_world: Mat4,
     camera: Entity,
@@ -1982,7 +2041,8 @@ fn spawn(
     let [soft, sharp] = p.cubes.map(|c| images.add(c));
     let named: HashMap<String, Handle<Image>> = p.images.into_iter().map(|(k, v)| (k, images.add(v))).collect();
     let texture = |n: &Option<String>| n.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
-    let constants = p.lights.constants(None, None, 0.);
+    let lights = p.zones.first().map(|z| z.lights).unwrap_or_default();
+    let constants = lights.constants(None, None, 0.);
     // Per material: the authored colour (the player's row) and the
     // `deactivate` state colour (the other rows and the fixed items).
     let mut handles_of = |l: &Layout| -> Vec<[Handle<Fe3dMaterial>; 4]> {
@@ -2145,7 +2205,9 @@ fn spawn(
         flag_materials: HashMap::new(),
         screens,
         fonts: p.fonts,
-        lights: p.lights,
+        lights,
+        zone: fe3d::ZoneBlend::default(),
+        zones: p.zones,
         pulse: fe3d::Pulse::default(),
         camera_world: transform.to_matrix(),
         camera,
@@ -2224,6 +2286,14 @@ fn update(
     if live.board.as_ref() != Some(board) {
         if live.board.as_ref().is_none_or(|d| d.screen != board.screen) {
             live.play = Some((Play::Enter, 0.));
+            // The screen's `material` cue switches the library's zone
+            // (0x4DCCE0 → 0x4D73B0), blending from the zone it was entering
+            // over its delay and duration; the first is set at once [D/I].
+            if let Some(z) = live.zones.get(board.screen as usize)
+                && live.zone.zone() != Some(z.zone.as_str())
+            {
+                live.zone.start(&z.zone, z.lights, z.delay, z.duration);
+            }
         }
         // The pills for the board's labels, each label's span from its font.
         let fonts = &live.fonts;
@@ -2329,6 +2399,9 @@ fn update(
             println!("results_art enter screen={:?} seconds={seconds:.2} done", board.screen);
             live.play = None;
         }
+    }
+    if let Some(lights) = live.zone.advance(dt) {
+        live.lights = lights;
     }
     live.pulse.advance(dt, live.lights.g_rate);
     let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing));
@@ -2694,6 +2767,25 @@ mod tests {
         assert!(visible(&big, None, &b) && !visible(&normal, None, &b));
         b.view.stat = None;
         assert!(!visible(&big, None, &b) && text_of(Field::Line(0), None, &b).is_empty());
+    }
+
+    /// Needs GRID_GAME_ROOT: each screen's `material` cue (0x4DCCE0) sets
+    /// its lighting zone: the stats screen's `update_stats_lighting` goes to
+    /// `default` with the default timing, the results and drift boards'
+    /// `enter` cues to `leaderboards`.
+    #[test]
+    #[ignore]
+    fn screens_enter_their_lighting_zones() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let p = prepare(&root, &[]).unwrap();
+        for (s, z) in SCREENS.iter().zip(&p.zones) {
+            println!("zone screen={s:?} zone={} delay={} duration={}", z.zone, z.delay, z.duration);
+        }
+        let zones: Vec<&str> = p.zones.iter().map(|z| z.zone.as_str()).collect();
+        assert_eq!(zones, ["leaderboards", "leaderboards", "default"]);
+        let stats = &p.zones[Screen::Stats as usize];
+        assert_eq!((stats.delay, stats.duration), (0.25, 0.5));
+        assert_ne!(stats.lights, p.zones[0].lights);
     }
 
     /// Needs GRID_GAME_ROOT: the stats screen lays out with both pages'

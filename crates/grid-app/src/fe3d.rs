@@ -287,13 +287,144 @@ impl Pulse {
     }
 }
 
-/// A zone change's blend weight at `t` (0–1 of its duration), as 0x4D0100
-/// eases it. For the front-end world's zone blends; the results screen
-/// holds one zone.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the front-end world next"))]
+/// A zone change's blend weight at `t` (0–1 of its duration), as 0x4DFC00
+/// eases it before 0x4D0100 blends the two zones: `2t² − t³`.
 pub fn zone_weight(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     (2. * t * t - t * t * t).clamp(0., 1.)
+}
+
+impl Lights {
+    /// The zone blend of 0x4D0100 at weight `w`: numbers and colours run
+    /// linearly from `self` to `to`, the `locked` flags switch at 0.5 [D].
+    /// [I] The original blends the lights, reflection gamma and scale and the
+    /// glow block and leaves the rest (the ambient colour among them) at the
+    /// library's value; the port blends every value, which is the same for
+    /// zones that leave those to their group (every `ingame` zone).
+    pub fn lerp(&self, to: &Lights, w: f32) -> Lights {
+        let f = |a: f32, b: f32| a + (b - a) * w;
+        let v = |a: Vec3, b: Vec3| a.lerp(b, w);
+        let flag = |a: bool, b: bool| if w < 0.5 { a } else { b };
+        let dir = |a: &Directional, b: &Directional| Directional {
+            colour: v(a.colour, b.colour),
+            elevation: f(a.elevation, b.elevation),
+            bearing: f(a.bearing, b.bearing),
+            diff_scale: f(a.diff_scale, b.diff_scale),
+            spec_scale: f(a.spec_scale, b.spec_scale),
+            locked: flag(a.locked, b.locked),
+        };
+        Lights {
+            ambient: v(self.ambient, to.ambient),
+            d1: dir(&self.d1, &to.d1),
+            d2: dir(&self.d2, &to.d2),
+            d3_colour: v(self.d3_colour, to.d3_colour),
+            d3_locked: flag(self.d3_locked, to.d3_locked),
+            r_min: v(self.r_min, to.r_min),
+            r_max: v(self.r_max, to.r_max),
+            r_gamma: f(self.r_gamma, to.r_gamma),
+            r_scale: f(self.r_scale, to.r_scale),
+            dirt: f(self.dirt, to.dirt),
+            pattern: f(self.pattern, to.pattern),
+            g_swing: f(self.g_swing, to.g_swing),
+            g_rate: f(self.g_rate, to.g_rate),
+            g_level: f(self.g_level, to.g_level),
+            g_variance: f(self.g_variance, to.g_variance),
+        }
+    }
+}
+
+/// A front-end `material` trigger (`FEEVENTTRIGGER nickname="material"`),
+/// as its handler 0x4DCCE0 reads it (registered by the front-end render
+/// setup 0x4E2750 next to `cameraspring`, `noisedampen` and `camera_shake`)
+/// [D]: `zone` switches the glyph's material library to that lighting zone
+/// (0x4D0930 finds it, 0x4D73B0 starts the change) over `lerpdelay` then
+/// `lerpduration` seconds (0.25 and 0.5 when absent); `glyph` puts the
+/// glyph under that library (0x480800 finds it, 0x480BD0 links it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZoneCue {
+    pub zone: String,
+    pub glyph: Option<String>,
+    pub delay: f32,
+    pub duration: f32,
+}
+
+impl ZoneCue {
+    /// The zone change of a `material` cue; `None` for other cues and for a
+    /// `material` cue without a zone (which only links its glyph).
+    pub fn read(cue: &osd::Cue) -> Option<ZoneCue> {
+        if cue.name != "material" {
+            return None;
+        }
+        let number = |name: &str, default: f32| cue.attribute(name).and_then(|v| v.trim().parse().ok()).unwrap_or(default);
+        Some(ZoneCue {
+            zone: cue.attribute("zone")?.to_string(),
+            glyph: cue.attribute("glyph").filter(|g| !g.is_empty()).map(str::to_string),
+            delay: number("lerpdelay", 0.25),
+            duration: number("lerpduration", 0.5),
+        })
+    }
+
+    /// The zone changes of every `material` cue an event sends, in order.
+    pub fn of_event(event: &osd::Event) -> Vec<ZoneCue> {
+        let (_, cues, _) = event.sample(0., f32::INFINITY);
+        cues.into_iter().filter_map(ZoneCue::read).collect()
+    }
+}
+
+/// The lighting zone of one front-end material library and its change in
+/// progress: [`ZoneBlend::start`] is 0x4D73B0, [`ZoneBlend::advance`] the
+/// timer of 0x4DFC00 [D].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZoneBlend {
+    /// The zone being left (library +0x140); `None` once the change is done.
+    from: Option<Lights>,
+    /// The zone being entered (+0x144) and its name.
+    to: Option<(String, Lights)>,
+    /// Seconds since the change started (+0x148).
+    elapsed: f32,
+    /// `lerpdelay` (+0x14C) and `lerpduration` (+0x150).
+    delay: f32,
+    duration: f32,
+}
+
+impl ZoneBlend {
+    /// Starts a change to `lights` (zone `zone`). It blends from the zone
+    /// the library was entering, unless the duration is 0 or it had none
+    /// [D: 0x4D73B0 takes the previous target, not the blended values, and a
+    /// zero duration cuts]. [I] The original also cuts while two renderer
+    /// flags (+0x6E, +0x70 of the handler's object) are set; not traced.
+    pub fn start(&mut self, zone: &str, lights: Lights, delay: f32, duration: f32) {
+        self.from = if duration == 0. { None } else { self.to.take().map(|(_, l)| l) };
+        self.to = Some((zone.to_string(), lights));
+        self.elapsed = 0.;
+        self.delay = delay;
+        self.duration = duration;
+    }
+
+    /// The zone being entered.
+    pub fn zone(&self) -> Option<&str> {
+        self.to.as_ref().map(|(z, _)| z.as_str())
+    }
+
+    /// Advances the change by `dt` seconds and returns the lighting now:
+    /// the old zone until the delay has passed, then eased by
+    /// [`zone_weight`] over the duration, then the new zone [D].
+    pub fn advance(&mut self, dt: f32) -> Option<Lights> {
+        let (_, to) = self.to.as_ref()?;
+        let Some(from) = &self.from else { return Some(*to) };
+        self.elapsed += dt;
+        let mut w = 0.;
+        if self.elapsed > self.delay {
+            let u = (self.elapsed - self.delay) / self.duration;
+            if u > 1. {
+                let to = *to;
+                self.from = None;
+                return Some(to);
+            }
+            w = zone_weight(u);
+        }
+        Some(from.lerp(to, w))
+    }
 }
 
 /// The global float4 constants the front-end shaders read (registered by
@@ -574,6 +705,58 @@ mod tests {
         assert_eq!(zone_weight(0.), 0.);
         assert_eq!(zone_weight(1.), 1.);
         assert_eq!(zone_weight(2.), 1.);
+    }
+
+    fn cue(name: &str, attributes: &[(&str, &str)]) -> osd::Cue {
+        osd::Cue {
+            name: name.into(),
+            clock: osd::Clock::default(),
+            attributes: attributes.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+        }
+    }
+
+    #[test]
+    fn material_cue_reads_zone_and_timing() {
+        // `update_stats_lighting` of fePersistentDatabase: no timing, so the
+        // defaults of 0x4D73B0.
+        let c = ZoneCue::read(&cue("material", &[("glyph", "post_race_stats"), ("zone", "default")])).unwrap();
+        assert_eq!(c, ZoneCue { zone: "default".into(), glyph: Some("post_race_stats".into()), delay: 0.25, duration: 0.5 });
+        let c = ZoneCue::read(&cue("material", &[("zone", "leaderboards"), ("lerpdelay", "0"), ("lerpduration", "1.5")])).unwrap();
+        assert_eq!((c.glyph, c.delay, c.duration), (None, 0., 1.5));
+        assert!(ZoneCue::read(&cue("material", &[("glyph", "titles")])).is_none(), "a glyph link alone changes no zone");
+        assert!(ZoneCue::read(&cue("cameraspring", &[("zone", "default")])).is_none());
+    }
+
+    #[test]
+    fn zone_blend_waits_eases_and_lands() {
+        let a = Lights::read(XML, "ingame", Some("leaderboards")).unwrap();
+        let b = Lights::read(XML, "ingame", Some("default")).unwrap();
+        let mut z = ZoneBlend::default();
+        assert_eq!(z.advance(0.1), None);
+        // The first zone has nothing to blend from: it is there at once.
+        z.start("leaderboards", a, 0.25, 0.5);
+        assert_eq!(z.advance(0.1), Some(a));
+        assert_eq!(z.zone(), Some("leaderboards"));
+        z.start("default", b, 0.25, 0.5);
+        assert_eq!(z.advance(0.2), Some(a), "the old zone until the delay");
+        // 0.25 s into the 0.5 s ease: weight 2·0.5² − 0.5³ = 0.375.
+        let mid = z.advance(0.3).unwrap();
+        let w = zone_weight(0.5);
+        assert!((w - 0.375).abs() < 1e-6);
+        assert!((mid.dirt - (a.dirt + (b.dirt - a.dirt) * w)).abs() < 1e-5, "{}", mid.dirt);
+        assert!((mid.g_level - (a.g_level + (b.g_level - a.g_level) * w)).abs() < 1e-5);
+        assert!((mid.d1.colour - a.d1.colour.lerp(b.d1.colour, w)).length() < 1e-3);
+        assert_eq!(z.advance(0.3), Some(b), "past the duration: the new zone");
+        assert_eq!(z.advance(5.), Some(b));
+        // Mid-change, a new zone starts from the zone being entered, not
+        // from the blended values (0x4D73B0 takes +0x144).
+        z.start("leaderboards", a, 0.25, 0.5);
+        z.advance(0.5);
+        z.start("default", b, 0.25, 0.5);
+        assert_eq!(z.advance(0.), Some(a));
+        // A zero duration cuts.
+        z.start("leaderboards", a, 0.25, 0.);
+        assert_eq!(z.advance(0.), Some(a));
     }
 
     #[test]
