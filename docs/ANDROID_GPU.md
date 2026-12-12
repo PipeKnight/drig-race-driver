@@ -563,8 +563,8 @@ Measured on Donington (Xiaomi 13 Ultra, bundled profile APK e11e6a879 plus this 
 | A (skip) | r1, r3, r6 | 22.0 / 23.7 / 22.4 | 2.1–2.2 | 4.3–4.5 | 13.5–13.7 | 31.6 / 29.6 / 30.0 |
 | B (replay) | r5, r7 | 57.2 / 50.7 | 35.9 / 31.3 | 4.9 / 4.1 | 14.4 / 12.4 | 16.5 / 18.3 |
 
-Runs r2 and r4 were meant as B, but ran with the skip. The bench wrote the word to bench.ini, and the Android
-start ignores it (see the follow-up below). They count as two more A runs: 23.8 and 23.4 ms.
+Runs r2 and r4 were meant as B, but ran with the skip. The bench wrote the word to bench.ini, and the
+hosted race lost it (see "Bench words" below). They count as two more A runs: 23.8 and 23.4 ms.
 
 Fix. `perf_test::Switches::MOBILE` now has `no_crowd_pairs`, and `crowd_pairs::SKIP` makes `draw` a no-op. The
 word `crowd_pairs` gives the replay back. The desktop base (NORMAL) and `lean` keep it. The phone's crowd edges
@@ -583,8 +583,11 @@ grade gives the main view HDR and a `MotionVectorPrepass` for the source motion 
 This is an owner-accepted look feature, not a defect. Not measured: the phone without motion blur (no motion
 prepass) or without Type2. That needs a perf word first, because the grade is chosen at start.
 
-Follow-up. On Android `[diagnostics] perf_test` from bench.ini is ignored. The front end initialises
-`settings::DIAGNOSTICS` (a `OnceLock`) before the bench settings are read, so `DIAGNOSTICS.set` in
-settings.rs fails silently. Only `-SetEnv GRID_PERF_TEST=...` reaches the game. Bench runs that relied on
-`-PerfTest` words may have measured the mobile base only. When this order began has not been checked; check a run's
-`perf_test` label line before trusting its arm.
+Bench words, fixed by F1395. From 2026-11-30 (F1023) every Android race,
+the bench's included, and a desktop launcher race (`--settings`) build in the one-window host. The loading
+screen builds beside the race with the host's flags, without the race's `--settings` files. When its settings
+load landed first, it fixed the set-once `settings::DIAGNOSTICS`, and the race's bench.ini `[diagnostics]`
+were lost. Those were `perf_test` and also `autopilot`, `pre_rotation` and `sustained_performance`. A race's
+load now replaces the diagnostics (`settings::load_race`). In this series r2 and r4 lost their word.
+Autopilot was lost in every run except r5, so the player's car stayed on the grid in r1–r4, r6 and r7.
+The parked pair A (r1, r3, r6) against B r7 (50.7 ms) still shows the replay's cost.

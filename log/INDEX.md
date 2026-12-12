@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1395](F1395.md) | 2026-12-12 | Bench diagnostics reach the hosted race |
+| [F1394](F1394.md) | 2026-12-12 | Rows 152 and 153 rechecked without a build |
 | [F1393](F1393.md) | 2026-12-12 | Emergency C: cleanup: Frida temp, dedup and small cold batch to HSE |
 | [F1392](F1392.md) | 2026-12-12 | APK v2 and v3 signature check; site mirrors the README player text (L13, L16) |
 | [F1391](F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |

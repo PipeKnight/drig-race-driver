@@ -637,7 +637,7 @@ pub(crate) fn race_app(
     args: Vec<String>,
     hosted: bool,
 ) -> Result<Option<App>, Box<dyn std::error::Error>> {
-    let profile = settings::load(&args)?;
+    let profile = settings::load_race(&args)?;
     scene_app(args, hosted, profile, None)
 }
 

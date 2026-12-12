@@ -6,7 +6,7 @@
 //! each `--settings FILE` in order, then the other command-line flags.
 //! Relative private-data paths resolve against the data dir.
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 pub const HELP: &str = "--settings FILE (repeatable): settings file, applied after DATA_DIR/settings.ini; command-line flags override it (docs/SETTINGS.md). --data-dir DIR: records, renders and the default settings file (default: local/ when the current folder has one, else DRIG-data/ next to the executable, or the per-user folder such as %APPDATA%\\GRID Reassembly when that folder is not writable). --game-root is optional: without it DRIG checks Steam libraries first, then the GOG registry on Windows.";
 
@@ -333,7 +333,71 @@ fn seconds_list(value: &str) -> Option<Vec<f32>> {
     value.split(',').map(|s| s.trim().parse().ok()).collect()
 }
 
-static DIAGNOSTICS: OnceLock<Diagnostics> = OnceLock::new();
+static DIAGNOSTICS: DiagnosticsSlot = DiagnosticsSlot::new();
+
+/// Who installed the diagnostics in a [`DiagnosticsSlot`], weakest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Source {
+    /// [`Diagnostics::from_env`]: read before any settings load.
+    Env,
+    /// A screen's load (menu, loading screen, career, tools): [`load`].
+    Screen,
+    /// A race's load: [`load_race`].
+    Race,
+}
+
+/// The run's diagnostics: one process-wide copy, which a race's settings
+/// replace. In the one-window host (front_end_host.rs) the loading screen
+/// builds beside the race with the host's flags, without the race's
+/// `--settings` files, and its load could land first. With a set-once cell
+/// the race's `[diagnostics]` (the phone bench's `perf_test`, bench.ini) were
+/// then lost (F-entry "Bench diagnostics reach the hosted race"). So a
+/// screen's load installs its diagnostics only over the environment's or
+/// none, and a race's load always installs its own. Installed copies are
+/// leaked, as the set-once cell's was, so [`diagnostics`] stays `&'static`;
+/// equal diagnostics keep the installed copy, so each distinct profile of a
+/// process leaks at most once.
+pub(crate) struct DiagnosticsSlot(RwLock<Option<(Source, &'static Diagnostics)>>);
+
+impl DiagnosticsSlot {
+    pub(crate) const fn new() -> Self {
+        Self(RwLock::new(None))
+    }
+
+    /// The installed diagnostics, else the environment's (installed).
+    pub(crate) fn get(&self) -> &'static Diagnostics {
+        if let Some((_, d)) = *self.0.read().unwrap_or_else(PoisonError::into_inner) {
+            return d;
+        }
+        self.install(Source::Env, &Diagnostics::from_env())
+    }
+
+    /// A screen's diagnostics: installed only over the environment's or none.
+    pub(crate) fn offer(&self, d: &Diagnostics) -> &'static Diagnostics {
+        self.install(Source::Screen, d)
+    }
+
+    /// A race's diagnostics: installed in place of any earlier ones.
+    pub(crate) fn replace(&self, d: &Diagnostics) -> &'static Diagnostics {
+        self.install(Source::Race, d)
+    }
+
+    fn install(&self, source: Source, d: &Diagnostics) -> &'static Diagnostics {
+        let mut slot = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        match *slot {
+            Some((was, old)) if old == d => {
+                *slot = Some((was.max(source), old));
+                old
+            }
+            Some((was, old)) if was >= Source::Screen && source < Source::Race => old,
+            _ => {
+                let new: &'static Diagnostics = Box::leak(Box::new(d.clone()));
+                *slot = Some((source, new));
+                new
+            }
+        }
+    }
+}
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static MODS_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -350,7 +414,7 @@ pub fn mods_dir() -> Option<PathBuf> {
 /// The run's diagnostics (the legacy variables when no settings were loaded,
 /// as in unit tests).
 pub fn diagnostics() -> &'static Diagnostics {
-    DIAGNOSTICS.get_or_init(Diagnostics::from_env)
+    DIAGNOSTICS.get()
 }
 
 /// The data dir for records, renders and the default settings file.
@@ -1637,8 +1701,33 @@ fn apply_player_flags(settings: &mut Settings, args: &[String], dir: &Path) -> R
     Ok(overrides)
 }
 
-/// Reads the data dir and selected settings files, then returns merged settings.
+/// Reads the data dir and selected settings files, then returns merged settings;
+/// installs the run's data dir, mods dir and, unless a race installed its own,
+/// diagnostics ([`DiagnosticsSlot`]).
 pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
+    let settings = read(args)?;
+    DIAGNOSTICS.offer(&settings.diagnostics);
+    install_paths(args, &settings);
+    Ok(settings)
+}
+
+/// [`load`] for a race (main.rs `race_app`): its diagnostics replace those of
+/// any screen loaded before or beside it.
+pub fn load_race(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
+    let settings = read(args)?;
+    DIAGNOSTICS.replace(&settings.diagnostics);
+    install_paths(args, &settings);
+    Ok(settings)
+}
+
+fn install_paths(args: &[String], settings: &Settings) {
+    let _ = DATA_DIR.set(data_dir_flag(args));
+    let _ = MODS_DIR.set(settings.mods.clone());
+    crate::achievements::launcher::start(data_dir());
+}
+
+/// The merged settings of `args`, without installing anything.
+fn read(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     let dir = data_dir_flag(args);
     let files = profile_files(args, &dir);
     if args
@@ -1672,10 +1761,6 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     }
     settings.loaded_file_count = files.len();
     println!("data_dir path={}", dir.display());
-    let _ = DATA_DIR.set(dir);
-    let _ = DIAGNOSTICS.set(settings.diagnostics.clone());
-    let _ = MODS_DIR.set(settings.mods.clone());
-    crate::achievements::launcher::start(data_dir());
     Ok(settings)
 }
 
@@ -1879,6 +1964,50 @@ display_mode_hz = 30
         s.apply("[drive]\ngrid_position = Random\n", Path::new(".")).unwrap();
         assert_eq!((s.grid_option, s.grid_position), (Some(Random), None));
         assert!(s.apply("[drive]\ngrid_position = left\n", Path::new(".")).is_err());
+    }
+
+    /// The phone bench (tools/android_bench.ps1) in the one-window host: the
+    /// loading screen loads with the host's flags, without bench.ini, beside
+    /// the race, in either order. The race's `[diagnostics]` (`perf_test`)
+    /// must be the run's, as on a desktop start with `--settings`.
+    #[cfg(feature = "dev-tools")]
+    #[test]
+    fn bench_diagnostics_reach_the_hosted_race() {
+        let dir = std::env::temp_dir().join(format!("drig-bench-diagnostics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.ini"), "[diagnostics]\nautopilot = off\n").unwrap();
+        let bench = dir.join("bench.ini");
+        std::fs::write(&bench, "[diagnostics]\nautopilot = on\nperf_test = crowd_pairs\n").unwrap();
+        let (data, bench_path) = (dir.to_string_lossy().into_owned(), bench.to_string_lossy().into_owned());
+        let host = ["--data-dir", &data].map(String::from);
+        let race = ["--data-dir", &data, "--settings", &bench_path, "--drive-ticks", "30000"].map(String::from);
+        let screen = read(&host).unwrap().diagnostics;
+        let raced = read(&race).unwrap().diagnostics;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(screen.perf_test, None);
+        assert_eq!(raced.perf_test.as_deref(), Some("crowd_pairs"));
+        for screen_first in [true, false] {
+            let slot = DiagnosticsSlot::new();
+            if screen_first {
+                slot.offer(&screen);
+                slot.replace(&raced);
+            } else {
+                slot.replace(&raced);
+                slot.offer(&screen);
+            }
+            let d = slot.get();
+            assert_eq!(d.perf_test.as_deref(), Some("crowd_pairs"), "screen first: {screen_first}");
+            assert!(d.autopilot, "screen first: {screen_first}");
+        }
+        // Read before any load, the environment's give way to a screen's,
+        // a screen's to a later screen's only through a race, and a race's
+        // to the next race's.
+        let slot = DiagnosticsSlot::new();
+        let _ = slot.get();
+        assert!(!slot.offer(&screen).autopilot);
+        assert!(!slot.offer(&raced).autopilot);
+        assert!(slot.replace(&raced).autopilot);
+        assert!(!slot.replace(&screen).autopilot);
     }
 
     #[test]
