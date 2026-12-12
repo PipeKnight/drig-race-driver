@@ -173,7 +173,7 @@ stereo/positional while the port mixes mono.
 | UI / HUD | fe_fx, audiohud (countdown, lights, drift, results) | none | none; F452: lights, drift, flashback (§7.6) |
 | Spotter / team radio | speech banks, eventSpeech | none | none |
 | Music | WIM/WIO/WIA streams; Race Music/Music groups | none | none |
-| Mix modes | Paused/StartLine/Crashed/EndOfRace/... with attack | pause silences | pause silences; other modes not driven |
+| Mix modes | Paused/StartLine/Crashed/EndOfRace/... with attack | pause silences | pause silences; StartLine (§10) and Crashed (F496, §13.1) driven; other modes not driven |
 | Sliders | dB law, three sliders → group trims | Effects linear | Effects dB law; Speech/Music have nothing to trim |
 
 ## 5. Ported in F422
@@ -197,7 +197,8 @@ stereo/positional while the port mixes mono.
 Interpretations and simplifications **[I]**:
 - Only the Normal mode is driven (pause keeps its existing silence). Mode
   triggers (StartLine, Crashed, EndOfRace) are called from game flow at
-  411C10/411D40 call sites not traced here.
+  411C10/411D40 call sites not traced here. (Superseded: StartLine and the
+  Crashed mode, F496 §13.1, were ported later.)
 - Master smoothing (48 dB/s from 0 to -3 at start-up) is not modelled.
 - The direction term, 3D panning and Doppler are not ported (mono mix).
 - The player car's emitters use the same distance law; with the chase
@@ -357,7 +358,7 @@ GRID was not launched.
   the world angular velocity per frame into the Yaw/Pitch varieties on group 8;
   frame-rate dependent (F320 rule).
 - Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
-  crump, glass, AI scrape volume, how the Crashed mode ends.
+  crump, glass, AI scrape volume. (How the Crashed mode ends was traced later: §13.1, F496.)
 
 ### 7.4 Wind, swooshes, kick-ups and handbrake [O unless marked]
 
@@ -517,7 +518,8 @@ at 455D7A (roof: local y > roof − 0.7, 0xCB0834) and 455DAD (floor: −floor >
   with the variety's preset (crashimpact 4/40 m, crashlfesweet 8/40 m). One mono source with
   up to 32 voices [I]; the level is fixed when a voice starts.
 - Not yet: the scrape loop (needs the other surface's audio material), landing (PrimaryBot by
-  airtime), yaw/pitch displacement, the Crashed mix mode, part/glass sounds, stereo.
+  airtime), yaw/pitch displacement, part/glass sounds, stereo. (The Crashed mix mode came
+  later: §13.1, F496.)
 - Tests: `contacts_are_classified_like_4559c0`, `curves_interpolate_and_clamp`,
   `shipped_collision_data_and_listener` (the hard front hit plays carFBHard plus both
   sweeteners, the cooldown skips a repeat, the mixer plays).
@@ -586,7 +588,8 @@ rand % 100 < 5, − (rand % 9) dB, then +0xA31C += (target − +0xA31C) / 3.
   mode, halving without impulse, gates, the AI group, roof info);
   `shipped_collision_data_and_listener` also checks the material → info map and that the loop
   keeps playing.
-- Not yet: landing (PrimaryBot by airtime), yaw/pitch displacement, Crashed mix mode, stereo.
+- Not yet: landing (PrimaryBot by airtime), yaw/pitch displacement, stereo. (Crashed mix
+  mode: §13.1, F496.)
 - Not heard in a windowed race (no rendered app runs at the coordinator's request).
 
 ## 11. Collision mix (F490)
@@ -638,8 +641,8 @@ keep the port well below 15 at a time.
 **Still [I] / open.** The −42 dB gate and curves are unchanged. AL_GAIN per source and
 the software mixer's summing and clipping belong to OpenAL. The port sums one-shots linearly
 in one mono source. The Crashed mode (player hit above hard.minVel: engine, exhaust, wheels
-−24 dB, attack 0.01 s) is still not ported, and with it the collisions would stand out
-*more*. No rendered run (at the coordinator's request), so the result is not heard.
+−24 dB, attack 0.01 s) was not ported when this was written; it came later (§13.1, F496)
+and makes the collisions stand out *more*. No rendered run (at the coordinator's request), so the result is not heard.
 
 **Opponent engines louder than the player's [O table, I conclusion].** The owner reported
 that an opponent sometimes sounds louder than the player's own car. Within the 10 m minimum
@@ -753,8 +756,8 @@ the 3 dB within 0.5 s at 60 frames per second, exact by 0.8 s.
   with real time. The engine, tyre, collision and HUD levels use it. Free practice has no
   start sequence and stays Normal; the pre-race pan to the car is not part of the port, so
   StartLine starts with the countdown [I].
-- Not driven: Paused (the port's pause keeps its own silence), Crashed, EndOfRace, Intro,
-  Transition, master start-up smoothing.
+- Not driven: Paused (the port's pause keeps its own silence), EndOfRace, Intro,
+  Transition, master start-up smoothing. Crashed is driven since F496 (§13.1).
 - Tests: `start_line_lowers_ai_with_the_427ed0_fade` (first frame, 0.5 s, settle, back to
   Normal, idempotent set) and the asset test (StartLine = Normal except AI, attack 1.5).
 

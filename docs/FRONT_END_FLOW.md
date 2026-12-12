@@ -963,8 +963,9 @@ decision and start lights.
   supervisors and a launcher race's leave-to-menu pass the flags on (`settings::window_flags`).
   They stay as diagnostic paths: the process-per-screen fade and hand-off are what the
   launcher smokes compare the host against.
-- Restart stays in place inside the race (PAUSE_MENU.md). Championship "next race" does not
-  exist in the port yet; it would go Race → Loading → Race.
+- Restart stays in place inside the race (PAUSE_MENU.md). Career "next race": since F1102, Continue on the Results of a
+  non-final round submits it and loads the next round directly (Race → Loading → Race) through the
+  desktop host loader or the process supervisor; the final round still returns through the garage.
 
 **Diagnostics.** `GRID_MENU_LOOPS=N` with `GRID_MENU_AUTO=TICKS` (`tools/front_end_loops.ps1`):
 each race ends at the tick limit and goes back to the menu. At each menu the host prints
