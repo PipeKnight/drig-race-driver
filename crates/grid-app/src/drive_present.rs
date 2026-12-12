@@ -111,12 +111,13 @@ pub(crate) fn drive_present(
             Option<Res<post_race::ResultsCamera>>,
             Local<bool>,
             Option<ResMut<post_race::StatsCamera>>,
+            Option<Res<post_race::drift_scene::DriftScene>>,
         ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
     let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
-        (post_race, results_camera, mut results_shown, mut stats_camera)) = render_clock;
+        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -369,6 +370,7 @@ pub(crate) fn drive_present(
     // Change View (C, pad LB) cycles the car's views; Look Back (End, pad Y)
     // holds the view's reverse camera; diagnostics look_back forces it.
     let results_camera = results_camera.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.shows_results()));
+    let drift_scene = drift_scene.as_deref().zip(post_race.as_deref()).and_then(|(scene, post)| scene.shot(post));
     let grid_presentation = grid_presentation.as_deref();
     let mut fallback = None;
     let cameras = match cameras.as_deref_mut() {
@@ -379,7 +381,7 @@ pub(crate) fn drive_present(
     // and Change View off while they hold the view.
     let stats_view = stats_camera.as_mut().is_some_and(|s| s.update(post_race.as_deref(), cameras));
     let camera_locked =
-        grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some() || stats_view;
+        grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some() || stats_view || drift_scene.is_some();
     let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
         || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let grid_pan = grid_presentation.filter(|p| p.uses_pan_camera(cameras.is_head_cam()));
@@ -423,6 +425,9 @@ pub(crate) fn drive_present(
             log_line!("drive_camera event=results tick={} eye={:?}", driving.runtime.ticks, results.eye.to_array());
         }
         (results.shot(cameras.exterior_view().unwrap_or(shot)), "results_screen_camera_instant")
+    } else if let Some(scene) = drift_scene {
+        let _ = cameras.exterior_view();
+        (scene, "drift_results_sequence")
     } else if let Some(reveal) = grid_presentation.and_then(race_start::Presentation::reveal_shot) {
         // The reveal is outside the car even if the player saved head-cam.
         let _ = cameras.exterior_view();

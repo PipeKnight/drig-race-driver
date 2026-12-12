@@ -798,9 +798,8 @@ pre-results scene, or on the grid) was not traced.
   zoom 0 (speed 0.04, random rate 10), target vertical offset 60, target magnet speed 5, max
   fraction 0.6, revert time 5 s, points count-up 5 s, pre-fade timeout 2 s, result text delay
   1.2 s, score count delay 1 s, locked timestep 0.0333 s, driver 1/2 wheel locks -0.9/0.8,
-  momentum transfer ×7, smoke emitter rate 2. Not ported: the port's results path has no camera
-  scene, and the methods that place the cars (StateDriftGPPreResults) and run the scene are not
-  decompiled (the master Ghidra project has no function at 0x5A1BD0).
+  momentum transfer ×7, smoke emitter rate 2. The scene's methods are traced below (results
+  scene, [F1398](../log/F1398.md)).
 - [D 0x5A1BD0] Rival intros: StateRaceIntroDrift (vtable 0xCDB7D0, stored by 0x5855F0 and
   0x58D3D0) has at slot 3 (0x5A1BD0) a choice of front-end cue by the shown driver's id (record
   +0x18): 24 `DriftGPIntro_Youichi`, 26 `DriftGPIntro_Nobushige`, 27 `DriftGPIntro_Kazuhiro`,
@@ -832,8 +831,53 @@ pre-results scene, or on the grid) was not traced.
   results scene stage the player and one rival on these two slots.
 - Of the StatePostRaceMoveCamera states, only `ko_screen_camera_instant` sets
   `use_drift_slots`, so the generic Results camera does not use this group.
-- Not ported: the virtual rivals have no car to park, and the scene's own methods
-  (StateRaceIntroDrift slots other than 3, from 0x5AD5F0) are not decompiled.
+- **Results scene traced ([F1398](../log/F1398.md)) [D static].** StateRaceIntroDrift (vtable 0xCDB7D0):
+  0x57DCF0 loads the parameters (flags `results_sequence` +0x178, `head_to_head` +0x179,
+  `driver_offer` +0x17A, `touge_round_2` +0x17B; the scene offsets +0x168..+0x170, the count-up
+  and delay times +0x194..+0x1B8, the wheel locks +0x1C4/+0x1C8); 0x5A1BD0 enters; 0x59D220
+  updates; 0x59D4F0 handles the scene's cues; 0x598180 tears down.
+  - Opening clip [D 0x5A1BD0]. Pre-race: `shibuya_drift_intro_reveal` on the track `shibuya`,
+    `haruna_drift_intro_reveal` on `haruna` only with Midnight's touge state (0x4C8AC0 record
+    +0xC == 10, or touge state 2 or 3), otherwise `drift_intro_reveal`. Results:
+    `drift_results_intro_shibuya` for "Shibuya" with a capital S, which the case-sensitive
+    comparison 0x48E4C0 → 0xA66720 never matches on the lowercase track names [I: unreachable],
+    `drift_results_intro_haruna` under the same Haruna condition, otherwise
+    `drift_results_intro`. All clips are in `fePersistentDatabase.pssg`.
+  - Cues [D 0x59D4F0]. `reveal_end` starts `drift_intro` (or `driver_offer_intro`) before the
+    race and `drift_results_loop_1` after it; `1st_driver` / `2nd_driver` show the two drivers'
+    info glyphs (0x599650 before, 0x599820 after); `end` arms the pre-fade hold before the race
+    and starts `drift_results_loop_0` after it; `loop_end` flips +0x180 and starts the other
+    loop, so the two results loops alternate until the scene leaves.
+  - Results timing [D 0x59D220, 0x599A30]. After `pre_score_count_delay` (1 s) the player's
+    drift score and the rival's count up on the panels `C.pre_race_info_1.left` /
+    `C.pre_race_info_2.right` over `points_countup_time` (5 s, at the larger score's rate); 1.2 s
+    (`pre_result_text_delay`) after both are done the panels `win_lose` / `win_lose_1` show
+    `drift_results_winner` / `drift_results_loser` with the cue `drift_results_winner`; after
+    `pre_fade_timeout` (2 s) with the cue player idle the scene exits through 0x476890(2, 0),
+    about 9.2 s in all. Continue (action 0x25) first finishes the counts, then exits.
+  - Parked rivals [D 0x603420, 0x5BF620]. The race's other drivers are added with status 4 and
+    hidden through 0x9DE090(0) while the pair is staged; teardown 0x5BF7E0 restores the
+    standing grid.
+- **Port.** One shared path for every Race Day Drift GP, built on the pair staging of
+  [F1385](../log/F1385.md) (`race_start::drift_stage`: the type-5 pair or its standing fallback,
+  the player's display pose on slot 0 and the event's last rival as a display-only car on slot 1,
+  outside the live solo field):
+  - Before the race, `race_intro_drift` opens with the clip choice above
+    (`reveal::drift_reveal`: `shibuya_drift_intro_reveal` on `shibuya`, else
+    `drift_intro_reveal`) ([F1398](../log/F1398.md)). The rival's intro cue is chosen by `rival_intro_cue` from the
+    rival's driver id and logged on the stage's ready line (`race_start_drift_stage event=ready …
+    cue=…`); its sound is not located [O].
+  - After the finish, the post-race flow enters `Stage::DriftScene` before the stats
+    (`post_race/drift_scene.rs`, [F1398](../log/F1398.md)): the same pair is staged again (the player's pose on
+    slot 0 through `ShownPoses.stage`, the rival's car shown on slot 1), and the camera plays
+    `drift_results_intro` and then the loops as their cues start them (`reveal::turn`). The
+    shipped `drift_results_intro` drains at once (`durationOverride` -1): it jumps to frame
+    43.67 and fires `1st_driver` and `reveal_end` together, so `drift_results_loop_1` opens the
+    scene [D: data]. The timing and Continue follow 0x599A30 / 0x59D220, and the scene logs its
+    beats (`drift_scene=start|Counting|Counted|Result|Done`).
+  - Not ported: the score panels and the winner/loser text, the drivers' info glyphs, the
+    wheel locks, the cue sounds and the Haruna clips (Midnight state). Career Drift GPs
+    (`--career-result`) and Android run neither scene yet: the pair staging is Race Day only.
 - [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 
@@ -878,4 +922,7 @@ there, for all cars alike.
 offscreen app run of `settings/drift-gp.ini` (`local/drift-est/gp-app.log`, `gp-1500.png`: heading
 "drift gp", HUD "Total 0", `drive_drift_event version=2 discipline=drift_grand_prix ... rivals=1
 ... base_result=Some(1890000.0)`). A full app Drift GP to the results screen was not run (the solo
-run has no autopilot).
+run has no autopilot). Since F1398 a solo scripted run has
+one (`drive_tick::SoloPilot`), and `tools/results_window_check.py --drift-scene` drives a Drift GP
+from the menu through the results scene to the stats and the drift scoreboard (yokohama_docks
+route_0: scene start → Counting 1.0 s → Counted 6.0 s → Result 7.2 s → Done 9.2 s).

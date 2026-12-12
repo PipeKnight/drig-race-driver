@@ -2,7 +2,7 @@
 
 Usage: py -I tools/results_window_check.py EXE OUT_DIR [--data-dir local] [--art-off]
        [--shot-after S] [--laps N] [--opponents N] [--route ROUTE] [--discipline D] [--timeout S]
-       [--follow S] [--series NAME]
+       [--follow S] [--series NAME] [--car STEM] [--drift-scene]
 
 Starts EXE silently (GRID_AUDIO=off, sound volumes 0) in a 1280x800 window with the autopilot
 (GRID_AUTOPILOT=1, `--drive-ticks`) on a short race written to OUT_DIR/race.ini. When the car
@@ -26,7 +26,14 @@ game running S seconds after the shot, so the stats pages and GRID_RESULTS_CONTI
 6 s) leave their screens, and requires a second enter that slides, and an exit line for every
 left screen other than the stats screen: with a drift discipline the scoreboard slides out and
 the results slide in. `--series NAME` (settings `[game] series`, e.g. pro_tuned) fills the grid from
-that series' roster, so the results rows carry the drivers' names (row 48). The log and
+that series' roster, so the results rows carry the drivers' names (row 48). `--drift-scene` runs a
+Drift GP (`discipline = drift_grand_prix`, no opponents, `[game] car` from the Drift GP pool:
+`--car`, default s15) as a race from the menu (`--from-menu`),
+so the pre-race pair staging and the post-race `drift_results_sequence` scene run (row 54,
+docs/DISCIPLINES.md section 7; the solo field's autopilot drives, `drive_tick::SoloPilot`); it
+requires the staged pair with the rival's intro cue (`race_start_drift_stage event=ready`) and the
+scene's start and Done lines before the stats board. Routes without a `grid_drift_intro` pair
+stage on the standing fallback slots (docs/FRONT_END_FLOW.md). The log and
 `result.txt` stay in OUT_DIR. Windows only.
 """
 import argparse
@@ -54,8 +61,15 @@ def main():
     ap.add_argument('--follow', type=float, default=0.,
                     help='keep running this long after the shot (GRID_RESULTS_CONTINUE leaves the screen) '
                          'and require the exit of the leaving screen and the enter of the next')
+    ap.add_argument('--car', help='[game] car stem (e.g. s15); --drift-scene defaults to s15')
     ap.add_argument('--series', help='[game] series: the grid and driver names of this series (e.g. pro_tuned)')
+    ap.add_argument('--drift-scene', action='store_true',
+                    help='a Drift GP from the menu: require the pair staging and the results scene (row 54)')
     args = ap.parse_args()
+    if args.drift_scene:
+        args.discipline = 'drift_grand_prix'
+        args.opponents = 0
+        args.car = args.car or 's15'
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     data = Path(args.data_dir)
@@ -67,9 +81,11 @@ def main():
     if not settings.exists():
         settings.write_text('[sound]\neffects = 0\nspeech = 0\nmusic = 0\n')
     race = out / 'race.ini'
-    game = (f'route = {args.route}\n' if args.route else '') + (f'series = {args.series}\n' if args.series else '')
+    game = ((f'route = {args.route}\n' if args.route else '') + (f'series = {args.series}\n' if args.series else '')
+            + (f'car = {args.car}\n' if args.car else ''))
     race.write_text((f'[game]\n{game}' if game else '')
-                    + f'[drive]\nenabled = on\nlaps = {args.laps}\nopponents = {args.opponents}\n'
+                    + f'[drive]\nenabled = on\nlaps = {args.laps}\n'
+                    + (f'opponents = {args.opponents}\n' if args.opponents else '')
                     + (f'discipline = {args.discipline}\n' if args.discipline else '')
                     + 'grid_position = back\n'
                     # Opponents need the derived body contacts (as tools/menu_loop_smoke.ps1).
@@ -82,7 +98,8 @@ def main():
     log_path = out / 'grid-app.log'
     with open(log_path, 'w') as log:
         proc = subprocess.Popen([str(Path(args.exe).resolve()), '--data-dir', str(data), '--settings', str(race),
-                                 '--resolution', '1280x800', '--drive-ticks', '72000'],
+                                 '--resolution', '1280x800', '--drive-ticks', '72000']
+                                + (['--from-menu'] if args.drift_scene else []),
                                 stdout=log, stderr=subprocess.STDOUT, env=env)
         start = time.time()
         saved_at = None
@@ -126,6 +143,18 @@ def main():
     if args.follow and not args.art_off and not (sliding and len(enters) > 1
                                                  and all(any(e == sc for e, _ in exits) for sc in left)):
         problems.append('no second enter that slides, or a left screen without its exit (the screen change did not slide)')
+    if args.drift_scene:
+        staged = re.search(r'race_start_drift_stage event=ready .* cue=(\w+)', text)
+        start = text.find('drift_scene=start')
+        done = text.find('drift_scene=Done')
+        board = re.search(r'results_art board rows=\d+ drift=\w+ drawn=\d+ screen=Stats', text)
+        stats = board.start() if board else -1
+        if not staged:
+            problems.append('no staged pair with its intro cue line')
+        if start < 0 or done < start:
+            problems.append('no drift results scene start and Done')
+        elif stats >= 0 and stats < done:
+            problems.append('the stats board showed before the drift results scene ended')
     if args.art_off and boards:
         problems.append('art drawn although results_art_off')
     verdict = 'PASS' if not problems else 'FAIL: ' + '; '.join(problems)

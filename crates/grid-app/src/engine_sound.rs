@@ -627,7 +627,7 @@ fn mix_mode(
         audio_mix::PAUSED
     } else if origin == Some(Origin::Results) {
         audio_mix::NORMAL
-    } else if stage == Some(Stage::Stats) {
+    } else if matches!(stage, Some(Stage::Stats | Stage::DriftScene)) {
         audio_mix::INTRO
     } else if results {
         audio_mix::END_OF_RACE

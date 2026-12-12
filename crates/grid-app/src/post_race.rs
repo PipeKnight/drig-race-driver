@@ -28,6 +28,7 @@
 //! (event_menu.rs), as the original returns to its front end; a race started
 //! by a launcher closes the app, back to the launcher.
 //! The finish cutscene and some of the original presentation remain open.
+pub(crate) mod drift_scene;
 mod results_camera;
 mod stats_camera;
 pub(crate) use results_camera::ResultsCamera;
@@ -341,6 +342,9 @@ pub enum Stage {
     Stats,
     /// The finish flow's replay, before the classification is finalised.
     FinishReplay,
+    /// Drift GP: the results scene before the stats
+    /// (`c_post_drift_gp_results_sequence`, [`drift_scene`]).
+    DriftScene,
     Results,
     /// Drift events: the player's drift scoreboard before the results
     /// (`post_race_drift_scoreboard` [D]).
@@ -383,6 +387,10 @@ pub struct PostRace {
     pub drift: bool,
     /// The regular race's Stats → replay → Results branch.
     pub(crate) finish_replay: bool,
+    /// A Drift GP with its results scene loaded ([`drift_scene`]).
+    pub(crate) drift_scene: bool,
+    /// Continue pressed during the results scene, for [`drift_scene`].
+    scene_continue: bool,
     pub(crate) results_mode: ResultsMode,
     results_replay: bool,
     retired_from_race: bool,
@@ -417,6 +425,8 @@ impl PostRace {
             variant,
             drift: false,
             finish_replay: false,
+            drift_scene: false,
+            scene_continue: false,
             results_mode: ResultsMode::Other,
             results_replay: false,
             retired_from_race: false,
@@ -492,6 +502,15 @@ impl PostRace {
     /// The player crossed the line for the last time.
     pub fn on_finish(&mut self) {
         if self.stage == Stage::Hidden {
+            self.stage = if self.drift_scene { Stage::DriftScene } else { Stage::Stats };
+            self.stat_page = 0;
+            self.stat_time = 0.;
+        }
+    }
+
+    /// The Drift GP results scene ended: on to the stats.
+    pub(crate) fn end_drift_scene(&mut self) {
+        if self.stage == Stage::DriftScene {
             self.stage = Stage::Stats;
             self.stat_page = 0;
             self.stat_time = 0.;
@@ -594,13 +613,14 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let (repeat, drift, finish_replay, results_mode) =
-            (self.repeat, self.drift, self.finish_replay, self.results_mode);
+        let (repeat, drift, finish_replay, drift_scene, results_mode) =
+            (self.repeat, self.drift, self.finish_replay, self.drift_scene, self.results_mode);
         *self = Self::new(self.variant);
         self.segment = segment;
         self.repeat = repeat;
         self.drift = drift;
         self.finish_replay = finish_replay;
+        self.drift_scene = drift_scene;
         self.results_mode = results_mode;
     }
 
@@ -626,6 +646,10 @@ impl PostRace {
         let n = self.pills().len();
         match self.stage {
             Stage::Hidden | Stage::FinishReplay => None,
+            Stage::DriftScene => {
+                self.scene_continue |= nav.select;
+                None
+            }
             Stage::Stats => {
                 if nav.select || self.stat_page >= self.stat_kinds().len() {
                     self.stage = self.first_results();
@@ -785,12 +809,13 @@ pub fn update(
     let finished = trial.as_ref().is_some_and(|t| t.finished())
         && touge.as_ref().is_none_or(|t| t.run == 1);
     if finished && post.stage == Stage::Hidden {
-        log_line!(
-            "drive_post_race version=1 segment={} tick={} stage=stats",
-            driving.segment,
-            driving.runtime.ticks
-        );
         post.on_finish();
+        log_line!(
+            "drive_post_race version=1 segment={} tick={} stage={}",
+            driving.segment,
+            driving.runtime.ticks,
+            if post.stage == Stage::DriftScene { "drift_scene" } else { "stats" }
+        );
         if post.results_mode != ResultsMode::Other
             && let Some(opponents) = &driving.opponents
             // Scripted and autopilot races unlock nothing, except in the
@@ -1354,7 +1379,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay => {}
+            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -1597,7 +1622,7 @@ fn present(
     (mut art, ready): (Option<ResMut<crate::results_art::Shown>>, Option<Res<crate::results_art::Ready>>),
     mut shown: Local<Option<(View, bool)>>,
 ) {
-    let visible = post.active() && post.stage != Stage::FinishReplay;
+    let visible = post.active() && !matches!(post.stage, Stage::FinishReplay | Stage::DriftScene);
     for mut visibility in &mut panel {
         let want = if visible {
             Visibility::Inherited

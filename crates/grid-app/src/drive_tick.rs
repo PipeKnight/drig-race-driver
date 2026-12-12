@@ -61,6 +61,7 @@ pub(crate) fn drive_tick(
     mut start_hold: Option<ResMut<pipeline_warmup::StartHold>>,
     warmup: Option<Res<pipeline_warmup::Warmup>>,
     grid_presentation: Option<Res<race_start::Presentation>>,
+    mut solo: Option<ResMut<SoloPilot>>,
 ) {
     let _tick_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DriveTick);
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_TICK);
@@ -150,6 +151,15 @@ pub(crate) fn drive_tick(
             &others,
             grid_tools::source_vehicle::DELTA,
         );
+        driving.runtime.set_ai_packet(pilot.reverse_request());
+        Some(controls)
+    } else if !held
+        && driving.opponents.is_none()
+        && let Some(solo) = solo.as_mut()
+    {
+        let SoloPilot { ai, pilot } = &mut **solo;
+        let view = grid_tools::ai_driver::View::of(&driving.runtime, [0.; 3]);
+        let controls = pilot.controls(ai, &view, &[], grid_tools::source_vehicle::DELTA);
         driving.runtime.set_ai_packet(pilot.reverse_request());
         Some(controls)
     } else {
@@ -751,6 +761,26 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
 #[derive(Resource)]
 pub(crate) struct DerbyEndpointReceipt;
 
+/// The diagnostics autopilot of a solo scripted run (a time trial, a drift
+/// event, a Drift GP: no opponent field to carry it): the ported AI drives the
+/// player's car on the route's racing line, so a window check reaches the
+/// finish and the results (`GRID_AUTOPILOT=1` with `--drive-ticks`).
+#[derive(Resource)]
+pub(crate) struct SoloPilot {
+    ai: grid_tools::ai_driver::AiData,
+    pilot: grid_tools::ai_driver::AiDriver,
+}
+
+impl SoloPilot {
+    fn load(root: &Path, route: &Route, car: &grid_tools::car::Car) -> Result<Self, Box<dyn std::error::Error>> {
+        use grid_tools::ai_driver::{AiData, AiDriver, Parameters};
+        let ai = AiData::load_route(root, route, car, None)?;
+        let difficulty = grid_tools::ai_pacing::Settings::default().difficulty;
+        let pilot = AiDriver::new(Parameters::new(&ai, difficulty, |_| 1.)?, 0x5eed);
+        Ok(Self { ai, pilot })
+    }
+}
+
 /// Selected public state only: not a complete simulation/AI/particle RNG digest.
 pub(crate) fn report_derby_car_endpoint(
     segment: u64,
@@ -817,6 +847,15 @@ pub(crate) fn install_driving(
     profile: &settings::Settings,
     mode: grid_tools::time_of_day::Mode,
 ) {
+    if driving.opponents.is_none() && driving.scripted_ticks.is_some() && settings::diagnostics().autopilot {
+        match SoloPilot::load(root, route, driving.runtime.car()) {
+            Ok(pilot) => {
+                println!("drive_autopilot enabled=true scope=scripted-validation field=solo");
+                app.insert_resource(pilot);
+            }
+            Err(error) => println!("drive_autopilot enabled=false field=solo error={error}"),
+        }
+    }
     if interactive {
         cap_catch_up(app);
         // Captures step whole ticks and draw the last one as before.

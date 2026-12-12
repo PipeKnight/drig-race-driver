@@ -138,6 +138,11 @@ pub(crate) fn install_player_screens(
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
         }
     }
+    // A Drift GP with its pair staged (race_start::drift_stage) plays the
+    // results scene on the same pair.
+    if let Err(error) = post_race::drift_scene::install(app, root, route, driving.runtime.track()) {
+        warn!("Drift GP results scene unavailable for {}: {error}", route.path());
+    }
     match post_race::StatsCamera::load(root) {
         Ok(camera) => { app.insert_resource(camera); }
         Err(error) => warn!("stats cameras unavailable: {error}"),

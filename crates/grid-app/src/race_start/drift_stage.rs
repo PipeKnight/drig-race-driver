@@ -59,16 +59,21 @@ pub(crate) fn prepare(
     // an index to `car_model`, which enumerates the real driving field.
     field.models.push(rival.car.clone());
     log_line!(
-        "race_start_drift_stage event=ready route={} rival={} driver={:?} \
+        "race_start_drift_stage event=ready route={} rival={} driver={:?} cue={} \
          player_start={:?} rival_start={:?}",
-        route.path(), rival.car, rival.driver, player_pose.w_axis, rival_pose.w_axis
+        route.path(), rival.car, rival.driver, super::rival_intro_cue(rival.driver),
+        player_pose.w_axis, rival_pose.w_axis
     );
     Ok(Some(Stage { markers, player_pose, rival_model }))
 }
 
+/// The rival stands on its slot while the intro or the results scene
+/// (post_race/drift_scene.rs) holds the pair.
 pub(crate) fn show_rival(
     presentation: Res<super::Presentation>,
+    results: Option<Res<crate::post_race::drift_scene::DriftScene>>,
     mut rival: Single<&mut Visibility, With<Rival>>,
 ) {
-    **rival = if presentation.uses_drift_stage() { Visibility::Inherited } else { Visibility::Hidden };
+    let held = presentation.uses_drift_stage() || results.is_some_and(|scene| scene.holds_pair());
+    **rival = if held { Visibility::Inherited } else { Visibility::Hidden };
 }

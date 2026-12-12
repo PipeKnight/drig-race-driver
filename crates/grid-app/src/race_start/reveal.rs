@@ -30,8 +30,8 @@ impl Intro<'_> {
     }
 }
 
-pub(super) struct Reveal {
-    opening: osd::Event,
+pub(crate) struct Reveal {
+    pub(super) opening: osd::Event,
     approach: osd::Event,
     start: f32,
     approach_start: f32,
@@ -47,6 +47,9 @@ pub(super) struct Reveal {
     near: f32,
     motion: Motion,
     pub(super) focus_car: Option<usize>,
+    /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
+    /// one the opening's cue starts (0x59D4F0, [`turn`]).
+    loops: Option<([osd::Event; 2], usize)>,
 }
 
 enum Motion {
@@ -76,9 +79,43 @@ impl Reveal {
         tree: &pssg::Tree<'_>,
         scene: &osd::Scene<'_>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::load_scene(root, grid, states, tree, scene, false)
+    }
+
+    /// `drift_results_sequence`: the same StateRaceIntroDrift scene after a
+    /// Drift GP, on the staged pair. 0x5A1BD0 opens it with
+    /// `drift_results_intro` (the Haruna clip needs Midnight's state; the
+    /// Shibuya clip's comparison with "Shibuya" never matches the lowercase
+    /// track file), then 0x59D4F0 plays `drift_results_loop_1` and `_0` in
+    /// turn.
+    pub(crate) fn load_results(
+        root: &Path,
+        grid: Grid<'_>,
+        states: &binxml::Document<'_>,
+        tree: &pssg::Tree<'_>,
+        scene: &osd::Scene<'_>,
+    ) -> Result<Self, Box<dyn Error>> {
+        if !matches!(grid.intro, Intro::DriftGp(_)) {
+            return Err("the drift results scene needs the staged pair".into());
+        }
+        Self::load_scene(root, grid, states, tree, scene, true)
+    }
+
+    fn load_scene(
+        root: &Path,
+        grid: Grid<'_>,
+        states: &binxml::Document<'_>,
+        tree: &pssg::Tree<'_>,
+        scene: &osd::Scene<'_>,
+        results: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let route = grid.route;
         let scripted = grid.intro.scripted();
-        let state = if scripted { "race_intro_drift" } else { "race_intro" };
+        let state = match (results, scripted) {
+            (true, _) => "drift_results_sequence",
+            (false, true) => "race_intro_drift",
+            (false, false) => "race_intro",
+        };
         let intro = states
             .elements
             .iter()
@@ -154,13 +191,14 @@ impl Reveal {
 
         let animations = scene.root_animations(tree, camera_root)?;
         let variant = format!("{}_intro_reveal", route.track_name());
+        let drift_variant = drift_reveal(&grid.intro, route.track_name());
         let (animation, opening) = animations
             .into_iter()
             .find_map(|animation| {
-                let event = if scripted {
-                    // The Haruna-specific cue is for Midnight's discipline or
-                    // direction state, not the first Pro round (0x5A2950).
-                    animation.event("drift_intro_reveal")
+                let event = if results {
+                    animation.event("drift_results_intro")
+                } else if let Some(drift_variant) = drift_variant {
+                    animation.event(drift_variant).or_else(|| animation.event("drift_intro_reveal"))
                 } else {
                     animation.event(&variant).or_else(|| animation.event("intro_reveal"))
                 }?;
@@ -168,8 +206,18 @@ impl Reveal {
             })
             .ok_or("intro_reveal event missing")?;
         let approach = animation
-            .event(if scripted { "drift_intro" } else { "race_intro" })
+            .event(match (results, scripted) {
+                (true, _) => "drift_results_loop_1",
+                (false, true) => "drift_intro",
+                (false, false) => "race_intro",
+            })
             .ok_or("race_intro event missing")?;
+        let loops = if results {
+            let event = |name| animation.event(name).cloned().ok_or("drift results loop missing");
+            Some([event("drift_results_loop_0")?, event("drift_results_loop_1")?])
+        } else {
+            None
+        };
         let channel = |semantic| {
             animation
                 .channels
@@ -184,21 +232,25 @@ impl Reveal {
                 .ok_or("intro dolly channel missing")
         };
         let start = animation.default_frame;
-        let duration = if scripted {
-            cue_time(opening, start, "reveal_end")?
+        let (duration, first_loop) = if results {
+            turn(opening, start, 0).ok_or_else(|| format!("{} has no loop cue", opening.name))?
+        } else if scripted {
+            (cue_time(opening, start, "reveal_end")?, 1)
         } else {
-            opening.seconds(start)
+            (opening.seconds(start), 1)
         };
+        let loops = loops.map(|loops| (loops, first_loop));
         let (approach_start, cues, _) = opening.at(start, duration);
-        if duration <= 0. || !cues.contains(&"reveal_end") {
+        if !results && (duration <= 0. || !cues.contains(&"reveal_end")) {
             return Err("intro_reveal has no timed completion".into());
         }
         let approach_duration = approach.seconds(approach_start);
         if approach_duration <= 0.
-            || !approach
-                .at(approach_start, approach_duration)
-                .1
-                .contains(&"end")
+            || !results
+                && !approach
+                    .at(approach_start, approach_duration)
+                    .1
+                    .contains(&"end")
         {
             return Err("race_intro has no timed completion".into());
         }
@@ -217,8 +269,13 @@ impl Reveal {
             // The authored end cue arms the pre-fade hold (0x59D79E).
             // This takes the no-busy-voice path; the cue player and its
             // transition/PPS effects are not installed for this scene yet.
-            let exit_time = cue_time(approach, approach_start, "end")?
-                + super::seconds(attribute(intro, "pre_fade_timeout"))?;
+            // The results scene leaves by its own count-up and Continue.
+            let exit_time = if results {
+                f32::INFINITY
+            } else {
+                cue_time(approach, approach_start, "end")?
+                    + super::seconds(attribute(intro, "pre_fade_timeout"))?
+            };
             Motion::Scripted { exit_time }
         } else {
             Motion::Focus(Box::new(focus::Source::load(
@@ -249,7 +306,40 @@ impl Reveal {
             near: lens.near,
             motion,
             focus_car: grid.focus_car,
+            loops,
         })
+    }
+
+    /// The results scene's camera `elapsed` seconds after it opened: the
+    /// intro up to its first loop cue, then the loops as their cues start
+    /// them ([`turn`]).
+    pub(crate) fn results_shot(&self, elapsed: f32) -> Shot {
+        let Some((loops, first)) = &self.loops else {
+            return self.shot(elapsed);
+        };
+        if elapsed < self.duration {
+            return self.shot(elapsed);
+        }
+        let (mut from, mut index, mut rest) = (self.approach_start, *first, elapsed - self.duration);
+        for _ in 0..10_000 {
+            let event = &loops[index];
+            let (length, next) = turn(event, from, index).unwrap_or((event.seconds(from), index ^ 1));
+            if rest < length || length <= 0. {
+                break;
+            }
+            rest -= length;
+            from = event.at(from, length).0;
+            index = next;
+        }
+        let frame = loops[index].at(from, rest).0;
+        self.camera(frame, self.eye, self.target).shot(self.fov, self.near)
+    }
+
+    /// The opening's cues and the loop its cue starts.
+    #[cfg(test)]
+    pub(super) fn results_cues(&self) -> (String, Option<usize>) {
+        let cues = self.opening.at(self.start, self.opening.seconds(self.start)).1.join(",");
+        (cues, self.loops.as_ref().map(|loops| loops.1))
     }
 
     pub(super) fn shot(&self, elapsed: f32) -> Shot {
@@ -338,6 +428,55 @@ impl Reveal {
         pose.target = focus.aim(&mut playback.focus, pose, target);
         playback.pose = Some(pose);
         complete
+    }
+}
+
+/// A results clip's turn (0x59D4F0 after the race): its first loop cue and
+/// the loop that cue starts. `reveal_end` starts `drift_results_loop_1`,
+/// `end` starts `drift_results_loop_0`, and `loop_end` the loop other than
+/// `current`. A clip that drains at once (`durationOverride` below 0, as
+/// `drift_results_intro`: a jump to frame 43.67, then `1st_driver` and
+/// `reveal_end`) fires its cues together and takes no time.
+fn turn(event: &osd::Event, from: f32, current: usize) -> Option<(f32, usize)> {
+    let next = |cue: &str| match cue {
+        "reveal_end" => Some(1),
+        "end" => Some(0),
+        "loop_end" => Some(current ^ 1),
+        _ => None,
+    };
+    if event.seconds(from) <= 0. {
+        return event.at(from, 0.).1.into_iter().find_map(next).map(|next| (0., next));
+    }
+    ["reveal_end", "end", "loop_end"]
+        .into_iter()
+        .filter_map(|cue| Some((cue_time(event, from, cue).ok()?, next(cue)?)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The rival's intro speech of a Drift GP (0x5A1BD0, by the rival's driver
+/// id at +0x18) [D]; the four named rivals have their own.
+pub(crate) fn rival_intro_cue(driver: Option<i32>) -> &'static str {
+    match driver {
+        Some(0x18) => "DriftGPIntro_Youichi",
+        Some(0x1C7) => "DriftGPIntro_Madoka",
+        Some(0x1A) => "DriftGPIntro_Nobushige",
+        Some(0x1B) => "DriftGPIntro_Kazuhiro",
+        _ => "DriftGPIntro",
+    }
+}
+
+/// The drift scenes' opening clip (0x5A2934): a Drift GP takes
+/// `shibuya_drift_intro_reveal` where the active track file is `shibuya`,
+/// else `drift_intro_reveal`. The Haruna clip also needs Midnight's
+/// discipline or direction state, so a Drift GP at Haruna keeps the generic
+/// one, and Pro Touge always takes the generic clip (0x5A2950).
+fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
+    match intro {
+        Intro::Grid => None,
+        Intro::ProTouge => Some("drift_intro_reveal"),
+        // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
+        Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
+        Intro::DriftGp(_) => Some("drift_intro_reveal"),
     }
 }
 
@@ -503,6 +642,20 @@ fn grid_basis(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drift_gp_takes_the_shibuya_clip_only_on_shibuya() {
+        let pair = [0, 1].map(|_| grid::Marker {
+            raw_transform: [0.; 16], corners: [[0.; 3]; 3], center: [0.; 3], forward: [0.; 3],
+        });
+        let drift_gp = Intro::DriftGp(&pair);
+        assert_eq!(drift_reveal(&Intro::Grid, "shibuya"), None);
+        assert_eq!(drift_reveal(&Intro::ProTouge, "shibuya"), Some("drift_intro_reveal"));
+        assert_eq!(drift_reveal(&drift_gp, "shibuya"), Some("shibuya_drift_intro_reveal"));
+        // The comparison is case-sensitive (0xA66720).
+        assert_eq!(drift_reveal(&drift_gp, "Shibuya"), Some("drift_intro_reveal"));
+        assert_eq!(drift_reveal(&drift_gp, "haruna"), Some("drift_intro_reveal"));
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

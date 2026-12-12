@@ -2,7 +2,7 @@
 
 mod reveal;
 pub(crate) mod drift_stage;
-pub(crate) use reveal::{Grid, Intro};
+pub(crate) use reveal::{rival_intro_cue, Grid, Intro, Reveal};
 
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
@@ -351,6 +351,32 @@ impl Presentation {
     }
 }
 
+/// The Drift GP results scene (`drift_results_sequence`): its camera and
+/// its timing (post_race/drift_scene.rs).
+pub(crate) fn drift_results(
+    root: &Path,
+    grid: Grid<'_>,
+) -> Result<(Reveal, crate::post_race::drift_scene::Timing), Box<dyn Error>> {
+    let states = game_fs::read(root.join("system/states.bin"))?;
+    let states = binxml::read(&states)?;
+    let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
+    let tree = pssg::read_tree(&bytes)?;
+    let scene = osd::read_scene(&tree)?;
+    let reveal = Reveal::load_results(root, grid, &states, &tree, &scene)?;
+    let state = states
+        .elements
+        .iter()
+        .find(|n| attribute(n, "id") == Some("drift_results_sequence"))
+        .ok_or("drift_results_sequence state missing")?;
+    let time = |key| seconds(attribute(state, key));
+    Ok((reveal, crate::post_race::drift_scene::Timing {
+        score_delay: time("pre_score_count_delay")?,
+        countup: time("points_countup_time")?,
+        text_delay: time("pre_result_text_delay")?,
+        pre_fade: time("pre_fade_timeout")?,
+    }))
+}
+
 pub(crate) fn install(
     app: &mut App,
     root: &Path,
@@ -374,7 +400,7 @@ fn advance(
     (cameras, fade): (Option<Res<crate::camera::Cameras>>, Option<Res<crate::transition::Fade>>),
     mut borders: ResMut<crate::transition::Borders>,
     mut presentation: ResMut<Presentation>,
-    stage: Option<Res<drift_stage::Stage>>,
+    (stage, mut staging): (Option<Res<drift_stage::Stage>>, Local<bool>),
 ) {
     if presentation.segment != driving.segment {
         presentation.reset(driving.segment);
@@ -411,13 +437,18 @@ fn advance(
     let scene = (ready && matches!(before, Phase::Reveal | Phase::Approach))
         .then(|| (driving.runtime.track(), focus));
     presentation.advance(time.delta_secs().min(0.1), ready, head_cam, scene);
+    // Only the intro's own staging: the post-race results scene stages the
+    // car again (post_race/drift_scene.rs).
     let stage_pose = stage.filter(|_| presentation.uses_drift_stage()).map(|stage| stage.player_pose);
-    if driving.shown.stage.is_some() && stage_pose.is_none() {
-        log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
+    if stage_pose.is_some() || *staging {
+        if driving.shown.stage.is_some() && stage_pose.is_none() {
+            log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
+        }
+        if driving.shown.stage != stage_pose {
+            driving.shown.stage = stage_pose;
+        }
     }
-    if driving.shown.stage != stage_pose {
-        driving.shown.stage = stage_pose;
-    }
+    *staging = stage_pose.is_some();
     if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
         log_line!("race_start_presentation segment={} focus={} tick={}", driving.segment, car, driving.runtime.ticks);
     }
@@ -651,6 +682,43 @@ mod tests {
             p.advance(0., true, head_cam, None);
             p.advance(0.1, true, head_cam, None);
             assert_eq!(p.phase, Phase::Handoff(2));
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the original install in GRID_GAME_ROOT"]
+    fn drift_gp_results_scene_loads_its_timing_and_loops() {
+        use grid_tools::{route, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for path in [
+            "tracks/japan/shibuya/route_0",
+            "tracks/japan/yokohama_docks/route_0",
+            "tracks/japan/haruna/route_0",
+            "tracks/europe/donington/route_0", // standing-grid fallback
+        ] {
+            let route = route::Route::new(path).unwrap();
+            let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2.4, 6.]).unwrap();
+            let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, focus_car: None, intro: Intro::DriftGp(&pair) };
+            let (reveal, timing) = drift_results(&root, grid).unwrap();
+            assert_eq!(reveal.opening.name, "drift_results_intro", "{path}");
+            let (cues, first) = reveal.results_cues();
+            eprintln!("{path}: opening {:.2} s cues [{cues}] first loop {first:?}", reveal.duration);
+            assert_eq!(first, Some(1), "{path}: reveal_end starts loop_1");
+            assert_eq!(
+                timing,
+                crate::post_race::drift_scene::Timing { score_delay: 1., countup: 5., text_delay: 1.2, pre_fade: 2. }
+            );
+            // The opening, then the loops in turn, for as long as the scene runs.
+            let mut eyes = Vec::new();
+            for step in 0..300 {
+                let shot = reveal.results_shot(step as f32 * 0.1);
+                assert!(shot.eye.is_finite() && shot.rotation.is_finite(), "{path} {step}");
+                eyes.push(shot.eye);
+            }
+            assert!(eyes.windows(2).any(|w| w[0].distance(w[1]) > 0.01), "{path}: the camera moves");
         }
     }
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1398](F1398.md) | 2026-12-12 | Drift GP intro pair and results scene |
 | [F1397](F1397.md) | 2026-12-12 | Owner listen test 4 verdict and the crash clip rebuilt from his input log |
 | [F1396](F1396.md) | 2026-12-12 | Washington track rows 102, 108, 109: rechecked, kerb-lip audit |
 | [F1395](F1395.md) | 2026-12-12 | Bench diagnostics reach the hosted race |
