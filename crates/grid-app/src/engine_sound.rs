@@ -25,7 +25,8 @@ use std::{
 pub(crate) struct EngineSound {
     /// Packed controls and the whine, one per vehicle tick (`audio_pacing`).
     mailbox: Mailbox,
-    /// The last player control pushed, and the tick last published.
+    /// The last player control pushed (with the opponents' audibility,
+    /// `pushed_key`), and the tick last published.
     pushed: Option<u64>,
     ticked: Option<(u64, u64)>,
     /// Engine/exhaust group levels in dB for the audio thread (`pack_bus`).
@@ -789,13 +790,14 @@ impl Listening<'_, '_> {
         self.replay.as_ref()?.session.as_ref()
     }
     /// The replay shown this frame: its cars' recorded state and its level
-    /// target (`replay_level_target`).
+    /// target (`replay_level_target`). A held frame (`Session::held`) is
+    /// not played, so its level falls as a paused replay's does (row 95).
     pub(crate) fn replayed(&self) -> Option<(&[super::replay::frame::Car], f32)> {
         let session = self.replay.as_ref()?.session.as_ref()?;
         let p = &session.player;
         Some((
             session.shown.as_ref().map_or(&[][..], |s| &s.cars[..]),
-            replay_level_target(p.mode, p.shuttle, p.slow),
+            if session.held { REPLAY_FLOOR_DB } else { replay_level_target(p.mode, p.shuttle, p.slow) },
         ))
     }
     pub(crate) fn camera(&self) -> Camera {
@@ -947,7 +949,7 @@ fn update(
         push_replayed(&mut sound, &driving, cars, &opponent_engines);
     } else {
         sound.replay_whines.clear();
-        if Some(player_control(&sound, &driving, finished).pack()) != sound.pushed {
+        if Some(pushed_key(&sound, &driving, finished)) != sound.pushed {
             push_controls(&mut sound, &driving, finished, &opponent_engines);
         }
     }
@@ -1032,6 +1034,18 @@ fn player_control(sound: &EngineSound, driving: &super::Driving, finished: bool)
     }
     control
 }
+/// Whether the opponents' engines sound: not muted, paused, failed or
+/// frozen.
+fn opponents_audible(sound: &EngineSound, driving: &super::Driving, finished: bool) -> bool {
+    !sound.muted && !driving.paused && driving.failure.is_none() && !finished
+}
+/// What a change of pushes the controls again without a tick: the player's
+/// packed control and the opponents' audibility (bit 29, unused by `pack`).
+/// Keyed on the player's control alone, a pause or freeze while the player's
+/// engine was already silent (speed 0) left the opponents looping (row 95).
+fn pushed_key(sound: &EngineSound, driving: &super::Driving, finished: bool) -> u64 {
+    player_control(sound, driving, finished).pack() | u64::from(opponents_audible(sound, driving, finished)) << 29
+}
 /// Queue the current controls for the player's and the opponents' engines.
 fn push_controls(
     sound: &mut EngineSound,
@@ -1042,9 +1056,9 @@ fn push_controls(
     let control = player_control(sound, driving, finished);
     let word = sound.whines.first().map_or(0, |w| w.word) | handbrake(&driving.runtime.state.car.owner.vehicle);
     send(&sound.mailbox, control, word);
-    sound.pushed = Some(control.pack());
+    sound.pushed = Some(pushed_key(sound, driving, finished));
     if let Some(opponents) = &driving.opponents {
-        let audible = !sound.muted && !driving.paused && driving.failure.is_none() && !finished;
+        let audible = opponents_audible(sound, driving, finished);
         for engine in opponent_engines {
             let car = &opponents.multi.cars[engine.car];
             let throttle = Control::applied_throttle(&car.state.car.owner.vehicle);
@@ -1284,6 +1298,14 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<Heard>().0, vec![Vec3::new(10., 2., 30.); 3]);
+    }
+    /// `pushed_key` keeps the opponents' audibility in bit 29, which no
+    /// packed control uses.
+    #[test]
+    fn the_pushed_key_bit_is_free_in_a_packed_control() {
+        let c = Control { normalized_rpm: 1., throttle: 1., audible: true, generation: u32::MAX, gear: 99 };
+        assert_eq!(c.pack() & 1 << 29, 0);
+        assert_eq!(Control::unpack(c.pack() | 1 << 29).pack(), c.pack());
     }
     /// 0x4430C0: full level only while playing at normal speed or faster;
     /// 4 dB per call toward the target, never below -48 dB.

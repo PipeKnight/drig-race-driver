@@ -16,7 +16,12 @@
 //! - seeks clamp to the oldest buffered time (0x91CC00);
 //! - the flow's `loop` links: Instant Replay rewinds again
 //!   (`c_pause_instant_race_replay` -> `..._hide_screen` -> rewind), the
-//!   post-race replay begins again (`c_post_post_race_replay_loop`).
+//!   post-race replay begins again (`c_post_post_race_replay_loop`). The
+//!   terminal-damage replay (`*_terminal_damage_loop`, state
+//!   `instant_race_replay_silent`) has no `loop` link [O: flow.bin, all six
+//!   nodes]: its player stops at END and pauses (0x944430 -> 0x944220 stop at
+//!   the window's ends [D]), so its sound falls to the paused replay level
+//!   (0x4430C0) instead of the crash playing again (row 95).
 
 /// Rewind/fast-forward dead zone (0xCAFCD4) and scale 1/0.9 (0xCECA4C).
 const DEAD_ZONE: f32 = 0.1;
@@ -55,6 +60,8 @@ pub struct Input {
 pub enum Event {
     /// Reached the end while playing forward: the flow loops.
     Loop,
+    /// Reached the end of a window without a `loop` link: paused there.
+    End,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +73,8 @@ pub struct Player {
     pub end: f64,
     /// Where the loop restarts.
     pub loop_from: f64,
+    /// The flow node has a `loop` link; without one the end pauses.
+    pub loops: bool,
     pub mode: Mode,
     pub shuttle: f32,
     /// Slow motion: play and its shuttle run at a tenth.
@@ -80,10 +89,16 @@ impl Player {
             start,
             end,
             loop_from: from,
+            loops: true,
             mode: Mode::Play,
             shuttle: 1.,
             slow: false,
         }
+    }
+
+    /// A window without a `loop` link paused at its END (nothing plays on).
+    pub fn at_end(&self) -> bool {
+        !self.loops && self.mode == Mode::Pause && self.time >= self.end
     }
 
     /// Lap markers (seconds): Next Lap jumps to the first after now,
@@ -146,6 +161,12 @@ impl Player {
         };
         let next = self.time + rate * dt;
         if next >= self.end && self.mode == Mode::Play && rate > 0. {
+            if !self.loops {
+                self.time = self.end;
+                self.mode = Mode::Pause;
+                self.shuttle = 1.;
+                return Some(Event::End);
+            }
             self.time = self.loop_from;
             return Some(Event::Loop);
         }
@@ -247,5 +268,25 @@ mod tests {
         assert_eq!(p.time, 1.);
         p.step(Input { previous_lap: true, ..Default::default() }, 0., &laps);
         assert_eq!(p.time, 0.);
+    }
+
+    #[test]
+    fn a_window_without_a_loop_link_pauses_at_its_end() {
+        // The terminal-damage replay (row 95): once to END, then paused there.
+        let mut p = Player::new(0., 4., 0.);
+        p.loops = false;
+        assert_eq!(p.step(Input::default(), 3., &[]), None);
+        assert_eq!(p.step(input(0., 1.), 3., &[]), Some(Event::End));
+        assert_eq!((p.mode, p.time, p.shuttle), (Mode::Pause, 4., 1.));
+        for _ in 0..10 {
+            assert_eq!(p.step(Input::default(), 1., &[]), None);
+            assert_eq!(p.time, 4.);
+        }
+        // Play again at END pauses at once; a rewind plays it again.
+        assert_eq!(p.step(Input { pause: true, ..Default::default() }, 1., &[]), Some(Event::End));
+        p.step(Input { previous_lap: true, pause: true, ..Default::default() }, 0., &[]);
+        assert_eq!((p.mode, p.time), (Mode::Play, 0.));
+        assert_eq!(p.step(Input::default(), 1., &[]), None);
+        assert_eq!(p.time, 1.);
     }
 }

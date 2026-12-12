@@ -499,6 +499,14 @@ used by the flashback path (0xDB4FE4) are in FLASHBACK.md 2.
   on entry needs a capture; its `timeOut` 6.0 is the key-hint fade (§3.2). The port anchors the
   window at the tick the player's car took terminal damage (`PostRace::wreck_tick`) and plays
   from START (AUTHORED start position); a terminal request without a crash time (the `replay_terminal` diagnostic) keeps the last 10 s.
+  End of the window (F1408, row 95): none of the six `*_terminal_damage_loop` nodes
+  (`c_`, `t_`, `f_` × `in`, `pause`) has a `loop` link, while every ordinary `instant_race_replay`
+  node and `post_race_replay_play` has one [O: flow.bin]. The port's player looped every window,
+  so the crash replayed every few seconds with its sounds and the Crashed mix behind the wreck
+  screen (the owner's "sound loops after a wreck"). The terminal session's player
+  (`Player::loops` false) now stops at END and pauses there (`Event::End`), as 0x944220 does
+  [D]; the shared replay level then falls to its paused floor (0x4430C0, −48 dB). The rewind and
+  play controls still work from END.
   The terminal rewind variants of `StateInstantReplayRewind` (`terminal_replay_rewind_forslow`,
   `_visual`, `_special`; enter 0x596C90 rewinds by 0xE6DFF8 + 0.6 s (0xDB4FE8) or 10 s + 2.0 s, or
   by the whole elapsed time) are used by no `flow.bin` node [O]; 0xE6DFF8 is read only there.

@@ -1593,7 +1593,9 @@ fn replay_crowd_windows(root: &Path) {
 /// collision source, its level re-sent on every tick as a scrape or a
 /// damage loop is (the engine-damage word is rewritten each tick, so it
 /// is fed directly). Each stop runs 2 s and every decoder's last second
-/// is measured; the loop returns when the ticks run again.
+/// is measured; the loop returns when the ticks run again. Last, the race
+/// end: the trial reaches a time limit, the race freezes for good
+/// (`drive_tick::race_frozen`) and every voice must fall silent with it.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
 fn looping_voices_fall_silent_when_the_ticks_stop() {
@@ -1683,7 +1685,8 @@ fn held_loops(root: &Path) -> Vec<String> {
     let mut frame = |app: &mut App, looping: bool| -> [f64; 3] {
         app.world_mut().resource_mut::<Driving>().scripted.throttle = 1.;
         let driving = app.world().resource::<Driving>();
-        if looping && !driving.paused && driving.failure.is_none() {
+        let ended = app.world().resource::<time_trial::Trial>().finished();
+        if looping && !driving.paused && driving.failure.is_none() && !ended {
             collision_sound::test_loop(app.world().resource::<collision_sound::CollisionSound>(), 0.3);
         }
         app.update();
@@ -1738,6 +1741,27 @@ fn held_loops(root: &Path) -> Vec<String> {
         println!("held_loops version=1 window={name}_resumed collision={back:.5}");
         if back < 1e-3 {
             failures.push(format!("{name}: the loop does not return: rms {back:.5}"));
+        }
+    }
+    // The race end: the limit falls a few ticks ahead; the loop is re-sent
+    // until the ticks stop, as the collision source's owner does.
+    {
+        let mut trial = app.world_mut().resource_mut::<time_trial::Trial>();
+        let limit = (trial.state.elapsed() + 0.05).max(1.);
+        trial.state = trial.state.clone().with_time_limit(limit).unwrap();
+    }
+    let ended: Vec<_> = (0..3 * second).map(|_| frame(&mut app, true)).collect();
+    if !app.world().resource::<time_trial::Trial>().finished() {
+        failures.push("race end: the time limit did not finish the trial".to_owned());
+    }
+    let levels: Vec<f64> = (0..3).map(|k| rms(&ended[2 * second..], k)).collect();
+    println!(
+        "held_loops version=1 window=race_end engine={:.5} tyres={:.5} collision={:.5}",
+        levels[0], levels[1], levels[2]
+    );
+    for (k, l) in levels.iter().enumerate() {
+        if *l > 1e-4 {
+            failures.push(format!("race end: {} still sounds after 2 s: rms {l:.5}", NAMES[k]));
         }
     }
     failures

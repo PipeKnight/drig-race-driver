@@ -128,6 +128,10 @@ pub struct Session {
     /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`]:
     /// the tyre and whine models run once per crossed tick.
     pub advanced: u32,
+    /// The player did not step this frame: a flashback freeze, a finish
+    /// replay's fade or its first-sample preparation. The shown frame is held,
+    /// so its sounds take the paused replay level (row 95).
+    pub held: bool,
     /// Each shown car's words with its replayed state written in, for the
     /// tyre and whine models (`ReplayedWords`); car 0 is the player.
     pub words: Vec<ReplayedWords>,
@@ -323,7 +327,7 @@ impl Replay {
         };
         self.session
             .as_ref()
-            .is_none_or(|s| s.player.time - s.player.loop_from < seconds)
+            .is_none_or(|s| s.player.time - s.player.loop_from < seconds && !s.player.at_end())
     }
 
     /// Flashback jump-in at `tick`, a recorded sample in memory: the later
@@ -858,7 +862,7 @@ impl Replay {
             kind,
             origin,
             terminal,
-            player: player::Player::new(start, end, from),
+            player: player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
             resume_paused: paused,
             finish_fade: None,
             cameras,
@@ -875,6 +879,7 @@ impl Replay {
             laps: self.laps.iter().map(|&t| seconds(t)).collect(),
             heard: Vec::new(),
             advanced: 0,
+            held: true,
             words: Vec::new(),
         });
         true
@@ -1193,6 +1198,7 @@ pub fn control(
     };
     session.heard.clear();
     session.advanced = 0;
+    session.held = true;
     *shifts = crate::input::ShiftQueue::default();
     if replay.frozen {
         return;
@@ -1248,6 +1254,7 @@ pub fn control(
     session.idle = if busy { 0. } else { session.idle + dt };
     let laps = std::mem::take(&mut session.laps);
     let before = session.player.time;
+    session.held = preparing;
     let event = if preparing { None } else { session.player.step(step, f64::from(dt), &laps) };
     session.laps = laps;
     if event == Some(player::Event::Loop) {
@@ -1258,6 +1265,11 @@ pub fn control(
             session.finish_fade = Some(FinishFade::Loop);
             fade.fade_to_black(Speed::Normal, "post_race_replay_loop");
         }
+    }
+    if event == Some(player::Event::End) {
+        // No `loop` link (the terminal-damage replay): paused at END, so the
+        // replay level falls to its paused floor (row 95).
+        log_line!("drive_race_replay version=1 event=end time={:.3}", session.player.time);
     }
     let time = session.player.time;
     // Played forward: the crossed ticks run the tyre and whine models and

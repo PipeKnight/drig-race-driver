@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1408](F1408.md) | 2026-12-12 | Row 95: the crash replay no longer loops; held replay frames and AI engine mutes |
 | [F1407](F1407.md) | 2026-12-12 | Start formation: original grid lateral offsets ported |
 | [F1406](F1406.md) | 2026-12-12 | Stale doc text: Crashed mode, Career next race, achievement dependencies |
 | [F1405](F1405.md) | 2026-12-12 | Gap sweep: untracked open findings get backlog rows 192-270 |

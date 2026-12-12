@@ -52,6 +52,64 @@ fn terminal_replay_uses_the_zones_terminal_cameras() {
     assert_eq!(super::terminal_start(5., 60., 75.), 60.);
 }
 
+/// Backlog row 95: the terminal-damage replay plays its window once and
+/// pauses at END, as the original's player does (no `*_terminal_damage_loop`
+/// node of flow.bin has a `loop` link), so the replayed cars fall to the
+/// paused replay level (0x4430C0, -48 dB) instead of the crash replaying
+/// every few seconds behind the wreck screen. A pause-menu Instant Replay
+/// still loops. No game data: a recorded stream of the frame codec's test
+/// snapshots.
+#[test]
+fn the_terminal_damage_replay_pauses_at_its_end_and_falls_silent() {
+    use crate::engine_sound::{replay_level_target, step_replay_level};
+    let recorded = || {
+        let mut s = stream::Stream::new(stream::Limits::default(), None);
+        let mut encoder = frame::Encoder::default();
+        for (n, tick) in (0..=1200u64).step_by(6).enumerate() {
+            assert!(s.push(tick, &encoder.encode(&frame::tests::snapshot(tick), n as u32)));
+        }
+        Replay::new(s, None)
+    };
+    let views = crate::camera::Views::fallback();
+    // Plays a session `frames` frames at 60 Hz with no input: (loops, ends,
+    // the replay level the voices end at).
+    let play = |r: &mut Replay, frames: usize| {
+        let p = &mut r.session.as_mut().unwrap().player;
+        let (mut loops, mut ends, mut level) = (0, 0, 0f32);
+        for _ in 0..frames {
+            match p.step(player::Input::default(), 1. / 60., &[]) {
+                Some(player::Event::Loop) => loops += 1,
+                Some(player::Event::End) => ends += 1,
+                None => {}
+            }
+            level = step_replay_level(level, replay_level_target(p.mode, p.shuttle, p.slow));
+        }
+        (loops, ends, level)
+    };
+    let mut wreck = recorded();
+    let (_, end) = wreck.window(Kind::Instant).unwrap();
+    wreck.request_terminal(Some(end - 4.));
+    let (kind, origin) = wreck.request.take().unwrap();
+    assert!(wreck.start(kind, origin, false, &views));
+    let s = wreck.session.as_ref().unwrap();
+    assert!(s.terminal && !s.player.loops);
+    let window = s.player.end - s.player.start;
+    assert!(window > 4., "{window}");
+    // Three window lengths: one pass, then paused at END.
+    let (loops, ends, level) = play(&mut wreck, (window * 180.) as usize);
+    let p = &wreck.session.as_ref().unwrap().player;
+    assert_eq!((loops, ends), (0, 1));
+    assert!(p.at_end() && p.time == p.end);
+    assert_eq!(level, -48.);
+    // The pause menu's Instant Replay loops (`loop` link) at full level.
+    let mut instant = recorded();
+    assert!(instant.start(Kind::Instant, Origin::PauseMenu, false, &views));
+    assert!(instant.session.as_ref().unwrap().player.loops);
+    let (loops, ends, level) = play(&mut instant, (INSTANT_REWIND * 180.) as usize);
+    assert!(loops >= 2 && ends == 0, "{loops} {ends}");
+    assert_eq!(level, 0.);
+}
+
 /// The race harness plus the recorder after each tick and the replay
 /// controls before the menus; real time advances 1/60 s per frame.
 pub(crate) fn with_replay(mut app: App, route: &str) -> App {

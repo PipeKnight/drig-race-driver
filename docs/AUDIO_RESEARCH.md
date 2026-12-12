@@ -1833,6 +1833,39 @@ give. Not heard (muted).
   - the ten `retire_from_race_shows_the_results_on_*` tests now also check `stopped` behind the
     results.
 
+**The crash replay looped (2026-12-12, F1408) [V code, test].**
+- The tick freeze above is not the whole story. After a wreck, post_race plays the terminal-damage
+  replay (`instant_race_replay_silent`) behind the wreck screen. The port's replay player looped
+  every window, so the 4 s crash window played again and again: engine, tyres, the crash one-shots
+  and `audio_mode set mode=Crashed` once per loop (the owner's run-4 log shows ten loops).
+- The original does not loop it: the six terminal-damage flow nodes have no `loop` link
+  [O: flow.bin], and its player stops at the window's END and pauses (0x944430 → 0x944220,
+  docs/REPLAY.md "Terminal window") [D]. 0x4430C0 then takes the replayed cars to −48 dB.
+- Fix: the terminal session's player pauses at END (`replay::player::Player::loops`); the shared
+  replay level (engine, tyres, collision) falls to the floor with it. Stereo, 5.1 and HRTF share
+  the voices' own levels before `Out::spatial`, so all layouts follow.
+- Held replay frames: the replay controller holds the shown frame without stepping the player
+  during a flashback freeze, a finish replay's fade-in, its fade to black at a loop or exit, and
+  its first-sample preparation. The player stayed in Play at shuttle 1, so the held frame sounded
+  at full level for about a second (the engine re-sent the same frame; the tyres repeated their
+  last voices, at the replay start even the live ones from the race freeze). `Session::held` now
+  marks such frames and the replay level takes the paused floor [I: the original's fades are not
+  traced; silence follows the picture's pause].
+- Opponent engines: without a tick, the controls were pushed again only when the player's packed
+  control changed. A pause, freeze or failure while the player's engine was already silent
+  (speed 0) left every opponent engine on its last control. The change key now includes the
+  opponents' audibility (`pushed_key`).
+- Unresolved: the silent flag (+0x2D) of 0x596A40 zeroes [[ctx+0x90]+0x2200]+0xA20; no reader of
+  that field was found (36 displacement-0xA20 instructions, none clearly on the replay
+  controller). Whether "silent" mutes any voice in the original is open (backlog row 271). 0x57B500, another reader of the controller's +0x9FC beside 0x4430C0, sets the controller's mode for a
+  non-terminal replay state and is otherwise unnamed [D].
+- Tests: `a_window_without_a_loop_link_pauses_at_its_end` (player),
+  `the_terminal_damage_replay_pauses_at_its_end_and_falls_silent` (no game data: a wreck session
+  plays once and ends at −48 dB, a pause-menu replay still loops at 0 dB),
+  `the_pushed_key_bit_is_free_in_a_packed_control`, and `looping_voices_fall_silent_when_the_ticks_stop`
+  gained a race-end stop (a time limit ends the trial mid-drive; engine, tyres and the collision
+  loop must be silent 2 s later).
+
 ## 30. Location ambience ported (backlog row 70)
 
 30 October 2026, Claude Code. Static reading of the shared master (cache `local/re-cache/` of the
