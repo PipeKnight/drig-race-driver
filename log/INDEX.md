@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1402](F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
 | [F1401](F1401.md) | 2026-12-12 | Row 96: lost-wheel hub, disc holds its pose at the loss |
 | [F1400](F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
 | [F1399](F1399.md) | 2026-12-12 | Row 111: the 1000 m camera far culls nothing; main-pass vis query traced |
