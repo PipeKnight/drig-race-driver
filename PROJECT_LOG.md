@@ -201,6 +201,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1384](log/F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
+| [F1383](log/F1383.md) | 2026-12-11 | Row 168: what a Bevy device reset would need |
+| [F1382](log/F1382.md) | 2026-12-11 | Row 86: Linux run of the real install and the libm comparison |
 | [F1381](log/F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
 | [F1380](log/F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](log/F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
@@ -258,9 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1327](log/F1327.md) | 2026-12-11 | Verify wind call and return without patching native instructions |
 | [F1326](log/F1326.md) | 2026-12-11 | Localize the native cloth observer failure to wind publication |
 | [F1325](log/F1325.md) | 2026-12-11 | Verify both native index-buffer write witnesses in the cloth collector |
-| [F1324](log/F1324.md) | 2026-12-11 | Record the armed Jarama cloth observer access violation |
-| [F1323](log/F1323.md) | 2026-12-11 | Match native exterior glass dust uploads to the high general texture bank |
-| [F1322](log/F1322.md) | 2026-12-11 | Improve the moving Lacetti fixture against the retained colour pose |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

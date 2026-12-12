@@ -467,6 +467,12 @@ impl MultiRuntime {
         self.body_counts.get(i).copied().unwrap_or(0)
     }
 
+    /// Diagnostic: car `i`'s collision hull pose (the matrix its prop and
+    /// road queries use), from its undeformed geometry.
+    pub fn hull_pose(&self, i: usize) -> Option<grid_world::physical_pose::Matrix> {
+        self.geometry.get(i)?.pose(self.world.groups.bodies.get(i)?).ok()
+    }
+
     /// Diagnostic: the last tick's world contacts that name body `body`
     /// (index), as (body a, body b or none for static, normal, point,
     /// penetration +0x38, solved force +0x3C, shape tokens +0x28/+0x2C).
@@ -946,16 +952,31 @@ impl MultiRuntime {
             // A second call collects again after a wake (B184F0); the
             // continuous stage ran in the first.
             provider_calls += 1;
-            // World phase 2 (continuous) before the contacts of phase 3.
-            if let Some(props) = props.filter(|p| p.has_bodies() && provider_calls == 1) {
+            // World phase 2 (continuous) before the contacts of phase 3: the
+            // moving car bodies (bodies 0..n, in order), then the prop pieces.
+            if provider_calls == 1 {
                 let _continuous_timer = crate::perf::Timer::start(crate::perf::Stage::Continuous);
-                props.continuous(
+                let swept: Vec<(usize, &crate::body_geometry::BodyGeometry)> = (0..n)
+                    .filter(|&i| moving[i])
+                    .map(|i| (i, geometry[i]))
+                    .collect();
+                let taken = crate::body_geometry::continuous_cars(
                     &cars[0].track,
                     &cars[0].surfaces,
+                    &swept,
                     bodies,
-                    geometry[0].query(),
                     parallel,
                 )?;
+                if let Some(props) = props.filter(|p| p.has_bodies()) {
+                    props.continuous(
+                        &cars[0].track,
+                        &cars[0].surfaces,
+                        bodies,
+                        geometry[0].query(),
+                        parallel,
+                        taken,
+                    )?;
+                }
             }
             let bodies: &[contact_groups::Body] = bodies;
             let body_timer = crate::perf::Timer::start(crate::perf::Stage::BodyContacts);

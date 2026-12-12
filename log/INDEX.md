@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1384](F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
+| [F1383](F1383.md) | 2026-12-11 | Row 168: what a Bevy device reset would need |
+| [F1382](F1382.md) | 2026-12-11 | Row 86: Linux run of the real install and the libm comparison |
 | [F1381](F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
 | [F1380](F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |

@@ -979,6 +979,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "trace tick={} body={body} y={:.3} depth={depth:.3} v={:.2},{:.2},{:.2} up={:.2},{:.2},{:.2} state={:x}",
                 multi.ticks, f(0x1c4), f(0x220), f(0x224), f(0x228), f(0x1e0), f(0x1e4), f(0x1e8), b[0x400 / 4]
             );
+            if let Some(m) = multi.hull_pose(body) {
+                line += &format!(" hull={m:?}");
+            }
             for (a, o, n, p, pen, force, tokens) in multi.contacts_with(body) {
                 line += &format!(
                     " | {a}-{} n={:.2},{:.2},{:.2} p={:.2},{:.2},{:.2} pen={pen:.3} f={force:.0} t={}",

@@ -190,6 +190,25 @@ long Donington run, and seeds 1012, 1025 and 1029 of the runs below.
   stores in other functions (B0AD..B0B1, the world constructor B19494); none was traced
   to the chunk class. B1AB30 tests `min <= x <= max`, which FLT_MAX..FLT_MAX never
   satisfies (as F342 found).
+- [D] What the correction does (AEA1F0 after the AEE640 call, 0xAEA1F0 decompile
+  lines with D11548): if the oriented normal opposes the triangle's face normal
+  `cross(t0 - t1, t0 - t2)` and that face points up (004B1A70 > 0.707), it takes
+  the witness midpoint, asks B1AB30 (the gate above) and then B225E0. B225E0 casts
+  a 2000 m vertical segment (ADC290 per triangle of the cells B1A370 returns, 1000 m
+  offset) and keeps the smallest parameter; above 0.5 it returns
+  `(t - 0.5) * 2000` with the chunk's up axis and the triangle's material, else a
+  negative value. On a result of 0 or more the normal becomes the face normal, the
+  fallback point the body's support along the reversed face normal (vtable
+  E534A0) and the depth that point's distance below the triangle plane.
+  [I] The segment starts 1000 m below the point and runs up, so the result means
+  the point lies below the chunk's lowest surface on that vertical line.
+- Not ported: the gate never fires in the original, so the correction is dead code
+  there. Row 83 (12 December 2026) tried it without the gate: B225E0 as the lowest
+  packed-mesh triangle on the vertical line through the midpoint. It did not keep the
+  Yokohama Docks car on the road. The hull witness sits a margin above the triangle
+  witness, so a sunk hull's midpoint stays above the road and the rule fires only when
+  the hull straddles the surface. The cause was tunnelling into a thin route box, which
+  the car sweep fixes (ROBUSTNESS_RESEARCH.md section 7, "Cars").
 
 Port (F351): `packed_contacts::Settings::shape_margin` is the packed shape's margin.
 `Context::contact_triangle` gives it to the triangle, and the manifold uses it as the

@@ -280,10 +280,11 @@ Velocity is unchanged. Phase 3 then generates the ordinary contacts from the cor
   `&mut [Body]`.
 
 Not ported, recorded:
-- cars;
 - the boundary sheet (AE95B0);
-- route boxes;
-- piece and car pairs (AE34B0).
+- piece and car pairs (AE34B0 between bodies).
+
+Route boxes and round primitives followed with AE34B0 (F691, below). Cars followed with row 83
+(section "Cars", below).
 
 Inferences [I]:
 - candidate gathering uses the union of the start and end bounds;
@@ -431,6 +432,58 @@ substeps, a swept test or a different exit face? Answered from the master projec
 - Still not swept: cars, the boundary sheet (AE95B0) and piece/car pairs (AE34B0 between two
   bodies) (row 10).
 
+### Cars (row 83, 12 December 2026) [V]
+
+The port swept only pieces and lost wheels. B11F40 sets byte +0x416 on every body, cars
+included, so the original sweeps a fast car against the road and the route boxes in the same
+continuous stage (B15B70) as the pieces.
+
+The case: Yokohama Docks route_1, `drift_battle`, Lacetti field, seed 0, car 3, on 068b4535.
+Read from the per-tick contact trace (`GRID_SINK_TRACE`, which now also prints the hull pose):
+- Tick 857: the car meets the thin end plate of a `trailer_c` (read_route box 3492, half
+  extents 1.36 × 0.345 × 0.089 m) at 27 m/s. One 16 ms step moves it 0.43 m, more than twice
+  the plate's thickness, so the hull ends that step deep inside the plate.
+- Tick 858 on: the plate's shortest exit points down (ny −0.91, then −1.00 with 0.65 m
+  penetration at tick 863). The static box pushes the car under the road surface, the road
+  contacts turn over (AEE640 picks the side the hull is on), and the car falls: y −14.3 m at
+  tick 960, 329 spins, scored p90 7.75 million for the seed.
+
+This is the mechanism of the seed 3 car 6 fence case (F804, F806): a thin plate, a deep
+single-step entry, a downward exit. That seed no longer reproduces on 068b4535; seed 0 car 3
+shows the same mechanism.
+
+Port:
+- `BodyGeometry::continuous_sweep`: the B15B70 test for a car hull (the byte +0x416, the
+  0.75 · r radius, `step`), then `Track::sweep_road` and `Track::sweep_props` against the
+  road and the route boxes.
+- `continuous_cars`: the sweeps run in parallel; a pass in body order then keeps the shared
+  record budget (MAX_RECORDS 1000), re-sweeps a car whose records would overflow it with the
+  room left, and applies the response (B3A700, B14550).
+- The cars run first, the pieces and lost wheels next (`PropWorld::continuous` takes the
+  records already used). The same call sits in the multi-car provider and the single-car
+  Deforming provider, so every track, car and mode gets it.
+
+Inference [I]: cars before pieces. The original walks one body list (+0x300) that holds both;
+this order was not read.
+
+Results (release, `local/row83/`):
+- Seed 0 car 3: the sweep stops the car at the plate (27 → 17 → 9 m/s over ticks 857–859). It
+  rests on the road (road normals up under the hull, up vector vertical) at y −0.30 at tick 960
+  instead of falling.
+- 8 seeds each, Lacetti field and the default pool, Yokohama Docks route_1 `drift_battle`
+  (`scan.sh`, against `scan-before/`): no fall in either set. The Lacetti seed 0 p90 goes from
+  7752517 to 307; the other seeds' medians stay at the same level (69–180 against 74–191); the
+  pool's medians are 41523–79693 against 47575–82394. Wrecks and retirements: 21 against 18 on
+  the Lacetti seeds, none on the pool, within the spread of these chaotic races.
+- Unit test `car_body_is_swept_against_the_road` (ignored, game files): a slow body gives no
+  sweep; a body moved 1.5 m down in one step hits the road and ends at most 0.5 m below its
+  start.
+
+Rejected on the way: the ground correction AEA1F0 (BOX_CONTACTS.md). Its gate (B1AB30) never
+fires in the original, and a port without the gate did not keep the car on the road, because
+the car's midpoint stays above the road while the plate pushes it down. The patch is kept at
+`local/row83/ground-correction-rejected.patch`.
+
 ## 9. Quick seeds 17 and 23 after F444
 
 F444 (AI traction control and ABS cap) changed the AI's trajectories, so different props are hit.
@@ -523,8 +576,8 @@ retired car 5 at tick 2419. Replay: main checkout `local/lemans/soak/quick-37-40
 ## 8. Open
 
 - The 16 ms step against the original's per-frame step (F320; seeds 22 and 59, the pile-up depth).
-- Continuous collision (section 7): cars, the boundary sheet and piece/car pairs are not swept yet
-  (route props since the AE34B0 port).
+- Continuous collision (section 7): the boundary sheet and piece/car pairs are not swept yet
+  (route props since the AE34B0 port, cars since row 83).
 - Kind-5 cylinders and `cylinderFacets` (10) against the port's 12-sided prisms.
   F462: static route cylinders use the round kind-5 support and features; the
   contact path never reads `cylinderFacets` (BOX_CONTACTS.md "Cylinders and
@@ -557,12 +610,10 @@ and `StopRendering`. It runs only at the next extract, after the frame that pani
 | 0x00A9DC70 | The frame function. While the flag is set, it calls `TestCooperativeLevel` and skips rendering until the result is `D3DERR_DEVICENOTRESET`. |
 | 0x00A9DB60 | The reset. It logs "[D3D] Device reset" (string 0xD34F1C), calls `IDirect3DDevice9::Reset` and rebuilds the released resources. |
 
-**Port [V], exit instead of recovery.** Bevy's `RenderErrorPolicy::Recover` replaces only the
-device, the queue and the pipeline cache. Every prepared mesh and image, the mesh allocator's slabs
-and the port's own render resources (texture cache uploads, frame-split readbacks, pane slabs)
-keep buffers of the lost device, so a recovered device would draw with dead resources.
-
-Until a reset re-prepares all of them, `crates/grid-app/src/gpu_loss.rs` ends the process:
+**Port [V], exit instead of recovery.** Bevy's `RenderErrorPolicy::Recover` rebuilds most of
+Bevy's own render state, but not all of it, and not the port's (see "What a reset would need"
+below). A recovered device would draw some meshes and images blank or missing and use dead
+buffers held in caches. Until a reset covers all of them, `crates/grid-app/src/gpu_loss.rs` ends the process:
 
 - **Exit code.** The code is 30 (`DEVICE_LOST`), with one line: "GPU device lost (…): the game
   cannot continue without it; restart it."
@@ -587,6 +638,119 @@ Until a reset re-prepares all of them, `crates/grid-app/src/gpu_loss.rs` ends th
   the next device maintain, though, and the first smoke run showed what that does: the
   frame-split mapping panicked first, the hook did not know of the loss yet, and Bevy exited with 1.
 
-**Open.** A real reset like the original's needs a "re-prepare everything" pass: Bevy's render
-assets, the mesh allocator, and every port resource that owns a buffer or a texture.
+### What a reset would need (11 December 2026)
+
+This is a source survey of the vendored Bevy 0.19.1 (`third_party/bevy_render`, `bevy_pbr`,
+`bevy_core_pipeline`) and of grid-app. Nothing here has been run on a recovered device.
+The note above (10 December) said `Recover` replaces only the device, the queue and the pipeline
+cache. That is wrong: it rebuilds much more.
+
+**How Bevy recovers [D].**
+- `Recover(RenderCreation)` creates new render resources. `settings.rs` `unpack_into` installs a
+  new device, queue, adapter, instance, device error handler and `PipelineCache::new`.
+- `error_handler.rs` then moves the state from `Reinitializing` to `Initializing` and runs the
+  whole `RenderStartup` schedule again. `lib.rs` documents that schedule as "potentially run
+  multiple times, and not on a fresh render world".
+- Every resource registered with `init_gpu_resource` is built again from `FromWorld`.
+- Every `RenderAssetPlugin` adds `collect_render_assets_to_reextract` to `RenderStartup`.
+  It drains `RenderAssets<A>` (meshes, images, materials through `ErasedRenderAssets`) and queues
+  each id for extraction again from the main world.
+- What is rebuilt: material bind-group allocators and pipelines, `RenderMeshInstances`, the mesh
+  allocator, the morph-target allocator, the texture cache, fallback images, the default sampler,
+  window surfaces, view and global uniforms, light and culling buffers, the batched instance and
+  indirect buffers, the render phases and the specializers.
+
+**Bevy state that survives with dead handles [D].** These are plain `init_resource`, `Local`
+or static state, so `RenderStartup` does not touch them:
+
+| State | Where | Effect after a reset |
+|---|---|---|
+| `SparseBufferUpdateBindGroups.pipeline_id` | `render_resource/sparse_buffer_vec.rs` | The id indexes the new pipeline cache, which no longer holds that pipeline. Every PBR mesh upload uses it. |
+| `GpuReadbackBufferPool`, `GpuReadbacks` | `gpu_readback.rs` | Pooled buffers of the old device. |
+| `GpuArrayBuffer<C>` | `gpu_component_array_buffer.rs` | Buffer of the old device. |
+| `ViewEncoder` (DRIG patch, CAR_REFLECTIONS 4.7) | `lib.rs`, `renderer/render_context.rs` | Can hold an open command encoder of the old device. |
+| `DRIG_RENDER_ADAPTER` (DRIG patch, row 158) | `lib.rs`, a `OnceLock` | Keeps the first adapter's info. Wrong only if the new adapter differs. |
+| `MipGenerationPipelines` | `bevy_core_pipeline` `mip_generation` | Pipeline ids of the old cache. |
+| OIT resolve pipeline id | `bevy_core_pipeline` `oit/resolve`, a `Local` | Same. |
+| SSAO thickness buffers (DRIG patch, F905) | `bevy_pbr` `ssao`, a `Local` | Buffers of the old device. |
+| `AtmosphereProbeTextures`, sprite `ImageBindGroups`/`SpriteMeta`, SMAA pipelines, auto-exposure buffers | `bevy_pbr`, `bevy_sprite_render`, `bevy_anti_alias`, `bevy_post_process` | Affected only where the port uses them. |
+| Mesh shader defs chosen from device limits | `bevy_pbr` `render/mesh.rs`, set in `finish` | Wrong only if the new device has other limits. |
+
+Bind-group caches keyed by object ids (the DRIG `BindGroupCache`, tonemapping, upscaling, FXAA
+and CAS) are safe: new objects have new ids, so lookups miss and the old entries expire.
+
+**Assets whose CPU data is gone [D].** Re-extraction needs the main-world copy:
+- `MAIN_WORLD | RENDER_WORLD` assets are cloned again (`render_asset.rs`).
+- A `RENDER_WORLD`-only mesh had its data taken at the first upload. Re-extraction logs
+  "... with RenderAssetUsages == RENDER_WORLD cannot be extracted", and the mesh is no longer drawn.
+- A `RENDER_WORLD`-only image comes back with `data: None` (`texture/gpu_image.rs`
+  `take_gpu_data`: there is no previous GPU asset after the drain, so the empty upload counts as
+  valid). It is uploaded blank and no error is logged.
+- No public call forces re-extraction (`RenderAssetsToReExtract` is `pub(crate)`). The only lever
+  is to change the main-world asset (`Assets::get_mut` sends `AssetEvent::Modified`) after
+  reloading its data.
+
+grid-app creates such assets in 64 places. Examples: the car reflection overlay, paint normals,
+car reflections, the packed far geometry, the cockpit surface, the crowd billboards, the front-end
+world, garage, livery carousel and loading screens, OSD scenes, results art, smoke, tyre smoke,
+the water probe, ground AO, and the track-surface shader buffer. Render targets that the GPU
+fills each frame need nothing. DDS images and generated meshes that carry data would come back
+blank or missing.
+
+**Port state that survives [D].**
+- **Rebuilt by `RenderStartup`.** These are created by grid-app in `RenderStartup` and come back:
+  - the balance pass, packed-far copy, day-mask wedge, frame split and track grade resources;
+  - the pipeline-id resources of 24 files;
+  - the device-lost callback (`gpu_loss.rs`).
+- **Survive with dead handles.** Lazy caches in render systems, held in plain resources, `Local`s
+  or `Mutex`es and rebuilt only when a size changes. About 20 sites, including:
+  - `mesh_stream.rs` scratch;
+  - `native_background`, `native_glazing_motion`, `native_thin_optical`, `native_thin_reduced`;
+  - `crowd_pairs`, `object_samples`, `encoded_lamp_owner`, `opaque_backing`;
+  - the OSD scene textures and uniforms;
+  - the smoke viewport buffer;
+  - `source_trees/gpu_facing`, `thin_motion`;
+  - the track-grade, frame-split and coverage-probe buffers.
+- **Rebuilt each frame.** About 35 bind groups, which are safe once their inputs are new.
+- **No other devices.** grid-app creates no device outside Bevy. The other `request_device` calls
+  are in tests.
+
+**Upstream position [D].**
+- The 0.19 release note on render recovery says `Recover` reinitializes the renderer and keeps the
+  app running. It also admits flicker, to be fixed later.
+- The default handler quits on purpose. Its comment calls recovery "overzealous at the moment".
+- The `render_recovery` example warns that the computer may need a restart.
+- None of them mentions the `RENDER_WORLD`-only limit or the state that survives.
+
+**Verdict.** Upstream does not block a reset: a supported path exists, and it does most of the
+work. On its own it is not a full reset. It needs four pieces in the port:
+
+1. **Vendored Bevy patches.** Register every surviving Bevy resource in the table above with
+   `init_gpu_resource`, or clear it in `RenderStartup`. A `Local` cache becomes a resource that
+   `RenderStartup` resets. `DRIG_RENDER_ADAPTER` becomes a lock that `unpack_into` overwrites.
+2. **One device generation for the port's caches.** A render-world resource with a counter that
+   `RenderStartup` increments. Each lazy cache stores the generation it was built for and rebuilds
+   on a mismatch. This replaces about 20 separate fixes with one shared check. A test walks the
+   render systems' `Local`/`Mutex` buffer caches, as `gpu_test_process.rs` already walks the
+   device calls.
+3. **Reload RENDER_WORLD-only data.** A `RenderStartup` system that runs after the first device
+   sends an event to the main world. There, every asset whose CPU data was dropped is either
+   reloaded through `GameFs` or built again, then marked modified. The 64 creation sites need one
+   registry ("asset X comes from file Y" or "from builder Z"). Keeping `MAIN_WORLD` copies instead
+   would cost RAM for every texture: the desktop limit is 6 GB, and phones have less.
+4. **The policy switch.** `gpu_loss.rs` returns `Recover(RenderCreation::Automatic(...))` on
+   `DeviceLost` instead of exit code 30. It keeps the exit for a second loss within a short time,
+   and for a failed `request_device`.
+
+**Test plan.**
+- `GRID_SIMULATE_DEVICE_LOST=FRAMES`, then capture a few frames after the recovery. Compare them
+  pixel by pixel with an uninterrupted run at the same tick, on the race, the front-end and the
+  results screen.
+- A unit test that a cache built under generation 1 rebuilds under generation 2.
+
+**Cost and priority.** This is several days of work in vendored and port code. In months of
+nightlies, one device loss has been seen (F1146). Until the reset exists, exit code 30 with its
+one line is the safe behaviour. The recovery itself has no original fixed-function equivalent to
+port, so its fidelity is the D3D9 behaviour above: the game skips frames while the device is lost
+and continues after the reset.
 

@@ -15,12 +15,13 @@
 //! (0x00A9DE2E); each later frame (0x00A9DC70) asks `TestCooperativeLevel`
 //! and skips rendering until it returns `D3DERR_DEVICENOTRESET`, then resets
 //! the device and rebuilds those resources (0x00A9DB60, "[D3D] Device
-//! reset"). The port cannot do that yet: Bevy 0.19's `RenderErrorPolicy::
-//! Recover` replaces only the device, the queue and the pipeline cache, while
-//! every prepared mesh and image, the mesh allocator's slabs and the port's
-//! own render resources keep buffers of the lost device
-//! (docs/ROBUSTNESS_RESEARCH.md section 11). Until a device reset re-prepares all of them, the
-//! port ends the process with a clear message and [`DEVICE_LOST`]:
+//! reset"). The port cannot do that yet. Bevy 0.19's `RenderErrorPolicy::
+//! Recover` runs `RenderStartup` again on a new device and re-extracts the
+//! render assets. Some Bevy caches and the port's lazy render caches still
+//! keep buffers of the lost device, though, and `RENDER_WORLD`-only meshes and
+//! images have no CPU data left to upload (docs/ROBUSTNESS_RESEARCH.md
+//! section 11, "What a reset would need"). Until those are covered, the port
+//! ends the process with a clear message and [`DEVICE_LOST`]:
 //!
 //! - the device-lost callback, set on every device after Bevy's
 //!   ([`install`]), prints the reason once and marks the loss;

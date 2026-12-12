@@ -120,6 +120,9 @@ NVIDIA drivers on a real Linux machine. The F-entry that added this document has
 | v0.1.0 candidate files (player build of e4e5b0c9): `--version`, `--help` (tarball, AppImage with FUSE, AppImage extract-and-run) | `DRIG 0.1.0 (revision e4e5b0c9b99e)`, rc 0, no developer flags |
 | v0.1.0 candidate files: the race above without `--data-dir` (tarball and AppImage with FUSE) | 300 ticks; `DRIG-data` created next to `drig` and next to the `.AppImage` |
 | v0.1.0 release files (player build of 1ed1b050): `--version`, `--help`, menu start with only `--game-root PATH`, `--list-tracks --game-root PATH`, no Steam library present; the race above from the tarball | `DRIG 0.1.0 (revision 1ed1b05002e4)`; `built screen=Menu ok=true`; 77 routes, rc 0; 300 ticks (F908) |
+| Simulation without a window (row 86, source 068b4535): `grid-opponent-race` for the four `tools/identity.tsv` scenarios, game root on `/mnt/c` | all run; every hash differs from Windows and repeats run to run (libm, PLATFORMS_AND_INPUT_RESEARCH.md 1.3) |
+| The solo and derby identity runs from an ext4 copy of every file they open (traced with `strace`) | the same output as from `/mnt/c`; every opened name already matched the disk spelling |
+| `grid-soak quick` (release) | 24 scenarios, 0 failed, 0 auto-resets, no losses, 92 s |
 
 Not tested:
 - real GPUs and their drivers, frame rate, X11 versus Wayland differences on real desktops

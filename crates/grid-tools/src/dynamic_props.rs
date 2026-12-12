@@ -2395,9 +2395,10 @@ impl PropWorld {
     /// (world phase 2, before the contacts; grid_world::continuous): a body
     /// that moved more than 0.75 of its hull radius this step is swept
     /// against the road chunks, and the time-of-impact responses (B3A700)
-    /// move it back (B14550). Returns the number of bodies moved. Cars, the
-    /// boundary sheet, route boxes and piece pairs are not swept here
-    /// (docs/ROBUSTNESS_RESEARCH.md).
+    /// move it back (B14550). Returns the number of bodies moved. The car
+    /// bodies are swept before (body_geometry::continuous_cars), which took
+    /// `taken` of the step's records; the boundary sheet and piece pairs are
+    /// not swept (docs/ROBUSTNESS_RESEARCH.md).
     ///
     /// With `parallel` (and more than one pool thread), the bodies' sweeps run at once first (a sweep reads
     /// only its own body and the static track, and no body is moved before
@@ -2414,6 +2415,7 @@ impl PropWorld {
         bodies: &mut [contact_groups::Body],
         directions: &convex_distance::ContactSettings,
         parallel: bool,
+        taken: usize,
     ) -> Result<usize, Error> {
         type Swept = Option<(Vec<grid_world::continuous::Hit>, [f32; 4], [f32; 4])>;
         // Whether a body is swept at all: B15B70 sweeps against the road
@@ -2482,7 +2484,10 @@ impl PropWorld {
             }
         }
         let mut early = early.into_iter();
-        let mut records = 0;
+        let mut records = taken;
+        if records >= grid_world::continuous::MAX_RECORDS {
+            return Ok(0);
+        }
         let mut moved = 0;
         for &(spec, index, _) in &parts {
             let body = bodies.get(index).ok_or(Error("missing prop piece body"))?;

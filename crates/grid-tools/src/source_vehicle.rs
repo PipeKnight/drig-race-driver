@@ -892,7 +892,19 @@ impl Runtime {
                     // continuous stage ran in the first.
                     provider_calls += 1;
                     recorded.clear();
-                    // World phase 2 (continuous) before the contacts.
+                    // World phase 2 (continuous) before the contacts: the car
+                    // body (body 0) first, then the prop pieces.
+                    let mut taken = 0;
+                    if provider_calls == 1 {
+                        let geometry = resource.borrow();
+                        taken = crate::body_geometry::continuous_cars(
+                            &self.track,
+                            &self.surfaces,
+                            &[(0, &*geometry)],
+                            bodies,
+                            false,
+                        )?;
+                    }
                     if let Some(props) = self
                         .props
                         .as_ref()
@@ -904,6 +916,7 @@ impl Runtime {
                             bodies,
                             resource.borrow().query(),
                             true,
+                            taken,
                         )?;
                     }
                     let bodies: &[grid_world::contact_groups::Body] = bodies;
@@ -2547,6 +2560,53 @@ mod tests {
         assert!(props.events.is_empty() && props.pieces.is_empty());
         armed.reset();
         assert_eq!(armed.state.world.groups.bodies.len(), 1);
+    }
+
+    /// Row 83: the car body takes the continuous stage (B15B70 sweeps every
+    /// body with +0x416): a step that would carry the hull 1.5 m through the
+    /// road is moved back to the time of impact, a slow step is not swept.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn car_body_is_swept_against_the_road() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        let root = Path::new(&root);
+        let runtime = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let ned = read(root, "cars/lac/lac.ned", 16 * 1024 * 1024).unwrap();
+        let offset = std::array::from_fn(|j| {
+            f32::from_bits(runtime.state.car.owner.vehicle[0x1630 / 4 + j])
+        });
+        let geometry = crate::body_geometry::BodyGeometry::read(&ned, offset, &table).unwrap();
+        let body = runtime.state.car.owner.physical;
+        let y = |b: &grid_world::contact_groups::Body| f32::from_bits(b[0x1c4 / 4]);
+        // A slow step is not swept.
+        let mut slow = body;
+        slow.copy_within(0x1c0 / 4..0x1d0 / 4, 0x2a0 / 4);
+        let sweep = |b: &grid_world::contact_groups::Body| {
+            geometry.continuous_sweep(&runtime.track, &runtime.surfaces, b, 1000).unwrap()
+        };
+        assert!(sweep(&slow).is_none());
+        // The step started where the car stands and ends 1.5 m lower.
+        let mut fast = slow;
+        fast[0x1c4 / 4] = (y(&body) - 1.5).to_bits();
+        let swept = sweep(&fast).expect("a 1.5 m step is fast for the hull");
+        assert!(!swept.hits.is_empty());
+        assert!(crate::body_geometry::BodyGeometry::continuous_apply(&swept, &mut fast).unwrap());
+        assert!(y(&fast) > y(&body) - 1.5 + 1.0, "{} from {}", y(&fast), y(&body));
+        assert!(y(&fast) <= y(&body) + 1e-3);
+        // Shared stage: the same through `continuous_cars`.
+        let mut bodies = vec![slow];
+        bodies[0][0x1c4 / 4] = (y(&body) - 1.5).to_bits();
+        let taken = crate::body_geometry::continuous_cars(
+            &runtime.track,
+            &runtime.surfaces,
+            &[(0, &geometry)],
+            &mut bodies,
+            true,
+        )
+        .unwrap();
+        assert_eq!(taken, swept.hits.len());
+        assert_eq!(bodies[0], fast);
     }
 
     #[test]
