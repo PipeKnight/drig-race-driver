@@ -287,6 +287,12 @@ The manager (game object; tick at 0x4093E0..) runs, in this order:
 6. 0x404860;
 7. race-start/assist 0x404C90.
 
+**Gates of the tick 0x4093B0** [V static, O live, F1381]: only
+the enable byte +0xBDD and a race-clock check through the timer object at +0xBD8 (the manager
+does not run before the go). There is no check of the reference car's status. In the capture of
+2026-12-12 (docs/AI_LIVE_ROWS_2026_12.md §3) the conveyor and the lapping yield kept running
+for 450 s after the parked player retired.
+
 The XML `set` is chosen by discipline. `circuit`/`city`/`default` share the first set;
 `first_race`, `le_mans` and `single_demolition_race` have their own; `network`, `garage`,
 `test_drive` and `special` disable the manager.

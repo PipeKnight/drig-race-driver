@@ -61,6 +61,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [build_debugger_smoke.cmd](build_debugger_smoke.cmd) | (no header comment) |  |
 | [build_grid_audio_capture.cmd](build_grid_audio_capture.cmd) | (no header comment) | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [capture_grid_ai_brake.py](capture_grid_ai_brake.py) | Read-only sampler of the original GRID AI's brake-line state (research copy only). | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
+| [capture_grid_ai_rows.py](capture_grid_ai_rows.py) | Read-only per-step sampler of the original GRID AI drivers and race manager (research copy only). | [AI_LIVE_ROWS_2026_12](../docs/AI_LIVE_ROWS_2026_12.md) |
 | [capture_grid_audio.cpp](capture_grid_audio.cpp) | Bounded process-only Windows loopback capture, independently authored. | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [capture_grid_braking.py](capture_grid_braking.py) | Bounded read-only capture of the player car of the private GRID research copy for the braking comparison (docs/BRAKING_REFERENCE.md). | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |
 | [capture_grid_camera.py](capture_grid_camera.py) | Read-only camera sampler for the original GRID research copy (docs/CAMERA_VIEWS.md). | [CAPTURE_BACKLOG](../docs/CAPTURE_BACKLOG.md) |

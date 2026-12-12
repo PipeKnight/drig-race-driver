@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1381](F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
+| [F1380](F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
 | [F1378](F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
 | [F1377](F1377.md) | 2026-12-11 | Opponents no longer freeze while the warm-up outlasts the start hold |

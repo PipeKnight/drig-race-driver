@@ -1,0 +1,250 @@
+# AI live rows: overtake, recovery, race manager and standstill look-ahead (December 2026)
+
+One live capture of the original game answers CAPTURE_BACKLOG rows 2, 10, 12 and 15 and is
+compared with the port (2026-12-12, Claude Code). Observations are marked [O] (read from the
+capture), interpretations [I].
+
+## 1. Capture
+
+- Original: the research working copy `grid-compat\grid.exe` (SHA-256 b1da1b2d9469fb0c…), never the Steam
+  reference. Race Day, Milan route 0, 12 cars, 3 laps, the mixed BMW/Lacetti field of
+  FIRST_CORNER_LIVE §8. The player car (driver 0, back grid slot) stays parked on the grid and
+  retires at 36.6 s. Menu input through the timed AHK macros (`tools/run_grid_macro.ps1`); the
+  GRID user folder was snapshotted and restored hash-identical afterwards.
+- Sampler: `tools/capture_grid_ai_rows.py` (new). It reads, once per physics step, each
+  driver's request, view, behaviour vector, current behaviour object, the 21 driver tests, own
+  car state, published vehicle inputs, catch-up torque factor, gear, wheel grip factors and
+  pose, plus the race manager (+0 .. +0xC00) and its running event. The process is opened with
+  read rights only. The manager is the one start controller whose +0xBF8 holds 1.05/1.25.
+- Run: 43,675 records over 520 s (about 84 per second). The go is at 16.59 s after the first
+  record; the first car finishes at about 364 s, after which the AI cars cruise.
+- Evidence (private, ignored): `local/driving/ai-rows-20261212/` — `race1.bin.z`, `race1.json`,
+  the decoded `race1.dec.tsv` / `race1.mgr.tsv`, `race1.beh.txt` (behaviour changes),
+  `pacing_changes.txt`, the port runs `port*.{field,pacing}.tsv`, `port*.beh.txt` and the
+  comparisons `port*.compare.txt`.
+- Test slots: the 21 test pointers at driver+0x3EA0 are indexed by test type
+  (AI_OVERTAKING_RESEARCH §4 table) [O: slot k holds the test whose +4 type is k; slots 9, 13
+  and 20 (draft, block, drift) are empty on this circuit]. "Fired" below is test +8.
+
+## 2. Row 15: standstill look-ahead (Milan grid)
+
+[O] From 10.7 s to the go every AI car stands still with steering 0. The look-ahead settles at
+5.003 m (8.645 m right after the restart), and the planned offset equals the car's own offset.
+The heading error to the look-ahead target, by grid slot (d1 front … d11):
+
+| Slot | d1 | d2 | d3 | d4 | d5 | d6 | d7 | d8 | d9 | d10 | d11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Original (°) | −1.56 | −2.17 | −3.63 | −5.73 | −0.32 | 2.95 | 4.14 | 5.46 | 7.04 | 6.70 | 4.22 |
+
+Port (`grid-opponent-race` with the same field and grid, `local/driving/ai-rows-20261212/run_port.ps1`;
+heading error from the `h` field of the behaviour column):
+
+| Slot | d1 | d2 | d3 | d4 | d5 | d6 | d7 | d8 | d9 | d10 | d11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Port (°) | 1.89 | 2.92 | 4.07 | 5.90 | 0.74 | −2.23 | −4.01 | −5.44 | −7.16 | −6.76 | −4.47 |
+
+- [O] The port's look-ahead at a standstill is 5.00 m too, and its steering before the go is 0.
+- [O] The magnitudes agree within 0.75° slot by slot; the signs are opposite.
+- [O] The sign is a convention, not a mirrored target. Over the race the original's view+0x64 has the
+  opposite sign to its published steering in 71% of samples with |error| > 0.02 rad. The port's
+  heading error (`atan2(right, forward)`, target to the right positive) has the same sign as its
+  steering in 91%. So the original stores the error target-left-positive.
+- **Verdict: row 15 matches.** The earlier gap (≥ 12° in the port against about 4°,
+  FIRST_CORNER_LIVE §8 finding 5) no longer exists on current main.
+
+## 3. Row 12: race manager in a paced race
+
+[O] Race start: at the go every AI car gets B = 1 (race-start corner floor) and torque factor
+1.05; B returns to 0 between 1.3 and 5.9 s after the go.
+
+[O] Conveyor (A = drv+0x3154, backwards flag drv+0x316C), two slots active at a time:
+- d3 (front third) drops back at 3.2 s after the go (A 0.7, backwards), reaches its target at
+  28.3 s, is pushed forward with A 1.1 from 39.2 to 340.6 s, then A 1.0, and drops back again
+  (0.7) from 357.1 s to the end.
+- d9 (back third) is pushed forward (A 1.1, torque 1.1) from 11.0 s, A 1.0 at 152.3 s, drops
+  back (0.7) from 169.7 to 202.0 s and is pushed forward again 0.1 s later.
+- [I] A new threshold is drawn at each 2/4 → 3/1 transition (0x403E20 calls 0x4027B0, own race
+  distance + random(cfg+0xC, cfg+0x10)); the 0.1 s gap is a small draw.
+- Later torque factors of 0.45–0.53 are the catch-up factor against the parked player far
+  behind, times A (0.7 × 0.45 ≈ 0.317 observed).
+- Grip factors 1.0–1.5 (1.25 while race-start distance 2, then 1 + off-line assist).
+- After the finish d4–d11 briefly set the backwards flag with A 1.0 [I: lapping yield].
+
+[O] The manager's trigger and event block stays 0 for the whole race: no choreographed mistake
+was armed. [I] The choreographer arms its windows on the **player's** race distance
+(AI_MISTAKES_PACING_RESEARCH §2.6: window start ≥ min_distance 400 m) and selects cars ahead of
+the player; with the player parked on the grid no window opens. The mistake half of row 12
+needs a capture with a driving player.
+
+Port (`grid-opponent-race`, same route and field, car 11 parked as the reference):
+
+- [O] Race start (baseline run port1): B = 1 and torque factor 1.05 on
+  every AI car, as in the original, but from tick 0, before the go. The original keeps B = 0 and
+  torque 1.0 until the go. [I] grid-opponent-race marks the cars Racing from the first tick,
+  so the manager's race clock starts early; open, it does not change the driving (the cars are
+  held by the countdown).
+- [O] **Confirmed difference.** The port's manager ran only while `cars[reference].racing`.
+  The parked reference car 11 retired at tick 1251 (5.9 s after the go), and from then on the
+  conveyor, the race-start factors and the lapping yield froze: car 10 kept A 1.1 for the whole
+  race, no other slot ever woke. [V] The original's tick 0x4093B0 tests only the enable byte
+  +0xBDD and the race clock (timer object +0xBD8), never the reference car's status, and in the
+  capture its conveyor and lapping yield ran for 450 s after the parked player retired.
+- Ported (F1381): `ai_pacing::tick` runs while any car races
+  (`manager_ticks`). Rerun port2 (`gor-fix.exe`):
+  - [O] car 10 forward with A 1.1 from 5.3 s (target place 2), car 3 back with A 0.7 and the
+    backwards flag from 7.2 s (target place 10, tick 1323, after the reference retired);
+  - [O] cars 8 and 9, the two first-corner wrecks, get the backwards flag at 80.5–102.6 s while
+    the leaders lap them (lapping yield), as the original's flags after its finish.
+  - [O] Car 3 never reaches place 10 and stays at A 0.7 to the end: places 9–11 are held by the
+    wrecks 8 and 9 and the parked car 11. [V] 0x403E20 draws the backward target as
+    `count − rand[0, 1] − 1` with `count` the participant list size (+0x10 → +4), [I] which
+    includes retired participants; the original's d3 likewise dropped back from 357 s with a
+    target held by the retired parked player and never reached it. So this is the ported rule
+    applied to a field with more stationary cars, not a new difference.
+  - [O] With car 3 slowed for the whole race the field stacks behind it: port2 has more
+    avoid/alongside switching and shorter overtakes than port1 (race>overtake 1.39 against
+    2.06 per car-minute). The row 2 rate comparison is therefore confounded twice: by the wrecks
+    and by the conveyor they keep in drop-back.
+- Open: the mistake half of row 12 (needs a driving player); the pre-go B/torque; whether the
+  participant place (vfunc +0x10) ranks retired cars by distance or last [I].
+
+## 4. Row 2: overtake
+
+[O] Behaviour transitions of the AI drivers from the go to the end (the post-finish behaviour is
+cruise):
+
+| Transition | Count |
+|---|---|
+| race>overtake | 173 |
+| overtake>alongside | 137 |
+| overtake>race | 132 |
+| alongside>overtake | 82 |
+| overtake>avoid | 72 |
+| cruise>overtake | 68 |
+| avoid>overtake | 67 |
+| alongside>race | 66 |
+| overtake>cruise | 51 |
+| avoid>alongside | 50 |
+| alongside>avoid | 46 |
+| alongside>cruise | 27 |
+| race>alongside | 22 |
+| recovery>cruise, cruise>recovery | 15 each |
+| recovery>race | 14 |
+| race>recovery | 13 |
+
+No block, draft or recover_tbone behaviour ran (their tests are absent or never fired).
+
+[O] One clean overtake (d1 at 40.6 s, race → overtake → race): state 1 (move to negative
+offset) for 0.8 s, the planned offset ramps −2.27 → −4.20 m in 0.5 s (≈ 3.9 m/s, the
+ovOffsetMergeFactor 4 of AI_OVERTAKING_RESEARCH §7.4) and then eases as the racing limit
+narrows; state 3 (clear, hold) for 1.3 s; state 1 again for one decision; then state 5 (no
+target, target id 0) for the rest of the 3 s minimum-fire time before race resumes. The
+cornering test (slot 15) fires during the second half.
+
+Port, same field, the same 64 car-minutes from the go (transitions per car-minute; time share):
+
+| | Original | Port |
+|---|---|---|
+| race>overtake | 2.67 | 2.06 |
+| overtake>race | 2.07 | 1.59 |
+| overtake>alongside | 1.54 | 1.17 |
+| alongside>overtake | 1.04 | 0.84 |
+| race>avoid | 0.14 | 0.31 |
+| alongside>recovery | 0.02 | 0.13 |
+| overtake share of time | 0.375 | 0.302 |
+| alongside share of time | 0.139 | 0.211 |
+| median overtake episode | 3.02 s | 3.01 s |
+
+- [O] The overtake structure matches. Episodes last the 3 s minimum fire time. They go
+  race → overtake → race or alongside, with the same pairs of transitions.
+- [O] The port overtakes about 23% less often and runs alongside more.
+- [I] This port run had a first-corner wreck: car 9 (d10) went three wide into the first corner at
+  46 m/s, hit the wall and a car, and retired from terminal damage 9 s after the go. It then stood
+  at (207, 363) for the rest of the race. Every lap the field slowed through that corner in
+  alongside (median 22.8 m/s on lap 2 against the original's 39.6 m/s).
+  - That inflates alongside and cuts overtakes. The rate gap is therefore not a confirmed AI
+    difference.
+  - Recheck it on a run without the wreck.
+- [O] Avoid and recovery episodes are short in both. Median avoid: 0.07 s in the original, 0.24 s
+  in the port. The original ends 58 of 128 avoid episodes within 0.05 s (one or two samples),
+  the port 17 of 96. The 90th percentiles are close (1.48 s and 0.85 s).
+  - [I] The difference sits in single-sample flicker of the avoid test, not in the episode
+    logic; it is left open.
+
+## 5. Row 10: recovery
+
+[O] 38 recovery activations, all recovery mode 2 (steer back, octant ≤ 3), at 26–64 m/s. None
+used the reverse modes 3/5, and recover_tbone never ran.
+
+| Tests at activation | Count |
+|---|---|
+| on_track not fired, nothing else | 35 |
+| on_track not fired, contacted_vehicle fired | 2 |
+| collided_obstruction fired (on track) | 1 |
+
+- [O] So 37 of 38 recoveries are off-track recoveries: recovery's score 0x78AB20 counts
+  `!on_track` once (score 11, above overtake 5 and alongside 8, below avoid 15). They repeat
+  at the same corners every lap: 11 at (−160, −480), 6 at (680, 440), 4 at (240, 280).
+- [O] **The parked player car.** Four recoveries fire 8–10 m from the stopped player car on
+  the start straight (d4 at 247 s, d2 at 362 s, d1 at 363 s, d5 at 367 s), at 42–52 m/s. The
+  car avoids it (avoid offset −1.5 → −3.5 m), drops its on_track test for one or two samples
+  while passing at the edge, takes recovery mode 2 for 0.05–0.1 s and goes on in alongside.
+  contacted_vehicle fires in two of them; the collided_obstruction test does not, and the
+  obstruction magnitude own+0x120 stays 0 for the whole race.
+- [O] **Wall.** The one obstruction recovery: d3 at 387 s, after the finish (cruise, on track,
+  cornering), at 37 m/s. It requests reverse (request +0xAF) at speed; d2 does the same at
+  426 s.
+
+Port, same field (recovery entries from the behaviour log):
+
+| Tests at activation | Count |
+|---|---|
+| off track only | 17 |
+| off track, contact | 4 |
+| obstruction, contact (on track) | 1 |
+| off track, obstruction, contact | 1 |
+| off track, obstruction | 1 |
+| spun, off track | 1 |
+
+- [O] 25 activations: 24 in mode 2 (steer back), one spun car in mode 1. No reverse mode ran.
+  The structure matches the original (off-track recoveries in mode 2).
+- [O] Where they happen differs:
+
+  | Corner (80 m cell) | Original | Port |
+  |---|---|---|
+  | (−160, −480) | 11 | 2 |
+  | (720, 480) | 6 | 0 |
+  | (400, 480) | 2 | 9 |
+  | (240, 400) | 2 | 8 |
+
+  - The cars pass (−160, −480) and (720, 480) at the same speed on both sides (39.4 against
+    40.1 m/s, 43.6 against 44.0).
+  - [I] The port's extra recoveries at (240, 400) and (400, 480) are cars passing the d10 wreck
+    of §4 at the edge of the track.
+  - Why the original's cars leave the track at (−160, −480) and the port's mostly do not stays
+    open. It may be the on_track test's edge polygon, or how close each side runs to the
+    kerb (row 10 left open).
+- [O] **Parked car.** Every pass of the parked reference car is in alongside on both sides
+  (4–8 m from it). The original's four one-sample recoveries next to it (on_track dropping at
+  the edge) do not occur in the port.
+- [O] **Wall.** The port's one wall-and-car recovery is d10's first-corner hit (obstruction and
+  contact, reverse requested after 0.02 s, then terminal damage). The original's one obstruction
+  recovery (d3 at 387 s, after the finish) also requested reverse at speed. The behaviour
+  matches; whether such a hit should retire the car is damage-model territory.
+
+## 6. Ported and open
+
+| Row | Result | Status |
+|---|---|---|
+| 15 standstill look-ahead | Matches: 5.00 m, per-slot heading error within 0.75°, sign by convention | closed |
+| 12 race manager | Manager stopped with the retired reference: **ported** (runs while any car races). Conveyor and lapping yield now run as in the original | conveyor/gate done; mistakes need a driving player |
+| 2 overtake | Episode structure and 3 s minimum match; rates confounded by the port's first-corner wreck | captured, rates open |
+| 10 recovery | Mode-2 off-track recoveries and the wall reverse request match in kind; off-track hotspots differ; no reverse mode 3/5 or recover_tbone in the original | partly captured |
+
+Follow-ups:
+- The port's Milan first corner: car 9 (d10) goes three wide at about 46 m/s into the wall on
+  both runs and retires on terminal damage (port2 also car 8). It confounds rows 2 and 10 and
+  is a first-corner topic (FIRST_CORNER_LIVE), not an AI-row finding.
+- Row 12 mistakes: a capture with a driving player (macro-driven or replayed input) on a route
+  with a `circuit` choreographer set.
+- Row 10: a capture that forces a wall stop at low speed (reverse modes 3/5) and a T-bone.

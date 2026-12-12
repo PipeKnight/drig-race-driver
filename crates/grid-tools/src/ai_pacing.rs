@@ -781,7 +781,7 @@ impl Field {
             place[car] = p;
         }
         let reference = self.records[self.reference].distance as f32;
-        if self.manager_on() && cars[self.reference].racing {
+        if self.manager_on() && manager_ticks(cars.iter().map(|c| c.racing)) {
             // 0x404B50 reset; A persists.
             for (i, r) in self.records.iter_mut().enumerate() {
                 if i != self.reference {
@@ -1253,6 +1253,15 @@ impl Field {
     }
 }
 
+/// Whether the race manager ticks this frame. 0x4093B0 checks only its enable
+/// byte and the race clock, never the reference (player) car: in the capture of
+/// 2026-12-12 the conveyor and lapping yield kept running after the parked player
+/// retired (docs/AI_LIVE_ROWS_2026_12.md section 3). The port has no separate
+/// race clock here, so it runs while any car races.
+fn manager_ticks(mut racing: impl Iterator<Item = bool>) -> bool {
+    racing.any(|r| r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1343,6 +1352,17 @@ mod tests {
         assert!(!faster_class(&le_mans, 5, 3, 0), "same class");
         assert!(!faster_class(&le_mans, 5, 4, 0), "slower class");
         assert!(!faster_class(&[0, 1, 2], 3, 1, 0), "not fully classed");
+    }
+
+    #[test]
+    fn manager_keeps_ticking_after_the_reference_retires() {
+        // Reference (car 11) retired, the field still racing.
+        let mut field = [true; 12];
+        field[11] = false;
+        assert!(manager_ticks(field.into_iter()));
+        assert!(manager_ticks([false, true].into_iter()));
+        assert!(!manager_ticks([false; 12].into_iter()), "nobody racing");
+        assert!(!manager_ticks(std::iter::empty()));
     }
 
     #[test]

@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1381](log/F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
+| [F1380](log/F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](log/F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
 | [F1378](log/F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
 | [F1377](log/F1377.md) | 2026-12-11 | Opponents no longer freeze while the warm-up outlasts the start hold |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1324](log/F1324.md) | 2026-12-11 | Record the armed Jarama cloth observer access violation |
 | [F1323](log/F1323.md) | 2026-12-11 | Match native exterior glass dust uploads to the high general texture bank |
 | [F1322](log/F1322.md) | 2026-12-11 | Improve the moving Lacetti fixture against the retained colour pose |
-| [F1321](log/F1321.md) | 2026-12-10 | Accumulate vehicle dirt from live wheel contacts |
-| [F1320](log/F1320.md) | 2026-12-11 | Recover the shared scenery ripple wind publisher |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
