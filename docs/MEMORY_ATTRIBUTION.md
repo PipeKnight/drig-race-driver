@@ -180,3 +180,71 @@ F1190 (exe CCC3EB6D45D7, before F1233 made Enhanced the default) measured Le Man
 - Owner decision: whether 8.5 GB on the largest track is acceptable for the Enhanced look,
   or whether a driver-level breakdown of the SSAO cost (for example with Nsight Graphics'
   memory view) should be queued.
+
+## 9. Address-space attribution and closure (13 December 2026)
+
+Claude Code, worktree revision cf3d2b764 (release build, unchanged source). Sections 2-5 split
+the heaps by tag but left "outside the heaps" (2.4-2.7 GB at t 10 s, most of the later growth)
+unexplained. This pass reads the race process from outside with `tools/proc_vmmap.py`: every
+committed region grouped by allocation, protection and owner, plus the resident bytes per
+region (`QueryWorkingSetEx`) and sampled strings from the largest private allocations. Runs:
+9000-tick AI races under `build_lock.ps1 -Gpu`, silent, snapshots at 12/25/45/70/100/140 s
+with the GPU Process Memory counters beside them. Evidence: `local/mem176b/` in the
+loving-elgamal worktree (`<run>/vm.txt`, `snap-*.json`, `stdout.log`).
+
+Committed / resident MB at t 140 s (resident was not measured in the first three runs):
+
+| Run | private | working set | heap segments | driver arenas | write-combined | other private | images | pipelines |
+|---|---|---|---|---|---|---|---|---|
+| Le Mans, Enhanced (run 1) | 8074 | 5461 | 2456 | 2047 | 2333 | 1164 | 675 | 693 |
+| Le Mans, Enhanced (run 2) | 7849 | 5163 | 2474 / 2390 | 1760 / 1512 | 2367 / 265 | 1172 / 1033 | 684 / 153 | 685 |
+| Le Mans, Enhanced, warm pipeline cache | 7976 | 5302 | 2501 / 2417 | 1890 / 1613 | 2350 / 270 | 1159 / 1026 | 684 / 167 | 701 |
+| Le Mans, Enhanced, no implicit layers, NVIDIA ICD only | 7640 | 5014 | 2445 / 2362 | 1674 / 1442 | 2344 / 266 | 1119 / 988 | 556 / 146 | 689 |
+| Le Mans, Enhanced, `--ao off` | 6873 | 4590 | 2426 / 2347 | 1130 / 1001 | 2111 / 267 | 1133 / 993 | 684 / 172 | 625 |
+| Le Mans, Baseline | 6092 | 3915 | 2209 | 713 | 2046 | 1051 | 684 | 418 |
+| series-gt1, Enhanced | 5927 | 3949 | 2010 | 1184 | 1766 | 897 | 684 | 622 |
+
+The four classes:
+
+1. **Heap segments** (private allocations reserving exactly 0xFD0000 bytes): the NT heap that
+   holds every Rust allocation (the plain build uses the System allocator). This is the
+   `heap_commit_mb` of sections 2-3; 97 % resident.
+2. **Write-combined regions** (`PAGE_READWRITE|PAGE_WRITECOMBINE`, mostly 32 MiB, some 64 and
+   128 MiB): CPU mappings of video-memory allocations. Their total follows the GPU counter
+   "dedicated usage" within 50 MB in every run (2294/2333, 1997/2046, 1718/1766). Only
+   about 270 MB of them is resident. They are charged to private bytes and the commit charge,
+   so private bytes overstate the RAM a race uses by about 2.1-2.4 GB.
+3. **Driver arenas** (1 GiB reservations committed step by step, a new one when the last
+   fills): about 85 % resident. Their sampled pages hold NVIDIA shader-compiler intermediate
+   code (`nv.glv.reconvergence.*`, `nv.glv.accesschain.*`, `llvm.nvvm.*`, LLVM ORC JIT
+   symbols, basic-block names) and hash-keyed tables. They are the memory of the Vulkan
+   driver's shader compiler (nvoglv64 / nvgpucomp64), not of wgpu or Bevy. Turning off the
+   implicit Vulkan layers (RTSS, overlays) and the Intel ICD changes nothing; a warm wgpu
+   pipeline cache (24 MB, `status=loaded`) does not shrink them either. They grow with the
+   pipeline count: 713 MB at 418 pipelines, 1.1-1.2 GB at about 625, 1.7-2.0 GB at about 690.
+   They keep growing slowly after the pipeline count stops (frame 2400), and the growth
+   slows down over time (run 2: +1089 MB from 12 to 25 s, +266 by 45 s, +139 by 70 s, +75 by
+   100 s, +23 by 140 s). This is the driver's background compilation reaching its high-water mark, not
+   a leak.
+4. **Other private** (1-4 MB allocations, about 1.1 GB, 88 % resident), DLL images (684 MB
+   committed, about 160 MB resident) and mapped files (31 MB).
+
+Conclusions:
+
+- **No leak.** wgpu allocations and object counts stay flat after the warm-up (allocated
+  1.41 GB, reserved 1.95 GB from frame 600 to 4800; buffers and bind groups only churn), the
+  heaps grow by about 450 MB over the race and level off (section 3), and the arenas follow
+  a slowing ramp.
+- **RAM in use is the working set**: 5.0-5.5 GB on Le Mans with Enhanced, 3.9 GB with
+  Baseline and 3.9 GB on series-gt1. That is within the owner's 6 GB for desktop RAM. The
+  7.6-8.1 GB of private bytes includes about 2.3 GB of mapped video memory that is not RAM.
+- **What the Enhanced cost is**: the extra pipelines (SSAO and the prepass variants it needs)
+  cost driver compiler memory (about 600 MB resident for `--ao off` against on) and about
+  250 MB of mapped video memory; the heaps differ little.
+- **No fix in this row.** Nothing in DRIG's API use grows without bound. The two levers left
+  are separate work: the gate's memory figure (row 280) and the pipeline count (row 281).
+
+The night gate's cap reads `PeakPageFileUsage`, the peak commit charge. That includes the
+write-combined mappings, so a race is held to 6144 MB of commit, not 6 GB of RAM. Commit still
+matters on this PC (commit about 62 of 64 GiB under parallel builds), so whether the gate should
+measure the working set, or both, is a choice for row 280.

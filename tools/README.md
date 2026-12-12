@@ -12,7 +12,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | File | What it does | Doc |
 |---|---|---|
 | [build_gate/expected.tsv](build_gate/expected.tsv) | Known failures of the build gate (tools/build_gate.ps1, tools/build_gate_nightly.ps1), reported as xfail. | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
-| [build_gate/gate_lib.ps1](build_gate/gate_lib.ps1) | Shared functions of the build gate (tools/build_gate.ps1, tools/build_gate_nightly.ps1; docs/TOOLCHAIN.md "Build gate"). |  |
+| [build_gate/gate_lib.ps1](build_gate/gate_lib.ps1) | Shared functions of the build gate (tools/build_gate.ps1, tools/build_gate_nightly.ps1; docs/TOOLCHAIN.md "Build gate"). | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | [build_gate/graphics-ultra.ini](build_gate/graphics-ultra.ini) | Build gate graphics-options smoke (tools/build_gate.ps1 stage 3, FIDELITY_BACKLOG row 92, docs/GRAPHICS_OPTIONS.md): settings/race.ini (Donington, the player and 11 AI … | [GRAPHICS_OPTIONS](../docs/GRAPHICS_OPTIONS.md) |
 | [build_gate/graphics-ultralow.ini](build_gate/graphics-ultralow.ini) | Build gate graphics-options smoke (tools/build_gate.ps1 stage 3, FIDELITY_BACKLOG row 92, docs/GRAPHICS_OPTIONS.md): settings/race.ini (Donington, the player and 11 AI … | [GRAPHICS_OPTIONS](../docs/GRAPHICS_OPTIONS.md) |
 | [build_gate/memory-race.ini](build_gate/memory-race.ini) | Build gate memory-growth race (tools/build_gate.ps1, docs/TOOLCHAIN.md "Build gate"): settings/race.ini (Donington, the player and 11 AI Lacettis from the back) with 12 … | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
@@ -628,6 +628,7 @@ description is the first header found. Rows with a single file are validators wi
 | phone_proxy_calibration | (no header comment) | [phone_proxy_calibration.json](phone_proxy_calibration.json) |  |
 | present_cars_check | Check that every opponent is drawn where the presentation poses it: `present_cars` lines of an interactive window run (F1377). | [present_cars_check.py](present_cars_check.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | probe_openal_backend | Measures the original 32-bit OpenAL backend (Creative router + wrap_oal, "Generic Software"): plays EFX low-pass (AL_LOWPASS_GAINHF) and AL_PITCH test signals and … | [probe_openal_backend.cpp](probe_openal_backend.cpp) | [AUDIO_RESEARCH](../docs/AUDIO_RESEARCH.md) |
+| proc_vmmap | Snapshot another process's committed address space by region type, owner module and allocation size (a VMMap-like attribution). | [proc_vmmap.py](proc_vmmap.py) | [FIDELITY_BACKLOG](../docs/FIDELITY_BACKLOG.md) |
 | progress_backfill | Backfill docs/progress/history.tsv: game code documented/ported/verified at past main commits. | [progress_backfill.py](progress_backfill.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_report | Measure DRIG progress (code, content, scenarios) and write docs/progress: JSON, badges, history, chart. | [progress_report.py](progress_report.py) | [PROGRESS](../docs/PROGRESS.md) |
 | progress_update | Measure DRIG progress on a fresh origin/main and push the new figures, badges and history chart. | [progress_update.ps1](progress_update.ps1) | [PROGRESS](../docs/PROGRESS.md) |

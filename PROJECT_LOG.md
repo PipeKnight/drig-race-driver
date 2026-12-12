@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
 | [F1409](log/F1409.md) | 2026-12-13 | Per-race AI start seed |
 | [F1408](log/F1408.md) | 2026-12-12 | Row 95: the crash replay no longer loops; held replay frames and AI engine mutes |
 | [F1407](log/F1407.md) | 2026-12-12 | Start formation: original grid lateral offsets ported |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 | [F1352](log/F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 | [F1351](log/F1351.md) | 2026-12-10 | Route_7 drift: same field, same wheel forces; drift refusal skips an unwritten line; renumbered doc mentions |
-| [F1350](log/F1350.md) | 2026-12-11 | Retire released D drive worktrees and verify cold archives |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
