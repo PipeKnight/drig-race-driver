@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1397](log/F1397.md) | 2026-12-12 | Owner listen test 4 verdict and the crash clip rebuilt from his input log |
 | [F1396](log/F1396.md) | 2026-12-12 | Washington track rows 102, 108, 109: rechecked, kerb-lip audit |
 | [F1395](log/F1395.md) | 2026-12-12 | Bench diagnostics reach the hosted race |
 | [F1394](log/F1394.md) | 2026-12-12 | Rows 152 and 153 rechecked without a build |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1340](log/F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |
 | [F1339](log/F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
 | [F1338](log/F1338.md) | 2026-12-11 | Retry geometric cockpit ownership and verify the glass daylight gate |
-| [F1337](log/F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

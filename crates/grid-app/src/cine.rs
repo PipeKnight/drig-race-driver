@@ -6,14 +6,18 @@
 //! variable is set; never part of play.
 //!
 //! Script lines (`#` comments):
-//! - `inputs PATH`: a grid-app log; its segment 0 `drive_input` records.
+//! - `inputs PATH [SEGMENT]`: a grid-app log; its `drive_input` records of
+//!   SEGMENT (default 0). A later segment (after R) starts from the same
+//!   state as a fresh start, so its race replays from the start too.
 //! - `frames DIR`: new directory for `00000.png`...
 //! - `window FROM TO`: the ticks whose frames are saved.
 //! - `key TICK MODE X Y Z LX LY LZ SPEED`: camera keyframe. MODE `abs` puts
 //!   the eye at world X Y Z, `rel` at the player car's position plus X Y Z
-//!   (world axes); the camera looks at the car plus LX LY LZ. SPEED is
-//!   simulation time per output time (0.25 = quarter speed). Between keys the
-//!   eye, look offset and speed blend with a smoothstep.
+//!   (world axes); the camera looks at the car plus LX LY LZ. `game` leaves
+//!   the game's own view (the saved camera, such as head-cam) until the next
+//!   key, which then cuts in; its X..LZ are ignored. SPEED is simulation time
+//!   per output time (0.25 = quarter speed). Between keys the eye, look offset
+//!   and speed blend with a smoothstep.
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -26,6 +30,8 @@ use std::{path::PathBuf, time::Duration};
 struct Key {
     tick: f32,
     relative: bool,
+    /// The game's own camera stays (`game` mode).
+    game: bool,
     eye: Vec3,
     look: Vec3,
     speed: f32,
@@ -54,14 +60,21 @@ impl Cine {
         for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.first().copied() {
-                Some("inputs") => controls = read_inputs(w.get(1).ok_or("inputs PATH")?)?,
+                Some("inputs") => {
+                    let segment = w.get(2).map_or(Ok(0), |s| s.parse())?;
+                    controls = read_inputs(w.get(1).ok_or("inputs PATH [SEGMENT]")?, segment)?;
+                }
                 Some("frames") => directory = Some(PathBuf::from(w.get(1).ok_or("frames DIR")?)),
                 Some("window") if w.len() == 3 => window = Some((w[1].parse()?, w[2].parse()?)),
                 Some("key") if w.len() == 10 => {
                     let n: Vec<f32> = w[3..].iter().map(|v| v.parse()).collect::<Result<_, _>>()?;
+                    if !matches!(w[2], "abs" | "rel" | "game") {
+                        return Err(format!("GRID_CINE: key mode {:?} is not abs, rel or game", w[2]).into());
+                    }
                     keys.push(Key {
                         tick: w[1].parse()?,
                         relative: w[2] == "rel",
+                        game: w[2] == "game",
                         eye: Vec3::new(n[0], n[1], n[2]),
                         look: Vec3::new(n[3], n[4], n[5]),
                         speed: n[6],
@@ -96,10 +109,16 @@ impl Cine {
         }))
     }
 
-    /// The logged player controls of `tick` (the last record at or before it).
+    /// The logged player controls of `tick` (the last record at or before it; past the
+    /// last record the player still holds it, as in the race and in `grid-soak replay-log`).
     pub fn controls(&self, tick: u64) -> Option<Controls> {
         let index = usize::try_from(tick.checked_sub(1)?).ok()?;
-        Some(self.controls.get(index).copied().unwrap_or_default())
+        Some(self.controls.get(index).or(self.controls.last()).copied().unwrap_or_default())
+    }
+
+    /// Whether the key in force at fractional tick `t` keeps the game's view.
+    fn game_view(&self, t: f32) -> bool {
+        self.keys.iter().rev().find(|k| k.tick <= t).unwrap_or(&self.keys[0]).game
     }
 
     /// Camera key blended at fractional tick `t`.
@@ -120,10 +139,11 @@ impl Cine {
     }
 }
 
-fn read_inputs(path: &str) -> Result<Vec<Controls>, Box<dyn std::error::Error>> {
+fn read_inputs(path: &str, segment: u32) -> Result<Vec<Controls>, Box<dyn std::error::Error>> {
+    let prefix = format!("drive_input version=1 segment={segment} ");
     let mut records: Vec<(u64, Controls)> = Vec::new();
     for line in grid_formats::game_fs::read_to_string(path)?.lines() {
-        let Some(rest) = line.strip_prefix("drive_input version=1 segment=0 ") else {
+        let Some(rest) = line.strip_prefix(prefix.as_str()) else {
             continue;
         };
         let field = |name: &str| {
@@ -191,8 +211,10 @@ pub fn shoot(
     let car = pose.w_axis.truncate();
     // The drawn pose is one tick behind the simulation (F729).
     let t = driving.runtime.ticks as f32 - 1. + fixed.overstep_fraction();
-    let (eye, look, _) = cine.at(t, car);
-    **camera = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    if !cine.game_view(t) {
+        let (eye, look, _) = cine.at(t, car);
+        **camera = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    }
     let (from, to) = cine.window;
     let tick = driving.runtime.ticks;
     let Some(target) = &capture.target else {
@@ -235,13 +257,17 @@ mod tests {
         std::fs::write(
             &log,
             "drive_input version=1 segment=0 tick=1 throttle=0 brake=0 steering=0 handbrake=true shift=- hold=1\n\
-             drive_input version=1 segment=0 tick=4 throttle=1 brake=0 steering=-1 handbrake=false shift=- hold=0\n",
+             drive_input version=1 segment=0 tick=4 throttle=1 brake=0 steering=-1 handbrake=false shift=- hold=0\n\
+             drive_input version=1 segment=1 tick=1 throttle=0 brake=1 steering=0 handbrake=false shift=- hold=0\n\
+             drive_input version=1 segment=1 tick=2 throttle=0 brake=0 steering=1 handbrake=false shift=- hold=0\n",
         )
         .unwrap();
-        let controls = read_inputs(log.to_str().unwrap()).unwrap();
+        let later = read_inputs(log.to_str().unwrap(), 1).unwrap();
+        assert!(later.len() == 2 && later[0].brake == 1. && later[1].steering == 1.);
+        let controls = read_inputs(log.to_str().unwrap(), 0).unwrap();
         assert_eq!(controls.len(), 4);
         assert!(controls[2].handbrake && controls[3].throttle == 1. && controls[3].steering == -1.);
-        let key = |tick, speed| Key { tick, relative: true, eye: Vec3::X * tick, look: Vec3::ZERO, speed };
+        let key = |tick, speed| Key { tick, relative: true, game: false, eye: Vec3::X * tick, look: Vec3::ZERO, speed };
         let cine = Cine {
             controls,
             keys: vec![key(0., 1.), key(10., 0.25)],
@@ -252,9 +278,11 @@ mod tests {
             requested: 0,
             reported: false,
         };
-        assert_eq!(cine.controls(5).unwrap().throttle, 0.); // past the log: released
+        assert_eq!(cine.controls(5).unwrap().steering, -1.); // past the log: still held
         let (eye, _, speed) = cine.at(5., Vec3::Y);
         assert!((eye - Vec3::new(5., 1., 0.)).length() < 1e-5 && (speed - 0.625).abs() < 1e-6);
+        let game = Cine { keys: vec![Key { game: true, ..key(0., 1.) }, key(10., 1.)], ..cine };
+        assert!(game.game_view(-1.) && game.game_view(9.9) && !game.game_view(10.));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
