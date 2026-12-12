@@ -1744,6 +1744,17 @@ fn scene_app(
             );
         }
     }
+    let drift_gp_start = windowed && !cfg!(target_os = "android") && from_menu
+        && career_result.is_none() && drift_format == Some(Format::DriftGrandPrix);
+    let drift_stage = driving.as_ref().filter(|_| drift_gp_start).and_then(|driving| {
+        race_start::drift_stage::prepare(
+            &root, &route, &driving.runtime, (&mut car, &mut field, &lod),
+            series_seed(profile.series_seed),
+        ).unwrap_or_else(|error| {
+            warn!("Drift GP stage unavailable for {}: {error}", route.path());
+            None
+        })
+    });
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     if let Some(design) = &profile.team_livery {
@@ -2010,8 +2021,15 @@ fn scene_app(
         let no_intro_discipline = offline_grid && from_menu && career_result.is_none()
             && (drift_format == Some(Format::DriftBattle) || demolition);
         let touge_intro = offline_grid && pro_touge;
-        if standard_grid || no_intro_discipline || touge_intro {
-            let reveal = driving.opponents.as_ref()
+        if standard_grid || no_intro_discipline || touge_intro || drift_gp_start {
+            let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
+                route: &route,
+                track: driving.runtime.track(),
+                cars: 2,
+                player_slot: 0,
+                focus_car: None,
+                intro: race_start::Intro::DriftGp(&stage.markers),
+            }).or_else(|| driving.opponents.as_ref()
                 .filter(|_| touge_intro || career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {
                     let cars = field.multi.cars.len();
@@ -2024,12 +2042,15 @@ fn scene_app(
                     };
                     race_start::Grid {
                         route: &route, track: driving.runtime.track(), cars, player_slot, focus_car,
-                        pro_touge: touge_intro,
+                        intro: if touge_intro { race_start::Intro::ProTouge } else { race_start::Intro::Grid },
                     }
-                });
+                }));
             if let Err(error) = race_start::install(&mut app, &root, reveal) {
                 warn!("Grid presentation unavailable; starting with the route's countdown: {error}");
             }
+        }
+        if let Some(stage) = drift_stage {
+            app.insert_resource(stage);
         }
         // Diagnostics prop_script=TEMPLATE:INDEX with --drive-ticks: authored
         // validation drive into a breakable route prop.

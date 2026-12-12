@@ -120,6 +120,79 @@ pub fn read_slot(tree: &Tree<'_>, name: &[u8], subroute: u8) -> Result<Marker> {
     read_marker(tree, slot_node(tree, name, subroute)?)
 }
 
+/// Read the Drift GP stage's player and rival markers in slot order.
+///
+/// The intro requests type 5 on subroute 0, falling back to standing type
+/// 1 on any subroute (0x914560). Dimensions are the maximum body width and
+/// length of the loaded cars (0x90CE60), in the native grid's units.
+pub fn drift_intro_pair(tree: &Tree<'_>, dimensions: [f32; 2]) -> Result<[Marker; 2]> {
+    let groups = tree.nodes.iter().enumerate().rev().filter_map(|(index, _)| {
+        let name = std::str::from_utf8(tree.string(index, b"id").ok()?).ok()?;
+        if !scene_node(tree, index) || !name.contains("grid") {
+            return None;
+        }
+        let (_, suffix) = name.split_once('_')?;
+        let (kind, _) = [
+            (1, "start_standing"),
+            (2, "start_rolling"),
+            (3, "start_test_drive"),
+            (4, "start_midnight_touge"),
+            (5, "drift_intro"),
+            (1, "start"),
+            (6, "retirement"),
+        ]
+        .into_iter()
+        .find(|&(_, token)| suffix.contains(token))?;
+        let subroute = suffix
+            .split_once("subroute_")
+            .and_then(|(_, tail)| tail.split('_').next()?.parse::<i32>().ok())
+            .unwrap_or(0);
+        let [width, length] = suffix
+            .split_once("size_")
+            .and_then(|(_, tail)| tail.split_once('x'))
+            .map_or([0.; 2], |(width, length)| {
+                [
+                    width.parse::<f32>().unwrap_or(0.),
+                    length.split('_').next().unwrap_or("").parse::<f32>().unwrap_or(0.),
+                ]
+            });
+        let dw = width - dimensions[0];
+        let dl = length - dimensions[1];
+        let excess = dw + dl;
+        let score = if dw > 0. && dl > 0. && excess < 10000. {
+            (0, excess)
+        } else {
+            (1, -(width + length))
+        };
+        Some((index, kind, subroute, score))
+    });
+    let select = |kind, subroute: Option<i32>| {
+        groups
+            .clone()
+            .filter(|&(_, ty, route, _)| ty == kind && subroute.is_none_or(|n| n == route))
+            .reduce(|best, next| if next.3 < best.3 { next } else { best })
+            .map(|(index, ..)| index)
+    };
+    let Some(group) = select(5, Some(0)).or_else(|| select(1, None)) else {
+        return fail(0, "drift intro grid missing");
+    };
+    let slot = |number| {
+        let child = tree.nodes[group].children.iter().copied().rev().find(|&index| {
+            scene_node(tree, index)
+                && tree.string(index, b"id").ok()
+                    .and_then(|name| std::str::from_utf8(name).ok())
+                    .and_then(|name| name.strip_prefix("slot_"))
+                    .and_then(|tail| tail.split('_').next()?.parse::<u32>().ok())
+                    == Some(number)
+        });
+        match child {
+            Some(child) => read_marker(tree, child),
+            None => fail(group, "drift intro grid slot missing"),
+        }
+    };
+    Ok([slot(0)?, slot(1)?])
+}
+
 fn slot_node(tree: &Tree<'_>, name: &[u8], subroute: u8) -> Result<usize> {
     let mut named = named_nodes(tree, name);
     if let Some(selected) = named.next() {

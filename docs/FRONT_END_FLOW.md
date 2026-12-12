@@ -919,7 +919,15 @@ decision and start lights.
   with both slots. `0x913630` selects the smallest excess above the loaded
   field's maximum body width and length, or the largest group if none fits;
   shipped race packages have only one matching group for this request.
-  The port still needs the staged rival and handoff.
+  Race Day uses the free-race field's last rival with its model and livery.
+  Both cars use the shared wheel-contact placement for the intro. The
+  stage gives the player a temporary rendered pose and keeps the rival
+  outside the live solo field. The first handoff frame restores the
+  player's standing-grid view and hides the staged rival. Pause Restart
+  joins the common pan/head-cam countdown without staging the pair again.
+  The [hosted checks](../log/F1385.md)
+  cover the two-car Long Beach pool and eight-car Okutama pool, with both
+  saved camera branches and a restart in each window.
 - **Pro Touge:** `0x57AC40` routes the first round through intro audio and
   the drift PPS chain, then the drift scene. The second runs the common
   intro audio and an immediate overlay-off, then joins the usual handoff.

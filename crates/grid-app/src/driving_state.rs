@@ -19,13 +19,15 @@ pub(crate) struct ShownPoses {
     /// Fixed steps run, a tick or not (a step that does not advance stops the
     /// drawn motion: pause, a stopped simulation).
     pub(crate) steps: u64,
+    /// Alternate display pose during the staged Drift GP intro.
+    pub(crate) stage: Option<Mat4>,
 }
 
 impl Default for ShownPoses {
     /// Without `shown_alpha` (captures, headless runs, tests) the last tick
     /// is drawn.
     fn default() -> Self {
-        Self { previous: Vec::new(), alpha: 1., steps: 0 }
+        Self { previous: Vec::new(), alpha: 1., steps: 0, stage: None }
     }
 }
 
@@ -159,6 +161,9 @@ impl Driving {
     /// Drawn on the car's model frame ([`camera::drawn_frame`]): the physics
     /// pose turned by the chassis matrix of the latest tick.
     pub(crate) fn shown_pose(&self, car: usize) -> Option<Mat4> {
+        if car == 0 && let Some(stage) = self.shown.stage {
+            return Some(stage);
+        }
         let now = Mat4::from_cols_array(&self.pose_of(car)?);
         let pose = match self.shown.previous.get(car) {
             Some(previous) => between_poses(Mat4::from_cols_array(previous), now, self.shown.alpha),

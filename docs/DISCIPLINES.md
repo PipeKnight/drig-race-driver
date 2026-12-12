@@ -850,7 +850,11 @@ pre-results scene, or on the grid) was not traced.
   run 1–3 laps [D]).
 - `grid-opponent-race --discipline drift_grand_prix` runs one car (an AI drift driver with the
   drift_battle config stands in for the player, AUTHORED) and estimates the rivals.
-- Not ported: rounds, the pre-results scene and intros, parked rival cars.
+- Race Day's intro stages a car from the virtual field and draws the
+  player alongside it; both poses are released before the normal solo
+  start. See [the start flow](FRONT_END_FLOW.md#race-day-first).
+  The scored-pair results cinematic, intro speech and full effects are
+  separate from this start.
 
 **Cars and setups (F783) [D, static].** The free-race `drift_gp` pool holds the same seven
 drift cars as `drift_battle` (cor, imp, mop, gto, s15, rx7, soa), and `Free_Drift` the same seven;

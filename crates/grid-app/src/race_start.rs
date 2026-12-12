@@ -1,7 +1,8 @@
 //! The grid presentation before the route's start-light countdown.
 
 mod reveal;
-pub(crate) use reveal::Grid;
+pub(crate) mod drift_stage;
+pub(crate) use reveal::{Grid, Intro};
 
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
@@ -154,7 +155,8 @@ struct Source {
     hud_on: f32,
     pan: Pan,
     reveal: Option<reveal::Reveal>,
-    pro_touge: bool,
+    scripted_intro: bool,
+    staged_pair: bool,
 }
 
 impl Source {
@@ -179,7 +181,8 @@ impl Source {
         let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
         let tree = pssg::read_tree(&bytes)?;
         let scene = osd::read_scene(&tree)?;
-        let pro_touge = grid.as_ref().is_some_and(|grid| grid.pro_touge);
+        let scripted_intro = grid.as_ref().is_some_and(|grid| grid.intro.scripted());
+        let staged_pair = grid.as_ref().is_some_and(|grid| matches!(grid.intro, Intro::DriftGp(_)));
         let reveal = grid.and_then(|grid| {
             let route = grid.route;
             match reveal::Reveal::load(root, grid, &states, &tree, &scene) {
@@ -202,7 +205,8 @@ impl Source {
             hud_on: seconds(attribute(pan, "osd_on_time"))?,
             pan: Pan::read(&tree, &scene)?,
             reveal,
-            pro_touge,
+            scripted_intro,
+            staged_pair,
         })
     }
 }
@@ -247,6 +251,11 @@ impl Presentation {
         self.segment == 0 && self.source.reveal.is_some()
     }
 
+    fn uses_drift_stage(&self) -> bool {
+        self.source.staged_pair && self.reveals()
+            && matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach)
+    }
+
     fn reset(&mut self, segment: u64) {
         self.phase = Phase::Waiting;
         self.elapsed = 0.;
@@ -275,6 +284,7 @@ impl Presentation {
         let elapsed = match self.phase {
             Phase::Waiting | Phase::Prepare => 0.,
             Phase::Reveal => self.elapsed,
+            Phase::Handoff(_) if self.source.staged_pair => return None,
             Phase::Approach | Phase::Handoff(_) => return Some(reveal.approach_shot(&self.approach)),
             _ => return None,
         };
@@ -307,7 +317,7 @@ impl Presentation {
             return;
         }
         let next_view = if head_cam { Phase::PreLights } else { Phase::Pan };
-        let handoff = if self.source.pro_touge { Phase::Handoff(2) } else { next_view };
+        let handoff = if self.source.scripted_intro { Phase::Handoff(2) } else { next_view };
         if self.phase == Phase::Waiting {
             self.phase = Phase::Prepare;
         } else if let Phase::Handoff(frames) = self.phase {
@@ -347,20 +357,24 @@ pub(crate) fn install(
     reveal_grid: Option<Grid<'_>>,
 ) -> Result<(), Box<dyn Error>> {
     let source = Source::load(root, reveal_grid)?;
+    let staged_pair = source.staged_pair;
     app.insert_resource(Presentation::new(source))
         .add_systems(PreUpdate, advance);
+    if staged_pair {
+        app.add_systems(PreUpdate, drift_stage::show_rival.after(advance));
+    }
     crate::transition::borders(app);
     Ok(())
 }
 
 fn advance(
     time: Res<Time<Real>>,
-    driving: Res<crate::Driving>,
+    mut driving: ResMut<crate::Driving>,
     trial: Res<crate::time_trial::Trial>,
-    cameras: Option<Res<crate::camera::Cameras>>,
-    fade: Option<Res<crate::transition::Fade>>,
+    (cameras, fade): (Option<Res<crate::camera::Cameras>>, Option<Res<crate::transition::Fade>>),
     mut borders: ResMut<crate::transition::Borders>,
     mut presentation: ResMut<Presentation>,
+    stage: Option<Res<drift_stage::Stage>>,
 ) {
     if presentation.segment != driving.segment {
         presentation.reset(driving.segment);
@@ -397,6 +411,13 @@ fn advance(
     let scene = (ready && matches!(before, Phase::Reveal | Phase::Approach))
         .then(|| (driving.runtime.track(), focus));
     presentation.advance(time.delta_secs().min(0.1), ready, head_cam, scene);
+    let stage_pose = stage.filter(|_| presentation.uses_drift_stage()).map(|stage| stage.player_pose);
+    if driving.shown.stage.is_some() && stage_pose.is_none() {
+        log_line!("race_start_drift_stage event=restored segment={} tick={}", driving.segment, driving.runtime.ticks);
+    }
+    if driving.shown.stage != stage_pose {
+        driving.shown.stage = stage_pose;
+    }
     if !was_focusing && presentation.approach.focusing() && let Some(car) = focus_car {
         log_line!("race_start_presentation segment={} focus={} tick={}", driving.segment, car, driving.runtime.ticks);
     }
@@ -520,7 +541,7 @@ mod tests {
                     cars: 2,
                     player_slot,
                     focus_car: None,
-                    pro_touge: true,
+                    intro: Intro::ProTouge,
                 })).unwrap();
                 let reveal = source.reveal.as_ref().unwrap();
                 let duration = reveal.duration;
@@ -579,6 +600,62 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn drift_gp_releases_the_pair_before_the_common_start() {
+        use grid_tools::{route::Route, track::Track};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (path, head_cam) in [
+            ("usa/long_beach/route_1", false),
+            ("japan/okutama/route_2", true),
+            ("europe/donington/route_0", false), // standing-grid fallback
+        ] {
+            let route = Route::new(&format!("tracks/{path}")).unwrap();
+            let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let tree = pssg::read_tree(&bytes).unwrap();
+            let pair = grid_formats::grid::drift_intro_pair(&tree, [2.4, 6.]).unwrap();
+            let source = Source::load(&root, Some(Grid {
+                route: &route,
+                track: &track,
+                cars: 2,
+                player_slot: 0,
+                focus_car: None,
+                intro: Intro::DriftGp(&pair),
+            })).unwrap();
+            let duration = source.reveal.as_ref().unwrap().duration;
+            let mut p = Presentation::new(source);
+            assert!(p.uses_drift_stage());
+            let opening = p.reveal_shot().unwrap();
+            p.advance(0., true, head_cam, None);
+            p.advance(0.1, true, head_cam, None);
+            p.advance(duration, true, head_cam, None);
+            for _ in 0..50 {
+                p.advance(0.1, true, head_cam, None);
+            }
+            assert!(p.uses_drift_stage());
+            assert!(p.reveal_shot().unwrap().eye.distance(opening.eye) > 1., "{path}");
+            for _ in 0..30 {
+                if p.phase == Phase::Approach {
+                    p.advance(0.1, true, head_cam, None);
+                }
+            }
+            assert_eq!(p.phase, Phase::Handoff(2));
+            assert!(!p.uses_drift_stage() && p.reveal_shot().is_none());
+            p.advance(0.1, true, head_cam, None);
+            assert_eq!(p.phase, Phase::Handoff(1));
+            p.advance(0.1, true, head_cam, None);
+            assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
+
+            p.reset(1);
+            assert!(!p.uses_drift_stage() && p.reveal_shot().is_none());
+            p.advance(0., true, head_cam, None);
+            p.advance(0.1, true, head_cam, None);
+            assert_eq!(p.phase, Phase::Handoff(2));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn race_start_places_the_shipped_reveal_then_hands_off_to_the_saved_view() {
         use grid_tools::{route::Route, track::Track};
 
@@ -599,7 +676,7 @@ mod tests {
             let route = Route::new(&format!("tracks/{path}")).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let mut p = Presentation::new(Source::load(&root, Some(reveal::Grid {
-                route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot), pro_touge: false,
+                 route: &route, track: &track, cars, player_slot: 0, focus_car: Some(focus_slot), intro: Intro::Grid,
             })).unwrap());
             let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let tree = pssg::read_tree(&grids).unwrap();

@@ -207,6 +207,30 @@ const PLACED_WORDS: [std::ops::Range<usize>; 3] = [
     0x190 / 4..0x230 / 4,
 ];
 
+fn grounded_grid_pose(
+    track: &Track,
+    owner: &[u32],
+    marker: &grid::Marker,
+    front_extent: f32,
+    cache: &mut rectangle_cull::Cache,
+) -> Result<[f32; 16], Error> {
+    let center = spawn::reference_front_aligned_center(marker.corners, front_extent, 0.)?;
+    let heading = std::array::from_fn(|i| marker.corners[0][i] - marker.corners[2][i]);
+    Ok(spawn::align_with_normalization(
+        center,
+        heading,
+        placement_wheels(owner),
+        spawn::Normalization::ReferenceSse,
+        |x, z, upper, lower| {
+            Ok(track
+                .query([x, upper, z, 1.], [x, lower, z, 1.], cache)?
+                .hit
+                .map(|hit| upper - (upper - lower) * hit.contact.fraction))
+        },
+    )?
+    .matrix())
+}
+
 /// Copy the words a re-placement wrote from `placed` into `body`.
 pub(crate) fn apply_placement(
     body: &mut grid_world::contact_groups::Body,
@@ -475,22 +499,8 @@ impl Runtime {
         let marker = grid::read_slot(&markers, slot.as_bytes(), route.subroute())?;
         let shape = car_collision::read(&ned)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
-        let center = spawn::reference_front_aligned_center(marker.corners, front_extent, 0.)?;
-        let heading = std::array::from_fn(|i| marker.corners[0][i] - marker.corners[2][i]);
         let mut cache = rectangle_cull::Cache::default();
-        let pose = spawn::align_with_normalization(
-            center,
-            heading,
-            placement_wheels(&owner),
-            spawn::Normalization::ReferenceSse,
-            |x, z, upper, lower| {
-                Ok(track
-                    .query([x, upper, z, 1.], [x, lower, z, 1.], &mut cache)?
-                    .hit
-                    .map(|h| upper - (upper - lower) * h.contact.fraction))
-            },
-        )?
-        .matrix();
+        let pose = grounded_grid_pose(&track, &owner, &marker, front_extent, &mut cache)?;
         owner[0x15e0 / 4..0x1620 / 4].copy_from_slice(&pose.map(f32::to_bits));
         let bridge = vehicle_bridge::calculate(
             &vehicle_bridge::State {
@@ -1671,6 +1681,14 @@ impl Runtime {
             front: self.hull.max[2],
             rear: self.hull.min[2],
         }
+    }
+
+    /// The normal ground-aligned starting pose at an alternate marker,
+    /// without moving the live race car.
+    pub fn grid_pose(&self, marker: &grid::Marker) -> Result<[f32; 16], Error> {
+        let owner = &self.state.car.owner.vehicle;
+        let front_extent = self.hull.max[2] + f32::from_bits(owner[0x1638 / 4]);
+        grounded_grid_pose(&self.track, owner, marker, front_extent, &mut rectangle_cull::Cache::default())
     }
     pub fn ai_extents(&self) -> crate::ai_driver::Extents {
         crate::ai_driver::Extents::from_vehicle(self.hull, &self.state.car.owner.vehicle)

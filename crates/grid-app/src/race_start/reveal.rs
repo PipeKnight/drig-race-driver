@@ -14,7 +14,20 @@ pub(crate) struct Grid<'a> {
     pub cars: usize,
     pub player_slot: usize,
     pub focus_car: Option<usize>,
-    pub pro_touge: bool,
+    pub intro: Intro<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Intro<'a> {
+    Grid,
+    ProTouge,
+    DriftGp(&'a [grid::Marker; 2]),
+}
+
+impl Intro<'_> {
+    pub(super) fn scripted(&self) -> bool {
+        !matches!(self, Self::Grid)
+    }
 }
 
 pub(super) struct Reveal {
@@ -64,7 +77,8 @@ impl Reveal {
         scene: &osd::Scene<'_>,
     ) -> Result<Self, Box<dyn Error>> {
         let route = grid.route;
-        let state = if grid.pro_touge { "race_intro_drift" } else { "race_intro" };
+        let scripted = grid.intro.scripted();
+        let state = if scripted { "race_intro_drift" } else { "race_intro" };
         let intro = states
             .elements
             .iter()
@@ -74,7 +88,7 @@ impl Reveal {
         let doc = common.document();
         let route_id = route.path().rsplit('/').next().unwrap();
         let layout = doc.elements.iter().find(|node| {
-            !grid.pro_touge
+            !scripted
                 && node.name == "route"
                 && attribute(node, "id") == Some(route_id)
                 && node.parent.is_some_and(|parent| {
@@ -110,7 +124,7 @@ impl Reveal {
                 })
                 .ok_or_else(|| format!("intro camera node {name:?} missing"))
         };
-        let (glyph, dolly, instance) = if grid.pro_touge {
+        let (glyph, dolly, instance) = if scripted {
             ("drift_gp", "drift_gp_dolly", "drift_gp_cam")
         } else {
             (authored_glyph.unwrap_or("straight"),
@@ -143,7 +157,7 @@ impl Reveal {
         let (animation, opening) = animations
             .into_iter()
             .find_map(|animation| {
-                let event = if grid.pro_touge {
+                let event = if scripted {
                     // The Haruna-specific cue is for Midnight's discipline or
                     // direction state, not the first Pro round (0x5A2950).
                     animation.event("drift_intro_reveal")
@@ -154,7 +168,7 @@ impl Reveal {
             })
             .ok_or("intro_reveal event missing")?;
         let approach = animation
-            .event(if grid.pro_touge { "drift_intro" } else { "race_intro" })
+            .event(if scripted { "drift_intro" } else { "race_intro" })
             .ok_or("race_intro event missing")?;
         let channel = |semantic| {
             animation
@@ -170,7 +184,7 @@ impl Reveal {
                 .ok_or("intro dolly channel missing")
         };
         let start = animation.default_frame;
-        let duration = if grid.pro_touge {
+        let duration = if scripted {
             cue_time(opening, start, "reveal_end")?
         } else {
             opening.seconds(start)
@@ -198,7 +212,7 @@ impl Reveal {
             Some(car) => car - usize::from(car <= grid.player_slot),
         };
         let mut movement = vec![channel(osd::Semantic::Translation)?, channel(osd::Semantic::Rotation)?];
-        let motion = if grid.pro_touge {
+        let motion = if scripted {
             movement.push(channel(osd::Semantic::Scale)?);
             // The authored end cue arms the pre-fade hold (0x59D79E).
             // This takes the no-busy-voice path; the cue player and its
@@ -223,7 +237,7 @@ impl Reveal {
             approach: approach.clone(),
             start,
             approach_start,
-            lock_height: !grid.pro_touge && cues.contains(&"lock_camera_height"),
+            lock_height: !scripted && cues.contains(&"lock_camera_height"),
             duration,
             approach_duration,
             parent,
@@ -429,31 +443,32 @@ fn grid_basis(
     if grid.cars < 2 {
         return Err("reveal requires a front row".into());
     }
-    if grid.pro_touge && (grid.cars != 2 || grid.player_slot >= 2) {
+    if matches!(grid.intro, Intro::ProTouge) && (grid.cars != 2 || grid.player_slot >= 2) {
         return Err("Pro Touge reveal requires two occupied grid slots".into());
     }
     let offset = |key| scalar(intro, key).map(|value| value * 0.01);
-    let bytes = read(root.join(grid.route.file("grids.pssg")))?;
-    let tree = pssg::read_tree(&bytes)?;
-    let marker = |slot| {
-        grid::read_slot(
-            &tree,
-            format!("slot_{slot:02}").as_bytes(),
-            grid.route.subroute(),
-        )
+    let pair_basis = |player: &grid::Marker, rival: &grid::Marker| -> Result<_, Box<dyn Error>> {
+        // 0x5986F0: the first record is the player's occupied slot, then the rival.
+        let [a0, b0, c0] = player.corners.map(Vec3::from_array);
+        let [a1, _, c1] = rival.corners.map(Vec3::from_array);
+        Ok((b0.midpoint(a1), (b0 - a0 + c0).midpoint(c1) + Vec3::Y * offset("target_vertical_offset")?))
     };
-    let (origin, aim) = if grid.pro_touge {
-        // 0x5986F0: the first record is the player's occupied slot, then
-        // the other car. Both stay on the already selected standing grid.
-        let other_slot = 1 - grid.player_slot;
-        let [a0, b0, c0] = marker(grid.player_slot)?.corners.map(Vec3::from_array);
-        let [a1, _, c1] = marker(other_slot)?.corners.map(Vec3::from_array);
-        (b0.midpoint(a1), (b0 - a0 + c0).midpoint(c1) + Vec3::Y * offset("target_vertical_offset")?)
+    let (origin, aim) = if let Intro::DriftGp([player, rival]) = grid.intro {
+        pair_basis(player, rival)?
     } else {
-        let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
-        let [a1, b1, c1] = marker(1)?.corners.map(Vec3::from_array);
-        let [_, _, last_c] = marker(grid.cars - 1)?.corners.map(Vec3::from_array);
-        (a0.midpoint(b1), (b1 - a1 + c1).midpoint(last_c))
+        let bytes = read(root.join(grid.route.file("grids.pssg")))?;
+        let tree = pssg::read_tree(&bytes)?;
+        let marker = |slot| {
+            grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
+        };
+        if matches!(grid.intro, Intro::ProTouge) {
+            pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
+        } else {
+            let [a0, _, _] = marker(0)?.corners.map(Vec3::from_array);
+            let [a1, b1, c1] = marker(1)?.corners.map(Vec3::from_array);
+            let [_, _, last_c] = marker(grid.cars - 1)?.corners.map(Vec3::from_array);
+            (a0.midpoint(b1), (b1 - a1 + c1).midpoint(last_c))
+        }
     };
     let forward = (aim - origin)
         .try_normalize()
@@ -475,7 +490,7 @@ fn grid_basis(
         )?
         .hit
         .ok_or("reveal grid camera has no ground hit")?;
-    let up_factor = if grid.pro_touge { 1. } else { up.y };
+    let up_factor = if grid.intro.scripted() { 1. } else { up.y };
     eye.y = hit.contact.fraction * (2. * reach) - reach + offset("scene_upwards_offset")? * up_factor;
     Ok(Mat4::from_cols(
         right.extend(0.),
@@ -507,7 +522,7 @@ mod tests {
                     cars: 12,
                     player_slot: 0,
                     focus_car: None,
-                    pro_touge: false,
+                    intro: Intro::Grid,
                 }),
             )
             .unwrap();

@@ -1032,7 +1032,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0058ABC0	state_next_race_enter	func	crates/grid-app/src/flashback.rs:411 grid-app::flashback	docs/FLASHBACK.md:50 ; docs/FIDELITY_BACKLOG.md:124	F795 F794	[D]		0x6AA200, from 0x6AF7C0 and `StateNextRace` 0x58ABC0) and the race
 0x0058AC70		label	not ported	docs/AI_CHOREOGRAPHER_PORT.md:37	F439 G130	[V]		inside 0x0058ABC0; setup (caller 0x58AC70 → 0x6AF7C0) copies it and reads desc+0x84 as `available_flashbacks`
 0x0058B380	PauseWorld_Load	func	not ported	docs/RACE_HUD.md:830	F1072	[D]	backwards_offset	not a function entry in the master analysis; package's `Anim!96` flies both between the pause screens (the loader 0x58B380 and update 0x583E10
-0x0058B460	drift_gp_select_staged_rival	func	not ported	docs/FRONT_END_FLOW.md:914	F1367	[D]		Passes the last encountered non-player event driver reference to the staging routine.
+0x0058B460	drift_gp_select_staged_rival	func	crates/grid-app/src/race_start/drift_stage.rs grid-app::race_start::drift_stage::prepare	docs/FRONT_END_FLOW.md:914	F1367	[D]		Passes the last encountered non-player event driver reference to the staging routine.
 0x0058B990	post_race_set_replay_camera_load	func	crates/grid-app/src/post_race/stats_camera.rs:1 grid-app::post_race::stats_camera	docs/RACE_HUD.md:1055	F1379	[D]		StatePostRaceSetReplayCamera loader: reads only camera_name (+0x54); timeDelay comes from the base loader 0x479EC0; fade_on_time is not read
 0x0058BAF0	borders	func	crates/grid-tools/src/crowd_audio.rs:493 grid-tools::crowd_audio (in tick)	docs/AUDIO_RESEARCH.md:2058 ; docs/SCREEN_FLOW.md:36	F784 F779 F673	[O]		(0x58BAF0); the port has no intro, so the first tick outside Intro.
 0x0058BF40	set_race_intro_distance_cues	func	not ported	docs/FRONT_END_FLOW.md:454	F1070	[D]		(`0x597FB0`) continue separately. `0x58BF40` converts the input position to centimetres
@@ -1152,7 +1152,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005C42C0	achievement_manager_ctor	func		docs/re/ACHIEVEMENTS_RE.md:16		[D]		Builds the achievement object (0x108 bytes), kept at app+0x2280.
 0x005C47B0	event_end_achievements	func		docs/re/ACHIEVEMENTS_RE.md:37		[D]		When an event ends. Gentleman Driver (index 0x23): the event was won a
 0x005C5000		label	not ported	docs/AI_CHOREOGRAPHER_PORT.md:68				inside 0x005C47B0; | Catch-up (catchup.xml, 0x90A000–0x917000, race manager 0x5C5000) | Engine torque factor per AI from its gap to the player, clamped 0.1–2.0, written to engi...
-0x005C54D0	stage_drift_gp_pair	func	not ported	docs/FRONT_END_FLOW.md:914	F1367	[D]		Selects type 5 and places the local player and matching loaded rival in slots 0 and 1.
+0x005C54D0	stage_drift_gp_pair	func	crates/grid-app/src/race_start/drift_stage.rs grid-app::race_start::drift_stage::prepare	docs/FRONT_END_FLOW.md:914	F1367	[D]		Selects type 5 and places the local player and matching loaded rival in slots 0 and 1.
 0x005C5B50		func	crates/grid-tools/src/ai_pacing.rs:632 grid-tools::ai_pacing (in tick)	docs/AI_MISTAKES_PACING_RESEARCH.md:84		[V]		Catch-up (0x911590) and application (0x5C5B50, 0x408710).
 0x005C63C0		func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:69				| 4 | 1 | 1 | 1 | Automatic option, AI packet reset value (0x7EF820), race restart (5C63C0/5F8940/60DB40/A0A370) |
 0x005C6B90	park_reference_update	func	crates/grid-tools/src/dynamic_props.rs:1652 grid-tools::dynamic_props::park_reference	docs/BODY_SLEEPING.md:176	F548 F546	[D]	park_reference	The parking reference for a step (5C6B90 -> AD7D60 each frame): the

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1385](F1385.md) | 2026-12-12 | Stage and restore the Race Day Drift GP intro pair |
 | [F1384](F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
 | [F1383](F1383.md) | 2026-12-11 | Row 168: what a Bevy device reset would need |
 | [F1382](F1382.md) | 2026-12-11 | Row 86: Linux run of the real install and the libm comparison |

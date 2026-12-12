@@ -65,7 +65,7 @@ pub(crate) fn setup(
     adapter: Res<bevy::render::renderer::RenderAdapterInfo>,
     device: Res<bevy::render::renderer::RenderDevice>,
     driving: Option<Res<Driving>>,
-    field: Res<Field>,
+    (field, intro_stage): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>),
     lighting: (
         Res<graphics::Settings>,
         Option<Res<shadow_layout::TrackWorldFar>>,
@@ -95,6 +95,15 @@ pub(crate) fn setup(
         _ => BTreeMap::new(),
     };
     let (graphics, track_range, render_adapter) = lighting;
+    let rival = intro_stage.as_ref().map(|stage| {
+        let parent = commands.spawn((
+            Name::new("Drift GP staged rival"),
+            race_start::drift_stage::Rival,
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        )).id();
+        (stage.rival_model, parent)
+    });
     let ordered_samples = graphics.type2_motion_scale().is_some()
         && matches!(graphics.anti_aliasing, 1 | 2)
         && !matches!(graphics.reflection_mode, 1 | 2)
@@ -377,6 +386,7 @@ pub(crate) fn setup(
         } else { None };
         if source_material.is_some() { source_coverage_parts += 1; }
         let model = part_model(&part.material);
+        let stage_parent = rival.filter(|&(index, _)| Some(index) == model).map(|(_, parent)| parent);
         let interior = part.material.starts_with("car0/interior/");
         let cockpit_surface = cockpit_surfaces.get(&part.material)
             .filter(|_| part.mesh.contains_attribute(track_surface::SOURCE_BINORMAL));
@@ -402,7 +412,7 @@ pub(crate) fn setup(
                 || d.opponents
                     .as_ref()
                     .is_some_and(|o| o.multi.cars.iter().any(|c| c.deformation_enabled))
-        }) && model.is_some()
+        }) && model.is_some() && stage_parent.is_none()
             && part.wheel.is_none()
             && part.material.split_once('/').map(|x| x.1) != Some("Aerials")
             && (!interior || follows_exterior);
@@ -459,7 +469,7 @@ pub(crate) fn setup(
             } else {
                 mesh
             };
-            let moving = driving.is_some() && model.is_some();
+            let moving = driving.is_some() && model.is_some() && stage_parent.is_none();
             let transform = if moving {
                 let runtime = &driving.as_ref().unwrap().runtime;
                 let motion = part
@@ -472,7 +482,7 @@ pub(crate) fn setup(
             let player_deforms = driving
                 .as_ref()
                 .is_some_and(|d| d.runtime.deformation_enabled);
-            let mut entity = if player_part {
+            let mut entity = if player_part || stage_parent.is_some() {
                 Some(commands.spawn((
                     Name::new(part.name.clone()),
                     Mesh3d(mesh.clone()),
@@ -482,6 +492,9 @@ pub(crate) fn setup(
             } else {
                 None
             };
+            if let Some(parent) = stage_parent && let Some(entity) = &mut entity {
+                entity.insert(ChildOf(parent));
+            }
             if let Some(cloth) = &mut cloth
                 && let Some(entity) = &mut entity
                 && cloth.bind(&part.name, mesh.clone(), entity.id())
@@ -560,7 +573,7 @@ pub(crate) fn setup(
             if let (Some(entity), Some(optics)) = (&mut entity, &optics) {
                 entity.insert(optics.clone());
             }
-            if graphics.lamp_signals != lamp_signals::Mode::Off
+            if graphics.lamp_signals != lamp_signals::Mode::Off && stage_parent.is_none()
                 && let Some(entity) = &mut entity
                 && let Some(section) = lamp_section.clone()
             {
