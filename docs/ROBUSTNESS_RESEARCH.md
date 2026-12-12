@@ -638,6 +638,22 @@ buffers held in caches. Until a reset covers all of them, `crates/grid-app/src/g
   the next device maintain, though, and the first smoke run showed what that does: the
   frame-split mapping panicked first, the hook did not know of the loss yet, and Bevy exited with 1.
 
+### Second loss (F1372, row 189, checked 12 December 2026)
+
+**Observed [V].** One of twelve Enhanced Le Mans memory runs of F1372 (11 December 2026) lost its
+device at t 150 s while another session's grid-app shared the GPU. The log has the L03 signature:
+"Caught DeviceLost", a Compute Task Pool panic at wgpu-29.0.4 `wgpu_core.rs:2253` ("Buffer with
+'' label is invalid") and exit code 1. That binary was built from 679dc3b05, before the
+`gpu_loss.rs` commit 068b4535e, so it had no exit path.
+
+**Current code [V].** `GRID_SIMULATE_DEVICE_LOST=1500` on Enhanced Le Mans 24 with a build that
+contains 068b4535e prints `gpu_device_lost reason=Unknown … exit_code=30`, then the same panic,
+which the hook ends with the one line and code 30. A real loss reaches the callback even earlier:
+wgpu-core's `handle_hal_error` calls `Device::lose`, which calls it at once [D].
+
+**Left open.** Something still maps a buffer after the loss is recorded (backlog row 191). The
+exit is clean, but the reset below needs every mapping to stop after a loss.
+
 ### What a reset would need (11 December 2026)
 
 This is a source survey of the vendored Bevy 0.19.1 (`third_party/bevy_render`, `bevy_pbr`,
@@ -749,7 +765,7 @@ work. On its own it is not a full reset. It needs four pieces in the port:
 - A unit test that a cache built under generation 1 rebuilds under generation 2.
 
 **Cost and priority.** This is several days of work in vendored and port code. In months of
-nightlies, one device loss has been seen (F1146). Until the reset exists, exit code 30 with its
+nightlies, two device losses have been seen (F1146, F1372). Until the reset exists, exit code 30 with its
 one line is the safe behaviour. The recovery itself has no original fixed-function equivalent to
 port, so its fidelity is the D3D9 behaviour above: the game skips frames while the device is lost
 and continues after the reset.
