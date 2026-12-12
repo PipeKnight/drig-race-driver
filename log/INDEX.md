@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1392](F1392.md) | 2026-12-12 | APK v2 and v3 signature check; site mirrors the README player text (L13, L16) |
 | [F1391](F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |
 | [F1390](F1390.md) | 2026-12-12 | Row 92: the original's PC graphics options |
 | [F1389](F1389.md) | 2026-12-12 | Phone GPU regression: crowd coverage replay skipped on the mobile base |

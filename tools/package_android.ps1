@@ -115,6 +115,13 @@ $cert = ($verify | Select-String -Pattern 'Signer #1 certificate SHA-256 digest:
 $schemes = (@($verify | Select-String -Pattern 'Verified using (v[0-9.]+) scheme.*: true' | ForEach-Object { $_.Matches[0].Groups[1].Value }) -join ',')
 if (-not $cert) { Remove-Item -LiteralPath $tmp -Force; Fail 'no signer certificate in apksigner verify' }
 if ($verify -match 'CN=Android Debug') { Remove-Item -LiteralPath $tmp -Force; Fail 'signed with the Android debug certificate' }
+# Both schemes are in the APK. apksigner verify checks only what the APK's own minSdk (31) needs,
+# so it reports v3 true and v2 false; a second verify as for Android 7-8.1 (API 24-27, before v3)
+# checks the v2 block (docs/ANDROID.md "Signing", leftover audit L13).
+if (-not ($verify -match 'Verified using v3 scheme.*: true')) { Remove-Item -LiteralPath $tmp -Force; Fail 'apksigner verify reports no valid v3 signature' }
+$verifyV2 = @(& $apksigner verify --verbose --min-sdk-version 24 --max-sdk-version 27 $tmp)
+if ($LASTEXITCODE -ne 0 -or -not ($verifyV2 -match 'Verified using v2 scheme.*: true')) { Remove-Item -LiteralPath $tmp -Force; Fail 'apksigner verify --min-sdk-version 24 --max-sdk-version 27 reports no valid v2 signature' }
+$schemes = 'v2,v3'
 
 $pin = Join-Path $root 'android\release-signing-cert.txt'
 $pinNote = 'pinned'

@@ -15,7 +15,14 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
 
 ## Progress {#progress}
 
-{{< doc "docs/PROGRESS.md" >}} measures how far DRIG is from the original game, in the style of other decompilation projects, and keeps a dated history. Game code is counted by the share of the original executable's game code that is documented, ported to Rust and verified against the original; code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are left out of the denominator.
+{{< doc "docs/PROGRESS.md" >}} measures how far DRIG is from the original game, in the style of other decompilation projects, and keeps a dated history:
+
+- **Game code documented, ported and verified**: the share of the original executable's game code (by bytes, and by function count) that is documented, ported to Rust and verified against the original. Code that Bevy and the Rust readers replace (renderer, platform layer, file I/O) and third-party libraries are counted separately and left out of the denominator.
+- **Content working**: the share of the original routes, cars, race formats, disciplines and game modes that work in DRIG.
+- **Gameplay scenarios passed**: the share of the fixed gameplay scenario suite that passes.
+- **Engine code matched**: the share of the Neon engine library's code that compiles byte for byte like the original.
+
+Engine code is measured with objdiff on the Neon library (3,959 functions, about 1 MB of code, [report and scope](https://github.com/PipeKnight/drig-race-driver/blob/main/docs/re/OBJDIFF_PILOT.md#published-report)): hand-written C++ is rebuilt with the original compiler and compared with the original bytes. It covers only that library, not the whole executable, and DRIG's Rust code does not use it. Content and gameplay scenarios are measured since 2026-11-30 and engine code since 2026-12-07; game code goes back to 2026-10-06.
 
 {{< progress >}}
 
@@ -44,20 +51,23 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | System | File |
 | --- | --- |
 | Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
+| RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ({{< doc "docs/RECOMPLAUNCHER.md" >}}) |
 | Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
-| Android | experimental arm64 build; see {{< doc "docs/ANDROID.md" >}} |
+| Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see {{< doc "docs/ANDROID.md" >}} |
 
-**What you need:** a legally purchased copy of Race Driver: GRID (2008) for PC, for example from Steam, and one of:
+**What you need:** a legally purchased Steam or GOG copy of Race Driver: GRID (2008) for PC, and one of:
 
 - Windows 10 or 11 with a reasonably modern GPU;
 - Linux on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, SteamOS 3 or newer) and a working Vulkan driver. So far it was tested only in WSLg on Windows 11, not on native Linux hardware;
 - macOS on Apple Silicon;
 - an arm64 phone with Android 12 or newer (experimental).
 
-No game data is included. DRIG looks for your copy in your Steam libraries. If it is somewhere else, start DRIG with `--game-root "D:\Games\GRID"` (any path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
+No game data is included. On desktop DRIG checks your Steam libraries first and can also find a registered GOG installation on Windows. To choose GOG when both editions are installed, or to use a manually copied game folder, start DRIG with `--game-root "D:\Games\GRID"` (using your actual path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
 Put the program in a folder you can write to. DRIG keeps your settings, records, replays and the log in a `DRIG-data` folder next to it. To update, replace the program file; `DRIG-data` stays.
+
+On Android, the game files come from your own Steam or supported GOG copy: copy your GRID folder to the phone (for example to `Documents/GRID`), install the APK, start DRIG and choose that folder; the app copies the files it needs (about 830 MB) once. A newer release APK installs over the old one and keeps the imported files.
 
 The builds are not signed by Microsoft or notarized by Apple, so the system may warn you the first time:
 
@@ -65,6 +75,10 @@ The builds are not signed by Microsoft or notarized by Apple, so the system may 
 - macOS Gatekeeper: if it refuses to open the app, open System Settings, Privacy & Security, and click "Open Anyway".
 
 Each release's notes list what was tested on each system. `SHA256SUMS.txt` in the release lets you check your download. Found a problem? Open an [issue](https://github.com/PipeKnight/drig-race-driver/issues) and attach the run log from `DRIG-data/playtest/`, your GPU, CPU, driver version and resolution, and the event, track and car.
+
+### Mods {#mods}
+
+Files placed in a `mods` folder next to your settings (one subfolder per mod, holding files under the game's own relative paths, for example `cars/lac/livery_00/textures_high/lac_tex_high_00.pssg`) are used instead of the installed game's files. A mod whose folder holds a `drig-mod.ini` with `liveries = extra` adds its car liveries as extra choices in the event menu and keeps the originals. DRIG only reads what you put there; it does not download or point to mods. Layout, priority and per-platform folders: {{< doc "docs/MODS.md" >}}.
 
 ## Support DRIG {#support}
 

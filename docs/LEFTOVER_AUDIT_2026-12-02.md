@@ -71,10 +71,10 @@ Size: S up to a few hours, M up to a day or two, L more.
 
 | ID | Leftover | Source | Who | Size | Status |
 |---|---|---|---|---|---|
-| L13 | APKs get only a v3 signature, although v2 is passed and ANDROID.md says v2 and v3 | F1016, F1030 | agent | S | open |
+| L13 | APKs get only a v3 signature, although v2 is passed and ANDROID.md says v2 and v3 | F1016, F1030 | agent | S | done (F1392): both blocks were always signed; plain `apksigner verify` checks only what minSdk 31 needs (v3). package_android.ps1 now also verifies v2 as for API 24-27 and fails without both |
 | L14 | No Mac zip for RecompLauncher | RECOMPLAUNCHER.md | agent (Mac agent) | S | open |
 | L15 | Mods: Android import picker for mods; merged directory listings | F1011 | agent | M | open |
-| L16 | The README player text changed after F1005 is not mirrored to `site/content/*/_index.md` | F1008 | agent | S | open |
+| L16 | The README player text changed after F1005 is not mirrored to `site/content/*/_index.md` | F1008 | agent | S | done (F1392): EN and RU pages; README unchanged |
 | L17 | RecompLauncher standard gaps: big-picture mode with controller menus, pad button icons, exit codes for a missing game, achievements, a graphics minimum | F1012 | owner picks, then agent | M | open |
 
 ### Career (bundle C)
