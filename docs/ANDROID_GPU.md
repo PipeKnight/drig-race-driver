@@ -541,3 +541,50 @@ Confirmation (p21, F987, APK 2fde6a80 built from main after F967, cool ABAB, `-P
 mirror off the head-cam GPU median is 16.1 ms against 23.2 ms with `GRID_MIRROR=512x128`, so the mirror cost 7.1 ms,
 a little more than the 6.5 ms estimated before. Head-cam FPS rose from 34.5 to 42.0 and its 33–50 ms frames fell from
 22.0 to 2.8 %; whole runs 41.7 → 43.9 FPS. The log lines confirm both arms (`cockpit_mirror off glass=3`).
+
+## 11. The December GPU regression (2026-12-12)
+
+Phone bench runs at 4f0f9559 (F1375) took twice the GPU time of the 2026-11-25 and 2026-11-27 logs (52 against
+17–22 ms per frame). The extra time was in `g_transp`, which spans every main-pass system after the opaque pass
+(`frame_split.rs`), and partly in `g_pre`.
+
+Cause. `crowd_pairs.rs`, added by ff3a9d95b on 2026-12-07 ("Integrate owner-accepted ordinary graphics"), runs
+when the main view has no MSAA, no deferred prepass and no temporal jitter, which describes the mobile base. It
+replays the whole Opaque3d and AlphaMask3d phases twice more into its own Rgba16Float and Depth32Float targets,
+then adds two full-screen resolve and merge passes, so the crowd cards get two-sample edges. On a tiled GPU this
+roughly triples the main pass. The desktop with MSAA never runs it.
+
+Measured on Donington (Xiaomi 13 Ultra, bundled profile APK e11e6a879 plus this change, 200 s, `-PerfTest ''`,
+1026x480, starts at 33–37 °C). A is the mobile base, with the skip. B is the same with the replay on
+(`GRID_PERF_TEST=crowd_pairs`, so the log prints `crowd_paired_coverage`):
+
+| arm | runs | GPU median ms | `g_transp` | `g_pre` | `g_opaque` | median FPS |
+|---|---|---|---|---|---|---|
+| A (skip) | r1, r3, r6 | 22.0 / 23.7 / 22.4 | 2.1–2.2 | 4.3–4.5 | 13.5–13.7 | 31.6 / 29.6 / 30.0 |
+| B (replay) | r5, r7 | 57.2 / 50.7 | 35.9 / 31.3 | 4.9 / 4.1 | 14.4 / 12.4 | 16.5 / 18.3 |
+
+Runs r2 and r4 were meant as B, but ran with the skip. The bench wrote the word to bench.ini, and the Android
+start ignores it (see the follow-up below). They count as two more A runs: 23.8 and 23.4 ms.
+
+Fix. `perf_test::Switches::MOBILE` now has `no_crowd_pairs`, and `crowd_pairs::SKIP` makes `draw` a no-op. The
+word `crowd_pairs` gives the replay back. The desktop base (NORMAL) and `lean` keep it. The phone's crowd edges
+fall back to the single-sample edges of the main pass. A matched 3x crop of the grandstand's top edge
+(`local/gpu-regress/shots/crowd-edge-A-vs-B.png`, frames about a metre apart) shows no difference visible by eye:
+at 480 rows the upscale blur dominates the edge.
+
+Remainder against 2026-11-27 (31a276ca: GPU 17.4, `g_pre` 0.8, `g_transp` 0.8, `g_post` 0.1): about 5 ms, almost
+all from 23712781e (2026-12-09, "Enable source Type2 postprocessing in ordinary races"). On the phone, the Type2
+grade gives the main view HDR and a `MotionVectorPrepass` for the source motion blur:
+- "early prepass": about 0.7 ms, 1.2 M fragments;
+- `bin_unpacking`: up 0.36 → 2.0 ms;
+- `g_post`: up 0.1 → 0.7;
+- `main_transmissive_pass_3d`: a new 0.2.
+
+This is an owner-accepted look feature, not a defect. Not measured: the phone without motion blur (no motion
+prepass) or without Type2. That needs a perf word first, because the grade is chosen at start.
+
+Follow-up. On Android `[diagnostics] perf_test` from bench.ini is ignored. The front end initialises
+`settings::DIAGNOSTICS` (a `OnceLock`) before the bench settings are read, so `DIAGNOSTICS.set` in
+settings.rs fails silently. Only `-SetEnv GRID_PERF_TEST=...` reaches the game. Bench runs that relied on
+`-PerfTest` words may have measured the mobile base only. When this order began has not been checked; check a run's
+`perf_test` label line before trusting its arm.

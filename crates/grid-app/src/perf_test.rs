@@ -13,7 +13,7 @@
 //! The mobile preset's render profile is built from the same switches
 //! ([`PerfTest::base`], [`base_for`]): with `mobile::enabled()` every start
 //! begins at [`Switches::MOBILE`], `lean` with single-threaded schedules
-//! (F928, F972; owner 2026-11-25: the phone may show less detail and a worse
+//! and no crowd coverage replay (F928, F972; owner 2026-11-25: the phone may show less detail and a worse
 //! picture), and the screen's or the setting's words add to it; the word
 //! `full` starts from [`Switches::NORMAL`] instead, and `main_multi` and
 //! `render_multi` drop the executor switches, for A/B runs. The desktop base is NORMAL, so the desktop picture is unchanged.
@@ -116,6 +116,13 @@ pub struct Switches {
     /// the CPU and, from API 35, the GPU governor see the missed budget
     /// (docs/ANDROID_GPU.md section 10). No effect elsewhere.
     pub adpf: bool,
+    /// The spectators' two-lane coverage replay (`crowd_pairs.rs`) is
+    /// skipped. Without MSAA it draws the opaque and cutout phases twice more
+    /// and adds two full-screen resolves: on the phone 51-57 against 22-24
+    /// GPU ms per frame (F1389); the
+    /// crowd cards then keep one sample's edges. With MSAA on the replay does
+    /// not run anyway.
+    pub no_crowd_pairs: bool,
 }
 
 impl Switches {
@@ -145,6 +152,7 @@ impl Switches {
         self.tiny_shadows |= other.tiny_shadows;
         self.tonemap |= other.tonemap;
         self.adpf |= other.adpf;
+        self.no_crowd_pairs |= other.no_crowd_pairs;
         if other.render_rows != 0 {
             self.render_rows = other.render_rows;
         }
@@ -194,6 +202,7 @@ impl Switches {
         tiny_shadows: false,
         tonemap: false,
         adpf: false,
+        no_crowd_pairs: false,
     };
     /// `no_reflections`: what every reflection costs, apart from the other
     /// cuts: no car overlay, no dynamic cube face, no camera environment map.
@@ -218,7 +227,10 @@ impl Switches {
     /// FPS median 39 -> 42, p10 32 -> 38, main 22.3 -> 20.6 ms, render
     /// 21.9 -> 19.1 ms, docs/ANDROID_CPU.md 5). The words `main_multi` and
     /// `render_multi` give a schedule its multi-threaded executor back.
-    pub const MOBILE: Self = Self { main_single: true, render_single: true, ..Self::LEAN };
+    /// It also skips the crowd coverage replay (`no_crowd_pairs`; the word
+    /// `crowd_pairs` gives it back).
+    pub const MOBILE: Self =
+        Self { main_single: true, render_single: true, no_crowd_pairs: true, ..Self::LEAN };
     pub const ALL_OFF: Self = Self {
         shadows: true,
         foliage: true,
@@ -273,6 +285,7 @@ impl Switches {
             (self.hard_shadows, "hard_shadows"),
             (self.tiny_shadows, "tiny_shadows"),
             (self.adpf, "adpf"),
+            (self.no_crowd_pairs, "no_crowd_pairs"),
             (self.main_single, "main_single"),
             (self.render_single, "render_single"),
         ] {
@@ -400,6 +413,8 @@ pub fn apply_words(test: &mut PerfTest, value: &str) {
             // The off arms of the mobile base's executor switches (F972).
             "main_multi" => test.base.main_single = false,
             "render_multi" => test.base.render_single = false,
+            // The mobile base's crowd coverage replay back on (phone A/B).
+            "crowd_pairs" => test.base.no_crowd_pairs = false,
             "shadows" => s.shadows = true,
             "foliage" => s.foliage = true,
             "ground" => s.ground = true,
@@ -424,6 +439,7 @@ pub fn apply_words(test: &mut PerfTest, value: &str) {
             "tiny_shadows" => s.tiny_shadows = true,
             "tonemap" => s.tonemap = true,
             "adpf" => s.adpf = true,
+            "no_crowd_pairs" => s.no_crowd_pairs = true,
             // CPU placement words (cpu_place.rs reads them itself).
             w if crate::cpu_place::is_word(w) => {}
             "lean" => s.add(Switches::LEAN),
@@ -795,6 +811,7 @@ fn apply(
 ) {
     let s = test.active();
     test.frames += 1;
+    crate::crowd_pairs::SKIP.store(s.no_crowd_pairs, std::sync::atomic::Ordering::Relaxed);
     // New entities (a lost wheel, late assets) follow the switches too.
     if test.applied == Some(s) && !test.frames.is_multiple_of(60) {
         return;
@@ -1183,7 +1200,10 @@ mod tests {
     fn mobile_base_is_lean_and_words_add_to_it() {
         assert_eq!(base_for(false), Switches::NORMAL);
         assert_eq!(base_for(true), Switches::MOBILE);
-        assert_eq!(Switches { main_single: false, render_single: false, ..Switches::MOBILE }, Switches::LEAN);
+        assert_eq!(
+            Switches { main_single: false, render_single: false, no_crowd_pairs: false, ..Switches::MOBILE },
+            Switches::LEAN
+        );
         let mut test = PerfTest { base: base_for(true), ..default() };
         test.switches.hud = true;
         test.switches.render_rows = 360;
@@ -1208,12 +1228,27 @@ mod tests {
         apply_words(&mut test, "main_multi");
         assert!(!test.active().main_single && test.active().render_single);
         apply_words(&mut test, " render_multi ");
-        assert_eq!(test.active(), Switches::LEAN);
+        assert_eq!(test.active(), Switches { no_crowd_pairs: true, ..Switches::LEAN });
         let mut desktop = PerfTest { base: base_for(false), ..default() };
         apply_words(&mut desktop, "main_multi,render_multi");
         assert_eq!(desktop.active(), Switches::NORMAL);
         apply_words(&mut desktop, "main_single");
         assert!(desktop.active().main_single);
+    }
+
+    /// The mobile base skips the crowd coverage replay; the word
+    /// `crowd_pairs` gives it back, and the desktop base never skips it.
+    #[test]
+    fn crowd_pairs_word_clears_the_mobile_skip() {
+        let mut test = PerfTest { base: base_for(true), ..default() };
+        assert!(test.active().no_crowd_pairs);
+        assert!(test.active().label().contains("+no_crowd_pairs+"), "{}", test.active().label());
+        apply_words(&mut test, "crowd_pairs");
+        assert!(!test.active().no_crowd_pairs && test.active().msaa_off);
+        let mut desktop = PerfTest { base: base_for(false), ..default() };
+        assert!(!desktop.active().no_crowd_pairs);
+        apply_words(&mut desktop, "no_crowd_pairs");
+        assert!(desktop.active().no_crowd_pairs);
     }
 
     /// `cullNNN` keeps the stronger (smaller) factor and names it.

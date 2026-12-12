@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1389](F1389.md) | 2026-12-12 | Phone GPU regression: crowd coverage replay skipped on the mobile base |
 | [F1388](F1388.md) | 2026-12-12 | Linux CI: case lookups return the on-disk spelling |
 | [F1387](F1387.md) | 2026-12-12 | Career carry-over of an owned car's dirt (row 144) |
 | [F1386](F1386.md) | 2026-12-12 | Milan first corner: car 9's three-wide loss is formation, not an AI rule |

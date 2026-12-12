@@ -32,6 +32,11 @@ const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const DRAW_SAMPLE: TextureUsages =
     TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
+/// Set by the `no_crowd_pairs` perf switch (`perf_test.rs`, in the mobile
+/// base): [`draw`] does nothing, so the crowd cards keep the single-sample
+/// edges of the main pass.
+pub(crate) static SKIP: AtomicBool = AtomicBool::new(false);
+
 #[derive(Resource)]
 struct Pipeline {
     resolve: CachedRenderPipelineId,
@@ -319,7 +324,8 @@ fn draw(
     let view_entity = view.entity();
     let (view, camera, target, depth, msaa) = view.into_inner();
     let extent = target.main_texture().size();
-    if *msaa != Msaa::Off
+    if SKIP.load(Ordering::Relaxed)
+        || *msaa != Msaa::Off
         || world
             .get::<MainPassZeroAlphaMaterial>(view_entity)
             .is_none()

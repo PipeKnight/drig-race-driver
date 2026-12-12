@@ -95,6 +95,7 @@ effects/weather_fx.xml
 forcefeedback/carsetup.xml
 forcefeedback/devicesetup.xml
 forcefeedback/effectsetup.xml
+frontend/b_garage.pssg
 frontend/b_garage_01.pssg
 frontend/b_persistent.pssg
 frontend/fe_DLC_0.pssg
