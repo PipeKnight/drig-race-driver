@@ -467,7 +467,25 @@ pub(crate) fn install_systems(app: &mut App, banks: Vec<Option<Arc<EngineBank>>>
         .init_resource::<ListenerMotion>()
         .add_systems(Startup, start)
         .add_systems(FixedUpdate, publish.after(super::drive_tick))
-        .add_systems(Update, (listener_motion, mix_mode, update).chain().after(super::drive_present).after(super::replay::control));
+        .add_systems(
+            Update,
+            (listener_motion, mix_mode, update).chain().in_set(Hear).after(super::drive_present).after(super::replay::control),
+        );
+    order_hearing(app);
+}
+/// The Update systems that place the viewer camera for this frame: the live shot
+/// (`drive_present`) and a replay's shot over it (`replay::frame_camera`).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PlaceView;
+/// The Update systems that hear from the viewer camera (`Listening`): after [`PlaceView`]. One
+/// that ran between the live shot and a replay's shot heard the replay from the live camera,
+/// where the live car stopped, so the replayed player engine fell past its cut distance and
+/// went silent at each replay loop (F1378).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Hear;
+/// Orders [`Hear`] after [`PlaceView`]; every plugin with a [`Hear`] system calls it.
+pub(crate) fn order_hearing(app: &mut App) {
+    app.configure_sets(Update, Hear.after(PlaceView));
 }
 /// The camera listener's motion (0x43F570): the camera's displacement over the frame divided
 /// by the frame time, kept only below `audio_mix::LISTENER_JUMP` (8 m).
@@ -488,9 +506,9 @@ fn listener_motion(
     motion.last = Some(at);
 }
 
-/// The camera as drawn this frame: drive_present writes the root ViewerCamera's `Transform`
-/// before the audio systems run, while its `GlobalTransform` is propagated only in PostUpdate
-/// and still holds the previous frame (row 154).
+/// The camera as drawn this frame: the [`PlaceView`] systems write the root ViewerCamera's
+/// `Transform` before the [`Hear`] systems run, while its `GlobalTransform` is propagated only
+/// in PostUpdate and still holds the previous frame (row 154).
 fn camera_pose(transform: &Transform) -> (Quat, Vec3) {
     (transform.rotation, transform.translation)
 }
@@ -1229,6 +1247,43 @@ mod tests {
             speeds.push(app.world().resource::<ListenerMotion>().velocity.length());
         }
         assert!(speeds[2..].iter().all(|s| (s - 50.).abs() < 0.01), "{speeds:?}");
+    }
+    /// A replay is heard from the shot it shows. The live shot (`drive_present`) and the
+    /// replay's shot over it (`replay::frame_camera`) both place the viewer camera; a listener
+    /// that ran between them heard the replay from the live camera, where the live car had
+    /// stopped, and the replayed player engine was cut by distance at each replay loop
+    /// (F1378). The reader is added first, so only the sets order it.
+    #[test]
+    fn listeners_hear_from_the_last_view_placed_this_frame() {
+        #[derive(Resource, Default)]
+        struct Heard(Vec<Vec3>);
+        fn hear(listening: Listening, mut heard: ResMut<Heard>) {
+            let ear = listening.ear(&Mat4::IDENTITY.to_cols_array());
+            heard.0.push(ear);
+        }
+        fn live(mut camera: Query<&mut Transform, With<crate::ViewerCamera>>) {
+            for mut t in &mut camera {
+                t.translation = Vec3::new(588., 1., 253.);
+            }
+        }
+        fn replayed(mut camera: Query<&mut Transform, With<crate::ViewerCamera>>) {
+            for mut t in &mut camera {
+                t.translation = Vec3::new(10., 2., 30.);
+            }
+        }
+        let mut app = App::new();
+        app.edit_schedule(Update, |s| {
+            s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        app.init_resource::<Heard>()
+            .add_systems(Update, hear.in_set(Hear))
+            .add_systems(Update, (live, replayed).chain().in_set(PlaceView));
+        order_hearing(&mut app);
+        app.world_mut().spawn((Transform::default(), crate::ViewerCamera));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Heard>().0, vec![Vec3::new(10., 2., 30.); 3]);
     }
     /// 0x4430C0: full level only while playing at normal speed or faster;
     /// 4 dB per call toward the target, never below -48 dB.

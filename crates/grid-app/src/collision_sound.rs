@@ -211,7 +211,8 @@ pub(crate) fn install_systems(
     .init_resource::<GlassBreaks>()
     .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
-    .add_systems(Update, (audibility, replayed.after(super::replay::control), release_shots));
+    .add_systems(Update, (audibility, replayed.after(super::replay::control), release_shots).in_set(super::engine_sound::Hear));
+    super::engine_sound::order_hearing(app);
     voice_pool::install(app);
 }
 

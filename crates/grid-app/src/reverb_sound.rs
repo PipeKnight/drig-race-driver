@@ -136,7 +136,8 @@ pub(crate) fn install_systems(app: &mut App, presets: Presets, zones: Vec<Zone>)
     app.insert_resource(ReverbSound { zones, presets, tracker, segment: None, applied: None, messages, filter: Default::default() })
         .insert_resource(PendingSource(Some(ReverbSource { messages: Mutex::new(Some(receiver)) })))
         .add_systems(Startup, start)
-        .add_systems(Update, track);
+        .add_systems(Update, track.in_set(super::engine_sound::Hear));
+    super::engine_sound::order_hearing(app);
 }
 
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<ReverbSource>>) {

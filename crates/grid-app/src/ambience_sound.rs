@@ -124,7 +124,8 @@ pub(crate) fn install_systems(app: &mut App, play: Arc<AutoPlay>, table: Option<
     .insert_resource(PendingSource(Some(source)))
     .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
-    .add_systems(Update, audibility);
+    .add_systems(Update, audibility.in_set(super::engine_sound::Hear));
+    super::engine_sound::order_hearing(app);
 }
 
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<AmbienceSource>>) {

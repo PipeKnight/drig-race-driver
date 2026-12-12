@@ -3200,3 +3200,29 @@ simulation path. The device-free fixture checks the active signal from
 race and results, pause attenuation, and hush after exit and after
 discarding future frames. Terminal replay keeps the existing behavior.
 This check exercises the real decoder up to PCM.
+
+## 50. Replay audio heard from the live camera (2026-12-12, F1378)
+
+**Symptom.** The Instant Replay went silent for about 1.25 s at every loop (build 3ddafa83d).
+
+**Cause [V].** Two `Update` systems place the viewer camera: `drive_present` (the live shot) and
+`replay::frame_camera` (a replay's shot over it). The listeners read the root camera's `Transform`
+through `Listening` (§37), but were ordered only after `drive_present`, so a replay could be heard
+from the live camera, where the live car had stopped. With a replayed car past the 175 m engine cut
+the engine was silent until the car came within range; measured on milan route_0 the mix stayed
+under -70 dBFS for ~1.55 s after each loop.
+
+**Fix.** Sets `PlaceView` and `Hear` in `engine_sound`; `order_hearing` configures
+`Hear.after(PlaceView)` and every sound plugin with a listener system puts it in `Hear`. A new
+listener must join `Hear`; a new system that moves the viewer camera in `Update` must join
+`PlaceView`.
+
+**Evidence.** Before: 10 silent stretches in 10 loops. After: none in 137 s, the player engine
+voice present throughout (`local/probe/fix1`).
+
+**Open: the replay's audio camera.** 4139F0 [O] derives the audio camera from the view's
+class: a trackside view (class 2) is DetachedMultiCar, heard from car + 0.25·d (§22); that a replay's director shot reaches it as that view is an interpretation [I]. The port's
+`Listening::camera()` uses the live view's class, so a replay watched from head-cam is mixed as
+Internal and a trackside shot more than 175 m from the player car still cuts its engine
+(one shot on the fixture, 181 m). Porting this needs the director's shot class in the replay
+session and changes replay mix levels; it is a separate task.

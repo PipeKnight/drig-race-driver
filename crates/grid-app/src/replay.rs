@@ -1028,7 +1028,7 @@ pub fn install(app: &mut App, root: &std::path::Path, route: &grid_tools::route:
                 .before(crate::pause_menu::update)
                 .before(crate::post_race::update),
         )
-        .add_systems(Update, frame_camera.after(crate::drive_present).after(control))
+        .add_systems(Update, frame_camera.in_set(crate::engine_sound::PlaceView).after(crate::drive_present).after(control))
         .add_systems(
             PostUpdate,
             present.before(bevy::transform::TransformSystems::Propagate),

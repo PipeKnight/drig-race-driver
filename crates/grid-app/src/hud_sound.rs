@@ -165,7 +165,8 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<
         green: false,
         flash: None,
     })
-    .add_systems(Update, (update, loading_sounds));
+    .add_systems(Update, (update.in_set(super::engine_sound::Hear), loading_sounds));
+    super::engine_sound::order_hearing(app);
 }
 
 /// The front-end screens' HUD voices (the unprefixed `fe_fx` set) at the

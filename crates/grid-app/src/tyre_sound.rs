@@ -166,7 +166,8 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<
     app.insert_resource(TyreSound::new(bank, table))
         .add_systems(Startup, start)
         .add_systems(FixedUpdate, tick.after(super::drive_tick))
-        .add_systems(Update, (replayed.after(super::replay::control), audibility).chain());
+        .add_systems(Update, (replayed.after(super::replay::control), audibility).chain().in_set(super::engine_sound::Hear));
+    super::engine_sound::order_hearing(app);
 }
 fn start(
     mut commands: Commands,

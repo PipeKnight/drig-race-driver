@@ -837,7 +837,7 @@ pub(crate) fn install_driving(
             (
                 drive_actions,
                 free_look::update,
-                drive_present,
+                drive_present.in_set(engine_sound::PlaceView),
                 dynamic_props::present,
                 dynamic_props::float_check,
             )
