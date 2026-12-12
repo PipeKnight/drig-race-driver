@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1412](log/F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |
 | [F1411](log/F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
 | [F1409](log/F1409.md) | 2026-12-13 | Per-race AI start seed |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1355](log/F1355.md) | 2026-12-10 | End cleanly on GPU device loss (row 168) |
 | [F1354](log/F1354.md) | 2026-12-10 | Case-insensitive game reads off Windows (row 86) |
 | [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
-| [F1352](log/F1352.md) | 2026-12-11 | Row 174 sim half: per-shape round bounds and fast-only continuous pool |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

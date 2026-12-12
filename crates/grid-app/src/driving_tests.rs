@@ -1668,6 +1668,8 @@ fn held_loops(root: &Path) -> Vec<String> {
         vec![0],
     );
     tyre_sound::install_systems(&mut app, grid_tools::tyre_audio::Bank::load(root).unwrap(), mix);
+    // A window run's start hold: no tick until the warm-up is done (row 273).
+    app.init_resource::<pipeline_warmup::StartHold>().init_resource::<pipeline_warmup::Warmup>();
     app.update();
     fn decoder<T: Asset + Decodable>(app: &mut App) -> T::Decoder {
         let world = app.world_mut();
@@ -1686,7 +1688,8 @@ fn held_loops(root: &Path) -> Vec<String> {
         app.world_mut().resource_mut::<Driving>().scripted.throttle = 1.;
         let driving = app.world().resource::<Driving>();
         let ended = app.world().resource::<time_trial::Trial>().finished();
-        if looping && !driving.paused && driving.failure.is_none() && !ended {
+        let held = app.world().resource::<pipeline_warmup::StartHold>().holding();
+        if looping && !driving.paused && driving.failure.is_none() && !ended && !script_ended(driving) && !held {
             collision_sound::test_loop(app.world().resource::<collision_sound::CollisionSound>(), 0.3);
         }
         app.update();
@@ -1703,6 +1706,21 @@ fn held_loops(root: &Path) -> Vec<String> {
     let rms = |frames: &[[f64; 3]], k: usize| {
         (frames.iter().map(|f| f[k]).sum::<f64>() / (frames.len() * BLOCK * 2).max(1) as f64).sqrt()
     };
+    let mut failures = Vec::new();
+    // The start hold: the idling grid stays silent behind the cover (the
+    // original's Paused mix while it loads the world), then the race starts.
+    let held: Vec<_> = (0..2 * second).map(|_| frame(&mut app, false)).collect();
+    let levels: Vec<f64> = (0..3).map(|k| rms(&held[second..], k)).collect();
+    println!("held_loops version=1 window=start_hold engine={:.5} tyres={:.5} collision={:.5}", levels[0], levels[1], levels[2]);
+    for (k, l) in levels.iter().enumerate() {
+        if *l > 1e-4 {
+            failures.push(format!("start hold: {} sounds behind the cover: rms {l:.5}", NAMES[k]));
+        }
+    }
+    if app.world().resource::<Driving>().runtime.ticks != 0 {
+        failures.push("start hold: a tick ran behind the cover".to_owned());
+    }
+    app.world_mut().remove_resource::<pipeline_warmup::Warmup>();
     // The countdown, then 2 s driving with the loop.
     let mut n = 0;
     while !app.world().resource::<time_trial::Trial>().driving() {
@@ -1713,14 +1731,15 @@ fn held_loops(root: &Path) -> Vec<String> {
     let driving: Vec<_> = (0..2 * second).map(|_| frame(&mut app, true)).collect();
     let level = rms(&driving[second..], 2);
     println!("held_loops version=1 window=driving engine={:.5} tyres={:.5} collision={level:.5}", rms(&driving[second..], 0), rms(&driving[second..], 1));
-    let mut failures = Vec::new();
     if level < 1e-3 {
         failures.push(format!("the loop is not audible while driving: rms {level:.5}"));
     }
     type Stop = fn(&mut Driving, bool);
-    let stops: [(&str, Stop); 2] = [
+    let stops: [(&str, Stop); 3] = [
         ("pause", |d, on| d.paused = on),
         ("failure", |d, on| d.failure = on.then(|| "test".to_owned())),
+        // The driving script's end (row 273); off, the script runs on.
+        ("script_end", |d, on| d.scripted_ticks = Some(if on { d.runtime.ticks } else { 72_000 })),
     ];
     for (name, stop) in stops {
         stop(&mut app.world_mut().resource_mut::<Driving>(), true);

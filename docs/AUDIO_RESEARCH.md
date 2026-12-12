@@ -1880,6 +1880,26 @@ give. Not heard (muted).
   now checks that the standings are over when the replay starts and that no tick ran between the
   replay's exit and the results.
 
+**The other tick stops and main-thread stalls (2026-12-13, F1412, rows 273 and 272) [V code, test].**
+- `drive_tick` also stops at the driving script's end (`--drive-ticks`, the front end's auto races)
+  and while the start hold waits for the warm-up behind the loading cover. Neither counted as
+  stopped, so all five race voices held their last state there. `Listening::stopped` now includes
+  both (`drive_tick::script_ended`, `StartHold::holding`). The original plays the Paused mix while
+  it loads the world (§33), which keeps only Global Ambience and HUD; the port's start hold is
+  silent. A replay still overrides the rule for the engine and tyres.
+- Every voice synthesises from the last parameters the main thread sent, so a main-thread stall
+  (a long load, the career write, a minimised window that stops the updates) looped every audible
+  voice for the stall's length. `voice_out` now counts app updates (a heartbeat in `Last`), and each
+  3D voice (`Out::spatial`: engine, tyres, collision, crowd, ambience) fades to silence within 50 ms
+  once 250 ms passed without one, and fades back within 50 ms of the next. It acts on the voice's
+  frame and its reverb send before the layout, so stereo, 5.1 and HRTF all follow. The HUD, speech,
+  music and the reverb return are not watched. A voice that never saw an update does not fade
+  [I: the original's OpenAL sources also hold their last parameters; the guard is port behaviour].
+- Tests: `a_voice_fades_while_the_main_thread_stalls_and_returns_after` (voice_out);
+  `race_start_waits_for_the_warm_up_then_never_holds_again` checks `holding`;
+  `looping_voices_fall_silent_when_the_ticks_stop` gained the start hold (2 s before the first tick,
+  all three loops silent) and a script-end stop.
+
 ## 30. Location ambience ported (backlog row 70)
 
 30 October 2026, Claude Code. Static reading of the shared master (cache `local/re-cache/` of the

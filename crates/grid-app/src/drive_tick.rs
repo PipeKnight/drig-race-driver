@@ -39,6 +39,13 @@ pub(crate) fn race_frozen(trial: Option<&time_trial::Trial>, driving: &Driving) 
     trial.is_some_and(|t| frozen(t.finished(), driving.opponents.as_ref().map(|o| o.standings.over())))
 }
 
+/// The driving script's last tick ran (`--drive-ticks`, the front end's auto
+/// races): `drive_tick` ticks no car from here on, as at a pause. The sounds
+/// stop on it too (`engine_sound::Listening::stopped`, backlog row 273).
+pub(crate) fn script_ended(driving: &Driving) -> bool {
+    driving.scripted_ticks.is_some_and(|n| driving.runtime.ticks >= n)
+}
+
 /// [`race_frozen`] from the player's finish and, in a field race, whether
 /// the standings are over.
 pub(crate) fn frozen(finished: bool, over: Option<bool>) -> bool {
@@ -69,12 +76,7 @@ pub(crate) fn drive_tick(
     // One queued gear edge per fixed tick, dropped when the tick does not run.
     let before_lights = grid_presentation.as_ref().is_some_and(|p| !p.lights());
     let shift = shifts.pop().filter(|_| !before_lights);
-    if driving.paused
-        || driving.failure.is_some()
-        || driving
-            .scripted_ticks
-            .is_some_and(|n| driving.runtime.ticks >= n)
-    {
+    if driving.paused || driving.failure.is_some() || script_ended(&driving) {
         return;
     }
     if start_hold

@@ -751,6 +751,7 @@ pub(crate) struct Listening<'w, 's> {
     motion: Option<Res<'w, ListenerMotion>>,
     listener: Query<'w, 's, &'static Transform, With<super::ViewerCamera>>,
     replay: Option<Res<'w, super::replay::Replay>>,
+    hold: Option<Res<'w, super::pipeline_warmup::StartHold>>,
 }
 impl Listening<'_, '_> {
     /// Effects Volume as a group trim in dB (4124A0), not a linear gain.
@@ -765,8 +766,13 @@ impl Listening<'_, '_> {
     /// opponents race on and the player car follows the after-finish pilot
     /// (main.rs), so their engines and tyres stay audible; the original has no
     /// mute there (docs/RUNTIME_LIMITS_AUDIT.md R21).
+    /// The other tick stops count too (backlog row 273): the driving script's
+    /// end (`drive_tick::script_ended`) and the start hold behind the warm-up
+    /// cover (`StartHold::holding`), where the original's flow plays the Paused mix.
     pub(crate) fn stopped(&self, driving: &super::Driving) -> bool {
         super::race_frozen(self.trial.as_deref(), driving)
+            || super::script_ended(driving)
+            || self.hold.as_ref().is_some_and(|h| h.holding())
     }
     /// Speech Volume as the Codriver/3DSpeech group trim in dB (4124A0, slider kind 2).
     pub(crate) fn speech_trim(&self) -> f32 {

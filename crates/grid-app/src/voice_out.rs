@@ -158,6 +158,57 @@ pub(crate) struct Out {
     dc: Option<Box<Dc>>,
     /// The camera filter group's low-pass on the frame ([`Out::group`]).
     filter: Option<Box<GroupFilter>>,
+    /// The stall guard of a 3D voice ([`Watch`]); none for the bed and the 2D voices.
+    watch: Option<Watch>,
+}
+
+/// The main thread's heartbeat (backlog row 272): [`install`] bumps it once per app update.
+static BEAT: AtomicU32 = AtomicU32::new(0);
+/// Frames without a heartbeat before a 3D voice fades out: 250 ms. Every voice synthesises
+/// from the last parameters the main thread sent (`audio_pacing::Paced` repeats its last
+/// value, the levels and `audible` flags stay as set), so a main-thread stall (a long load,
+/// the career write, a minimised window that stops the updates) would loop every audible
+/// voice at its last state for the stall's length. The original's voices are OpenAL sources
+/// that also hold their last parameters [I]; the guard is port behaviour.
+const STALE_FRAMES: u32 = RATE / 4;
+/// The guard's fade either way: 50 ms.
+const STALE_FADE_FRAMES: f32 = RATE as f32 / 20.;
+
+/// One app update: the 3D voices' parameters are fresh.
+fn heartbeat() {
+    BEAT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// A 3D voice's stall guard: full gain while the heartbeat moves, a fade to silence once it
+/// stood still for [`STALE_FRAMES`], and back when it moves again. A voice that has not seen
+/// the heartbeat move yet (before the first update, unit tests without the app) never fades.
+struct Watch {
+    beat: &'static AtomicU32,
+    seen: u32,
+    armed: bool,
+    since: u32,
+    gain: f32,
+}
+impl Watch {
+    fn new(beat: &'static AtomicU32) -> Self {
+        Self { beat, seen: beat.load(Ordering::Relaxed), armed: false, since: 0, gain: 1. }
+    }
+    /// The next frame's gain.
+    fn gain(&mut self) -> f32 {
+        let now = self.beat.load(Ordering::Relaxed);
+        if now != self.seen {
+            (self.seen, self.since, self.armed) = (now, 0, true);
+        } else {
+            self.since = self.since.saturating_add(1);
+        }
+        let step = 1. / STALE_FADE_FRAMES;
+        self.gain = if self.armed && self.since > STALE_FRAMES {
+            (self.gain - step).max(0.)
+        } else {
+            (self.gain + step).min(1.)
+        };
+        self.gain
+    }
 }
 
 /// 0x43E200's filter groups' AL_LOWPASS_GAINHF (f32 bits of
@@ -320,6 +371,7 @@ impl Out {
         let layout = layout();
         let mut out = Self::with_channels(layout.channels());
         out.dc = Some(Dc::new(label, true));
+        out.watch = Some(Watch::new(&BEAT));
         if layout == Layout::Binaural {
             out.outputs = output_layout().channels();
             out.next = out.outputs;
@@ -354,7 +406,14 @@ impl Out {
             direct: true,
             dc: Some(Dc::new("2d", false)),
             filter: None,
+            watch: None,
         }
+    }
+    /// The stall guard on a heartbeat of the test's own.
+    #[cfg(test)]
+    fn watched_by(mut self, beat: &'static AtomicU32) -> Self {
+        self.watch = Some(Watch::new(beat));
+        self
     }
     /// Names the voice in the voice rows (`Dc`).
     pub(crate) fn named(mut self, label: &'static str) -> Self {
@@ -385,8 +444,15 @@ impl Out {
     /// reverb send) when one is due, `None` to end the voice.
     pub(crate) fn sample(&mut self, frame: impl FnOnce() -> Option<(Gains, f32)>) -> Option<f32> {
         if self.frame_due() {
-            let (values, wet) = frame()?;
+            let (values, mut wet) = frame()?;
             self.frame = values.map(|v| if v.is_finite() { v } else { 0. });
+            if let Some(watch) = &mut self.watch {
+                let gain = watch.gain();
+                if gain < 1. {
+                    self.frame[..self.channels].iter_mut().for_each(|v| *v *= gain);
+                    wet *= gain;
+                }
+            }
             self.next = 0;
             if let Some(dc) = &mut self.dc {
                 dc.process(&mut self.frame[..self.channels]);
@@ -676,6 +742,33 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_fades_while_the_main_thread_stalls_and_returns_after() {
+        static TEST_BEAT: AtomicU32 = AtomicU32::new(0);
+        let beat = || TEST_BEAT.fetch_add(1, Ordering::Relaxed);
+        // `frames` frames of a constant 1 with an update every 16 ms (and on the last frame)
+        // or none; the last frame.
+        let play = |out: &mut Out, frames: u32, updates: bool| {
+            let mut last = 0.;
+            for k in 0..frames {
+                if updates && (k % (RATE / 60) == 0 || k + 1 == frames) {
+                    beat();
+                }
+                last = out.sample(|| Some(([1.; MAX_CHANNELS], 1.))).unwrap();
+                out.sample(|| unreachable!()).unwrap();
+            }
+            last
+        };
+        let mut out = Out::with_channels(2).watched_by(&TEST_BEAT);
+        assert_eq!(play(&mut out, RATE, false), 1., "no update seen yet (tests, start): never fades");
+        assert_eq!(play(&mut out, RATE, true), 1., "updates arrive: full gain");
+        assert_eq!(play(&mut out, STALE_FRAMES, false), 1., "a hitch under 250 ms keeps playing");
+        let fading = play(&mut out, (STALE_FADE_FRAMES / 2.) as u32, false);
+        assert!(fading > 0.2 && fading < 0.8, "the stall fades the voice: {fading}");
+        assert_eq!(play(&mut out, RATE, false), 0., "a long stall: silent");
+        assert_eq!(play(&mut out, (STALE_FADE_FRAMES as u32) + 1, true), 1., "updates again: back within 50 ms");
+    }
+
+    #[test]
     fn settings_pick_the_layout() {
         assert_eq!(choose_layout("stereo"), Layout::Stereo);
         assert_eq!(choose_layout(" 5.1 "), Layout::Surround51);
@@ -695,8 +788,10 @@ mod tests {
 }
 
 /// Installs the output stage's own voices: the master voice, the recorder (GRID_AUDIO_RECORD)
-/// and, in the headphone mode, the binaural renderer.
+/// and, in the headphone mode, the binaural renderer;
+/// and the main thread's heartbeat for the 3D voices' stall guard (backlog row 272).
 pub(crate) fn install(app: &mut bevy::prelude::App) {
+    app.add_systems(bevy::prelude::Last, heartbeat);
     master::install(app);
     record::install(app);
     binaural::install(app);

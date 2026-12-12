@@ -105,6 +105,14 @@ impl StartHold {
         self.held += 1;
         true
     }
+
+    /// Whether the race still waits for its first tick behind the cover. The
+    /// original's flow keeps the Paused mix (car groups at -48 dB) while it
+    /// loads the world (docs/AUDIO_RESEARCH.md §33), so the car sounds stay
+    /// silent until the hold ends (`engine_sound::Listening::stopped`, backlog row 273).
+    pub fn holding(&self) -> bool {
+        !self.released
+    }
 }
 
 /// The render world's pipeline cache as the main world sees it: waiting and
@@ -671,6 +679,13 @@ mod tests {
             assert!(hold.hold(true, false));
         }
         assert!(!hold.hold(true, false), "a warm-up that never ends starts after the limit");
+        assert!(!hold.holding(), "released: the sounds follow the ticks");
+        let mut hold = StartHold::default();
+        assert!(hold.holding(), "before the first tick: silent");
+        assert!(hold.hold(true, false));
+        assert!(hold.holding(), "held behind the cover: silent");
+        assert!(!hold.hold(true, true));
+        assert!(!hold.holding(), "the race started");
     }
 
     #[test]
