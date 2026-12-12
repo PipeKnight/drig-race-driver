@@ -402,12 +402,15 @@ The log entry "Archive cold Codex local evidence to HSE" lists what stayed on C:
 - `R:\HSE\Projects\grid\evidence\2026\2026-12-11-main-local-cold\<folder>.zip` holds 51 October folders of the main checkout's `local/` that no tracked code reads.
 - Both batches use the same inventory format and restore the same way, for example `py -I tools/restore_archive_zip.py --dest C:/Dev/Reassembly R:/HSE/Projects/grid/evidence/2026/2026-12-11-main-local-cold/opponents.zip`. There is no local copy.
 - The log entry "Archive retired worktree ZIPs and cold local folders to HSE" lists the folders and what stayed on C: and why.
+- `R:\HSE\Projects\grid\evidence\2026\2026-12-12-small-cold\<folder>.zip` (12 December) holds `mac`, `mac-logs`, `mac-traces`, `android-logs`, `gog-93` and `sortmodes`, which no code reads.
 
 The two raw apitrace files of that area are stored as 512 MiB parts in `R:\HSE\Projects\grid\evidence\2026\2026-12-10-codex-apitrace\`. Each one has a sidecar `<folder>--<apitrace dir>--original.trace.inventory.json` that lists every part's offset, size and SHA-256, and the SHA-256 of the whole file. To restore one, copy its parts and its inventory into one folder, then join the parts in the inventory's order and check the result:
 
     py -I -c "import json,sys,hashlib;d,n,out=sys.argv[1:];i=json.load(open(d+'/'+n));h=hashlib.sha256();o=open(out,'wb');[(h.update(b),o.write(b)) for p in i['parts'] for b in [open(d+'/'+p['name'],'rb').read()]];o.close();print('sha ok' if h.hexdigest().upper()==i['sha256'] else 'SHA MISMATCH')" <folder> <inventory.json> <output.trace>
 
 If opening a file on R: hangs, read it with `rclone --config "%APPDATA%\rclone\pet-projects.conf" copyto hse_archive:HSE/Projects/grid/evidence/2026/<batch>/<file> <local path>` (the archive runbook's config file, used where it is; do not copy it). The log entry "Cold Codex archive: restore test and apitrace parts in HSE" records the restore test.
+
+**Frida leaves a helper folder per run in `%TEMP%`.** Every Frida-driven capture unpacks `frida-helper-*.exe` into `%TEMP%\frida-<hash>\` (about 35 MB). Runs that end by a kill leave the folder behind. By 12 December 177 of them held 6.2 GB. When no `frida` process runs, folders older than two hours are safe to delete; they are the quickest win when C: runs short.
 
 ## 15. Drive D: is for the cloud cache only (10 December 2026)
 

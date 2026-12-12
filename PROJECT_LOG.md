@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1393](log/F1393.md) | 2026-12-12 | Emergency C: cleanup: Frida temp, dedup and small cold batch to HSE |
 | [F1392](log/F1392.md) | 2026-12-12 | APK v2 and v3 signature check; site mirrors the README player text (L13, L16) |
 | [F1391](log/F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |
 | [F1390](log/F1390.md) | 2026-12-12 | Row 92: the original's PC graphics options |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1336](log/F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
 | [F1335](log/F1335.md) | 2026-12-11 | Reach the native cloth actor and gate without early inline hooks |
 | [F1334](log/F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
-| [F1333](log/F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
