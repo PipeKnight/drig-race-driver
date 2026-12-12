@@ -31,6 +31,17 @@ measured about 2,900 exact bytes per agent-hour; see "Matching rate". The 5% pus
 followed reached 57,592 exact bytes, **5.6568%** of the scope (408 functions), on 7 December
 2026; see "5% push".
 
+**Trial verdict (12 December 2026).** The trial is closed with a positive verdict: matching
+works with the real compiler family and costs less than forecast. Of 495 functions attempted
+(85,547 bytes), 408 match exactly (57,592 bytes, 5.6568% of the Neon scope's 1,018,108 bytes and
+10.31% of its 3,959 functions); size-weighted fuzzy 8.0176%. The forecast was 15-36
+agent-hours to 5% (see "Extrapolation"); the 5% push reached it in three pushes on one day at
+3,000-4,000 exact bytes per agent-hour. The 87 non-exact functions (27,955 bytes) are mostly
+register allocation or scheduling walls (56 of 101 wall classifications: 10 of 14 in the trial,
+17 of 34, 16 of 27 and 13 of 26 in the three pushes; some walls closed later), then control flow, stack slot packing, instruction selection, referent and
+tool walls; 16 of them (5,366 bytes) are above 99% fuzzy. ByteMatch, decompilati.onl and
+decmp.dev show the same totals; decomp.fun has not decided (see "Submissions").
+
 objdiff's fuzzy score is penalty-based and clamps at 0. A 0% therefore means "too
 different", not "unpaired". The JSON report omits the per-function
 `fuzzy_match_percent` field when it is 0.
@@ -483,7 +494,7 @@ selection wall, above). n18, n23, n36, n408, n411, n219 and n220 wait for c2scop
 305 of 320, the 15 failures environment-only as in the first try. `c2trace regmap` (source-level
 `--func` name, the original's code read from the unpacked executable by `re_common.PE`) compares
 every variable's register with the original's: n18 56 variables, 47 agree; n23 29, 25; n36 81,
-74; n219 15, 14; n220 not run (the destructor's source-name form is not accepted). The
+74; n219 15, 14; n220 20, 18 (the destructor needs the class-qualified form `EntryTable::~EntryTable`). The
 disagreements point at scratch-register rotation picks, not at a missing source shape, except
 in n18, where they cluster on the branch case's operands. Trying source shapes there with a
 scripted variant runner (each variant applied, diffed and reverted) found one lever: naming the
@@ -755,7 +766,7 @@ Neon engine library only.
 | Recomp | Correction filed, pending review: [andrewnakas/recompsoftware#68](https://github.com/andrewnakas/recompsoftware/issues/68). DRIG was already listed (from #59) as a Rewrite labelled AI-generated, quoting the README Disclaimer. On the owner's decision (7 December 2026) the issue asks for the label AI-assisted (Recomp's rule: "AI-assisted when the authors say they used AI coding tools while directing the work"; projects can ask) and names ByteMatch (and decmp.dev) as the progress source, with the Neon-only scope note. | [recompsoftware.com/p/drig-race-driver](https://recompsoftware.com/p/drig-race-driver/) | None. |
 | AllRecomps | Not sent: suggestions go by e-mail from the owner's own mail; the text is drafted. | — | None. |
 | Frogress | Not sent: needs the admin (ethteck) on GitHub or Discord, and its API key would need a repository secret (owner decision); the text is drafted. | — | None. |
-| decomp.fun | Submitted, check pending. Sent 7 December 2026 from the owner's signed-in GitHub session after the owner's go-ahead: repository `PipeKnight/drig-race-driver`, system Windows, game typed as "Race Driver: Grid" (Wikidata Q978768). The form has only these three fields, so no description or scope wording was sent. The POST was answered 200 and the page showed "Checking PipeKnight/drig-race-driver…"; at least 40 minutes later it still did, `/submissions.json` had no entry for DRIG (newest entry 1 December 2026) and `/PipeKnight/drig-race-driver/` answered 404. Two refusal reasons seen on other projects in its public list could apply here: "the progress report's numbers don't add up (totals, matched sizes and per-file sizes disagree)" (a scoped report whose `unmatched-CATEGORY` units carry the rest of the scope) and the source-file share (our `source_path` values are relative to `docs/re/objdiff_pilot/`). Record the verdict here when it arrives. | [decomp.fun/PipeKnight/drig-race-driver](https://decomp.fun/PipeKnight/drig-race-driver/) (once listed) | None beyond the site's existing sign-in. |
+| decomp.fun | Submitted, check pending. Sent 7 December 2026 from the owner's signed-in GitHub session after the owner's go-ahead: repository `PipeKnight/drig-race-driver`, system Windows, game typed as "Race Driver: Grid" (Wikidata Q978768). The form has only these three fields, so no description or scope wording was sent. The POST was answered 200 and the page showed "Checking PipeKnight/drig-race-driver…"; at least 40 minutes later it still did, `/submissions.json` had no entry for DRIG (newest entry 1 December 2026) and `/PipeKnight/drig-race-driver/` answered 404. Two refusal reasons seen on other projects in its public list could apply here: "the progress report's numbers don't add up (totals, matched sizes and per-file sizes disagree)" (a scoped report whose `unmatched-CATEGORY` units carry the rest of the scope) and the source-file share (our `source_path` values are relative to `docs/re/objdiff_pilot/`). Record the verdict here when it arrives. Checked again 12 December 2026: still no DRIG entry and the page answers 404, but `/submissions.json` holds no entry from anyone after 1 December 2026 either, so the site's checker looks stalled rather than DRIG refused. A second submission needs the owner's word. | [decomp.fun/PipeKnight/drig-race-driver](https://decomp.fun/PipeKnight/drig-race-driver/) (once listed) | None beyond the site's existing sign-in. |
 | suivi-decomp, decomp.dev (old) | Skipped: repository 404; closed to new projects. | — | None. |
 
 Provenance wording: the descriptions say DRIG is "built with AI agents". The owner chose

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1391](log/F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |
 | [F1390](log/F1390.md) | 2026-12-12 | Row 92: the original's PC graphics options |
 | [F1389](log/F1389.md) | 2026-12-12 | Phone GPU regression: crowd coverage replay skipped on the mobile base |
 | [F1388](log/F1388.md) | 2026-12-12 | Linux CI: case lookups return the on-disk spelling |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1334](log/F1334.md) | 2026-12-11 | Resolve the planar vehicle shader variants and authored fade bounds |
 | [F1333](log/F1333.md) | 2026-12-11 | Rehearse vehicle graphics after the scene module split |
 | [F1332](log/F1332.md) | 2026-12-10 | Split grid-app main.rs, batch 2 |
-| [F1331](log/F1331.md) | 2026-12-11 | Measure asymmetric live brake display weights |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
