@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1405](F1405.md) | 2026-12-12 | Gap sweep: untracked open findings get backlog rows 192-270 |
 | [F1404](F1404.md) | 2026-12-12 | Row 189: the F1372 DeviceLost crash predates the row 168 exit path |
 | [F1403](F1403.md) | 2026-12-12 | Backlog: close rows 100 and 177, add row 190 (asphalt reflections) |
 | [F1402](F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1405](log/F1405.md) | 2026-12-12 | Gap sweep: untracked open findings get backlog rows 192-270 |
 | [F1404](log/F1404.md) | 2026-12-12 | Row 189: the F1372 DeviceLost crash predates the row 168 exit path |
 | [F1403](log/F1403.md) | 2026-12-12 | Backlog: close rows 100 and 177, add row 190 (asphalt reflections) |
 | [F1402](log/F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1348](log/F1348.md) | 2026-12-11 | Stats cameras |
 | [F1347](log/F1347.md) | 2026-12-11 | Le Mans row 58: career trigger, results factor, expiry observer |
 | [F1346](log/F1346.md) | 2026-12-11 | Drift GP row 54 RE: rounds settled, rival intros, career gap |
-| [F1345](log/F1345.md) | 2026-12-11 | Isolate uninstrumented native Jarama race loading |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
