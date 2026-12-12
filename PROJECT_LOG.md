@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1396](log/F1396.md) | 2026-12-12 | Washington track rows 102, 108, 109: rechecked, kerb-lip audit |
 | [F1395](log/F1395.md) | 2026-12-12 | Bench diagnostics reach the hosted race |
 | [F1394](log/F1394.md) | 2026-12-12 | Rows 152 and 153 rechecked without a build |
 | [F1393](log/F1393.md) | 2026-12-12 | Emergency C: cleanup: Frida temp, dedup and small cold batch to HSE |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1339](log/F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
 | [F1338](log/F1338.md) | 2026-12-11 | Retry geometric cockpit ownership and verify the glass daylight gate |
 | [F1337](log/F1337.md) | 2026-12-11 | Qualify the unpatched cloth gate observer through suspended arming |
-| [F1336](log/F1336.md) | 2026-12-10 | Restore the NightLights mask response on authored vehicle finishes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
