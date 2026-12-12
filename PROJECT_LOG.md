@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1403](log/F1403.md) | 2026-12-12 | Backlog: close rows 100 and 177, add row 190 (asphalt reflections) |
 | [F1402](log/F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
 | [F1401](log/F1401.md) | 2026-12-12 | Row 96: lost-wheel hub, disc holds its pose at the loss |
 | [F1400](log/F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1346](log/F1346.md) | 2026-12-11 | Drift GP row 54 RE: rounds settled, rival intros, career gap |
 | [F1345](log/F1345.md) | 2026-12-11 | Isolate uninstrumented native Jarama race loading |
 | [F1344](log/F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
-| [F1343](log/F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
