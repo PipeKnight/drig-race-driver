@@ -116,6 +116,20 @@ Original [D]:
   - only while a deformation impact is active (car +C7A0 = 1): +30 = d × m, with
     d = normalise(|r₁ − 127.5|, r₂ − 127.5, r₃ − 127.5) × 0.0015686 (CRT rand bytes) and
     m = (r₄ / 255 × 5 + 2.5) × clamp(+C754 − 0.25, 0.75, 4).
+- 9FA6E0's attached branch (+22E4 + i = 0) poses each wheel's nodes, found by 8F55C0 (`(id, lod)` → the
+  node at +4B0 + (lod + id × 8) × 4): the tyre (0x2A + i) and the disc (0x12 + i) get the spinning wheel
+  matrix, 8FCF50(spin, disc, wheel, tyre, +1CD0) poses the rest of the spinning set, and the caliper
+  (0x33 + i, else the wheel node) gets a rotation by the steering yaw atan(+19BC / +19B8) and the wheel
+  centre's translation less the bind offsets (+1074.. / +1078..): **the caliper follows steering and
+  suspension travel, not the spin** (F1401).
+- Its detached branch only calls 9DC270 state 4 (above) and poses no node of that wheel any more: the disc
+  and the caliper stay on the car at the pose of the last attached tick. 9DC270 poses only the record's own
+  node (0x2E + i) from the body, LOD by LOD; 9D9F80 relabels 0x2E → 0x2A only while it measures the bounds.
+  Whether the tyre node follows the rim is not settled from the code: in `stk_highLOD.pssg` the tyre and
+  wheel joints are siblings, and +1CD0 may be a wheel renderer that draws the tyre with the rim. The port
+  keeps tyre and rim together.
+- `m_calipers_come_off_with_wheels` (car +EDEB) is 1 on df3 and je4, absent on fmj and tra and 0 on every
+  other car, the stock car stk included.
 - 9DB0E0 → 9D9F80 builds the debris body: bounds of the tyre node (0x2A + i) while the tyre is not
   deflated (+22E0 + i), else the wheel node; mass = box volume × density, capped at car mass × 0.015;
   shape by 9A8BB0 with descriptor D17150 (D17158 when car +BA4); created by A742E0.
@@ -144,8 +158,9 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   velocity. 9DB0E0 then adds R_car × kick (+30) to the linear and R_car × spin (+40, about the axle) to the
   angular velocity, with the car's rows +15E0.
 - Lifetime: there is no despawn timer. The part stays a body until the car is reset.
-- Not ported: the optional 0x33 + i calipers (`m_calipers_come_off_with_wheels` is 0 on both cars, so
-  9FA6E0 does not detach them).
+- Not ported: the optional 0x33 + i caliper bodies (`m_calipers_come_off_with_wheels` is 1 only on df3 and
+  je4; the Lacetti and the BMW have 0, so 9FA6E0 does not detach theirs). On df3 and je4 the port keeps the
+  caliper on the hub.
 
 ### Port
 
@@ -162,7 +177,11 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   simulates the wheel. Without body geometry (`prepare_body_geometry` not run) no body is made.
 - grid-app `damage_parts` draws the rim and tyre at body(now) × body(at loss)⁻¹ × the wheel's frame at
   the loss. The authored flight (`Debris::step`) remains only when the world has no body for that wheel.
-- The rim and tyre meshes of a lost wheel leave the car; the disc and caliper stay.
+- The rim and tyre meshes of a lost wheel leave the car; the disc and caliper stay, as in the original.
+  The disc holds the wheel's motion of the loss tick (`LostWheel::hub`), so after the loss it no longer
+  spins or follows the empty corner's travel (backlog row 96, F1401).
+- Not ported: the caliper's steering and travel while the wheel is attached. The port draws the caliper
+  rigid at its bind pose in the car's static batch; moving it would add one unbatched part per wheel.
 - Log line `drive_wheel_detached car= tick= wheel= impact_strength=`; the HUD says
   "Lost the front-left wheel; controls disabled; R resets".
 

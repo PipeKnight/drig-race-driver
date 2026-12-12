@@ -503,6 +503,10 @@ struct CarDamage {
 #[derive(Clone, Copy)]
 struct LostWheel {
     origin: Mat4,
+    /// The wheel's motion on the car (car-local, [`crate::wheel_motion`]) at
+    /// the loss: the disc left on the hub keeps it, as 9FA6E0 stops posing all
+    /// four wheel nodes of a detached wheel (+22E4+i set).
+    hub: Mat4,
     /// The debris body's pose at the loss and now (grid_tools::loose_wheel),
     /// when the world simulates it.
     body: Option<(Mat4, Mat4)>,
@@ -523,6 +527,16 @@ impl LostWheel {
     fn shown(&self, alpha: f32) -> Mat4 {
         let now = self.matrix();
         self.before.map_or(now, |before| crate::between_poses(before, now, alpha))
+    }
+
+    /// Where a part of this wheel is drawn: the tyre and rim at the debris,
+    /// the disc on the hub of the car drawn at `car`, in the loss-tick motion.
+    fn part(&self, lost_with_wheel: bool, car: Option<Mat4>, alpha: f32) -> Option<Mat4> {
+        if lost_with_wheel {
+            Some(self.shown(alpha))
+        } else {
+            Some(car? * self.hub)
+        }
     }
 }
 
@@ -701,7 +715,7 @@ pub(crate) struct DamageParts {
     forced: Forced,
     cracked: BTreeMap<(AssetId<StandardMaterial>, bool), Handle<StandardMaterial>>,
     shard_assets: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
-    camera: Option<(usize, Vec3)>,
+    camera: Option<(usize, Vec3, Vec3)>,
     /// A replay is shown: parts, glass and lights are the replayed ones.
     replaying: bool,
     /// Detached parts drawn at their world frame this frame (crate::replay
@@ -834,7 +848,12 @@ pub(crate) fn install(
             .as_deref()
             .and_then(|v| {
                 let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                (v.len() == 4 && v[0] >= 0.).then(|| (v[0] as usize, Vec3::new(v[1], v[2], v[3])))
+                let target = match v.len() {
+                    4 => Vec3::new(0., 0.6, 0.),
+                    7 => Vec3::new(v[4], v[5], v[6]),
+                    _ => return None,
+                };
+                (v[0] >= 0.).then(|| (v[0] as usize, Vec3::new(v[1], v[2], v[3]), target))
             }),
     })
     .add_systems(FixedUpdate, tick.after(crate::drive_tick))
@@ -1012,6 +1031,7 @@ pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>
                 }
                 car.wheels[i] = Some(LostWheel {
                     origin: r.wheel_frames[i],
+                    hub: r.pose.inverse() * r.wheel_frames[i],
                     body: None,
                     flight,
                     before: None,
@@ -1614,13 +1634,14 @@ fn present(
             damage.cars[index].shards.push(window);
         }
     }
-    // Diagnostic validation view: GRID_DAMAGE_CAMERA=car,x,y,z places the
-    // camera at a car-local point looking at that car.
-    if let Some((car, eye)) = damage.camera
+    // Diagnostic validation view: GRID_DAMAGE_CAMERA=car,x,y,z[,tx,ty,tz]
+    // places the camera at a car-local point looking at that car (or at the
+    // car-local target).
+    if let Some((car, eye, target)) = damage.camera
         && let Some(pose) = poses.get(car)
     {
         **camera = Transform::from_translation(pose.transform_point3(eye))
-            .looking_at(pose.transform_point3(Vec3::new(0., 0.6, 0.)), Vec3::Y);
+            .looking_at(pose.transform_point3(target), Vec3::Y);
     }
     let dt = time.delta_secs().min(0.1);
     for (entity, mut shard, mut transform) in &mut shards {
@@ -1745,9 +1766,12 @@ fn layout(parts: &PartQuery, m: usize, car_model: &[usize]) -> Layout {
     }
 }
 
-/// Draw a lost wheel (and its tyre) at its debris body instead of on the car;
-/// the disc and the caliper stay (`m_calipers_come_off_with_wheels` is 0 on
-/// both cars).
+/// Draw a lost wheel (and its tyre) at its debris body instead of on the car.
+/// The disc stays on the hub with the car, held in the wheel motion of the
+/// loss tick (`LostWheel::hub`): 9FA6E0 poses no node of a detached wheel, so
+/// the original's disc and caliper freeze where the wheel last left them.
+/// The caliper is a rigid hub part here and stays with the disc
+/// (`m_calipers_come_off_with_wheels` is 1 only on df3 and je4; not ported).
 fn present_lost_wheels(
     driving: Res<crate::Driving>,
     damage: Res<DamageParts>,
@@ -1755,17 +1779,18 @@ fn present_lost_wheels(
     mut opponents: Query<(&crate::OpponentPart, &mut Transform), Without<crate::MovingPart>>,
 ) {
     let _timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DamageParts);
-    let flight = |car: usize, wheel: Option<usize>, flies: bool| {
+    let alpha = driving.shown.alpha;
+    let place = |car: usize, wheel: Option<usize>, flies: bool| {
         let lost = damage.cars.get(car)?.wheels[wheel?].as_ref()?;
-        flies.then(|| lost.shown(driving.shown.alpha))
+        lost.part(flies, driving.shown_pose(car), alpha)
     };
     for (part, mut transform) in &mut parts {
-        if let Some(matrix) = flight(0, part.wheel, part.lost_with_wheel) {
+        if let Some(matrix) = place(0, part.wheel, part.lost_with_wheel) {
             *transform = Transform::from_matrix(matrix * part.rest);
         }
     }
     for (part, mut transform) in &mut opponents {
-        if let Some(matrix) = flight(part.car, part.wheel, part.lost_with_wheel) {
+        if let Some(matrix) = place(part.car, part.wheel, part.lost_with_wheel) {
             *transform = Transform::from_matrix(matrix * part.rest);
         }
     }
@@ -2117,6 +2142,7 @@ mod tests {
         let start = Mat4::from_translation(Vec3::new(1., 0.3, 2.)) * Mat4::from_rotation_z(1.);
         let mut wheel = LostWheel {
             origin,
+            hub: Mat4::IDENTITY,
             body: Some((start, start)),
             flight,
             before: None,
@@ -2135,6 +2161,38 @@ mod tests {
         assert!(half.abs_diff_eq((origin.w_axis.truncate() + (moved * origin).w_axis.truncate()) / 2., 1e-4));
         wheel.body = None;
         assert_eq!(wheel.matrix(), flight.matrix());
+    }
+
+    /// Backlog row 96: the disc left on the hub keeps the wheel motion of
+    /// the loss tick and moves only with the car, while the tyre and rim
+    /// follow the debris.
+    #[test]
+    fn a_lost_wheels_disc_holds_the_loss_pose_on_the_hub() {
+        let hub = Mat4::from_translation(Vec3::new(-0.8, 0.32, 1.4)) * Mat4::from_rotation_y(0.3)
+            * Mat4::from_rotation_x(1.1);
+        let origin = Mat4::from_translation(Vec3::new(4., 1., 9.)) * hub;
+        let flight = Debris {
+            origin,
+            centre: Vec3::ZERO,
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            spin: Vec3::ZERO,
+            ground: 0.,
+            lift: 0.,
+            resting: false,
+            panel: None,
+        };
+        let start = Mat4::from_translation(Vec3::new(3., 0.3, 10.));
+        let moved = Mat4::from_translation(Vec3::new(2., -0.3, 1.)) * start;
+        let wheel = LostWheel { origin, hub, body: Some((start, moved)), flight, before: None };
+        let car = Mat4::from_translation(Vec3::new(7., 0.5, -2.)) * Mat4::from_rotation_y(-0.6);
+        let disc = wheel.part(false, Some(car), 1.).unwrap();
+        assert!(disc.abs_diff_eq(car * hub, 1e-5));
+        assert!(wheel.part(true, Some(car), 1.).unwrap().abs_diff_eq(moved * start.inverse() * origin, 1e-5));
+        // The disc is drawn only where the car is drawn.
+        assert!(wheel.part(false, None, 1.).is_none());
+        assert!(wheel.part(true, None, 1.).is_some());
     }
 
     #[test]

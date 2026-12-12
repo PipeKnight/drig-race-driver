@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1401](log/F1401.md) | 2026-12-12 | Row 96: lost-wheel hub, disc holds its pose at the loss |
 | [F1400](log/F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
 | [F1399](log/F1399.md) | 2026-12-12 | Row 111: the 1000 m camera far culls nothing; main-pass vis query traced |
 | [F1398](log/F1398.md) | 2026-12-12 | Drift GP intro pair and results scene |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1344](log/F1344.md) | 2026-12-10 | Row 95: sounds stop when a wreck or retire freezes the race |
 | [F1343](log/F1343.md) | 2026-12-10 | Row 167: gear whine plays the sample its preset entry names |
 | [F1342](log/F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
-| [F1341](log/F1341.md) | 2026-12-10 | Discipline and race-HUD rows 48 54 57 58 59 68 162: static RE and ports |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

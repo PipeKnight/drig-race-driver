@@ -321,8 +321,16 @@ pub(crate) fn drive_tick(
         drop(ai_timer);
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         let multi_lap = frame_split::Lap::new(frame_split::lap::MULTI);
-        let result = opponents.multi.tick(&all);
+        let mut result = opponents.multi.tick(&all);
         drop(multi_lap);
+        if result.is_ok()
+            && let Some(wheel) = forced_wheel_loss(opponents.multi.cars[0].ticks)
+        {
+            let tick = opponents.multi.cars[0].ticks;
+            result = opponents.multi.force_wheel_loss(0, wheel).map(|lost| {
+                log_line!("drive_forced_wheel_loss version=1 tick={tick} wheel={wheel} lost={lost}");
+            });
+        }
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         if result.is_ok() {
             // The player's own records: the report follows the player's
@@ -897,6 +905,18 @@ pub(crate) fn install_driving(
     cockpit::install(app);
     track_environment::install(app, root, route);
     vehicle_lights::install(app, mode, field.car_model.len());
+}
+
+/// `[diagnostics] lose_wheel = tick[:wheel]` (AUTHORED): the wheel the
+/// player, car 0 of the field while swapped in, loses after the field tick
+/// `tick` (default 3, front right), with its debris body, as a heavy hit
+/// would through 9EC9B0.
+fn forced_wheel_loss(ticks: u64) -> Option<usize> {
+    let text = settings::diagnostics().lose_wheel.as_deref()?;
+    let mut fields = text.split(':').map(str::parse::<usize>);
+    let tick = fields.next()?.ok()?;
+    let wheel = fields.next().map_or(Some(3), Result::ok).filter(|w| *w < 4)?;
+    (tick as u64 == ticks).then_some(wheel)
 }
 
 #[cfg(test)]
