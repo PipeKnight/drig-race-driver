@@ -298,6 +298,20 @@ and the shadows/reflections switches.
   some faces) and the render projection +0x44. [I] So world_cull_dist is the far plane of the
   visibility/cull frustum and world_clip_dist the depth far plane; an object (ornament, track cell)
   beyond world_cull is not in the visible list at all. Not traced: the vis query's use of +0x48.
+- **Main-pass vis query (row 111 trace)**: 0x5E08C0, called from 0x5FBC10 at 0x5FBF96, is the
+  main-scene counterpart of 0x5BCC40. The vis job is at S+0x1D0 (ctor 0x87AEF0, vtable 0xD05AD4)
+  and its parameter block P at S+0x200.
+  - [O] It rebuilds the camera through 0x63A370 with far = S+0x48 (world_cull). 0xAA4EA0 turns
+    the 8 NDC corners into the frustum and 0x5E3FD0 copies it to P+0x00, so the vis frustum ends
+    at world_cull [I: planes].
+  - [O] A sphere at the camera with radius S+0x48 goes to P+0xE0 only when byte S+0x1CA is set;
+    the main scene ctor clears it [I: off for the main scene].
+  - [O] P+0x120 = S+0x4C (main_obj_size). 0x86D650 sets P+0x124 = tan(P+0x100 / 2) * P+0x120 * 3
+    [I: a projected-size threshold, size/distance against 3 * min_size * tan(fov/2)]. 0x86D6F0
+    runs scene vtable[+0x48](P, list) and fills the list that 0x979430 iterates.
+  - Not traced: the scene function behind vtable +0x48, so whether the far plane and the size test
+    apply per instance or per spatial node/cell. Ornament `D` values far beyond world_cull
+    (Washington horizons 5000-7000 m against 900 m) suggest they do not cut every instance there.
 - **track_cull_dist** -> OrnamentSystem +0x3EF0, used by 0x952CB0 (3.4). [?] Whether it also
   culls track-surface cells directly.
 - **refmap_dist** -> reflection pass cull far (0x5FAD10: setter with near 0.1, far 1000, cull =
@@ -340,12 +354,25 @@ plain), beyond track_cull nothing. Caller and the meaning of the two weights not
 - Shadows: the type's level 1 (level 0 for single-level types) casts at every distance inside D (0x96EC80 pass 0x401). While it is not the colour level it sits on `car_batch::shadow_layer()`, which only the sun takes. The other levels are `NotShadowCaster`.
 - Level entities are not merged by `static_batch` (a merged mesh would be rebuilt whenever one of its instances changes level, a full re-upload).
 - Fades (F703, owner 2026-11-02: "ideally nothing should appear right in front of you") [deviation]: the original switches levels and culls at D within one frame. On Washington route 0 that is visible: a trace (`GRID_ORNAMENT_LOD_TRACE=1`, one `ornament_change` line per change with distance, D, levels, scenery flag, screen size and NDC) of a Washington autopilot drive counted 2,452 changes in 6,000 frames, 1,126 of them appearances at D (1,087 with the box centre on screen), scenery buildings among them that appear at 750–1050 m as boxes 100–330 px across. The port now fades every level change and every crossing of D over 0.4 s (`FADE_SECONDS`): the old and the new level are drawn with Bevy's complementary 4×4 dither (`VisibilityRange` with ramps 10^6 m wide, so the dither step does not depend on the distance and only 33 ranges exist; Bevy never reuses a range's GPU slot). A return to the level that is fading out reverses the fade, and a camera move over 20 m in one frame (a cut, a restart) switches at once. An entity carries the range only while it fades: Bevy checks every ranged entity each frame, re-extracts all of them when any range changes, and the dither variant discards (no early depth test), so a range on every ornament made Washington frames about 40 % slower (F703). Bevy 0.19 re-specializes a mesh's pipeline only when `Mesh3d` or the material changes (`check_entities_needing_specialization`), not when a range is added or removed; a dither variant left without a range reads no range and discards the whole mesh, so every insert and removal marks `Mesh3d` changed (`respecialize_ranged`). F708: that marking must run before `bevy::mesh::mark_3d_meshes_as_changed_if_their_assets_changed`, after which Bevy picks the meshes to re-specialize; F703's marking inside `select` was unordered against it, and a frame where it ran late drew the mesh with no fragments (the POLICE billboard missing for one frame in an F703 capture). The shadow level fades with the instance's presence in colour. Bevy 0.19's shadow pass takes no dither (`specialize_shadows` never sets `VISIBILITY_RANGE_DITHER`), so until F713 a shadow appeared or left whole at the start or end of a D fade; the original's shadow does the same at D, in one frame (section 4). F713 [deviation]: while an instance crosses D, its shadow-level part is `NotShadowCaster` and a proxy (same mesh and transform, `car_batch::shadow_layer()`, so only the sun draws it) casts instead: `ornament_shadow_fade.wgsl`, the prepass fragment of an `ExtendedMaterial<StandardMaterial, _>` copy of the part's material, applies Bevy's 4×4 dither pattern with the fade step read from the proxy's `MeshTag` (bits 0–4 step, bit 5 appearing), and the shadow filter softens it. The copy is a mask material so that the shadow pass runs a fragment (opaque at cutoff 0, alpha-to-coverage at 0.5); a blended part keeps the hard switch. Proxies exist only during a fade, one material copy per source material. Only types whose D lies inside the shadow range (about 252 m, the port's last cascade fading from about 118 m) are affected; level changes keep the shadow level. F743 (row 115): a level change keeps the shadow level, but while the shadow level fades in or out as a colour level its part carries the fade's `VisibilityRange`, and Bevy's light visibility check (`check_dir_light_mesh_visibility`) applies ranges: at the fade-out's last step (16 of 16) the range excludes every distance, so the part left every cascade until the fade ended and its range was removed. Each building or tree whose shadow level faded out as the car approached lost its shadow for about one frame (Washington, 2560 × 1369 window run: 1209 one-frame caster dropouts in 30 s; `GRID_SHADOW_TRACE=1`, `shadow_cull.rs`). F743 cast it through a tag-0 (full) proxy during such a colour fade, which missed parts without a proxy material (blended or not a `StandardMaterial`). F745 instead stops a shadow-level part's fade-out one step short (15 of 16): its range never excludes every distance, the part casts itself through the whole fade for every material, and the camera sees 1/16 of the old level for the fade's last frame. Every proxy (D crossings) spawns with the part's `GlobalTransform` and `Aabb`, so its first frame does not cast from the origin (F743). After F745 the remaining one-frame dropouts on the same run are only `port_cull` (shadow_cull's slice test, which by construction drops only casters whose shadow cannot come within 10 texels of the slice) and `frustum` (outside the cascade's light volume, so they cannot write the map); none meets a detector event (`tools/shadow_dropouts.py`). Car and driver level changes fade the same way (F708, CAR_LOD "Fades"). The A2C coverage shaders (`foundation_backing.wgsl`, `object_coverage_aux.wgsl`) apply the same dither. `GRID_ORNAMENT_FADE=0` keeps the hard switch. Without temporal AA (the Baseline MSAA default) the dither is a visible screen-door pattern for those 0.4 s in zoomed crops.
+- View far distance (row 111 check, rejected): the original's main scene projection far is the
+  track's `world_clip_dist` (section 2.1: Washington and Donington 1800 m, the default 10000 m
+  for tracks that save none or save 10000); the port's viewer camera keeps Bevy's default 1000 m.
+  That value culls nothing in the port. Bevy 0.19.1 culls the main view without the far plane:
+  `check_visibility` calls `intersects_sphere(.., false)` and `intersects_obb(.., true, false)`
+  (`intersect_far` false), and the GPU preprocess cull (`mesh_preprocess.wgsl`
+  `view_frustum_intersects_obb`) loops over 5 planes. The projection is infinite reverse-Z and
+  light clusters take their far from the light range, so nothing in the renderer reads the far.
+  Every object is therefore drawn at any distance, which goes past the original wherever
+  `world_clip_dist` is under the object's own `D`; it is not a source of pops. Measured with a
+  viewer camera set to `world_clip_dist` (`local/rejected/view_far.rs`, not merged): start and
+  overview views of Yokohama, San Francisco, Le Mans, Detroit, Milan, Istanbul and Jarama change
+  0-0.09% of pixels (run-to-run noise), and frame_stats draw and item counts are equal.
 - Not ported: per-route-block `world_cull_dist` / `world_clip_dist` (whether world_cull culls per object is inferred, and the camera far plane belongs to camera.rs), `track_cull_dist` and the SURFACELOD weights, the instance caps (`instance_buffer_max`, overflow rule uncertain), the key-feature passes (cube map, mirror).
 
 ## 6. Open
 
-- Who consumes world_cull (+0x48) in the visibility query, and whether it culls per object or only
-  bounds the PVS/frustum; whether track cells are culled by track_cull_dist.
+- The scene function behind the vis job's vtable +0x48 (section 3.3, 0x5E08C0): whether
+  world_cull and the size threshold P+0x124 cull per instance or per node/cell; whether track cells are culled by track_cull_dist.
 - 0x979590 (the second ornament list, probably animated/dynamic instances) not decoded.
 - The per-pass float in 0xE4F91C and the two numbers from `instance_buffer_max`.
 - What +0x608 (route position) and +0x60C (gate) are exactly; who writes them.

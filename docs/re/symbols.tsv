@@ -1201,11 +1201,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005DA7C0		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:39				| 0x005DA7C0 | `win_main` | WinMain. |
 0x005DABC0	csm_cascade_split_setup	func	not ported	docs/SUN_SHADOWS.md:54		[O]	WORLD_FAR	Split setup 0x5DABC0 (loop at 0x5DB4A4, per-cascade structure CSM + 0xE0 + 0x160 i, near at +0xD0, far at +0xD8): cascade 0 from the entry's near to +0x1C; c...
 0x005DB4A4		label	not ported	docs/SUN_SHADOWS.md:54				inside 0x005DABC0; Split setup 0x5DABC0 (loop at 0x5DB4A4, per-cascade structure CSM + 0xE0 + 0x160 i, near at +0xD0, far at +0xD8): cascade 0 from the entry's near to +0x1C; c...
+0x005E08C0	main_scene_vis_query_setup	func	not ported	docs/TRACK_LOD.md		[O]		main pass vis setup: camera far = +0x48 (world_cull), frustum to P+0x00, sphere r = +0x1CA ? +0x48 : 0, min size +0x4C to P+0x120
 0x005E09BC		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:320		[I]		inside 0x005E08C0; [I] Other camera callers of `63A370` (`5BCDCF`, `5C8023`, `5E09BC`, `5F3F09/5F4558`,
 0x005E17C0	selected_camera_model	func	not ported	docs/CAMERA_VIEWS.md:466		[D]		`0x99C2F0` stores that byte at the model manager's `+0x1CD4`. `0x9CB0B0` applies the override only to the selected model returned by `0x5E17C0`, leaving othe...
 0x005E20C0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:116				never parsed). Record (0xF4 bytes, copied by `0x5E20C0` into material+0x130): names with
 0x005E2730		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:541				3. On a hit, 0x5E2730(sub-id, set +0x44) gives the material's {type, delay}.
 0x005E3330		func	not ported	docs/RACE_HUD.md:440				above, z − f.z·behind), target = (x, 10, z), up Y (lookAt 0x5E3330). Then it draws the track
+0x005E3FD0	vis_params_set_frustum	func	not ported	docs/TRACK_LOD.md		[O]		copies the frustum into vis params P+0x00
 0x005E4DD0		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:36				| 0x005E4DD0 | `bind_message` | Binds a message class to a handler. |
 0x005E7F30		func	not ported	docs/FRAME_STEPPING.md:24 ; docs/LAUNCH_AND_GRID_START.md:12 ; docs/CAR_MANAGER.md:21	F543 F280	[O]		Physics task `5E7F30` is one of the per-frame tasks. Task objects have a three-slot vtable, and
 0x005E7F97		label	not ported	docs/CONTACT_GROUPS.md:13				inside 0x005E7F30; The registered car job uses `A0A290`, whose pointer occurs at method-table`D1543C`; no direct branch or literal occurrence of synchronous`A09A80` was found b...
@@ -2935,6 +2937,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0086AB10	PostprocessFloatParamRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		_atof and binary32 store through node+0C
 0x0086AD10	PostprocessNamedParamsRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		Param payload dispatch to matching registered nodes
 0x0086AF10	post_fx_chain_mix_params	func	not ported	docs/FLASHBACK.md:170	F780	[D]		identical, cannot mix parameters.") and 0x86AF10 mixes each chain parameter by id with weight w;
+0x0086D650	vis_job_prepare_and_schedule	func	not ported	docs/TRACK_LOD.md		[O]		P+0x124 = tan(P+0x100/2) * min_size * 3 [I size threshold], then 0xA7D710
+0x0086D6F0	vis_job_run	func	not ported	docs/TRACK_LOD.md		[O]		scene vtable[+0x48](P = job+0x30, result = job+0x170)
 0x00871D40		func	crates/grid-app/src/replay/stream.rs:10 grid-app::replay::stream	docs/REPLAY.md:60		[D]		with overlapped unbuffered I/O at 0x871D40) created with the limit
 0x00872580		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:50				not a function entry in the master analysis; | 0x00872580 | `update_task_tick` | Update-task tick (vtable 0xCE96B0). |
 0x00872DF0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:215				constructor `0x892480`, emitter update `0x89F1B0`, spawn `0x890A10` (position `0x872DF0`,
@@ -2945,6 +2949,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008791B0	track_visibility_service_ctor	func	not ported	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Installs vtable 0x00D05838, whose +0x48 entry runs the cube-face collection.
 0x00879310	track_visibility_find_kd_leaf	func	crates/grid-formats/src/track_visibility.rs	docs/CAR_REFLECTIONS.md:83	F1295	[D]		Tests eye[axis] plus the signed split offset; positive selects +0x20, otherwise +0x24.
 0x00879BD0	track_visibility_collect_bvh	func	crates/grid-formats/src/track_visibility.rs	docs/CAR_REFLECTIONS.md:88	F1295	[D]		Gates the BVH branch with the node's authored bit index at +0x6C before the frustum checks.
+0x0087AEF0	vis_job_ctor	func	not ported	docs/TRACK_LOD.md		[O]		vis job (vtable 0xD05AD4), named e.g. vis:main scene
 0x0087E250		func	not ported	docs/FRAME_STEPPING.md:61 ; docs/LAUNCH_AND_GRID_START.md:23	F543			task records are 0x28 bytes, queued by `87E2D0` (every frame) and `87E250` (fixed period);
 0x0087E2D0		func	not ported	docs/FRAME_STEPPING.md:61 ; docs/LAUNCH_AND_GRID_START.md:22	F543			task records are 0x28 bytes, queued by `87E2D0` (every frame) and `87E250` (fixed period);
 0x0087EA50		func	not ported	docs/LAUNCH_AND_GRID_START.md:26				supplies the double to `5E7F30` was not located; a survey of `87EA50` reached OS version
@@ -4266,6 +4271,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00AA3790		func	not ported	docs/INDEX.md:96				[re/objdiff_pilot/neon/n1106_shared_set_erase_range.cpp](re/objdiff_pilot/neon/n1106_shared_set_erase_range.cpp) n1106_shared_set_erase_range.cpp — 0x00AA379...
 0x00AA3E40		func	not ported	docs/INDEX.md:97				[re/objdiff_pilot/neon/n1107_shared_set_insert.cpp](re/objdiff_pilot/neon/n1107_shared_set_insert.cpp) n1107_shared_set_insert.cpp — 0x00AA3E40: inserts a co...
 0x00AA4D20		func	not ported	docs/INDEX.md:98				[re/objdiff_pilot/neon/n1108_colour_add.cpp](re/objdiff_pilot/neon/n1108_colour_add.cpp) n1108_colour_add.cpp — 0x00AA4D20: adds signed offsets to the four c...
+0x00AA4EA0	camera_frustum_from_ndc_corners	func	not ported	docs/TRACK_LOD.md		[O]		frustum from the 8 NDC corners of camera+0x1A0 [I planes]
 0x00AA5740		func	not ported	docs/INDEX.md:99				[re/objdiff_pilot/neon/n1109_worker_wait_for.cpp](re/objdiff_pilot/neon/n1109_worker_wait_for.cpp) n1109_worker_wait_for.cpp — 0xAA5740 ThreadedWorker::wait_...
 0x00AA5AB0		func	not ported	docs/INDEX.md:101				[re/objdiff_pilot/neon/n1110_op_binding_copy.cpp](re/objdiff_pilot/neon/n1110_op_binding_copy.cpp) n1110_op_binding_copy.cpp — 0xAA5AB0 OpBinding copy constr...
 0x00AA5BA0		func	not ported	docs/INDEX.md:102				[re/objdiff_pilot/neon/n1111_op_binding_uninit_copy.cpp](re/objdiff_pilot/neon/n1111_op_binding_uninit_copy.cpp) n1111_op_binding_uninit_copy.cpp — 0xAA5BA0 ...

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1399](log/F1399.md) | 2026-12-12 | Row 111: the 1000 m camera far culls nothing; main-pass vis query traced |
 | [F1398](log/F1398.md) | 2026-12-12 | Drift GP intro pair and results scene |
 | [F1397](log/F1397.md) | 2026-12-12 | Owner listen test 4 verdict and the crash clip rebuilt from his input log |
 | [F1396](log/F1396.md) | 2026-12-12 | Washington track rows 102, 108, 109: rechecked, kerb-lip audit |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1342](log/F1342.md) | 2026-12-10 | Row 177: spatial check judges HRTF sides on the high band |
 | [F1341](log/F1341.md) | 2026-12-10 | Discipline and race-HUD rows 48 54 57 58 59 68 162: static RE and ports |
 | [F1340](log/F1340.md) | 2026-12-11 | Trace the native Jarama failure after late menu attach |
-| [F1339](log/F1339.md) | 2026-12-11 | Record exterior glass A/B and the uninstrumented cloth startup |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
