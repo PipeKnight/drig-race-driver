@@ -86,9 +86,17 @@ at driver `+0x2AA0`; context `+0xC = *(manager+4)`, which the manager ctor `0x79
 from its third argument. The driver ctor `0x79EA20` passes driver `+8`, an Mt seeded at
 `0x79EA45` with `0xA6BBF0()` (the performance counter) × 10000. The original's start
 reactions, including the race_start end speed uniform in rsEndSpeed1/2 that F1386 found
-with an "unidentified generator", therefore differ on every run and cannot be reproduced; the port's deterministic
-per-driver stream (`ai_driver.rs`, `mix_seed`) stays as a stand-in with the same
-distributions.
+with an "unidentified generator", therefore differ on every run and cannot be reproduced.
+
+The port keeps the authored per-driver stream (`ai_driver.rs`, `mix_seed`) with the same
+distributions. Owner decision (2026-12-12): the starts differ from race to race, as in the
+original, but the timer seed is not ported (F320). `crates/grid-app/src/ai_seed.rs` draws a fresh base for every race and
+every Restart Race. Opponent i gets base + i + 1, and the game logs
+`ai_seed base=0x... source=race event=race|restart`. `[diagnostics] ai_seed` (`GRID_AI_SEED`, hex or
+decimal) fixes the base, `source=override`, to re-run a race. Scripted runs (`--drive-ticks`)
+use `0x5eed`, `source=pinned`, the seeds every race had before. grid-tools (soak,
+grid-opponent-race and the `tools/identity.tsv` digests) seeds its drivers from `0x5eed` as
+before, so those runs are unchanged. Backlog: the intentional-differences table and row 278.
 
 ## 5. Rolling starts [V]
 
@@ -140,5 +148,5 @@ same f32 in every case.
 
 - [I] Restart: the port reuses the initial world, so a restart repeats the field's offsets;
   whether the original rebuilds the manager (new draws from the same seed, so the same
-  offsets) on restart was not traced.
-- Rolling start for a future test-drive mode (section 5).
+  offsets) on restart was not traced (FIDELITY_BACKLOG row 279).
+- Rolling start for a future test-drive mode (section 5, row 277).

@@ -309,6 +309,7 @@ mod mem_report;
 static ALLOCATOR: mem_report::Tagged = mem_report::Tagged;
 mod car_load;
 use car_load::*;
+mod ai_seed;
 mod driving_state;
 use driving_state::*;
 mod frame_capture;

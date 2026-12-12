@@ -180,6 +180,14 @@ pub(crate) fn start_driving(
                 )?,
                 None => Vec::new(),
             };
+            // A fresh base every race; fixed in a scripted run or by the
+            // override (crate::ai_seed, docs/START_FORMATION.md §4).
+            let ai_seed = crate::ai_seed::RaceSeed::choose(
+                crate::settings::diagnostics().ai_seed,
+                drive_ticks.is_some(),
+                crate::ai_seed::fresh,
+            );
+            ai_seed.log("race");
             // Opponent k uses driver row k (row 0 is the player's slot).
             let drivers = (0..n)
                 .map(|i| -> Result<AiDriver, String> {
@@ -187,7 +195,7 @@ pub(crate) fn start_driving(
                     let p = Parameters::new(&car_ai[i], difficulty, |name| {
                         row.and_then(|r| r.get(name).copied()).unwrap_or(1.)
                     })?;
-                    Ok(AiDriver::new(p, 0x5eed + i as u32 + 1))
+                    Ok(AiDriver::new(p, ai_seed.driver(i)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let mistakes = (0..=n)
@@ -303,6 +311,7 @@ pub(crate) fn start_driving(
             Ok(Opponents {
                 multi,
                 drivers,
+                ai_seed,
                 ai,
                 standings,
                 names,
@@ -329,7 +338,7 @@ pub(crate) fn start_driving(
             || opponents.as_ref().is_none_or(|o| o.drivers.len() != 11
                 || o.multi.cars.len() != 12 || !o.multi.cars.iter().all(valid_runtime))
         { return Err("Derby live actual 12-STK/11-driver/back-grid/damage runtime cohort differs".into()); }
-        println!("smoke_boundary_derby cohort=12 all_stk=true ai_drivers=11 player_slot=11 damage=true ai_seed_base=0x5eed renderer=Baseline4 full_world_state_proof=false");
+        println!("smoke_boundary_derby cohort=12 all_stk=true ai_drivers=11 player_slot=11 damage=true ai_seed_base={:#x} renderer=Baseline4 full_world_state_proof=false", opponents.as_ref().map_or(crate::ai_seed::PINNED, |o| o.ai_seed.base));
     }
     // A Pro Touge's second run: the reverse subroute, each car in its own
     // slot again. [D] 0x5D7630 places a pro touge field with 0x5B60B0 (car i

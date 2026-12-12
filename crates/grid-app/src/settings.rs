@@ -128,6 +128,10 @@ pub struct Diagnostics {
     /// Catch-up cap of the interactive app: at most this many fixed ticks per
     /// rendered frame; 0 restores Bevy's 250 ms clamp (docs/FRAME_STEPPING.md).
     pub max_ticks_per_frame: Option<u32>,
+    /// Base of the opponents' AI seeds (opponent i gets base + i + 1): fixed
+    /// for re-simulations. `None`: a fresh base every race and restart, or
+    /// `0x5eed` in a scripted run (crate::ai_seed, docs/START_FORMATION.md §4).
+    pub ai_seed: Option<u32>,
     /// Frames per second of simulation time: the cameras step by the
     /// original's per-frame rules at this rate instead of once per tick
     /// (docs/CAMERA_VIEWS.md §3).
@@ -196,6 +200,7 @@ impl Default for Diagnostics {
             tick_delay_ms: None,
             frame_stall: None,
             max_ticks_per_frame: None,
+            ai_seed: None,
             camera_fps: None,
             tick_interpolation: true,
             present_trace: false,
@@ -243,6 +248,7 @@ impl Diagnostics {
             tick_delay_ms: text("GRID_TICK_DELAY_MS").and_then(|v| v.parse().ok()),
             frame_stall: text("GRID_FRAME_STALL").and_then(|v| frame_stall(&v)),
             max_ticks_per_frame: text("GRID_MAX_TICKS_PER_FRAME").and_then(|v| v.parse().ok()),
+            ai_seed: text("GRID_AI_SEED").and_then(|v| crate::ai_seed::parse(&v)),
             camera_fps: text("GRID_CAMERA_FPS").and_then(|v| v.parse().ok()),
             tick_interpolation: text("GRID_TICK_INTERPOLATION").is_none_or(|v| v != "0"),
             present_trace: text("GRID_PRESENT_TRACE").is_some_and(|v| v == "1"),
@@ -294,6 +300,12 @@ impl Diagnostics {
                 self.frame_stall = match value {
                     "" | "off" => None,
                     _ => Some(frame_stall(value).ok_or_else(|| number(key))?),
+                }
+            }
+            "ai_seed" => {
+                self.ai_seed = match value {
+                    "" | "off" => None,
+                    _ => Some(crate::ai_seed::parse(value).ok_or_else(|| number(key))?),
                 }
             }
             "max_ticks_per_frame" => {
@@ -1944,6 +1956,7 @@ ground_effects = off
 autopilot = on
 prop_script_speed = 12.5
 max_ticks_per_frame = 2
+ai_seed = 0x1234
 tick_delay_ms = 20
 frame_stall = 400, 90
 perf_test = auto
@@ -2054,6 +2067,8 @@ display_mode_hz = 30
         assert!(!s.diagnostics.ground_effects && s.diagnostics.autopilot);
         assert_eq!(s.diagnostics.prop_script_speed, Some(12.5));
         assert_eq!(s.diagnostics.max_ticks_per_frame, Some(2));
+        assert_eq!(s.diagnostics.ai_seed, Some(0x1234));
+        assert_eq!(Diagnostics::default().ai_seed, None);
         assert_eq!(s.diagnostics.perf_test.as_deref(), Some("auto"));
         assert!(s.diagnostics.pre_rotation && !Diagnostics::default().pre_rotation);
         assert!(s.diagnostics.sustained_performance && !Diagnostics::default().sustained_performance);

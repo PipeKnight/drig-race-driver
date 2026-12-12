@@ -739,8 +739,14 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
     driving.auto_reset.reset();
     if let Some(opponents) = &mut driving.opponents {
         opponents.multi.reset();
-        for driver in &mut opponents.drivers {
-            driver.reset();
+        // A race base is drawn anew, as for a new race (crate::ai_seed).
+        opponents.ai_seed = opponents.ai_seed.restarted(crate::ai_seed::fresh);
+        opponents.ai_seed.log("restart");
+        for (i, driver) in opponents.drivers.iter_mut().enumerate() {
+            *driver = grid_tools::ai_driver::AiDriver::new(
+                driver.parameters.clone(),
+                opponents.ai_seed.driver(i),
+            );
         }
         let positions = opponents.positions(&driving.runtime);
         opponents.standings.reset(&opponents.ai.line, &positions);

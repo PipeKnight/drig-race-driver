@@ -78,7 +78,7 @@ pub(crate) fn race_app_on(route: grid_tools::route::Route, models: &[&str], laps
         .map(|i| {
             AiDriver::new(
                 Parameters::new(&car_ai[i], settings.difficulty, |_| 1.).unwrap(),
-                0x5eed + i as u32 + 1,
+                crate::ai_seed::RaceSeed::pinned().driver(i),
             )
         })
         .collect();
@@ -119,6 +119,7 @@ pub(crate) fn race_app_on(route: grid_tools::route::Route, models: &[&str], laps
     let opponents = Opponents {
         multi,
         drivers,
+        ai_seed: crate::ai_seed::RaceSeed::pinned(),
         car_ai,
         ai,
         standings,
@@ -488,6 +489,28 @@ fn restart_race_resets_cars_damage_ai_timing_and_props() {
         };
         assert_eq!(raised(&app), (true, false));
         assert_eq!(raised(&app), raised(&fresh));
+
+        // A pinned base survives the restart (above: replayed exactly); a
+        // player race's base is drawn anew, as for a new race (crate::ai_seed).
+        let seed = |app: &App| app.world().resource::<Driving>().opponents.as_ref().unwrap().ai_seed;
+        assert_eq!(seed(&app), crate::ai_seed::RaceSeed::pinned());
+        let restart = |app: &mut App| {
+            app.world_mut().resource_scope(|world, mut driving: Mut<Driving>| {
+                let mut trial = world.resource_mut::<time_trial::Trial>();
+                crate::restart(&mut driving, Some(&mut trial));
+            })
+        };
+        let race = crate::ai_seed::RaceSeed::choose(None, false, || 1);
+        app.world_mut().resource_mut::<Driving>().opponents.as_mut().unwrap().ai_seed = race;
+        let bases: std::collections::BTreeSet<u32> = (0..4)
+            .map(|_| {
+                restart(&mut app);
+                let s = seed(&app);
+                assert_eq!(s.source, crate::ai_seed::Source::Race);
+                s.base
+            })
+            .collect();
+        assert!(bases.len() == 4 && !bases.contains(&1), "{bases:x?}");
     });
 }
 

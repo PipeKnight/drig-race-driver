@@ -79,6 +79,7 @@ Grammar:
 | | `replay_slow` | on/off: every replay starts in slow motion, as after the Replay Slow Motion key (docs/REPLAY.md); for replay checks without key presses | `GRID_REPLAY_SLOW=1` |
 | | `replay_terminal` | on/off: the `replay_capture` replay is the terminal-damage replay (TERMINAL cameras, TerminalFX_02), as from the wreck screen's Replay (docs/REPLAY.md) | `GRID_REPLAY_TERMINAL=1` |
 | | `max_ticks_per_frame` | interactive window only: at most this many 16 ms ticks per rendered frame, default 4; `0` restores Bevy's 250 ms clamp, for comparisons (docs/FRAME_STEPPING.md) | `GRID_MAX_TICKS_PER_FRAME=N` |
+| | `ai_seed` | `0x5eed` or decimal: the base of the opponents' AI seeds (opponent i gets base + i + 1), fixed for re-simulations; `off` (default): a fresh base every race and every Restart Race, logged as `ai_seed base=0x... source=race`; scripted runs (`--drive-ticks`) use `0x5eed` (docs/START_FORMATION.md §4) | `GRID_AI_SEED=0x5eed` |
 | | `results_continue` | seconds: a scripted run selects Continue on the stats and results screens by itself (docs/CAREER_SCREEN.md) | `GRID_RESULTS_CONTINUE=S` |
 | | `results_shot` | seconds: once the results screen shows its board (the front-end art loaded), save `window-shot-results.png` in the data directory (docs/RACE_HUD.md §6.7, `tools/results_window_check.py`) | `GRID_RESULTS_SHOT=S` |
 | | `results_art_off` | on/off, experimental: the results screen keeps the plain panel instead of the front-end art (before/after comparisons only) | `GRID_RESULTS_ART_OFF=1` |

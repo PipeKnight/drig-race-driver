@@ -87,6 +87,9 @@ pub(crate) struct Driving {
 pub(crate) struct Opponents {
     pub(crate) multi: grid_tools::source_vehicle::multi::MultiRuntime,
     pub(crate) drivers: Vec<grid_tools::ai_driver::AiDriver>,
+    /// The base of `drivers`' seeds, redrawn at Restart Race when it is a
+    /// race base (crate::ai_seed).
+    pub(crate) ai_seed: crate::ai_seed::RaceSeed,
     pub(crate) ai: grid_tools::ai_driver::AiData,
     /// Race positions during a timed event (authored classification).
     pub(crate) standings: grid_tools::race::Standings,
