@@ -878,6 +878,58 @@ pre-results scene, or on the grid) was not traced.
   - Not ported: the score panels and the winner/loser text, the drivers' info glyphs, the
     wheel locks, the cue sounds and the Haruna clips (Midnight state). Career Drift GPs
     (`--career-result`) and Android run neither scene yet: the pair staging is Race Day only.
+- **Results scene: panels, counters and sounds (traced statically after F1398; not ported yet).**
+  - Panels [D 0x5A1BD0, 0x58C150, fePersistentDatabase.pssg]. The scene reuses the pre-race info
+    panels: `prerace_info_left_root` (#AnimSet!156, magnet `pre_race_info_1.left`, the player) and
+    `prerace_info_right_root` (#AnimSet!155, magnet `pre_race_info_2.right`, the rival). Each has
+    the texts `name`, `team`, `car`, `grid`, `win_lose` (the winner text) and `win_lose_1` (the
+    loser text) and a particle effect. 0x599650 / 0x599820 place each magnet over its car: the
+    car's transform scaled by 100, raised by half the car's height (+0x160 × 0.5 × 100), through
+    `apply_placement_matrix` 0x489FD0. So the panels are world-space and follow the staged cars,
+    not fixed screen positions.
+  - Counters [D 0x5A1BD0, 0x49E220, 0x49E2F0, 0x49E510, 0x4A0F50]. Enter creates two 0x18C-byte
+    counters (ctor 0x49E220) bound to the texts `C.pre_race_info_1.left.name` (+0x50, the player)
+    and `C.pre_race_info_2.right.name` (+0x54, the rival), so the counting score replaces the
+    driver's name on each panel; the number format is 3 when +0x17B is set, else 1. 0x599A30
+    queues one rate command on each (0x474C00: target = the score, rate = the larger score /
+    `points_countup_time`), so both count at the same rate and the smaller score stops first.
+    Tick 0x49E2F0 adds `(int)(rate × dt)` per frame and clamps at the target; reaching it calls
+    finish 0x49E510. The truncation to int each frame makes the count frame-rate dependent; a
+    port counts in float (intended behaviour, not the CPU-dependent quirk). Continue calls
+    0x4A0F50 on both counters: it sets each to its target and runs finish, so a press ends both
+    counts at once.
+  - The rival's score [D 0x4D9AB0]. It walks the event's driver records and returns the score of
+    the last one that is not human (record type != 2), the same rule as the staged rival
+    (0x58B460). In the port that is the last virtual rival of `DriftEvent` (`entries.last()`),
+    which `drift_stage` already stages.
+  - Sounds [D 0x5A1BD0, 0x49E2F0, 0x49E510, 0x429570, 0x4282B0; FEMappings, CMSamples]. Each
+    counter has a loop and a finish sound: the player's `raceout_drift_tick_loop_r`, the rival's
+    `raceout_drift_tick_loop_l`, both finishing on `raceout_drift_tick_finish` (the rival's
+    finish is empty when +0x17B is set). The loop starts once, when its counter first moves; the
+    finish stops the loop (0x429570 → 0x4282B0: the first polyphonic HUD slot playing that
+    effect, no fade) and plays the finish tick once. In a race the names resolve to the `low_`
+    effects (docs/AUDIO_RESEARCH.md §51). The winner/loser stingers (`out_winlose_pre`,
+    `out_winlose_wha`) are `sample` keys of the `show_winner_loser` animation, not code calls.
+    `driftResultsAmbience` (0x47B0A0) is a speech request with no event in the shipped data, so
+    it plays nothing.
+  - Port design. (1) `hud_audio`: the five raceout cues, `Player::stop(cue)` with the 0x4282B0
+    rule and a named play for animation samples; `hud_sound` sends play/stop orders on its
+    channel. (2) `drift_scene`: a float `Counter` per side (start, target, rate, loop-started,
+    finished) that yields loop-start and finish events, with `press` as skip-to-end. (3) The
+    panels: two world-space text panels anchored over the staged cars' poses, drawn with the
+    shared OSD glyph path (`results_art` / `osd_glyph`), with the winner/loser strings
+    `drift_results_winner` / `drift_results_loser` and `show_winner_loser` driving their reveal
+    and the stinger samples. (3) also closes a general gap: front-end animation `sample` keys
+    are never played anywhere in the port (`osd::Cue` ignores the attribute).
+  - Career and Android staging [V: code]. The `drift_gp_start` gate in `main.rs` excludes both.
+    Career: `career_screen::with_competition_format` makes a Drift GP solo and drops the
+    opponents' cars and liveries, keeping only their count (`drift_rivals`) and names, so there
+    is no rival car to stage. A general fix keeps the last field driver's car, livery and name in
+    new `[drive]` keys, lets `drift_stage::prepare` take that explicit rival instead of building
+    a Race Day field, and drops `career_result.is_none()` from the gate. Android: no reason is
+    recorded in F1385 or its commit. The staging loads one more full car (the rival's NED and
+    runtime) and plays the cinematic cameras; enabling it needs a phone check of memory and
+    frame rate (row 85, the 40 FPS goal), not a code change beyond the gate.
 - [V] `drift_message` is the 5 s handbrake hint of drift formats 2–4 (docs/RACE_HUD.md); the
   battle position multiplier of format 2 has no writer found outside the scorer.
 

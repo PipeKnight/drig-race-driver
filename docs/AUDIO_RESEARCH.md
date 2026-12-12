@@ -3226,3 +3226,56 @@ class: a trackside view (class 2) is DetachedMultiCar, heard from car + 0.25·d 
 Internal and a trackside shot more than 175 m from the player car still cuts its engine
 (one shot on the fixture, 181 m). Porting this needs the director's shot class in the replay
 session and changes replay mix levels; it is a separate task.
+
+## 51. Drift GP results scene sounds (2026-12-12, row 54)
+
+Traced statically while the build pause held; nothing of this is ported yet (docs/DISCIPLINES.md
+§7, "Results scene").
+
+**Counter ticks [D 0x5A1BD0, 0x49E2F0, 0x49E510, 0x4A0F50].** The results scene (StateRaceIntroDrift
+enter 0x5A1BD0) gives each score counter a loop sound (counter +0x120) and a finish sound
+(+0x140), set through 0x4838F0 and 0x4B3990:
+
+| Counter | Loop | Finish |
+|---|---|---|
+| player, left panel (+0x50) | `raceout_drift_tick_loop_r` | `raceout_drift_tick_finish` |
+| rival, right panel (+0x54) | `raceout_drift_tick_loop_l` | `raceout_drift_tick_finish`, empty when +0x17B |
+
+- Tick 0x49E2F0: in loop mode (+0x17D) the loop starts once, through `race_effect(loop, 1, 1, 0)`,
+  when the value first changes (+0x17C marks it started). The other mode retriggers the sound
+  every +0x184 frames instead; the results scene uses loop mode.
+- Finish 0x49E510: when the last queued command ends and the loop has started, it stops the loop
+  with 0x429570(loop, 0) and plays the finish once (`race_effect(finish, 0, 1, 0)`), then sets
+  +0x16C.
+- Continue: 0x59D220 calls 0x4A0F50 on both counters, which jumps each to its target and runs the
+  finish, so a press stops both loops and plays both finish ticks together.
+
+**Stop by name [D 0x429570, 0x4282B0].** 0x429570 picks the bare name when the manager is in the
+front end ([mgr+0x29064] != 0) and `low_<name>` otherwise, retrying with the other form if the
+effect is missing. 0x4282B0 walks the 20 polyphonic HUD slots, takes the first one whose effect
+name matches, and stops its voice at once (fade 0, mech_audio_stop 0xA23350) or fades it; it
+returns whether a slot was found. The two monophonic slots are not searched. The port's
+`hud_audio::Player` has no stop yet.
+
+**Data [V: FEMappings, CMSamples bank `audiohud`, 40 kHz].**
+
+| Effect (in race) | Variety | Length | Flags |
+|---|---|---|---|
+| `low_raceout_drift_tick_loop_l` | `out_lp_tick_l` | 0.0696 s | 0x30 (looped, stereo) |
+| `low_raceout_drift_tick_loop_r` | `out_lp_tick_r` | 0.0696 s | 0x30 (looped, stereo) |
+| `low_raceout_drift_tick_finish` | `out_tick_finish` | 1.135 s | |
+| `low_raceout_winlose_prewhoosh` | `out_winlose_pre` (−7 dB) | 0.905 s | |
+| `low_raceout_winlose_whack` | `out_winlose_wha` | 2.791 s | |
+
+The tick loops loop through the sample's 0x10 flag; the second argument of HUD play (0x43E770)
+is the stop-on-state-change flag, not looping.
+
+**Win/lose stingers [V: fePersistentDatabase.pssg].** No code plays them. They are `sample`
+attributes on keys of the `show_winner_loser` animation events (pssg offsets 0x64615, 0x64FAB,
+0x67A85, 0x67D2C), so they sound when 0x599A30 plays that animation on both panels. The port
+plays no front-end animation `sample` key anywhere; that is a general gap of the OSD animation
+player, not of this scene.
+
+**Ambience [V].** With +0x179 clear, enter asks for `driftResultsAmbience` through 0x47B0A0 →
+0x445220, an external speech request. The name has no entry in `audioEventSpeech.bin`, so the
+shipped game plays nothing for it; the port needs nothing.

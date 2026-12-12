@@ -223,8 +223,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00427950	set_cinematic_crowd_override	func	not ported	docs/AUDIO_RESEARCH.md:3113		[D]		small_crowd/race_end_method options through 0x429560 and 0x427950.
 0x00427DC0		func	not ported	docs/AUDIO_RESEARCH.md:15				`20261018T1806256670212Z` (427DC0, 427ED0 update), `20261018T1807357765524Z`
 0x00427ED0	group_db	func	crates/grid-tools/src/audio_mix.rs:191 grid-tools::audio_mix::group_db ; crates/grid-app/src/speech_sound.rs:381 grid-app::speech_sound (in tick)	docs/AUDIO_RESEARCH.md:15 ; docs/SPEECH_AUDIO_RESEARCH.md:188	F496 F493 F422	[O]	SETTLE frame release	value for 21 groups. 427ED0 publishes, per frame and group,
+0x004282B0	hud_stop_polyphonic_slot	func	not ported	docs/AUDIO_RESEARCH.md		[D]		first of the 20 polyphonic HUD slots whose effect matches; fade 0 stops the voice (0xA23350), else fades (0x41F460); returns found; mono slots not searched
 0x004283C0	FilterGroup	func	crates/grid-tools/src/audio_mix.rs:549 grid-tools::audio_mix::FilterGroup ; crates/grid-app/src/stereo.rs:6 grid-app::stereo ; crates/grid-tools/src/ambience_audio.rs:443 grid-tools::ambience_audio	docs/AUDIO_RESEARCH.md:2509				The two filter groups of 0x4283C0 (docs/AUDIO_RESEARCH.md §39, §49): MainFilter carries
 0x00429560	forward_cinematic_crowd_override	func	not ported	docs/AUDIO_RESEARCH.md:3113		[D]		small_crowd/race_end_method options through 0x429560 and 0x427950.
+0x00429570	hud_stop_effect_by_name	func	not ported	docs/AUDIO_RESEARCH.md		[D]		bare name in the front end ([mgr+0x29064] != 0), else low_%s, retry with the other form; calls 0x4282B0
 0x00429640		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:582				The wrong-way flag (race interface +0x18, set by the WrongWay message 0x431470 → 0x429640): the
 0x0042A9C0		func	not ported	docs/MUSIC_RESEARCH.md:52				Opening (0x42A9C0).** 15 ticks after the chooser runs, it creates a master voice and 7
 0x0042B570		func	not ported	docs/AUDIO_RESEARCH.md:14				`20261018T1805095405303Z` (41FAE0 loader, 41F570 constructor, 42B570 reload),
@@ -364,6 +366,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00444FE0	speech_queue_expire	func	crates/grid-tools/src/speech.rs:1092 grid-tools::speech::expire	docs/SPEECH_AUDIO_RESEARCH.md:96			expire	0x444FE0.
 0x00445070	speech_drop_group	func	crates/grid-tools/src/speech.rs:1145 grid-tools::speech (in queue_update)	docs/SPEECH_AUDIO_RESEARCH.md:161				0x445070: the other queued messages of the group go.
 0x00445170	speech_try_start	func	crates/grid-tools/src/speech.rs:1156 grid-tools::speech::try_start	docs/SPEECH_AUDIO_RESEARCH.md:133	F595	[O]	try_start	0x445170 and the load 0x437F70.
+0x00445220	speech_request_event	func	not ported	docs/AUDIO_RESEARCH.md		[D]		external speech request; see 0x47B0A0
 0x004456F0	cars_ahead_behind_on_track	func	crates/grid-tools/src/speech.rs:2238 grid-tools::speech (in frame)	docs/SPEECH_AUDIO_RESEARCH.md:791	F622	[O]		not a function entry in the master analysis; 3: the next and previous entries of the track order (vf 0x48, 0x4456F0:
 0x00445770	track_order_index	func	crates/grid-tools/src/speech.rs:1626 grid-tools::speech	docs/SPEECH_AUDIO_RESEARCH.md:790	F622	[O]		not a function entry in the master analysis; +0x34: the entry's place in the track order (game interface vf 0x80, 0x445770).
 0x004457F0	info_collector_on_choreographer_event	func	crates/grid-tools/src/speech.rs:2067 grid-tools::speech (in update)	docs/SPEECH_AUDIO_RESEARCH.md:443	F611	[O]		not a function entry in the master analysis; AIChoreographerEvent (0x4457F0 → 0x417CB0): the type picks the slot and the
@@ -556,8 +559,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00472F80		func	not ported	docs/GARAGE_WORLD.md:82		[V]		[V] The receiver is `apply_placement_matrix` (0x489FD0), dispatched by the shared glyph message handler at 0x48FDFD using token 0xDAACDC. It reads the receiv...
 0x00474100	itemflow_play_discrete	func	crates/grid-tools/src/hud_audio.rs:235 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2306	F772	[V]		not a function entry in the master analysis; move (0x4910DF), an itemflow value step (0x474100) or a step at its
 0x00474130	itemflow_play_dead_end	func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2307	F772	[V]		not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
+0x00474BD0	fe_counter_duration_command	func	not ported	docs/DISCIPLINES.md		[D]		builds the mode/duration counter commands
+0x00474C00	fe_counter_rate_command	func	not ported	docs/DISCIPLINES.md		[D]		builds a rate command (vtable 0xD0BD54, +8 target, +0xC rate, +0x10 flag 1)
 0x00475F70	osd_state_message_new	func	not ported	docs/RACE_HUD.md:1232	F810	[I]		FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
 0x00476100	glyph_text_message_build	func	not ported	docs/RACE_HUD.md:1003	F1094	[D]		(vtable 0xCB9710, built by 0x476100) to the glyphs; the one Play message (vtable 0xCB969C) the
+0x004761A0	fe_set_text_by_string_id	func	not ported	docs/DISCIPLINES.md		[D]		sets a text node from a string id (drift_results_winner / drift_results_loser)
 0x004766F0	noise3_reset	func	not ported	docs/FRONT_END_FLOW.md		[D]		noise generator reset: calls each octave +8
 0x00476720	noise3_evaluate	func	crates/grid-app/src/camera_noise.rs:114 grid-app::camera_noise::Generator	docs/FRONT_END_FLOW.md:199	F812	[D]	Generator	0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
 0x00476890	fade_request	func	not ported	docs/RACE_HUD.md:1055	F1379	[I]		Called by the detach camera update with (1, 0); a fade request [I]
@@ -577,6 +583,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0047A5B0	FeTextStyle_ParseVAlign	func	crates/grid-formats/src/osd.rs:77 grid-formats::osd::TextLayout	docs/RACE_HUD.md:826				enums as the original's style parsers number them [D 0x47A4F0, 0x47A5B0,
 0x0047A660	FeTextStyle_ParseWrapping	func	crates/grid-formats/src/osd.rs:78 grid-formats::osd::TextLayout	docs/RACE_HUD.md:826				0x47A660, 0x47A800].
 0x0047A800	FeTextStyle_ParseCase	func	crates/grid-formats/src/osd.rs:78 grid-formats::osd::TextLayout	docs/RACE_HUD.md:826				0x47A660, 0x47A800].
+0x0047B0A0	request_external_speech	func	not ported	docs/AUDIO_RESEARCH.md		[D]		asks the speech system for a named event through 0x445220; driftResultsAmbience has no event in audioEventSpeech.bin
 0x0047B250	camera_spring_ctor	func	crates/grid-app/src/camera_spring.rs:47 grid-app::camera_spring::DEFAULT	docs/FRONT_END_FLOW.md:229	F820 F812	[D]	DEFAULT	The constructor's defaults (0x47B250, 0x47E770) [D].
 0x0047B570	camera_spring_read_tweaks	func	not ported	docs/FRONT_END_FLOW.md:229	F820	[D]		holds a four-lane spring object (constructor 0x47B250, reader 0x47B570) [D]:
 0x0047B7E0	camera_spring_set_input	func	crates/grid-app/src/camera_spring.rs:14 grid-app::camera_spring	docs/FRONT_END_FLOW.md:239	F820	[D]		while its magnitude is above `spring_threshold` (0x47B7E0).
@@ -604,6 +611,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00481910	set_glyph_magnet	func	not ported	docs/GARAGE_WORLD.md:63		[V]		[V] The attach message is `SetMagnet` (token 0xDAAC9C). `dispatch_set_glyph_magnet` (0x490140) calls virtual +0x40, resolving to `set_glyph_magnet` (0x481910...
 0x004822B0	glyph_node_span	func	not ported	docs/RACE_HUD.md:941	F825	[O]		(0x4822B0); scale = |B| / |S|, and the scalee's local is T(B.min − S.min·scale, saved y, z) · diag(scale, 1, 1).
 0x00482430	GlyphScaler_read_margins	func	not ported	docs/RACE_HUD.md:939	F825	[O]		Scaler update 0x48C090 (load 0x4A7CA0, margins 0x482430, none authored in `frontend/` [O]):
+0x004838F0	fe_counter_set_loop_sound	func	not ported	docs/AUDIO_RESEARCH.md		[D]		sets the counter loop sound (+0x120) and loop mode
 0x004845D0	ColourMessage::ctor	func	not ported	docs/LIVERY_CAROUSEL.md:28	F816	[V]		[V] Colour: 0x52B760 → 0x514950 → 0x5F1D50 take a `livery_colour` row's red, green and blue bytes / 255 and send them as a colour message (vtable 0xCBA004, t...
 0x00484640	noise_octave_ctor	func	crates/grid-app/src/camera_noise.rs:76 grid-app::camera_noise::lattice	docs/FRONT_END_FLOW.md:201	F812	[D]	Octave Rand lattice	of index `n`, in (−1, 1] [D 0x484640].
 0x00484714		label	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md:35				inside 0x00484640; VRAM-resolution XML only, PID 29472: still `0xc0000005`, but RVA changes to `0x484714`. This change affects execution and does not fix startup. Record: `vram...
@@ -640,6 +648,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004942F0	overlay_hide_sound_2	func	crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2312	F772	[V]		An overlay panel shown (0x49CFA0) or hidden (0x4936A0, 0x4942F0).
 0x00494D80	queue_fe_camera_target	func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
 0x00494EB0	handle_fe_setcamera	func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
+0x00495EF0	fe_counter_set_value	func	not ported	docs/DISCIPLINES.md		[D]		sets the counter start and current to a value
 0x004964C0		func	crates/grid-app/src/transition.rs:266 grid-app::transition::Borders	docs/SCREEN_FLOW.md:42	F779	[D]		FUN_004A49E0, through FUN_004964C0) and slide off once the screen is
 0x00496770	Borders	func	crates/grid-app/src/transition.rs:267 grid-app::transition::Borders	docs/SCREEN_FLOW.md:42	F779	[D]		black on the way out (`border_off`, FUN_00496770):
 0x00497500	init_fe_play_to_triggers	func	not ported	docs/FRONT_END_FLOW.md:350		[V]		`init_fe_play_to_triggers` (0x497500). Its `fe_play_to_triggers_vtable` (0xCBB458) dispatches
@@ -650,10 +659,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0049D0F0		func	not ported	docs/FRONT_END_FLOW.md:300		[D]		`[VALUE]` is replaced by FUN_0049D0F0. The valid slots are shuffled with MSVC
 0x0049D760		func	not ported	docs/TOOLCHAIN.md:1063				| `0x0049d760` | Pseudocode calls that helper and traverses/removes a keyed object; generated types include artifacts and require review |
 0x0049DA70	itemflow_step	func	crates/grid-app/src/career_screen.rs:4244 grid-app::career_screen::sounds ; crates/grid-app/src/hud_sound.rs:50 grid-app::hud_sound::menu_cue	docs/AUDIO_RESEARCH.md:2306	F772	[V]		`overlay_cue`; the list widget 0x490F40, the itemflow 0x49DA70, the
+0x0049E220	fe_counter_ctor	func	not ported	docs/DISCIPLINES.md		[D]		0x18C-byte animated number counter bound to a text path; +0x160 start, +0x164 current, +0x118/+0x11C command queue, +0x170 format mode, +0x120 loop sound, +0x140 finish sound
+0x0049E2F0	fe_counter_tick	func	not ported	docs/DISCIPLINES.md		[D]		type 0 + rate flag: current += (int)(rate*dt) clamped to the target (frame-rate dependent truncation); type 0 linear over the duration; type 1 eased 2t^2-t^3; loop mode starts the loop sound once when the value moves
+0x0049E510	fe_counter_finish	func	not ported	docs/DISCIPLINES.md		[D]		pops the command, start = current; when the queue empties and the loop started, stops it (0x429570(loop,0)), plays the finish sound once, sets +0x16C
 0x0049FC60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:49				| 0x0049FC60 | `broadcaster_teardown` | Teardown that meets the missing sound output and faults (RVA 0x801796). |
 0x0049FD2D		label	not ported	docs/PHASE0.md:76 ; docs/TOOLCHAIN.md:1104				inside 0x0049FC60; 2. **Pre-initialized debugger, PID 34196:** attached earlier at `EIP=0x76fa8ae9`, then set a hardware execution breakpoint at `0x0049fd2d`. The target did no...
 0x004A0A70	init_fe_world_instance	func	not ported	docs/GARAGE_WORLD.md:22		[V]		[V, F1055] 0x4A7B70 opens a named FE instance; its initializer `init_fe_world_instance` (0x4A0A70) writes the scale onto all three diagonal entries of the `f...
 0x004A0CC0	slider_step	func	crates/grid-app/src/hud_sound.rs:50 grid-app::hud_sound::menu_cue	docs/AUDIO_RESEARCH.md:2308	F772	[V]		0x490F40, itemflow 0x49DA70, slider 0x4A0CC0, screen back 0x479930):
+0x004A0F50	fe_counter_skip_to_end	func	not ported	docs/DISCIPLINES.md		[D]		while the queue is not empty: start = current = target (0x495EF0), then 0x49E510; Continue in 0x59D220 calls it on both drift results counters
 0x004A1DC0	glyph_construct	func	not ported	docs/FRONT_END_FLOW.md:399	F821	[D]		0x4A1DC0 and sets vtable 0xCBCB28, followed by its class name]. Against the base glyph vtable
 0x004A4560	Borders	func	crates/grid-app/src/transition.rs:268 grid-app::transition::Borders	docs/SCREEN_FLOW.md:29	F779 F756	[D]		(FUN_004A4560). The circle is the procedural shader `feov_ramp.fx`:
 0x004A49E0	Borders	func	crates/grid-app/src/transition.rs:266 grid-app::transition::Borders	docs/SCREEN_FLOW.md:43	F779	[D]		FUN_004A49E0, through FUN_004964C0) and slide off once the screen is
@@ -691,7 +704,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004B22D0		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:178				`4B22D0` leave exact float/half conversion and rounding unverified. The source's
 0x004B23A0	ShaderParameterExactNameFind	func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md:133	G372	[D]		Exact case-sensitive full parameter-name lookup; caller start index is zero.
 0x004B3960		func	not ported	docs/PHASE0.md:75 ; docs/TOOLCHAIN.md:1062				| `0x004b3960` | Pseudocode contains a bounded 32-byte format helper, explicit NUL at byte 31; agrees with the observed call and instructions |
+0x004B3990	fe_counter_set_finish_sound	func	not ported	docs/AUDIO_RESEARCH.md		[D]		copies the finish sound name into counter +0x140
 0x004B4440		func	crates/grid-world/src/joint.rs:576 grid-world::joint (in prepare)	docs/DYNAMIC_PROPS_RESEARCH.md:330 ; docs/JOINTS_RESEARCH.md:89	F473	[D]		0x4B4440 writes the offset back clamped by the limit error.
+0x004B48F0	fe_play_named_anim	func	not ported	docs/DISCIPLINES.md		[D]		plays a named animation on an FE node (show_winner_loser on both drift results panels)
 0x004B4960	fe_view_tweak_message_type	func	not ported		F820	[D]		not a function entry in the master analysis; 0x4A9FF0 (controller update) calls 0x47F660 unless its target name is `none`. 0x47F660 reads actions 0x2B..0x2E (`Fe View Tweak Left/Right/Up/Down`; preset 4...
 0x004B4FE0	Event	func	crates/grid-formats/src/osd.rs:247 grid-formats::osd::Event	docs/RACE_HUD.md:890				not a function entry in the master analysis; A named front-end event (`FEEVENT`, reader 0x4B4FE0): its steps run in
 0x004B7140	StateSFXTrigger_type	func	not ported		F788	[O]		not a function entry in the master analysis; symbols.tsv: added 0x486E20, 0x4A5930, 0x4B07E0, 0x4B7140, 0x4B7290, 0x69C340 and 0x6BFCD0.
@@ -773,6 +788,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D99B0		func	not ported	docs/RACE_HUD.md:1232				FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
 0x004D9A00		func	not ported	docs/RACE_HUD.md:1232				FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
 0x004D9A50	is_first_touge_round	func	not ported	docs/TOUGE.md:241	F1366	[D]		Discipline 0xF/0xA and round index 0; midnight has a separate earlier branch.
+0x004D9AB0	drift_rival_score	func	not ported	docs/DISCIPLINES.md		[D]		score of the last driver record whose type != 2 (not human), the same rule as 0x58B460
 0x004DA430		func	not ported	docs/CAREER_RESEARCH.md:240		[V]		0x4DA430 is true; otherwise the balance shown adds `start_race_team` (40,000) [I: the flag is "own
 0x004DA4B0	has_second_garage_licence	func	not ported	docs/GARAGE_WORLD.md:37		[V]		[V] The normal phase selection uses the same profile licence countdown as `Career::licence_countdown`. `has_third_garage_licences` (0x4DA510) tests countdown...
 0x004DA510	has_third_garage_licences	func	not ported	docs/GARAGE_WORLD.md:37		[V]		[V] The normal phase selection uses the same profile licence countdown as `Career::licence_countdown`. `has_third_garage_licences` (0x4DA510) tests countdown...
@@ -1057,6 +1073,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00598180	teardown_drift_gp_cinematic_camera	func	not ported	docs/AUDIO_RESEARCH.md:3114		[D]		Its teardown 0x598180 calls 0x4120C0 and clears the override. The
 0x005986F0		func	not ported	docs/AUDIO_RESEARCH.md:3112 ; docs/GARAGE_WORLD.md:80		[V]		0x5986F0 supplies the cinematic camera position and the source
 0x005991C0		func	not ported	docs/GARAGE_WORLD.md:80		[V]		The pre-race info screens send it: 0x58C150, 0x5986F0, 0x5991C0 and 0x59C550 (`C.pre_race_info_%d`, the drift GP page).
+0x00599650	drift_results_place_left_panel	func	not ported	docs/DISCIPLINES.md		[D]		places the left (player) panel magnet pre_race_info_1.left over its car: transform x100, y + height (+0x160) x 0.5 x 100, then apply_placement_matrix 0x489FD0
+0x00599820	drift_results_place_right_panel	func	not ported	docs/DISCIPLINES.md		[D]		places the right (rival) panel magnet pre_race_info_2.right over its car, as 0x599650
 0x00599A30	drift_results_count_scores	func	crates/grid-app/src/post_race/drift_scene.rs grid-app::post_race::drift_scene::Clock	docs/DISCIPLINES.md §7	F1398	[D]		Results: after pre_score_count_delay both scores count up over points_countup_time; pre_result_text_delay later the winner/loser panels and cue; then pre_fade_timeout.
 0x0059AA22		label	not ported	docs/CAMERA_VIEWS.md:269				inside 0x0059A8F0; +0x123 = 1**, transitions enabled. Writers (setter 0x7F6E20): the car attach 0x98D741 (1), the enter of StateRaceTransitions (0x59AA22, vtable 0xCD9F24, the ...
 0x0059AED0	post_race_replay_begin_enter	func	not ported	docs/RACE_HUD.md:1028	F1067	[D]		enter 0x59AED0), fades in, and holds in `StateReplay` until exit or loop (0x57E260).
