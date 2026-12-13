@@ -335,7 +335,74 @@ pub fn sweep_packed<'m>(
     capacity: usize,
     checked: Option<&crate::packed_contacts::Checked>,
 ) -> Result<Vec<Hit>, Error> {
-    let mesh = mesh.into();
+    sweep_triangles(
+        mesh.into(),
+        start,
+        end,
+        track,
+        materials,
+        sheet_mask,
+        shape_margin,
+        query,
+        capacity,
+        checked,
+        true,
+    )
+}
+
+/// AE3F20, the swept callback of the boundary sheet (B18E70 entry (0, 10);
+/// AE95B0 is its ordinary contact generator): [`sweep_packed`] against the
+/// CQTC triangles, except that a ray-cast hit keeps the cast normal even on
+/// a sheet triangle (only the time-0 witness contact takes the face normal).
+/// Its candidates come from B1CA30 with the motion, here the triangles of
+/// the swept bounds [I], as in [`sweep_packed`].
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_sheet<'m>(
+    mesh: impl Into<convex_distance::Hull<'m>>,
+    start: Matrix,
+    end: Matrix,
+    sheet: &packed_query::Mesh<'_>,
+    materials: &[u8],
+    sheet_mask: u32,
+    shape_margin: f32,
+    query: &ContactSettings,
+    capacity: usize,
+    checked: Option<&crate::packed_contacts::Checked>,
+) -> Result<Vec<Hit>, Error> {
+    sweep_triangles(
+        mesh.into(),
+        start,
+        end,
+        sheet,
+        materials,
+        sheet_mask,
+        shape_margin,
+        query,
+        capacity,
+        checked,
+        false,
+    )
+}
+
+/// [`sweep_packed`] (`ray_face`: a ray hit on a sheet triangle takes the
+/// face normal, AE4700) and [`sweep_sheet`] (it keeps the cast normal). The
+/// boundary sheet is a decoded mesh, without the packed chunks' vertex
+/// bound, as in its contacts (`calculate_decoded`); so `ray_face` false also
+/// collects the candidates as decoded.
+#[allow(clippy::too_many_arguments)]
+fn sweep_triangles(
+    mesh: convex_distance::Hull<'_>,
+    start: Matrix,
+    end: Matrix,
+    track: &packed_query::Mesh<'_>,
+    materials: &[u8],
+    sheet_mask: u32,
+    shape_margin: f32,
+    query: &ContactSettings,
+    capacity: usize,
+    checked: Option<&crate::packed_contacts::Checked>,
+    ray_face: bool,
+) -> Result<Vec<Hit>, Error> {
     let mut hits = Vec::new();
     if capacity == 0 {
         return Ok(hits);
@@ -349,7 +416,7 @@ pub fn sweep_packed<'m>(
         std::array::from_fn(|j| a1[j].max(b1[j])),
     ];
     let candidates =
-        packed_candidates::collect_set(track, bounds, 4096, checked.map(|c| c.mesh), false)?;
+        packed_candidates::collect_set(track, bounds, 4096, checked.map(|c| c.mesh), !ray_face)?;
     let mut rotation = start;
     rotation[3] = [0., 0., 0., 1.];
     let mut context = convex_distance::Context::new();
@@ -396,7 +463,7 @@ pub fn sweep_packed<'m>(
             ray_cast(triangle_support(triangle), mesh, rotation, start[3], end[3])?
             && 0. < time
         {
-            let normal = if sheet {
+            let normal = if sheet && ray_face {
                 let n = face();
                 if dot(n, cast) <= 0. {
                     #[allow(clippy::neg_multiply)] // Original multiply by -1.
@@ -428,6 +495,41 @@ pub fn sweep_packed<'m>(
 pub enum Fixed<'a> {
     Box(&'a crate::box_contacts::BoxShape),
     Round(&'a crate::round_contacts::RoundShape),
+    /// Another body's collision hull at its start pose (AE34B0 between two
+    /// bodies, [`sweep_pair`]).
+    Hull(&'a HullShape),
+}
+
+/// A convex collision hull in world space: its points, its pose (axes for
+/// B7ED10's extra samples, translation for the normal's orientation) and its
+/// shell.
+#[derive(Clone, Debug)]
+pub struct HullShape {
+    pub points: Vec<V>,
+    pub matrix: Matrix,
+    pub margin: f32,
+}
+
+impl HullShape {
+    /// `mesh`'s points posed by `matrix` (row vectors), with shell `margin`.
+    pub fn new(mesh: &crate::collision_mesh::Mesh, matrix: Matrix, margin: f32) -> Self {
+        let points = (0..mesh.point_count())
+            .filter_map(|i| mesh.point(i))
+            .map(|p| {
+                let mut w: V = std::array::from_fn(|j| {
+                    (p[0] * matrix[0][j] + p[1] * matrix[1][j])
+                        + (p[2] * matrix[2][j] + matrix[3][j])
+                });
+                w[3] = 1.;
+                w
+            })
+            .collect();
+        Self {
+            points,
+            matrix,
+            margin,
+        }
+    }
 }
 
 impl Fixed<'_> {
@@ -462,6 +564,15 @@ impl Fixed<'_> {
                 }
                 p
             }
+            Fixed::Hull(h) => {
+                let mut best = h.points.first().copied().unwrap_or([0., 0., 0., 1.]);
+                for &c in h.points.iter().skip(1) {
+                    if dot(best, v) < dot(c, v) {
+                        best = c;
+                    }
+                }
+                best
+            }
         }
     }
 }
@@ -489,6 +600,16 @@ pub fn sweep_fixed<'m>(
         Fixed::Round(r) => {
             crate::round_contacts::witness(&mut context, mesh, start, r, query, direction)?
         }
+        Fixed::Hull(h) => crate::box_contacts::points_witness(
+            &mut context,
+            mesh,
+            start,
+            &h.points,
+            &h.matrix,
+            h.margin,
+            query,
+            direction,
+        )?,
     };
     match touch {
         Touch::Deep(normal, witnesses, _) => {
@@ -537,6 +658,85 @@ pub fn response(hit: &Hit, inverse_mass: f32, displacement: V, previous: V) -> O
     Some(std::array::from_fn(|j| {
         (push * n[j] + d[j]) * rest + t * d[j] + previous[j]
     }))
+}
+
+/// AE34B0 between two bodies (B3A700 calls it through the B18E70 matrix for
+/// a pair B15B70 took): `first`'s mesh (shell `query.margin`) from its start
+/// pose `first_start` with step displacement `first_displacement`, against
+/// `second` (a shape of the other body at its start pose, with its shell). B80CE0 casts the second shape against the
+/// first in the first's frame; here the first moves by the relative
+/// displacement (first minus second) against the second at rest, which is
+/// the same cast seen from the second. The normal pushes `first`.
+pub fn sweep_pair<'m>(
+    first: impl Into<convex_distance::Hull<'m>>,
+    first_start: Matrix,
+    first_displacement: V,
+    second: Fixed<'_>,
+    second_displacement: V,
+    query: &ContactSettings,
+    direction: &mut V,
+) -> Result<Option<Hit>, Error> {
+    let mut end = first_start;
+    for j in 0..3 {
+        end[3][j] += first_displacement[j] - second_displacement[j];
+    }
+    sweep_fixed(first, first_start, end, second, query, direction)
+}
+
+/// One body of a swept pair for [`response_pair`]: inverse mass (+0x3F4),
+/// step displacement and start position (B3A700: zero and the current
+/// position for a body in no island, +0x400 = -1).
+#[derive(Clone, Copy, Debug)]
+pub struct PairSide {
+    pub inverse_mass: f32,
+    pub displacement: V,
+    pub previous: V,
+}
+
+/// B3A700 for a hit between two bodies (the normal pushes `first`): the
+/// corrected positions of both, or None when they separate.
+pub fn response_pair(hit: &Hit, first: PairSide, second: PairSide) -> Option<[V; 2]> {
+    let n = hit.normal;
+    let d = sub(first.displacement, second.displacement);
+    let along = (d[1] * n[1] + n[0] * d[0]) + (d[3] * n[3] + n[2] * d[2]);
+    let square = (n[1] * n[1] + n[0] * n[0]) + (n[3] * n[3] + n[2] * n[2]);
+    let k = -along / ((first.inverse_mass + second.inverse_mass) * square);
+    if k <= 0. {
+        return None;
+    }
+    let t = (hit.time * TIME_SCALE).min(1.);
+    let rest = 1. - t;
+    let (a, b) = (k * first.inverse_mass, k * second.inverse_mass);
+    let (da, db) = (first.displacement, second.displacement);
+    Some([
+        std::array::from_fn(|j| (a * n[j] + da[j]) * rest + t * da[j] + first.previous[j]),
+        std::array::from_fn(|j| (db[j] - b * n[j]) * rest + t * db[j] + second.previous[j]),
+    ])
+}
+
+/// B18220/B10680: the corrected positions of the step's records per body,
+/// in record order, then B14550 per body ([`Self::apply`]).
+#[derive(Default)]
+pub struct Responses {
+    positions: std::collections::BTreeMap<usize, Vec<V>>,
+}
+
+impl Responses {
+    pub fn add(&mut self, body: usize, position: V) {
+        self.positions.entry(body).or_default().push(position);
+    }
+    /// Move every body with records to their mean; returns how many moved.
+    pub fn apply(&self, bodies: &mut [crate::contact_groups::Body]) -> Result<usize, Error> {
+        for (&index, positions) in &self.positions {
+            let body = bodies.get_mut(index).ok_or(Error("missing continuous body"))?;
+            let position = mean(positions)?;
+            apply(body, position)?;
+        }
+        Ok(self.positions.len())
+    }
+    pub fn moved(&self) -> usize {
+        self.positions.len()
+    }
 }
 
 /// B14550's mean of the corrected positions: sum x refined RCPPS(count),
@@ -751,5 +951,66 @@ mod tests {
         assert!(response(&hit, 1., [0., 0.2, 0., 0.], [0., 0.1, 0., 1.]).is_none());
         let m = mean(&[corrected]).unwrap();
         assert!((m[1] - corrected[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn two_bodies_meet_at_their_relative_time_of_impact_and_both_move_back() {
+        // A 0.15 m cube moving 0.5 m along x towards a 0.2 m cube 0.4 m away:
+        // the faces meet after 0.4 - 0.075 - 0.1 = 0.225 m of the approach.
+        let small = cube(0.075);
+        let large = cube(0.1);
+        let axes = [
+            [1., 0., 0., 0.],
+            [-1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., -1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., -1., 0.],
+        ];
+        let query = ContactSettings {
+            margin: 0.,
+            directions: std::array::from_fn(|i| axes[i % 6]),
+        };
+        let mut start = at(0.);
+        start[3][0] = -0.4;
+        let other = HullShape::new(&large, at(0.), 0.);
+        assert_eq!(other.points.len(), 8);
+        for (first, second) in [([0.5, 0., 0., 0.], [0.; 4]), ([0.25, 0., 0., 0.], [-0.25, 0., 0., 0.])] {
+            let hit = sweep_pair(&small, start, first, Fixed::Hull(&other), second, &query, &mut [0.; 4])
+                .unwrap()
+                .unwrap();
+            assert!(0.4 < hit.time && hit.time <= 0.45 + 1e-3, "{hit:?}");
+            assert!(hit.normal[0] < -0.999, "{hit:?}");
+            let side = |displacement: V, previous: V| PairSide {
+                inverse_mass: 1.,
+                displacement,
+                previous,
+            };
+            let [p, q] = response_pair(&hit, side(first, start[3]), side(second, [0., 0., 0., 1.])).unwrap();
+            // Both stop where they met: the gap closes no further than the
+            // 1.01 x time of the approach.
+            let gap = (q[0] - 0.1) - (p[0] + 0.075);
+            assert!(gap > -0.01 && gap < 0.01, "{p:?} {q:?}");
+            assert_eq!((p[3], q[3]), (1., 1.));
+            // Moving apart: no hit.
+            let away = [-first[0], 0., 0., 0.];
+            let back = [-second[0], 0., 0., 0.];
+            assert!(sweep_pair(&small, start, away, Fixed::Hull(&other), back, &query, &mut [0.; 4]).unwrap().is_none());
+        }
+        // A heavy second body (inverse mass 0) leaves the whole correction to
+        // the first; the accumulator averages per body.
+        let hit = Hit {
+            time: 0.,
+            point: [0.; 4],
+            normal: [-1., 0., 0., 0.],
+        };
+        let light = PairSide { inverse_mass: 1., displacement: [0.5, 0., 0., 0.], previous: [0., 0., 0., 1.] };
+        let fixed = PairSide { inverse_mass: 0., displacement: [0.; 4], previous: [1., 0., 0., 1.] };
+        let [p, q] = response_pair(&hit, light, fixed).unwrap();
+        assert!(p[0].abs() < 1e-6 && q[0] == 1., "{p:?} {q:?}");
+        let mut responses = Responses::default();
+        responses.add(3, [1., 0., 0., 1.]);
+        responses.add(3, [3., 0., 0., 1.]);
+        assert_eq!(responses.moved(), 1);
     }
 }

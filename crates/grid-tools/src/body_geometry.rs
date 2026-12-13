@@ -584,7 +584,8 @@ impl BodyGeometry {
     /// docs/ROBUSTNESS_RESEARCH.md section 7): B11F40 sets body byte +0x416
     /// for every body, cars included, so a car whose hull moved more than
     /// 0.75 of its radius this step is swept against the road chunks
-    /// (AE4700) and the route boxes and round primitives (AE34B0), from its
+    /// (AE4700), the route boxes and round primitives (AE34B0) and the
+    /// boundary sheet (AE3F20), from its
     /// end pose minus the step's displacement. `room`: records left this
     /// step. `None` when the body is not swept; otherwise the hits, the
     /// displacement and the step's start position for
@@ -617,6 +618,11 @@ impl BodyGeometry {
         })?;
         let left = room.saturating_sub(hits.len());
         hits.extend(track.sweep_props(mesh, start, end, &self.query, left)?);
+        // AE3F20: the boundary sheet [I: its order among the static pairs].
+        let left = room.saturating_sub(hits.len());
+        hits.extend(track.sweep_boundary(mesh, start, end, &self.query, left, |code| {
+            surfaces.sheet(code)
+        })?);
         Ok(Some(ContinuousSweep {
             hits,
             displacement,
@@ -624,18 +630,28 @@ impl BodyGeometry {
         }))
     }
 
-    /// B3A700/B14550 for a swept car: average the time-of-impact positions
-    /// of the hits and move the body there. Returns whether it moved.
+    /// B3A700 for a swept car: the time-of-impact positions of its kept
+    /// records (static shapes have no inverse mass).
+    pub fn continuous_positions(
+        sweep: &ContinuousSweep,
+        body: &contact_groups::Body,
+    ) -> Vec<[f32; 4]> {
+        let inverse_mass = f32::from_bits(body[0x3f4 / 4]);
+        (sweep.hits.iter())
+            .filter_map(|h| {
+                grid_world::continuous::response(h, inverse_mass, sweep.displacement, sweep.previous)
+            })
+            .collect()
+    }
+
+    /// B3A700/B14550 for a swept car alone: average the time-of-impact
+    /// positions of the hits and move the body there. Returns whether it
+    /// moved.
     pub fn continuous_apply(
         sweep: &ContinuousSweep,
         body: &mut contact_groups::Body,
     ) -> Result<bool, Error> {
-        let inverse_mass = f32::from_bits(body[0x3f4 / 4]);
-        let positions: Vec<_> = (sweep.hits.iter())
-            .filter_map(|h| {
-                grid_world::continuous::response(h, inverse_mass, sweep.displacement, sweep.previous)
-            })
-            .collect();
+        let positions = Self::continuous_positions(sweep, body);
         if positions.is_empty() {
             return Ok(false);
         }
@@ -657,17 +673,21 @@ pub struct ContinuousSweep {
 }
 
 /// The continuous stage for the car bodies `cars` (body indices with their
-/// geometry), in body order, before the prop pieces: the sweeps run at once
-/// with the whole record room (each reads only its own body and the static
-/// track); the pass in body order keeps a sweep only when the record cap
-/// could not have cut it and sweeps again otherwise, so the result is the
-/// sequential one. Returns the records taken.
+/// geometry) against the static shapes, in body order, before the prop
+/// pieces: the sweeps run at once with the whole record room (each reads
+/// only its own body and the static track); the pass in body order keeps a
+/// sweep only when the record cap could not have cut it and sweeps again
+/// otherwise, so the result is the sequential one. The kept records'
+/// positions go to `responses` (B10680); no body moves before every sweep of
+/// the step is done ([`grid_world::continuous::Responses::apply`]). Returns
+/// the records taken.
 pub fn continuous_cars(
     track: &Track,
     surfaces: &Surfaces,
     cars: &[(usize, &BodyGeometry)],
-    bodies: &mut [contact_groups::Body],
+    bodies: &[contact_groups::Body],
     parallel: bool,
+    responses: &mut grid_world::continuous::Responses,
 ) -> Result<usize, Error> {
     let max = grid_world::continuous::MAX_RECORDS;
     let shared: &[contact_groups::Body] = bodies;
@@ -692,7 +712,9 @@ pub fn continuous_cars(
         };
         let Some(sweep) = sweep else { continue };
         records += sweep.hits.len();
-        BodyGeometry::continuous_apply(&sweep, &mut bodies[index])?;
+        for position in BodyGeometry::continuous_positions(&sweep, &bodies[index]) {
+            responses.add(index, position);
+        }
         if records >= max {
             break;
         }

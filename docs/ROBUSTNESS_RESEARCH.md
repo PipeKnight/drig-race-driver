@@ -279,9 +279,8 @@ Velocity is unchanged. Phase 3 then generates the ordinary contacts from the cor
   provider (between prediction and contacts, as phase 2 precedes phase 3). The provider now gets
   `&mut [Body]`.
 
-Not ported, recorded:
-- the boundary sheet (AE95B0);
-- piece and car pairs (AE34B0 between bodies).
+Not ported at first, recorded: the boundary sheet (AE95B0) and piece and car pairs (AE34B0
+between bodies). Both followed with row 10 (below, "Boundary sheet and body pairs").
 
 Route boxes and round primitives followed with AE34B0 (F691, below). Cars followed with row 83
 (section "Cars", below).
@@ -429,8 +428,8 @@ substeps, a swept test or a different exit face? Answered from the master projec
         query ownership`, most at tick 1059 in the same seeds.
       - So it predates this change and is not about collision (seed 29 passes with the sweep,
         41 fails).
-- Still not swept: cars, the boundary sheet (AE95B0) and piece/car pairs (AE34B0 between two
-  bodies) (row 10).
+- Still not swept then: cars, the boundary sheet (AE95B0) and piece/car pairs (AE34B0 between
+  two bodies). Cars followed with row 83, the rest with row 10 (below).
 
 ### Cars (row 83, 12 December 2026) [V]
 
@@ -483,6 +482,86 @@ Rejected on the way: the ground correction AEA1F0 (BOX_CONTACTS.md). Its gate (B
 fires in the original, and a port without the gate did not keep the car on the road, because
 the car's midpoint stays above the road while the plate pushes it down. The patch is kept at
 `local/row83/ground-correction-rejected.patch`.
+
+
+### Boundary sheet and body pairs (row 10, 13 December 2026)
+
+The port swept every fast body against the road chunks and the route boxes, but not against the
+boundary sheet, and never one body against another.
+
+Read [D] (private pseudocode in the main checkout's `local/re-cache/`):
+- **The boundary sheet.** B18E70 entry (0, 10) holds AE95B0 (the sheet's ordinary contact
+  generator, phase 3), ADE2D0 and the swept callback **AE3F20**. AE3F20 runs the AE4700 scheme
+  per candidate triangle: a witness distance above 1e-3 at the start pose gives time 0, with the
+  face normal when the material's sheet byte is set; otherwise the B80CE0 ray. Unlike AE4700, a
+  ray hit keeps the cast normal (no face substitution).
+- **Which pairs.** B15B70 takes a fast body (any shape with (0.75 r)² < |d|²) with every other
+  body, slow or fast, once per pair, when both shapes are enabled, the bodies differ and the
+  joint and layer filters pass (the same B38D80/B15540 as the ordinary narrow phase). The
+  pair's swept test is the convex entry of the matrix: AE34B0 for two convex shapes.
+- **AE34B0 between bodies.** The second body stands at its start pose; the first moves by the
+  relative displacement d = d_A − d_B. A witness above 1e-3 at the start gives time 0; otherwise
+  the B80CE0 ray with both margins 0.
+- **The response, B3A700, two bodies.**
+  k = −(d·n) / ((w_A + w_B) |n|²), no record if k ≤ 0, t′ = min(1.01 t, 1):
+  - A: start_A + t′ d_A + (1 − t′)(d_A + k w_A n);
+  - B: start_B + t′ d_B + (1 − t′)(d_B − k w_B n).
+  An asleep body (+0x400 = −1) gets zero displacement and keeps its current pose.
+- **Applying.** B18220 → B10680 adds every record's position to its body's sum, the static and
+  the pair records alike; B14550 moves each body to the mean. Every sweep reads the poses from
+  before the stage, so the order of the sweeps does not change the result.
+
+Port:
+- `grid_world::continuous::sweep_sheet` (AE3F20) and `Track::sweep_boundary`: the boundary
+  sheet, in `BodyGeometry::continuous_sweep` (cars) and `PropWorld::continuous` (pieces, lost
+  wheels), after the road and the route boxes.
+- `grid_world::continuous::sweep_pair` (AE34B0 between bodies; `HullShape` carries a body's
+  hull points in its pose), `response_pair` (B3A700) and `Responses` (B10680 sums, B14550 mean).
+- `dynamic_props::continuous_pairs`: every pair of cars, pieces and lost wheels with at least one
+  fast body; joined pieces are excluded as in the contact pass; a ghost car pairs with no other
+  car (it still meets pieces). The static sweeps and the pairs now feed one `Responses`, applied
+  once, in the multi-car and the single-car provider.
+
+Inferences [I]:
+- candidates come from the union of the start and end bounds of both bodies (the original's
+  broadphase was not read for this stage);
+- the lower body index is the moving side of a pair (B15B70 takes the fast body first; with two
+  fast bodies the response is symmetric);
+- each pair sweep starts from a cold direction;
+- the boundary sweep's place among the static sweeps (the result does not depend on it);
+- a car that is not driven this tick (still, asleep) counts as at rest.
+
+Checks [V] (release build of this change against the row 12 base build, the same runs):
+
+| Set | Base | Row 10 |
+|---|---|---|
+| Donington route_0, `--chaos prop`, seeds 1–80 | 1 failed (seed 51, row 293), 372 breaks | 0 failed, 275 breaks |
+| Nürburgring route_1, `--chaos prop`, seeds 1–40 | 1 failed (seed 27, row 294), 327 breaks | 0 failed, 145 breaks |
+| Long Beach route_0, `--chaos prop`, seeds 1–40 | 0 failed, 212 breaks, 2 box losses | 3 failed (seeds 3, 30, 37), 141 breaks, 1 box loss |
+| Row 31 matrix, seeds 0–5 (234 runs) | 76 lost cars (12-car 29), 0 sunk | 59 lost (12-car 24), 0 sunk |
+| Derby seeds 0–3 | 8 lost | 6 lost |
+| Wide matrix, seeds 6–17 (468 runs) | 152 lost (12-car 62), 0 sunk | 146 lost (12-car 61), 0 sunk |
+| Derby seeds 4–19 | 22 lost | 20 lost |
+
+No run in the matrices fails; no body sinks there. Seeds 51 and 27 of rows 293 and 294 now pass.
+Long Beach seeds 41–120 on the row 10 build: 5 failures (61, 67, 78, 94, 104), all the event of
+seed 3 (piece 43, tick 1331); these seeds share the opening, so 120 seeds hold 2 distinct events.
+
+**The three Long Beach failures [V]** (traced with a temporary `GRID_CCD_TRACE` print, kept as
+`local/row10/with-trace-diagnostics.patch`). All three lose a 17 kg break piece at the same tyre
+field by the wall at about (−113, 1.9, 137–140); seeds 3 and 37 are the same run up to there.
+In seed 3 the car hits the tyre stack at 30 m/s at tick 1141; piece 43 appears at tick 1142
+already 0.43–0.50 m inside the wall (static contacts). At tick 1143 a 500 kg tyre (body 1) is
+0.75 m into it from the other side, and the wall 0.67 m. The position-correction pass of the
+impact frame (B7B5E0, a verified port; ERP 1.0, threshold 0.02, 3 iterations: the purchased solver values) removes both
+overlaps in one tick, and the only free direction is down: the piece moves 0.89 m down through
+the road, which has no contact with it yet. From below, the one-sided road pushes it further
+down. No continuous record touches the piece in these ticks, so the drop is not a row 10
+response. Seed 30 (piece 22, tick 4831) is the same pattern: the piece is wedged between the car
+(0.33 m), a tyre (0.38 m) and static faces whose normal points straight down (0.65–0.68 m deep,
+contact points at y 2.15–2.18 above the road at y 1.52); the correction moves it 0.65 m down in
+one tick, below the road. This is the row 19 family
+(a piece spawned inside a neighbour); it has its own row (317), with the trace.
 
 ## 9. Quick seeds 17 and 23 after F444
 
@@ -576,8 +655,10 @@ retired car 5 at tick 2419. Replay: main checkout `local/lemans/soak/quick-37-40
 ## 8. Open
 
 - The 16 ms step against the original's per-frame step (F320; seeds 22 and 59, the pile-up depth).
-- Continuous collision (section 7): the boundary sheet and piece/car pairs are not swept yet
-  (route props since the AE34B0 port, cars since row 83).
+- Continuous collision (section 7): all four kinds are swept since row 10 (route props since the
+  AE34B0 port, cars since row 83, the boundary sheet and body pairs since row 10). Left: pieces
+  that spawn deep inside a neighbour and leave through the road in one correction pass (backlog
+  row 317 family, section 7 "Boundary sheet and body pairs").
 - Kind-5 cylinders and `cylinderFacets` (10) against the port's 12-sided prisms.
   F462: static route cylinders use the round kind-5 support and features; the
   contact path never reads `cylinderFacets` (BOX_CONTACTS.md "Cylinders and

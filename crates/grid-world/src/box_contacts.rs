@@ -225,14 +225,41 @@ pub(crate) fn witness(
     query: &ContactSettings,
     direction: &mut V,
 ) -> Result<Touch, Error> {
-    // B7F740: the box in the mesh's frame; the directions already are.
-    let corners = shape.corners().map(|c| to_frame(&matrix, c));
-    let axes = [0, 1, 2].map(|k| to_frame(&matrix, shape.matrix[k]));
+    points_witness(
+        context,
+        mesh,
+        matrix,
+        &shape.corners(),
+        &shape.matrix,
+        shape.margin,
+        query,
+        direction,
+    )
+}
+
+/// [`witness`] for any convex point set (world `points`, shape B, margin
+/// `margin`) posed by `frame` (its axes give B7ED10's extra samples, its
+/// translation orients the normal): a box's corners, or another body's
+/// collision hull (AE34B0 between bodies, `continuous::sweep_fixed`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn points_witness(
+    context: &mut Context,
+    mesh: Hull<'_>,
+    matrix: Matrix,
+    points: &[V],
+    frame: &Matrix,
+    margin: f32,
+    query: &ContactSettings,
+    direction: &mut V,
+) -> Result<Touch, Error> {
+    // B7F740: the shape in the mesh's frame; the directions already are.
+    let corners: Vec<V> = points.iter().map(|&c| to_frame(&matrix, c)).collect();
+    let axes = [0, 1, 2].map(|k| to_frame(&matrix, frame[k]));
     let local = context.contact_points(
         mesh,
         IDENTITY,
         &corners,
-        shape.margin,
+        margin,
         Extra::Axes(axes),
         to_frame(&matrix, cold_start(*direction)),
         query,
@@ -258,7 +285,7 @@ pub(crate) fn witness(
     let inverse = 1. / depth;
     let normal = difference.map(|x| inverse * x);
     let (normal, witnesses) =
-        contact_manifold::orient(shape.matrix[3], matrix[3], normal, witnesses)?;
+        contact_manifold::orient(frame[3], matrix[3], normal, witnesses)?;
     Ok(Touch::Deep(normal, witnesses, depth))
 }
 

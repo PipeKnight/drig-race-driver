@@ -1045,31 +1045,47 @@ impl Runtime {
                     provider_calls += 1;
                     recorded.clear();
                     // World phase 2 (continuous) before the contacts: the car
-                    // body (body 0) first, then the prop pieces.
-                    let mut taken = 0;
+                    // body (body 0) first, then the prop pieces against the
+                    // static shapes, then the pairs between bodies; the bodies
+                    // move once every sweep is done (B10680/B14550).
                     if provider_calls == 1 {
                         let geometry = resource.borrow();
-                        taken = crate::body_geometry::continuous_cars(
+                        let mut responses = grid_world::continuous::Responses::default();
+                        let mut records = crate::body_geometry::continuous_cars(
                             &self.track,
                             &self.surfaces,
                             &[(0, &*geometry)],
                             bodies,
                             false,
+                            &mut responses,
                         )?;
-                    }
-                    if let Some(props) = self
-                        .props
-                        .as_ref()
-                        .filter(|p| p.has_bodies() && provider_calls == 1)
-                    {
-                        props.continuous(
-                            &self.track,
-                            &self.surfaces,
+                        let props = self.props.as_ref().filter(|p| p.has_bodies());
+                        if let Some(props) = props {
+                            records = props.continuous(
+                                &self.track,
+                                &self.surfaces,
+                                bodies,
+                                geometry.query(),
+                                true,
+                                records,
+                                &mut responses,
+                            )?;
+                        }
+                        let car = crate::dynamic_props::PairCar {
+                            geometry: &geometry,
+                            body: 0,
+                            moving: true,
+                            ghost: false,
+                        };
+                        crate::dynamic_props::continuous_pairs(
+                            props,
+                            &[car],
                             bodies,
-                            resource.borrow().query(),
-                            true,
-                            taken,
+                            geometry.query(),
+                            records,
+                            &mut responses,
                         )?;
+                        responses.apply(bodies)?;
                     }
                     let bodies: &[grid_world::contact_groups::Body] = bodies;
                     let contacts = self.fresh_contacts(
@@ -3024,15 +3040,18 @@ mod tests {
         // Shared stage: the same through `continuous_cars`.
         let mut bodies = vec![slow];
         bodies[0][0x1c4 / 4] = (y(&body) - 1.5).to_bits();
+        let mut responses = grid_world::continuous::Responses::default();
         let taken = crate::body_geometry::continuous_cars(
             &runtime.track,
             &runtime.surfaces,
             &[(0, &geometry)],
-            &mut bodies,
+            &bodies,
             true,
+            &mut responses,
         )
         .unwrap();
         assert_eq!(taken, swept.hits.len());
+        assert_eq!(responses.apply(&mut bodies).unwrap(), 1);
         assert_eq!(bodies[0], fast);
     }
 
