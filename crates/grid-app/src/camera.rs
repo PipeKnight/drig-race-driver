@@ -2306,8 +2306,10 @@ mod tests {
     /// (handbrake), 4 s of idle, then 8 s of throttle pulses (2 s on, 1 s off)
     /// like the original's capture held in the countdown. Writes per physics
     /// tick: time, engine speed +0x1894, speed, the head-cam's orientation
-    /// (x, y, z, w) and eye, then the model frame's orientation and position,
-    /// for local/orig-cap/cockpit.py.
+    /// (x, y, z, w) and eye, the model frame's orientation and position, then
+    /// the four wheel spins +0x104, for local/orig-cap/cockpit.py. Row 332:
+    /// GRID_CAMERA_CAR, GRID_CAMERA_ROUTE and GRID_CAMERA_SLOT pick another
+    /// car, route and grid slot (default vip, usa/long_beach/route_0, slot_00).
     #[test]
     #[ignore]
     fn standing_cockpit_trace() {
@@ -2316,10 +2318,12 @@ mod tests {
             return;
         };
         let root = Path::new(&root);
-        let route = grid_tools::route::Route::new("tracks/usa/long_beach/route_0").unwrap();
-        let model = grid_tools::car::Car::new("vip").unwrap();
-        let mut runtime = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
-        let views = Views::load(root, "vip").unwrap();
+        let pick = |name: &str, default: &str| crate::dev::var(name).unwrap_or_else(|_| default.to_owned());
+        let (car, slot) = (pick("GRID_CAMERA_CAR", "vip"), pick("GRID_CAMERA_SLOT", "slot_00"));
+        let route = grid_tools::route::Route::new(&format!("tracks/{}", pick("GRID_CAMERA_ROUTE", "usa/long_beach/route_0"))).unwrap();
+        let model = grid_tools::car::Car::new(&car).unwrap();
+        let mut runtime = Runtime::load(root, &route, &model, &slot, 200679).unwrap();
+        let views = Views::load(root, &car).unwrap();
         let rig = &views.0.iter().find(|v| matches!(v.rig, Rig::Head(_))).unwrap().rig;
         let mut history = History::default();
         let hold = Controls { handbrake: true, ..Default::default() };
@@ -2341,6 +2345,12 @@ mod tests {
             row.extend(shot.eye.to_array());
             row.extend(body.to_array());
             row.extend(at.to_array());
+            row.extend((0..4).map(|w| f(0x1990 + w * 0x150 + 0x104)));
+            // Engine branch input (0x9B1FA0): forward projection of the linear velocity, the
+            // velocity itself and the gear; peak power e+0xD0 when projection < 0 in gear 1.
+            row.push((0..4).map(|i| f(0x15c0 + i * 4) * f(0x1600 + i * 4)).sum());
+            row.extend((0..3).map(|i| f(0x15c0 + i * 4)));
+            row.push(b[0x196c / 4] as f32);
             out += &row.iter().map(|x| format!("{x:.9}")).collect::<Vec<_>>().join("\t");
             out.push('\n');
         }

@@ -90,9 +90,11 @@ pub(crate) fn drive_tick(
         std::thread::sleep(Duration::from_secs_f64(ms / 1000.));
     }
     // During the countdown the engine keeps running and the player may rev.
-    // Authored grid hold, not a recovered original race-start rule: the
-    // reconstructed controls engage the clutch with the handbrake (1640 ->
-    // E34), so the car stays put and releasing it at GO launches with wheelspin.
+    // Grid hold: the original publishes handbrake +E38 = 1 from the restart
+    // to GO and passes throttle through (row 332 capture,
+    // docs/LAUNCH_AND_GRID_START.md). The reconstructed controls engage the
+    // clutch with the handbrake (1640 -> E34), so the car stays put and
+    // releasing it at GO launches with wheelspin.
     // Race over (every car finished or out, or ended with F): frozen result.
     if race_frozen(trial.as_deref(), &driving) {
         return;
