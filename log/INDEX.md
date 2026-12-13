@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1436](F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
 | [F1435](F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
 | [F1434](F1434.md) | 2026-12-13 | Row 286: the island focus freeze (B24EF0) runs in every race |
 | [F1433](F1433.md) | 2026-12-13 | AI braking-table grip 0x9AD500 ported; Porsche 911 solo weakness traced to an oversteer weave |

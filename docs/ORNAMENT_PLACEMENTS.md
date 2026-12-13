@@ -18,7 +18,7 @@
 | Prototype +4 | Six local bounding values |
 | Prototype +28 / +32 | Total instance count / first instance ordinal |
 | Prototype +36 / +40 | Absolute transform-data offset / stored static count |
-| Prototype +44 / +48 | Two opaque words |
+| Prototype +44 / +48 | Category string offset (`scenery`) or 0xFFFFFFFF / distant flag 0 or 1 (docs/TRACK_LOD.md sections 1.3, 3.5) |
 | Static record, 56 bytes | 12 LE f32 (three basis rows then translation), two opaque words |
 
 Prototype ordinal ranges are contiguous and sum to 3,030. Stored static records sum to **1,985**, are contiguous after the headers, and end exactly at the NUL-terminated name table. All 131 prototype names resolve to an `objects.pssg` ROOTNODE ID by adding ` Root`. The object library has two additional unplaced prototypes, left/right 300m brake markers; these are reported and excluded because they have no ornament record.

@@ -28,7 +28,7 @@ For cascade `n > 0` with a pass object at CSM +0x38 + 4n, and unless CSM +0xDD8 
 - the track/world list through 0x95FE90;
 - vehicles (0x9CB5B0): opponents with their coarsest level (docs/CAR_LOD.md "Shadows");
 - characters (0x85CC80);
-- ornaments (0x979430, plus a second list for cascade 1 only; 0x979590): level 1 (docs/TRACK_LOD.md section 4);
+- ornaments (0x979430 for vis-list instances, then 0x979590 for the distant types and the per-slot flush, in both cascades 1 and 2; docs/TRACK_LOD.md section 3.5): level 1 (docs/TRACK_LOD.md section 4);
 - trees (0x97A160, 0x97A250).
 
 Each list comes from that cascade pass's own visibility result (pass +0x170), so the original culls casters per cascade by the pass's own view [I: the cull volume of the pass is not decoded].

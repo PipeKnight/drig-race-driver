@@ -143,7 +143,59 @@ renderable, body, shape or cloth. Since F663 `entities::read` does the
 same; two or more direct behaviours are still an error. Tests:
 `a_template_without_initial_behaviour_places_an_entity_with_no_components` and
 `purchased_okutama_routes_read_their_entities`. The other failures of
-`0x7C0F20` (properties missing) are not ported; the reader rejects those files.
+`0x7C0F20` are listed in section 3.9.
+
+### 3.9 All checks of the template check `0x7C0F20` [D, survey O]
+
+Every check that fails prints a `[WARN]`, sets a fail flag and goes on; at the
+end any failure clears the template's initial behaviour (+0x38), so every
+instance of it is placed without components as in section 3.8. No check stops
+the level load. The checks, in order:
+
+1. template +0x38 (initial behaviour) null: `Error - no initial behaviour for %s`;
+2. the initial behaviour's properties (+0x38) null: `initial behaviour for %s
+   has no valid properties`;
+3. for each subentity (list +0x30, next +0x38): its rigid body (+0x34) has no
+   resolved props (+0x44): `rigid body %s in %s has no valid properties`;
+4. for each shape of that body (list body +0x2C, next +0x74): shape template
+   props (+0x70 -> +0x34) null: `shape %s in %s has invalid properties`;
+5. for each behaviour on a shape (list shape +0x7C, next +0x34): its properties
+   (+0x38) null;
+6. for each constraint (template +0x3C, next +0x34): +0x148 (props) null:
+   `constraint %s in %s has invalid properties`;
+7. for each component change of the initial behaviour's type (+0x38 -> +0x30
+   -> +0x34, next +0x30) whose target (+0x34) is a `TEMPLATESUBENTITY`
+   (0xE7A770) and whose operation is `add` (+0x2C; set by the reader 0x7CF1B0
+   when `operation == "add"`): fails when that subentity's body has
+   `infMass` 0 (+0x41) and its props do not set `defaultAlwaysAllowed` (props
+   +0xA4, written by 0x7D0F40; +0x48 is the resolved props pointer, read by the
+   rigid-body reader 0x7D0DD0 from the `props` attribute into +0x44):
+   `initial behaviour for %s has a non infinite mass default state`.
+
+Survey of all 16 shipped `objecttypes.pssg` with the `raceload.jpk`
+`physparams.xml` tables (18 shape, 15 rigid-body, 9 behaviour and 22
+constraint props; `local/r254/template-check-survey.txt`) [O]:
+
+- checks 2-6 never fail: every props reference resolves;
+- check 1 fails once: Okutama `armco_02_end_right.max` (section 3.8);
+- check 7 fails for 5 templates with 11 bodies: Milan
+  `gg_misc_balloons_01_a/b/c.max` and Detroit `gg_ad_inf_01_a/b.max`. Their
+  initial behaviour adds three (balloons) or two (inflatables) subentities whose
+  bodies have `infMass = 0` and `props = physparams.xml#rbDefault`, which has no
+  `defaultAlwaysAllowed`. The only props with `defaultAlwaysAllowed="1"` is
+  `_rbBalloon` (with gravityScale -0.1 and windResistance 0.02), and no shipped
+  rigid body references it. Placed: one of each balloon on Milan routes 0, 1,
+  3, 4 (routes 2 and 5 lack `_b`), both inflatables on each Detroit route 0-7
+  (`objects.ens`).
+
+[I, strong; not checked in the running game] In the original those balloons and
+inflatables are therefore placed with no renderable, body or shape: invisible
+and without collision. The port draws them and makes their spheres static
+route collision (section 3.3; BOX_CONTACTS.md), because `entities::read` does
+not run check 7. Checks 2-6 are not ported either: a missing props reference
+makes the reader or the dynamic-props catalogue return an error instead of
+placing the entity without components. No shipped file trips them.
+FIDELITY_BACKLOG rows 362 (check 7) and 363 (checks 2-6).
 
 ## 4. Survey after
 

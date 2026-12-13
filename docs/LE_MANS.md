@@ -40,7 +40,9 @@ land, trees, sky. F399's survey recorded a solo wreck on route 0; on
 Route 0 (`route::LE_MANS`, the eleventh entry of `route::CIRCUITS`):
 progress 158 gates over 13 629.96 m, finish gate 0, time splits at gates 57
 and 99; AI line 13 519.05 m; breakables 173 tyre stacks and 38 brake boards;
-1020 static armco, foam-post and tyre-wall pieces (joint rows not ported).
+1020 static armco, foam-post and tyre-wall pieces (that count predates the joint ports F473/F484/F501 (armco),
+F804 (end pieces, foam posts) and F817 (tyre walls); JOINTS_RESEARCH counts 637 breakable armco joints on Le Mans;
+not re-measured since).
 
 ### 1.3 Races (headless, release, `grid-opponent-race`) [V]
 

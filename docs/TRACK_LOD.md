@@ -117,7 +117,17 @@ offset to a category string or 0xFFFFFFFF; +48 a 0/1 flag. The only category str
 Washington route 0: 58 scenery prototypes (all `building_*`, 157 instances), 156 without;
 Donington 7 / 124. 0x980830 compares the string with `scenery` (0xA66720) and passes the result
 to the type builder 0x97D9D0 -> 0x97CE80 (`+0x15C = 1` for scenery). The +48 flag is passed as the
-type builder's last argument and links the type into a list at system +0x2C [I: purpose unknown].
+type builder's last argument and links the type into the **distant list** at OrnamentSystem +0x2C
+(entry +0x44 = next). Every pass draws the types in that list from all their instances, outside the
+visibility lists and out to the type's own D, ignoring the camera far plane (section 3.5). Survey of all 97 `ornaments.bin` [O]: 17,666 prototypes, 1,856 flagged (the word is always
+0 or 1), 8,315 flagged instances. Flagged names are distant set dressing: `horizon_*`,
+`distant_mountains`, `building_distant_*`, `building_fake_city`, `landmark_monument_a`,
+transmitters, cranes, silos, refineries, `tunnel_natural_shadow_*`, `godfog_03`, grandstands.
+Flagged types per route: Yokohama about 65, Detroit about 38, Jarama 31, Long Beach 26, Washington
+20-28, Haruna 9-19, Istanbul 16, Le Mans 10/20, Shibuya 9, San Francisco 8-10, Okutama 4, Milan,
+Nürburgring and Spa 2, garages 0-1. Washington route 0: 26 flagged types; its horizon pieces stand
+0.6-1.8 km from the track, 50-225 m across, D 3000/3000/5000 m (`horizon_06_a`), while the track's
+`world_clip_dist` is 1800 m.
 
 ## 2. XML files and fields
 
@@ -190,8 +200,8 @@ Texture streaming only; not geometry LOD.
 ### 3.1 Ornament level selection (the part that matters for buildings)
 
 Call chain per pass: pass callback (main scene 0x5B6E00, CSM cascades 0x5C02D0, reflection and
-other passes 0x5BCEA0, 0x5EA6A0, 0x5EC880) -> 0x979430 (static instances) / 0x979590 (second
-list, not decoded) -> 0x96FBC0 per instance -> 0x965790 (metric) -> 0x96EC80 (level dispatch) ->
+other passes 0x5BCEA0, 0x5EA6A0, 0x5EC880) -> 0x979430 (static instances) / 0x979590 (distant
+types and the per-pass flush, section 3.5) -> 0x96FBC0 per instance -> 0x965790 (metric) -> 0x96EC80 (level dispatch) ->
 0x95D880 (append to the level's instance buffer).
 
 0x979430 [O]: `k = (1/tan(fov/2)) / (1/tan(0.47996554))`, fov = camera +0xF4 in degrees
@@ -330,6 +340,49 @@ angle). With L = loddistance (30), B = blend (10), C = track cull:
 [I] Two cross-faded weights for near/far detail of the track surface (e.g. detail map vs
 plain), beyond track_cull nothing. Caller and the meaning of the two weights not traced.
 
+### 3.5 Distant types and the per-pass flush 0x979590 [D]
+
+Every pass collector calls 0x979430 and then 0x979590 with the same pass code: main scene 0x5B6E00
+(call at 0x5B7017), 0x5BCEA0 (0x5BCFF3), the shadow cascades 0x5C02D0 (0x5C0422), the mirror
+0x5EA6A0 (0x5EA81E) and the reflections 0x5EC880 (0x5EC987). 0x979590(camera/view, pass, sub):
+
+1. `slot = 0x986320(pass, sub)`; -1 returns. Map: 0x400 -> 0; 0x401 sub 1, 2 -> 1, 2 (the two
+   shadow cascades); 0x402 sub 0..5 -> 3..8 (cube-map faces, key features only); 0x403 -> 9;
+   0x404 -> 10. The slot indexes the pass table 0xE4F91C (section 3.1).
+2. **Distant types.** For each type entry in the list at OrnamentSystem +0x2C (the `ornaments.bin`
+   +48 flag, section 1.3):
+   - far' = max(view +0xFC far, type D = entry +0x3C, `lod_distance_02`). Only when far' differs
+     from the last value does it rebuild the GL-style perspective from view +0xF4 (fov, degrees),
+     +0xF8 (near) and +0x100 (aspect), multiply by the view matrix (+0x160), extract the six planes
+     with 0xAA4EA0 and load them with 0x5E3FD0.
+   - Each instance of the type (OrnamentSystem +0x288, ordinals entry +0xB0 .. +0xB0 + entry
+     +0xB4), not the pass's visibility list: frustum test of its box (instance +0x20) with
+     0xABD040, then the normal per-instance evaluation 0x96FBC0 (metric, level, append).
+   So flagged types skip the vis/PVS lists, world_cull and the camera far plane and are drawn up to
+   their own D in every pass, both shadow cascades included (their level-1 shadow then reaches as
+   far as the cascade's own range lets it).
+3. **Streamer.** If OrnamentSystem +0x280 is set and the pass is 0x400, 0x94BEB0(camera): it copies
+   camera +0x50..+0x8C into object +0x160 and calls two virtual slots. +0x280 is made by 0x95E910
+   from route config +0x284 (0x94D890, 0x1D0 bytes, error text "Error processing streamer
+   serialiser"), cleared by the OrnamentSystem init 0x97D400 and freed by 0x96EE20. [I] A resource
+   streamer fed with the main camera each frame; not traced further.
+4. **Flush.** 0x96FBC0 queues each type with something to draw once per slot (0x9529A0(slot,
+   entry), called at 0x96FCD3; queued flag entry +0x74 + slot, next pointer entry +0x48 + slot*4,
+   head/tail OrnamentSystem +0x29C / +0x2C8 + slot*4). 0x979590 walks that queue: a type with a
+   render object (entry +0x80) is submitted with 0x96EBF0 unless the pass is 0x402 and the type is
+   not a key feature (+0x41). The queue is then emptied.
+5. **0x96EBF0** (render object +0x42 must be set): for each level whose per-slot count (level
+   +0x3C + slot*4) is above zero, if the count exceeds level +0xC it submits the level's instanced
+   buffers (level +0x17C; sets buffer +0x80 = count; 0x951B50), otherwise each instance's own draw
+   from the level's slot array (+0x98; class check against 0xF5F3C8; 0x95D760). Both paths go
+   through 0x5E1570 and skip objects whose material (+0x3C -> +0x3C) byte +0x4C is set unless the
+   second argument is non-zero (0 from 0x979590). [I] Level +0xC is the threshold from
+   `instance_buffer_max` (section 3.1, "two numbers"): fewer instances than that are drawn one by
+   one, more as one instanced draw.
+
+So the old "second list for cascade 1 only" reading of 0x979590 (SUN_SHADOWS.md) was wrong: it is
+the distant-type pass plus the queue flush, and it runs for every pass and both cascades.
+
 ## 4. Shadows
 
 - Ornament casters: level 1 in cascades 1 and 2 [O, 0x96EC80/0x96FBC0]; instance flags +0xC4
@@ -367,13 +420,18 @@ plain), beyond track_cull nothing. Caller and the meaning of the two weights not
   viewer camera set to `world_clip_dist` (`local/rejected/view_far.rs`, not merged): start and
   overview views of Yokohama, San Francisco, Le Mans, Detroit, Milan, Istanbul and Jarama change
   0-0.09% of pixels (run-to-run noise), and frame_stats draw and item counts are equal.
-- Not ported: per-route-block `world_cull_dist` / `world_clip_dist` (whether world_cull culls per object is inferred, and the camera far plane belongs to camera.rs), `track_cull_dist` and the SURFACELOD weights, the instance caps (`instance_buffer_max`, overflow rule uncertain), the key-feature passes (cube map, mirror).
+- Not ported: per-route-block `world_cull_dist` / `world_clip_dist` (whether world_cull culls per object is inferred, and the camera far plane belongs to camera.rs), `track_cull_dist` and the SURFACELOD weights, the instance caps (`instance_buffer_max`, overflow rule uncertain), the key-feature passes (cube map, mirror), the ornament streamer (section 3.5 step 3).
+- Distant types (section 3.5): the port does not read the `ornaments.bin` +48 flag. It needs none
+  today, because `select` draws every instance up to its D with no vis list and Bevy ignores the
+  far plane, which is what the original does for flagged types. Once world_cull or a vis list is
+  ported, flagged types must stay exempt from it (FIDELITY_BACKLOG row 360).
 
 ## 6. Open
 
 - The scene function behind the vis job's vtable +0x48 (section 3.3, 0x5E08C0): whether
   world_cull and the size threshold P+0x124 cull per instance or per node/cell; whether track cells are culled by track_cull_dist.
-- 0x979590 (the second ornament list, probably animated/dynamic instances) not decoded.
+- 0x979590 is decoded (section 3.5) except the streamer object +0x280 (0x95E910, 0x94BEB0) and the
+  material +0x4C skip flag of 0x96EBF0 (which materials set it).
 - The per-pass float in 0xE4F91C and the two numbers from `instance_buffer_max`.
 - What +0x608 (route position) and +0x60C (gate) are exactly; who writes them.
 - Callers of the shadow_dist getter 0x6E2760 (output +0xCC8) and consumers of shadow_obj_size (+0xF04); the running maxima
@@ -412,6 +470,17 @@ plain), beyond track_cull nothing. Caller and the meaning of the two weights not
 | 0x0096EC80 | level dispatch by pass code (0x400 range test, 0x401 level 1, 0x402-0x404 coarsest) |
 | 0x0096FBC0 | per-instance LOD evaluation (shadow flags, key-feature gates) |
 | 0x00979430 | static ornament pass submit (k = tan 27.5 / tan(fov/2)) |
+| 0x00979590 | distant-type pass (own far plane, all instances) + streamer update + per-slot queue flush |
+| 0x00986320 | pass code + sub-pass -> slot 0..10 (-1 = none) |
+| 0x009529A0 | queue a type for a slot (called from 0x96FBC0 at 0x96FCD3) |
+| 0x0096EBF0 | submit a type's levels for a slot (instanced if count > level +0xC, else one by one) |
+| 0x00951B50 | submit a level's instanced buffers |
+| 0x0095D760 | submit a level's instances one by one |
+| 0x00ABD040 | box-frustum test used by the distant pass |
+| 0x0094BEB0 | ornament streamer camera update (copies camera +0x50..+0x8C) |
+| 0x0095E910 | ornament streamer creation (route config +0x284, "streamer serialiser") |
+| 0x0097D400 | OrnamentSystem init (clears +0x280) |
+| 0x0097F7C0 | second ornaments.bin loader path that passes the +48 flag (call at 0x98027E) |
 | 0x0097CE80 | ornament type render setup (levels = lodCount + 1, <= 3) |
 | 0x0097D9D0 | ornament type creation (attributes copied, buffer max clamped) |
 | 0x00980830 | ornaments.bin instance list loader (scenery category) |

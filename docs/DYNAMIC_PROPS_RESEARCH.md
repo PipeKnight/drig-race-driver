@@ -51,7 +51,12 @@ density x volume (below).
 - [D] `0x7C0F20` validates every template: an initial behaviour must exist, must have
   properties, and every component it adds must be infinite-mass ("initial behaviour
   for %s has a non infinite mass default state"); shape behaviours must reference valid
-  properties. So the initial state is always static.
+  properties. Check 7 exempts a body whose props set `defaultAlwaysAllowed` (+0xA4). A
+  template that fails any check keeps no initial behaviour and is placed without
+  components (TRACK_READERS.md section 3.9). So every initial state that is placed is
+  static, but not every template passes: the Milan balloons and Detroit inflatables add
+  finite-mass bodies with `rbDefault` props and fail check 7 [O, survey; their fate in
+  the running game is inferred, FIDELITY_BACKLOG row 362].
 - [D] Property schema (`.data` 0xE4D2xx-0xE4D7xx: name, attribute id, type):
   behaviour props `impulse` (+0x2C) and `explosion` (+0x30) (`0x7B9C40`); shape props
   `massSource` (+0x2C, +0x58 = "d" density flag, `d+inf` = FLT_MAX), `collisionDetection`
@@ -60,6 +65,8 @@ density x volume (below).
   maxAngVel, +0x40 angDamping, +0x50 forwardAirRes, +0x60 backwardAirRes, +0x70
   sphericalise, +0x74 sphericalmass, +0x78 sphericalradius, +0x7C linearStationary,
   +0x80 angularStationary, +0x84 wakeUpForce, +0x88 wakeUpTorque, +0x8C turnOffTime,
+  +0x9C uprootOnlyIfNoGravity, +0xA0 uprootProps, +0xA4 defaultAlwaysAllowed (bool),
+  +0xA8 windResistance [D, 0x7D0F40, this pass],
   +0x90 maxLinSpeed, +0x94 linDamping, +0x98 gravityScale, +0xA0 uprootProps.
 
 ## Break mechanism

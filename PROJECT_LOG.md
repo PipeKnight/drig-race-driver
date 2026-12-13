@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1436](log/F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
 | [F1435](log/F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
 | [F1434](log/F1434.md) | 2026-12-13 | Row 286: the island focus freeze (B24EF0) runs in every race |
 | [F1433](log/F1433.md) | 2026-12-13 | AI braking-table grip 0x9AD500 ported; Porsche 911 solo weakness traced to an oversteer weave |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1379](log/F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
 | [F1378](log/F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
 | [F1377](log/F1377.md) | 2026-12-11 | Opponents no longer freeze while the warm-up outlasts the start hold |
-| [F1376](log/F1376.md) | 2026-12-11 | Chassis noise tables and the drawn body on the model frame (row 160) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
