@@ -705,7 +705,7 @@ min, max)` as already ported (AI_DRIVER_PORT uses A = 1, B = 0).
 | Speed_Out | corner_speed_out_ratio (`map[12]`): no reader (holder-pattern sweep 0x760000–0x7C0000 and driver-relative +0x3040 scan); throttle_corner_lift_start/end_angle: identical limits 0.01/0.03 → **no effect** |
 | Mistakes | `mistake_probability` (random generator, off); choreographer weight `1 − Mistakes` (active) |
 | Control | steering/pedal speeds, throttle_confidence, mistake factors/weights |
-| Virtual_Performance | 0x405C30 reads the `ai_driver` database field (1.0 for the human). 0x5F9xxx passes it per car to 0xA00960, which stores `0.01·VP + 0.99·x` (0xCB0DE4/0xCB0DC8) in vehicle-manager slot `+0x4C0 + i·0x50` (+4). Consumer not traced [open]. **Not part of AI driving or catch-up.** |
+| Virtual_Performance | 0x405C30 reads the `ai_driver` database field (1.0 for the human). 0x5F9xxx passes it per car to 0xA00960, which stores `0.01·VP + 0.99·x` (0xCB0DE4/0xCB0DC8) in vehicle-manager slot `+0x4C0 + i·0x50` (+4). 0x9C7E30 only resets the record; the rail step 0x9C70E0 reads the blended value, and the rubber band 0x9C89F0 rewrites it each frame. **It drives the rail pace of the far cars in fields of more than 12 cars (physics LOD 0x9E6A90), not the AI driver or catch-up** ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §2). |
 
 ### 4.5 Leader / last place
 
@@ -1057,10 +1057,13 @@ Narrowed, not ported:
 4. The conveyor slot count, slot setup, 0x4027B0 threshold rule and the place convention
    (0- or 1-based).
 5. own+0x140 / 0x645940 (visibility value) and whether tyre smoke from events feeds it.
-6. Virtual_Performance consumer 0x9C7E30 / slot `+0x4C0`.
-7. Lap length used by the choreographer (`+0x80→+0x70`) and the meaning of participant
-   status 4.
-8. The race_damaged offset reference (`req+0x40` limit line).
+6. Answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §2): 0x9C7E30 resets a reduced-mechanics record; VP
+   feeds the rail pace of far cars in fields of more than 12 (port: row 359).
+7. Lap length answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §1.3): route+0x70, the circuit's
+   total_distance or the start-to-finish split distance (port: row 357). Participant status 4
+   is still open.
+8. Answered ([AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §3): race_damaged takes the nearer limit line
+   (0x797F00); the retire branch has its own side rule 0x798090 (port: row 358).
 
 ## 9. Evidence (private)
 

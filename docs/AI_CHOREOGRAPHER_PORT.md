@@ -231,7 +231,8 @@ are unchanged.
     flag +0x45 (κ > ovMin), state 2 with +0x44 (κ < −ovMin); the off-line assist (0x404C90)
     takes max_assist_inside when `lat · κ ≥ 0`; drift state 3 takes the left room (+0x218) for
     κ ≥ 0 (unchanged). The drift next-corner side (0x792580) keeps its own heading-difference
-    estimate (not traced).
+    estimate; the original's rule (whole links from the brake line's link, κ from two gate
+    directions) is in [AI_RULES_RE_2026_12.md](AI_RULES_RE_2026_12.md) §4.1, port change row 356.
 - **GRID World names.** The career's `gw_%d_star` and `_h2h` names follow the same rule; the
   career session wires them when its races run.
 

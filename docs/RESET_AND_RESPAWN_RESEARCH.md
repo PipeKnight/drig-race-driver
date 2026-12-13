@@ -123,7 +123,8 @@ switch then keeps the cars apart until event 9.
 The target trackpos (0x5EC0E0) [V]:
 - It starts from the tracker record's current trackpos (+0x74 line, +0x78 distance).
 - The record's route is rec+0x80 (0x912670 from vehicle+0x2E54); route+0x18 is the
-  closed byte, route+0x19 the reversed byte.
+  closed byte, route+0x19 the forward byte (set unless
+  `direction="reverse"`, 0x915DE0; corrected in AI_RULES_RE_2026_12.md §1.3).
 - Closed route (a circuit): while the trackers' clock (trackers+0x120, int64 µs; [I] the
   race clock) is below 15 s (manager+0x224), the target moves ahead by manager+0x220 = 1.5
   times |rec+0x20 − rec+0x30|, the 3D distance from the car to its line point (0x90C0F0 →

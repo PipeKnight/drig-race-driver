@@ -390,9 +390,10 @@ shared race drive 0x797B50 runs after it.
 
 **Drive 0x783A10** (grips in request order +0xB8/+0xBC rear, +0xC0/+0xC4 front): merge +0x9C = 0;
 - 1 approach: drift mode +0xC8 = 1; desired offset ±drift_position, negative when the next corner's
-  curvature (track view +0x84 from 0x792580: heading change from the next brake line's link over
-  ≥ 20 m of links, signed) is negative; merge driftMergeFactor; all grips driftRacingGrip;
-- 2 initiate: drift mode; unless context +0x3C +4 > 0 [I: the published brake], rear driftMinGrip,
+  curvature (track view +0x84 from 0x792580: the angle between the gate directions of the brake
+  line's link and the last of the whole links summing to ≥ 20 m, over their length, signed;
+  AI_RULES_RE_2026_12.md §4.1) is negative; merge driftMergeFactor; all grips driftRacingGrip;
+- 2 initiate: drift mode; unless context +0x3C +4 > 0 (the published control packet's brake, previous tick [O]), rear driftMinGrip,
   front driftInitiateGrip;
 - 3 drifting: drift mode; angle = |slip| × 57.29578; top = driftAngleRangeMax, lowered to
   asin((room − w)/(length + w)) in degrees (0xBF8C93 = asin, VEHICLE_STEP.md; 90 when it fits) with
@@ -431,10 +432,11 @@ driftInitiateGrip 1.2, driftRacingGrip 1.1, driftBrakeLineAdvance 8, driftLookAh
   `grid-opponent-race --discipline drift_battle` (headless; applies the request grips itself without
   a race manager; `GRID_AI_CLASS` for class research, `GRID_TRACE_DRIFT_CONTACTS`; drift trace rows
   `#drift`); the normal race is unchanged (identity checks, §6).
-- AUTHORED / [I]: the draws use the driver's authored LCG (the original's RNG instance is not
-  identified); the previous update's request stands in for the test's request read; the next-corner
-  curvature is measured over a continuous 20 m instead of whole links; the state-2 brake gate; the
-  line-change offset shift. drift_position_attempts has no reader in these paths (not searched
+- AUTHORED: the draws use the driver's LCG; the original draws from the per-driver MT19937 at
+  driver+8 (row 356 c). The next-corner curvature is measured over a continuous 20 m instead of
+  whole links (row 356 a). The line-change shift moves all three offsets at the car; the original
+  re-projects only the planned offset at the look-ahead link (row 356 b). The test's request read
+  and the state-2 brake gate match the original [O] (AI_RULES_RE_2026_12.md §4). drift_position_attempts has no reader in these paths (not searched
   elsewhere).
 
 **AI vehicle class.** Each car keeps its own class from its database row (no authored choice).
@@ -615,9 +617,9 @@ laps, §4.2) the port's AI drift scores are one to two orders of magnitude low.
 Checks against the original, none of which showed a port difference that a 1:1 change could fix:
 - drive 0x783A10 and states 0x78B3C0 re-read: state grips, the state-3 angle window, the room
   limit and the state transitions match `drive_drift`/`next_state`.
-- The state-2 gate "context +0x3C → +4 > 0" (port: the published brake [I]): the behaviour context
-  built at 0x79CAA0 stores the driver's `this+4` at +0x3C, consistent with the published controls;
-  not proven further.
+- The state-2 gate "context +0x3C → +4 > 0": +0x3C is the published control packet (from
+  [updater+8], slewed and clamped by 0x794310), so +4 is the previous tick's published brake [O];
+  the port's `self.brake` matches (AI_RULES_RE_2026_12.md §4.3).
 - Steering 0x77AC50 [V]: steer = |slip|·stSlideFactor + factor·(−ω·up) + G·heading error, the yaw
   term negated through the sign mask 0xCAF470; the port uses +ω·up (AUTHORED, docs/AI_DRIVER_PORT.md:
   "the yaw term sign (damping)").
