@@ -293,6 +293,7 @@ pub fn setup_output(args: &[String], start: &Start) {
     if !os::detached() {
         return;
     }
+    WITHOUT_TERMINAL.store(true, Ordering::Relaxed);
     if *start == Start::CheckCopy {
         os::attach_parent_console();
         return;
@@ -314,10 +315,32 @@ pub fn setup_output(args: &[String], start: &Start) {
     if let Ok((path, file)) = run_log::create(&dir, &run_log::utc_stamp(now), crate::BUILD_REVISION) {
         os::redirect(file);
         println!("run_log path={}", path.display());
+        let _ = RUN_LOG.set(path);
         for old in run_log::prune(&dir, RUN_LOGS_KEPT) {
             println!("run_log removed={}", old.display());
         }
     }
+}
+
+/// Set when the program started without a terminal or redirect (Explorer,
+/// a desktop file, Finder): `gpu_recovery` then shows its message in a box.
+static WITHOUT_TERMINAL: AtomicBool = AtomicBool::new(false);
+/// The run log [`setup_output`] opened.
+static RUN_LOG: OnceLock<PathBuf> = OnceLock::new();
+
+/// True when the program started without a terminal or redirect.
+pub fn started_without_terminal() -> bool {
+    WITHOUT_TERMINAL.load(Ordering::Relaxed)
+}
+
+/// The run log this start writes, when [`setup_output`] opened one.
+pub fn run_log_path() -> Option<&'static std::path::Path> {
+    RUN_LOG.get().map(PathBuf::as_path)
+}
+
+/// `yyyymmddTHHMMSSZ` for seconds since the Unix epoch (UTC).
+pub fn utc_stamp(unix_secs: u64) -> String {
+    run_log::utc_stamp(unix_secs)
 }
 
 /// Run logs kept in `DATA_DIR/playtest/`, the new one included (as Android's

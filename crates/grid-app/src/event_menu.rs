@@ -2039,6 +2039,7 @@ pub(crate) fn missing_install_app(hosted: bool) -> App {
             ..default()
         })
         .disable::<bevy::audio::AudioPlugin>();
+    let plugins = crate::texture_upload::ui_device(plugins);
     app.add_plugins(if hosted {
         crate::front_end_host::hosted(plugins, crate::front_end_host::Gpu::Ui)
     } else {

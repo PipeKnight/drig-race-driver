@@ -61,6 +61,13 @@ path = "src/desktop_main.rs"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 cpal = { version = "=0.17.3", default-features = false }
 
+# Device-lost diagnostics (src/gpu_dred.rs, backlog row 198): the raw D3D12
+# device of wgpu's DX12 backend, its removed reason and DRED, in the version
+# and with the modules wgpu-hal already uses.
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "=29.0.4", default-features = false, features = ["dx12"] }
+windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

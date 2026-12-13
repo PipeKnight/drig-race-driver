@@ -1786,6 +1786,12 @@ fn read(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     if !overrides.is_empty() {
         println!("settings_override {}", overrides.lines().skip(1).collect::<Vec<_>>().join(", "));
     }
+    // After a lost GPU device with no other backend left (row 198).
+    if let crate::gpu_recovery::Recovery::SafeSettings { .. } = crate::gpu_recovery::recovery(&dir) {
+        settings
+            .apply(crate::gpu_recovery::SAFE_SETTINGS, &dir)
+            .map_err(|e| format!("gpu_recovery settings: {e}"))?;
+    }
     if settings.ignored_diagnostics > 0 {
         println!("settings_diagnostics ignored={} build=player", settings.ignored_diagnostics);
     }

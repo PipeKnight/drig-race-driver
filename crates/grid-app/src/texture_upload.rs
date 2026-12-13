@@ -107,11 +107,28 @@ pub(crate) fn render_creation() -> bevy::render::settings::RenderCreation {
         disabled_features: (!disabled.is_empty()).then_some(disabled),
         ..default()
     };
-    drop_unreachable_dx12(&mut settings);
+    device_policy(&mut settings);
     if let Some(dir) = pipeline_cache_dir(crate::dev::var("GRID_PIPELINE_CACHE").ok().as_deref()) {
         bevy::render::render_resource::drig_set_pipeline_cache_dir(dir);
     }
     bevy::render::settings::RenderCreation::Automatic(Box::new(settings))
+}
+
+/// What every GPU device of the game shares, the race's and the screens'
+/// ([`ui_device`]): after a lost device, only the backends that were not lost
+/// (row 198, `gpu_recovery`); DX12 left out where wgpu would not choose it
+/// ([`drop_unreachable_dx12`]); and DRED switched on before a DX12 device
+/// exists, because it records only for devices created after that (row 198).
+fn device_policy(settings: &mut bevy::render::settings::WgpuSettings) {
+    if let crate::gpu_recovery::Recovery::Avoid { backends, .. } =
+        crate::gpu_recovery::recovery(crate::settings::data_dir())
+    {
+        settings.backends = Some(*backends);
+    }
+    drop_unreachable_dx12(settings);
+    if settings.backends.is_none_or(|b| b.contains(wgpu::Backends::DX12)) {
+        crate::gpu_dred::enable();
+    }
 }
 
 /// The persistent pipeline cache's folder (F1111 step 5, patched
@@ -263,17 +280,24 @@ fn configure(world: &mut World) {
 }
 
 /// The plugins of an app that renders only screen art (menu, career screen,
-/// loading screen) and so does not take [`render_creation`]: a forced
-/// `texture_fallback` leaves BC off its device too, so a desktop run fails
-/// like a phone without BC wherever a BC texture reaches any device. Without
-/// the diagnostic the plugins stay as they are. A hosted app that reuses a
-/// kept device (`front_end_host::hosted`, applied after this) keeps that one.
+/// loading screen) and so does not take [`render_creation`]: Bevy's default
+/// device settings with the [`device_policy`] every device shares, so a
+/// device lost in the menu or on the loading screen is reported with DRED and
+/// the next start avoids its backend here too (row 198). A forced
+/// `texture_fallback` leaves BC off this device too, so a desktop run fails
+/// like a phone without BC wherever a BC texture reaches any device. A hosted
+/// app that reuses a kept device (`front_end_host::hosted`, applied after
+/// this) keeps that one.
 pub(crate) fn ui_device(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
-    if crate::settings::diagnostics().texture_fallback.is_none() {
-        return plugins;
-    }
+    let render_creation = if crate::settings::diagnostics().texture_fallback.is_some() {
+        render_creation()
+    } else {
+        let mut settings = bevy::render::settings::WgpuSettings::default();
+        device_policy(&mut settings);
+        bevy::render::settings::RenderCreation::Automatic(Box::new(settings))
+    };
     plugins.set(bevy::render::RenderPlugin {
-        render_creation: render_creation(),
+        render_creation,
         ..default()
     })
 }

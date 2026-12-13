@@ -638,6 +638,38 @@ buffers held in caches. Until a reset covers all of them, `crates/grid-app/src/g
   the next device maintain, though, and the first smoke run showed what that does: the
   frame-split mapping panicked first, the hook did not know of the loss yet, and Bevy exited with 1.
 
+### Diagnostics, report and safer next start (row 198, 13 December 2026)
+
+Issue #103 (Radeon RX 9070, DX12) ends in a `Present` error 0x887A0005, and nothing in its log
+says why. Row 198 adds three things to the exit above, for every GPU and backend.
+
+- **Reason and DRED [V on NVIDIA DX12 for the reason and DRED being on; a `RemoveDevice` loss
+  records no breadcrumbs, so their content needs a real fault; see the log entry].** `gpu_dred::enable` switches on DRED
+  (auto-breadcrumbs and page-fault data, FORCED_ON) before the renderer creates any D3D12 device,
+  when the backends include DX12. On a loss the callback reads the raw device through
+  `Device::as_hal::<Dx12>` and logs `gpu_removed_reason` (`GetDeviceRemovedReason`), the DRED
+  device state, the operations around the first one each unfinished command list did not complete,
+  and the page fault with its allocations. The first line of every report names the adapter,
+  driver and backend. On Vulkan it says `gpu_loss_details none`: wgpu 29 has no
+  `VK_EXT_device_fault`. The report is computed inside the device-lost callback, before the exit.
+  With the D3D12 debug layer on (`WGPU_VALIDATION=1`), the report also lists the layer's last 16
+  stored messages (`gpu_debug_layer`, from `ID3D12InfoQueue`), which the wgpu-hal hook does not
+  forward to the log (row 344).
+- **Every device.** `texture_upload::device_policy` gives the race's device and the screens'
+  device (menu, loading screen) the same recovery backends and DRED, so a loss on the loading
+  screen is reported as fully as one in the race.
+- **Report and message.** `gpu_recovery::write_report` writes `DATA_DIR/gpu-device-lost.txt`;
+  a start without a terminal also shows a message box naming the report and the run log.
+  Only the first caller of `end` exits; the watchdog and panics that follow park.
+- **Next start.** `gpu_recovery::recovery` reads the report of the same revision and either
+  limits the backends to one that was not lost and has a GPU adapter, or applies safe settings
+  (shadows off, detail low). Player builds always do this; developer builds only with
+  `GRID_GPU_RECOVERY=on` ([SETTINGS.md](SETTINGS.md) "GPU device loss report").
+- **Smoke switch.** `GRID_SIMULATE_DEVICE_LOST=remove:FRAMES` calls `ID3D12Device5::RemoveDevice`
+  on a DX12 device, which makes the driver remove it as a real fault would: `Present` or the next
+  submit fails, wgpu-core calls `Device::lose`, and the callback reads the reason. On another
+  backend it falls back to `destroy`.
+
 ### Second loss (F1372, row 189, checked 12 December 2026)
 
 **Observed [V].** One of twelve Enhanced Le Mans memory runs of F1372 (11 December 2026) lost its

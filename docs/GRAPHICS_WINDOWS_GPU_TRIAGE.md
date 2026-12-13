@@ -70,10 +70,55 @@ The Vulkan report had shadows Off and the DX12 report had shadows High. If resul
 | Both events pass on both backends | Record the NVIDIA baseline. Repeat on Radeon to test the reported AMD path. |
 | Only Open Wheel fails | Keep all graphics settings fixed and repeat both events. This narrows the trigger to a difference introduced by the race or its field. |
 | Only one backend fails with identical settings | Repeat that row and its matching control on v0.1.2. Compare the first failure and the phase of race startup. |
-| DX12 reports device removal again | Use a separate diagnostic build to log `GetDeviceRemovedReason` and collect DRED breadcrumbs and GPU page-fault data. Enable DRED before D3D12 device creation. [Microsoft DRED guide](https://learn.microsoft.com/en-us/windows/win32/direct3d12/use-dred) |
+| DX12 reports device removal again | Builds after v0.1.2 log the removal reason and DRED data themselves; see "If the GPU device is lost" below. [Microsoft DRED guide](https://learn.microsoft.com/en-us/windows/win32/direct3d12/use-dred) |
 | Vulkan exits in a driver DLL | Preserve the faulting module, version and exception. Compare the last successful startup marker before trying a driver change on the affected GPU. |
 
 For further pipeline tracing, use a Windows build with `dev-tools` and repeat just the failing row with `GRID_PIPELINE_TRACE=1`. The official release executables disable that feature. Compare the instrumented run to the original run because tracing can change timing.
+
+## If the GPU device is lost (builds after v0.1.2, backlog row 198)
+
+Every build after v0.1.2 reports a lost GPU device by itself, in the normal player build. No
+diagnostic build or extra setting is needed.
+
+- **The message.** DRIG ends with exit code 30 instead of crashing. Started from Explorer or a
+  shortcut, it shows a message box that names two files. Started from PowerShell, the same text
+  goes to the run log as `gpu_loss_message` lines.
+- **The report.** `gpu-device-lost.txt` in the data folder (the `--data-dir` of the helper above;
+  without it `DRIG-data` next to the program, or `%APPDATA%\GRID Reassembly` when that folder
+  cannot be written; [SETTINGS.md](SETTINGS.md) section 2). It holds the time, the revision, the lost backend,
+  the GPU and driver, and on DX12 the lines below.
+- **The run log.** `playtest/drig-*.log` in the same data folder, the newest one.
+- **On DX12 the log and the report contain:**
+  - `gpu_removed_reason hresult=0x887A0006 name=DXGI_ERROR_DEVICE_HUNG`, or the reason the driver
+    gave;
+  - `gpu_dred device_state=...`;
+  - `gpu_dred breadcrumbs lists=N unfinished=M`, then for each command list the GPU did not finish,
+    the operations around the first one that did not complete (`<- first not completed`);
+  - `gpu_dred page_fault ...` with the faulting address and the allocations at that address.
+
+  DRED is switched on before the device is created; DRIG prints `gpu_dred enabled ...` at start.
+  This holds for a loss in the menu or on the loading screen as well as in the race.
+- **Optional, DX12 debug layer.** With the Windows optional feature "Graphics Tools" installed
+  (Settings > System > Optional features), set `$env:WGPU_VALIDATION = '1'` before the run. The
+  report then also lists the debug layer's last messages (`gpu_debug_layer ...`). The game runs
+  slower, and the first race frames can take several seconds; the window may show "Not
+  Responding" for that time (backlog row 340).
+- **On Vulkan** only the adapter and driver line is available (`gpu_loss_details none`). wgpu 29
+  does not expose `VK_EXT_device_fault`.
+- **The next start.** The next start of the same version takes a safer path by itself and logs it
+  as a `gpu_recovery` line:
+  - if DRIG chose the backend (no `WGPU_BACKEND`), it uses the other backend, when this PC has a GPU
+    adapter for it;
+  - otherwise (you set `WGPU_BACKEND`, or both backends were lost) it starts with shadows off and
+    the Low graphics preset.
+
+  Delete `gpu-device-lost.txt` to go back to the normal choice. A new DRIG version ignores an older
+  report.
+
+**A Radeon player who sees the DX12 failure:** run the DX12 Open Wheel row of the matrix above with
+the new build, then attach `gpu-device-lost.txt`, the newest `playtest/drig-*.log` of that row's
+data folder and `exit-code.txt`. Do not delete the report before copying it: a second run would
+start on Vulkan or with safe settings and would not show the failure again.
 
 ## Findings (2026-12-07, F1181)
 

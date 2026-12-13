@@ -2301,7 +2301,14 @@ impl crate::Device for super::Device {
         &self,
         fence: &super::Fence,
     ) -> Result<crate::FenceValue, crate::DeviceError> {
-        Ok(unsafe { fence.raw.GetCompletedValue() })
+        // DRIG patch (row 198): a removed device reports UINT64_MAX as every
+        // fence's completed value; without this check every wait "succeeds"
+        // and the loss is never reported.
+        let value = unsafe { fence.raw.GetCompletedValue() };
+        if value == u64::MAX {
+            return Err(crate::DeviceError::Lost);
+        }
+        Ok(value)
     }
     unsafe fn wait(
         &self,
@@ -2313,6 +2320,10 @@ impl crate::Device for super::Device {
 
         // We first check if the fence has already reached the value we're waiting for.
         let mut fence_value = unsafe { fence.raw.GetCompletedValue() };
+        // DRIG patch (row 198): UINT64_MAX is a removed device, not a reached value.
+        if fence_value == u64::MAX {
+            return Err(crate::DeviceError::Lost);
+        }
         if fence_value >= value {
             return Ok(true);
         }
@@ -2376,6 +2387,10 @@ impl crate::Device for super::Device {
 
             fence_value = unsafe { fence.raw.GetCompletedValue() };
             log::trace!("Wait complete! Fence actual value: {fence_value}");
+            // DRIG patch (row 198): the device was removed while we waited.
+            if fence_value == u64::MAX {
+                break Err(crate::DeviceError::Lost);
+            }
 
             if fence_value >= value {
                 break Ok(true);

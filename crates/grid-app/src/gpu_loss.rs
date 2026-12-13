@@ -34,12 +34,20 @@
 //! - Bevy's error handler gives way to this exit for errors that follow the
 //!   loss, and keeps its own behaviour for every other render error.
 //!
+//! The callback also prints what the driver says about the loss
+//! (`gpu_dred.rs`, row 198): the adapter and, on DX12, the device-removed
+//! reason with DRED's breadcrumbs and page-fault data.
+//!
 //! `GRID_SIMULATE_DEVICE_LOST=FRAMES` (developer builds) destroys the device
 //! after that many frames: wgpu then invalidates every resource, the closest a
-//! test can get to a driver fault. The simulation records the loss itself
-//! first: wgpu-core calls the callback of a real loss (`Device::lose`) at
-//! once, before any call fails, but delays the one of `destroy` to the next
-//! device maintain, after the first failing calls of the same frame.
+//! test can get to a driver fault on every backend. The simulation records the
+//! loss itself first: wgpu-core calls the callback of a real loss
+//! (`Device::lose`) at once, before any call fails, but delays the one of
+//! `destroy` to the next device maintain, after the first failing calls of the
+//! same frame. `GRID_SIMULATE_DEVICE_LOST=remove:FRAMES` removes a DX12 device
+//! in the driver instead (`ID3D12Device5::RemoveDevice`): the next submit or
+//! `Present` fails with `DXGI_ERROR_DEVICE_REMOVED` and wgpu reports the loss
+//! itself, the path of GitHub issue 103. Other backends fall back to destroy.
 
 use bevy::prelude::*;
 use bevy::render::error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy};
@@ -60,11 +68,12 @@ const WATCHDOG: Duration = Duration::from_secs(10);
 pub struct Loss {
     lost: AtomicBool,
     message: Mutex<Option<String>>,
+    details: Mutex<Vec<String>>,
 }
 
 impl Loss {
     pub const fn new() -> Self {
-        Self { lost: AtomicBool::new(false), message: Mutex::new(None) }
+        Self { lost: AtomicBool::new(false), message: Mutex::new(None), details: Mutex::new(Vec::new()) }
     }
 
     /// True once a device of this process was lost.
@@ -85,6 +94,15 @@ impl Loss {
     /// The first loss's reason and driver message.
     pub fn message(&self) -> Option<String> {
         self.message.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The driver's report of the loss (`gpu_dred::Probe::report`).
+    pub fn details(&self) -> Vec<String> {
+        self.details.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set_details(&self, lines: Vec<String>) {
+        *self.details.lock().unwrap_or_else(|e| e.into_inner()) = lines;
     }
 }
 
@@ -115,19 +133,44 @@ pub fn exit_line(loss: &Loss, cause: &str) -> String {
 /// Sets the device-lost callback of `device`, replacing Bevy's (wgpu keeps
 /// one callback per device; Bevy's only queues the loss for the next
 /// extract). The callback runs on whichever thread wgpu noticed the loss,
-/// with a wgpu lock held, so it only records and prints.
+/// with a wgpu lock held, so it only records and prints (the probe's report
+/// calls D3D12 directly, never wgpu).
 pub fn install(device: &wgpu::Device, loss: &'static Loss, on_first: fn()) {
+    let probe = crate::gpu_dred::Probe::new(device);
     device.set_device_lost_callback(move |reason, message| {
         if loss.record(reason, &message) {
             eprintln!("gpu_device_lost reason={reason:?} message={message:?} exit_code={DEVICE_LOST}");
+            report(&probe, loss);
             on_first();
         }
     });
 }
 
-/// Ends the process after a loss with the queued output written.
+/// Prints and keeps the driver's report of the loss.
+fn report(probe: &crate::gpu_dred::Probe, loss: &Loss) {
+    let lines = probe.report();
+    for line in &lines {
+        eprintln!("{line}");
+    }
+    loss.set_details(lines);
+}
+
+/// Ends the process after a loss with the queued output written: writes the
+/// report, tells the player (`gpu_recovery`) and exits with [`DEVICE_LOST`].
+/// Only the first caller does this; a later one (the watchdog while the
+/// player reads the message, a panic on another thread) waits for its exit.
 fn end(cause: &str) -> ! {
-    eprintln!("{}", exit_line(&LOSS, cause));
+    static ENDING: AtomicBool = AtomicBool::new(false);
+    if ENDING.swap(true, Ordering::AcqRel) {
+        loop {
+            std::thread::park();
+        }
+    }
+    let line = exit_line(&LOSS, cause);
+    eprintln!("{line}");
+    let report = crate::gpu_recovery::write_report(&LOSS, &line);
+    crate::log_out::flush();
+    crate::gpu_recovery::tell_player(report.as_deref(), &LOSS);
     crate::log_out::exit(DEVICE_LOST)
 }
 
@@ -187,8 +230,8 @@ impl Plugin for GpuLossPlugin {
             .add_systems(First, end_after_loss);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(RenderStartup, install_on_device);
-            if let Some(frames) = simulate_after() {
-                render.insert_resource(SimulateLoss { frames });
+            if let Some((frames, remove)) = simulate_after() {
+                render.insert_resource(SimulateLoss { frames, remove });
                 render.add_systems(Render, simulate_loss);
             }
         }
@@ -209,27 +252,46 @@ fn end_after_loss() {
 }
 
 /// `GRID_SIMULATE_DEVICE_LOST`: frames to render before the device is
-/// destroyed.
-fn simulate_after() -> Option<u32> {
-    crate::dev::var("GRID_SIMULATE_DEVICE_LOST").ok()?.trim().parse().ok()
+/// destroyed, and whether a DX12 device is removed in the driver instead.
+fn simulate_after() -> Option<(u32, bool)> {
+    parse_simulation(&crate::dev::var("GRID_SIMULATE_DEVICE_LOST").ok()?)
+}
+
+/// `FRAMES` or `remove:FRAMES`.
+fn parse_simulation(value: &str) -> Option<(u32, bool)> {
+    let value = value.trim();
+    let (frames, remove) = value.strip_prefix("remove:").map_or((value, false), |rest| (rest, true));
+    Some((frames.trim().parse().ok().filter(|&f| f > 0)?, remove))
 }
 
 #[derive(Resource)]
 struct SimulateLoss {
     frames: u32,
+    remove: bool,
 }
 
-/// Destroys the device once the frame count runs out.
+/// Destroys or removes the device once the frame count runs out.
 fn simulate_loss(mut simulate: ResMut<SimulateLoss>, device: Res<RenderDevice>) {
     if simulate.frames == 0 {
         return;
     }
     simulate.frames -= 1;
     if simulate.frames == 0 {
+        if simulate.remove {
+            let probe = crate::gpu_dred::Probe::new(device.wgpu_device());
+            if crate::gpu_dred::remove_device(&probe) {
+                // wgpu notices at the next submit or present and calls the
+                // callback itself, as for a driver fault.
+                eprintln!("gpu_device_lost_simulated removed the D3D12 device");
+                return;
+            }
+            eprintln!("gpu_device_lost_simulated no D3D12 device to remove, destroying it instead");
+        }
         eprintln!("gpu_device_lost_simulated destroying the device");
         // The order of a real loss: the callback before any failing call.
         if LOSS.record(wgpu::DeviceLostReason::Unknown, "simulated (GRID_SIMULATE_DEVICE_LOST)") {
             eprintln!("gpu_device_lost reason=Unknown message=\"simulated\" exit_code={DEVICE_LOST}");
+            report(&crate::gpu_dred::Probe::new(device.wgpu_device()), &LOSS);
             start_watchdog();
         }
         device.wgpu_device().destroy();
@@ -274,6 +336,86 @@ mod tests {
             assert!(TEST_LOSS.is_lost(), "the callback did not run");
             assert!(TEST_FIRST.load(Ordering::Acquire));
             assert!(TEST_LOSS.message().is_some_and(|m| m.starts_with("Destroyed")));
+        });
+    }
+
+    #[test]
+    fn simulation_values() {
+        assert_eq!(parse_simulation("20"), Some((20, false)));
+        assert_eq!(parse_simulation(" remove:300 "), Some((300, true)));
+        assert_eq!(parse_simulation("0"), None);
+        assert_eq!(parse_simulation("remove:"), None);
+        assert_eq!(parse_simulation("x"), None);
+    }
+
+    static DX12_LOSS: Loss = Loss::new();
+
+    /// A DX12 device removed in the driver, as on a TDR or page fault: wgpu
+    /// notices at the next submit, the callback reports the loss, and the
+    /// report holds the device-removed reason and the DRED lines, which
+    /// [`crate::gpu_dred::enable`] switched on before the device existed.
+    #[cfg(windows)]
+    #[test]
+    fn a_removed_dx12_device_reports_the_driver_reason() {
+        crate::gpu_test_process::in_own_process(|| {
+            let dred = crate::gpu_dred::enable();
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::DX12,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let Ok(adapter) = pollster_block(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+                eprintln!("no DX12 adapter: skipped");
+                return;
+            };
+            let (device, queue) =
+                pollster_block(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+            install(&device, &DX12_LOSS, || {});
+            let probe = crate::gpu_dred::Probe::new(&device);
+            assert!(probe.has_d3d12());
+            // A command buffer in flight gives DRED a breadcrumb list.
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test_list") });
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 256,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            encoder.clear_buffer(&buffer, 0, None);
+            queue.submit([encoder.finish()]);
+            assert!(crate::gpu_dred::remove_device(&probe));
+            // The removal is not seen at once: keep submitting work (a fence
+            // signal, a buffer to create) until a call fails, for at most 5 s.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut tries = 0;
+            while !DX12_LOSS.is_lost() && std::time::Instant::now() < deadline {
+                tries += 1;
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.clear_buffer(&buffer, 0, None);
+                queue.submit([encoder.finish()]);
+                if DX12_LOSS.is_lost() {
+                    break;
+                }
+                // wgpu panics when a poll finds the device lost; the callback
+                // has run by then (`Device::lose` calls it first). The game's
+                // callback exits before that panic, but this test's only records.
+                let poll = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                }));
+                if poll.is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            eprintln!("removed_device_tries={tries}");
+            assert!(DX12_LOSS.is_lost(), "wgpu did not report the removed device after {tries} submits");
+            let details = DX12_LOSS.details();
+            let text = details.join("\n");
+            eprintln!("dred={dred}\n{text}");
+            assert!(details[0].starts_with("gpu_loss_adapter backend=Dx12"), "{text}");
+            assert!(text.contains("gpu_removed_reason hresult=0x887A0005"), "{text}");
+            if dred.starts_with("enabled") {
+                assert!(text.contains("gpu_dred breadcrumbs lists="), "{text}");
+            }
         });
     }
 

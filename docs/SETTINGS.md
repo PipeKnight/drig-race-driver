@@ -250,6 +250,16 @@ One mechanism for Windows, Linux and macOS, in both builds (`player::setup_outpu
 - The macOS launcher (tools/build_macos.py) only chooses the data folder and the game folder; it no longer redirects anything. It passes the same `--data-dir` to every launch unless the command line has its own.
 - Android writes `Download/GRID-Reassembly/log-<UTC yyyyMMddTHHmmssZ>-<revision>.txt` through MediaStore with the same count of 10 (CrashLog.java, [ANDROID.md](ANDROID.md) "Errors and the log file").
 
+### GPU device loss report (backlog row 198)
+
+When the GPU device is lost, the game ends with exit code 30 and writes `DATA_DIR/gpu-device-lost.txt` (`gpu_recovery::write_report`, crates/grid-app/src/gpu_recovery.rs). The report holds the UTC time, the revision, `lost_backends=` (every backend lost so far in this revision), the run log path, the exit line and the adapter, driver, removal reason and DRED lines of the loss. A start from Explorer or a shortcut also shows a message box naming the report and the run log.
+
+The next start of the same revision reads it before the renderer is built and logs one `gpu_recovery` line:
+- `avoid=… use=…`: the game chose the backend (no `WGPU_BACKEND`), and another primary backend that was not lost has a GPU adapter; that backend is used.
+- `safe_settings`: the player chose the backend with `WGPU_BACKEND`, or no other backend is left; the settings get `[video] shadows = off` and `[graphics] detail = low` on top of the files for this run. The files are not changed; the video menu shows these values, and saving that menu stores what it shows.
+
+The backend choice applies to every GPU device the game makes, the race's and the menu and loading screens' (`texture_upload::device_policy`). A report of another revision is ignored (`gpu_recovery none`). Deleting the file returns to the normal choice. Developer builds write the report but apply it only with `GRID_GPU_RECOVERY=on`, so that a loss in a gate or soak run does not change later runs that share `local/`.
+
 ## Shared main-view display preferences (G360)
 
 Desktop playable races use Enhanced scene rendering and source Type2 by

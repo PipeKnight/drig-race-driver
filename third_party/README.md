@@ -282,6 +282,18 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
 
+### wgpu-hal: a removed DX12 device is lost (backlog row 198)
+
+- `wgpu-hal/src/dx12/device.rs`, `get_fence_value` and `wait`: a completed fence value of
+  `u64::MAX` returns `DeviceError::Lost`. D3D12 reports `UINT64_MAX` as every fence's completed
+  value once the device is removed. Upstream treats that value as reached, so every wait succeeds
+  and wgpu-core never calls the device-lost callback. Only `Present` (and the present-queue idle
+  wait, which already checks `!0`) then notices the loss. wgpu's fence values are submission
+  indices and never reach `u64::MAX`.
+- Found by the test `gpu_loss::tests::a_removed_dx12_device_reports_the_driver_reason`: after
+  `ID3D12Device5::RemoveDevice`, 236 submits and waits passed without a loss. Marked
+  `DRIG patch (row 198)`; drop it when upstream checks the value itself.
+
 ## naga 29.0.4 (SPIR-V `SampleMask` as an array, F1181)
 
 - Upstream: crates.io `naga` 29.0.4, crate sha256
