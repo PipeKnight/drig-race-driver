@@ -10,12 +10,19 @@
 //! `points_countup_time`, `pre_result_text_delay` later the winner or loser
 //! text shows, and `pre_fade_timeout` after that the scene leaves. Continue
 //! finishes the counts first and leaves on a second press (0x59D220).
-//! Not ported: the score panels, the winner/loser text and its cue and the
-//! wheel locks.
+//!
+//! The two scores count in float [`Counter`]s with the original's tick
+//! sounds (a loop while counting, a finish tick), and the result plays the
+//! winner/loser stingers from the panels' `show_winner_loser` keys.
+//! Not ported: the world-space score panels and their winner/loser text,
+//! and the wheel locks.
 
 use super::{PostRace, Stage};
+use crate::hud_sound::{HudSink, Message};
 use crate::race_start::{self, drift_stage, Reveal};
 use bevy::prelude::*;
+use grid_formats::{osd, pssg};
+use grid_tools::hud_audio::Cue;
 use grid_tools::{route::Route, track::Track};
 use std::{error::Error, path::Path};
 
@@ -104,6 +111,177 @@ impl Clock {
     }
 }
 
+/// What a counter's tick asks of the HUD voices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tick {
+    Quiet,
+    /// The count moved for the first time: its loop starts.
+    LoopStart,
+    /// The count reached its target: the loop stops (if it started) and
+    /// the finish tick plays.
+    Finish { stop_loop: bool },
+}
+
+/// One side's score count: counter 0x49E2F0 with one rate command
+/// (0x474C00). It counts in float, so the count takes the same time at any
+/// frame rate (the original adds `(int)(rate × dt)` per frame); reaching
+/// the target finishes it (0x49E510) [D; float I].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Counter {
+    target: f32,
+    rate: f32,
+    value: f32,
+    looping: bool,
+    finished: bool,
+}
+
+impl Counter {
+    /// Both counters run at the larger score's rate over
+    /// `points_countup_time`, so the smaller score stops first.
+    pub(crate) fn pair(player: i64, rival: i64, countup: f32) -> [Self; 2] {
+        let rate = player.max(rival).max(0) as f32 / countup.max(f32::EPSILON);
+        [player, rival].map(|target| Self { target: target.max(0) as f32, rate, value: 0., looping: false, finished: false })
+    }
+
+    /// The count shown (the panels draw whole points).
+    pub(crate) fn shown(&self) -> i64 {
+        self.value.floor() as i64
+    }
+
+    pub(crate) fn tick(&mut self, dt: f32) -> Tick {
+        if self.finished {
+            return Tick::Quiet;
+        }
+        let before = self.value;
+        self.value += self.rate * dt.max(0.);
+        if self.value >= self.target {
+            return self.finish();
+        }
+        if self.value != before && !self.looping {
+            self.looping = true;
+            return Tick::LoopStart;
+        }
+        Tick::Quiet
+    }
+
+    /// Skip 0x4A0F50: the count jumps to its target and finishes.
+    pub(crate) fn finish(&mut self) -> Tick {
+        if self.finished {
+            return Tick::Quiet;
+        }
+        self.value = self.target;
+        self.finished = true;
+        Tick::Finish { stop_loop: std::mem::take(&mut self.looping) }
+    }
+}
+
+/// The HUD orders of one counter's tick: the player's loop is
+/// `raceout_drift_tick_loop_r`, the rival's `raceout_drift_tick_loop_l`,
+/// both finish on `raceout_drift_tick_finish` (0x5A1BD0) [D].
+fn tick_orders(tick: Tick, loop_cue: Cue) -> Vec<Message> {
+    match tick {
+        Tick::Quiet => Vec::new(),
+        Tick::LoopStart => vec![Message::Play(loop_cue)],
+        Tick::Finish { stop_loop } => {
+            let mut orders = Vec::new();
+            if stop_loop {
+                orders.push(Message::Stop(loop_cue));
+            }
+            orders.push(Message::Play(Cue::RaceoutTickFinish));
+            orders
+        }
+    }
+}
+
+/// One results panel's winner/loser reveal: the `show_winner_loser` event
+/// of `prerace_info_left_root` or `prerace_info_right_root`
+/// (fePersistentDatabase). Its `sfx` keys name the stingers in a `sample`
+/// attribute (`raceout_winlose_prewhoosh`, `raceout_winlose_whack`) [D].
+#[derive(Clone, Debug)]
+pub(crate) struct Stinger {
+    event: osd::Event,
+    from: f32,
+}
+
+impl Stinger {
+    /// The `sample` keys reached `t` seconds into the reveal after the
+    /// first `sent` cues, and the new cue count.
+    pub(crate) fn samples(&self, sent: usize, t: f32) -> (usize, Vec<&str>) {
+        let (_, cues, _) = self.event.sample(self.from, t);
+        let new = cues.get(sent..).unwrap_or_default();
+        (cues.len().max(sent), new.iter().filter(|cue| cue.name == "sfx").filter_map(|cue| cue.attribute("sample")).collect())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seconds(&self) -> f32 {
+        self.event.seconds(self.from)
+    }
+}
+
+/// Both panels' reveals, the player's first.
+pub(crate) fn stingers(tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>) -> Result<Vec<Stinger>, String> {
+    ["prerace_info_left_root", "prerace_info_right_root"]
+        .into_iter()
+        .map(|name| {
+            let root = scene.node(name).or_else(|| scene.nodes.iter().position(|n| n.name() == name)).ok_or(format!("{name} missing"))?;
+            let animations = scene.root_animations(tree, root).map_err(|e| format!("{name}: {e}"))?;
+            animations
+                .into_iter()
+                .find_map(|a| a.event("show_winner_loser").map(|event| Stinger { event: event.clone(), from: a.default_frame }))
+                .ok_or(format!("{name}: show_winner_loser missing"))
+        })
+        .collect()
+}
+
+/// The counts, the result and their sounds, driven by the clock.
+#[derive(Clone, Debug)]
+pub(crate) struct Score {
+    pub counters: [Counter; 2],
+    /// The player wins only with the strictly larger score (0x599A30:
+    /// +0x1c0 = rival < player) [D].
+    pub player_wins: bool,
+    stingers: Vec<Stinger>,
+    /// Cues already dispatched per stinger.
+    sent: Vec<usize>,
+    /// When the result beat began.
+    result_at: Option<f32>,
+}
+
+impl Score {
+    pub(crate) fn new(player: i64, rival: i64, timing: Timing, stingers: Vec<Stinger>) -> Self {
+        let sent = vec![0; stingers.len()];
+        Self { counters: Counter::pair(player, rival, timing.countup), player_wins: player > rival, stingers, sent, result_at: None }
+    }
+
+    /// Advances the counts and the reveal from the clock's step `before` →
+    /// `clock`, returning the HUD orders in play order.
+    pub(crate) fn step(&mut self, before: f32, clock: &Clock) -> Vec<Message> {
+        let mut orders = Vec::new();
+        let cues = [Cue::RaceoutTickLoopRight, Cue::RaceoutTickLoopLeft];
+        let beat = clock.beat();
+        let start = clock.timing.score_delay;
+        for (counter, cue) in self.counters.iter_mut().zip(cues) {
+            let tick = if beat == Beat::Opening {
+                Tick::Quiet
+            } else if beat == Beat::Counting {
+                counter.tick(clock.elapsed - before.max(start))
+            } else {
+                counter.finish()
+            };
+            orders.extend(tick_orders(tick, cue));
+        }
+        if matches!(beat, Beat::Result | Beat::Done) {
+            let at = *self.result_at.get_or_insert(clock.elapsed);
+            for (stinger, sent) in self.stingers.iter().zip(&mut self.sent) {
+                let (count, samples) = stinger.samples(*sent, clock.elapsed - at);
+                *sent = count;
+                orders.extend(samples.into_iter().map(|name| Message::Sample(name.to_owned())));
+            }
+        }
+        orders
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct DriftScene {
     reveal: Reveal,
@@ -111,6 +289,8 @@ pub(crate) struct DriftScene {
     player_pose: Mat4,
     timing: Timing,
     clock: Clock,
+    stingers: Vec<Stinger>,
+    score: Option<Score>,
     playing: bool,
 }
 
@@ -137,23 +317,27 @@ pub(crate) fn install(app: &mut App, root: &Path, route: &Route, track: &Track) 
         intro: race_start::Intro::DriftGp(&stage.markers),
     };
     let player_pose = stage.player_pose;
-    let (reveal, timing) = race_start::drift_results(root, grid)?;
+    let (reveal, timing, stingers) = race_start::drift_results(root, grid)?;
     app.world_mut().resource_mut::<PostRace>().drift_scene = true;
-    app.insert_resource(DriftScene { reveal, player_pose, timing, clock: Clock::new(timing), playing: false })
+    app.insert_resource(DriftScene { reveal, player_pose, timing, clock: Clock::new(timing), stingers, score: None, playing: false })
         .add_systems(Update, advance.after(super::update));
     Ok(())
 }
 
 fn advance(
+    mut commands: Commands,
     time: Option<Res<Time<Real>>>,
     mut post: ResMut<PostRace>,
     mut driving: ResMut<crate::Driving>,
     mut scene: ResMut<DriftScene>,
+    event: Option<Res<crate::drift_event::DriftEvent>>,
+    sink: Option<Res<HudSink>>,
 ) {
     if post.stage != Stage::DriftScene {
         if scene.playing {
             scene.playing = false;
             driving.shown.stage = None;
+            stop_loops(sink.as_deref());
         }
         post.scene_continue = false;
         return;
@@ -162,32 +346,61 @@ fn advance(
         // The player's car stands on slot 0 again, as the intro staged it.
         driving.shown.stage = Some(scene.player_pose);
         scene.clock = Clock::new(scene.timing);
+        // The player's score and the last virtual rival's (0x4D9AB0).
+        let (player, rival) = event
+            .as_deref()
+            .map_or((0, 0), |e| (e.entries.first().map_or(0, |x| x.score()), e.entries.last().map_or(0, |x| x.score())));
+        scene.score = Some(Score::new(player, rival, scene.timing, scene.stingers.clone()));
         scene.playing = true;
         log_line!(
-            "drive_post_race version=1 segment={} tick={} drift_scene=start player={:?}",
+            "drive_post_race version=1 segment={} tick={} drift_scene=start player={:?} score={player} rival_score={rival}",
             driving.segment,
             driving.runtime.ticks,
             scene.player_pose.w_axis.truncate()
         );
     }
     let before = scene.clock.beat();
+    let elapsed = scene.clock.elapsed;
     scene.clock.advance(time.map_or(0., |time| time.delta_secs().min(0.1)));
     if std::mem::take(&mut post.scene_continue) {
         scene.clock.press();
     }
     let beat = scene.clock.beat();
+    let clock = scene.clock;
+    let orders = scene.score.as_mut().map(|score| score.step(elapsed, &clock)).unwrap_or_default();
+    if let Some(sink) = sink.as_deref() {
+        orders.into_iter().for_each(|order| sink.send(order));
+    }
     if beat != before {
+        let (shown, wins) = scene.score.as_ref().map_or(([0, 0], false), |s| (s.counters.map(|c| c.shown()), s.player_wins));
         log_line!(
-            "drive_post_race version=1 segment={} tick={} drift_scene={beat:?} time_s={:.3}",
+            "drive_post_race version=1 segment={} tick={} drift_scene={beat:?} time_s={:.3} counts={shown:?} player_wins={wins}",
             driving.segment,
             driving.runtime.ticks,
             scene.clock.elapsed
         );
+        // Diagnostics `results_shot` also keeps one window shot of the
+        // scene as the result shows (tools/results_window_check.py).
+        if beat == Beat::Result && crate::settings::diagnostics().results_shot.is_some() {
+            use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+            let path = crate::settings::data_dir().join("window-shot-drift-scene.png");
+            log_line!("drift_scene_shot path={}", path.display());
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        }
     }
     if beat == Beat::Done {
         post.end_drift_scene();
         scene.playing = false;
         driving.shown.stage = None;
+        stop_loops(sink.as_deref());
+    }
+}
+
+/// Leaving the scene never leaves a tick loop running.
+fn stop_loops(sink: Option<&HudSink>) {
+    if let Some(sink) = sink {
+        sink.stop(Cue::RaceoutTickLoopRight);
+        sink.stop(Cue::RaceoutTickLoopLeft);
     }
 }
 
@@ -231,5 +444,114 @@ mod tests {
         let mut clock = Clock::new(TIMING);
         clock.press();
         assert_eq!(clock.beat(), Beat::Counted);
+    }
+
+    fn stinger(samples: &[(&str, f32)]) -> Stinger {
+        // Triggers spaced by play steps of the given lengths (seconds = frames here).
+        let mut steps = Vec::new();
+        let mut frame = 0.;
+        for &(name, gap) in samples {
+            frame += gap;
+            steps.push(osd::Step::PlayTo(frame));
+            steps.push(osd::Step::Trigger(osd::Cue {
+                name: "sfx".into(),
+                clock: osd::Clock::default(),
+                attributes: vec![("sample".into(), name.into())],
+            }));
+        }
+        steps.push(osd::Step::Trigger(osd::Cue { name: "complete".into(), clock: osd::Clock::default(), attributes: Vec::new() }));
+        Stinger { event: osd::Event { name: "show_winner_loser".into(), duration: 0., tangents: [1., 1.], steps }, from: 0. }
+    }
+
+    /// Runs the scene at a fixed frame step, pressing at the given times;
+    /// returns each order with the time it was sent.
+    fn run(player: i64, rival: i64, dt: f32, presses: &[f32]) -> (Vec<(f32, Message)>, Score) {
+        let mut clock = Clock::new(TIMING);
+        let mut score = Score::new(player, rival, TIMING, vec![stinger(&[("pre", 0.2), ("whack", 0.3)])]);
+        let mut orders = Vec::new();
+        let mut presses = presses.iter().peekable();
+        while clock.beat() != Beat::Done {
+            let before = clock.elapsed;
+            clock.advance(dt);
+            if presses.peek().is_some_and(|&&t| clock.elapsed >= t) {
+                presses.next();
+                clock.press();
+            }
+            orders.extend(score.step(before, &clock).into_iter().map(|o| (clock.elapsed, o)));
+        }
+        (orders, score)
+    }
+
+    #[test]
+    fn the_counts_loop_and_tick_with_the_smaller_score_first() {
+        let (orders, score) = run(30_000, 12_000, 1. / 60., &[]);
+        let names: Vec<_> = orders.iter().map(|(_, o)| o.clone()).collect();
+        use Message::*;
+        assert_eq!(
+            names,
+            [
+                Play(Cue::RaceoutTickLoopRight),
+                Play(Cue::RaceoutTickLoopLeft),
+                Stop(Cue::RaceoutTickLoopLeft),
+                Play(Cue::RaceoutTickFinish),
+                Stop(Cue::RaceoutTickLoopRight),
+                Play(Cue::RaceoutTickFinish),
+                Sample("pre".into()),
+                Sample("whack".into()),
+            ]
+        );
+        // Both count at the larger score's rate: the rival's 12 000 of
+        // 30 000 is done 2 s into the 5 s count, the player's at its end.
+        let at = |order: &Message| orders.iter().find(|(_, o)| o == order).unwrap().0;
+        assert!((at(&Stop(Cue::RaceoutTickLoopLeft)) - 3.).abs() < 0.02);
+        assert!((at(&Stop(Cue::RaceoutTickLoopRight)) - 6.).abs() < 0.02);
+        // The stingers follow the result beat (6 + 1.2 s) by their keys.
+        assert!((at(&Sample("pre".into())) - 7.4).abs() < 0.02);
+        assert!((at(&Sample("whack".into())) - 7.7).abs() < 0.02);
+        assert_eq!(score.counters.map(|c| c.shown()), [30_000, 12_000]);
+        assert!(score.player_wins);
+    }
+
+    #[test]
+    fn a_zero_score_ticks_once_without_a_loop_and_a_tie_loses() {
+        let (orders, score) = run(0, 0, 1. / 60., &[]);
+        let ticks: Vec<_> = orders.iter().map(|(_, o)| o.clone()).filter(|o| !matches!(o, Message::Sample(_))).collect();
+        assert_eq!(ticks, [Message::Play(Cue::RaceoutTickFinish), Message::Play(Cue::RaceoutTickFinish)]);
+        assert!(orders[0].0 <= TIMING.score_delay + 0.02, "finishes on its first counting frame");
+        assert!(!score.player_wins, "a tie is the player's loss (rival < player is false)");
+        let (orders, _) = run(5_000, 0, 1. / 60., &[]);
+        // The rival's zero finishes on the first counting frame, with no loop.
+        assert_eq!(orders[0].1, Message::Play(Cue::RaceoutTickLoopRight));
+        assert_eq!(orders[1].1, Message::Play(Cue::RaceoutTickFinish));
+        assert_eq!(orders[0].0, orders[1].0);
+        assert!(orders.iter().all(|(_, o)| *o != Message::Play(Cue::RaceoutTickLoopLeft)));
+    }
+
+    #[test]
+    fn continue_ends_both_counts_with_their_ticks() {
+        let (orders, score) = run(30_000, 12_000, 1. / 60., &[2.]);
+        let early: Vec<_> = orders.iter().filter(|(t, _)| *t <= 2. + 2. / 60.).map(|(_, o)| o.clone()).collect();
+        use Message::*;
+        assert_eq!(
+            early,
+            [
+                Play(Cue::RaceoutTickLoopRight),
+                Play(Cue::RaceoutTickLoopLeft),
+                Stop(Cue::RaceoutTickLoopRight),
+                Play(Cue::RaceoutTickFinish),
+                Stop(Cue::RaceoutTickLoopLeft),
+                Play(Cue::RaceoutTickFinish),
+            ]
+        );
+        assert_eq!(score.counters.map(|c| c.shown()), [30_000, 12_000]);
+        // A press in the opening finishes both before they move: no loops.
+        let (orders, _) = run(30_000, 12_000, 1. / 60., &[0.5]);
+        assert!(orders.iter().all(|(_, o)| !matches!(o, Play(Cue::RaceoutTickLoopRight | Cue::RaceoutTickLoopLeft))));
+    }
+
+    #[test]
+    fn the_count_takes_the_same_time_at_any_frame_rate() {
+        let finish = |dt| run(30_000, 12_000, dt, &[]).0.iter().find(|(_, o)| *o == Message::Stop(Cue::RaceoutTickLoopLeft)).unwrap().0;
+        assert!((finish(1. / 30.) - finish(1. / 240.)).abs() < 0.04);
     }
 }

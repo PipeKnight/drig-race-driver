@@ -687,12 +687,14 @@ pub(crate) fn drive_present(
     }
 }
 
-/// The Results panel owns the window's button help while it is active.
+/// The Results panel owns the window's button help while it is active, and
+/// the Drift GP results scene shows only its own panels (the original has no
+/// drive help there).
 pub(crate) fn driving_help_visibility(
     results: Option<Res<post_race::PostRace>>,
     mut help: Query<&mut Visibility, With<DrivingHud>>,
 ) {
-    let visibility = if results.is_some_and(|post| post.shows_results()) {
+    let visibility = if results.is_some_and(|post| post.shows_results() || post.stage == post_race::Stage::DriftScene) {
         Visibility::Hidden
     } else {
         Visibility::Inherited
@@ -749,5 +751,12 @@ mod tests {
         app.world_mut().remove_resource::<post_race::PostRace>();
         app.update();
         assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Inherited));
+
+        // The Drift GP results scene hides it as well.
+        let mut scene = post_race::PostRace::new(pause_menu::Variant::FreeRace);
+        scene.stage = post_race::Stage::DriftScene;
+        app.insert_resource(scene);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(help), Some(&Visibility::Hidden));
     }
 }

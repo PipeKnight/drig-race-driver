@@ -3,6 +3,7 @@
 Usage: py -I tools/results_window_check.py EXE OUT_DIR [--data-dir local] [--art-off]
        [--shot-after S] [--laps N] [--opponents N] [--route ROUTE] [--discipline D] [--timeout S]
        [--follow S] [--series NAME] [--car STEM] [--drift-scene]
+       [--drift-rival STEM[:LIVERY]]
 
 Starts EXE silently (GRID_AUDIO=off, sound volumes 0) in a 1280x800 window with the autopilot
 (GRID_AUTOPILOT=1, `--drive-ticks`) on a short race written to OUT_DIR/race.ini. When the car
@@ -32,7 +33,11 @@ Drift GP (`discipline = drift_grand_prix`, no opponents, `[game] car` from the D
 so the pre-race pair staging and the post-race `drift_results_sequence` scene run (row 54,
 docs/DISCIPLINES.md section 7; the solo field's autopilot drives, `drive_tick::SoloPilot`); it
 requires the staged pair with the rival's intro cue (`race_start_drift_stage event=ready`) and the
-scene's start and Done lines before the stats board. Routes without a `grid_drift_intro` pair
+scene's start and Done lines before the stats board, with the counts and the winner
+(`drift_scene=Result … counts=… player_wins=…`). `--drift-rival STEM[:LIVERY]`
+names the staged rival as a career Drift GP does (`[drive] drift_rival_car` / `drift_rival_livery`)
+and requires the ready line to name that car. A drift scene also leaves
+`window-shot-drift-scene.png`, taken as the result shows. Routes without a `grid_drift_intro` pair
 stage on the standing fallback slots (docs/FRONT_END_FLOW.md). The log and
 `result.txt` stay in OUT_DIR. Windows only.
 """
@@ -65,7 +70,11 @@ def main():
     ap.add_argument('--series', help='[game] series: the grid and driver names of this series (e.g. pro_tuned)')
     ap.add_argument('--drift-scene', action='store_true',
                     help='a Drift GP from the menu: require the pair staging and the results scene (row 54)')
+    ap.add_argument('--drift-rival', help='STEM[:LIVERY]: the rival a career Drift GP names (implies --drift-scene)')
     args = ap.parse_args()
+    rival_car, _, rival_livery = (args.drift_rival or '').partition(':')
+    if args.drift_rival:
+        args.drift_scene = True
     if args.drift_scene:
         args.discipline = 'drift_grand_prix'
         args.opponents = 0
@@ -75,8 +84,10 @@ def main():
     data = Path(args.data_dir)
     data.mkdir(parents=True, exist_ok=True)
     shot = data / 'window-shot-results.png'
-    if shot.exists():
-        shot.unlink()
+    scene_shot = data / 'window-shot-drift-scene.png'
+    for old in (shot, scene_shot):
+        if old.exists():
+            old.unlink()
     settings = data / 'settings.ini'
     if not settings.exists():
         settings.write_text('[sound]\neffects = 0\nspeech = 0\nmusic = 0\n')
@@ -87,6 +98,8 @@ def main():
                     + f'[drive]\nenabled = on\nlaps = {args.laps}\n'
                     + (f'opponents = {args.opponents}\n' if args.opponents else '')
                     + (f'discipline = {args.discipline}\n' if args.discipline else '')
+                    + (f'drift_rival_car = {rival_car}\n' if rival_car else '')
+                    + (f'drift_rival_livery = {rival_livery}\n' if rival_livery else '')
                     + 'grid_position = back\n'
                     # Opponents need the derived body contacts (as tools/menu_loop_smoke.ps1).
                     + '[private]\nbody_contacts = derive\nbody_events = derive\ndeformation = derive\n')
@@ -126,6 +139,8 @@ def main():
     exits = [(sc, float(t)) for sc, t in re.findall(r'results_art exit screen=(\w+) seconds=([\d.]+) done', text)]
     if shot.exists():
         shutil.copy2(shot, out / 'window-shot-results.png')
+    if scene_shot.exists():
+        shutil.copy2(scene_shot, out / 'window-shot-drift-scene.png')
     problems = []
     if not shots:
         problems.append('no results_shot line (did the race finish?)')
@@ -144,7 +159,11 @@ def main():
                                                  and all(any(e == sc for e, _ in exits) for sc in left)):
         problems.append('no second enter that slides, or a left screen without its exit (the screen change did not slide)')
     if args.drift_scene:
-        staged = re.search(r'race_start_drift_stage event=ready .* cue=(\w+)', text)
+        staged = re.search(r'race_start_drift_stage event=ready .*rival=(\w+).* cue=(\w+)', text)
+        if staged and rival_car and staged.group(1) != rival_car:
+            problems.append(f'the staged rival is {staged.group(1)}, not the named {rival_car}')
+        if not re.search(r'drift_scene=Result .*counts=\[[^]]*\] player_wins=(true|false)', text):
+            problems.append('no drift_scene=Result line with the counts and the winner')
         start = text.find('drift_scene=start')
         done = text.find('drift_scene=Done')
         board = re.search(r'results_art board rows=\d+ drift=\w+ drawn=\d+ screen=Stats', text)

@@ -874,11 +874,19 @@ pre-results scene, or on the grid) was not traced.
     shipped `drift_results_intro` drains at once (`durationOverride` -1): it jumps to frame
     43.67 and fires `1st_driver` and `reveal_end` together, so `drift_results_loop_1` opens the
     scene [D: data]. The timing and Continue follow 0x599A30 / 0x59D220, and the scene logs its
-    beats (`drift_scene=start|Counting|Counted|Result|Done`).
-  - Not ported: the score panels and the winner/loser text, the drivers' info glyphs, the
-    wheel locks, the cue sounds and the Haruna clips (Midnight state). Career Drift GPs
-    (`--career-result`) and Android run neither scene yet: the pair staging is Race Day only.
-- **Results scene: panels, counters and sounds (traced statically after F1398; not ported yet).**
+    beats (`drift_scene=start|Counting|Counted|Result|Done`, with the counts and the winner).
+  - Counters and sounds ported ([F1423](../log/F1423.md)): `drift_scene::Counter`
+    counts both scores in float at the larger score's rate, starts each side's tick loop when
+    it first moves, and stops it with the finish tick; Continue finishes both. The result
+    plays the stingers from both panels' `show_winner_loser` `sfx` keys (`hud_sound::Message::Sample`,
+    `hud_audio::Player::play_named`). Career Drift GPs stage their last field driver
+    (`[drive] drift_rival_car` / `drift_rival_livery`, written by `with_competition_format`).
+  - Not ported: the world-space score panels and their winner/loser text (the counts and
+    the winner exist but are drawn nowhere yet), the drivers' info glyphs, the wheel locks,
+    the rival intro cue sounds and the Haruna clips (Midnight state). Android runs neither
+    scene (the `drift_gp_start` gate keeps its cfg until a phone check).
+- **Results scene: panels, counters and sounds (traced statically after F1398; counters,
+  sounds and career staging ported since F1423; panels open).**
   - Panels [D 0x5A1BD0, 0x58C150, fePersistentDatabase.pssg]. The scene reuses the pre-race info
     panels: `prerace_info_left_root` (#AnimSet!156, magnet `pre_race_info_1.left`, the player) and
     `prerace_info_right_root` (#AnimSet!155, magnet `pre_race_info_2.right`, the rival). Each has

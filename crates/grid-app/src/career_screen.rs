@@ -287,12 +287,17 @@ pub fn with_competition_format(profile: String, format: i32, race: &EventRace, s
     let base = (base > 0).then(|| base.to_string());
     // A Drift GP or a freestyle runs the player alone: the field's other
     // cars are virtual rivals named by `opponent_names` (no car models).
-    let solo = |p: String, discipline: &str| {
-        let rivals = p
-            .lines()
-            .find_map(|l| l.strip_prefix("opponents = "))
-            .unwrap_or("0")
-            .to_owned();
+    // A Drift GP keeps the last field driver's car and livery: the scenes
+    // before and after the race stage that rival beside the player (the
+    // last non-human driver record, 0x58B460 / 0x4D9AB0).
+    let solo = |p: String, discipline: &str, stage_rival: bool| {
+        let line = |key: &str| p.lines().find_map(|l| l.strip_prefix(key)).map(str::to_owned);
+        let rivals = line("opponents = ").unwrap_or_else(|| "0".into());
+        let last = |key: &str| line(key).and_then(|v| v.rsplit(',').next().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned));
+        let rival_car = last("opponent_cars = ").filter(|_| stage_rival);
+        let rival_livery = last("opponent_liveries = ").filter(|_| rival_car.is_some());
+        let p = set(p, "drive", "drift_rival_car", rival_car.as_deref());
+        let p = set(p, "drive", "drift_rival_livery", rival_livery.as_deref());
         let p = set(p, "drive", "opponents", None);
         let p = set(p, "drive", "grid_position", None);
         let p = set(p, "game", "opponent_cars", None);
@@ -316,11 +321,11 @@ pub fn with_competition_format(profile: String, format: i32, race: &EventRace, s
     match format {
         2 => set(profile, "drive", "discipline", Some("demolition_derby")),
         3 => set(profile, "drive", "discipline", Some("drift_battle")),
-        4 => solo(profile, "drift_grand_prix"),
+        4 => solo(profile, "drift_grand_prix", true),
         5 => {
             let p = set(profile, "drive", "laps", None);
             let p = set(p, "drive", "time_limit", Some(&race.time_limit_seconds.to_string()));
-            solo(p, "drift_freestyle")
+            solo(p, "drift_freestyle", false)
         }
         6 => set(touge(profile), "drive", "discipline", Some("pro_touge")),
         // [I] the original draws the direction (StateMidnightTouge: 2 →
@@ -6330,9 +6335,13 @@ speech_event_wins = 0
         assert_eq!((gp.opponents, gp.grid_position, gp.drift_rivals), (None, None, Some(3)));
         assert_eq!((gp.laps, gp.drift_base_result), (Some(2), Some(1_148.)));
         assert_eq!(gp.opponent_names.as_deref().map(|n| n[0].as_str()), Some("Driver 2"));
+        // The staged rival is the last field driver (car 3: its car and livery).
+        assert_eq!((gp.drift_rival_car.as_deref(), gp.drift_rival_livery), (Some("s15"), Some(2)));
+        assert_eq!(gp.opponent_names.as_deref().and_then(|n| n.last()).map(String::as_str), Some("Driver 3"));
         let freestyle = load(5, 0);
         assert_eq!(freestyle.discipline.as_deref(), Some("drift_freestyle"));
         assert_eq!((freestyle.laps, freestyle.time_limit), (None, Some(90.)));
+        assert_eq!(freestyle.drift_rival_car, None, "a freestyle stages no rival");
         let pro = load(6, 0);
         assert_eq!(pro.discipline.as_deref(), Some("pro_touge"));
         assert_eq!((pro.laps, pro.opponents, pro.grid_position), (Some(1), Some(1), None));

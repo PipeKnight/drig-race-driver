@@ -6,7 +6,9 @@
 //! AUTHORED presentation: the original animates icons of Osd/dial2.pssg; this
 //! panel shows the same eight inputs as text labels coloured by icon stage
 //! (0 hidden, 0.2 yellow, 0.7 orange, 1.0 red). The panel is hidden while no
-//! icon is lit, as the original's `anyDamageIndOn` reports.
+//! icon is lit, as the original's `anyDamageIndOn` reports, and whenever the
+//! race OSD it belongs to is hidden (`race_hud::osd_hidden`: post-race stages,
+//! menus, replays, the race intro).
 use bevy::prelude::*;
 use grid_tools::source_vehicle::assists::mechanical_damage::{ICONS, indicators};
 
@@ -73,16 +75,29 @@ fn colour(stage: f32) -> Color {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     driving: Res<crate::Driving>,
+    presentation: Option<Res<crate::race_start::Presentation>>,
+    menu: Option<Res<crate::pause_menu::PauseMenu>>,
+    post: Option<Res<crate::post_race::PostRace>>,
+    replay: Option<Res<crate::replay::Replay>>,
+    front: Option<Res<crate::front_end::FrontEnd>>,
     mut panel: Query<&mut Visibility, With<DamagePanel>>,
     mut icons: Query<(&DamageIcon, &mut TextColor)>,
 ) {
     let Some(state) = indicators(&driving.runtime.state.car.owner.vehicle) else {
         return;
     };
+    let hidden = crate::race_hud::osd_hidden(
+        presentation.as_deref(),
+        menu.as_deref(),
+        post.as_deref(),
+        replay.as_deref(),
+        front.as_deref(),
+    );
     for mut visibility in &mut panel {
-        *visibility = if state.any {
+        *visibility = if state.any && !hidden {
             Visibility::Inherited
         } else {
             Visibility::Hidden

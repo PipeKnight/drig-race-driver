@@ -1746,12 +1746,26 @@ fn scene_app(
             );
         }
     }
+    // A career Drift GP stages the rival its profile names (its last field
+    // driver); a Race Day one takes the free-race field's.
     let drift_gp_start = windowed && !cfg!(target_os = "android") && from_menu
-        && career_result.is_none() && drift_format == Some(Format::DriftGrandPrix);
+        && drift_format == Some(Format::DriftGrandPrix);
+    let named_rival = match profile.drift_rival_car.as_deref().map(CarModel::new) {
+        Some(Ok(car)) => Some(race_start::drift_stage::Named {
+            car,
+            livery: profile.drift_rival_livery.unwrap_or(0),
+            driver: opponent_drivers.last().copied().flatten(),
+        }),
+        Some(Err(error)) => {
+            warn!("drift_rival_car ignored: {error}");
+            None
+        }
+        None => None,
+    };
     let drift_stage = driving.as_ref().filter(|_| drift_gp_start).and_then(|driving| {
         race_start::drift_stage::prepare(
             &root, &route, &driving.runtime, (&mut car, &mut field, &lod),
-            series_seed(profile.series_seed),
+            series_seed(profile.series_seed), named_rival,
         ).unwrap_or_else(|error| {
             warn!("Drift GP stage unavailable for {}: {error}", route.path());
             None

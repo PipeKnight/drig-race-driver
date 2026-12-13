@@ -356,13 +356,14 @@ impl Presentation {
 pub(crate) fn drift_results(
     root: &Path,
     grid: Grid<'_>,
-) -> Result<(Reveal, crate::post_race::drift_scene::Timing), Box<dyn Error>> {
+) -> Result<(Reveal, crate::post_race::drift_scene::Timing, Vec<crate::post_race::drift_scene::Stinger>), Box<dyn Error>> {
     let states = game_fs::read(root.join("system/states.bin"))?;
     let states = binxml::read(&states)?;
     let bytes = game_fs::read(root.join(crate::results_art::PACKAGES[0]))?;
     let tree = pssg::read_tree(&bytes)?;
     let scene = osd::read_scene(&tree)?;
     let reveal = Reveal::load_results(root, grid, &states, &tree, &scene)?;
+    let stingers = crate::post_race::drift_scene::stingers(&tree, &scene)?;
     let state = states
         .elements
         .iter()
@@ -374,7 +375,7 @@ pub(crate) fn drift_results(
         countup: time("points_countup_time")?,
         text_delay: time("pre_result_text_delay")?,
         pre_fade: time("pre_fade_timeout")?,
-    }))
+    }, stingers))
 }
 
 pub(crate) fn install(
@@ -702,7 +703,14 @@ mod tests {
             let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2.4, 6.]).unwrap();
             let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, focus_car: None, intro: Intro::DriftGp(&pair) };
-            let (reveal, timing) = drift_results(&root, grid).unwrap();
+            let (reveal, timing, stingers) = drift_results(&root, grid).unwrap();
+            // Both panels' reveals carry the two stingers as `sample` keys.
+            let samples: Vec<Vec<&str>> = stingers.iter().map(|s| s.samples(0, 60.).1).collect();
+            eprintln!("{path}: stingers {samples:?} lengths {:?}", stingers.iter().map(|s| s.seconds()).collect::<Vec<_>>());
+            assert_eq!(samples.len(), 2, "{path}");
+            for panel in &samples {
+                assert_eq!(panel, &["raceout_winlose_prewhoosh", "raceout_winlose_whack"], "{path}");
+            }
             assert_eq!(reveal.opening.name, "drift_results_intro", "{path}");
             let (cues, first) = reveal.results_cues();
             eprintln!("{path}: opening {:.2} s cues [{cues}] first loop {first:?}", reveal.duration);

@@ -820,11 +820,13 @@ fn frame(
         grid_tools::time_trial::Phase::Running if t.state.elapsed() < 1. => Some(go),
         _ => None,
     });
-    let hidden = grid_presentation.as_ref().is_some_and(|p| p.hud_hidden())
-        || menu.as_ref().is_some_and(|m| m.open)
-        || post.as_ref().is_some_and(|p| p.stage != crate::post_race::Stage::Hidden)
-        || replay.as_ref().is_some_and(|r| r.session.is_some())
-        || front.as_ref().is_some_and(|f| f.open);
+    let hidden = osd_hidden(
+        grid_presentation.as_deref(),
+        menu.as_deref(),
+        post.as_deref(),
+        replay.as_deref(),
+        front.as_deref(),
+    );
     use crate::race_osd::LapFormat;
     use grid_tools::virtual_race::Format;
     let stack = LapStack {
@@ -1028,9 +1030,38 @@ pub fn car_pose(driving: &crate::Driving, c: usize) -> Option<[f32; 16]> {
     driving.shown_pose(c).map(|p| p.to_cols_array())
 }
 
+/// The race OSD (this HUD and the damage dial beside it) hides while the
+/// race intro hides it, the pause menu or front end is open, a replay plays,
+/// or any post-race stage is up (stats, results, the Drift GP scene).
+pub(crate) fn osd_hidden(
+    presentation: Option<&crate::race_start::Presentation>,
+    menu: Option<&PauseMenu>,
+    post: Option<&crate::post_race::PostRace>,
+    replay: Option<&crate::replay::Replay>,
+    front: Option<&crate::front_end::FrontEnd>,
+) -> bool {
+    presentation.is_some_and(|p| p.hud_hidden())
+        || menu.is_some_and(|m| m.open)
+        || post.is_some_and(|p| p.stage != crate::post_race::Stage::Hidden)
+        || replay.is_some_and(|r| r.session.is_some())
+        || front.is_some_and(|f| f.open)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_osd_hides_on_every_post_race_stage() {
+        use crate::post_race::{PostRace, Stage};
+        assert!(!osd_hidden(None, None, None, None, None));
+        let mut post = PostRace::new(crate::pause_menu::Variant::FreeRace);
+        assert!(!osd_hidden(None, None, Some(&post), None, None));
+        for stage in [Stage::FinishReplay, Stage::DriftScene, Stage::Stats, Stage::Results, Stage::Scoreboard] {
+            post.stage = stage;
+            assert!(osd_hidden(None, None, Some(&post), None, None), "{stage:?}");
+        }
+    }
 
     #[test]
     fn dial_lights_and_scale_follow_the_original_ratios() {

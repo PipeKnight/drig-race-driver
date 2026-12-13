@@ -665,6 +665,12 @@ pub struct Settings {
     /// `[drive] drift_base_result`: the summed `base_result_list` of the
     /// event's race (career drift events); without it the free-race pool's.
     pub drift_base_result: Option<f32>,
+    /// `[drive] drift_rival_car`, `drift_rival_livery`: the car and livery
+    /// a career Drift GP stages beside the player before and after the race
+    /// (its last field driver's); a Race Day Drift GP takes its rival from
+    /// the free-race field instead (race_start::drift_stage).
+    pub drift_rival_car: Option<String>,
+    pub drift_rival_livery: Option<usize>,
     pub opponents: Option<usize>,
     pub grid_position: Option<usize>,
     /// `grid_position = front|middle|back|random`: the original's Race
@@ -1030,6 +1036,10 @@ impl Settings {
                 ("drive", "drift_rivals") => {
                     let n = count(value).map_err(at)?;
                     self.drift_rivals = Some(n);
+                }
+                ("drive", "drift_rival_car") => self.drift_rival_car = Some(value.to_owned()),
+                ("drive", "drift_rival_livery") => {
+                    self.drift_rival_livery = Some(value.parse::<usize>().map_err(|_| at(number(&key)))?)
                 }
                 ("drive", "drift_base_result") => {
                     let score = value.parse::<f32>().map_err(|_| at(number(&key)))?;

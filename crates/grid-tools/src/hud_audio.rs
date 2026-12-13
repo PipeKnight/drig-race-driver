@@ -254,6 +254,15 @@ pub enum Cue {
     LoadingTextIn,
     LoadingTextOut,
     Spinner,
+    /// The Drift GP results counters (docs/DISCIPLINES.md §7 "Results
+    /// scene"): the rival's (`_l`) and the player's (`_r`) looped tick while
+    /// the score counts (0x4838F0), the finish when it lands (0x4B3990).
+    RaceoutTickLoopLeft,
+    RaceoutTickLoopRight,
+    RaceoutTickFinish,
+    /// The winner/loser text's stingers (`show_winner_loser` anim keys).
+    WinLosePrewhoosh,
+    WinLoseWhack,
 }
 
 impl Cue {
@@ -284,6 +293,11 @@ impl Cue {
             Cue::LoadingTextIn => "loading_text_in".into(),
             Cue::LoadingTextOut => "loading_text_out".into(),
             Cue::Spinner => "spinner".into(),
+            Cue::RaceoutTickLoopLeft => "raceout_drift_tick_loop_l".into(),
+            Cue::RaceoutTickLoopRight => "raceout_drift_tick_loop_r".into(),
+            Cue::RaceoutTickFinish => "raceout_drift_tick_finish".into(),
+            Cue::WinLosePrewhoosh => "raceout_winlose_prewhoosh".into(),
+            Cue::WinLoseWhack => "raceout_winlose_whack".into(),
         }
     }
 
@@ -375,12 +389,19 @@ impl Player {
     /// only after another HUD effect took their slot. Returns whether a
     /// voice started.
     pub fn play(&mut self, cue: Cue) -> bool {
-        let name = cue.name();
-        let Some(effect) = self.bank.effect(&name).cloned() else {
+        self.play_named(&cue.name(), cue.continuous())
+    }
+
+    /// Play of an effect by its FEMappings name: the front-end animation
+    /// keys `sfx` with a `sample` attribute name the effect directly
+    /// (`show_winner_loser`: `raceout_winlose_prewhoosh`). In a race the
+    /// `low_` variant plays, as for [`Cue`]s.
+    pub fn play_named(&mut self, name: &str, continuous: bool) -> bool {
+        let Some(effect) = self.bank.effect(name).cloned() else {
             return false;
         };
-        let id = self.effect_id(&name);
-        if !effect.monophonic && !cue.continuous() {
+        let id = self.effect_id(name);
+        if !effect.monophonic && !continuous {
             for slot in &mut self.slots {
                 if slot.effect == Some(id) {
                     return false;
@@ -557,6 +578,24 @@ mod tests {
     }
 
     #[test]
+    fn a_looped_tick_plays_until_stopped_by_name() {
+        let mut bank = Arc::try_unwrap(synthetic(false)).ok().unwrap();
+        bank.sounds[1].looped = true;
+        bank.effects.insert("low_raceout_drift_tick_loop_r".into(), bank.effects["low_select"].clone());
+        bank.effects.get_mut("low_raceout_drift_tick_loop_r").unwrap().samples = vec![1];
+        let mut player = Player::new(Arc::new(bank), 48_000);
+        assert!(!player.stop(Cue::RaceoutTickLoopRight), "never played");
+        assert!(player.play(Cue::RaceoutTickLoopRight));
+        for _ in 0..1000 {
+            player.frame();
+        }
+        assert_eq!(player.active(), 1, "the loop wraps");
+        assert!(player.stop(Cue::RaceoutTickLoopRight));
+        assert_eq!(player.active(), 0);
+        assert_eq!(player.frame(), [0., 0.]);
+    }
+
+    #[test]
     fn a_non_continuous_effect_replays_only_after_another_took_its_slot() {
         let mut player = Player::new(synthetic(true), 48_000);
         let finish = |p: &mut Player| {
@@ -697,9 +736,21 @@ mod tests {
             Cue::FlashbackShot1,
             Cue::FlashbackShot2,
             Cue::FlashbackZoomUp,
+            Cue::RaceoutTickLoopLeft,
+            Cue::RaceoutTickLoopRight,
+            Cue::RaceoutTickFinish,
+            Cue::WinLosePrewhoosh,
+            Cue::WinLoseWhack,
         ] {
             assert!(bank.effect(&cue.name()).is_some(), "{cue:?}");
         }
+        // The results counters' ticks loop until stopped by name (F1400).
+        for cue in [Cue::RaceoutTickLoopLeft, Cue::RaceoutTickLoopRight] {
+            let e = bank.effect(&cue.name()).unwrap();
+            assert!(e.samples.iter().all(|&i| bank.sounds[i].looped), "{cue:?}");
+        }
+        assert!(!bank.sounds[bank.effect("raceout_drift_tick_finish").unwrap().samples[0]].looped);
+        assert_eq!(bank.effect("raceout_winlose_prewhoosh").unwrap().volume_db, -7.);
         let mut player = Player::new(bank.clone(), 48_000);
         player.group_db = -9.;
         assert!(player.play(Cue::LightRed));

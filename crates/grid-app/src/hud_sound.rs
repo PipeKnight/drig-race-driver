@@ -23,8 +23,15 @@ use std::{
 const RATE: u32 = grid_tools::engine_audio::RATE;
 
 /// What the HUD voices are told, in order.
-enum Message {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Message {
     Play(Cue),
+    /// Stop the cue's first polyphonic voice by name (0x429570): the Drift
+    /// GP results counters' looped ticks.
+    Stop(Cue),
+    /// Play an effect a front-end animation key names (`sfx` with a
+    /// `sample` attribute, `Player::play_named`).
+    Sample(String),
     /// End every looped voice (`Player::stop_looped`, row 275).
     StopLoops,
 }
@@ -38,6 +45,13 @@ pub(crate) struct HudSink {
 impl HudSink {
     pub(crate) fn play(&self, cue: Cue) {
         let _ = self.cues.send(Message::Play(cue));
+    }
+    /// Stops the cue's first polyphonic voice (looped ticks).
+    pub(crate) fn stop(&self, cue: Cue) {
+        let _ = self.cues.send(Message::Stop(cue));
+    }
+    pub(crate) fn send(&self, message: Message) {
+        let _ = self.cues.send(message);
     }
     fn stop_loops(&self) {
         let _ = self.cues.send(Message::StopLoops);
@@ -126,6 +140,12 @@ impl Iterator for Decoder {
                             Message::Play(cue) => {
                                 self.player.play(cue);
                             }
+                            Message::Stop(cue) => {
+                                self.player.stop(cue);
+                            }
+                            Message::Sample(name) => {
+                                self.player.play_named(&name, true);
+                            }
                             Message::StopLoops => {
                                 self.player.stop_looped();
                             }
@@ -177,7 +197,7 @@ pub(crate) fn install(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>)
 }
 /// `install` without the device playback (the race-start mix test).
 pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<Table>>) {
-    sink(app, bank, "lights,drift,flashback,menu,loading");
+    sink(app, bank, "lights,drift,flashback,menu,loading,raceout");
     app.insert_resource(HudSound {
         table,
         countdown: None,
