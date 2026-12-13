@@ -163,7 +163,7 @@ stereo/positional while the port mixes mono.
 | Damage loops | car_genmec damage, rim, tyre blow | none | none |
 | Handbrake | hbrakeon/off | none | none |
 | Wind | WindSlow/WindFast, Sense Of Speed group | none | none |
-| Swooshes, zingers | env_swooshzing, track-side trigger geometry | none | none |
+| Swooshes, zingers | env_swooshzing, listener ray probes (never run, §52) | none | none |
 | Other cars' engines | same engine model, AI group, distance law | own car model; authored 0.6·10/d | AI group + emitter distance law |
 | Doppler | game-side Doppler parameter (+58); OpenAL factor 0 | none | none |
 | 3D position/panning | OpenAL positional sources (stereo) | mono | mono |
@@ -372,10 +372,10 @@ Evidence: Ghidra output in the worktree `local/gtfix/decomp/wind1`–`wind4`; sc
   no play call passes group 20 (Sense Of Speed). [I] In the shipped PC build the wind loops are
   loaded but never started; not ported.
 - **Swooshes** (`cmr6_audio_swoosh_manager.cpp`, constructor 441F40, update 44E860): six
-  varieties and `Swoosh_Info` (1.2–1.75, −12..−2 dB); triggers 44B1D0/44B2F0 on per-direction
-  values whose writer was not found [I: distances from the listener to nearby geometry].
-  Small swooshes play on Ambience 12, the others on World Coll 5. Zingers are −96 dB in the data
-  (silent). Not ported.
+  varieties and `Swoosh_Info` (1.2–1.75, −12..−2 dB). Zingers are −96 dB in the data (silent).
+  The trigger values come from five listener ray probes, and the update never runs in the
+  shipped build because its ready byte is never set: §52 (row 207, superseding the "writer not
+  found" of F452). Not ported, and nothing to port.
 - **Kick-ups** (4443D0, player only, per wheel and audio update):
   p0 = 0.05·v·(material token ≠ 0 ? kickupMultiplier·10 : 1); a per-wheel counter redraws
   scale = 0.005·(rand % 200) every 60 + rand % 180 updates; p = weight·p0·scale, where weight
@@ -3380,3 +3380,64 @@ player, not of this scene.
 **Ambience [V].** With +0x179 clear, enter asks for `driftResultsAmbience` through 0x47B0A0 →
 0x445220, an external speech request. The name has no entry in `audioEventSpeech.bin`, so the
 shipped game plays nothing for it; the port needs nothing.
+
+## 52. Swooshes: the listener ray probes and the ready byte that is never set (2026-12-13, row 207)
+
+Static analysis of the hash-pinned image; nothing was heard or captured. It replaces the guess of
+§7.4 that the swoosh triggers read "distances from the listener to nearby geometry" with the
+actual mechanism, and finds that the whole system is switched off in the shipped build.
+
+**Where it runs [O].** audio_manager_frame 0x4549F0 builds the probe rays through 0x421530
+(0x454AD2) and calls the update 0x44E860 with the listener matrix (manager +0x34C60) only while
+manager byte +0x34D5E is set. The audio job 0x467E20 sets that byte for load mode 2, the race
+mode (§30) [I: strong]; 0x440EE0 (reached from 0x470C20), 0x43F2B0, 0x445DF0, 0x467120, 0x467A10
+and the speech constructor 0x466BA0 clear it. The swoosh object sits at manager +0x1AB30; its
+vtable at .rdata 0xCB1FD0 holds the load 0x441F40 (+0x1C) and the unload 0x421300 (+0x20).
+
+**Five ray probes [O].** The constructor-like init 0x42AEA0 stores five directions in the
+listener frame and a length for each:
+
+| Probe | Direction (x, y, z) | Length |
+|---|---|---|
+| 0 | (1, 0.0125, 1.72) | 10 m |
+| 1 | (−1, 0.0125, 1.72) | 10 m |
+| 2 | (1, 0.15, 0.1) | 10 m |
+| 3 | (−1, 0.15, 0.1) | 10 m |
+| 4 | (0, 1, 2) | 25 m |
+
+0x421530 turns each into a segment from 1.25·dir to length·dir, transformed by the listener
+matrix (+0x310..+0x340) and position (+0x2E0), flags 0x11, and submits the five through the query
+object at +0xC and 0xA72570. 0x421380 reads them back through the static-track raycast 0x96B7F0
+(GROUND_QUERIES) and keeps the nearest hit: d = length·fraction, the change since the last frame
+at +0x234[i] = old − d, the distance at +0x1B0[i], the hit point at +0x260 + 16·i and a smoothed
+distance at +0x2C4[i] (probes 2 and 3 halve toward the old value). Whether the query object also
+returns cars was not traced [I: unknown].
+
+**The update 0x44E860 [O].**
+- The listener position comes from the matrix translation; the per-frame displacement
+  |pos − old pos| (not yet divided by dt) drives the level +0x2D8: a lerp of the preset's −12..−2 dB
+  by the linstep of the displacement between `Swoosh_Info` 1.2 and 1.75, and below 1.2 an extra
+  −(1 − d/1.2)·48 dB. The level therefore depends on the frame rate [I: 36–52.5 m/s at 30 Hz].
+- Gate: ready byte +0x371 ≠ 0, the preset +0x36C ≠ 0 and [[+0xC]+0x24] == 0; otherwise the rest
+  is skipped (0x44E88F → 0x44ECBD).
+- Then speed = displacement/dt; above 10 m/s 0x44B1D0(4, dt) runs for probe 4 only. 0x44B1D0
+  ignores changes over 25 m; a fall of the distance by more than 10 m (debug text "%i moved IN by")
+  calls 0x4427A0, which plays `ShwooshOver` (+0x360) at that level on group 5 (World Coll) when the
+  level is at least −42 dB. A rise by more than 10 m only marks +0x248[i]. Probes 0–3 are 10 m long,
+  so their change can never exceed 10 m: only an overhead or forward obstruction (a bridge,
+  gantry or tunnel mouth appearing within 15 m of a 25 m ray) could trigger a swoosh.
+- The players of the other varieties are dead: 0x442270 (`ShwooshSmall`) and 0x442500
+  (`ShwooshMedIn`/`MedOut`) are called only from 0x44B2F0, which has no caller; 0x4428D0
+  (`ShwooshTunIn`) and 0x442A00 (`ShwooshTunOut`) have no caller at all.
+
+**The ready byte is never set [O; I for indirect writes].** A scan of every disp32 operand 0x371
+in the image finds four uses: the reads in 0x44E860 and 0x418A60, and two writes, both of zero
+(the init 0x42AEA0 and the unload 0x421300). The load 0x441F40 passes +0x370 to the bank helper
+0x422290, which writes only that byte (load requested) and returns whether the bank
+`env_swooshzing` is loaded; on success 0x441F40 resolves the six varieties and the preset and
+returns 1 without touching +0x371. Other users of the same helper set their own ready flag after
+loading (0x4412A0 sets +0x27E, the HUD 0x43E650 sets +0x890, 0x461650 sets +0xA44, 0x44A9D0 sets
++0x27F); the swoosh load has no such store. No other code takes the address +0x371. So the
+update returns at the gate on every frame and the shipped game never plays a swoosh, like the wind
+loops of §7.4. The port's silence matches the original; row 207 is closed. A live read of the
+byte during a race would turn [I] into [V] (CAPTURE_BACKLOG row 42).

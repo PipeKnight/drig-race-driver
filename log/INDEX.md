@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1417](F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 | [F1416](F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
 | [F1415](F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
 | [F1414](F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |

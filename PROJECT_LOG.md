@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1417](log/F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 | [F1416](log/F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
 | [F1415](log/F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
 | [F1414](log/F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1360](log/F1360.md) | 2026-12-11 | Qualify authored vehicle glass dirt controls |
 | [F1359](log/F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
 | [F1358](log/F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |
-| [F1357](log/F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
