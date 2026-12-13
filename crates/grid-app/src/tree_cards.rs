@@ -21,7 +21,8 @@ pub struct CardLight {
     #[texture(100)]
     #[sampler(101)]
     normals: Handle<Image>,
-    // LightWrap, InvFoliageDensity, card frame sign, unused.
+    // LightWrap, InvFoliageDensity, card frame sign, 1 when alpha to
+    // coverage sharpens the alpha around the depth pass's cut.
     #[uniform(102)]
     lighting: Vec4,
 }
@@ -81,10 +82,7 @@ fn attach(
             (key.clone(), images.add(image))
         })
         .collect();
-    // GRID_CARD_COVERAGE=1 draws the cards with the original's alpha to
-    // coverage, for review only: under the baseline's 4x MSAA it left
-    // mid-distance crowns see-through (L40 crops), so the 0.5 mask stays.
-    let coverage = crate::dev::var("GRID_CARD_COVERAGE").is_ok_and(|v| v == "1");
+    let alpha = CardAlpha::from_env(crate::dev::var("GRID_CARD_ALPHA").ok().as_deref());
     let mut handles = BTreeMap::new();
     let mut attached = 0;
     for (entity, name, base) in &query {
@@ -95,12 +93,12 @@ fn attach(
             .entry((base.0.id(), key.clone()))
             .or_insert_with(|| {
                 let mut base = standard.get(&base.0).expect("card base material ready").clone();
-                base.alpha_mode = card_alpha_mode(base.alpha_mode, coverage);
+                base.alpha_mode = alpha.mode(base.alpha_mode);
                 materials.add(ExtendedMaterial {
                     base,
                     extension: CardLight {
                         normals: normals[key].clone(),
-                        lighting: Vec4::new(*wrap, *density, FRAME_SIGN, 0.),
+                        lighting: Vec4::new(*wrap, *density, FRAME_SIGN, alpha.sharpen()),
                     },
                 })
             })
@@ -116,18 +114,58 @@ fn attach(
         cards.parts.len(),
         handles.len(),
         normals.len(),
-        if coverage { "coverage" } else { "mask" }
+        alpha.name()
     );
 }
 
-/// The original's card state is alpha to coverage over every texel with
-/// alpha > 0 (`tree_lowlod`, docs/SOURCE_VEGETATION.md). Opted in, a masked
-/// card takes it, and Bevy falls back to a discard on views without MSAA,
-/// where the shader keeps the original depth pass's texels.
-fn card_alpha_mode(mode: AlphaMode, coverage: bool) -> AlphaMode {
-    match mode {
-        AlphaMode::Mask(_) if coverage => AlphaMode::AlphaToCoverage,
-        other => other,
+/// How a card turns its blended atlas alpha into drawn texels (row 282).
+/// The original's state is alpha to coverage over every texel with alpha > 0
+/// (`tree_lowlod`, docs/SOURCE_VEGETATION.md "Card alpha"); its depth pass
+/// cuts at 0.35. The default is `sharp`, which filled the 0.5 mask's holes in
+/// the row 282 crops. `GRID_CARD_ALPHA` picks another for review: `mask50` (the port
+/// before row 282), `mask35`, `sharp` (coverage sharpened around 0.35, an edge
+/// about one pixel wide) or `raw` (the original's unsharpened coverage, which
+/// dithers mid-distance crowns under 4x MSAA, L40). Views without MSAA and
+/// every prepass cut the coverage modes at 0.35 (Bevy's MAY_DISCARD fallback).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CardAlpha {
+    Mask(f32),
+    Sharp,
+    Raw,
+}
+
+impl CardAlpha {
+    const DEFAULT: Self = Self::Sharp;
+
+    fn from_env(value: Option<&str>) -> Self {
+        match value {
+            Some("mask50") => Self::Mask(0.5),
+            Some("mask35") => Self::Mask(0.35),
+            Some("sharp") => Self::Sharp,
+            Some("raw") => Self::Raw,
+            _ => Self::DEFAULT,
+        }
+    }
+
+    /// The mode a masked card material takes; others keep theirs.
+    fn mode(self, mode: AlphaMode) -> AlphaMode {
+        match (mode, self) {
+            (AlphaMode::Mask(_), Self::Mask(cutoff)) => AlphaMode::Mask(cutoff),
+            (AlphaMode::Mask(_), Self::Sharp | Self::Raw) => AlphaMode::AlphaToCoverage,
+            (other, _) => other,
+        }
+    }
+
+    fn sharpen(self) -> f32 {
+        if self == Self::Sharp { 1.0 } else { 0.0 }
+    }
+
+    fn name(self) -> String {
+        match self {
+            Self::Mask(cutoff) => format!("mask{cutoff}"),
+            Self::Sharp => "coverage-sharp".into(),
+            Self::Raw => "coverage-raw".into(),
+        }
     }
 }
 
@@ -136,13 +174,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn masked_cards_take_the_original_coverage() {
-        assert_eq!(card_alpha_mode(AlphaMode::Mask(0.5), true), AlphaMode::AlphaToCoverage);
-        assert_eq!(card_alpha_mode(AlphaMode::Mask(0.5), false), AlphaMode::Mask(0.5));
-        assert_eq!(card_alpha_mode(AlphaMode::Opaque, true), AlphaMode::Opaque);
+    fn masked_cards_take_the_chosen_alpha() {
+        let mask = AlphaMode::Mask(0.5);
+        assert_eq!(CardAlpha::from_env(None), CardAlpha::Sharp);
+        assert_eq!(CardAlpha::from_env(Some("mask35")).mode(mask), AlphaMode::Mask(0.35));
+        assert_eq!(CardAlpha::from_env(Some("mask50")).mode(mask), AlphaMode::Mask(0.5));
+        assert_eq!(CardAlpha::from_env(Some("sharp")).mode(mask), AlphaMode::AlphaToCoverage);
+        assert_eq!(CardAlpha::from_env(Some("raw")).mode(mask), AlphaMode::AlphaToCoverage);
+        assert_eq!(CardAlpha::from_env(Some("raw")).mode(AlphaMode::Opaque), AlphaMode::Opaque);
+        assert_eq!(CardAlpha::Sharp.sharpen(), 1.0);
+        assert_eq!(CardAlpha::Raw.sharpen(), 0.0);
         let shader = include_str!("tree_cards.wgsl");
         assert!(shader.contains("const NO_SAMPLES_CUTOFF: f32 = 0.35;"));
-        assert!(shader.contains("card_alpha(pbr.material, blended_colour(in))"));
+        assert!(shader.contains("card_alpha(pbr.material, colour, fwidth(colour.a))"));
         // The colour passes sample one mip sharper, the depth pass does not.
         assert!(shader.contains("const ATLAS_BIAS: f32 = -1.0;"));
         assert!(shader.contains("const ATLAS_BIAS: f32 = 0.0;"));

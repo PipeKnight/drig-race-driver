@@ -233,14 +233,18 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   cut every averaged texel under one half and left holes in distant crowns. Since L40 the colour
   passes add the original's -1 to Bevy's mip bias (`tree_cards.wgsl`, `ATLAS_BIAS`; the prepass
   none), which keeps more of a distant crown's alpha above the mask (foliage pixels +0.3 to +6% in
-  the L40 crops). The cards keep the 0.5 mask [difference]: alpha to coverage
-  (`GRID_CARD_COVERAGE=1`, `tree_cards::card_alpha_mode`) left Haruna's mid-distance crowns
-  see-through under the baseline's 4x MSAA. Opted in, the main pass writes the raw alpha as
-  coverage; a view without MSAA samples (DLAA and the enhanced presets, phone `Msaa::Off`), where
-  Bevy falls back to a discard, and every prepass keep the texels with alpha of at least 0.35, the
-  original's depth-pass threshold (`NO_SAMPLES_CUTOFF`). Cards cast no shadow (the full tree
-  casts), so the 0.1 shadow threshold has no user here.
-  The full trees' leaves are still a 0.5 mask in the port [difference].
+  the L40 crops). Since row 282 the cards draw with alpha to coverage sharpened around 0.35, the
+  original's depth-pass cut (`tree_cards::CardAlpha::Sharp`): under MSAA the main pass writes
+  `saturate((alpha - 0.35) / fwidth(alpha) + 0.5)` as coverage, so a texel above the cut is solid
+  and an edge spreads over about one pixel of samples; a view without MSAA samples (DLAA and the
+  enhanced presets, phone `Msaa::Off`), where Bevy falls back to a discard, and every prepass keep
+  the texels with alpha of at least 0.35 (`NO_SAMPLES_CUTOFF`). Against the 0.5 mask this filled the
+  distant crowns' holes (row 282 crops: foliage pixels +0.1 to +0.6% at the default look, +1.8 and
+  +5.7% on the enhanced preset). The original's coverage is unsharpened [difference]: written raw
+  (`GRID_CARD_ALPHA=raw`), it left Haruna's mid-distance crowns see-through with a dither pattern
+  under 4x MSAA (L40, row 282). `GRID_CARD_ALPHA=mask50` or `mask35` draws a plain mask for review.
+  Cards cast no shadow (the full tree casts), so the 0.1 shadow threshold has no user here.
+  The full trees' leaves are still a 0.5 mask in the port [difference] (backlog row 310).
 - Hidden facing entities are no longer rewritten each frame.
 - Since F838 the facing (sphere quads, sheets and cards: POSITION, NORMAL, and for cards UV0
   and UV1.x) runs in a compute pass at the start of the render graph

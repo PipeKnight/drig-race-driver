@@ -117,9 +117,11 @@ fn fragment(in: VertexOutput) {
 #endif
 
 #else
-// The raw blended alpha is the coverage (Bevy's own sharpening is not
-// applied); without samples, the depth pass's texels are drawn solid.
-fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>) -> vec4<f32> {
+// The blended alpha is the coverage, raw as the original writes it or, with
+// lighting.w, sharpened around the depth pass's cut so an edge spans about one
+// pixel (`width` is its screen derivative); without samples, the depth pass's
+// texels are drawn solid.
+fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>, width: f32) -> vec4<f32> {
     if !is_coverage() {
         return alpha_discard(material, colour);
     }
@@ -129,6 +131,9 @@ fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>) -> vec4<
     }
     return vec4(colour.rgb, 1.0);
 #else
+    if lighting.w > 0.5 {
+        return vec4(colour.rgb, saturate((colour.a - NO_SAMPLES_CUTOFF) / max(width, 1.0e-4) + 0.5));
+    }
     // Zero alpha covers no sample, as the original's GREATER 0 test drops it.
     return colour;
 #endif
@@ -140,7 +145,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     var pbr = pbr_input_from_standard_material(in, is_front);
-    pbr.material.base_color = card_alpha(pbr.material, blended_colour(in));
+    let colour = blended_colour(in);
+    pbr.material.base_color = card_alpha(pbr.material, colour, fwidth(colour.a));
 
     // The sun: the brightest directional light.
     var sun = 0u;
