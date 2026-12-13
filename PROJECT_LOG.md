@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1444](log/F1444.md) | 2026-12-13 | Opponent twitch: smooth position-only corrections |
 | [F1443](log/F1443.md) | 2026-12-14 | Flashback formats and track prop sounds |
 | [F1442](log/F1442.md) | 2026-12-14 | Race intro shots, results rows and loading pages RE (rows 223, 224, 226) |
 | [F1441](log/F1441.md) | 2026-12-14 | Camera transitions, replay views and View Tweak RE (row 250) |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1387](log/F1387.md) | 2026-12-12 | Career carry-over of an owned car's dirt (row 144) |
 | [F1386](log/F1386.md) | 2026-12-12 | Milan first corner: car 9's three-wide loss is formation, not an AI rule |
 | [F1385](log/F1385.md) | 2026-12-12 | Stage and restore the Race Day Drift GP intro pair |
-| [F1384](log/F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

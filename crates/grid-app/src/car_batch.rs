@@ -84,6 +84,9 @@ pub fn install(app: &mut App) {
                 .before(TransformSystems::Propagate)
                 .before(VisibilitySystems::VisibilityPropagate),
         );
+    if crate::settings::diagnostics().present_trace {
+        app.add_systems(Last, trace_path);
+    }
 }
 
 /// Part meshes written for the main world only: a batched part is drawn by
@@ -799,6 +802,49 @@ fn trace_drawn(
         driving.runtime.ticks,
         driving.shown.alpha,
     );
+}
+
+/// Research (`[diagnostics] present_trace`, row 290): one `present_path`
+/// line per frame, written last so it holds what the frame draws: the
+/// frame number, the fixed steps run so far, the latest tick, `alpha`, the
+/// real frame time, the viewer camera, and per car (0 the player)
+/// `car:shown x,y,z:tick x,y,z` with the shown pose against the car's pose
+/// at the latest tick. tools/present_jerk.py measures it.
+fn trace_path(
+    driving: Option<Res<crate::Driving>>,
+    camera: Query<&GlobalTransform, With<crate::ViewerCamera>>,
+    frame: Res<bevy::diagnostic::FrameCount>,
+    time: Res<Time<Real>>,
+) {
+    use std::fmt::Write;
+    let Some(driving) = driving else {
+        return;
+    };
+    let mut line = format!(
+        "present_path frame={} steps={} tick={} alpha={:.4} dt_ms={:.3}",
+        frame.0,
+        driving.shown.steps,
+        driving.runtime.ticks,
+        driving.shown.alpha,
+        time.delta_secs_f64() * 1e3
+    );
+    if let Ok(camera) = camera.single() {
+        let c = camera.translation();
+        let _ = write!(line, " cam={:.4},{:.4},{:.4}", c.x, c.y, c.z);
+    }
+    let cars = driving.opponents.as_ref().map_or(1, |o| o.multi.cars.len().max(1));
+    for car in 0..cars {
+        let (Some(shown), Some(tick)) = (driving.shown_pose(car), driving.pose_of(car)) else {
+            continue;
+        };
+        let s = shown.w_axis;
+        let _ = write!(
+            line,
+            " {car}:{:.4},{:.4},{:.4}:{:.4},{:.4},{:.4}",
+            s.x, s.y, s.z, tick[12], tick[13], tick[14]
+        );
+    }
+    println!("{line}");
 }
 
 /// New car parts that can share a mesh: no wheel (it turns on the car), an

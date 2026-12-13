@@ -388,7 +388,13 @@ pub(crate) fn drive_present(
     // [I] The cameras restart their history at a reset placement, as at a
     // new segment: the car moved in the dark of the fade (row 43).
     let continuity = driving.segment << 32 | u64::from(driving.auto_reset.placements);
-    let sample = camera::Sample::of(&driving.runtime, continuity);
+    // The views frame the player's car where it is drawn: its smoothed
+    // position-only correction (driving_state::Correction) at the latest tick
+    // goes into the sample, before the shot is blended between ticks. (Added
+    // to the blended eye instead, a frame of k ticks laid the camera's line
+    // through (k-1)/k of a correction made in the last tick: a 0.77 m step.)
+    let mut sample = camera::Sample::of(&driving.runtime, continuity);
+    sample.pose.w_axis += driving.correction_now(0).extend(0.);
     let view_change = !camera_locked && actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView));
     if view_change {
         // The blend's lift clears the car's collision box (0x7F9CA0).

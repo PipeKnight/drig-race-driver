@@ -329,6 +329,49 @@ Not changed:
 - The present mode is the player's choice in the video menu (Fifo, AutoVsync, AutoNoVsync).
 - AutoNoVsync can tear on a fixed-rate monitor; that is a different artefact from this judder.
 
+### Position-only corrections (backlog row 290, F1444)
+
+The owner saw opponents near the player twitch by about half a metre for a moment during
+Le Mans races (2026-12-13).
+
+Cause [O, window-run traces, Le Mans 24, seed 1001]:
+- Drawing was faithful: the drawn batches matched `shown_pose`, and the shown pose matched the
+  lerp of the two ticks.
+- The simulated path itself jumps. A tick moves a car by its velocity after the tick × 16 ms
+  to within 0.1 mm (p50) and 0.6 mm (p99).
+- Some ticks add up to 1.3 m along the hit normal without any change of velocity: the player
+  at tick 4242 (1.16 m back and aside at 93 m/s), opponents 11, 15, 8, 9 and 12 elsewhere in
+  the same race. That is 12 position-only jumps over 0.2 m in 6000 ticks of 16 cars.
+- The source is the ported continuous collision (`grid_world::continuous`, B3A700/B14550). A
+  body whose step is longer than 0.75 × its radius is swept against the road chunks and props.
+  At a hit it moves back to the time of impact and slides along the surface; its velocity is
+  kept.
+- Drawn as they are, these corrections move a car a metre in one tick.
+
+Fix (`driving_state.rs`, `Correction`):
+- After every tick, the drawn pose takes the tick's unexplained translation (the move minus
+  velocity × step) back as a per-car offset.
+- A critically damped spring (ω = 12/s) returns that offset to zero. The car slides onto its
+  simulated path within about 0.4 s instead of jumping, at most 5.3 m/s across its path for the
+  1.16 m case.
+- The camera frames the player's car where it is drawn: the player's offset at the latest tick
+  goes into the camera sample (`drive_present`) before the shot is blended between ticks.
+  Added to the blended eye instead, a frame of k ticks laid its line through (k-1)/k of a
+  correction made in its last tick: the first fix build stepped the camera by 0.77 m (2/3 of
+  the player's 1.16 m) against every other car.
+- These are drawn as they are:
+  - residuals under 1 cm (the integrator's own);
+  - moves over 3 m (resets, placements);
+  - ticks that did not run.
+- As interpolation itself, it runs only in interactive windows with interpolation on.
+  `GRID_CORRECTION_SMOOTHING=0` turns it off for comparisons. Each smoothed correction over
+  0.25 m prints `shown_correction car= tick= m=`; the exit log prints
+  `shown_corrections smoothed= largest_m=`.
+- `tools/present_jerk.py` measures it from `GRID_PRESENT_TRACE=1` window runs. Its eye measure
+  lays the line through the neighbouring frames at their simulation times, so a 1 s memory
+  snapshot frame that advances only a few ticks is a freeze there, not metres of jump.
+- The simulation is unchanged.
+
 ## 7. Resolution, views, frame rates and Android (F730)
 
 Follow-up of 4 November 2026 (coordinator, owner's words):

@@ -21,13 +21,92 @@ pub(crate) struct ShownPoses {
     pub(crate) steps: u64,
     /// Alternate display pose during the staged Drift GP intro.
     pub(crate) stage: Option<Mat4>,
+    /// Per car, the drawn offset that smooths a tick's position-only
+    /// correction ([`Correction`]).
+    pub(crate) corrections: Vec<Correction>,
+    /// `steps` when the latest tick's corrections were taken in.
+    pub(crate) settled: u64,
+    /// Smooth corrections: window runs with tick interpolation (set by
+    /// [`shown_alpha`]); `GRID_CORRECTION_SMOOTHING=0` turns it off.
+    pub(crate) smooth: bool,
+    /// Corrections smoothed and the largest (m), for the exit log.
+    pub(crate) smoothed: u64,
+    pub(crate) largest: f32,
+}
+
+/// A tick moves a car by its velocity after the tick times the step to
+/// within 0.6 mm (p99, Le Mans 24, row 290). The rest is a position-only
+/// correction: the continuous collision against the road and props
+/// (`grid_world::continuous`, B3A700/B14550) moves a fast body back to its
+/// time of impact without touching its velocity, up to about a metre at
+/// racing speed. Drawn as it is, the car jumps by it in one frame, which the
+/// owner saw as near opponents twitching half a metre (row 290). The drawn
+/// pose takes the correction back as an offset that a critically damped
+/// spring returns to zero over a few tenths of a second, so the car slides
+/// onto its simulated path instead. The simulation is unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Correction {
+    /// Offset at the tick before the latest one and after it.
+    pub(crate) previous: Vec3,
+    pub(crate) now: Vec3,
+    /// d(offset)/dt after the latest tick.
+    pub(crate) rate: Vec3,
+}
+
+impl Correction {
+    /// Spring rate, 1/s: a 1.16 m correction moves the drawn car at most
+    /// 5.3 m/s against its path and is under 5% after 0.4 s.
+    pub(crate) const OMEGA: f32 = 12.;
+    /// Residuals under this are the integrator's own (p999 is 0.08 m with
+    /// wall contacts; p99 0.6 mm) and drawn as they are.
+    pub(crate) const DEADBAND: f32 = 0.01;
+    /// A larger move is a reset or a placement: drawn at once.
+    pub(crate) const LIMIT: f32 = 3.;
+
+    /// Take in one tick: `moved` the car's translation over the tick,
+    /// `expected` its velocity after the tick times the step. Returns the
+    /// smoothed correction's length, if any.
+    pub(crate) fn tick(&mut self, moved: Vec3, expected: Vec3, smooth: bool) -> Option<f32> {
+        self.previous = self.now;
+        if moved == Vec3::ZERO {
+            // The tick did not run (pause, hold, a retired car): hold still.
+            return None;
+        }
+        let dt = grid_tools::source_vehicle::DELTA;
+        let w = Self::OMEGA;
+        let decay = (-w * dt).exp();
+        let lead = self.rate + w * self.now;
+        self.now = (self.now + lead * dt) * decay;
+        self.rate = (self.rate - w * lead * dt) * decay;
+        let residual = moved - expected;
+        let length = residual.length();
+        if !smooth || !length.is_finite() || length > Self::LIMIT || !self.now.is_finite() {
+            *self = Self::default();
+            return None;
+        }
+        if length < Self::DEADBAND {
+            return None;
+        }
+        self.now -= residual;
+        Some(length)
+    }
 }
 
 impl Default for ShownPoses {
     /// Without `shown_alpha` (captures, headless runs, tests) the last tick
     /// is drawn.
     fn default() -> Self {
-        Self { previous: Vec::new(), alpha: 1., steps: 0, stage: None }
+        Self {
+            previous: Vec::new(),
+            alpha: 1.,
+            steps: 0,
+            stage: None,
+            corrections: Vec::new(),
+            settled: 0,
+            smooth: false,
+            smoothed: 0,
+            largest: 0.,
+        }
     }
 }
 
@@ -42,6 +121,13 @@ pub(crate) fn between_poses(previous: Mat4, now: Mat4, alpha: f32) -> Mat4 {
     Mat4::from_scale_rotation_translation(scale, r0.slerp(r1, alpha), t0.lerp(t1, alpha))
 }
 
+/// `GRID_CORRECTION_SMOOTHING=0` draws position-only corrections as they are
+/// (A/B of [`Correction`]).
+pub(crate) fn correction_smoothing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var_os("GRID_CORRECTION_SMOOTHING").is_none_or(|v| v != "0"))
+}
+
 pub(crate) fn tick_interpolation() -> bool {
     settings::diagnostics().tick_interpolation
 }
@@ -49,7 +135,10 @@ pub(crate) fn tick_interpolation() -> bool {
 /// The frame's position between the last two fixed ticks (after the fixed loop).
 pub(crate) fn shown_alpha(driving: Option<ResMut<Driving>>, fixed: Option<Res<Time<Fixed>>>) {
     if let (Some(mut driving), Some(fixed)) = (driving, fixed) {
-        driving.shown.alpha = if tick_interpolation() { fixed.overstep_fraction().clamp(0., 1.) } else { 1. };
+        let interpolate = tick_interpolation();
+        driving.shown.alpha = if interpolate { fixed.overstep_fraction().clamp(0., 1.) } else { 1. };
+        driving.shown.smooth = interpolate && correction_smoothing();
+        driving.settle_corrections();
     }
 }
 
@@ -167,9 +256,15 @@ impl Driving {
         if car == 0 && let Some(stage) = self.shown.stage {
             return Some(stage);
         }
-        let now = Mat4::from_cols_array(&self.pose_of(car)?);
+        let offset = self.shown.corrections.get(car).copied().unwrap_or_default();
+        let moved = |pose: &[f32; 16], by: Vec3| {
+            let mut m = Mat4::from_cols_array(pose);
+            m.w_axis += by.extend(0.);
+            m
+        };
+        let now = moved(&self.pose_of(car)?, offset.now);
         let pose = match self.shown.previous.get(car) {
-            Some(previous) => between_poses(Mat4::from_cols_array(previous), now, self.shown.alpha),
+            Some(previous) => between_poses(moved(previous, offset.previous), now, self.shown.alpha),
             None => now,
         };
         let runtime = match car {
@@ -179,12 +274,59 @@ impl Driving {
         Some(runtime.map_or(pose, |r| camera::drawn_frame(pose, camera::chassis(r))))
     }
 
+    /// The drawn offset of car `car` at the latest tick ([`Correction`]);
+    /// the camera adds it to its shot before blending between ticks.
+    pub(crate) fn correction_now(&self, car: usize) -> Vec3 {
+        self.shown.corrections.get(car).map_or(Vec3::ZERO, |c| c.now)
+    }
+
     /// Every car's pose before the tick about to run (or not run: then the
     /// drawn pose stays still).
     pub(crate) fn keep_previous_poses(&mut self) {
+        self.settle_corrections();
         let cars = self.opponents.as_ref().map_or(1, |o| o.multi.cars.len().max(1));
         self.shown.previous = (0..cars).filter_map(|car| self.pose_of(car)).collect();
         self.shown.steps += 1;
+    }
+
+    /// Take the latest tick's position-only corrections into the drawn
+    /// offsets ([`Correction`]), once per fixed step: before the next step
+    /// keeps its previous poses and after the fixed loop, so a frame that ran
+    /// several ticks still takes each one in.
+    pub(crate) fn settle_corrections(&mut self) {
+        if self.shown.settled == self.shown.steps {
+            return;
+        }
+        self.shown.settled = self.shown.steps;
+        let cars = self.shown.previous.len();
+        self.shown.corrections.resize(cars, Correction::default());
+        for car in 0..cars {
+            let velocity = match car {
+                0 => Some(self.runtime.velocity()),
+                k => self.opponents.as_ref().and_then(|o| o.multi.cars.get(k)).map(|c| c.velocity()),
+            };
+            let (Some(now), Some(velocity)) = (self.pose_of(car), velocity) else {
+                self.shown.corrections[car] = Correction::default();
+                continue;
+            };
+            let previous = self.shown.previous[car];
+            let moved = Vec3::new(now[12] - previous[12], now[13] - previous[13], now[14] - previous[14]);
+            let expected = Vec3::new(velocity[0], velocity[1], velocity[2]) * grid_tools::source_vehicle::DELTA;
+            let smooth = self.shown.smooth;
+            if let Some(length) = self.shown.corrections[car].tick(moved, expected, smooth) {
+                self.shown.smoothed += 1;
+                self.shown.largest = self.shown.largest.max(length);
+                if length > 0.25 {
+                    log_line!(
+                        "shown_correction car={} tick={} m={:.3} smoothed={}",
+                        car,
+                        self.runtime.ticks,
+                        length,
+                        self.shown.smoothed
+                    );
+                }
+            }
+        }
     }
 
     pub(crate) fn report(&self, event: &str, controls: grid_tools::source_vehicle::Controls) {
@@ -470,4 +612,57 @@ pub(crate) fn wheel_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4
         * Mat4::from_rotation_y(yaw)
         * Mat4::from_rotation_x(wheel.phase)
         * Mat4::from_translation(-anchor)
+}
+
+#[cfg(test)]
+mod correction_tests {
+    use super::Correction;
+    use bevy::math::Vec3;
+
+    const DT: f32 = grid_tools::source_vehicle::DELTA;
+
+    /// The row 290 tick (Le Mans 24, tick 4242): 1.16 m back and aside at
+    /// 93 m/s. The drawn path stays within a few centimetres of a straight
+    /// line per tick and the offset is gone within half a second.
+    #[test]
+    fn a_position_only_correction_is_drawn_smoothly() {
+        let velocity = Vec3::new(26.7, 0.13, 88.8);
+        let residual = Vec3::new(-0.42, -0.01, 0.63) - velocity * DT;
+        let residual = residual.normalize() * 1.159;
+        let mut c = Correction::default();
+        let mut sim = Vec3::ZERO;
+        let mut drawn = vec![Vec3::ZERO];
+        for tick in 1..=40 {
+            let jump = if tick == 3 { residual } else { Vec3::ZERO };
+            let moved = velocity * DT + jump;
+            sim += moved;
+            let smoothed = c.tick(moved, velocity * DT, true);
+            assert_eq!(smoothed.is_some(), tick == 3);
+            drawn.push(sim + c.now);
+        }
+        // Second difference of the drawn path per tick (raw: 1.16 m).
+        let worst = drawn.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).length()).fold(0., f32::max);
+        assert!(worst < 0.05, "worst second difference {worst}");
+        assert!(c.now.length() < 0.02 * 1.159, "left {}", c.now.length());
+    }
+
+    #[test]
+    fn small_residuals_resets_and_stills_are_drawn_as_they_are() {
+        let v = Vec3::new(0., 0., 50.) * DT;
+        let mut c = Correction::default();
+        assert_eq!(c.tick(v + Vec3::splat(0.003), v, true), None);
+        assert_eq!(c, Correction::default());
+        // A reset (larger than LIMIT) clears any offset at once.
+        assert!(c.tick(v + Vec3::X, v, true).is_some());
+        assert_eq!(c.tick(v + Vec3::X * 10., v, true), None);
+        assert_eq!(c, Correction::default());
+        // Smoothing off: nothing is kept.
+        assert_eq!(c.tick(v + Vec3::X, v, false), None);
+        assert_eq!(c.now, Vec3::ZERO);
+        // A tick that did not run holds the offset still.
+        c.tick(v + Vec3::X, v, true);
+        let held = c.now;
+        c.tick(Vec3::ZERO, v, true);
+        assert_eq!((c.previous, c.now), (held, held));
+    }
 }

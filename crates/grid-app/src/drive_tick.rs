@@ -844,6 +844,12 @@ pub(crate) fn drive_exit_log(
 ) {
     if exits.read().next().is_some() {
         driving.report("exit", driving.last_controls.unwrap_or_default());
+        log_line!(
+            "shown_corrections version=1 smoothing={} smoothed={} largest_m={:.3}",
+            driving.shown.smooth,
+            driving.shown.smoothed,
+            driving.shown.largest
+        );
         if derby.is_some() {
             // Car0 is held outside MultiRuntime between ticks; its slot is a placeholder.
             let opponents = driving.opponents.as_ref();
