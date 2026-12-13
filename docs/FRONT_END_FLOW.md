@@ -533,8 +533,86 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   the ground at its current X/Z plus the saved height. Both use `0x47E080`,
   whose terrain query calls `0x96B7F0`. `0x4AF060` appends height lock before
   the target magnet in the camera effects list. The distance cue still
-  reads the underlying camera glyph transform. The zoom message (`0xDAADDC`) enters
-  the separate receiver at `0x471BE0`; its per-frame calculation remains open.
+  reads the underlying camera glyph transform.
+
+**Race-intro shot rules (F1442, rows 224 and 380–381)** [D static unless marked].
+- **Variant choice (flow.bin).** `c_pre_in_network_game` true skips the intro.
+  Otherwise `skip_race_intro` (`StateRaceIntroSkip`, vtable `0xCD9B78`, GetType
+  `0x5A4990`) runs; its link getter `0x57DCB0` always returns `no_skip`, so its
+  `skip` branch is dead in retail. `no_skip` branches on the event type:
+  - career → discipline decision: free drift and drift battle take no intro;
+    Drift GP goes through `state_drift_gp_pre_results` into the drift intro
+    (`StateRaceIntroDrift`, DISCIPLINES.md); demolition derby takes `race_intro_dd`;
+    touge round 1 and midnight touge take the drift intro and round 2 none;
+    regular races and Le Mans take `race_intro`;
+  - driver offer → `driver_offer_decision_maker`: position, beat-team and
+    finish-competition offers use the discipline decision; top-speed and
+    time-trial offers take the intro; an invalid offer takes none;
+  - head-to-head → the drift intro; intro mode → the race without the camera.
+  `race_intro` links `complete` → `pan_frame_delay`, `loop` → `restart_race`, and
+  `force_exit`.
+- **Shot walker `0x5977B0`.** The speech nomination (above) yields an ordered list
+  of grid slots. For entry i the walker takes d = slot(i) − slot(i−1):
+
+  | d | shot |
+  |---|---|
+  | < 1 | the sequence ends |
+  | 1 | side toggle through `0x58D220(3)`, `raceintro_cam_move_1shot` |
+  | 2 | direct magnet look at the car, no dolly restart |
+  | 3 | dolly restart plus `left_right_slow` (side 0) or `right_left_slow` (side 1) |
+  | 4 | dolly restart plus `left_feint` (side 0) or `right_feint` (side 1); stores the feint target in +0x58 |
+  | ≥ 5 | dolly restart only |
+
+  A dolly restart stops the slow and fast loops, plays `raceintro_cam_move_fast`,
+  sends the `race_intro` event and plays `raceintro_cam_move_1shot`. On a centre
+  side (state 2) the feint and slow-pan branches are skipped. At i = 0 with no
+  pending speech the walker recentres with `0x58D220(2)`. Side state at +0xA8:
+  0 left, 1 right, 2 centre.
+- **Cue handler `0x59BE60`.** `trigger_distance` calls `0x597E30` (plays
+  `raceintro_cam_move_slow`; side = slot parity XOR the route's `inverted_grid`),
+  queues the speech and advances the index. `reveal_end` sends `race_intro`,
+  plays the cue samples, runs the distance setup `0x58BF40(0)` and sends the zoom
+  message (below) with the route overrides. `lock_camera_height` sends the height
+  lock (above). `start_look_at` sets the car's look state to 3 and sends the
+  magnet unless the state at +0xD8 is 4. `stop_look_at` and `end` close the look
+  and the sequence.
+- **Look and speech update `0x597FB0`.** A look advances to the next entry when
+  (the speech has finished or 3 s have passed) and the look has lasted longer than
+  `minimum_look_duration`. A pending speech starts once its bank is loaded
+  (otherwise it logs "speech not loaded yet" and waits). `min_time_between_looks`
+  is never read.
+- **Parameters `0x57D9B0`** (`StateRaceIntro` fields): +0x5C `locked_timestep`,
+  +0x60 `slow_motion_fraction`, +0x68 glyph height, +0x70 `minimum_look_duration`,
+  +0x74/+0x78 max/min zoom, +0x7C `random_zoom_rate`, +0x80 `zoom_speed`,
+  +0x84/+0x88/+0x8C magnet speed, max fraction and revert time, +0x90/+0x94/+0x98
+  slow-start, slow-finish and look-trigger distances, +0x9C accuracy, +0xA0
+  `full_speed_revert_time`, +0xAC..+0xB4 scene offsets, +0xBC
+  `audio_woosh_fade_time`, +0xC0 `momentum_transfer_multiplier`, +0xCC
+  `smoke_emitter_rate`, +0xD0 `fake_car_speed`.
+- **Zoom effect** (vtable `0xCB8618`, constructor `0x471AB0`, message receiver
+  `0x471BE0`, per-frame update `0x47E600`). Messages: `0xDAADDC` sets max, min,
+  rate and speed and starts the timer at `rate` (rate 0 zeroes the current and
+  target zoom); `0xDAACEC` sets a direct target with start and end speeds;
+  `0xDAACF4` resets everything. Each frame, when rate > 0, every `rate` seconds the
+  target becomes min + (max − min)·u, u from the LCG seed·0x4E6D + 0x4C0F (top
+  16 bits / 65536, seed from `0x4B1E20`). The current value moves toward the
+  target at lerp(start speed, end speed, progress)·dt and stops at the target.
+  The camera's field +0x34 [I: the FOV] is divided by 2^current.
+  State defaults: max 0.3, min 0.1, `random_zoom_rate` 5.0, `zoom_speed` 0.06.
+  [O] Every installed route override in `frontend/persistentdatacommon.xml` sets
+  `max_zoom_value` = `min_zoom_value` (0.6–1.0), `zoom_speed` 2.0 and `zoom_rate`
+  100.0; some routes set none and keep the defaults. [I] With an override the zoom
+  is one step that narrows the FOV by 2^0.6–2^1.0 at 2.0 units/s; without one it
+  wanders between 0.1 and 0.3 every 5 s.
+- **Hand-over `0x58BAF0`**, in order: cancel the sequence, stop the intro sounds,
+  revert the car materials, release the height lock, stop the look, reset the zoom
+  (`0xCD79A0`), switch to `C.in_game_cameras`, call the speech hook `0x996200`, run
+  the Shibuya case `0x644E10`, and stop the stop-flag voices (`0x470EA0`,
+  AUDIO_RESEARCH §51).
+- [I] The intro's focus car is whichever slot the walker is looking at; the speech
+  nomination therefore drives it. The port's "first car of the same class"
+  placeholder (`main.rs`, `RevealGrid::focus_car`) is replaced by the walker's
+  current entry once the nomination is ported (row 380).
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**
@@ -562,6 +640,52 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   standings path instead joins the rewards entry; the other (`stats`) link goes directly there.
   A shared selector can therefore return a link, but the next screen still depends on the caller's
   flow node.
+- **Loading standings extras (rows 226, 382–383)** [D static].
+  - Flow: after `select_loading_screen` picks `standings`, the chain is
+    `driver_event_standings` → `team_event_standings` → `hof_decision`
+    (`view` → `hof_reward` → `sponsors_decision`; `bypass` → `sponsors_decision`) →
+    `sponsors_decision` (`exists` → `player_sponsor_update` → `teammate_decision`;
+    `none` → `loading_stat_screen`) → `teammate_decision` (`exists` →
+    `teammate_sponsor_update` → `loading_stat_screen`; `none` → `loading_stat_screen`).
+    The `stats` link goes straight to `loading_stat_screen`, so the three extra pages
+    only follow the standings. The garage entries (`initial_*` and `skip_initial_*`)
+    match; the race-entry copy was not compared node by node.
+  - Screens (states.bin): `hof_reward` is `ScreenHallOfFame` (glyph `hall_of_fame`);
+    `player_sponsor_update` and `teammate_sponsor_update` are
+    `ScreenSponsorObjectivesUpdate` (glyphs `sponsors_objective` and
+    `teammate_sponsors`, `spin_pause_time` 0.4, `player_objectives` true and false).
+  - `hof_decision` (`StateRewardsDecisionHoF`, vtable `0xCDB844`, link getter
+    `0x57EAA0`): `view` when the predicate `0x585F70` holds, else `bypass`. When both
+    `0x585F70` and the second predicate `0x6BF990` (always 1) hold it first clears
+    byte +0x68 of the object `0x476880` works on. `0x585F70` holds when byte
+    game+0x131 is set, or when all of these hold: the loading event's first record
+    (+0x54 vector, 32-byte entries) has a non-zero first field and a zero second
+    field; the career event handle at game+0x128 resolves (`0x4D1DB0`) to a record
+    whose +0x10 is 1 (`0x4CB270` → `0x5F63C0`); that handle's state +0x78 is not 4
+    (`0x4CAF90`); and its byte +0x81 is set (`0x4CAFB0`). [I] The record is the
+    event's Hall of Fame entry and +0x81 says it was earned now; the field meanings
+    are not traced.
+  - `sponsors_decision` (`StateSponsorsDecision`, vtable `0xCDB370`, link getter
+    `0x597020`): `exists` unless the event is a career driver offer (`0x4CA640`
+    and byte +0x1C), unless `0x58A080` finds the player's vehicle in
+    `vehicle_livery` with its `award` flag set (`0x5F2450`), and only when the
+    sponsor record at `0x4DBE00()`+0x40 (`0x4E20C0` on game+0xB74) is non-zero.
+    [I] Award cars carry a fixed livery and no sponsor objectives.
+  - `teammate_decision` (`StateTeamMateDecision`, vtable `0xCDB3A4`, link getter
+    `0x57BB80`): `exists` when the loading event is a career event (`0x4CA640`:
+    non-zero first field, +0xC = 0) and its byte +0x10 is set. `populate_loading_event`
+    clears +0x10 (`0x4E86D0`), and the driver-standings fill `0x4EC080` ORs in
+    `is_team_mate` (`0x4D6300`) for every standings entry: the entry's driver id
+    equals the `driver` field of the player's team record (`0x6494D0(0)`). So the
+    page shows only when the driver standings include the player's teammate.
+  - Bracket predicate (Drift GP, pro touge, midnight touge): `0x4EF3B0` calls the
+    driver-standings fill `0x4EC080` when `0x4CA6A0` holds, or when the bracket is
+    enabled and the stage count (+0x14) is at most the longest populated prefix
+    (+0x18); the team fill `0x4EC220` runs only when `0x4CA6A0` holds.
+    `0x4EC4C0` sets +0x14 to 4 for 16 entrants and 3 for 8, and +0x18 to the longest
+    contiguous run of non-zero stage results over all entrants; it is skipped when
+    the vector at +0x74 (0x60-byte entries) is non-empty. [I] The bracket standings
+    show only once every stage has a result, that is after the final.
 - [D] Main's saved-event prompt (`load_event_confirm`) sends Yes through
   `go_to_career_race` → `leave_to_career_race` → `c_enter` → `start_current_event`.
   This uses `c_enter_state_loading_race` (`StateLoading type=to_race`) and the same
@@ -839,8 +963,8 @@ placements using the accepted classification: drivers, then teams, each with a 1
 and Select to continue. It then proceeds through facts into the race. Race exit adds the pending
 classification to a read-only standings snapshot before Career consumes it; after the tables it does not repeat the driver list
 in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
-Drift GP/touge stage predicate remains open until the career state holds the bracket's stage
-data. The optional Hall of Fame and sponsor/teammate loading screens remain open.
+Drift GP/touge stage predicate and the optional Hall of Fame, sponsor and teammate loading
+pages are traced in §3 ("Loading standings extras"); they are not ported (rows 382, 383).
 
 Non-final ordinary events offer both **Retire from Race** and **Retire from
 Event**. The first classifies the current round as a DNF, and Results Continue

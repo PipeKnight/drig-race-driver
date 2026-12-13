@@ -3354,6 +3354,14 @@ passes its second argument through, and `play_ui_sample` (0x470A60) passes its t
   and whoosh effect the port plays passes 0.
 - [I] The flag means "this sound belongs to the race intro": the intro's sweeps and cues are cut
   when the cameras hand over or the start lights begin, however far they have played.
+- Which intro sample plays when [D static, F1442; FRONT_END_FLOW.md "Race-intro shot rules"]:
+  the shot walker 0x5977B0 plays `raceintro_cam_move_1shot` for a one-slot step (side toggle)
+  and, on every dolly restart (a step of three or more slots), stops the slow and fast loops,
+  plays `raceintro_cam_move_fast`, sends `race_intro` and plays `raceintro_cam_move_1shot`; a
+  two-slot step (direct look) plays nothing. Each `trigger_distance` cue plays
+  `raceintro_cam_move_slow` (0x597E30). All of these pass flag 1. The `left_right_slow`,
+  `right_left_slow`, `left_feint` and `right_feint` names the walker sends for three- and
+  four-slot steps go to the camera, [I] as animation events, not samples.
 - Port: none of the flagged sounds is ported (backlog rows 214, 224), so nothing in the port
   needs the flag yet. A port of the intro samples sets it and stops the flagged voices on those
   two events through the shared `hud_audio::Player`.

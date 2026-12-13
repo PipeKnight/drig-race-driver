@@ -1236,6 +1236,47 @@ The installed Race Day driver pool resolves a localized name, team and
 bundled flag for all 16 candidates, including the first row in the
 Donington reference. This data is not yet attached to the port's Results rows.
 
+**Results rows per screen and the player row** (F1442, rows 223, 383) [D static].
+- `ScreenPostRaceResults` subclasses share the enter method `0x550E00` and the
+  slot-33 method `0x54E430`; slot 31 sets the column titles and slot 32 fills one row:
+
+  | screen | vtable | titles | row fill | cells written |
+  |---|---|---|---|---|
+  | base | `0xCCF1C8` | `0x5A42B0` | `0x840DD0` | – |
+  | generic race | `0xCD1598` | `0x52E2C0` | `0x53FE10` | via `0x54D270`: position, driver, car, flag, time; plus difference, points, car and class |
+  | demolition derby | `0xCD1630` | `0x51C930` | `0x5406A0` (`figure8_standings`) | – |
+  | Le Mans | `0xCD16C8` | `0x51CA40` | `0x5409F0` (`le_mans_leaderboard`) | – |
+  | drift | `0xCD1760` | `0x51CBB0` | `0x540E50` | position, driver, flag, team, car, score, points |
+  | touge | `0xCD17F8` | `0x51CE80` | `0x541990` | position, driver, flag, team, time, difference |
+
+- The shared row writer `0x51BBB0` sets `list.%d.anim.content` to `drift_results`
+  for competition formats 3, 0xB, 0xD and 0x10 offline (else `online_leaderboard`),
+  then `.arrow`, `.driver`, `.car`, `.position` (row + 1 + base) and `.flag`.
+  Points are written only for those four formats. The row state is `player` for
+  the local player, `friends` for a friend, else `deactivate`.
+- [D] No writer on the generic path (`0x54D270`, `0x51BBB0`, `0x53FE10`) sets a
+  `.team` cell, although the generic titles at 0x52E4F0 include Team. Only the
+  drift and touge fills write `.team`. The F1075 hosted comparison reads team
+  text in the original's generic rows; the two observations disagree, and a
+  matched capture of the generic Team column is needed before the port changes
+  (row 223).
+- The car cell (`0x4D6860`) starts as "NOT INITIALISED!", looks up the car's
+  `vehicle_livery` row by `vehicle_id` and joins two localized names with a
+  space (`0x6014A0`: the strings at +0x1C/+0x44 then +0x14/+0x3C). [I] The
+  livery or team name followed by the car name.
+- **Player row.** `0x4DF740` takes the profile path when the row's driver id is 0
+  and its flag at +8 is set: `0x5E8790` reads `Player_FirstName` and
+  `Player_LastName` from the profile key table (`0x8807E0`) and prints
+  "first last", or whichever one is set. Other rows use the localized
+  `first_name`/`surname`; an optional length limit truncates through
+  `0x4D63A0`. [D] The original therefore shows the profile name, not "You".
+  `0x4D5730` returns an empty flag name for driver id 0, and `0x48B870` hides the
+  flag image (visibility bits 4 and 5 at +0x24) when the selection is empty, so
+  the player row has no flag. The car cell is filled as for every other row.
+  [O, port] `post_race.rs` labels the player "You", hides the flag and fills the
+  team with `results_team` (row 383). The port has no profile first/last name
+  setting yet.
+
 **Grid record binding and position check** (F1076).
 The constructor 0x90AB50 writes the same A, B and C corners as
 `grid_formats::grid::Marker::corners` at `+0x20`, `+0x30`, `+0x40` respectively. The
