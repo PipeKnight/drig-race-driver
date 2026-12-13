@@ -97,6 +97,13 @@ impl Camera {
             Kind::Head => Self::Internal,
         }
     }
+    /// 4139F0 per frame (from 0x421AA0, while the in-race flag +0x34D5F is set): mix mode
+    /// EndOfRace (+0xBF0 == 6) hears every view as DetachedMultiCar; otherwise the view's class
+    /// does. A trackside view (class 2, the replay director's shots [I]) is DetachedMultiCar
+    /// too. The view's +0xFC flag (Internal) is not traced.
+    pub fn in_mode(self, mode: usize) -> Self {
+        if mode == END_OF_RACE { Self::DetachedMultiCar } else { self }
+    }
 }
 
 /// Backend noise floor and roll-off: the 43EC80 defaults (-48 dB, 0.5) that
@@ -775,6 +782,10 @@ mod tests {
         // Detached cameras publish no Treble here; positive Treble is limited to 0 dB.
         assert_eq!(ai_engine_treble_db(Camera::Detached, 10.), 0.);
         assert_eq!(ai_engine_treble_db(Camera::DetachedMultiCar, 10.), 0.);
+        // 4139F0: EndOfRace hears every view as DetachedMultiCar; other modes keep the view's.
+        assert_eq!(Camera::Internal.in_mode(END_OF_RACE), Camera::DetachedMultiCar);
+        assert_eq!(Camera::Chase.in_mode(NORMAL), Camera::Chase);
+        assert_eq!(Camera::Bonnet.in_mode(PAUSED_REPLAY), Camera::Bonnet);
         assert_eq!(treble_gain_hf(3.), 1.);
     }
 

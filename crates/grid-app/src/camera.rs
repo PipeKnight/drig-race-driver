@@ -1551,6 +1551,15 @@ fn head_shot(c: &Head, h: &mut HeadState, sample: &Sample, steps: u32, step: f32
     head_view(c, h, &sample.pose)
 }
 
+/// The audio camera of a car view (4139F0, docs/AUDIO_RESEARCH.md): its class by the rig.
+pub fn rig_audio_camera(rig: &Rig) -> grid_tools::audio_mix::Camera {
+    grid_tools::audio_mix::Camera::of_view(match rig {
+        Rig::Chase(_) => Kind::Chase,
+        Rig::Mounted(_) => Kind::Mounted,
+        Rig::Head(_) => Kind::Head,
+    })
+}
+
 /// Advances `history` by the simulation time `dt` with the look input `look`
 /// and frames the view. `orbit` rotates a chase eye about its target (AUTHORED
 /// free look).
@@ -2044,12 +2053,7 @@ impl Cameras {
 
     /// Audio camera of the view on screen (4139F0, docs/AUDIO_RESEARCH.md).
     pub fn audio_camera(&self) -> grid_tools::audio_mix::Camera {
-        let rig = &self.views.0[self.shown.unwrap_or(self.current)].rig;
-        grid_tools::audio_mix::Camera::of_view(match rig {
-            Rig::Chase(_) => Kind::Chase,
-            Rig::Mounted(_) => Kind::Mounted,
-            Rig::Head(_) => Kind::Head,
-        })
+        rig_audio_camera(&self.views.0[self.shown.unwrap_or(self.current)].rig)
     }
 
     /// The view on screen: the current one, or its reverse while looking back.

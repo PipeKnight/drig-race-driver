@@ -806,10 +806,13 @@ impl Listening<'_, '_> {
             if session.held { REPLAY_FLOOR_DB } else { replay_level_target(p.mode, p.shuttle, p.slow) },
         ))
     }
+    /// The audio camera (4139F0): a replay's shot class while one is shown (row 211), else
+    /// the live view's; EndOfRace hears every view as DetachedMultiCar.
     pub(crate) fn camera(&self) -> Camera {
-        self.cameras
-            .as_ref()
-            .map_or(Camera::Chase, |c| c.audio_camera())
+        self.replay_session()
+            .and_then(|s| s.audio_camera)
+            .unwrap_or_else(|| self.cameras.as_ref().map_or(Camera::Chase, |c| c.audio_camera()))
+            .in_mode(self.modes().mode())
     }
     /// The listener is the rendered camera; `player` (its pose) without one.
     pub(crate) fn ear(&self, player: &[f32; 16]) -> Vec3 {

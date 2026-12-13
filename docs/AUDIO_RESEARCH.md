@@ -3296,12 +3296,17 @@ listener must join `Hear`; a new system that moves the viewer camera in `Update`
 **Evidence.** Before: 10 silent stretches in 10 loops. After: none in 137 s, the player engine
 voice present throughout (`local/probe/fix1`).
 
-**Open: the replay's audio camera.** 4139F0 [O] derives the audio camera from the view's
-class: a trackside view (class 2) is DetachedMultiCar, heard from car + 0.25·d (§22); that a replay's director shot reaches it as that view is an interpretation [I]. The port's
-`Listening::camera()` uses the live view's class, so a replay watched from head-cam is mixed as
-Internal and a trackside shot more than 175 m from the player car still cuts its engine
-(one shot on the fixture, 181 m). Porting this needs the director's shot class in the replay
-session and changes replay mix levels; it is a separate task.
+**The replay's audio camera (row 211).** 4139F0 [O] sets the group-mix camera (+0xC1C) once a
+frame from 0x421AA0 while the in-race flag (+0x34D5F) is set: EndOfRace (+0xBF0 == 6) gives
+DetachedMultiCar, otherwise the view's class does (0 Chase, 1 Bonnet, 2 DetachedMultiCar,
+3 Internal). A trackside view (class 2) is heard from car + 0.25·d (§22); that a replay's
+director shot reaches it as that view is an interpretation [I]. Port: the replay session keeps
+the audio camera of the frame it shows (`Session::audio_camera`): a director shot is
+DetachedMultiCar, a car view takes its rig's class through `camera::rig_audio_camera`, the same
+function the live view uses. `Listening::camera()` prefers it and applies
+`audio_mix::Camera::in_mode`, so EndOfRace is DetachedMultiCar for every caller. Before this a
+replay watched from head-cam was mixed as Internal, and a trackside shot more than 175 m from
+the player car cut its engine (one shot on the fixture, 181 m).
 
 ## 51. Drift GP results scene sounds (2026-12-12, row 54)
 

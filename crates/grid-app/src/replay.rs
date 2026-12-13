@@ -135,6 +135,10 @@ pub struct Session {
     /// Each shown car's words with its replayed state written in, for the
     /// tyre and whine models (`ReplayedWords`); car 0 is the player.
     pub words: Vec<ReplayedWords>,
+    /// The audio camera of the shot shown (4139F0's view class, set by `frame_camera`): a
+    /// director trackside shot is DetachedMultiCar, a car view its rig's class. `None` until
+    /// the first shot is placed; the listeners then use the live view.
+    pub audio_camera: Option<grid_tools::audio_mix::Camera>,
 }
 
 /// The most replay ticks the tyre and whine models run in one frame (fast
@@ -881,6 +885,7 @@ impl Replay {
             advanced: 0,
             held: true,
             words: Vec::new(),
+            audio_camera: None,
         });
         true
     }
@@ -1375,6 +1380,8 @@ pub fn frame_camera(
                     shot.fov.to_degrees()
                 );
             }
+            // [I] the original's director shots are trackside view objects (class 2).
+            session.audio_camera = Some(grid_tools::audio_mix::Camera::DetachedMultiCar);
             (shot.eye, shot.rotation, shot.fov, None)
         }
         _ => {
@@ -1393,6 +1400,7 @@ pub fn frame_camera(
             let Some((index, views)) = index.zip(views) else {
                 return;
             };
+            session.audio_camera = Some(crate::camera::rig_audio_camera(&views.0[index].rig));
             let sample = crate::camera::Sample::moving(car.pose.to_mat4(), car.velocity, shown.tick, 0);
             let shot = crate::camera::shot(&views.0[index].rig, &mut session.history, &sample, dt, crate::camera::Look::default(), |o| o);
             let fov = cameras.as_ref().map_or(shot.fov, |c| c.fov.apply(views.fov_group(index), shot.fov));

@@ -676,3 +676,60 @@ fn replayed_words_feed_the_tyre_and_whine_models() {
     assert!((input.wheel_speed - (speed(2) + speed(3)) / 2.).abs() < 1e-4);
     assert_eq!(input.airborne, 0);
 }
+
+/// Backlog row 211: a replay is heard through its shot's audio camera (4139F0's view class),
+/// not the live view's. `frame_camera` records the class of the car view it frames; a director
+/// trackside shot records DetachedMultiCar. `Listening::camera()` prefers it while a session
+/// is shown, and EndOfRace hears every view as DetachedMultiCar. No game data.
+#[test]
+fn a_replay_is_heard_through_its_shots_audio_camera() {
+    use crate::engine_sound::{AudioMode, Listening};
+    use grid_tools::audio_mix::{self, Camera};
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Camera>);
+    fn hear(listening: Listening, mut heard: ResMut<Heard>) {
+        heard.0.push(listening.camera());
+    }
+    let mut s = stream::Stream::new(stream::Limits::default(), None);
+    let mut encoder = frame::Encoder::default();
+    for (n, tick) in (0..=120u64).step_by(6).enumerate() {
+        assert!(s.push(tick, &encoder.encode(&frame::tests::snapshot(tick), n as u32)));
+    }
+    let views = crate::camera::Views::fallback();
+    let mut replay = Replay::new(s, None);
+    assert!(replay.start(Kind::Full, Origin::PauseMenu, false, &views));
+    let session = replay.session.as_mut().unwrap();
+    session.shown = Some(frame::tests::snapshot(0));
+    session.camera = session.cameras.iter().position(|c| matches!(c, Choice::View(_))).unwrap();
+    let Choice::View(index) = session.cameras[session.camera] else { unreachable!() };
+    let expected = crate::camera::rig_audio_camera(&views.0[index].rig);
+    assert_eq!(session.audio_camera, None);
+    let mut app = App::new();
+    app.insert_resource(replay)
+        .insert_resource(crate::camera::Cameras::new(views, "chase_close", None))
+        .init_resource::<Heard>()
+        .add_systems(Update, (frame_camera, hear).chain());
+    app.world_mut().spawn((crate::ViewerCamera, Transform::default()));
+    app.update();
+    let shown = |app: &App| app.world().resource::<Replay>().session.as_ref().unwrap().audio_camera;
+    assert_eq!(shown(&app), Some(expected));
+    assert_eq!(app.world().resource::<Heard>().0.last(), Some(&expected));
+    // A director trackside shot (set by `frame_camera`'s director branch) wins over the live view.
+    let mut only_hear = App::new();
+    let mut replay = app.world_mut().remove_resource::<Replay>().unwrap();
+    replay.session.as_mut().unwrap().audio_camera = Some(Camera::DetachedMultiCar);
+    let cameras = app.world_mut().remove_resource::<crate::camera::Cameras>().unwrap();
+    let live = cameras.audio_camera();
+    only_hear.insert_resource(replay).insert_resource(cameras).init_resource::<Heard>().add_systems(Update, hear);
+    only_hear.update();
+    assert_eq!(only_hear.world().resource::<Heard>().0.last(), Some(&Camera::DetachedMultiCar));
+    // Without a session the live view is heard; EndOfRace hears it as DetachedMultiCar.
+    only_hear.world_mut().resource_mut::<Replay>().session = None;
+    only_hear.update();
+    assert_eq!(only_hear.world().resource::<Heard>().0.last(), Some(&live));
+    let mut mix = audio_mix::ModeMix::default();
+    mix.set(audio_mix::END_OF_RACE);
+    only_hear.insert_resource(AudioMode(std::sync::Mutex::new(mix)));
+    only_hear.update();
+    assert_eq!(only_hear.world().resource::<Heard>().0.last(), Some(&Camera::DetachedMultiCar));
+}
