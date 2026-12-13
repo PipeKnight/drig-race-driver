@@ -614,6 +614,43 @@ pub(crate) fn wheel_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4
         * Mat4::from_translation(-anchor)
 }
 
+/// The brake caliper's motion on its car: the wheel's steering yaw and
+/// suspension travel without the spin. 9FA6E0's attached branch turns the
+/// caliper node (0x33 + i) by atan(+19BC / +19B8) and moves it with the wheel
+/// centre, on every car (row 184, docs/WHEEL_DETACHMENT.md section 5).
+pub(crate) fn caliper_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4 {
+    wheel_motion(grid_tools::source_vehicle::WheelPose { phase: 0., ..wheel })
+}
+
+/// A car part's motion on its car from the wheel and caliper motions of the
+/// frame: a wheel part spins with its wheel, a caliper follows it without
+/// the spin, and every other part keeps its bind pose.
+pub(crate) fn part_motion(
+    wheel: Option<usize>,
+    caliper: Option<&Caliper>,
+    wheels: &[Mat4; 4],
+    calipers: &[Mat4; 4],
+) -> Mat4 {
+    match (wheel, caliper) {
+        (Some(i), _) => wheels[i],
+        (None, Some(&Caliper(i))) => calipers[i],
+        (None, None) => Mat4::IDENTITY,
+    }
+}
+
+/// [`part_motion`] from the wheel poses, for a single part.
+pub(crate) fn pose_part_motion(
+    wheel: Option<usize>,
+    caliper: Option<&Caliper>,
+    poses: [grid_tools::source_vehicle::WheelPose; 4],
+) -> Mat4 {
+    match (wheel, caliper) {
+        (Some(i), _) => wheel_motion(poses[i]),
+        (None, Some(&Caliper(i))) => caliper_motion(poses[i]),
+        (None, None) => Mat4::IDENTITY,
+    }
+}
+
 #[cfg(test)]
 mod correction_tests {
     use super::Correction;

@@ -2432,3 +2432,47 @@ fn cockpit_side_glass_dents_with_its_wing_mirror() {
         assert!(gap[k] < 0.25 * housing_moved[k], "{name}");
     }
 }
+
+/// Backlog row 184: an attached brake caliper turns by its wheel's steering
+/// yaw and moves with its suspension travel but does not spin (9FA6E0); the
+/// wheel parts spin and every other part keeps its bind pose.
+#[test]
+fn an_attached_caliper_steers_and_travels_without_the_spin() {
+    let identity = Mat4::IDENTITY.to_cols_array_2d();
+    let still = grid_tools::source_vehicle::WheelPose {
+        anchor: [0.8, 0.3, 1.4],
+        axis: [0., 1., 0.],
+        displacement: 0.,
+        steering: [1., 0.],
+        phase: 0.,
+        deformation_translation: [0.; 3],
+        deformation_orientation: identity,
+    };
+    let yaw: f32 = 0.35;
+    let turned = grid_tools::source_vehicle::WheelPose {
+        displacement: 0.04,
+        steering: [yaw.cos(), yaw.sin()],
+        phase: 1.9,
+        ..still
+    };
+    let caliper = caliper_motion(turned);
+    // The bind pose before any steering, travel or spin.
+    assert!(caliper_motion(still).abs_diff_eq(Mat4::IDENTITY, 1e-6));
+    // The spin does not reach the caliper.
+    assert!(caliper.abs_diff_eq(caliper_motion(grid_tools::source_vehicle::WheelPose { phase: -0.7, ..turned }), 1e-6));
+    assert!(!caliper.abs_diff_eq(wheel_motion(turned), 1e-3));
+    // It travels with the wheel centre and turns by the steering yaw about it.
+    let anchor = Vec3::from_array(still.anchor);
+    assert!(caliper.transform_point3(anchor).abs_diff_eq(anchor + Vec3::Y * 0.04, 1e-6));
+    let ahead = caliper.transform_vector3(Vec3::Z);
+    assert!((ahead.x.atan2(ahead.z) - yaw).abs() < 1e-5);
+    // The part's motion picks the wheel, the caliper or the bind pose.
+    let poses = [still, still, turned, still];
+    let wheels = poses.map(wheel_motion);
+    let calipers = poses.map(caliper_motion);
+    assert_eq!(part_motion(Some(2), None, &wheels, &calipers), wheels[2]);
+    assert_eq!(part_motion(None, Some(&Caliper(2)), &wheels, &calipers), calipers[2]);
+    assert_eq!(part_motion(None, None, &wheels, &calipers), Mat4::IDENTITY);
+    assert_eq!(pose_part_motion(None, Some(&Caliper(2)), poses), calipers[2]);
+    assert_eq!(pose_part_motion(Some(2), None, poses), wheels[2]);
+}

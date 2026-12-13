@@ -295,6 +295,7 @@ type Candidate = (
         Has<crate::car_reflection_overlay::lamp_linear_trial::Source>,
         Has<crate::car_reflection_overlay::lamp_linear_trial::Cabin>,
     ),
+    Has<crate::Caliper>,
 );
 type NewPart = Or<(
     bevy::ecs::query::Added<crate::OpponentPart>,
@@ -847,7 +848,7 @@ fn trace_path(
     println!("{line}");
 }
 
-/// New car parts that can share a mesh: no wheel (it turns on the car), an
+/// New car parts that can share a mesh: no wheel or caliper (they turn on the car), an
 /// opaque or masked material, a supported indexed triangle list, and no
 /// per-entity render setting.
 #[allow(clippy::too_many_arguments)]
@@ -863,7 +864,7 @@ fn register(
     extras: &mut Vec<(usize, u8, Entity)>,
 ) -> bool {
     let before = groups.iter().map(|g| g.members.len()).sum::<usize>();
-    for (entity, mesh, material, opponent, moving, source, lod, special) in added {
+    for (entity, mesh, material, opponent, moving, source, lod, special, caliper) in added {
         // Player-only view/probe policies retain these exact source entities.
         // A model prefix alone does not identify an opponent as the player.
         if opponent.is_none() && source.is_some_and(|p| p.0.starts_with("car0/")) {
@@ -896,7 +897,8 @@ fn register(
                 extras.push((car, level, entity));
             }
         };
-        if wheel.is_some() || own_settings || ranged || child || parent || facing || sidewall || interior || optics {
+        // A brake caliper turns and travels with its wheel (row 184).
+        if wheel.is_some() || caliper || own_settings || ranged || child || parent || facing || sidewall || interior || optics {
             extra(extras);
             continue;
         }
@@ -1822,6 +1824,56 @@ mod tests {
         let rendered = app.world().get::<Mesh3d>(batch).unwrap();
         assert_eq!(app.world().resource::<Assets<Mesh>>()
             .get(&rendered.0).unwrap().count_vertices(), 6);
+    }
+
+    /// Backlog row 184: a brake caliper turns and travels with its wheel, so
+    /// it is drawn on its own and the body parts beside it still batch.
+    #[test]
+    fn a_caliper_stays_out_of_its_cars_batch() {
+        use bevy::{asset::RenderAssetUsages, mesh::Indices};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<CarBatches>()
+            .add_message::<AssetEvent<Mesh>>()
+            .add_systems(PostUpdate, refresh);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION,
+                    vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0,
+                    vec![[0., 0.], [1., 0.], [0., 1.]])
+                .with_inserted_indices(Indices::U16(vec![0, 2, 1])),
+        );
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let parts: Vec<Entity> = (0..3)
+            .map(|part| {
+                let rest = Mat4::from_translation(Vec3::new(part as f32 * 2., 0., 0.));
+                let mut entity = app.world_mut().spawn((
+                    Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()),
+                    Transform::from_matrix(rest), Visibility::Inherited,
+                    Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                    crate::OpponentPart { car: 1, rest, wheel: None, lost_with_wheel: false },
+                ));
+                if part == 2 {
+                    entity.insert(crate::Caliper(3));
+                }
+                entity.id()
+            })
+            .collect();
+        for _ in 0..3 { app.update(); }
+        for &entity in &parts[..2] {
+            assert!(app.world().entity(entity).contains::<Batchable>());
+        }
+        let caliper = app.world().entity(parts[2]);
+        assert!(!caliper.contains::<Batchable>());
+        assert!(caliper.get::<RenderLayers>().is_none());
+        let state = app.world().resource::<CarBatches>();
+        assert_eq!(state.groups.len(), 1);
+        assert_eq!(state.groups[0].members.len(), 2);
+        assert!(state.extras.iter().any(|&(car, level, e)| (car, level, e) == (1, 0, parts[2])));
     }
 
     /// A demoted part mesh stays in the main world while its part is on the

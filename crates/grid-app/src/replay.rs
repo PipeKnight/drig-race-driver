@@ -988,6 +988,11 @@ pub fn props(world: &grid_tools::dynamic_props::PropWorld, bodies: &[grid_world:
     }
 }
 
+/// The live presentation's caliper transform from a replayed wheel.
+fn caliper_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
+    wheel_motion(&Wheel { phase: 0., ..*wheel }, geometry)
+}
+
 /// The live presentation's wheel transform from a replayed wheel.
 pub fn wheel_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
     crate::wheel_motion(grid_tools::source_vehicle::WheelPose {
@@ -1416,6 +1421,7 @@ type PartQuery<'w, 's> = Query<
         &'static Mesh3d,
         &'static mut Aabb,
         Entity,
+        Option<&'static crate::Caliper>,
     ),
     (Without<crate::OpponentPart>, Without<crate::ViewerCamera>),
 >;
@@ -1429,12 +1435,14 @@ type OpponentQuery<'w, 's> = Query<
         &'static Mesh3d,
         &'static mut Aabb,
         Entity,
+        Option<&'static crate::Caliper>,
     ),
     (Without<crate::MovingPart>, Without<crate::ViewerCamera>),
 >;
 
 /// Where a car part is drawn in the replay. A wheel follows the replayed
-/// wheel (or its lost-wheel frame); other parts keep their place relative to
+/// wheel (or its lost-wheel frame), a brake caliper its steering and travel
+/// without the spin; other parts keep their place relative to
 /// the live car (damage_parts draws them with the replayed swing angle) and
 /// follow the replayed body, except the detached parts damage_parts placed
 /// in the world (`world`), which stay where it put them.
@@ -1444,11 +1452,18 @@ fn part_transform(
     live_pose: Mat4,
     live: &Transform,
     rest: Mat4,
-    wheel: Option<usize>,
+    (wheel, caliper): (Option<usize>, Option<&crate::Caliper>),
     lost_with_wheel: bool,
     car: &Car,
     world: bool,
 ) -> Option<Transform> {
+    // The caliper turns with its wheel's replayed steering and travel; its
+    // debris after a loss is not recorded, so it stays on the hub (row 185).
+    if wheel.is_none() && let Some(&crate::Caliper(w)) = caliper {
+        return Some(Transform::from_matrix(
+            replay_pose * caliper_motion(&car.wheels[w], &car.geometry[w]) * rest,
+        ));
+    }
     if let Some(w) = wheel {
         if lost_with_wheel && let Some(lost) = car.lost[w] {
             return Some(Transform::from_matrix(lost.to_mat4() * rest));
@@ -1583,19 +1598,19 @@ pub fn present(
     let live_pose = |car: usize| driving.shown_pose(car);
     if let (Some(car), Some(live)) = (shown.cars.first(), live_pose(0)) {
         let pose = car.pose.to_mat4();
-        for (part, mut transform, .., entity) in &mut parts {
+        for (part, mut transform, .., entity, caliper) in &mut parts {
             let world = damage.as_ref().is_some_and(|d| d.placed_in_world(entity));
-            if let Some(t) = part_transform(pose, live, &transform, part.rest, part.wheel, part.lost_with_wheel, car, world) {
+            if let Some(t) = part_transform(pose, live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
                 *transform = t;
             }
         }
     }
-    for (part, mut transform, .., entity) in &mut opponents {
+    for (part, mut transform, .., entity, caliper) in &mut opponents {
         let (Some(car), Some(live)) = (shown.cars.get(part.car), live_pose(part.car)) else {
             continue;
         };
         let world = damage.as_ref().is_some_and(|d| d.placed_in_world(entity));
-        if let Some(t) = part_transform(car.pose.to_mat4(), live, &transform, part.rest, part.wheel, part.lost_with_wheel, car, world) {
+        if let Some(t) = part_transform(car.pose.to_mat4(), live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
             *transform = t;
         }
     }
@@ -1615,7 +1630,7 @@ pub fn present(
             live.with_current(&recorded.nodes, recorded.active).ok()
         };
         if let Some(f) = field(0) {
-            for (_, _, source, handle, mut bounds, _) in &mut parts {
+            for (_, _, source, handle, mut bounds, ..) in &mut parts {
                 if let Some(source) = source
                     && let Ok(mesh) = crate::body_damage::project(&source.source, source.raw_bind, &f)
                     && let Some(next) = mesh.compute_aabb()
@@ -1627,7 +1642,7 @@ pub fn present(
             }
         }
         let fields: Vec<Option<grid_tools::body_deformation::Field>> = (0..shown.cars.len()).map(|c| if c == 0 { None } else { field(c) }).collect();
-        for (part, _, deforming, handle, mut bounds, _) in &mut opponents {
+        for (part, _, deforming, handle, mut bounds, ..) in &mut opponents {
             if let (Some(crate::OpponentDeforming(source)), Some(Some(f))) = (deforming, fields.get(part.car))
                 && let Ok(mesh) = crate::body_damage::project(&source.source, source.raw_bind, f)
                 && let Some(next) = mesh.compute_aabb()

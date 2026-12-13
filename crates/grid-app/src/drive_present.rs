@@ -57,6 +57,7 @@ pub(crate) fn drive_present(
             &mut Aabb,
             Entity,
             Option<&bevy::camera::visibility::RenderLayers>,
+            Option<&crate::Caliper>,
         ),
         Without<ViewerCamera>,
     >,
@@ -70,6 +71,7 @@ pub(crate) fn drive_present(
             &mut Aabb,
             Has<car_batch::Unposed>,
             Option<&bevy::camera::visibility::RenderLayers>,
+            Option<&crate::Caliper>,
         ),
         (Without<MovingPart>, Without<ViewerCamera>),
     >,
@@ -188,7 +190,7 @@ pub(crate) fn drive_present(
             }
             let count = staged.len();
             let mut owners = Vec::with_capacity(count);
-            for (_, _, _, handle, mut bounds, entity, layers) in &mut parts {
+            for (_, _, _, handle, mut bounds, entity, layers, _) in &mut parts {
                 if let Some((_, _, next)) = staged.iter().find(|(h, _, _)| h == &handle.0) {
                     *bounds = *next;
                     owners.push((handle.0.id(), entity, car_batch::hidden(layers)));
@@ -240,25 +242,28 @@ pub(crate) fn drive_present(
     } else {
         0.
     };
-    let wheels = wheel_presentation::wheels(&driving.runtime, remainder).map(wheel_motion);
-    for (part, mut transform, ..) in &mut parts {
-        let motion = part.wheel.map_or(Mat4::IDENTITY, |i| wheels[i]);
+    let poses = wheel_presentation::wheels(&driving.runtime, remainder);
+    let (wheels, calipers) = (poses.map(wheel_motion), poses.map(caliper_motion));
+    for (part, mut transform, .., caliper) in &mut parts {
+        let motion = part_motion(part.wheel, caliper, &wheels, &calipers);
         *transform = Transform::from_matrix(pose * motion * part.rest);
     }
     if let Some(opponents) = &driving.opponents {
-        let cars: Vec<(Mat4, [Mat4; 4])> = opponents
+        let cars: Vec<(Mat4, [Mat4; 4], [Mat4; 4])> = opponents
             .multi
             .cars
             .iter()
             .enumerate()
             .map(|(k, car)| {
+                let poses = wheel_presentation::wheels(car, remainder);
                 (
                     driving.shown_pose(k).unwrap_or_else(|| Mat4::from_cols_array(&car.pose())),
-                    wheel_presentation::wheels(car, remainder).map(wheel_motion),
+                    poses.map(wheel_motion),
+                    poses.map(caliper_motion),
                 )
             })
             .collect();
-        for (slot, (pose, _)) in cars.iter().enumerate().skip(1) {
+        for (slot, (pose, ..)) in cars.iter().enumerate().skip(1) {
             headlight_pilot::present(&mut headlight_context, slot, *pose);
             source_projector_request::present(&mut source_projector_context, slot, *pose);
         }
@@ -297,9 +302,9 @@ pub(crate) fn drive_present(
         }
         dent_spread.deferred = deferred;
         let mut jobs = Vec::new();
-        for (entity, part, mut transform, deforming, _, _, unposed, _) in &mut opponent_parts {
-            let (pose, wheels) = &cars[part.car];
-            let motion = part.wheel.map_or(Mat4::IDENTITY, |i| wheels[i]);
+        for (entity, part, mut transform, deforming, _, _, unposed, _, caliper) in &mut opponent_parts {
+            let (pose, wheels, calipers) = &cars[part.car];
+            let motion = part_motion(part.wheel, caliper, wheels, calipers);
             // A part car_batch does not draw on its own keeps no pose.
             if !unposed {
                 *transform = Transform::from_matrix(*pose * motion * part.rest);
@@ -343,7 +348,7 @@ pub(crate) fn drive_present(
             drop(inputs);
             for (entity, projected) in results {
                 let Some((Some(mesh), next)) = projected else { continue };
-                let Ok((_, _, _, _, handle, mut bounds, _, layers)) = opponent_parts.get_mut(entity) else {
+                let Ok((_, _, _, _, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
                     continue;
                 };
                 if meshes.contains(&handle.0) {

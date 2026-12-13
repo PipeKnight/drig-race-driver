@@ -517,6 +517,9 @@ struct LostWheel {
     /// The brake caliper's world frame at the loss: the wheel motion without
     /// the spin (9FA6E0 poses the caliper by steering and travel only).
     caliper_origin: Mat4,
+    /// The caliper's motion on the car at the loss (car-local,
+    /// [`crate::caliper_motion`]): it stays there while it does not fly.
+    caliper_hub: Mat4,
     /// Its debris body's pose at the loss and now, when the car sets
     /// `m_calipers_come_off_with_wheels` (grid_tools::loose_wheel::spawn_caliper);
     /// without it the caliper stays on the hub with the car.
@@ -528,6 +531,13 @@ impl LostWheel {
     fn caliper_matrix(&self) -> Option<Mat4> {
         self.caliper
             .map(|(start, now)| now * start.inverse() * self.caliper_origin)
+    }
+
+    /// Where the brake caliper is drawn after the loss: the debris when it
+    /// flew off, else the hub of the car drawn at `car` in the loss-tick
+    /// motion (9FA6E0 poses no node of a detached wheel).
+    fn caliper_part(&self, car: Option<Mat4>, alpha: f32) -> Option<Mat4> {
+        self.caliper_shown(alpha).or_else(|| Some(car? * self.caliper_hub))
     }
 
     /// The caliper debris drawn between the last two ticks, if it left.
@@ -959,8 +969,7 @@ fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
     let anchors = runtime.wheels().map(|w| Vec3::from_array(w.anchor));
     let wheels = crate::wheel_presentation::wheels(runtime, 0.);
     let wheel_frames = wheels.map(|w| pose * crate::wheel_motion(w));
-    let caliper_frames =
-        wheels.map(|w| pose * crate::wheel_motion(grid_tools::source_vehicle::WheelPose { phase: 0., ..w }));
+    let caliper_frames = wheels.map(|w| pose * crate::caliper_motion(w));
     Reading {
         pose,
         mass: f32::from_bits(owner.physical[0x3f0 / 4]),
@@ -1112,6 +1121,7 @@ pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>
                     flight,
                     before: None,
                     caliper_origin: r.caliper_frames[i],
+                    caliper_hub: r.pose.inverse() * r.caliper_frames[i],
                     caliper: None,
                     caliper_before: None,
                 });
@@ -1837,8 +1847,9 @@ fn layout(parts: &PartQuery, m: usize, car_model: &[usize]) -> Layout {
 /// the original's disc freezes where the wheel last left it. On a car that
 /// sets `m_calipers_come_off_with_wheels` (df3, je4) the brake caliper flies
 /// as debris of its own (`LostWheel::caliper`); elsewhere it stays on the hub
-/// with the car. A replay keeps the caliper on the hub: its frames do not
-/// record the caliper debris.
+/// with the car, where the loss tick left it (`LostWheel::caliper_hub`). A
+/// replay keeps the caliper on the hub: its frames do not record the caliper
+/// debris.
 #[allow(clippy::type_complexity)]
 fn present_lost_wheels(
     driving: Res<crate::Driving>,
@@ -1860,7 +1871,7 @@ fn present_lost_wheels(
             if damage.replaying {
                 return None;
             }
-            return wheels[i].as_ref()?.caliper_shown(alpha);
+            return wheels[i].as_ref()?.caliper_part(driving.shown_pose(car), alpha);
         }
         let lost = wheels[wheel?].as_ref()?;
         lost.part(flies, driving.shown_pose(car), alpha)
@@ -2230,6 +2241,7 @@ mod tests {
             flight,
             before: None,
             caliper_origin: origin,
+            caliper_hub: Mat4::IDENTITY,
             caliper: None,
             caliper_before: None,
         };
@@ -2273,6 +2285,7 @@ mod tests {
         let start = Mat4::from_translation(Vec3::new(3., 0.3, 10.));
         let moved = Mat4::from_translation(Vec3::new(2., -0.3, 1.)) * start;
         let caliper_origin = Mat4::from_translation(Vec3::new(4., 1., 9.)) * Mat4::from_rotation_y(0.3);
+        let caliper_hub = Mat4::from_translation(Vec3::new(0.8, 0.1, 1.3)) * Mat4::from_rotation_y(0.3);
         let mut wheel = LostWheel {
             origin,
             hub,
@@ -2280,6 +2293,7 @@ mod tests {
             flight,
             before: None,
             caliper_origin,
+            caliper_hub,
             caliper: None,
             caliper_before: None,
         };
@@ -2290,12 +2304,17 @@ mod tests {
         // The disc is drawn only where the car is drawn.
         assert!(wheel.part(false, None, 1.).is_none());
         assert!(wheel.part(true, None, 1.).is_some());
+        // Backlog row 184: a caliper that did not fly stays on the hub with
+        // the car, turned and moved as the loss tick left it.
+        assert!(wheel.caliper_part(Some(car), 1.).unwrap().abs_diff_eq(car * caliper_hub, 1e-5));
+        assert!(wheel.caliper_part(None, 1.).is_none());
         // Backlog row 185: a caliper that left as debris follows its own body
         // from where it was drawn at the loss.
         let caliper_start = Mat4::from_translation(Vec3::new(3.5, 0.4, 9.));
         let flown = Mat4::from_translation(Vec3::new(-1., 0., 2.)) * Mat4::from_rotation_z(0.4);
         wheel.caliper = Some((caliper_start, flown * caliper_start));
         assert!(wheel.caliper_shown(1.).unwrap().abs_diff_eq(flown * caliper_origin, 1e-5));
+        assert!(wheel.caliper_part(None, 1.).unwrap().abs_diff_eq(flown * caliper_origin, 1e-5));
         wheel.caliper_before = Some(caliper_origin);
         assert!(wheel.caliper_shown(0.).unwrap().abs_diff_eq(caliper_origin, 1e-5));
     }

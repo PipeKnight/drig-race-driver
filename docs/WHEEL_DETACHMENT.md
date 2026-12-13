@@ -193,8 +193,18 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   original's caliper box rests on any face. Backlog row 185.
 - Replays do not record the caliper body: during a replay the caliper is drawn at the hub (backlog row
   308).
-- Not ported: the caliper's steering and travel while the wheel is attached. The port draws the caliper
-  rigid at its bind pose in the car's static batch; moving it would add one unbatched part per wheel.
+- The attached caliper (backlog row 184). 9FA6E0 poses node 0x33 + i, else the wheel node when the car has no
+  caliper: a rotation by the steering angle atan(+19BC / +19B8) about the wheel's axis (+2C0 + 16 i of the
+  scene object), the translation of the wheel centre from its rest point (suspension travel and the +1650
+  deformation translation), then the +1690 deformation orientation, with no spin [D]. The port draws every
+  `hub_caliper_<side>` part (`Caliper` component) at `caliper_motion`, the wheel's `wheel_motion` with phase 0,
+  in `drive_present` (player and opponents), the replay and the first frame of `scene_setup`. A caliper is
+  therefore not merged into its car's batch (`car_batch`): on an opponent it is one of the batch's extras and
+  follows the car's level of detail. After a loss, a caliper that does not fly holds the car-local motion of
+  the loss tick (`LostWheel::caliper_hub`), as 9FA6E0 stops posing that wheel's nodes.
+- Not ported: 9FBCB3 in the same block turns the posed node by the wheel's damage wobble angle (+3D0, car
+  D1C0 + 0x18 i; MECHANICAL_DAMAGE.md section 2), so a damaged wheel's caliper (or wheel, without a caliper)
+  shakes. The port draws no wobble (backlog row 354).
 - Log line `drive_wheel_detached car= tick= wheel= impact_strength=`; the HUD says
   "Lost the front-left wheel; controls disabled; R resets".
 

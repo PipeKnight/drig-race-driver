@@ -472,9 +472,8 @@ pub(crate) fn setup(
             let moving = driving.is_some() && model.is_some() && stage_parent.is_none();
             let transform = if moving {
                 let runtime = &driving.as_ref().unwrap().runtime;
-                let motion = part
-                    .wheel
-                    .map_or(Mat4::IDENTITY, |i| wheel_motion(runtime.wheels()[i]));
+                let caliper = crate::Caliper::of(&part.joint);
+                let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
                 Mat4::from_cols_array(&runtime.pose()) * motion * matrix
             } else {
                 matrix
@@ -676,9 +675,8 @@ pub(crate) fn setup(
                         continue;
                     }
                     let runtime = &opponents.multi.cars[car];
-                    let motion = part
-                        .wheel
-                        .map_or(Mat4::IDENTITY, |i| wheel_motion(runtime.wheels()[i]));
+                    let caliper = crate::Caliper::of(&part.joint);
+                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
                     // Deforming body parts own their mesh per car; others share it.
                     let own = original.as_ref().filter(|_| runtime.deformation_enabled);
                     let opponent_mesh = own.map_or_else(|| mesh.clone(), |m| meshes.add(m.clone()));
@@ -838,9 +836,8 @@ pub(crate) fn setup(
                 let matrix = part.matrices[0];
                 for &k in &cars {
                     let runtime = &opponents.multi.cars[k];
-                    let motion = part
-                        .wheel
-                        .map_or(Mat4::IDENTITY, |i| wheel_motion(runtime.wheels()[i]));
+                    let caliper = crate::Caliper::of(&part.joint);
+                    let motion = pose_part_motion(part.wheel, caliper.as_ref(), runtime.wheels());
                     // The material the car's LOD0 part of this name wears.
                     let key = (k, part.material.clone());
                     let Some(material) = occluded_liveries
