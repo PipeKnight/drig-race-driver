@@ -1860,6 +1860,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A0820	flag_scroll	func	crates/grid-app/src/name_tag.rs:126 grid-app::name_tag::flag_scroll	docs/RACE_HUD.md:553	F782			The flag atlas cell of `flag_id` as (scrollX, scrollY) (0x6A0820): nine rows of seven
 0x006A1430	replay_controller_ctor	func	not ported	docs/REPLAY.md:488	F794	[D]		controller (ctx+0x225C; constructor 0x6A1430, vtable 0xCEC3E0, update 0x6BA130) in modes 3/4
 0x006A14D0	replay_controller_set_mode	func	not ported	docs/REPLAY.md:486		[D]		replay controller's mode 3 (0x6A14D0); 0x1C leads to `jump_in`, 0x20 to `terminal_damage_menu`.
+0x006A1550		func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay UI: 0x7EE8F0 turns look, look back, change view and FE tweak off
+0x006A1590		func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay UI: 0x7EE8F0 turns change view, look back and look on, FE tweak off
+0x006A15D0	replay_camera_cycle	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay Next/Previous Camera (actions 0x1A/0x1B): director <-> the shown car's non-hidden views (0x922DE0/0x922E20/0x922EA0, 0x92D400)
 0x006A1850		func	not ported	docs/FRONT_END_FLOW.md:303	F821	[D]		The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
 0x006A1920	profile_career_wins	func	not ported	docs/FRONT_END_FLOW.md:303	F821	[D]		The values come from a profile statistics object (getters 0x6A1850 … 0x6A1B10, e.g. 0x6A1920
 0x006A1A50	profile_events_entered	func	not ported	docs/FRONT_END_FLOW.md:304	F1140	[D]		returns career wins at +0x44 and podiums at +0x48 of the object at +0xC; 0x6A1A50 events
@@ -2727,7 +2730,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007EE000		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:27				| 0x007EE000 | `obfuscated_get_proc_address` | GetProcAddress with the same encoding. |
 0x007EE050		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:31				| 0x007EE050 | `cheat_check_match_name` | Decrypts the 47 list entries and returns true when `StrStrIA(class, entry)` or `StrStrIA(title, entry)` is non-NULL. |
 0x007EE890		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:631	F517	[V]		not a function entry in the master analysis; The packet getter 0x7EE890 / setter 0x7EE8F0 (masks 1 → +0x1C, 8 → +0x1D, 2 → +0x1E,
-0x007EE8F0		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:631 ; docs/CAMERA_VIEWS.md:247	F499	[D]		Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ... | note: merge retained theirs comment: The packet getter 0x7EE890 / setter 0x7EE8F0 (masks 1 → +0x1C, 8 → +0x1D, 2 → +0x1E,
+0x007EE8F0	camera_controller_enable	func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:631 ; docs/CAMERA_VIEWS.md:247	F499	[D]		camera controller enable bytes (value, mask): 1 look +0x1C, 2 look back +0x1E, 4 change view +0x1F, 8 FE tweak +0x1D; Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ... | note: merge retained theirs comment: The packet getter 0x7EE890 / setter 0x7EE8F0 (masks 1 → +0x1C, 8 → +0x1D, 2 → +0x1E,
 0x007EF510		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:509 ; docs/SURFACE_MECHANICS.md:34				Materials.** 0x7DBE30(race+0x2054) sets +0x48 and +0x44 = 0x7EF510(8, parser
 0x007EF580		func	not ported	docs/PACKED_MATERIAL_KEYS.md:5 ; docs/SURFACE_MECHANICS.md:35	F669	[D]		(init and load both `0x9B90F0`). `0x7EF580` counts the MATERIAL children and
 0x007EF820		func	not ported	docs/DRIVING_ASSISTS_RESEARCH.md:69				| 4 | 1 | 1 | 1 | Automatic option, AI packet reset value (0x7EF820), race restart (5C63C0/5F8940/60DB40/A0A370) |
@@ -2736,6 +2739,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007F0D00		func	not ported	docs/CAREER_RESEARCH.md:562				(0x7F0D00).
 0x007F2880	at_time	func	crates/grid-app/src/replay/director.rs:154 grid-app::replay::director::at_time	docs/REPLAY_DIRECTOR_RESEARCH.md:100				The point `seconds` after activation (0x7F2880): looped paths wrap,
 0x007F2B40		func	crates/grid-app/src/camera.rs:1291 grid-app::camera::shake_table	docs/CAMERA_VIEWS.md:199	F508	[D]		not a function entry in the master analysis; 0x7F2B40: T[i] = 0.25 · Σ (0.5 · w + 0.5) over w = sin((x + 0.12) ·
+0x007F2DE0	transition_tracker_set	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		sets the manager's transition tracker target (manager, index): moves to into from; starts the blend only when both managers are non-null
 0x007F31B0	view_defaults	func	crates/grid-app/src/camera.rs:256 grid-app::camera::view_defaults ; crates/grid-formats/src/vehicle_views.rs:6 grid-formats::vehicle_views	docs/CAMERA_VIEWS.md:49	F461 F349	[D]		car's cameras.xml leaves out. The binders (chase 0x7F31B0, mounted
 0x007F3A70		func	crates/grid-app/src/camera.rs:257 grid-app::camera::view_defaults ; crates/grid-formats/src/vehicle_views.rs:6 grid-formats::vehicle_views	docs/CAMERA_VIEWS.md:51	F472 F349	[D]		0x7F4BE0, head 0x7F3A70) write each parameter over a value the constructor
 0x007F4BE0		func	crates/grid-app/src/camera.rs:173 grid-app::camera ; crates/grid-formats/src/vehicle_views.rs:6 grid-formats::vehicle_views	docs/CAMERA_VIEWS.md:50	F349	[D]		shake* parameters (binder 0x7F4BE0, object +0x134..+0x14C).
@@ -2823,6 +2827,10 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00823360	camera_lookup	func	not ported	docs/CAMERA_VIEWS.md:82 ; docs/FLASHBACK.md:141				At the start of a race, 0x582750 looks the name up (0x823360). A hidden or unknown view falls back to the first visible view.
 0x00823570	camera_view_entry	func	not ported	docs/RACE_HUD.md	F1348	[D]		camera manager view entry by index (list stride 0x270); out of range gives the default entry at +0x140
 0x00823A00		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:54				| +0xE8 / +0xEC | sourcePath / targetPath | — | yes (0x823A00) |
+0x00823B60	view_change_hook	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		on a shown-view change: resets the attachment at manager +0x4C4 (+8 = 0.075) and calls the view's slot 14
+0x00823C20	views_record_stream	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay stream of the car's view records; flag 1 skips hidden (+0x69) views except replay_driver2
+0x00823E10	views_record_read	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay read of the car's view records (0x7F6A80 per record, then 0x7F6420); same skip as 0x823C20
+0x00823E80	views_record_interpolate	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay read and interpolate of the car's view records by a fraction; same skip as 0x823C20
 0x00823FD0		func	crates/grid-app/src/replay/director.rs:310 grid-app::replay::director (in from_config)	docs/REPLAY_DIRECTOR_RESEARCH.md:30	F441 G130	[D]		Unset values: the zoom constructor's defaults (0x823FD0).
 0x00824160	director_step	func	crates/grid-app/src/replay/director.rs:509 grid-app::replay::director::step	docs/REPLAY_DIRECTOR_RESEARCH.md:30	F441 G130	[D]	step	0xD001A8: parameter binder 0x7F7590, activation 0x843700, update 0x824160
 0x00826700	db_value_or_zero	func	crates/grid-tools/src/career/rules.rs:11 grid-tools::career::rules::prize	docs/CAREER_RESEARCH.md:204		[V]		(0x826700 returns 0.0 out of range) [V].
@@ -2840,20 +2848,28 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0082C3C0		func	not ported	docs/CAMERA_VIEWS.md:200				The view's reset (slot 6, 0x82C3C0) and activation (slot 10, 0x82C460) zero the shake time and amplitude.
 0x0082C460		func	not ported	docs/CAMERA_VIEWS.md:200				The view's reset (slot 6, 0x82C3C0) and activation (slot 10, 0x82C460) zero the shake time and amplitude.
 0x0082C550	frame	func	crates/grid-app/src/camera.rs:2035 grid-app::camera::frame	docs/CAMERA_VIEWS.md:268				Advances every view by the ticks since the last frame (0x82C550: slot
-0x0082CE90		func	not ported	docs/CAMERA_VIEWS.md:42				The other hidden views are drift_cam_rear and the replay views: wing1/2, rear1/2, roof1/2, driver1/2 and terminal. All in-race views have `transitionType=swi...
+0x0082CE90	view_set	func	not ported	docs/CAMERA_VIEWS.md:42	F1441	[D]		set view: outgoing transitionType linear with transitions on -> tracker durations/lifts from the outgoing view's transitionSpeed/Strength, blend; switch -> immediate switch, slot 9/10, +0x128, 0x823B60; The other hidden views are drift_cam_rear and the replay views: wing1/2, rear1/2, roof1/2, driver1/2 and terminal. All in-race views have `transitionType=swi...
 0x0082CFB0	car_camera_apply	func	not ported	docs/FLASHBACK.md:141		[D]		(global 0xE6E000, 0x823360 → 0x82CFB0 on the car) and the car views (0x629490);
 0x0082D190		func	not ported	docs/CAMERA_VIEWS.md:295				Per frame** (0x607BC0, from the current view 0x82D190):
 0x0082D1B0		func	not ported	docs/CAMERA_VIEWS.md:287				not a function entry in the master analysis; Frame order. The controller (0x834E60) and the ViewManagerJob (0x82D1B0) run from a scheduler that was not found. Controller first: the first blended frame h...
+0x00831630	camera_sequence_stop	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		ends a sequence: restores the previous view through set-up 0x7F9CA0, duration from the view's transitionSpeed when +0x7C4 is set
+0x00831A90	camera_sequence_shot	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		sequence shot: view by name from the embedded (+0x1D0) or target car (+0x2E48) manager; copies transitionSpeed/Strength/Direction into the controller tracker +0x790
 0x00831D20		func	crates/grid-app/src/camera.rs:65 grid-app::camera::KNOCK_ACCELERATION	docs/CAMERA_VIEWS.md:105		[D]		0xE4DD8C); the reset 0x831D20 sets the spring's constants.
 0x00831E57		label	not ported	docs/CAMERA_VIEWS.md:86		[D]		inside 0x00831D20; The second detector (|v| change above 50, 1 s, 0.4/0.8, exponent 0.5) scales chase +0x1D0 into the eye. +0x1D0 is only zeroed by the constructor (0x81EB1C) a...
 0x00832570		func	not ported	docs/CAMERA_VIEWS.md:261 ; docs/RESET_AND_RESPAWN_RESEARCH.md:550		[I]		That the manager's entries are in file order is [I] (the parser loop was not traced; the restore fallback 0x832570 takes the first visible entry). 0x833DD0 c...
 0x008325B0		func	not ported	docs/CAMERA_VIEWS.md:257	F461	[D]		The in-race camera controller 0x8348F0 calls 0x833DD0 on a Change View press (action 5, latched, no transition active). 0x833DD0 finds the next view with 0x8...
+0x00832640	view_next_unhidden	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		next view skipping +0x69 (copy of hidden); refuses while +0x124 or a blend is active; returns 1 on a wrap
 0x008326D0		func	not ported	docs/CAMERA_VIEWS.md:261		[I]		That the manager's entries are in file order is [I] (the parser loop was not traced; the restore fallback 0x832570 takes the first visible entry). 0x833DD0 c...
+0x00832760	view_prev_unhidden	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		previous view skipping +0x69; refuses while +0x124 or a blend is active; returns 1 on a wrap
+0x00832870	view_last_unhidden	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		the last view without +0x69
 0x00832900		func	not ported	docs/CAREER_RESEARCH.md:32				Database fields are fetched by name at run time (0x832900 table, 0x81AAD0/0x8329C0 field getters), so
 0x00832AA0	database_get_float	func	crates/grid-tools/src/career/data.rs:39 grid-tools::career::data::number_or_zero	docs/CAREER_DAMAGE_CARRY.md:51		[D]		A number column read as a float, zero when absent (0x832AA0 leaves the
 0x00833DD0	change_view	func	crates/grid-app/src/camera.rs:1961 grid-app::camera::change_view	docs/CAMERA_VIEWS.md:257	F461	[D]		Change View (0x833DD0): starts the blend from the current view to the
 0x008348F0	LOOK_BLEND	func	crates/grid-app/src/camera.rs:90 grid-app::camera::LOOK_BLEND ; crates/grid-app/src/drive_present.rs:404 grid-app::drive_present (in drive_present)	docs/CAMERA_VIEWS.md:247	F499 F461	[D]	Look	view as in the original (0x8348F0, docs/CAMERA_VIEWS.md "Look input").
+0x00834D50	camera_sequence_next	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		next sequence entry (0x20 bytes, counter +0x858) matching +0x784; random in [0, 1000] seeded 0x12345678; 0x831A90
 0x00834E60		func	not ported	docs/CAMERA_VIEWS.md:247		[I]		not a function entry in the master analysis; Controller 0x8348F0** (vtable 0xCFF8A8 slot 1 → 0x834E60), once per controller update [I: once per rendered frame, before the views]: if the look byte +0x1C ...
+0x00834FF0	camera_sequence_start	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		starts a named camera sequence of the controller (list +0x774); reached through a vtable
+0x00835080	camera_sequence_update	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		per update: next sub-entry (0x831A90), next entry (0x834D50) or stop (0x831630)
 0x0083A130	recognised	func	crates/grid-app/src/input.rs:460 grid-app::input::generic_wheel	docs/PLATFORMS_AND_INPUT_RESEARCH.md:278			generic_wheel	fallback, 83A130). Laid out like the G25 preset: X steering biLower/biUpper dz 0 sat 1,
 0x0083DC50	set_camera_forward	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md:85		[D]		Sets the camera forward vector at +0x30 and rebuilds the side vector; base camera supplies (0,0,-1).
 0x0083DE50	set_camera_up	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md:86		[D]		Sets the camera up vector at +0x10 and rebuilds forward against the existing side vector; base camera supplies (0,1,0).
@@ -3299,7 +3315,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00920D30		func	not ported	docs/MECHANICAL_DAMAGE.md:148	F339	[D]		| 920D30/920E90/920F00/920F70/921080, 928680 | stored id | position of a part's debris body (+64) | no (camera/effects [I]) |
 0x00921450		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:157				from 0x92DB00 (a vtable method referenced at 0xD0F1AC; base 0x921450).
 0x00922780		func	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:167				set); per vehicle it calls 0x940A40 and 0x922780 (the camera slots at +0x30 and the TERMINAL
+0x00922DE0	replay_car_view_next	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay on-car Next: 0x832640 on the shown vehicle +0xD14's manager +0x2E44
+0x00922E20	replay_car_view_prev	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay on-car Previous: 0x832760 on the shown vehicle's manager
+0x00922EA0	replay_car_view_last	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay: from the director to the shown car's last non-hidden view (0x832870)
 0x00923C70	replay_engine_set_mode	func	not ported	docs/AUDIO_RESEARCH.md (§29) ; docs/REPLAY.md:485	F1416	[D]		replay engine thiscall (engine = P+0x10): stores the mode at +0x1C; mode 1 begins the window with the rewind amount +0xA10 (0x91CA80) and clears +0xA01. +0xA10 is the field the silent instant replay zeroes (P+0xA20)
+0x009257F0	replay_cameras_write	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay recordable: per vehicle 0x922B40 and 0x823C20(stream, 1); plus the replay camera time +0xD28
+0x009258A0	replay_cameras_read	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay recordable read: per vehicle 0x922BD0 and 0x823E10(stream, p, 1)
+0x00925960	replay_cameras_interpolate	func	not ported	docs/CAMERA_VIEWS.md	F1441	[D]		replay recordable interpolate: per vehicle 0x922C80 and 0x823E80; replay camera time +0xD28 linear
 0x00927530		func	not ported	docs/BARRIER_COLLISION.md:59				transform 0x7BF630 (entity +0x40.., basic +0x30..), 0x7C7410, 0x7BF770, 0x927530
 0x00928680		func	not ported	docs/MECHANICAL_DAMAGE.md:148		[I]		| 920D30/920E90/920F00/920F70/921080, 928680 | stored id | position of a part's debris body (+64) | no (camera/effects [I]) |
 0x0092D110	camera_mode_select	func	not ported	docs/FLASHBACK.md:140 ; docs/RACE_HUD.md:510		[D]		0x92D110(1, 0), 0x92D400(0) and 0x92D450 [D]; the flag stays set through the crash replay (REPLAY.md

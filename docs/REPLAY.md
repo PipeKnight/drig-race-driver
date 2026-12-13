@@ -397,7 +397,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   original replays its recorded camera state. No shake.
 - `target.NAME` entries use the car's own view NAME through the race camera code (F349).
 - Next/Previous Camera cycle: director, then the car's `replay_*` views, then its race views
-  (AUTHORED order).
+  (AUTHORED order). The original's cycle has no `replay_*` views: director, the car's non-hidden
+  views, director (row 377; [CAMERA_VIEWS.md](CAMERA_VIEWS.md) §2).
 
 ## 4. Tests
 

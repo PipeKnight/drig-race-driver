@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1441](log/F1441.md) | 2026-12-14 | Camera transitions, replay views and View Tweak RE (row 250) |
 | [F1440](log/F1440.md) | 2026-12-13 | Night lights RE: sun-shadow night switch and light limits |
 | [F1439](log/F1439.md) | 2026-12-13 | Row 350: render-smoke warm-up no longer runs to its frame cap; capture budget leaves the capped warm-up out |
 | [F1438](log/F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1384](log/F1384.md) | 2026-12-12 | Row 83: cars swept in the continuous stage (Yokohama Docks fall-through) |
 | [F1383](log/F1383.md) | 2026-12-11 | Row 168: what a Bevy device reset would need |
 | [F1382](log/F1382.md) | 2026-12-11 | Row 86: Linux run of the real install and the libm comparison |
-| [F1381](log/F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -39,7 +39,7 @@ Visible views, in file order, with their reverse views:
 | bonnet | Mounted | offset (0, 1.1055, 0.8556) / (0, 1.163, 0.729), pitch 0.0734, fov 60, near 0.1; axisScale (0, 0.08, 0.08), maximumShift 0.0999, movementSpeed 1.7264 | bonnet_reverse (yaw π, pitch 0.2, offset (0, 1.24, −1.437) / (0, 1.309, −1.29), fov 71.84 / 60) |
 | head-cam | Head | position (0.3604, 1.1047, −0.1923) / (0.4310, 1.0713, −0.2152), tilt −7.3736 / −10, fov 48, near 0.075, highResInterior true | head-cam_reverse (Mounted, the same as bonnet_reverse) |
 
-The other hidden views are drift_cam_rear and the replay views: wing1/2, rear1/2, roof1/2, driver1/2 and terminal. All in-race views have `transitionType=switch`. That parameter is read only by the manager's own `linear` path (0x82CE90), never by Change View, which blends by its own rules (§2 Change View blend).
+The other hidden views are drift_cam_rear and the replay views: wing1/2, rear1/2, roof1/2, driver1/2 and terminal. All in-race views have `transitionType=switch`. That parameter is read by the manager's own `linear` path (0x82CE90) and by the camera sequences (0x831A90). Change View sets it to `switch` on both views before it switches, and blends by its own rules (§2 Change View blend, §2 Transitions, replay views and View Tweak).
 
 ## 2. Original behaviour found
 
@@ -301,7 +301,62 @@ Blend (0x82A4E0, once per manager update, after every view's update):
 Open [I]:
 - Frame order. The controller (0x834E60) and the ViewManagerJob (0x82D1B0) run from a scheduler that was not found. Controller first: the first blended frame has f = dt / 0.5. Job first: the press frame draws A and the blend starts a frame later. A cut draws B on the press frame either way.
 - The bonnet's displayed-only step (slot 12, 0x805790, ident `bonnet`) runs only with the camera upside down: a ±2·near vertical ray against the track moves the eye up and sets near 0.02 [D, E]. The bumper branch of the same function (camera +0x104) was not traced.
-- transitionSpeed/Strength/Direction belong to the `linear` path only.
+- transitionSpeed/Strength/Direction are not used by Change View, whose set-up computes its own duration and lift. The `linear` path and the camera sequences use them (next section; correction of the earlier "`linear` path only").
+
+### Transitions, replay views and View Tweak [D, I, row 250, 14 December 2026]
+
+Static analysis of the image through the master Ghidra project (no live run, no emulation). Private evidence: main checkout `local/cameras-250/` (decoded Lacetti `cameras.xml` and the decompile logs).
+
+**View fields** (view object, parser 0x80FD40): +0x68 `hidden`; +0x69 a second copy of `hidden` written by the same parser [D; that nothing else writes +0x69 is I]; +0xD8 `transitionSpeed`; +0xDC `transitionStrength`; +0xE0 `transitionType` (0 `switch`, 1 `linear`); +0xE4 `transitionDirection` (default 2).
+
+**Shipped values [V, Lacetti].**
+- chase_close, chase_far and bumper: `switch`, speed/strength 0.4/−0.1, 0.6/1.1 and 0.5/0.4 (unused while the type is `switch`).
+- drift_cam_rear: Chase, hidden, `linear`, speed 0.4, strength 0; lag 0–2, FOV 52, roll 15 with invertRoll, position (0, 0.299, −3.321), target (0, 1.7, 1.9), angularLimit 0.6. The name is not in grid.exe: the tracks' `replay_camera_config.xml` activate it as `target.drift_cam_rear` (seen in Donington, Istanbul Park and Jarama).
+- replay_wing1/2, rear1/2, driver1/2: Mounted, hidden, `switch`; replay_roof1/2 and replay_terminal: Chase, hidden, `switch`.
+
+**Transition tracker** (manager +0x4D0; in manager offsets): +0x4F8 t, +0x4FC active, +0x500/+0x504/+0x508/+0x50C the "from" index, duration, lift and manager, +0x510/+0x514/+0x518/+0x51C the same for "to", +0x520 the blended record; the tracker's +0xB0 (manager +0x580) selects the offset direction.
+- Setter 0x7F2DE0(manager, index): if (manager, index) differs from "to", it moves "to" into "from" and stores the new "to". It starts the blend (t = 0, active = 1) only when both managers are non-null; otherwise it clears the from manager and active.
+- Blend 0x82A4E0(dt), the function of §2 Change View blend: t += dt; f = t / duration (tracker +0x34, manager +0x504); the cubic curve offsets both inner control points by lift (tracker +0x38, manager +0x508) times a unit vector chosen by the direction: 0 the path direction crossed with the vertical, 1 its negation, 2 the lift vector of §2 (perpendicular to the path in the vertical plane), 3 its negation, 4 the path direction, 5 its negation. So `transitionDirection = 2`, the default, is the same "over the top" lift Change View uses [D]. A flag at tracker +2 eases f symmetrically with exponent 2 (0x82AA43..0x82AA91, 2.0 at 0xE4E1AC); a flag at tracker +1 builds a 45-sample arc-length table once and re-parameterises f by it. Which callers set these two flags was not traced [I].
+- Manager update 0x82C550: with +0x122 = 0 only the current view updates; with +0x122 set every view updates (as §2). While active it runs the blend; when the blend ends it commits +0x128 = +0x510 and calls 0x823B60, the view-change hook (resets the attachment at +0x4C4 to 0.075 and calls the view's slot 14).
+
+**`linear` path, set view 0x82CE90 [D].**
+- With transitions on (+0x123) and the **outgoing** view's type `linear`: the outgoing view's transitionSpeed goes to both durations (+0x504, +0x514) and its strength to both lifts (+0x508, +0x518); then 0x7F2DE0(old) and 0x7F2DE0(new) start the blend. The index is committed only when the blend ends.
+- Outgoing type `switch`: an immediate switch (old view slot 9, new view slot 10, +0x128, then 0x823B60). Any other type with transitions off: nothing happens.
+- So for drift_cam_rear the blend away from it lasts 0.4 s with no lift; the blend into it follows the type of the view it leaves. That the direction and the ease flags keep their last set-up values on this path is [I].
+
+**Change View forces `switch` [D].** Next 0x833DD0 and previous 0x834040 write type 0 on the outgoing and the incoming view before stepping (0x8325B0 / 0x8326D0), then restore the index and run their own blend (0x7F2DE0 twice, set-up 0x7F9CA0 and, with +0x123, the copy 0x8407F0 into the tracker and 0x82A4E0(0)). A `linear` view touched once by Change View is `switch` from then on. No in-race view is `linear`, so this has no effect in a race.
+
+**Camera sequences [D].** A named sequence of the in-race camera controller (0x834FF0; reached through a vtable, the caller was not found) deactivates the current one (0x831630), looks the name up in the controller's list +0x774 and plays its 32-byte entries in order (counter +0x858) that match the items at +0x784. For an entry it draws a value in [0, 1000] from a generator seeded with 0x12345678 and calls 0x831A90(item):
+- item +4 = 0 takes the view from the controller's own embedded manager (+0x1D0), item +4 = 1 from the target car's +0x2E48 manager; the view is named at item +0x54 (0x823360), set at once (0x82CFB0) and passed to 0x7F2DE0;
+- the view's transitionSpeed, strength and direction go to the controller's own tracker at +0x790 (+0x7C4/+0x7D4, +0x7C8/+0x7D8, +0x840), which is then started (with +0x123, 0x82C520 → 0x8407F0 and 0x82A4E0(0)).
+- 0x835080 (per update) steps through the item's 16-byte sub-entries (+0xC, counter +0x2C) with 0x831A90, then moves to the next entry (0x834D50), and deactivates (0x831630) at the end; 0x831630 restores the previous view through set-up 0x7F9CA0 and, when +0x7C4 is set, takes the restored view's transitionSpeed as the duration.
+- Which screens start sequences, and what the embedded manager holds (intro or pan cameras), is [I] and open.
+
+**Replay camera cycle [D, one I].** The replay player's Next and Previous camera (0x6A15D0, replay actions 0x1A and 0x1B) have two states, director (+0x40 = 0) and on-car (+0x40 = 1):
+- Next from the director: on-car (0x92D400(1)), starting at the shown car's first view (0x922E60). Next while on-car: 0x922DE0 → 0x832640, the next view of the shown car (+0xD14, its manager +0x2E44) that is not hidden (+0x69); on a wrap back to the director (0x92D400(0), +0xD20 = 0).
+- Previous mirrors it: 0x922E20 → 0x832760; from the director 0x922EA0 → 0x832870, the last non-hidden view.
+- So the cycle is Director → the car's race views in file order → Director. The `replay_*` views and drift_cam_rear are reached only through the director's zones [I: given that +0x69 is only the parser's copy of `hidden`].
+- 0x8325B0 (skips +0x68) and 0x832640/0x832760/0x832870 (skip +0x69) refuse while +0x124 or a blend (+0x4FC) is active and return 1 on a wrap.
+
+**Recorded car views [D record, I playback].** The replay streams 0x9257F0 (write), 0x9258A0 (read) and 0x925960 (read and interpolate, the fraction as parameter) visit every vehicle (except one flagged +0x6C when the stream's +0x10 is set) and, for a car with a view manager, call 0x823C20, 0x823E10 and 0x823E80 with a flag of 1. These skip every view whose +0x69 is set except `replay_driver2` (string compare 0xA66720). Per record: a 16-byte block at +0x10, 8 bytes, a 2-byte angle (scale 1.5259e-5 · π, stored at +0x30 with +0x34 = 0), 1 byte, 4 bytes at +0x50, then 0x7F6420. The streams also carry the replay camera's time accumulator (+0xD28), interpolated linearly. So the race views and `replay_driver2` play back the state recorded in the race [D]; the other hidden views are simulated again during playback [I].
+
+**View Tweak in the replay [D].** The controller 0x8348F0 reads the FE View Tweak actions (0x2B..0x2E) when its byte +0x1D is set and sends them as the same type 1 look message, to every view, as Look (actions 8..0xB). The enable call 0x7EE8F0(value, mask):
+
+| Caller | Effect |
+|---|---|
+| 0x6AEF30 replay_controller_input | change view, look back and look off; **FE tweak on** |
+| 0x6A1550 (replay UI) | all four off |
+| 0x6A1590 (replay UI) | change view, look back and look on; FE tweak off |
+| 0x70E120 | look back and change view off |
+| 0x584810, 0x58EB60, 0x596440, 0x62A230 | all off (mask −1, value 0) |
+
+So in the replay player the View Tweak input turns the car views like Look (§2 Look input). The front end's View Tweak spring (F820, [FRONT_END_FLOW.md](FRONT_END_FLOW.md)) is a separate message (0x4B4960) and is ported.
+
+**Port differences** (each its own backlog row):
+- row 376: the replay's View Tweak does not look around in the car views;
+- row 377: the port's replay camera cycle includes the hidden `replay_*` views (AUTHORED), the original's does not;
+- row 378: `linear` transitions, the views' transitionSpeed/Strength/Direction and the camera sequences are not ported; drift_cam_rear is entered and left with a cut;
+- row 379: replays re-simulate the race views from `Sample::moving` instead of playing back the recorded view records.
 
 ### Own car per view [D, V, 27 October 2026]
 
@@ -415,9 +470,9 @@ Both cars: each car's own file gives its mount points (section 1). If the file c
   - the chase shake (0x810490; its scales are 0 in the in-race chase views, its angle path a constant ≤ 0.0027° pitch);
   - the gear drop-back input car +0x2E4 (exact while gearUpDropBack is 0, as in every in-race view);
   - the head-cam's wind and bumps (buffeting off in the shipped files), crash timer, TrackIR and its internal look-back state (§2 Head; inactive in a race);
-  - the FE View Tweak message (front end only);
+  - View Tweak as look input in the replay player (row 376; the front end's View Tweak spring is ported, F820);
   - the bonnet's upside-down eye fix (slot 12, §2 Change View blend; needs a track ray from the camera) and the untraced bumper branch;
-  - the manager's `linear` transitions (transitionType; unused in a race);
+  - the manager's `linear` transitions and the camera sequences (transitionType/Speed/Strength/Direction; row 378);
   - drift and replay views.
 - Cockpit rendering (F618): the cockpit, without its driver, steering-wheel turn, displays and environment map; not yet compared with the original's picture. The mirror image follows since F625 ([COCKPIT.md](COCKPIT.md)).
 - Camera determinism: without `--render-fixed-step` a capture's chase views depend on how ticks fall into rendered frames (the chase steps once per rendered frame with dt = ticks · 0.016 s), so two runs differ by sub-pixel offsets [V, 27 October 2026].
