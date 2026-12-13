@@ -864,7 +864,48 @@ pub(crate) fn install(
             .after(crate::replay::control)
             .in_set(Presented),
     )
+    .add_systems(Update, shard_specimens.before(present))
     .add_systems(Update, present_lost_wheels.after(crate::drive_present));
+}
+
+/// The glass shard mesh and material, made at scene start and registered
+/// for the pipeline warm-up, so the first smashed window of any car on any
+/// track builds no pipeline mid-race (backlog row 284).
+fn shard_specimens(
+    mut damage: ResMut<DamageParts>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
+) {
+    if damage.shard_assets.is_some() {
+        return;
+    }
+    let (mesh, material) = shard_assets(&mut meshes, &mut materials);
+    if let Some(mut specimens) = specimens {
+        specimens.add(mesh.clone(), material.clone());
+    }
+    damage.shard_assets = Some((mesh, material));
+}
+
+/// AUTHORED glass shard: a small triangle of tinted, blended glass.
+fn shard_assets(
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+    (
+        meshes.add(Triangle3d::new(
+            Vec3::new(0., 0.03, 0.),
+            Vec3::new(-0.025, -0.02, 0.),
+            Vec3::new(0.025, -0.015, 0.),
+        )),
+        materials.add(StandardMaterial {
+            base_color: Color::srgba(0.75, 0.85, 0.9, 0.7),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }),
+    )
 }
 
 /// Per-car simulation readings for one tick.
@@ -1586,22 +1627,7 @@ fn present(
     if !new_shards.is_empty() {
         let (mesh, material) = damage
             .shard_assets
-            .get_or_insert_with(|| {
-                (
-                    meshes.add(Triangle3d::new(
-                        Vec3::new(0., 0.03, 0.),
-                        Vec3::new(-0.025, -0.02, 0.),
-                        Vec3::new(0.025, -0.015, 0.),
-                    )),
-                    materials.add(StandardMaterial {
-                        base_color: Color::srgba(0.75, 0.85, 0.9, 0.7),
-                        alpha_mode: AlphaMode::Blend,
-                        double_sided: true,
-                        cull_mode: None,
-                        ..default()
-                    }),
-                )
-            })
+            .get_or_insert_with(|| shard_assets(&mut meshes, &mut materials))
             .clone();
         for (index, window) in new_shards {
             let pose = poses[index];

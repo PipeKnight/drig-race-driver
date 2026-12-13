@@ -1463,7 +1463,8 @@ fn follow(
             Has<crate::MovingPart>,
             Option<&crate::OpponentPart>,
         ),
-        Without<OverlayOf>,
+        // A warm-up specimen draws its material as given (pipeline_warmup).
+        (Without<OverlayOf>, Without<crate::pipeline_warmup::WarmSpecimen>),
     >,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut overlays: ResMut<Assets<Overlay>>,

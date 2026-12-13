@@ -540,11 +540,22 @@ fn car_map(
 /// The car layer owns the focus car and its driver; the world layers
 /// never submit them (0x5C02D0 / 0x5CCDC0). This is independent of whether
 /// this camera can currently sample the car layer.
-fn car_casters(casters: Res<CarCasters>, mut lights: Query<&mut CascadesVisibleEntities>) {
+///
+/// A pipeline warm-up specimen draws in the car layer too: that layer's
+/// shadow pass builds its own pipeline variant (signed caster depth), and a
+/// car part whose material changes mid-race (a car-glass pane, row 284)
+/// would otherwise first meet it then (docs/PIPELINE_WARMUP.md).
+fn car_casters(
+    casters: Res<CarCasters>,
+    specimens: Query<(), With<crate::pipeline_warmup::WarmSpecimen>>,
+    mut lights: Query<&mut CascadesVisibleEntities>,
+) {
     for mut visible in &mut lights {
         for lists in visible.entities.values_mut() {
             let Some((car, world)) = lists.split_first_mut() else { continue };
-            car.entities.retain(|e| casters.active && casters.entities.contains(e));
+            car.entities.retain(|e| {
+                casters.active && (casters.entities.contains(e) || specimens.contains(*e))
+            });
             for layer in world {
                 layer.entities.retain(|e| !casters.entities.contains(e));
             }

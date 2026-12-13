@@ -32,7 +32,9 @@ use bevy::{
         MeshesToReextractNextFrame, RenderMaterialBindings, RenderMaterialInstances,
         RenderMeshInstances,
     },
-    platform::collections::HashMap,
+    camera::visibility::RenderLayers,
+    light::NotShadowCaster,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
         Extract, ExtractSchedule, RenderApp,
@@ -84,7 +86,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<Copies>()
         .add_systems(
             PostUpdate,
-            (assign, follow)
+            (assign, follow, warm_specimens)
                 .chain()
                 .run_if(pane_bindless)
                 .after(crate::car_reflection_overlay::Systems)
@@ -172,6 +174,43 @@ fn assign(
     for entity in lost.read() {
         if drawn.contains(entity) {
             commands.entity(entity).remove::<PaneDraw>();
+        }
+    }
+}
+
+/// Register each new pane's mesh with the warm-up twice: with its source
+/// StandardMaterial, which draws until the copy of a new material is prepared
+/// (a window that cracks mid-race gets a new material), and with its copy.
+/// Both forms then compile under the cover in every pass the part takes.
+/// Shared by every car: one pair per mesh and source material.
+#[allow(clippy::type_complexity)]
+fn warm_specimens(
+    added: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &PaneDraw, Option<&RenderLayers>, Has<NotShadowCaster>),
+        Added<PaneDraw>,
+    >,
+    specimens: Option<ResMut<crate::pipeline_warmup::WarmSpecimens>>,
+    mut seen: Local<HashSet<(AssetId<Mesh>, AssetId<StandardMaterial>)>>,
+) {
+    let Some(mut specimens) = specimens else {
+        return;
+    };
+    if !specimens.open() {
+        return;
+    }
+    for (mesh, source, pane, layers, shadowless) in &added {
+        if !seen.insert((mesh.id(), source.id())) {
+            continue;
+        }
+        let layers = layers.cloned().unwrap_or_default();
+        let source = (mesh.clone(), source.clone(), layers.clone());
+        let copy = (mesh.clone(), MeshMaterial3d(pane.0.clone()), layers);
+        if shadowless {
+            specimens.add_bundle((source, NotShadowCaster));
+            specimens.add_bundle((copy, NotShadowCaster));
+        } else {
+            specimens.add_bundle(source);
+            specimens.add_bundle(copy);
         }
     }
 }

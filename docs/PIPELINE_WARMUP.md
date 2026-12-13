@@ -306,9 +306,82 @@ cache is cold, and does not change the frame rate or the image.
 - The census still lists shadow-level ornament parts without a shadow pipeline after Done
   (`pipeline_missed_casters`: Washington 606 of 4537, Spa 877 of 7004, Milan 734 of 6787; examples
   `trees/facing/!g`, `trees/sheet/!v`), though none built a shadow pipeline later in these runs:
-  row 283.
+  row 283 (§2.8: a census artefact).
+
+### 2.8 Specimens: parts that appear or change after the warm-up (rows 284, 283)
+
+Some draws only exist later in the race: the glass shards of a window that breaks, and a car-glass
+pane whose material changes (a window cracks and gets a new material). The warm-up never saw
+those mesh and material pairs, so their pipelines compiled mid-race and the parts were missing for
+1 to 13 frames (row 284, §2.7). The fix is shared by every car and track:
+
+- `pipeline_warmup::WarmSpecimens` is a list of draws to show under the cover. Systems add a
+  (mesh, material) pair or any bundle while the warm-up is open; Plain and Dither spawn each one as
+  a tiny `warm-up specimen` entity (scale 0.001, `NoFrustumCulling`, with the dither range), so it
+  takes every pass and view the real part takes. Restore removes them; the list closes at Done.
+- Glass shards: `damage_parts` makes the one shard mesh and material at scene start and registers
+  it (it was made on the first broken window before).
+- Car-glass panes (`pane_slab`): each new (mesh, source material) pair registers twice, with the
+  source StandardMaterial (it draws until the pane copy of a new material is prepared) and with the
+  copy, keeping the part's render layers and `NotShadowCaster`.
+- The car layer: the shadow pass of cascade 0 builds its own variant (signed caster depth,
+  `FIRST_CASCADE_SIGNED_DEPTH_WITNESS`), and `shadow_layout::car_casters` kept only the player
+  car's casters there, so the specimens never reached it. The filter now keeps specimens too.
+- Specimens are left out of the car reflection overlay's part list.
+
+Row 283's census (`pipeline_missed_casters`) counted every ornament part absent from the shadow
+cascade lists. Most of them never enter a list by design: `NotShadowCaster` parts, and parts that
+cast through their shadow twin (`source_trees::swap_shadow_twins` puts the twin in the list in
+place of the part). No tree shadow pipeline was built after Done in any run. The census now prints
+`missed` (casters with no shadow draw), `not_caster` and `via_twin` separately.
+
+[V] Silent autopilot window runs (release build of this change, render height 720,
+`GRID_PIPELINE_TRACE=1`, `GRID_PIPELINE_FINGERPRINT=1`, 2200 ticks): Spa, Milan, Washington.
+
+| track | late pipelines before (row 113 runs, F1414) | after shards only | after (this change) | pipelines at Done | missed casters |
+|---|---|---|---|---|---|
+| Spa | 7 | 5 | 0 | 683 | 0 (not caster 134, via twin 773) |
+| Milan | 6 | 4 | 0 | 730 | 0 (not caster 298, via twin 436) |
+| Washington | 0 | 0 | 0 | 688 | 0 (not caster 29, via twin 577) |
+
+The intermediate build (specimens without the car-layer filter) still built one pipeline per run
+mid-race: the player car's glass in the cascade 0 shadow pass, with signed caster depth. The
+specimens add 13 to 20 pipelines, all under the cover. Spa reached Done only at render frame
+about 720 (35 to 39 s) in all three builds, because it ran first after each rebuild: pipelines
+compiled about one per frame there and about seven per frame on Milan and Washington run next,
+which points to a cold driver shader cache (interpretation; the §2.7 runs reached Done in 6.4 to
+11.1 s on every track; row 292).
+The specimens are drawn under the black cover only, so the race picture does not change; no crop
+comparison applies.
+
+### 2.9 Why Enhanced builds about 700 pipelines (row 281)
+
+[V] Milan and Washington window runs (§2.8, `GRID_PIPELINE_FINGERPRINT=1`): 729 and 686
+pipelines at Done, 696 and 653 distinct descriptors, but only 341 and 322 distinct draws
+(vertex/fragment shader, shader defs and material layout, without the view). The rest are the same
+draws specialised for other views. By view key on Milan:
+
+| view key (layout 0) | pipelines | drawn by |
+|---|---|---|
+| main view, MSAA 1, full prepass | 239 | the chase/cockpit camera |
+| same layout, MSAA 2 | 146 | private two-sample replays that keep the stock label: `object_samples` (mesh samples), `encoded_lamp_owner` and its opaque backing, `crowd_pairs`; all built before Done |
+| `mesh_view_layout::15` (no prepass) | 99 | the car reflection probe's six faces (layer 27, MSAA off) |
+| prepass with motion vectors | 53 | the main view's prepass |
+| `environment_map:15` | 46 | a camera with an environment map and no prepass (not pinned) |
+| shadow prepass | 45 | shadow cascades |
+| others | 101 | blit, tone mapping in shader, lamp and further private passes (17 with an unnamed `Type2` layout) |
+
+The Users trace scans only Bevy's material pipeline caches, so it shows no users for the MSAA 2
+set, which private passes draw. Every set belongs to a live view: no set is compiled and never
+used. Removing one would drop a pass (dynamic reflections, the two-sample coverage of panes and
+lamps) or change its look, so nothing is removed here. The remaining lead is sharing pipelines
+between views whose layouts differ only in bindings the shader does not read, for example
+the probe faces with the main view, which needs a Bevy view-key change (row 291).
 
 ## 3. Evidence
+
+Rows 284, 283 and 281: `local/r284/` (runs `a-*` shards only, `b-*` without the car-layer
+filter, `c-*` this change; `run.ps1`, `batch.sh`) and the audit scripts in `local/r281/`.
 
 Private, `local/blink/`: traces `t60.log` (before), `t60-fix*.log` (after), captures `w-*`,
 `x-*`, and the detector `blinks.py`. Results are in F726.

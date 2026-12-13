@@ -142,6 +142,54 @@ enum Phase {
 #[derive(Component)]
 pub struct WarmWhileCovered;
 
+/// Mesh and material pairings that only appear mid-race, registered by
+/// their owners while the cover is up: glass shards of a smashed window, and
+/// a car-glass pane drawn with its own StandardMaterial for the frames before
+/// its pane copy is prepared (a freshly cracked window). The warm-up draws
+/// one unculled specimen of each, plain and with the step-0 fade range, so
+/// their main, prepass and shadow pipelines compile under the cover and not
+/// on the frame the first one is shown (backlog row 284). Shared by every car
+/// and track: an owner registers each pairing once, never per car.
+#[derive(Resource)]
+pub struct WarmSpecimens {
+    pending: Vec<SpawnSpecimen>,
+    spawned: Vec<Entity>,
+    open: bool,
+}
+
+type SpawnSpecimen = Box<dyn FnOnce(&mut EntityCommands) + Send + Sync>;
+
+impl Default for WarmSpecimens {
+    fn default() -> Self { Self { pending: Vec::new(), spawned: Vec::new(), open: true } }
+}
+
+impl WarmSpecimens {
+    /// Registers `mesh` with `material` for the warm-up.
+    pub fn add(&mut self, mesh: Handle<Mesh>, material: Handle<StandardMaterial>) {
+        self.add_bundle((Mesh3d(mesh), MeshMaterial3d(material)));
+    }
+
+    /// Registers a specimen made of `bundle` (a mesh, its material and the
+    /// components that change its pipelines, such as render layers or
+    /// `NotShadowCaster`). Returns false once the warm-up is over.
+    pub fn add_bundle<B: Bundle>(&mut self, bundle: B) -> bool {
+        if self.open {
+            self.pending.push(Box::new(move |entity: &mut EntityCommands| {
+                entity.insert(bundle);
+            }));
+        }
+        self.open
+    }
+
+    /// Whether specimens are still taken.
+    pub fn open(&self) -> bool { self.open }
+}
+
+/// A specimen drawn only under the cover. Systems that would dress a part
+/// (the reflection overlay) leave it alone, so it draws as registered.
+#[derive(Component)]
+pub struct WarmSpecimen;
+
 #[derive(Resource, Default)]
 pub struct Warmup {
     phase: Phase,
@@ -219,7 +267,7 @@ pub fn install(app: &mut App, show_menu: bool) {
     if crate::dev::var("GRID_PIPELINE_WARMUP").is_ok_and(|v| v == "0") {
         return;
     }
-    app.insert_resource(counters).insert_resource(Warmup { show_menu, ..default() }).add_systems(
+    app.insert_resource(counters).init_resource::<WarmSpecimens>().insert_resource(Warmup { show_menu, ..default() }).add_systems(
         PostUpdate,
         (
             step.after(crate::ornament_lod::select).before(VisibilitySystems::VisibilityPropagate),
@@ -263,7 +311,7 @@ fn count(cache: Res<PipelineCache>, counters: Res<Counters>) {
     counters.0[1].store(cache.pipelines().count(), Ordering::Relaxed);
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn step(
     mut warm: ResMut<Warmup>,
     counters: Res<Counters>,
@@ -271,12 +319,18 @@ fn step(
     cameras: Query<Entity, With<crate::ViewerCamera>>,
     meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>), With<Mesh3d>>,
     mut visibility: Query<(Entity, &mut Visibility), (Without<Node>, Or<(With<Mesh3d>, With<Children>)>)>,
+    specimens: Option<ResMut<WarmSpecimens>>,
     mut commands: Commands,
 ) {
     let warm = &mut *warm;
     if warm.phase == Phase::Done {
         return;
     }
+    let mut no_specimens = WarmSpecimens::default();
+    let specimens = match specimens {
+        Some(s) => s.into_inner(),
+        None => &mut no_specimens,
+    };
     let (waiting, total) = (counters.0[0].load(Ordering::Relaxed), counters.0[1].load(Ordering::Relaxed));
     if waiting == 0 && total == warm.total {
         warm.quiet += 1;
@@ -315,6 +369,17 @@ fn step(
         }
         Phase::Plain | Phase::Dither => {
             let dither = warm.phase == Phase::Dither;
+            for spawn in specimens.pending.drain(..) {
+                let mut entity = commands.spawn((
+                    Name::new("warm-up specimen"),
+                    Transform::from_scale(Vec3::splat(1e-3)),
+                    NoFrustumCulling,
+                    WarmSpecimen,
+                ));
+                spawn(&mut entity);
+                let entity = entity.id();
+                specimens.spawned.push(entity);
+            }
             // Another system's change since the last frame is what it wants
             // after the warm-up; this system's own writes are not changes here.
             for (entity, mut shown) in &mut visibility {
@@ -351,6 +416,9 @@ fn step(
                     for entity in warm.unculled.drain(..) {
                         commands.entity(entity).try_remove::<NoFrustumCulling>();
                     }
+                    for entity in specimens.spawned.drain(..) {
+                        commands.entity(entity).try_despawn();
+                    }
                     for (entity, wanted) in warm.shown.drain() {
                         if let Ok((_, mut shown)) = visibility.get_mut(entity) {
                             shown.set_if_neq(wanted);
@@ -369,6 +437,8 @@ fn step(
                 if let Some(cover) = warm.cover.take() {
                     commands.entity(cover).try_despawn();
                 }
+                specimens.open = false;
+                specimens.pending.clear();
                 warm.phase = Phase::Done;
             }
         }
@@ -488,6 +558,13 @@ fn meshless(
 
 /// At the end of the warm-up: shadow-level ornament parts that never got a
 /// shadow pipeline while it ran (row 115).
+///
+/// Only a caster can miss one. A part with `NotShadowCaster` never enters a
+/// cascade list, and a part with a [`crate::source_trees::ShadowTwin`] casts
+/// through the twin, which `swap_shadow_twins` puts in its place, so its own
+/// entity never draws in a shadow pass. Counting both as missed gave the
+/// 600 to 900 parts per track of row 283; `not_caster=` and `via_twin=` now
+/// count them apart.
 #[allow(clippy::type_complexity)]
 fn missed_casters(
     users: Res<Users>,
@@ -502,7 +579,9 @@ fn missed_casters(
         Has<bevy::light::NotShadowCaster>,
         &bevy::camera::visibility::RenderLayers,
         &Mesh3d,
+        Has<crate::source_trees::TwinOf>,
     )>,
+    owners: Query<(&crate::source_trees::ShadowTwin, Option<&Name>, Has<bevy::light::NotShadowCaster>, Option<&bevy::camera::visibility::RenderLayers>, &InheritedVisibility)>,
     meshes: Res<Assets<Mesh>>,
     mut done: Local<u32>,
 ) {
@@ -514,9 +593,35 @@ fn missed_casters(
         return;
     }
     let cast = users.1.lock().unwrap();
-    let missed: Vec<_> = parts.iter().filter(|p| !cast.contains(&p.0)).collect();
-    println!("pipeline_missed_casters parts={} missed={}", parts.iter().count(), missed.len());
-    for (e, name, level, vis, inherited, aabb, shadowless, layers, mesh) in missed.iter().take(12) {
+    let uncast: Vec<_> = parts.iter().filter(|p| !cast.contains(&p.0)).collect();
+    let via_twin = |e: Entity| owners.get(e).is_ok_and(|(t, ..)| cast.contains(&t.entity));
+    let not_caster = uncast.iter().filter(|p| p.6).count();
+    let twinned = uncast.iter().filter(|p| !p.6 && via_twin(p.0)).count();
+    let missed: Vec<_> = uncast.into_iter().filter(|p| !p.6 && !via_twin(p.0)).collect();
+    println!(
+        "pipeline_missed_casters parts={} missed={} not_caster={not_caster} via_twin={twinned}",
+        parts.iter().count(),
+        missed.len()
+    );
+    // Why each one has none: its kind, and for a shadow twin its part's state.
+    let owner: HashMap<Entity, _> = owners.iter().map(|(t, name, shadowless, layers, inherited)| (t.entity, (name, shadowless, layers, inherited.get()))).collect();
+    let mut kinds: HashMap<String, usize> = HashMap::default();
+    for (e, name, _, _, inherited, _, shadowless, layers, _, twin) in &missed {
+        let prefix = name.map_or("", |n| n.as_str()).rsplit_once('/').map_or("", |(a, _)| a);
+        let part = owner.get(e).map_or_else(String::new, |(n, s, l, i)| {
+            format!(" part={:?} part_shadowless={s} part_layers={:?} part_inherited={i}", n.map(|n| n.as_str()).unwrap_or("").rsplit_once('/').map_or("", |(a, _)| a), l.map(|l| l.iter().collect::<Vec<_>>()))
+        });
+        // A part with a shadow twin casts through the twin (swap_shadow_twins).
+        let own = owners.get(*e).map_or_else(|_| "none".to_string(), |(t, ..)| format!("{}", cast.contains(&t.entity)));
+        let key = format!("{prefix} twin={twin} own_twin_cast={own} shadowless={shadowless} inherited={} layers={:?}{part}", inherited.get(), layers.iter().collect::<Vec<_>>());
+        *kinds.entry(key).or_default() += 1;
+    }
+    let mut kinds: Vec<_> = kinds.into_iter().collect();
+    kinds.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (key, n) in kinds.iter().take(16) {
+        println!("pipeline_missed_kind n={n} {key}");
+    }
+    for (e, name, level, vis, inherited, aabb, shadowless, layers, mesh, _) in missed.iter().take(12) {
         println!(
             "pipeline_missed entity={e} name={:?} ornament=({}, {}) visibility={vis:?} inherited={} aabb={aabb} not_shadow_caster={shadowless} layers={:?} mesh_loaded={}",
             name.map(|n| n.as_str()), level.instance, level.level, inherited.get(), layers.iter().collect::<Vec<_>>(), meshes.contains(&mesh.0)
@@ -605,6 +710,9 @@ fn trace(
     main: Option<Res<bevy::pbr::SpecializedMaterialPipelineCache>>,
     prepass: Option<Res<bevy::pbr::SpecializedPrepassMaterialPipelineCache>>,
     shadow: Option<Res<bevy::pbr::SpecializedShadowMaterialPipelineCache>>,
+    counters: Res<Counters>,
+    mut prints: Local<Prints>,
+    mut covered_once: Local<bool>,
 ) {
     use bevy::render::render_resource::PipelineDescriptor;
     *frame += 1;
@@ -636,7 +744,19 @@ fn trace(
         };
         println!("pipeline_new frame={frame} id={id} label={label:?} defs={defs}");
         since.insert(id, frame);
+        if let PipelineDescriptor::RenderPipelineDescriptor(d) = &pipeline.descriptor {
+            let print = *covered_once && counters.0[2].load(Ordering::Relaxed) == 0;
+            let lines = fingerprint(d);
+            // The whole key of every pipeline, for the pipeline count audit (row 281).
+            if env_on("GRID_PIPELINE_FINGERPRINT") {
+                println!("pipeline_fp id={id} {}", lines.join(" | "));
+            }
+            if let Some(diff) = prints.nearest(label.to_string(), lines, print) {
+                println!("pipeline_new_diff id={id} {diff}");
+            }
+        }
     }
+    *covered_once |= counters.0[2].load(Ordering::Relaxed) == 1;
     *created = total;
     since.retain(|id, start| {
         let pending = waiting.contains(id);
@@ -648,6 +768,52 @@ fn trace(
     if !waiting.is_empty() {
         println!("pipeline_pending frame={frame} waiting={} total={total}", waiting.len());
     }
+}
+
+/// Every render pipeline's descriptor as a set of comparable lines, by label.
+#[derive(Default)]
+struct Prints(HashMap<String, Vec<Vec<String>>>);
+
+impl Prints {
+    /// Records `print`; with `report`, describes how it differs from the
+    /// nearest earlier pipeline of the same label (`-` only there, `+` only
+    /// here): what a pipeline built after the warm-up has that none before had.
+    fn nearest(&mut self, label: String, print: Vec<String>, report: bool) -> Option<String> {
+        let earlier = self.0.entry(label).or_default();
+        let diff = report.then(|| {
+            let best = earlier.iter().min_by_key(|e| e.iter().filter(|l| !print.contains(l)).count() + print.iter().filter(|l| !e.contains(l)).count());
+            best.map_or_else(|| "nearest=none".to_string(), |best| {
+                let gone = best.iter().filter(|l| !print.contains(l)).map(|l| format!("-{l}"));
+                let added = print.iter().filter(|l| !best.contains(l)).map(|l| format!("+{l}"));
+                gone.chain(added).collect::<Vec<_>>().join(" ")
+            })
+        });
+        earlier.push(print);
+        diff
+    }
+}
+
+/// A render pipeline descriptor as lines: shader defs, vertex buffers,
+/// primitive, depth, multisample, targets and bind group layouts.
+fn fingerprint(d: &bevy::render::render_resource::RenderPipelineDescriptor) -> Vec<String> {
+    let def = |d: &ShaderDefVal| match d {
+        ShaderDefVal::Bool(n, v) => format!("{n}={v}"),
+        ShaderDefVal::Int(n, v) => format!("{n}={v}"),
+        ShaderDefVal::UInt(n, v) => format!("{n}={v}"),
+    };
+    let mut lines: Vec<String> = d.vertex.shader_defs.iter().map(|x| format!("vdef:{}", def(x))).collect();
+    lines.extend(d.fragment.iter().flat_map(|f| f.shader_defs.iter().map(|x| format!("fdef:{}", def(x)))));
+    lines.push(format!("vshader:{:?}", d.vertex.shader.id()));
+    lines.extend(d.fragment.iter().map(|f| format!("fshader:{:?}", f.shader.id())));
+    for (i, b) in d.vertex.buffers.iter().enumerate() {
+        lines.push(format!("vbuf{i}:stride={}:{:?}", b.array_stride, b.attributes.iter().map(|a| (a.shader_location, a.format)).collect::<Vec<_>>()));
+    }
+    lines.push(format!("primitive:{:?}", d.primitive).replace(' ', ""));
+    lines.push(format!("depth:{:?}", d.depth_stencil).replace(' ', ""));
+    lines.push(format!("multisample:{:?}", d.multisample).replace(' ', ""));
+    lines.extend(d.fragment.iter().flat_map(|f| f.targets.iter().map(|t| format!("target:{t:?}").replace(' ', ""))));
+    lines.extend(d.layout.iter().enumerate().map(|(i, l)| format!("layout{i}:{}:{}", l.label, l.entries.len())));
+    lines
 }
 
 const KEYS: [&str; 12] = ["DITHER", "PREPASS", "SHADOW", "MAY_DISCARD", "BLEND", "OIT", "SKINNED", "MORPH", "MULTISAMPLED", "ALPHA", "DEFERRED", "MOTION"];
