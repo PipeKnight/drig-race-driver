@@ -483,6 +483,7 @@ used by the flashback path (0xDB4FE4) are in FLASHBACK.md 2.
   the terminal session; between the rest moment and the replay no replay camera is shown, so the
   difference is not visible.
 - Terminal window (round 4) [D]: the silent StateInstantReplay enter 0x596A40 zeroes the rewind
+  (P+0xA20, the engine's rewind amount at engine+0xA10 with the engine at P+0x10; F1416)
   and posts UpdateMessage_ReplayState; its handler 0x63EBC0 sets the window END to the replay's
   start Te (0x91CA80, amount 0) and START to max(W − 10 s [0xDB4FE4], oldest frame) (0x91CC00),
   where W is the crash time stored at P+0xA18 by 0x59D870, and saves W − 10, Te and W in

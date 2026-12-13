@@ -1855,9 +1855,15 @@ give. Not heard (muted).
   control changed. A pause, freeze or failure while the player's engine was already silent
   (speed 0) left every opponent engine on its last control. The change key now includes the
   opponents' audibility (`pushed_key`).
-- Unresolved: the silent flag (+0x2D) of 0x596A40 zeroes [[ctx+0x90]+0x2200]+0xA20; no reader of
-  that field was found (36 displacement-0xA20 instructions, none clearly on the replay
-  controller). Whether "silent" mutes any voice in the original is open (backlog row 271). 0x57B500, another reader of the controller's +0x9FC beside 0x4430C0, sets the controller's mode for a
+- The silent flag (+0x2D) of StateInstantReplay mutes nothing [D static, F1416]. Its enter
+  0x596A40 zeroes P+0xA20 (P = [ctx+0x90]+0x2200), which is the replay engine's rewind amount:
+  the replay-state handler 0x63EBC0 works on the engine at P+0x10, and its call 0x923C70(mode 1)
+  passes engine+0xA10 to `replay_engine_begin_window` 0x91CA80. StateInstantReplayRewind's enter
+  0x596C90 writes the same field (10 s, or the terminal variants' longer amounts). A silent
+  replay therefore starts at the current moment without a rewind step, and its enter posts
+  UpdateMessage_ReplayState itself. Only the state's load 0x57B1B0 (writes) and enter 0x596A40
+  (one compare) touch +0x2D among its methods (vtable around 0xCD8AC4). The crash replay's sound
+  follows the ordinary replay level (0x4430C0) [I: "silent" names the missing rewind sweep]. 0x57B500, another reader of the controller's +0x9FC beside 0x4430C0, sets the controller's mode for a
   non-terminal replay state and is otherwise unnamed [D].
 - Tests: `a_window_without_a_loop_link_pauses_at_its_end` (player),
   `the_terminal_damage_replay_pauses_at_its_end_and_falls_silent` (no game data: a wreck session
@@ -3327,8 +3333,30 @@ name matches, and stops its voice at once (fade 0, mech_audio_stop 0xA23350) or 
 returns whether a slot was found. The two monophonic slots are not searched. The port's
 `hud_audio::Player::stop` does the same (F1415, row 275). `Player::stop_looped` ends every
 looped voice in any slot; the race HUD sends it once when the race stops (`Listening::stopped`)
-or a replay starts, as the other looping race voices do (§29) [I: the original's per-voice
-stop-on-state-change flag, voice +0x770, has no reader found; backlog row 285].
+or a replay starts, as the other looping race voices do (§29).
+
+**Stop flag [D static, F1416].** The HUD play call 0x43E770(buf, flag, restart) stores
+`flag` in the slot's byte +0x770. `race_effect` (0x440E10, stdcall `(name, flag, restart, f)`)
+passes its second argument through, and `play_ui_sample` (0x470A60) passes its third.
+- Reader: 0x4200C0 (thiscall on the HUD manager) walks the 20 polyphonic slots and stops every
+  voice whose +0x770 byte is set, at once (mech_audio_stop 0xA23350). Nothing else reads +0x770.
+- 0x4200C0 runs from two places, both of which also set the audio manager's in-race flags
+  (+0x2484D, +0x34D5F, +0x2951E, +0x29468, +0x26370 = 1, +0x1A6FC = 0) and call 0x4112E0:
+  0x420280 (thunk 0x470EA0), called when the race intro hands over to the in-game cameras
+  (0x58BAF0) and when the drift cinematic camera is torn down (0x598180); and the message
+  handler 0x424B90, which the audio message collector 0x44C670 subscribes through 0x6D7070 to
+  `BeginStartLightSequence` (name getter 0x468E90 → 0xCB1110).
+- Flag 1 is passed by the race-intro camera samples (0x5977B0 at 0x59797A, 0x597AAC, 0x597C10;
+  `race_intro_start_look` 0x597EB3, `raceintro_cam_move_slow`), the intro cue handler
+  (0x59C01A in 0x59BE60) and the results counter loop (`fe_counter_tick` 0x49E4EE passes the
+  counter's loop byte +0x17D); 0x486E85 passes a data-driven byte (+0x71 of its object). Of 110
+  `play_ui_sample` calls 70 pass 0 and 30 were not resolved; every menu, light, drift, overlay
+  and whoosh effect the port plays passes 0.
+- [I] The flag means "this sound belongs to the race intro": the intro's sweeps and cues are cut
+  when the cameras hand over or the start lights begin, however far they have played.
+- Port: none of the flagged sounds is ported (backlog rows 214, 224), so nothing in the port
+  needs the flag yet. A port of the intro samples sets it and stops the flagged voices on those
+  two events through the shared `hud_audio::Player`.
 
 **Data [V: FEMappings, CMSamples bank `audiohud`, 40 kHz].**
 
