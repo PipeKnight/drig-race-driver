@@ -188,7 +188,7 @@ when something touches it, as any asleep body).
   **scale is the constant 1.0** (0x3F800000) [D]. Distances are therefore plain world metres.
 - **A725D0**(1, scale, &point) → **AD7D60**: world +0x7D4 = enable, +0x7E0 = point, +0x7F0 =
   scale, forwarded to every frame receiver (+0x11C enable, +0x120 point, +0x130 scale); **AD8480**
-  forwards them again each tick.
+  passes the stored values once to the managers it creates (section 9).
 - Ordering: the port samples the player body from the committed world before each tick (the
   original's 5C6B90 runs in the per-frame update; its position relative to the physics step was not
   pinned down [I]).
@@ -203,8 +203,9 @@ wheels have FLT_MAX and never park.
 whose byte +0xC is set or whose second body (+8) is 0 (a static or one-body contact; a pile resting
 on the road always has one). Per body, in island order: B0FE60 (asleep count), then B106E0 (outside
 count). After the loop: all asleep → status 1; else all outside → status 2; else solve. Over-capacity
-islands take a second branch (skipping contacts with +0xD and bodies with +0x414) that the port does
-not have: it pauses beyond island capacity as before.
+islands take a second branch (skipping contacts with +0xD and bodies with +0x414, marked by the
+focus freeze B24EF0, section 9) that the port does not have: it pauses beyond island capacity as
+before.
 
 **AD8130, status 2 → B24DF0** [D]: per island body B0F2F0(−2): unlink from the active list, +0x400 =
 −1, +0x413 = 1, push at the head of the manager's parked list (+0x4C; links +0x308 next, +0x30C
@@ -252,13 +253,89 @@ with zero linear velocity and spin 0.02-0.04 rad/s, below the 0.3 thresholds, an
 moved 0.0001 m in 20 ticks, then tipped over (spin up to 3.3 rad/s) and landed 0.21 m lower after
 about 100 ticks. That is a supported body tipping, not a piece in the air.
 
+## 9. Focus freeze of over-limit islands (row 286)
+
+Static reading of the master project's decompiles (B7C010, B77BF0, AD7D60, AD8480, AD8BA0,
+AD6C40, B24EF0, B24C60, B24C90, B7B850) and a byte scan of .text for stores to +0x11C [D].
+
+**Who sets the manager's +0x11C** [D]:
+- The solve manager (vtable D42654) has three methods for it. Slot +0xC **B7C010** stores the
+  enable byte at +0x11C, the point at +0x120 and the scale at +0x130. Slot +0x14 **B7C000** returns
+  the byte; slot +0x10 **B7BFF0** returns a pointer to the point. Slot +8 **B77BF0** (the reset)
+  clears the byte and zeroes the point.
+- No other physics code stores to +0x11C. The scan's other hits are other classes' fields (B08xxx,
+  B09xxx, B18E70 at B19436, B81870, B8232E).
+- B7C010's only callers are **AD7D60** (the world's set_park, section 8), which forwards its
+  arguments to every manager, and **AD8480**, which creates the managers and passes them the
+  world's stored +0x7D4/+0x7E0/+0x7F0 once at AD8A1E (not each tick; section 8 said otherwise
+  before this entry).
+- The world constructor **AD8BA0** starts with +0x7D4 = 0 and +0x7F0 = 1.0.
+- AD7D60 is reached from **A725D0** ← **5C6B90** at 5C6D2B with enable 1, every frame of a race
+  with a loaded level (section 8).
+
+So +0x11C is the parking enable of section 8, under another name, and it is **on in every race
+frame**: the point is the player car body's position, the scale 1.0. The focus branch is live in
+races, not only in props-heavy scenes.
+
+**Where the freeze runs: AD6C40, not B7B850** [D]. After building and numbering the islands, the
+grouping step AD6C40 reads the enable from the first manager (vtable +0x14) and, when it is set,
+the point (vtable +0x10). For each new island (call sites AD6ED5, single worker, and AD6FF9, the
+multi-worker branch) it calls **B24EF0**(island, manager +0x68 body limit, manager +0x6C item
+limit, &point) before **B24C90** numbers the island.
+
+**B24EF0, freeze farthest** [D]:
+1. Clears the island's byte +0x2D. It does nothing more unless the island's body count (+0x20)
+   or item count (+0x24, contacts and joints of the island list) is over its limit and the body
+   count is below 10000 (the size of the static key buffer at F45BF8, 8 bytes per body).
+2. Sets +0x2D, clears every item's byte +0xD and every body's byte +0x414.
+3. Key per body: the squared distance from the point to the body position *(+0x334), unscaled
+   (the scale is not read). A body with a joint (list +0x320 or +0x324 not empty) gets key 0.
+4. qsort with comparator **B24C60**: descending key, farthest first. Equal keys have no defined
+   order (MSVC qsort is not stable).
+5. Loop: return when bodies ≤ limit and items ≤ limit. Otherwise take the next min(20, left)
+   bodies in that order: zero the linear (+0x220) and angular (+0x210) velocity and set +0x414.
+   Then every item not yet marked whose body A (+4) is frozen, or whose body B (+8) exists, is not
+   fixed (+0xC clear) and is frozen, gets +0xD = 1, its virtual +0xC, and leaves the item count.
+   For a contact (vtable D3D434) that virtual is **B0F0A0**: it zeroes the previous impulse +0x3C
+   (as for an over-limit island). For the joint (vtable D3ADFC) slot +0xC is **5A42B0**, a bare
+   `ret` shared with unrelated classes: a dropped joint keeps its state.
+
+**B24C90** numbers the bodies (+0x404) and skips those with +0x414 when the island's +0x2D is set
+(B24CA1..B24CB6), then sets the items' solver indices.
+
+**B7B850, second branch** [D]: taken when +0x11C is set and the island's totals are over the
+limits. It skips items with +0xD (returns status 1 if the rest still exceed +0x6C) and bodies with
++0x414 (status 1 if they exceed +0x68). The rest is the first branch: pools, the status 2 park
+test over the included contacts and bodies only, the status 1 test, and the solve. Frozen bodies
+are not integrated and their sleep timers do not advance.
+
+Interpretation [I]:
+- In an over-limit island, the farthest bodies hang still for the frame, wherever they are (in
+  the air too), and the island is solved without them. B24EF0 runs again for every new island
+  each frame, so the set is chosen anew each frame: a body stays frozen while the island stays
+  over the limit and it stays among the farthest.
+- A frozen racing car stops dead with zero velocity. The player car is close to key 0, and
+  bodies with joints have key 0, so they are frozen last.
+- Since the enable is on in every race, the original never sleeps an over-limit island for
+  capacity in a race (the AUTHORED car exemption of RUNTIME_LIMITS_AUDIT.md 2.2 assumed it might).
+  Status 1 still follows when the frozen set cannot bring the island under the limits, or on a
+  row overflow (3000 DOF rows).
+- An island of 10000 bodies or more skips B24EF0 and keeps the flags of an earlier frame; out of
+  reach of any race.
+
+**Port** (not done; FIDELITY_BACKLOG.md row 286, patch sketch in the log entry): the port has
+neither the freeze nor the second branch. `grouped_physical_frame::calculate_impl` puts an island
+over 200 bodies or 1000 contacts to sleep (status 1) unless it holds a car (AUTHORED), and its
+park enable is on only in worlds with dynamic props (row 365). The port's item limit counts
+contacts only, the original's counts contacts and joints (row 364).
+
 ## Open
 
 - **7D75F0**, called by 5C6B90 with the same point and scale and 1000.0: the entity manager's
   distance reset of broken entities. An entity whose origin (+0x70) is at least 1000 m from the
   player and none of whose pieces is within 1000 (s²d² < 1000, the parameter unsquared) is reset
   (7D6760(1,1)). Not ported.
-- B7B850's over-capacity parking branch (section 8).
+- The port of the focus freeze (section 9, FIDELITY_BACKLOG.md row 286).
 - The role of B15280 on shape +0x184 (pair cache removal) and B187D0.
 - B692B0 creates bodies and sleeps them immediately; owner unidentified.
 - The per-tick whole-world copies in grid-world (section 6): removed in F546 (PERFORMANCE.md).

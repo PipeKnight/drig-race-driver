@@ -47,7 +47,7 @@ The verdicts are from static analysis of grid.exe. Only addresses and one-line i
 
 | Port limit | Port location | Original value | Original address | Original behaviour when full | Confidence |
 |---|---|---|---|---|---|
-| 16 bodies per world | `contact_groups.rs:75`; also per group in `impact_frame.rs:91`, `impact_step.rs:76`, `contact_rows.rs:164` | **No per-world solver cap.** Per island (contact group): **200 bodies, 1000 constraints, 3000 DOF rows**, set by the game; engine defaults 1000/1000/6000. Global rigid-body pool 1000. | config write 5F5F4B..5F5F57; world+788 → AD8480 → solve manager B7A9E0/B77360 (+68/+6C/+70); check B7B850 | The island is **skipped that step**: status 1 before preparation, no integration, each contact's virtual +0C called. If the manager focus flag +11C is set, B24EF0 first freezes the bodies farthest from the focus point in batches of 20 until the island fits. | [V] values (code + [Live] world+788 = 200/1000/3000); [I] whether +11C is on in a race |
+| 16 bodies per world | `contact_groups.rs:75`; also per group in `impact_frame.rs:91`, `impact_step.rs:76`, `contact_rows.rs:164` | **No per-world solver cap.** Per island (contact group): **200 bodies, 1000 constraints, 3000 DOF rows**, set by the game; engine defaults 1000/1000/6000. Global rigid-body pool 1000. | config write 5F5F4B..5F5F57; world+788 → AD8480 → solve manager B7A9E0/B77360 (+68/+6C/+70); check B7B850 | The island is **skipped that step**: status 1 before preparation, no integration, each contact's virtual +0C called. The manager focus flag +11C is set in every race frame (the parking enable, BODY_SLEEPING.md section 9), so the grouping step AD6C40 first freezes the bodies farthest from the player (B24EF0) in batches of 20 until the island fits, and B7B850 solves the rest. | [V] values (code + [Live] world+788 = 200/1000/3000); [D] +11C on in races |
 | Island layout in a race | — | 12 islands, largest 1 body, at the start grid; island-assignment capacity 1000 | world+58, +5C, +7FC | Islands beyond 1000 are not assigned that step | [Live] snapshot; [V] AD6C40 |
 | No 16-entry array or bitmask | — | Per-island arrays are sized from the manager limits (`cap<<5`, `cap<<6`, `cap*0xC0`) | B7A9E0 | — | [V] |
 | `MAX_WORLD_CONTACTS` 256 | `lib.rs:421` | 1000 per island; global maxContacts 10000, maxBroadPhaseCollisions 10000 | 5F5E6D.., mgr+6C | Per island as above. Global pools: consumer not traced. | [V] values |
@@ -113,8 +113,11 @@ budget below that. Static reading of the master project's decompiles [D]:
 - **B15E70** adds an external contact and drops it at 1000.
 - **B7B850** (island frame): more bodies than manager +0x68 (200) or constraints than +0x6C
   (1000) returns status 1 before preparation; a row overflow in **B7ACC0** (3000 DOF rows,
-  +0x70) also returns 1. With the manager focus flag +0x11C set, a second branch first freezes
-  the bodies farthest from the focus point (**B24EF0**) until the island fits.
+  +0x70) also returns 1. With the manager focus flag +0x11C set, a second branch solves the
+  island without the bodies and items the grouping step AD6C40 froze for it (**B24EF0**: the
+  bodies farthest from the focus point, 20 at a time, until the island fits). +0x11C is the
+  parking enable and is set in every race frame, with the player car as the point
+  (BODY_SLEEPING.md section 9, row 286).
 - **AD8130** sleeps a status-1 island (B24D70) and parks a status-2 one (B24DF0).
 
 Before row 15 the multi-car pool was a fixed `clamp(24n, 64, 256)` slots for the whole world
@@ -132,13 +135,14 @@ The port since row 15:
   a car over the body or contact limit returns status 1 unsolved (`impact_frame::over_limit`)
   and sleeps; its row capacity is min(manager capacity, 3000), so a row overflow sleeps it too.
 - **AUTHORED:** an island with a car (a body with +0x3B4 = FLT_MAX) is solved over the limits.
-  The original would sleep the whole island, or with +0x11C freeze its farthest bodies; freezing
-  racing cars would be a visible defect, and whether +0x11C is set in a race is unknown.
+  The original sets +0x11C in every race, so it freezes the island's farthest bodies (cars
+  included, the player last) and never sleeps the island for capacity (BODY_SLEEPING.md
+  section 9); the port keeps solving such an island whole until row 286 is ported.
   `MultiRuntime::pool` counts such islands; `grid-opponent-race` prints
   `contact_pool peak=… ticks_grown=… islands_over_limit=…` (the largest pool, the ticks that grew it past the former budget, and the over-limit car islands).
 - Not ported: the per-pair capacity stays 16 for car hull pairs (original 20), the arena is not
-  divided among workers, external contacts have no 1000 limit (the port has 4 per car), and
-  the B24EF0 freeze-farthest branch.
+  divided among workers, external contacts have no 1000 limit (the port has 4 per car), the
+  B24EF0 freeze-farthest branch (row 286), and joints in the island item count (row 364).
 
 Measured (release, rustc 1.99.0, `grid-opponent-race`) [V]: the row 31 first-corner matrix (13
 routes x 10/11/12 cars x seeds 0-5, 2000 ticks, the last car excluded as reference; 234 runs)
