@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1420](F1420.md) | 2026-12-13 | Free C: by retiring four finished worktrees |
 | [F1419](F1419.md) | 2026-12-12 | Row 15: contact arena and island limits |
 | [F1418](F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
 | [F1417](F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
