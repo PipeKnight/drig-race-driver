@@ -20,14 +20,18 @@ the model-frame matrix of 0x9AE3A0; from header version CM02), and per view the
 record +0x00..+0x14F (orientation +0x0, eye +0x10, FOV +0x30) and the object
 +0x190 (heave) and +0x220..+0x23F (spin blend, held forward).
 
-`sample` (header CS01) writes one row every PERIOD_MS of wall time whether or
+`sample` (header CS01, CS02 since row 332) writes one row every PERIOD_MS of wall time whether or
 not anything changed, for a car standing still, whose physical block may not
 change at all (F1376): QPC seconds, world +0x7C4 (8), car +0x10 (0x40), car
 +0x1640 (16: speed +0x1648), car +0x1880 (0x20: torque factor +0x1888, engine
 speed +0x1894) and physical +0x1D0 (0x60), then per view of the scan (as in
 `capture`; a `#view` header line each) the record +0x00..+0x1AF: orientation
 quaternion +0x00, eye +0x10, FOV +0x30 and, for the head-cam, the body and head
-spring states +0x110..+0x1AF.
+spring states +0x110..+0x1AF. From header CS02 each row ends with four more
+columns: the input block car +0xE00..+0xE5F (throttle +0xE1C, brake +0xE20,
+steering +0xE30, handbrake byte +0xE38), car +0xD230 (16: state +0xD234), car
++0x2260 (0x20: controls disabled +0x226C) and the four wheel records' +0x100..+0x10F
+(spin +0x104) in order, for how a car is held in the start countdown (row 332).
 
 The process is opened with PROCESS_QUERY_INFORMATION | PROCESS_VM_READ only
 (VirtualQueryEx needs the first), after the identity checks of
@@ -261,7 +265,7 @@ def sample(session, scan_path, seconds, period_ms, out):
     start = time.perf_counter()
     rows = 0
     with open(out, "x", encoding="ascii") as f:
-        f.write(f"#CS01\tpid={s['Pid']}\tcar={car:x}\tphysical={physical:x}\tworld={world:x}\tperiod_ms={period_ms}\n")
+        f.write(f"#CS02\tpid={s['Pid']}\tcar={car:x}\tphysical={physical:x}\tworld={world:x}\tperiod_ms={period_ms}\n")
         for kind, obj, record in views:
             f.write(f"#view\t{kind}\t{obj:x}\t{record:x}\n")
         while rows < 250000:
@@ -276,6 +280,8 @@ def sample(session, scan_path, seconds, period_ms, out):
             parts = [read(world + 0x7C4, 8), read(car + 0x10, 0x40), read(car + 0x1640, 16),
                      read(car + 0x1880, 0x20), read(physical + 0x1D0, 0x60)]
             parts += [read(record, 0x1B0) for _, _, record in views]
+            parts += [read(car + 0xE00, 0x60), read(car + 0xD230, 16), read(car + 0x2260, 0x20),
+                      b"".join(read(car + 0x1990 + i * 0x150 + 0x100, 16) for i in range(4))]
             f.write(f"{t:.6f}\t" + "\t".join(x.hex() for x in parts) + "\n")
             rows += 1
     print(json.dumps({"rows": rows, "out": out}))

@@ -59,11 +59,29 @@ spent the first second of every launch cranking it. The original idles on the gr
 - Engine sound is no longer muted during the countdown (it idles/revs); still muted
   after the finish.
 
-**Authored, not recovered**: the handbrake hold is our grid-hold policy. The original
-race-state field D234 (`!= 7` sets 226C "controls disabled") forces throttle 0 and full
-brakes in reconstructed controls and zeroes sub-idle RPM, so it cannot be what lets the
-player rev on the original grid; how the original holds cars during its countdown is
-still unknown (D234 is written through a sub-object pointer; no direct store found).
+**Matches the original's countdown hold** (row 332, live capture of the research copy;
+Race Day, Supra on Okutama, `capture_grid_camera.py sample` CS02 at 2 ms, two runs
+local/orig-cap/h3.tsv and h4.tsv) [V]:
+
+- The published handbrake byte +E38 is 1 from Restart Race until GO, whatever the player
+  presses, and drops to 0 on the frame the car launches.
+- Throttle passes through (+E1C/+E3C 1.0 while the key is held).
+- The published brake +E20/+E40 is 1 from 0.3 s after the restart until the player's
+  first throttle press, then 0 for the rest of the countdown, also between presses.
+- Race state +D234 stays 7 and controls-disabled +0x226C stays 0 in the countdown, so
+  that field is not the hold.
+- The driven wheels' spin (+0x104) stays exactly 0 while the engine revs to the limiter
+  (Supra about 825 rad/s); the car creeps at most 0.03 m/s. At GO the rear wheels jump
+  to 63 rad/s (wheelspin launch).
+
+The port's hold (handbrake on, throttle passed through, clutch engaged with the
+handbrake) gives the same published controls while revving. The one difference is the
+published brake of 1 before the first throttle press, which the port leaves at 0. It
+does not matter at a standstill with the handbrake on, and the port must not copy it as
+a foot-brake input (see below). The writer of +E38 in the countdown is not yet located.
+Race state D234 (`!= 7` sets 226C "controls disabled") forces throttle 0 and full brakes
+in reconstructed controls and zeroes sub-idle RPM; the capture confirms it is not used
+for the countdown.
 Holding with the foot brake is wrong here: with zero throttle the keyboard preference
 1972 selects reverse at rest (24 m reverse in 3 s).
 

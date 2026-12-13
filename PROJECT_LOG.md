@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1432](log/F1432.md) | 2026-12-13 | Row 332: the original's countdown hold and the held-rev body roll |
 | [F1431](log/F1431.md) | 2026-12-13 | grid-tools CPU-time test no longer flakes under load; the original's standing tremble and Drift GP results scene captured |
 | [F1430](log/F1430.md) | 2026-12-13 | Cockpit camera at a standstill, original against port (row 160) |
 | [F1429](log/F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1375](log/F1375.md) | 2026-12-11 | Phone bundle P: fast-filter halves, present-stall counter, bundle lists, ASTC decision |
 | [F1374](log/F1374.md) | 2026-12-12 | C: full at night: build dirs evicted to free space |
 | [F1373](log/F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
-| [F1372](log/F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
