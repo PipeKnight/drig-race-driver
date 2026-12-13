@@ -3325,7 +3325,10 @@ front end ([mgr+0x29064] != 0) and `low_<name>` otherwise, retrying with the oth
 effect is missing. 0x4282B0 walks the 20 polyphonic HUD slots, takes the first one whose effect
 name matches, and stops its voice at once (fade 0, mech_audio_stop 0xA23350) or fades it; it
 returns whether a slot was found. The two monophonic slots are not searched. The port's
-`hud_audio::Player` has no stop yet.
+`hud_audio::Player::stop` does the same (F1415, row 275). `Player::stop_looped` ends every
+looped voice in any slot; the race HUD sends it once when the race stops (`Listening::stopped`)
+or a replay starts, as the other looping race voices do (§29) [I: the original's per-voice
+stop-on-state-change flag, voice +0x770, has no reader found; backlog row 285].
 
 **Data [V: FEMappings, CMSamples bank `audiohud`, 40 kHz].**
 

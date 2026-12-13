@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1415](F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
 | [F1414](F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |
 | [F1413](F1413.md) | 2026-12-12 | L40: tree cards sample their atlases at the original's -1 mip bias; alpha to coverage rejected by eye |
 | [F1412](F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |

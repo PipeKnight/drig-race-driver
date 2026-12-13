@@ -22,15 +22,25 @@ use std::{
 
 const RATE: u32 = grid_tools::engine_audio::RATE;
 
+/// What the HUD voices are told, in order.
+enum Message {
+    Play(Cue),
+    /// End every looped voice (`Player::stop_looped`, row 275).
+    StopLoops,
+}
+
 /// The HUD voice queue and its group level, shared by every caller.
 #[derive(Resource, Clone)]
 pub(crate) struct HudSink {
-    cues: Sender<Cue>,
+    cues: Sender<Message>,
     group_db: Arc<AtomicU32>,
 }
 impl HudSink {
     pub(crate) fn play(&self, cue: Cue) {
-        let _ = self.cues.send(cue);
+        let _ = self.cues.send(Message::Play(cue));
+    }
+    fn stop_loops(&self) {
+        let _ = self.cues.send(Message::StopLoops);
     }
     fn level(&self, db: f32) {
         self.group_db.store(db.to_bits(), Ordering::Relaxed);
@@ -87,17 +97,19 @@ pub(crate) struct HudSound {
     countdown: Option<f64>,
     green: bool,
     flash: Option<usize>,
+    /// The race was stopped or replayed last frame (`loops_end`).
+    quiet: bool,
 }
 
 #[derive(Asset, TypePath)]
 pub(crate) struct HudSource {
     bank: Arc<Bank>,
-    cues: std::sync::Mutex<Option<Receiver<Cue>>>,
+    cues: std::sync::Mutex<Option<Receiver<Message>>>,
     group_db: Arc<AtomicU32>,
 }
 pub(crate) struct Decoder {
     player: Player,
-    cues: Option<Receiver<Cue>>,
+    cues: Option<Receiver<Message>>,
     group_db: Arc<AtomicU32>,
     frame: [f32; 2],
     channel: usize,
@@ -109,8 +121,15 @@ impl Iterator for Decoder {
         if self.channel == 0 {
             if self.count.is_multiple_of(64) {
                 if let Some(cues) = &self.cues {
-                    while let Ok(cue) = cues.try_recv() {
-                        self.player.play(cue);
+                    while let Ok(message) = cues.try_recv() {
+                        match message {
+                            Message::Play(cue) => {
+                                self.player.play(cue);
+                            }
+                            Message::StopLoops => {
+                                self.player.stop_looped();
+                            }
+                        }
                     }
                 }
                 self.player.group_db = f32::from_bits(self.group_db.load(Ordering::Relaxed));
@@ -164,6 +183,7 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<
         countdown: None,
         green: false,
         flash: None,
+        quiet: false,
     })
     .add_systems(Update, (update.in_set(super::engine_sound::Hear), loading_sounds));
     super::engine_sound::order_hearing(app);
@@ -255,6 +275,16 @@ fn loading_sounds(sink: Res<HudSink>, fade: Option<Res<crate::transition::Fade>>
     }
 }
 
+/// Whether the race HUD's looped voices end this frame: when the race stops
+/// (`Listening::stopped`: finished, wrecked or retired) or a replay starts,
+/// as every other looping race voice does (row 95). Once per edge, so a
+/// loop the results scene starts afterwards plays until its own stop.
+fn loops_end(was: &mut bool, quiet: bool) -> bool {
+    let edge = quiet && !*was;
+    *was = quiet;
+    edge
+}
+
 fn sink(app: &mut App, bank: Arc<Bank>, cues: &'static str) {
     let (sender, receiver) = channel();
     let group_db = Arc::new(AtomicU32::new(audio_mix::SILENT.to_bits()));
@@ -287,8 +317,13 @@ fn update(
     (start, presentation): (Option<Res<super::StartSequence>>, Option<Res<super::race_start::Presentation>>),
     drift: Option<ResMut<super::drift_event::DriftEvent>>,
     flashback: Option<Res<super::flashback::Flashback>>,
+    driving: Option<Res<super::Driving>>,
 ) {
     use grid_tools::time_trial::Phase;
+    let quiet = listening.replay_session().is_some() || driving.is_some_and(|d| listening.stopped(&d));
+    if loops_end(&mut sound.quiet, quiet) {
+        sink.stop_loops();
+    }
     // HUD group: the mode term (Paused keeps 0 for HUD), camera and Effects trim.
     let modes = listening.modes();
     let level = sound.table.as_ref().map_or(-9., |t| {
@@ -356,6 +391,56 @@ fn update(
 mod tests {
     use super::*;
     use crate::pause_menu::Nav;
+
+    #[test]
+    fn looped_voices_end_once_when_the_race_stops_or_replays() {
+        let mut was = false;
+        let ends: Vec<bool> = [false, true, true, false, true].iter().map(|&q| loops_end(&mut was, q)).collect();
+        assert_eq!(ends, [false, true, false, false, true]);
+    }
+
+    /// The decoder ends a looped HUD voice on `StopLoops` and keeps the
+    /// one-shots (row 275); without it the loop would play forever.
+    #[test]
+    fn a_stop_message_silences_the_looped_hud_voices() {
+        use grid_tools::hud_audio::{Effect, Sound};
+        let effect = |sample| Effect {
+            samples: vec![sample],
+            volume_db: 0.,
+            pitch: 1.,
+            monophonic: false,
+        };
+        let bank = Arc::new(Bank {
+            sounds: vec![Sound {
+                pcm: vec![0.5; 100].into(),
+                channels: 1,
+                rate: RATE,
+                looped: true,
+            }],
+            effects: std::collections::HashMap::from([("low_drift_score_up".to_owned(), effect(0))]),
+            front_end: false,
+        });
+        let (sender, receiver) = channel();
+        let sink = HudSink {
+            cues: sender,
+            group_db: Arc::new(AtomicU32::new(0f32.to_bits())),
+        };
+        let source = HudSource {
+            bank,
+            cues: std::sync::Mutex::new(Some(receiver)),
+            group_db: sink.group_db.clone(),
+        };
+        let mut decoder = source.decoder();
+        let peak = |decoder: &mut <HudSource as Decodable>::Decoder, n: usize| {
+            (0..n).filter_map(|_| decoder.next()).fold(0f32, |m, v| m.max(v.abs()))
+        };
+        sink.play(Cue::DriftScoreUp);
+        assert!(peak(&mut decoder, 4096) > 0.1, "the loop plays past its 100 frames");
+        sink.stop_loops();
+        // The decoder reads its queue every 64 frames.
+        peak(&mut decoder, 256);
+        assert_eq!(peak(&mut decoder, 4096), 0.);
+    }
 
     #[test]
     fn the_loading_overlay_sounds_on_its_edges_only() {

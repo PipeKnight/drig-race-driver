@@ -425,6 +425,41 @@ impl Player {
         true
     }
 
+    /// Stop by name (0x429570 → 0x4282B0): the first of the 20 polyphonic
+    /// slots that last started `cue`'s effect stops at once (fade 0); the
+    /// monophonic slots are not searched. Returns whether a slot matched.
+    /// This is how the original ends a looped effect (bank flag 0x10), e.g.
+    /// the drift counter's tick loop (0x49E510).
+    pub fn stop(&mut self, cue: Cue) -> bool {
+        let name = cue.name();
+        let Some(id) = self.names.iter().position(|n| *n == name) else {
+            return false;
+        };
+        match self.slots.iter_mut().find(|s| s.effect == Some(id as u32)) {
+            Some(slot) => {
+                slot.sound = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Port: end every looped voice (bank flag 0x10) at once, in any slot,
+    /// when the scene that started them is over; one-shots play out. The
+    /// original's per-voice stop-on-state-change flag (Play's second
+    /// argument, +0x770) has no reader found yet. Returns the voices stopped.
+    pub fn stop_looped(&mut self) -> usize {
+        let bank = &self.bank;
+        let mut stopped = 0;
+        for slot in self.slots.iter_mut().chain(self.mono.iter_mut()) {
+            if slot.sound.is_some_and(|i| bank.sounds[i].looped) {
+                slot.sound = None;
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
     /// Voices still playing.
     pub fn active(&self) -> usize {
         self.slots.iter().chain(&self.mono).filter(|s| s.sound.is_some()).count()
@@ -544,6 +579,35 @@ mod tests {
         assert!(!player.play(Cue::Select));
         assert!(player.play(Cue::UdlrMove) && player.play(Cue::UdlrMove) && player.play(Cue::UdlrMove));
         assert!(player.play(Cue::Select));
+    }
+
+    /// A looped sample plays past its end until a stop (row 275): by name
+    /// (0x4282B0, polyphonic slots only) or every looped voice at once.
+    #[test]
+    fn a_looped_effect_plays_until_it_is_stopped() {
+        let looped = |front_end| {
+            let bank = synthetic(front_end);
+            let mut bank = Arc::into_inner(bank).unwrap();
+            bank.sounds[1].looped = true;
+            Arc::new(bank)
+        };
+        let mut player = Player::new(looped(true), 48_000);
+        assert!(!player.stop(Cue::UdlrMove), "nothing played yet");
+        assert!(player.play(Cue::UdlrMove) && player.play(Cue::Select));
+        for _ in 0..1000 {
+            player.frame();
+        }
+        assert_eq!(player.active(), 1, "the one-shot ended, the loop plays on");
+        assert!(player.frame()[0] != 0.);
+        assert!(player.stop(Cue::UdlrMove));
+        assert_eq!(player.active(), 0);
+        assert_eq!(player.frame(), [0.; 2]);
+        // Every looped voice at once; a one-shot still playing is kept.
+        let mut player = Player::new(looped(false), 48_000);
+        assert!(player.play(Cue::UdlrMove) && player.play(Cue::UdlrMove) && player.play(Cue::Select));
+        assert_eq!(player.stop_looped(), 2);
+        assert_eq!(player.active(), 1);
+        assert_eq!(player.stop_looped(), 0);
     }
 
     #[test]
