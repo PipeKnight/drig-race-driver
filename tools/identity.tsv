@@ -4,7 +4,7 @@
 # tools/prepush.ps1 (full tier) compares against this file. A commit that changes the simulation
 # on purpose updates the hashes here and names the change in its log entry.
 name	args	env	sha256
-solo	1 11200 ai	-	3511c13e4890fc6ed03956354d2cfb4d996290ade03269f451f6ce9e109453d9
-12-car	12 11200 ai	-	c6eef358b1dd7333df251d6db64a5f6fba119a0c426286e01af49cb80f4ee22f
-12-car-df	12 11200 ai	DF+AI	622a482e3f3e70386e710e7be654f2ae8f051a901cb08c04357892ba97e11bd5
-derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	b98f59e51714f2fec35d39801d6da19094548fc8a2a7e9520e30151f7bbbb191
+solo	1 11200 ai	-	c5f161fe90e4519563ec7725e659f093a4b8e849b9d343117d90ac865a556173
+12-car	12 11200 ai	-	edd810d9baa4ed1ae3ec77fc947c3daa4aa25369a081e63ba580d9b863aab305
+12-car-df	12 11200 ai	DF+AI	7394c102a016d66bca71d0ea3dffedcd4e47e94e821503713b380c2c5059580e
+derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	20587a6796fc0daa72283d528886a76b2c0c5eb03b2ce91e7416ad52e588a4e6

@@ -1211,9 +1211,9 @@ pub const START_STATE_AT_LIGHTS: u8 = 0;
 /// Alongside gaps above this are "no car on that side" (0xCBD664 = 2000).
 const ALONGSIDE_EMPTY_GAP: f32 = 2000.;
 const SLIDE_LIFT_MIN_SPEED: f32 = 5.;
-/// Grip input for the speed->distance tables. The AI car-view grip (+0x144)
-/// is not yet traced; the lowest shipped grip is used.
-const TABLE_GRIP: f32 = 2.;
+/// Car state +0x144 after the reset 0x776010, before the first update
+/// fills it from the vehicle (`View::table_grip`).
+const RESET_TABLE_GRIP: f32 = 1.;
 
 impl Parameters {
     pub fn new(
@@ -2700,6 +2700,9 @@ pub struct View {
     /// a lost wheel, an engine failure or a disqualification [V]
     /// ([`crate::source_vehicle::Runtime::not_running`]).
     pub terminal: bool,
+    /// Braking-table grip of the car (0x9AD500), stored by 0x402D20 at car
+    /// state +0x144 every update.
+    pub table_grip: f32,
 }
 
 impl View {
@@ -2726,6 +2729,7 @@ impl View {
             driven: car.driven_wheels(),
             airborne: car.wheels_in_contact() == [false; 4],
             terminal: car.not_running(),
+            table_grip: car.ai_table_grip(),
         }
     }
 }
@@ -2809,6 +2813,10 @@ pub struct Telemetry {
 #[derive(Clone)]
 pub struct AiDriver {
     pub parameters: Parameters,
+    /// Grip input of the speed->distance tables, car state +0x144: 0x402D20
+    /// stores 0x9AD500 of the vehicle there every update
+    /// ([`crate::source_vehicle::Runtime::ai_table_grip`]).
+    table_grip: f32,
     seed: u32,
     random: u32,
     segment: Option<usize>,
@@ -3031,6 +3039,7 @@ impl AiDriver {
         Self {
             look_ahead: parameters.la[0],
             parameters,
+            table_grip: RESET_TABLE_GRIP,
             seed,
             // Callers seed drivers with consecutive numbers. Fed straight into
             // the LCG, those give every car the same first draw and correlated
@@ -3197,6 +3206,11 @@ impl AiDriver {
     /// One AI update; `others` are the positions of the other cars.
     pub fn controls(&mut self, data: &AiData, view: &View, others: &[Other], dt: f32) -> Controls {
         let p = self.parameters.clone();
+        // 0x402D20 refreshes car state +0x144 before the driver runs.
+        if view.table_grip.is_finite() {
+            self.table_grip = view.table_grip;
+        }
+        let table_grip = self.table_grip;
         let position = [view.pose[12], view.pose[13], view.pose[14]];
         let right = [view.pose[0], view.pose[1], view.pose[2]];
         let up = [view.pose[4], view.pose[5], view.pose[6]];
@@ -3383,7 +3397,7 @@ impl AiDriver {
                     || available / closing * speed
                         > (speed / p.brake_on_speed.max(1e-3) * tr.pedal_push
                             + data.braking_distance(
-                                TABLE_GRIP,
+                                table_grip,
                                 speed,
                                 (speed - closing).clamp(0., speed),
                             ))
@@ -4486,7 +4500,7 @@ impl AiDriver {
                 self.lines.active = None;
             }
         } else if line_valid {
-            let b = data.braking_distance(TABLE_GRIP, speed, line_target);
+            let b = data.braking_distance(table_grip, speed, line_target);
             let pedal = if p.brake_on_speed > 0. {
                 speed / p.brake_on_speed
             } else {
@@ -4515,7 +4529,7 @@ impl AiDriver {
                 // and `ratio^24` gives a part pedal that rises as the car
                 // closes on the line (live: 0.012 RMS over 6 699 raw samples,
                 // docs/AI_CHOREOGRAPHER_PORT.md "Redgate", F476).
-                let coast = data.cruise_distance(TABLE_GRIP, speed, line_target);
+                let coast = data.cruise_distance(table_grip, speed, line_target);
                 let ratio = if coast == d {
                     0.
                 } else {
@@ -4991,7 +5005,7 @@ impl AiDriver {
         if check
             && let Some((drift_speed, distance)) = self.drift.line
             && drift_speed < speed
-            && data.braking_distance(TABLE_GRIP, speed, drift_speed) > distance
+            && data.braking_distance(self.table_grip, speed, drift_speed) > distance
         {
             self.drift.fired = false;
             self.drift.timer = DRIFT_RETRY;

@@ -112,6 +112,7 @@ are unchanged.
     = point + offset × lateral). The +0x144 braking-table grip is `0x9AD500(vehicle)` (wheel grip
     × surface × ¼, × an aero/mass term), but the Lacetti's two brake tables (grip 2.0 / 2.2) give
     the same 45.4 m from 57 to 39 m/s, so it does not explain the gap.
+    Ported in [F1433](../log/F1433.md) (`Runtime::ai_table_grip`).
   - **Ported in F454** [V]. 0x7878F0 fills the look-ahead block from the line object's vfunc
     +0x14 (point and lateral at link/fraction) and projects the planned offset on that lateral, so
     the lateral is the line's own lateral; the port uses its interpolated gate normals. With the

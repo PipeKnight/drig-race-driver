@@ -1787,6 +1787,47 @@ impl Runtime {
             f(w + 0xe0) * f(w + 0x104)
         })
     }
+    /// The AI braking-table grip, 0x9AD500 of the vehicle, which 0x402D20
+    /// stores at AI car state +0x144 every update: the mean over the four
+    /// wheels of the wheel-history grip factor 0x98DB40, times the contact
+    /// material's tyre factor (0x998690) and grip (+8) on a wheel with
+    /// contact, scaled by (m·g + D)/(D/(ρ + 0.01) + m·g) with the downforce
+    /// D (+0x1F10) and air density ρ (+0x21C4). The tyre factor is 1, as in
+    /// the wheel grip of the vehicle step (inactive tyre table,
+    /// docs/WHEEL_HISTORY.md). NaN when an input is not finite.
+    pub fn ai_table_grip(&self) -> f32 {
+        let b = &self.state.car.owner.vehicle;
+        let f = |o: usize| f32::from_bits(b[o / 4]);
+        let mut sum = 0f32;
+        for i in 0..4 {
+            let w = 0x1990 + i * 0x150;
+            let history = grid_world::grip_history::factor(grid_world::grip_history::Input {
+                history: [f(w + 0x11c), f(w + 0x120), f(w + 0x124)],
+                scalar_1ffc: f(0x1ffc),
+                scalar_1f24: f(0x1f24),
+                scalar_1fa4: f(0x1fa4),
+                scalar_1fa8: f(0x1fa8),
+                wheel_coordinate_z: f(w + 8),
+                flag_b12: (b[0xb10 / 4] >> 16) & 255 != 0,
+                flag_227c: (b[0x227c / 4] >> (i * 8)) & 255 != 0,
+            });
+            let Ok(mut grip) = history else {
+                return f32::NAN;
+            };
+            match self.surfaces.history(b[(w + 0xc0) / 4]) {
+                Ok(Some(material)) => {
+                    grip = (f64::from(material.speed_grip[2]) * f64::from(grip)) as f32;
+                }
+                Ok(None) => {}
+                Err(_) => return f32::NAN,
+            }
+            sum += grip * 0.25;
+        }
+        let weight = f64::from(f(0x15a0)) * 9.81;
+        let downforce = f64::from(f(0x1f10));
+        (((weight + downforce) / (downforce / (f64::from(f(0x21c4)) + 0.01) + weight))
+            * f64::from(sum)) as f32
+    }
     /// Each wheel's ground contact (0x990FC0: the contact material token
     /// wheel +0xC0 is not 0).
     pub fn wheels_in_contact(&self) -> [bool; 4] {
@@ -2053,6 +2094,32 @@ mod tests {
                         "{stem}"
                     );
                 }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// 0x9AD500 on a settled car: every wheel on the slot's tarmac (grip
+    /// 2.2, docs/SURFACE_MECHANICS.md) with a full grip history and no
+    /// downforce gives 2.2, the live Lacetti +0x144 of F469 (2.18-2.20).
+    #[test]
+    #[ignore = "requires purchased GRID car and route resources"]
+    fn ai_table_grip_of_a_settled_car_is_the_tarmac_grip() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let car = Car::new("lac").unwrap();
+                let mut runtime =
+                    Runtime::load(root, &Route::default(), &car, "slot_01", 200679).unwrap();
+                for _ in 0..200 {
+                    runtime.tick(Controls::default()).unwrap();
+                }
+                assert!(runtime.wheels_in_contact().iter().all(|&c| c));
+                let grip = runtime.ai_table_grip();
+                assert!((grip - 2.2).abs() < 0.005, "{grip}");
             })
             .unwrap()
             .join()
