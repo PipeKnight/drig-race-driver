@@ -54,6 +54,16 @@ process; Android relaunches the activity). From the first frame with a viewer ca
 5. Quiet a third time (the removed ranges re-specialize): the cover lifts. After 900 frames it
    lifts regardless.
 
+A pipeline that can never compile keeps the cache from going quiet, so the warm-up runs to its
+900-frame cap. Before row 350 this happened in every scene without cars (the render smoke, the
+scene viewer): the crowd pair passes (`crowd_pairs.wgsl`) import
+`grid_app::encoded_lamp_attachments`, which was registered only by the car lamp, decal and
+windscreen installers, and their two pipelines stayed waiting for the whole run. Every shader
+that imports that module now registers it itself (`encoded_lamp_owner::register_attachments`).
+Offscreen capture budgets leave out the warm-up time spent within the frame cap
+(`Warmup::bounded`): there the cap, not the clock, bounds the run, while time after the cap
+counts again and a hang that stops frames meets the caller's own deadline.
+
 The main world reads the render world's cache through a shared counter (`count` in
 `RenderSystems::Cleanup`). `GRID_PIPELINE_WARMUP=0` skips the warm-up (comparison runs).
 

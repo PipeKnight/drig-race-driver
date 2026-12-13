@@ -138,6 +138,23 @@ pub(crate) fn install_windscreens(app: &mut App) -> Result<(), Box<dyn std::erro
     install(app, Kind::Windscreen)
 }
 
+/// Registers the `grid_app::encoded_lamp_attachments` import module. Every
+/// shader that imports it calls this from its own install, not only the lamp
+/// replay: a pipeline whose import is missing waits forever (row 350: the
+/// crowd pair passes stayed waiting in scenes without cars, so the pipeline
+/// warm-up never went quiet and always ran to its frame cap). Registering
+/// twice replaces the module with the same source.
+pub(crate) fn register_attachments(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        SHADER.id(),
+        Shader::from_wgsl(
+            include_str!("encoded_lamp_attachments.wgsl"),
+            "grid_encoded_lamp_attachments.wgsl",
+        ),
+    )?;
+    Ok(())
+}
+
 fn install(app: &mut App, kind: Kind) -> Result<(), Box<dyn std::error::Error>> {
     let Some(render) = app.get_sub_app_mut(RenderApp) else {
         println!("lamp_replay_trace install missing RenderApp");
@@ -153,13 +170,7 @@ fn install(app: &mut App, kind: Kind) -> Result<(), Box<dyn std::error::Error>> 
     {
         return Err("main transparent pass already has a delegate".into());
     }
-    app.world_mut().resource_mut::<Assets<Shader>>().insert(
-        SHADER.id(),
-        Shader::from_wgsl(
-            include_str!("encoded_lamp_attachments.wgsl"),
-            "grid_encoded_lamp_attachments.wgsl",
-        ),
-    )?;
+    register_attachments(app)?;
     let mut covers = Covers::default();
     covers.enable(kind);
     app.sub_app_mut(RenderApp)

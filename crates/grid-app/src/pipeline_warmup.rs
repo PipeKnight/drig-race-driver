@@ -206,6 +206,8 @@ pub struct Warmup {
     shown: HashMap<Entity, Visibility>,
     /// When the cover went up (`ms=` in the phase lines).
     started: Option<std::time::Instant>,
+    /// Time under the cover while the frame cap still bounds the warm-up.
+    bounded: std::time::Duration,
 }
 
 impl Warmup {
@@ -228,6 +230,13 @@ impl Warmup {
     /// The scene is back to its own visibility and the cover still up.
     pub fn restoring(&self) -> bool {
         self.phase == Phase::Restore
+    }
+
+    /// Wall time the warm-up spent under the cover within its frame cap.
+    /// Capture budgets leave it out (row 350): the cap, not the clock, bounds
+    /// that part, and on a loaded machine its 900 frames can take minutes.
+    pub fn bounded(&self) -> std::time::Duration {
+        self.bounded
     }
 
     /// Read in Update: this frame's `step` lifts the cover if the frame
@@ -445,6 +454,12 @@ fn step(
         Phase::Done => {}
     }
     warm.frames += 1;
+    if warm.phase != Phase::Done
+        && warm.frames <= MAX_FRAMES
+        && let Some(started) = warm.started
+    {
+        warm.bounded = started.elapsed();
+    }
     if warm.phase != before {
         warm.quiet = 0;
         let covered = !matches!(warm.phase, Phase::Scene | Phase::Done);
@@ -956,6 +971,29 @@ mod tests {
         assert!(app.world().resource::<Warmup>().ready());
         assert_eq!(covers(&mut app), 0);
     }
+    #[test]
+    fn capture_budget_leaves_out_only_the_capped_warm_up() {
+        // Row 350: a pipeline that never compiles keeps the cache busy.
+        let counters = Counters::default();
+        counters.0[0].store(1, Ordering::Relaxed);
+        let ago = |secs| std::time::Instant::now() - std::time::Duration::from_secs(secs);
+        let mut app = App::new();
+        app.insert_resource(counters)
+            .insert_resource(Warmup { phase: Phase::Plain, frames: MAX_FRAMES - 2, started: Some(ago(5)), ..default() })
+            .add_systems(PostUpdate, step);
+        let frame = |app: &mut App| app.world_mut().run_schedule(PostUpdate);
+        let bounded = |app: &App| app.world().resource::<Warmup>().bounded();
+        frame(&mut app);
+        frame(&mut app);
+        assert!(bounded(&app) >= std::time::Duration::from_secs(5), "under the cap the warm-up is left out");
+        frame(&mut app);
+        assert_eq!(app.world().resource::<Warmup>().phase, Phase::Dither, "the cap ends the phase");
+        let capped = bounded(&app);
+        app.world_mut().resource_mut::<Warmup>().started = Some(ago(60));
+        frame(&mut app);
+        assert_eq!(bounded(&app), capped, "past the cap the capture clock counts again");
+    }
+
     #[test]
     fn exhausted_pipeline_budget_still_covers_probe_capture_and_bounded_timeout() {
         use crate::water_probe::{FALLBACK_FRAMES, Probes, WaterSurface};

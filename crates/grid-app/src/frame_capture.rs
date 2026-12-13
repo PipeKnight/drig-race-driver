@@ -71,8 +71,11 @@ pub(crate) fn capture(
     {
         println!("render_capture_budget seconds={limit} explicit_extension={:?} scope=offscreen-only", graphics.capture_timeout_seconds);
     }
-    if capture.started.elapsed() > Duration::from_secs_f64(limit) {
-        error!("render capture timed out");
+    // The covered pipeline warm-up is bounded by its own frame cap, not by
+    // this clock (row 350); a hang that stops frames meets the caller's deadline.
+    let warm = warmup.as_ref().map_or(Duration::ZERO, |warm| warm.bounded());
+    if capture.started.elapsed().saturating_sub(warm) > Duration::from_secs_f64(limit) {
+        error!("render capture timed out (pipeline warm-up {:.1} s left out of the budget)", warm.as_secs_f64());
         exit.write(AppExit::error());
         return;
     }

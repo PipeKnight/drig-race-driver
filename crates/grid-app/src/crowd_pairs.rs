@@ -61,6 +61,9 @@ pub(crate) fn install(app: &mut App) {
             Shader::from_wgsl(include_str!("crowd_pairs.wgsl"), "crowd_pairs.wgsl"),
         )
         .expect("install paired crowd resolve shader");
+    // The resolve shader imports the lamp attachment codes (row 350).
+    crate::car_reflection_overlay::lamp_linear_trial::encoded_lamp_owner::register_attachments(app)
+        .expect("install the lamp attachment import of the paired crowd resolve");
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(RenderStartup, prepare).add_systems(
             Core3d,
