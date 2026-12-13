@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1438](log/F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
 | [F1437](log/F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
 | [F1436](log/F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
 | [F1435](log/F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1381](log/F1381.md) | 2026-12-12 | Race manager keeps ticking after the reference retires |
 | [F1380](log/F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](log/F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
-| [F1378](log/F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

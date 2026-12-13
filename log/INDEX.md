@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1438](F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
 | [F1437](F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
 | [F1436](F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
 | [F1435](F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
