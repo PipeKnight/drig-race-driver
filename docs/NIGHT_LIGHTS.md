@@ -47,9 +47,59 @@ The terms are summed, saturated, multiplied by `lightColour × lightStrength` an
 shadow mask's GBA (docs/SOURCE_SKY_LIGHTING.md, "Shared screen-space lighting mask"); the surface
 shader adds that RGB to the diffuse light before albedo and ambient occlusion.
 
-**Not ported:** the pre-pass 0x736B70 / 0x7274C0 that sorts lights into screen cells (the original keeps
-at most 2 headlights + 4 street lights per cell). The port sums every clustered light per pixel instead,
-which is the same picture where no cell exceeds the limit.
+**Light limits [D] (F1440).** Which lights reach the shader depends on the setting
+`hardware_settings_config.xml` `headlights headlightQuality` (CMR6Lighting 0x735740; options file:
+low 0, medium 1, high 2; restrictions default 1; the shipped config holds 1). The per-frame driver
+0x73BAB0 builds up to 25 headlight records (0x736020, buffer of 0x19) and then:
+- quality 0 (low): +0x10B34 = 1, +0x10B37 = 0. 0x736E60 binds the first **4** headlight records
+  (`headlight` shader +0x80); street lights are not gathered.
+- quality 1 (medium, shipped default): +0x10B34 = 0, +0x10B37 = 0. 0x736E60 binds the first **6**
+  headlight records (shader +0x88); street lights are not gathered. With fewer records it pads with
+  neutral ones. [I] the record at the limit is blended at the cut; not decoded further.
+- quality 2 (high): +0x10B37 = 1, the grid path below. Only this path draws street lights. The port
+  always behaves like this path (row 374).
+
+The grid path (0x736D80, `nightlights_bind_records(headlights, n_h, street, n_s, proj)`):
+1. *Headlight overlap limiter* 0x736B70 with limit 3. Each headlight with weight > 0 becomes a 24-byte
+   entry: position x, z; range (+0x34); the horizontal beam direction normalised in x, z; a flag
+   `|dir.y| < 0.5` (beam mostly horizontal); and an exempt flag `owner == 0x99C0A0()` ([I] the focus
+   car: the first active slot of a 20-slot table). 0x7274C0 then:
+   - pads every range by 3 m;
+   - builds a symmetric matrix `M[i][j]` = 0x727320, the common scale (0..1) of both ranges at which
+     the two lights stop overlapping: 1 when both are exempt, either range is 0, the discs
+     `|dxz| > r_i + r_j` miss, or the shape test 0x726CE0 finds a separating axis at full scale;
+     otherwise a 6-step bisection from 0.5 (exempt lights keep scale 1). 0x726CE0 tests the
+     centre-to-centre axis and, for horizontal beams, the beam axis and the side points
+     `centre ± range·scale·perp(dir)` through 0x741F40 (exact shape: row 375);
+   - repeats: a non-exempt light that overlaps (`M < 1`) **3 or more** others is *over*, its non-exempt
+     partners are *neighbours*; with v = the light's largest M (or, for an over light, its 3rd smallest),
+     s = max v over the set, every light in the set gets `range *= 0.9999 s`, and a light whose padded
+     range falls below 1 m is removed (row/column set to 1); all of M is then divided by 0.9999 s and
+     clamped to 1; the loop ends when no light is over;
+   - removes the 3 m pad (clamp at 0).
+   0x736B70 writes the result back: range 0 sets the record's weight to 0 (light dropped), otherwise
+   record +0x34 and +0xA0 take the new range. So no other car's headlight overlaps 3 or more others;
+   crowded beams get shorter before any is dropped, and the focus car's beams are never shortened.
+   The entry buffer and the matrices are sized for 25 lights.
+2. *Cell lists* 0x72D010, first for the street lights (up to 256 from 0x72C460) with 2 slots and key
+   bias 500, then for the headlights with 4 slots and bias 0. The grid is **world space, not screen
+   space**: 128 × 128 cells over x and −z, `cell = ((p + origin) × 0.002 + 0.5) × 128` with origin
+   +0x10B60 = 125 × a component of the projection input ([I] centred on the camera), so a cell is
+   500 / 128 ≈ 3.9 m and the grid covers ±250 m. Each light visits the cells within
+   `range × 0.256 + 1` cells, clamped to cells 1..126. A cell is touched when its nearest point lies
+   inside the range and either the cell is no more than one cell behind the beam
+   (`offset · dir_xz ≥ −1`) or the light points mostly up or down (`|dir.y| > 0.5`). The key is the
+   squared cell distance + bias. The light takes the first empty slot among the first `slots`;
+   otherwise it replaces the slot with the largest key when its own key is smaller.
+   Result per cell: at most **4 lights, at most 2 of them street lights**, nearest first, and a
+   headlight wins over a street light unless the street light is more than about √500 ≈ 22 cells
+   (87 m) nearer. A light outside the limit draws nothing in that cell; it is neither dimmed nor merged.
+   The slots are written as textures: one byte of weight (`weight × 255`), the colour, `+0x30 × 0.5`
+   and the projector basis as halves (0x4B22D0), double-buffered by +0x10B70.
+
+The old note that the original kept "2 headlights + 4 street lights per cell" in screen cells was
+wrong. The port sums every clustered light per pixel instead. That is the same picture wherever no
+cell exceeds the limit and no beams overlap 3 or more others (row 238).
 
 ## 3. Port
 
@@ -74,8 +124,21 @@ collision views, headless runs or the research projector pilots).
 - Lights outside ±500 x/z of the camera, with zero weight, or before the shader patch are hidden.
 
 Open:
-- night routes take the NightLights branch of the shadow-mask selector, which skips the CSM sun shadow
-  (docs/SOURCE_SKY_LIGHTING.md); the port still draws sun shadows there;
+- night sun shadow (rows 237, 372) [D] (F1440). The mask selector 0x62E0F0 takes the NightLights
+  branch when pass +0x53 is set, the pass holds the NightLights plugin (+0xA4) and NightLights
+  +0x10BC4 = `sat(F)` > 0. Only the main scene pass sets +0x53 (0x5C8080 "vis:main scene"; the base
+  constructor 0x64BCD0 clears it, reflections 0x5F7B40 and 0x5BEBC0 write 0), so "night" is only the
+  global lamp fade. The branch draws the NightLights mask (direct factor 1 for every receiver, cars
+  included) and skips the CSM mask stage 0x5CD5F0; the cascade depth passes 0x5C02D0 still render
+  (docs/SUN_SHADOWS.md). The switch is abrupt: the first frame with F > 0 loses all sun shadow. Forced
+  night routes (fade fixed at 9) never show it; on Le Mans it goes when `enableHeadlights` turns on and
+  returns once F has fallen to the off value. Day routes keep F ≤ 0 and always use the CSM mask. The
+  port still draws sun shadows at night. A patch for forced night routes (spawn the sun without shadow
+  maps) is kept outside the repository; timeline routes need a run-time switch (row 372), since
+  toggling `shadow_maps_enabled` at run time panics in Bevy 0.19.1;
+- 0x73B890 also calls OrganismPlugin 0x750950 and TreesPlugin 0x954A80 whenever `sat(F) > 0` changes.
+  They rebind the instances' materials between a day and a night shader slot; trees also re-read
+  their wind parameters (row 373) [D];
 - cookie orientation and the brightness unit are checked visually only (see the log entry);
 - F781 put the night presets' sun and ambient at their authored level and made Le Mans follow the
   timeline's lighting in static and driving scenes (docs/TRACK_ENVIRONMENT.md §3.2), so the beams now

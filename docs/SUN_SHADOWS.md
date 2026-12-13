@@ -24,7 +24,7 @@ How the original renders its sun shadows (cascade count, map size, caster select
 
 ### 2.3 Cascade pass callback 0x5C02D0 [O]
 
-For cascade `n > 0` with a pass object at CSM +0x38 + 4n, and unless CSM +0xDD8 == 3, it submits with pass code 0x401:
+For cascade `n > 0` with a pass object at CSM +0x38 + 4n, and unless CSM +0xDD8 == 3, it submits with pass code 0x401. It has no night test: on night routes the depth maps are still drawn, although the main view takes the NightLights mask instead of 0x5CD5F0 (docs/NIGHT_LIGHTS.md §3, F1440):
 - the track/world list through 0x95FE90;
 - vehicles (0x9CB5B0): opponents with their coarsest level (docs/CAR_LOD.md "Shadows");
 - characters (0x85CC80);

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1440](F1440.md) | 2026-12-13 | Night lights RE: sun-shadow night switch and light limits |
 | [F1439](F1439.md) | 2026-12-13 | Row 350: render-smoke warm-up no longer runs to its frame cap; capture budget leaves the capped warm-up out |
 | [F1438](F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
 | [F1437](F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
