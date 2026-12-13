@@ -61,8 +61,11 @@ pub fn capture_async() -> bool {
     env_on("GRID_CAPTURE_ASYNC_PIPELINES")
 }
 
-/// Fixed steps the race start waits for the warm-up at most (30 s at 60 Hz).
-const START_HOLD_LIMIT: u32 = 1800;
+/// Fixed steps the race start waits for the warm-up at most (180 s at 60 Hz).
+/// The warm-up bounds itself ([`MAX_FRAMES`]); this only guards a warm-up that
+/// never ends. 30 s was too short: from an empty driver cache Le Mans 24 took
+/// 66 s, and the countdown and the first 26 s of the race ran under the cover.
+const START_HOLD_LIMIT: u32 = 10_800;
 
 /// Window runs: the first drive tick, and with it the countdown, waits until
 /// the warm-up is done, so a slow PC never compiles the warm-up's pipelines

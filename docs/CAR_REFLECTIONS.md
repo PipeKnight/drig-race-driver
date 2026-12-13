@@ -581,6 +581,7 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 | 1 order | `GRID_REFL_ORDER` | `motion` | With fewer than six working faces per frame (`GRID_CAR_REFLECTIONS_FACES`): motion order instead of plain round robin. |
 
 - A sliced cube redraws every face at once when its centre jumps more than 8 m in one frame: a replay seek, a restart, or a change of focused car.
+- Routes with a timeline (Le Mans 24's day cycle) and same-frame validity are sliced too (December 2026, [F1446](../log/F1446.md)). Before, they redrew all views every frame. A sliced face keeps its last complete image. The strict writer check, which requires every timeline writer to be queued and bound before a face counts as drawn, still applies to each face as it is drawn. Le Mans 24: 31.8 → 41.7 FPS. The sky band in the player car's body reflection lags the day cycle by up to one slicing round, and the crop shows it slightly flatter (worst 160 px crop: max 81, mean 0.78).
 - The render thread's parallel encoder finish (F935/F965, `GRID_BEVY_PARALLEL_FINISH`) was on only on the phone. It is now on on every platform (`mobile.rs` `init_threads`), because every extra view adds encoders to finish.
 - Levers 3 (less geometry) and 6 (low resolution with mips) are not used:
   - Resolution does not change the cost (4.5).

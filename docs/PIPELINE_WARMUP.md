@@ -68,7 +68,8 @@ The main world reads the render world's cache through a shared counter (`count` 
 `RenderSystems::Cleanup`). `GRID_PIPELINE_WARMUP=0` skips the warm-up (comparison runs).
 
 In window runs the race start waits for the warm-up: the first drive tick, and with it the
-countdown, runs only once the phase is Done (`StartHold`, F889, at most 1800 fixed steps), so a slow PC
+countdown, runs only once the phase is Done (`StartHold`, F889, at most 10800 fixed steps, 180 s; it was 1800 until a cold
+driver cache made Le Mans 24 hit it, F1446), so a slow PC
 never compiles warm-up pipelines after GO. Before, the countdown started at once and its first
 seconds passed under the cover; in a slow derby trace run the warm-up ended after GO (F884). One
 line `drive_start_hold event=released held_steps=N reason=warmup_done|limit|ticking` is logged.

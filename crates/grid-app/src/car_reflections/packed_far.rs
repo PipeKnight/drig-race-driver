@@ -69,6 +69,9 @@ pub(crate) struct Producer {
     timeline: bool,
     published: Arc<AtomicBool>,
     current_frame: Option<CurrentFrame>,
+    /// Timeline writers must all be queued and bound before a face counts as
+    /// drawn (same check as same-frame validity, also when sliced).
+    strict_writers: bool,
     /// The views are drawn over several frames (super::slice): the render
     /// world keeps its capture state between frames and publishes each near
     /// face as it is drawn.
@@ -193,6 +196,12 @@ pub(super) fn install(
     });
     let ordinary = ordinary && override_control.is_none();
     let current_frame = current_frame && ordinary;
+    // Every route slices its views, timeline routes included: a sliced face
+    // keeps its last complete image, so the per-frame validity reset (which
+    // forced all views every frame) is not needed there.
+    let sliced = levers.packed_sliced() && ordinary && after.is_none();
+    let strict_writers = current_frame;
+    let current_frame = current_frame && !sliced;
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
     let mut array = Image::new_fill(
         Extent3d {
@@ -278,8 +287,6 @@ pub(super) fn install(
             )
         })
         .collect();
-    // Same-frame validity and timeline routes keep drawing every view.
-    let sliced = levers.packed_sliced() && ordinary && !timeline && !current_frame && after.is_none();
     if sliced {
         app.insert_resource(Slicing {
             // The downward near face holds the sky alone.
@@ -307,6 +314,7 @@ pub(super) fn install(
         timeline: ordinary && timeline,
         published: Arc::default(),
         current_frame: current,
+        strict_writers,
         sliced,
     })
     .add_plugins((
@@ -368,8 +376,9 @@ fn activate_receiver(
             }
         }
     };
-    // A timeline cube may only reach materials through same-frame validity.
-    if producer.timeline && producer.current_frame.is_none() {
+    // Unsliced, a timeline cube may only reach materials through same-frame
+    // validity; sliced, it uses the ready check below like every route.
+    if producer.timeline && producer.current_frame.is_none() && !producer.sliced {
         if environment.packed || environment.current_packed.is_some() {
             fall_back(&mut environment);
         }
@@ -711,7 +720,7 @@ fn pack_face(
         && !transparent.get(&extracted.retained_view_entity).is_some_and(|phase| {
             !phase.items.is_empty()
                 && phase.items.values().all(|item| pipelines.get_render_pipeline(item.pipeline).is_some())
-                && (producer.current_frame.is_none() || visible.is_some_and(|visible| writers.phase_ready(phase, visible)))
+                && (!producer.strict_writers || visible.is_some_and(|visible| writers.phase_ready(phase, visible)))
         })
     {
         return;
@@ -842,7 +851,7 @@ fn capture_near(
     if producer.ordinary
         && transparent.get(&extracted.retained_view_entity).is_none_or(|phase| {
             phase.items.values().any(|item| pipelines.get_render_pipeline(item.pipeline).is_none())
-                || (producer.current_frame.is_some() && visible.is_none_or(|visible| !writers.phase_ready(phase, visible)))
+                || (producer.strict_writers && visible.is_none_or(|visible| !writers.phase_ready(phase, visible)))
         })
     {
         return;
