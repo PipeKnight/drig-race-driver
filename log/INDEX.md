@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1418](F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
 | [F1417](F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 | [F1416](F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
 | [F1415](F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |

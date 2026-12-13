@@ -92,13 +92,17 @@ public static class GateMute {
 # ---- Processes and memory ------------------------------------------------------
 
 function Get-GateProcessTable {
-    # One query for every grid-app process: id, parent, private bytes, peak private bytes.
+    # One query for every grid-app process: id, parent, private bytes (commit), peak commit,
+    # working set (RAM) and peak working set. Row 280: the RAM cap is the owner's 6 GB rule;
+    # commit also counts write-combined mappings of video memory, so it has its own, larger cap.
     $table = @{}
     foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='grid-app.exe'" -ErrorAction SilentlyContinue)) {
         $table[[int]$p.ProcessId] = [pscustomobject]@{
             Parent = [int]$p.ParentProcessId
             PrivateMB = [double]$p.PrivatePageCount / 1MB
             PeakMB = [double]$p.PeakPageFileUsage / 1KB
+            RamMB = [double]$p.WorkingSetSize / 1MB
+            PeakRamMB = [double]$p.PeakWorkingSetSize / 1KB
             Path = [string]$p.ExecutablePath
         }
     }
@@ -182,7 +186,7 @@ function Start-GateRun {
         Started = Get-Date; DriveStarted = $null; Ended = $null
         Offsets = @{ 'stdout.log' = 0L; 'stderr.log' = 0L }; Partial = @{ 'stdout.log' = ''; 'stderr.log' = '' }
         Samples = New-Object System.Collections.Generic.List[object]
-        PeakMB = 0.0; Muted = New-Object System.Collections.Generic.HashSet[int]
+        PeakMB = 0.0; PeakRamMB = 0.0; Muted = New-Object System.Collections.Generic.HashSet[int]
         Errors = New-Object System.Collections.Generic.List[string]
         Paused = $null; Panic = $null
         Audio = New-Object System.Collections.Generic.List[string]
@@ -284,12 +288,16 @@ function Update-GateRuns {
         if ($run.Finished) { continue }
         $tree = Get-GateTree -RootId $run.Id -Table $table
         $private = 0.0
+        $ram = 0.0
         foreach ($id in $tree) {
             $private += $table[$id].PrivateMB
+            $ram += $table[$id].RamMB
             if ($table[$id].PeakMB -gt $run.PeakMB) { $run.PeakMB = $table[$id].PeakMB }
+            if ($table[$id].PeakRamMB -gt $run.PeakRamMB) { $run.PeakRamMB = $table[$id].PeakRamMB }
             if (-not $run.Muted.Contains($id) -and $table[$id].Path -ne $script:GateOwnerExe) { $pids.Add([uint32]$id) }
         }
         if ($private -gt $run.PeakMB) { $run.PeakMB = $private }
+        if ($ram -gt $run.PeakRamMB) { $run.PeakRamMB = $ram }
         if ($tree.Count -gt 0) {
             $run.Samples.Add([pscustomobject]@{ T = ((Get-Date) - $run.Started).TotalSeconds; MB = $private; Drive = [bool]$run.DriveStarted })
         }
@@ -402,7 +410,7 @@ function Read-GateExpected {
 
 # Reasons of a run as (check, text) pairs.
 function Get-GateReasons {
-    param($Run, [double]$MemoryCapMB, [double]$FpsFloor, [double]$SlopeLimit = 0, [double]$RealtimeFloor = 0)
+    param($Run, [double]$MemoryCapMB, [double]$FpsFloor, [double]$SlopeLimit = 0, [double]$RealtimeFloor = 0, [double]$CommitCapMB = 0)
     $r = New-Object System.Collections.Generic.List[object]
     $add = { param($c, $t) $r.Add([pscustomobject]@{ Check = $c; Text = $t }) }
     # The peak prop body count goes into the slowness reasons: broken props that never sleep
@@ -417,7 +425,8 @@ function Get-GateReasons {
         & $add 'exit' "process ended with exit code $($Run.ExitCode) before the script completed (last tick $($Run.LastTick))"
     }
     if (-not $Run.DriveStarted) { & $add 'exit' 'the race never started driving (no frame_stats with sim ticks)' }
-    if ($MemoryCapMB -gt 0 -and $Run.PeakMB -gt $MemoryCapMB) { & $add 'memory' ("peak private {0:N0} MB > cap {1:N0} MB" -f $Run.PeakMB, $MemoryCapMB) }
+    if ($MemoryCapMB -gt 0 -and $Run.PeakRamMB -gt $MemoryCapMB) { & $add 'memory' ("peak RAM (working set) {0:N0} MB > cap {1:N0} MB" -f $Run.PeakRamMB, $MemoryCapMB) }
+    if ($CommitCapMB -gt 0 -and $Run.PeakMB -gt $CommitCapMB) { & $add 'memory' ("peak commit (private bytes) {0:N0} MB > cap {1:N0} MB" -f $Run.PeakMB, $CommitCapMB) }
     $avg = Get-GateAverageFps $Run
     if ($FpsFloor -gt 0 -and $null -ne $avg -and $avg -lt $FpsFloor) { & $add 'fps' ("average {0:N1} FPS < floor {1}; {2}" -f $avg, $FpsFloor, $props) }
     $sim = Get-GateSimRate $Run

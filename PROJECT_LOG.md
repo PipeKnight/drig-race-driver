@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1418](log/F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
 | [F1417](log/F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 | [F1416](log/F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
 | [F1415](log/F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1361](log/F1361.md) | 2026-12-11 | Archive retired worktree ZIPs and cold local folders to HSE |
 | [F1360](log/F1360.md) | 2026-12-11 | Qualify authored vehicle glass dirt controls |
 | [F1359](log/F1359.md) | 2026-12-11 | Sprint limit raised to 8 sessions |
-| [F1358](log/F1358.md) | 2026-12-11 | Owner queue: main.rs split batch 3 on Monday |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

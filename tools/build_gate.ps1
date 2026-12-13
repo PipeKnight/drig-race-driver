@@ -10,7 +10,7 @@
 #              graphics presets (tools/build_gate/graphics-*.ini, row 92) and the event menu's
 #              default event, 60 s each.
 #              Fails on an ERROR line, "driving paused", an audio source failure, a panic, an
-#              early exit, peak private bytes over -MemoryCapMB or average FPS under -FpsFloor.
+#              early exit, peak RAM (working set) over -MemoryCapMB, peak commit over -CommitCapMB or average FPS under -FpsFloor.
 #   4. front-end-loops: grid-app --menu, menu -> race -> menu 8 times in one process, alone
 #              after the queue (tools/front_end_loops.ps1); fails on the host's leak verdict.
 # Every run is muted (Windows mixer and [sound] effects = 0) and driven by the ported AI
@@ -29,7 +29,9 @@ param(
     # A settings profile: a path, or a name in settings\ (default tools\build_gate\memory-race.ini).
     [string]$MemoryProfile,
     [double]$SlopeLimit = 1.0,
+    # Row 280 (owner, 2026-12-13): RAM (peak working set) cap 6 GB, commit (private bytes) cap 10 GB.
     [double]$MemoryCapMB = 6144,
+    [double]$CommitCapMB = 10240,
     # Gross only: four gate windows share the GPU (full-3: a run at 13 FPS kept real time).
     [double]$FpsFloor = 10,
     [double]$RealtimeFloor = 56,
@@ -183,7 +185,7 @@ if ($specs.Count -gt 0) {
         param($run)
         $limit = 0
         if ($run.Spec.Kind -eq 'memory') { $limit = $SlopeLimit }
-        $reasons = Get-GateReasons -Run $run -MemoryCapMB $MemoryCapMB -FpsFloor $FpsFloor -SlopeLimit $limit -RealtimeFloor $RealtimeFloor
+        $reasons = Get-GateReasons -Run $run -MemoryCapMB $MemoryCapMB -CommitCapMB $CommitCapMB -FpsFloor $FpsFloor -SlopeLimit $limit -RealtimeFloor $RealtimeFloor
         $v = Resolve-GateStatus -Name $run.Spec.Name -Reasons $reasons -Expected $expected
         $avg = Get-GateAverageFps $run
         $minFps = $null
@@ -192,7 +194,7 @@ if ($specs.Count -gt 0) {
         $drive = 0
         if ($run.DriveStarted) { $drive = ($run.Ended - $run.DriveStarted).TotalSeconds }
         $sim = Get-GateSimRate $run
-        $detail = "peak={0:N0}MB fps={1}/min {2} sim={6} drive={3:N0}s ticks={4} props={7} stop={5}" -f $run.PeakMB, $(if ($null -ne $avg) { '{0:N1}' -f $avg } else { '-' }), $(if ($null -ne $minFps) { '{0:N1}' -f $minFps } else { '-' }), $drive, $run.LastTick, $(if ($run.Stop) { $run.Stop } else { "exit $($run.ExitCode)" }), $(if ($null -ne $sim) { '{0:N1}' -f $sim } else { '-' }), $run.PropBodies
+        $detail = "ram={8:N0}MB commit={0:N0}MB fps={1}/min {2} sim={6} drive={3:N0}s ticks={4} props={7} stop={5}" -f $run.PeakMB, $(if ($null -ne $avg) { '{0:N1}' -f $avg } else { '-' }), $(if ($null -ne $minFps) { '{0:N1}' -f $minFps } else { '-' }), $drive, $run.LastTick, $(if ($run.Stop) { $run.Stop } else { "exit $($run.ExitCode)" }), $(if ($null -ne $sim) { '{0:N1}' -f $sim } else { '-' }), $run.PropBodies, $run.PeakRamMB
         if ($run.Spec.Kind -eq 'memory') {
             $s = Get-GateSlope -Run $run -WarmupSec $run.Spec.WarmupSec
             if ($s) { $detail += (" slope={0:N3}MB/s over {1:N0}s ({2:N0}->{3:N0}MB)" -f $s.Slope, $s.Seconds, $s.FirstMB, $s.LastMB) }

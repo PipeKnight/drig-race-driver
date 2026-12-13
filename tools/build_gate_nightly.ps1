@@ -23,7 +23,9 @@ param(
     [int]$SeedBase = 1000,
     [double]$PracticeMinutes = 10,
     [double]$SoakHours = 0,
+    # Row 280 (owner, 2026-12-13): RAM (peak working set) cap 6 GB, commit (private bytes) cap 10 GB.
     [double]$MemoryCapMB = 6144,
+    [double]$CommitCapMB = 10240,
     # Gross only: four gate windows share the GPU (full-3: a run at 13 FPS kept real time).
     [double]$FpsFloor = 10,
     [double]$RealtimeFloor = 56,
@@ -99,7 +101,7 @@ if ($Phases -match 'events') {
 
 $onFinish = {
     param($run)
-    $reasons = Get-GateReasons -Run $run -MemoryCapMB $MemoryCapMB -FpsFloor $FpsFloor -RealtimeFloor $RealtimeFloor
+    $reasons = Get-GateReasons -Run $run -MemoryCapMB $MemoryCapMB -CommitCapMB $CommitCapMB -FpsFloor $FpsFloor -RealtimeFloor $RealtimeFloor
     $v = Resolve-GateStatus -Name $run.Spec.Name -Reasons $reasons -Expected $expected
     $avg = Get-GateAverageFps $run
     $wall = ($run.Ended - $run.Started).TotalSeconds
@@ -107,7 +109,7 @@ $onFinish = {
     if (-not $end) { $end = "exit $($run.ExitCode)" }
     if ($run.RaceResult) { $end += ' results' }
     $sim = Get-GateSimRate $run
-    $detail = "peak={0:N0}MB fps={1} sim={4} ticks={2} props={5} end={3}" -f $run.PeakMB, $(if ($null -ne $avg) { '{0:N1}' -f $avg } else { '-' }), $run.LastTick, $end, $(if ($null -ne $sim) { '{0:N1}' -f $sim } else { '-' }), $run.PropBodies
+    $detail = "ram={6:N0}MB commit={0:N0}MB fps={1} sim={4} ticks={2} props={5} end={3}" -f $run.PeakMB, $(if ($null -ne $avg) { '{0:N1}' -f $avg } else { '-' }), $run.LastTick, $end, $(if ($null -ne $sim) { '{0:N1}' -f $sim } else { '-' }), $run.PropBodies, $run.PeakRamMB
     $results.Add([pscustomobject]@{ Name = $run.Spec.Name; Kind = $run.Spec.Kind; Status = $v.Status; Detail = $detail; Seconds = $wall
         Reasons = (($reasons | ForEach-Object { "$($_.Check): $($_.Text)" }) -join ' | '); References = $v.References })
     Write-Host ("nightly_result {0} {1} {2} {3:N0}s {4}" -f $run.Spec.Name, $v.Status, $detail, $wall, (($reasons | ForEach-Object { $_.Text }) -join ' | '))
