@@ -219,6 +219,28 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   same binary, interleaved, uncapped, `local/r49/v-*.log`; the machine was busy, floors 9.5 and
   12 ms): Washington 9.48 / 9.46 / 9.94 plain, 10.13 / 9.66 / 9.63 card; Spa 12.08 / 12.07 / 11.80
   plain, 12.07 / 12.45 / 12.42 card: up to +0.6 ms, within the run-to-run spread.
+- Card alpha (L40) [O static: the shader packs' pass tables and the disassembled programs]: the
+  original draws `tree_lowlod` and `tree_lowlod_shadowed` with `alphaToCoverageEnable 1`,
+  `alphaTestFunc GREATER`, reference 0, blend ONE/ZERO and no culling; the pixel program writes
+  `sat(blended atlas alpha * vertex alpha)` without sharpening. Both colour programs sample
+  the diffuse and normal atlases with `texldb` at bias -1, one mip sharper; the depth and velocity
+  program samples without a bias. So a texel covers a share of the
+  samples equal to its alpha and only alpha 0 is dropped: a distant card, whose mips average
+  leaf and gap, thins instead of breaking up. Its depth and velocity pass
+  (`tree_lowlod.cg.fp_depthvel`) kills alpha below 0.35; the cascade shadow program for
+  alpha-tested meshes (`csm_depth_opaque.psh.mainLowAlphaTested`) kills below 0.1. The full
+  trees' foliage groups use the same coverage state. The port drew the cards as a 0.5 mask, which
+  cut every averaged texel under one half and left holes in distant crowns. Since L40 the colour
+  passes add the original's -1 to Bevy's mip bias (`tree_cards.wgsl`, `ATLAS_BIAS`; the prepass
+  none), which keeps more of a distant crown's alpha above the mask (foliage pixels +0.3 to +6% in
+  the L40 crops). The cards keep the 0.5 mask [difference]: alpha to coverage
+  (`GRID_CARD_COVERAGE=1`, `tree_cards::card_alpha_mode`) left Haruna's mid-distance crowns
+  see-through under the baseline's 4x MSAA. Opted in, the main pass writes the raw alpha as
+  coverage; a view without MSAA samples (DLAA and the enhanced presets, phone `Msaa::Off`), where
+  Bevy falls back to a discard, and every prepass keep the texels with alpha of at least 0.35, the
+  original's depth-pass threshold (`NO_SAMPLES_CUTOFF`). Cards cast no shadow (the full tree
+  casts), so the 0.1 shadow threshold has no user here.
+  The full trees' leaves are still a 0.5 mask in the port [difference].
 - Hidden facing entities are no longer rewritten each frame.
 - Since F838 the facing (sphere quads, sheets and cards: POSITION, NORMAL, and for cards UV0
   and UV1.x) runs in a compute pass at the start of the render graph

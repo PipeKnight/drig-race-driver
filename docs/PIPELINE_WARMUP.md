@@ -282,6 +282,32 @@ cache is cold, and does not change the frame rate or the image.
   screenshot pass), images 0 px. Whether the miss happens depends on when the first flash falls
   relative to the cover, so the PC cannot show the Mac miss itself; the Mac run confirms it.
 
+### 2.7 Interactive window retest of the race start (row 113, F1414)
+
+- [V] Eight silent autopilot window runs (release build of 2026-12-12, 2560 × 1369, render height
+  720, `window_frames = 0,30`, `GRID_PIPELINE_TRACE=1`): Washington with vsync ×2 and with
+  `present_mode = auto_no_vsync` ×3, Spa with vsync and without, Milan without.
+- Warm-up: Done at render frame 110 to 174 (646 to 704 pipelines, 6.4 to 11.1 s); then
+  `drive_start_hold … reason=warmup_done` and `fade_to_clear` on the next frame. No pipeline was
+  built after Done within the 30 s recorded on any track. Washington built none in the whole run;
+  Spa and Milan built 7 and 6 later, mid-race (glass shards of broken windows and opponent cars'
+  alpha-blend variants, one of which waited 13 frames: row 284).
+- Whole frame (`tools/whole_frame_blink.py`; `blink_detect.py` skips frames where over a quarter of
+  its tiles change, so it cannot see a whole-frame blink): 0 events in 3 runs (Washington vsync and
+  no vsync, Spa vsync; 845 to 1037 frames). Around the cover lift the mean luminance rises
+  monotonically from 0 to its level over the 1 s fade; the largest one-frame step is 5.7 to 9.1
+  (of 255), the fade's own slope.
+- Regions (`blink_detect.py`): 10 to 64 events per run, all but 0 to 4 per run in the chase-view
+  band; the crops show the HUD speedometer digits, the FPS overlay, the player car's body and
+  passing roadside boards, none at the start. Milan: 0.
+- So the start blink of the owner's playtest (prototype 170678e6ce36, before the warm-up) is not
+  reproduced on this PC after F726, with vsync or without. Not covered: the owner's own machine and
+  view settings.
+- The census still lists shadow-level ornament parts without a shadow pipeline after Done
+  (`pipeline_missed_casters`: Washington 606 of 4537, Spa 877 of 7004, Milan 734 of 6787; examples
+  `trees/facing/!g`, `trees/sheet/!v`), though none built a shadow pipeline later in these runs:
+  row 283.
+
 ## 3. Evidence
 
 Private, `local/blink/`: traces `t60.log` (before), `t60-fix*.log` (after), captures `w-*`,

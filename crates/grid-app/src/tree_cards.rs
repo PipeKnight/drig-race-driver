@@ -81,6 +81,10 @@ fn attach(
             (key.clone(), images.add(image))
         })
         .collect();
+    // GRID_CARD_COVERAGE=1 draws the cards with the original's alpha to
+    // coverage, for review only: under the baseline's 4x MSAA it left
+    // mid-distance crowns see-through (L40 crops), so the 0.5 mask stays.
+    let coverage = crate::dev::var("GRID_CARD_COVERAGE").is_ok_and(|v| v == "1");
     let mut handles = BTreeMap::new();
     let mut attached = 0;
     for (entity, name, base) in &query {
@@ -90,8 +94,10 @@ fn attach(
         let handle = handles
             .entry((base.0.id(), key.clone()))
             .or_insert_with(|| {
+                let mut base = standard.get(&base.0).expect("card base material ready").clone();
+                base.alpha_mode = card_alpha_mode(base.alpha_mode, coverage);
                 materials.add(ExtendedMaterial {
-                    base: standard.get(&base.0).expect("card base material ready").clone(),
+                    base,
                     extension: CardLight {
                         normals: normals[key].clone(),
                         lighting: Vec4::new(*wrap, *density, FRAME_SIGN, 0.),
@@ -106,9 +112,39 @@ fn attach(
         attached += 1;
     }
     println!(
-        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod",
+        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={}",
         cards.parts.len(),
         handles.len(),
-        normals.len()
+        normals.len(),
+        if coverage { "coverage" } else { "mask" }
     );
+}
+
+/// The original's card state is alpha to coverage over every texel with
+/// alpha > 0 (`tree_lowlod`, docs/SOURCE_VEGETATION.md). Opted in, a masked
+/// card takes it, and Bevy falls back to a discard on views without MSAA,
+/// where the shader keeps the original depth pass's texels.
+fn card_alpha_mode(mode: AlphaMode, coverage: bool) -> AlphaMode {
+    match mode {
+        AlphaMode::Mask(_) if coverage => AlphaMode::AlphaToCoverage,
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_cards_take_the_original_coverage() {
+        assert_eq!(card_alpha_mode(AlphaMode::Mask(0.5), true), AlphaMode::AlphaToCoverage);
+        assert_eq!(card_alpha_mode(AlphaMode::Mask(0.5), false), AlphaMode::Mask(0.5));
+        assert_eq!(card_alpha_mode(AlphaMode::Opaque, true), AlphaMode::Opaque);
+        let shader = include_str!("tree_cards.wgsl");
+        assert!(shader.contains("const NO_SAMPLES_CUTOFF: f32 = 0.35;"));
+        assert!(shader.contains("card_alpha(pbr.material, blended_colour(in))"));
+        // The colour passes sample one mip sharper, the depth pass does not.
+        assert!(shader.contains("const ATLAS_BIAS: f32 = -1.0;"));
+        assert!(shader.contains("const ATLAS_BIAS: f32 = 0.0;"));
+    }
 }

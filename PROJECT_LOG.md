@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1414](log/F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |
+| [F1413](log/F1413.md) | 2026-12-12 | L40: tree cards sample their atlases at the original's -1 mip bias; alpha to coverage rejected by eye |
 | [F1412](log/F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |
 | [F1411](log/F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1357](log/F1357.md) | 2026-12-10 | Row 84 shutdown exit 139 no longer reproduces; soak Session re-read |
 | [F1356](log/F1356.md) | 2026-12-10 | Recover a refused solo tick on the reset line; route traps at load (row 83) |
 | [F1355](log/F1355.md) | 2026-12-10 | End cleanly on GPU device loss (row 168) |
-| [F1354](log/F1354.md) | 2026-12-10 | Case-insensitive game reads off Windows (row 86) |
-| [F1353](log/F1353.md) | 2026-12-11 | Bind the original Race Day menu rows |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

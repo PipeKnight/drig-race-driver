@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1414](F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |
+| [F1413](F1413.md) | 2026-12-12 | L40: tree cards sample their atlases at the original's -1 mip bias; alpha to coverage rejected by eye |
 | [F1412](F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |
 | [F1411](F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |

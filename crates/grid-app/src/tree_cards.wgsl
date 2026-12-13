@@ -44,11 +44,36 @@ fn view_weight(in: VertexOutput) -> f32 {
 #endif
 }
 
+// The original's colour passes sample both atlases one mip sharper
+// (`texldb` with bias -1 in tree_lowlod.cg.fp and tree_lowlod_shadowed.cg.fp),
+// which keeps a distant crown's averaged alpha, and so its coverage, higher;
+// its depth and velocity pass samples without a bias.
+#ifdef PREPASS_PIPELINE
+const ATLAS_BIAS: f32 = 0.0;
+#else
+const ATLAS_BIAS: f32 = -1.0;
+#endif
+
 // The blended diffuse (alpha included) of the two views.
 fn blended_colour(in: VertexOutput) -> vec4<f32> {
-    let a = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, in.uv, view.mip_bias);
-    let b = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, next_view(in.uv), view.mip_bias);
+    let bias = view.mip_bias + ATLAS_BIAS;
+    let a = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, in.uv, bias);
+    let b = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, next_view(in.uv), bias);
     return pbr_bindings::material.base_color * mix(a, b, view_weight(in));
+}
+
+// The original draws its cards with alpha to coverage and keeps every texel
+// with alpha > 0 (tree_lowlod's state: alphaToCoverageEnable, alphaTestFunc
+// GREATER, ref 0), so a distant card's averaged alpha thins it rather than
+// punching holes (L40). Its depth and velocity pass keeps alpha > 0.35
+// (tree_lowlod.cg.fp_depthvel): the texels this port keeps where a view has
+// no samples to spread the coverage over (Bevy's MAY_DISCARD fallback) and
+// in every prepass.
+const NO_SAMPLES_CUTOFF: f32 = 0.35;
+
+fn is_coverage() -> bool {
+    let mode = pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    return mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE;
 }
 
 #ifdef PREPASS_PIPELINE
@@ -60,7 +85,7 @@ fn blended_discard(in: VertexOutput) {
         if alpha < pbr_bindings::material.alpha_cutoff {
             discard;
         }
-    } else if mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE && alpha < 0.05 {
+    } else if is_coverage() && alpha < NO_SAMPLES_CUTOFF {
         discard;
     }
 }
@@ -92,13 +117,30 @@ fn fragment(in: VertexOutput) {
 #endif
 
 #else
+// The raw blended alpha is the coverage (Bevy's own sharpening is not
+// applied); without samples, the depth pass's texels are drawn solid.
+fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>) -> vec4<f32> {
+    if !is_coverage() {
+        return alpha_discard(material, colour);
+    }
+#ifdef MAY_DISCARD
+    if colour.a < NO_SAMPLES_CUTOFF {
+        discard;
+    }
+    return vec4(colour.rgb, 1.0);
+#else
+    // Zero alpha covers no sample, as the original's GREATER 0 test drops it.
+    return colour;
+#endif
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 #ifdef VISIBILITY_RANGE_DITHER
     visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     var pbr = pbr_input_from_standard_material(in, is_front);
-    pbr.material.base_color = alpha_discard(pbr.material, blended_colour(in));
+    pbr.material.base_color = card_alpha(pbr.material, blended_colour(in));
 
     // The sun: the brightest directional light.
     var sun = 0u;
@@ -115,8 +157,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let toward = view.world_position - pbr.world_position.xyz;
     let A = normalize(vec3(toward.x, 0.0, toward.z) + vec3(0.0, 0.0, 1.0e-6));
     let R = cross(A, vec3(0.0, 1.0, 0.0)) * lighting.z;
-    let ta = textureSample(normals, normals_sampler, in.uv).xyz * 2.0 - 1.0;
-    let tb = textureSample(normals, normals_sampler, next_view(in.uv)).xyz * 2.0 - 1.0;
+    let ta = textureSampleBias(normals, normals_sampler, in.uv, view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
+    let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
     let t = mix(ta, tb, view_weight(in));
     let n = normalize(R * t.x + vec3(0.0, 1.0, 0.0) * t.y + A * t.z);
     if brightest > 0.0 {
