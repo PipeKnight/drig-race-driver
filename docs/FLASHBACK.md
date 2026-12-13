@@ -59,10 +59,30 @@ All addresses are of the hash-pinned unpacked image `local/compatibility/grid-un
     race (event vfunc +0x30 = 0x67DAE0, which indexes the event's race list with event+0x34
     through vfunc +0x28 = 0x826A20). If the race's vfunc +0x7C is true it calls 0x6AF910 and
     republishes the current manager; otherwise it calls 0x6AF7C0, which resets used to 0 [D].
-    vfunc +0x7C returns 1 only for a multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990),
-    which itself walks a list of parts like an event (its +0x30 = 0x67DAE0, +0x34 = 0x7F7CE0) [D].
-    So each ordinary race of a multi-race career event starts with a fresh count, and only the
-    parts of one multi-part race share it. The event set-up 0x67BDA0 (mode vfunc +0x48: appearance
+    vfunc +0x7C is false in the base race class (vtable 0xCE9320, +0x7C = 0x55F930) and true in
+    the multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990, a shared "return true" stub
+    that 155 other vtable slots also use), which itself walks a list of parts like an event (its
+    +0x30 = 0x67DAE0, +0x34 = 0x7F7CE0) [D]. So each ordinary race of a multi-race career event
+    starts with a fresh count, and only the parts of one multi-part race share it.
+  - Which formats (round 6, row 64) [D]: the event's races are built by 0x660BF0 through a
+    factory registry (0xE6DF50) keyed by the competition format's index in the format name table
+    at 0xDB39CC: 0 `single_race`, 1 `single_demolition_race`, 2 `drift_battle`,
+    3 `drift_grand_prix`, 4 `drift_freestyle`, 5 `pro_touge`, 6 `midnight_touge`,
+    7 `test_offer_time_trial`, 8 `test_offer_speed_test` (the same 3/5/6 that
+    `populate_loading_event` 0x4EF3B0 tests). The factories for keys 3, 5 and 6 (0x6723E0,
+    0x672470, 0x672500, registered by the static initializers at 0x68F0A0, 0x68F100, 0x68F160)
+    build the multi-part class (0x66CD80 around an inner object from 0x689260, 0x6892E0 or
+    0x689340); every other key builds the base class 0x66BA00 directly. So the races of a
+    **Drift GP**, a **pro touge** and a **midnight touge** event are multi-part races; single
+    races, demolition, drift battle and drift freestyle are not.
+  - The multi-part test is a property of the class, not of the part: `StateNextRace` asks the
+    event's current race, which is the multi-part race for every one of its parts, including the
+    first [D]. So no race of a Drift GP or touge event resets the manager: [D] the count is shared
+    by all races of such an event and starts from whatever the manager held before (the previous
+    race set up through 0x6AF7C0 or the free-race options 0x4D5420). [I] In a career that is the
+    last ordinary race's state, `used` included; whether the original intends this or whether
+    these formats never reach a flashback (the jump-in path was not traced for them) is open.
+    Port: row 386. The event set-up 0x67BDA0 (mode vfunc +0x48: appearance
     fee, `draw_races`) runs once per event and does not touch the manager [D]. The reader
     is reached through the thunk 0x6AF900 only from the race reset 0x65B2C0 (§3.2).
 - Remaining = maximum − used (0x6A2240) [D]. 0x4CAD80 allows a flashback when remaining ≥ 1
@@ -168,7 +188,12 @@ with t by a factor), any other mode is t. Only 0x86A880 (never called) and the m
 0x86AA20 set the mode; the PPS path does not, so PPS transitions are linear. The backend mix
 (vtable 0xCF4938 slot 4, 0x8962A0) needs both effects on the same chain ("Effect chains not
 identical, cannot mix parameters.") and 0x86AF10 mixes each chain parameter by id with weight w;
-that each parameter class mixes as a lerp is [I]. Effect_0000, IG_whiteout, FlashbackFX_01 and
+that each parameter class mixes as a lerp is [I]. Round 6 (row 64) did not settle it: 0x86AF10
+matches the two chains' parameters by id (vfunc +0x14) and calls each target parameter's vfunc
++0x10 with both sources and the weight, but the engine's parameter classes carry no RTTI and a
+sweep of vtables for a three-argument mix next to an id getter found none in the post-process
+code, so the classes' mix functions were not located (a live breakpoint on 0x86AF10 would name
+them). Effect_0000, IG_whiteout, FlashbackFX_01 and
 TerminalFX_01 share chain Type2 [O]. A duration ≤ 0 sets the effect at once (0x5E8AB0). The
 descriptor reader 0x60A520 reads `pre_wait` and `post_wait` both into +0x80, so the post wait
 (+0x84) is always 0 [D]. The port's per-parameter linear blend (`Balance::lerp`) matches.
@@ -283,9 +308,10 @@ The same end state is reached exactly another way (AUTHORED):
   on a restart (`four_flashbacks_at_normal_then_none`). A multi-race career event does **not**
   carry `used` between its races: `StateNextRace` calls 0x6AF7C0 for every race that is not a
   multi-part race (§2.1 above) [D]. The port builds `Flashback::new` for every race it starts
-  (`flashback.rs`), which matches; it has no multi-part races. [I] Which shipped event formats
-  build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
-  event-factory 0x6723E0 slots) and whether the first part inherits the previous race's count.
+  (`flashback.rs`), which matches for every format except Drift GP, pro touge and midnight touge,
+  whose races are multi-part races in the original and never reset the count, not even for the
+  first part (§2.1, row 386) [D]. (0x641BE0 is the multi-part class's destructor, 0x66CD80 its
+  constructor and 0x670B20 a size function that calls it [D].)
 
 ### 3.3 Flow and UI
 
@@ -380,6 +406,7 @@ The same end state is reached exactly another way (AUTHORED):
   160 kB; both are the race's live state at that tick, not data shared with the start, so further
   cuts would be a byte packing of the live world, not sharing. `Checkpoint::bytes` (the
   diagnostic sizes) is approximate. The earlier 13 MB was an estimate for 12 deforming cars (F366).
+  Closed as settled (round 6, row 64): the remaining 0.29 MB is live state, not a sharing gap.
 - The mode-4 exception, the focus condition of
   0x937150 and which replay state calls 0x93DDA0 were not traced.
 - The vehicle recordable's own apply was not traced; [I] it restores the full car state like the

@@ -169,7 +169,7 @@ stereo/positional while the port mixes mono.
 | 3D position/panning | OpenAL positional sources (stereo) | mono | mono |
 | Direction term | A23B70 per-group shapes | none | none |
 | Crowd, ambience | env_crowd, loc_*, autoplaybanks | none | none |
-| Track props | env_trackprops/audioProps | none | none |
+| Track props | env_trackprops/audioProps (§53: hit, break, uproot, loose pieces) | none | none (rows 384, 385) |
 | UI / HUD | fe_fx, audiohud (countdown, lights, drift, results) | none | none; F452: lights, drift, flashback (§7.6) |
 | Spotter / team radio | speech banks, eventSpeech | none | none |
 | Music | WIM/WIO/WIA streams; Race Music/Music groups | none | none |
@@ -3449,3 +3449,112 @@ loading (0x4412A0 sets +0x27E, the HUD 0x43E650 sets +0x890, 0x461650 sets +0xA4
 update returns at the gate on every frame and the shipped game never plays a swoosh, like the wind
 loops of §7.4. The port's silence matches the original; row 207 is closed. A live read of the
 byte during a race would turn [I] into [V] (CAPTURE_BACKLOG row 42).
+
+## 53. Track prop sounds: audioProps, the three triggers and the debris pass (2026-12-14, row 208)
+
+Static analysis of the hash-pinned image and the shipped `audioProps.bin`, `CollisionInfos.bin`
+and `ImpactVarieties.bin` (decoded with `grid-binxml`); nothing was heard or captured. Markers as
+elsewhere: [D] read from the code or data, [I] interpretation. Row 208 is narrowed to the port
+rows 384, 385 and 387.
+
+### 53.1 The data [D]
+
+- `audioProps.bin` has two parts. First 59 presets, each a name and four CollisionInfo names:
+  `impactCollisionInfo` (the hit), `childImpactCollisionInfo` (a loose piece hitting things),
+  `breakCollisionInfo` (the prop breaks) and `uprootCollisionInfo` (the prop is torn from its
+  mount). The naming is consistent: `imp_*` for hits, `obj_*` for loose pieces (`obj_con`,
+  `obj_tyre`, `obj_branchbig`, `obj_plankmed`, ...), `brk_*` for breaks and
+  `uprootSmall`/`uprootMed`/`uprootLarge`; the car-part presets `car_*` use `part_*` infos. A
+  tree, for example, is `imp_treetrunk` / `obj_branchbig` / `brk_branch` / `uprootLarge`.
+- Then one block per track with one `Prop` per prop model: the model file name (the same names as
+  the port's prop templates, for example `tyre_stack_single_red`, `armco`), a preset name and an
+  optional `impactVariety`. There are 814 `Prop` rows for 739 distinct file names. The most used
+  presets are `Dummy` (132), `wallcon` (119), `armcoMed` (54), `fencemesh` (42), `tyrewall` (40),
+  `wallMetal` (40), `metal_crate` (35), `roadlamp` (25) and `brake_marker` (21).
+- Three file names appear on more than one track with different presets
+  (`vending_machines_a`, `railings_b`, `concrete_fence_white_end`). The loader ignores the track
+  blocks (below), so the first row in file order decides for every track.
+- The CollisionInfos follow the car curve of §7.3 (collision_audio_at 0x435EA0): `imp_roadcone`
+  and most hits use preset `prop2` (1.79 to 17 m/s, −10 to +2 dB, pitch 0.9 to 1.1), breaks and
+  branches `prop3` (the same numbers), loose tyres `prop5` (3.0 to 5.175 m/s, −7 to +1 dB), and the
+  uproot infos use preset `prop`, whose maxVel (1.0) is below its minVel (1.79). The car-part bands
+  `partSoftCol`/`partMedCol`/`partHardCol` cover 0.5–8.9, 8.9–22.35 and 22.35–35 m/s.
+- [I] The info varieties (`imp_*`, `obj_*`, `brk_*`) are sample sets of the `env_trackprops`
+  bank, as the car infos are of `car_collisions`; the bank lookup itself was not traced.
+
+### 53.2 Loading and lookup [D]
+
+- The element callback 0x45E220 (registered by the track-object loader 0x464C40 with the audio
+  manager as `this`) reads the file. Each preset becomes a 0x38-byte object (0x421010): its name
+  and the four CollisionInfo pointers, resolved by name through 0x42D3B0, a case-insensitive
+  search of the manager's CollisionInfo list. Presets are kept in a vector at manager +0x4F50.
+- It then counts every `Prop` of every track block, reserves that many 0x30-byte records in a
+  vector at manager +0x4F60, and appends one record per row: the file name, the preset pointer
+  (NULL when the name is unknown, so indices stay aligned) and the `impactVariety` pointer or 0.
+  There is no track filter: all tracks' rows are loaded for every race.
+- 0x4362A0 returns the index of the first record whose name matches (case-insensitive), or −1.
+  Its only caller is 0x4440A0, reached from the track-object registration in 0x464C40; the index
+  is stored as a 16-bit value at +0x2A of the prop instance. 0x436250 goes back from an instance
+  to its record (through the manager's +0x3C instance table, then +0x2A).
+
+### 53.3 Hit [D]
+
+- The car contact listener 0x4563F0 (§7.3) passes every solved contact with a world body to
+  0x448600 with the car's intensity `x = 10·impact/mass` (the same `x` as the car's own
+  collision sound; with the drift sentinel, `x = 10·|v|`). 0x448600 follows the other body's
+  user data to its prop record (or, for a car-owned part, through the car's part data).
+- 0x43BE90 then plays the preset's `impactCollisionInfo` at the contact point when
+  `minVel ≤ x`: one one-shot through collision_audio_at, priority 1, mix group 5 (World Coll),
+  with the same curve as the car sounds. One car contact can therefore make both the car's sound
+  (§7.3) and the prop's hit sound.
+
+### 53.4 Break and uproot [D]
+
+- The Audio Collisions Queue (built by 0x449190, which the audio-manager constructor 0x466BA0
+  calls) subscribes to two engine messages.
+- Break (`NeBehaviourBroadcastMessage`, handler 0x43DDD0): the preset's `breakCollisionInfo`
+  at `x` = the length of the velocity carried in the message, at the message's position.
+- Uproot (`NeConstraintBreakMessage`, handler 0x43DF60): the preset's `uprootCollisionInfo` at
+  a fixed `x = 1.0`, at the body's position, priority 1, group 5. collision_audio_at itself
+  returns without a sound when `x` is below the info's minVel, and every uproot info uses preset
+  `prop` (minVel 1.79), so with the shipped data an uproot is silent [D]. The port should keep
+  the path (data-driven) and will be silent for the same reason.
+
+### 53.5 Loose pieces and car parts: the per-frame pass [D]
+
+- The queue's per-frame update 0x454620 calls 0x44E100 while the queue is active. 0x44E100 walks
+  every body of the physics world:
+  - a body with no user data is a prop instance: when its record exists and has no
+    `impactVariety`, 0x43DFC0 plays the preset's `childImpactCollisionInfo`; with an
+    `impactVariety`, 0x4493A0 picks one of its three infos;
+  - a body with user data (a detached car part) plays its record's `childImpactCollisionInfo`.
+- 0x43DFC0 plays only when the body collected an impulse in this physics step. Its `x` is the
+  impulse length divided by the body's mass, a velocity change in m/s. It plays when
+  `minVel ≤ x`, at the body's position, priority 1, group 5.
+- 0x4493A0 uses the same `x` and picks the first of the variety's three infos whose
+  [minVel, maxVel] holds `x`, otherwise the third; nothing plays below the first info's minVel.
+  With the `part*Col` bands this is the soft/medium/hard choice for car parts.
+
+### 53.6 Rolling loop: present but unreachable [D/I]
+
+0x454D60 holds the logic for a rolling/scraping loop on up to five moving bodies (start a looped
+voice when an impulsed body moves faster than 0.5 m/s, raise its level while it keeps rolling,
+group 5). No call, jump, vtable entry or stored address in the image reaches it (an exhaustive
+scan of direct calls and jumps plus a search for its address as data) [D]. Its owner (built by
+0x421080, vtable slot 4 = 0x454CC0) only fades and stops voices that nothing starts, so [I] the
+shipped game never plays a prop rolling sound and the port should not add one.
+
+### 53.7 What the port needs
+
+- Row 384: load `audioProps.bin` (presets, then records in file order, first name wins), key the
+  port's prop templates by file name, and play hits (from the existing car-contact `x`), breaks
+  (`BreakEvent`) and uproots on World Coll through the existing `collision_audio` curves.
+- Row 385: the per-frame debris pass (Δv = impulse/mass per body per physics step) with the
+  `impactVariety` band choice for car parts.
+- Row 387: `Curve::at` is wrong for a CollisionInfo whose maxVel is below its minVel. The
+  original's curve treats that case as fully on (t = 1) once `x` passes the gate; the port's
+  `clamp((x − min)/(max − min))` gives t = 0. The `temp` preset (3.0 > 1.0) is used by 101 infos,
+  among them the car's `carBot*`, `Yaw*` and `Pitch*` one-shots that the port already plays, so
+  those play 3 dB quieter and at pitch 0.9 instead of 1.1 today [D for the formula; not heard].
+- The spatial-audio work on the sfx path (row 214) is not touched here; these rows describe the
+  rules only.

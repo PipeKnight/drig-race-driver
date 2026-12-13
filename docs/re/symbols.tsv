@@ -200,6 +200,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00420D90		func	not ported	docs/MUSIC_RESEARCH.md:74				raceend.WIM** is started only by `startLemansMusic` (0x420D90), called from 0x434440 on a time
 0x00420DF0		func	not ported	docs/MUSIC_RESEARCH.md:79				Value 0 → 0x420DF0: all music off.
 0x00420E40		func	not ported	docs/MUSIC_RESEARCH.md:80				Value 1 → 0x420E40: race music only while +0x13C is set. Its only setter, 0x412930, has no
+0x00421010	prop_audio_preset_new	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		0x38-byte audioProps preset: name and impact/childImpact/break/uproot CollisionInfo pointers (+0x28..+0x34)
+0x00421080	prop_roll_loops_new	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		constructor of the rolling-loop owner (vtable 0xCB1FD4), called from 0x449190
 0x00421300	swoosh_unload	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		swoosh object vtable +0x20: clears +0x371 and stops its voices
 0x00421380	swoosh_probe_readback	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		five ray probes through the static raycast 0x96B7F0; nearest hit, distance +0x1B0[i], change +0x234[i], hit point +0x260, smoothed +0x2C4
 0x00421530	swoosh_probe_build	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		segments 1.25*dir..length*dir in the listener frame, flags 0x11, submitted through [+0xC] vtable +0x28 and 0xA72570
@@ -246,7 +248,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0042C220		func	not ported	docs/AUDIO_RESEARCH.md:1398	F578	[I]		sits at the GearBox emitter, (0, 0, 4) in every car. +0xA480 (the velocity) goes to 42C220.
 0x0042C2C0		func	not ported	docs/AUDIO_RESEARCH.md:2040				The writers of Doppler (+0x58) are 0x42C2C0 and the engine block of 0x42DE60:
 0x0042C3A0		func	not ported	docs/AUDIO_RESEARCH.md:276				converted with diag(1, 1, −1) (436030 → 42C3A0).
-0x0042D3B0	Gasps	func	crates/grid-tools/src/crowd_audio.rs:198 grid-tools::crowd_audio::Gasps					The CollisionInfos the constructor looks up for the gasps (0x42D3B0).
+0x0042D3B0	Gasps	func	crates/grid-tools/src/crowd_audio.rs:198 grid-tools::crowd_audio::Gasps		F1443			0x42D3B0 is the CollisionInfo-by-name lookup (case-insensitive over manager +0x4F14..+0x4F18), used by audioProps loading 0x45E220 (AUDIO_RESEARCH §53.2) | The CollisionInfos the constructor looks up for the gasps (0x42D3B0).
 0x0042D580	collision_sound_tick	func	crates/grid-app/src/collision_sound.rs:265 grid-app::collision_sound::tick ; crates/grid-app/src/replay.rs:146 grid-app::replay::PendingShots ; crates/grid-app/src/replay/frame.rs:218 grid-app::replay::frame::Shot	docs/AUDIO_RESEARCH.md:596 ; docs/REPLAY.md:211	F803 F505 F490	[O]	PendingShots tick	(42D580 → 0x68A580).
 0x0042D627		label	not ported	docs/AUDIO_RESEARCH.md:940		[O]		inside 0x0042D580; and incremented at 42D627. The counter never goes back down.
 0x0042DA50		func	not ported	docs/AUDIO_RESEARCH.md:16 ; docs/ENGINE_AUDIO_CONTROL.md:203				(4139F0 camera map, 411C10/411D40 mode set, 42DA50, 457BE0),
@@ -291,6 +293,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00436030		func	not ported	docs/AUDIO_RESEARCH.md:276				converted with diag(1, 1, −1) (436030 → 42C3A0).
 0x00436170		func	crates/grid-tools/src/collision_audio.rs:262 grid-tools::collision_audio	docs/AUDIO_RESEARCH.md:529 ; docs/TYRE_AUDIO_RESEARCH.md:89		[O]		AudioMaterial name of the other side (436170 on the contact's other
 0x004361C0	mechanics_name	func	crates/grid-tools/src/contact_surfaces.rs:99 grid-tools::contact_surfaces::mechanics_name ; crates/grid-tools/src/tyre_audio.rs:247 grid-tools::tyre_audio (in load) ; crates/grid-tools/src/collision_audio.rs:238 grid-tools::collision_audio (in parse)	docs/TYRE_AUDIO_RESEARCH.md:86				per-material ColInfo attributes are ignored; first name wins (4361C0). | note: merge retained additional port provenance: crates/grid-tools/src/collision_audio.rs:198 grid-tools::collision_audio (in parse)
+0x00436250	prop_audio_record_of	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		prop instance -> audioProps record via the manager +0x3C table and the instance index at +0x2A
+0x004362A0	prop_audio_record_index	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		first case-insensitive file-name match in the record vector (manager +0x4F60), or -1
 0x00436300		func	crates/grid-app/src/collision_sound.rs:473 grid-app::collision_sound::replayed ; crates/grid-app/src/replay/frame.rs:230 grid-app::replay::frame	docs/AUDIO_RESEARCH.md:763 ; docs/REPLAY.md:217	F803 F505 F496	[O]		(0x694190 → 0x693080) to the live handler 436300 [D static]; whether its
 0x00436640		func	not ported	docs/AUDIO_RESEARCH.md:1088		[O]		the upshift-mix envelope (+0x10, +0xB8); 451580; 422CA0; 4150D0; 414C70; 436640; 451260; 422F60;
 0x00436990		func	not ported	docs/ENGINE_AUDIO_CONTROL.md:137	F275			43C690 caller supplies those fields to 4223D0, which stores 328/32C; 436990
@@ -323,7 +327,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0043B9C0		label	not ported	docs/AUDIO_RESEARCH.md:596		[O]		inside 0x0043B1F0; `local/compatibility/grid-unpacked.exe`: 42D580, 435940, 4535A0 tail, 43B9C0–43BAE4,
 0x0043BAE4		label	not ported	docs/AUDIO_RESEARCH.md:596		[O]		inside 0x0043B1F0; `local/compatibility/grid-unpacked.exe`: 42D580, 435940, 4535A0 tail, 43B9C0–43BAE4,
 0x0043BB10		func	not ported	docs/AUDIO_RESEARCH.md:359	F504	[O]		Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
-0x0043BE90		func	not ported	docs/AUDIO_RESEARCH.md:2798		[I]		| World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
+0x0043BE90	prop_impact_sound	func	not ported	docs/AUDIO_RESEARCH.md:2798 ; docs/AUDIO_RESEARCH.md §53	F1443	[D]		prop hit: plays the preset impactCollisionInfo via collision_audio_at when minVel <= x (x = 10*impact/mass from 0x4563F0), group 5 | | World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
 0x0043BED0		func	not ported	docs/MECHANICAL_DAMAGE.md:121				(453C50, engine ≥ threshold), gear-damage clunk on shifts (43BED0), turbo misfire (44D840), brake
 0x0043BF50		func	not ported	docs/AUDIO_RESEARCH.md:909	F504	[O]		43BB10, 43BF50, 9FFE7D..A00123. GRID was not launched.
 0x0043C0C0		func	not ported	docs/AUDIO_RESEARCH.md:359				Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
@@ -353,7 +357,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0043D6A3		label	crates/grid-tools/src/mech_audio.rs:14 grid-tools::mech_audio::INFOS					inside 0x0043CF10; The car-audio table entries (43D59D…43D6A3) with a CollisionInfo.
 0x0043D850		func	not ported	docs/AUDIO_RESEARCH.md:908	F504	[O]		not a function entry in the master analysis; 20 October 2026, Claude Code. Static: 43B1F0 (car-audio constructor), 458EE0..458F1C, 43D850,
 0x0043D8A0		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:444				0x43D8A0).
-0x0043DDD0		func	not ported	docs/AUDIO_RESEARCH.md:2798		[I]		| World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
+0x0043DDD0	prop_break_message_sound	func	not ported	docs/AUDIO_RESEARCH.md:2798 ; docs/AUDIO_RESEARCH.md §53	F1443	[D]		NeBehaviourBroadcastMessage handler: preset breakCollisionInfo at x = |message velocity|, group 5 | | World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
+0x0043DF60	prop_uproot_message_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		NeConstraintBreakMessage handler: preset uprootCollisionInfo at x = 1.0 (silent with shipped data: minVel 1.79)
+0x0043DFC0	prop_child_impact_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		plays childImpactCollisionInfo when the body collected an impulse this step; x = |impulse|/mass
 0x0043E200	Tracker	func	crates/grid-app/src/voice_out.rs:150 grid-app::voice_out::GROUP_GAIN_HF ; crates/grid-tools/src/audio_mix.rs:568 grid-tools::audio_mix::CameraFilter ; crates/grid-tools/src/reverb.rs:186 grid-tools::reverb::Tracker	docs/AUDIO_RESEARCH.md:2503		[I]	CameraFilter GROUP_GAIN_HF group	Its own Treble plus the Main filter group's (0x43E200): GAINHF values multiply.
 0x0043E460	reverb_set	func	crates/grid-tools/src/reverb.rs:302 grid-tools::reverb::set	docs/AUDIO_RESEARCH.md:2502			set	(0x43E460); leaving changes nothing, so the last box entered stays in effect;
 0x0043E4B0		func	crates/grid-tools/src/ambience_audio.rs:412 grid-tools::ambience_audio (in update)	docs/AUDIO_RESEARCH.md:1854		[O]		0x4481C1: one in 600 plays it again (0x43E4B0); otherwise
@@ -391,10 +397,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004481C1		label	crates/grid-tools/src/ambience_audio.rs:412 grid-tools::ambience_audio (in update)					inside 0x00447FC0; 0x4481C1: one in 600 plays it again (0x43E4B0); otherwise
 0x004481C8	REPLAY_ODDS	label	crates/grid-tools/src/ambience_audio.rs:30 grid-tools::ambience_audio::REPLAY_ODDS					inside 0x00447FC0; ... with odds 1 in 600 per tick (0x4481C8).
 0x004483A5		label	not ported	docs/AUDIO_RESEARCH.md:1800				inside 0x00447FC0; 0x448004–0x4483A5. The original was not run. This corrects §7.5 on the AutoPlay choice.
+0x00448600	prop_contact_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		car contact with a world body: finds the prop record (or car-part data) and calls 0x43BE90
 0x004486E0		func	crates/grid-app/src/collision_sound.rs:359 grid-app::collision_sound (in tick) ; crates/grid-tools/src/collision_audio.rs:797 grid-tools::collision_audio::displacement	docs/AUDIO_RESEARCH.md:356	F504	[O]		4486E0: the player's yaw/pitch displacement. | note: merge retained additional port provenance: crates/grid-app/src/collision_sound.rs:214 grid-app::collision_sound (in tick) | note: merge retained theirs comment: 4486E0: the player's yaw/pitch displacement.
 0x00448810	levels	func	crates/grid-tools/src/collision_audio.rs:534 grid-tools::collision_audio::levels	docs/AUDIO_RESEARCH.md:556		[O]		One car's scrape loop (453710, per frame 458780, levels 448810).
 0x00448F75		label	not ported	docs/AUDIO_RESEARCH.md:960		[O]		inside 0x00448E50; Static: 43C0C0, 43C250, 43C2B0, 43CE90, 43CF10..43D5A0 (loader), 448F75, 4486E0, 41DC90,
+0x00449190	audio_collisions_queue_new	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		Audio Collisions Queue constructor; subscribes to the break and constraint-break messages; builds 0x421080
 0x004492D0	pool_voices	label	crates/grid-app/src/tyre_sound.rs:311 grid-app::tyre_sound::pool_voices					inside 0x00449190; tyres are Important, the opponents' Unimportant (4492D0, 449270). A lost
+0x004493A0	prop_impact_variety_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		impactVariety: first of three infos whose [minVel,maxVel] holds x, else the third; x = |impulse|/mass
 0x004496A0		func	not ported	docs/AUDIO_RESEARCH.md:2799				| Ambience emitters, crowd | 0 | 411750, 4496A0 |
 0x004499A0	spawn	func	crates/grid-tools/src/crowd_audio.rs:600 grid-tools::crowd_audio::spawn	docs/AUDIO_RESEARCH.md:1899	F667	[O]	INTRO	the listened car. Each tick it may spawn (0x4499A0) NormalCrowd or GrandStandCrowd samples
 0x00449A93	SEATED	label	crates/grid-tools/src/crowd_audio.rs:37 grid-tools::crowd_audio::SEATED					inside 0x004499A0; (0x449A93, 0xCAFBD8: people × seated share).
@@ -421,6 +430,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0044D9D0		func	not ported	docs/AUDIO_RESEARCH.md:359				Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
 0x0044DB50	brake_damage_voice	func	not ported	docs/AUDIO_RESEARCH.md:1615	F586 F583 F582	[O]		453A70 / 44DB50, brake damage [O].** b = 9961D0(2), the brake pedal. | note: merge retained theirs comment: 453A70 / 44DB50, brake damage [O].** b = 9961D0(2), the brake pedal.
 0x0044DF60	engine_damage_loop	func	crates/grid-tools/src/damage_audio.rs:186 grid-tools::damage_audio::engine	docs/AUDIO_RESEARCH.md:1589	F586 F583 F582	[O]	engine	§27): the engine damage loop 44DF60, the brake damage loops 453A70/44DB50, | note: merge retained theirs comment: §27): the engine damage loop 44DF60, the brake damage loops 453A70/44DB50,
+0x0044E100	prop_debris_pass	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		per-frame walk of all world bodies: prop bodies -> 0x43DFC0 or 0x4493A0, car parts -> 0x43DFC0
 0x0044E220	crowd_sound_tick	func	crates/grid-app/src/crowd_sound.rs:150 grid-app::crowd_sound::tick ; crates/grid-tools/src/crowd_audio.rs:488 grid-tools::crowd_audio::tick	docs/AUDIO_RESEARCH.md:407	F667 F656	[O]	crowd_audio_tick tick	Once per successful vehicle tick: 0x44E220 for the player's car.
 0x0044E543		label	crates/grid-tools/src/crowd_audio.rs:23 grid-tools::crowd_audio::RADIUS					inside 0x0044E220; Query radius (0xCB3EB4) and result capacity (0x44E543: 250).
 0x0044E694	GRANDSTAND_PEOPLE	label	crates/grid-tools/src/crowd_audio.rs:26 grid-tools::crowd_audio::GRANDSTAND_PEOPLE					inside 0x0044E220; More people than this in the queried cells selects GrandStandCrowd (0x44E694).
@@ -476,11 +486,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00453DA0	suspension_damage_audio	func	crates/grid-tools/src/damage_audio.rs:290 grid-tools::damage_audio::suspension_damage	docs/AUDIO_RESEARCH.md:1626	F586 F582	[O]	suspension_damage	the suspension one-shots 4560E0/4441F0 with the damage one-shot 453DA0, and | note: merge retained theirs comment: the suspension one-shots 4560E0/4441F0 with the damage one-shot 453DA0, and
 0x00454430	steering_damage_voice	func	not ported	docs/AUDIO_RESEARCH.md:1636	F586 F582	[O]		4562F0 / 454430 / 44ED30, steering damage [O].** m = max(99A540(2), 99A540(3)) (the rear | note: merge retained theirs comment: 4562F0 / 454430 / 44ED30, steering damage [O].** m = max(99A540(2), 99A540(3)) (the rear
 0x00454560		func	crates/grid-tools/src/collision_audio.rs:766 grid-tools::collision_audio::landing	docs/AUDIO_RESEARCH.md:871	F502	[O]		the car's position, and cleared. The 454560 call while airborne with
+0x00454620	audio_collisions_queue_update	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		queue per-frame update (vtable 0xCB2B28 slot); calls 0x44E100 while active
 0x00454870		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:189				Reset per race (re)start (0x454870 → 0x444E30(1) → 0x438840):**
 0x00454910		func	crates/grid-tools/src/speech.rs:1915 grid-tools::speech::flashback	docs/SPEECH_AUDIO_RESEARCH.md:462				A flashback (0x453000, 0x454910): 0x452520(0), then `usedFlashback`.
 0x004549F0	audio_manager_frame	func	crates/grid-app/src/crowd_sound.rs:245 grid-app::crowd_sound::present	docs/AUDIO_RESEARCH.md:3101		[D]	present	AudioManager 0x4549F0 updates Crowd through 0x453200 once per audio frame.
 0x00454C39		label	not ported	docs/AUDIO_RESEARCH.md:1229		[O]		inside 0x004549F0; mode (6 = EndOfRace). 454C39 forces camera 3 while +0x34D60 is set. So:
-0x00454D60		func	not ported	docs/AUDIO_RESEARCH.md:2798		[I]		| World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
+0x00454CC0	prop_roll_decay	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		fades (-0.3 per tick) and stops the five rolling-loop voices; nothing starts them
+0x00454D60	prop_roll_loop_unreachable	func	not ported	docs/AUDIO_RESEARCH.md:2798 ; docs/AUDIO_RESEARCH.md §53	F1443	[D]		rolling/scraping loop for up to 5 bodies; no call, jump or stored address reaches it [I: unused in the shipped build] | | World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
 0x00455410		func	crates/grid-tools/src/tyre_audio.rs:2 grid-tools::tyre_audio	docs/TYRE_AUDIO_RESEARCH.md:132 ; docs/TYRE_AUDIO.md:5	F282			original 456640 chain (roll 455410, peel/slide 44F330, skid/scrub 44FE60)
 0x00455900	info_collector_unload	func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:269	F596	[I]		not a function entry in the master analysis; load and unload handlers (0x4391E0, 0x455900, §8) clear it; a restart does not reload the audio
 0x004559C0	classify	func	crates/grid-tools/src/collision_audio.rs:370 grid-tools::collision_audio::Side	docs/AUDIO_RESEARCH.md:314	F502 F490 F488	[O]	ROOF_SCRAPE Side classify_mode	intensity `x = 10·impact/mass` and 0x4559C0 picks a primary impact
@@ -520,6 +532,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0045DA40		label	not ported	docs/AUDIO_RESEARCH.md:932	F505			inside 0x0045D870; Static: 435B20 (435C5F..435E97), 42D580, 436300, 45DA40..45DB9F. GRID was not launched.
 0x0045DA46		label	not ported	docs/AUDIO_RESEARCH.md:597		[O]		inside 0x0045D870; 45DA46, A66760 → BF5F65) and the shipped data; a 12-car headless race traced through the
 0x0045DB99		label	not ported	docs/AUDIO_RESEARCH.md:771		[O]		inside 0x0045D870; handler of queued play messages, registered at 45DB99), sets Crashed for a message whose +24
+0x0045E220	audio_props_load	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		audioProps.bin element callback (registered by 0x464C40): presets, then one 0x30-byte record per Prop of every track
 0x0045E870	speech_manager_update	func	crates/grid-tools/src/speech.rs:903 grid-tools::speech::frame	docs/SPEECH_AUDIO_RESEARCH.md:163	F595	[O]	frame loading playback	0x44BE90, 0x45E870);
 0x0045EAE0	speech_queue_insert	func	crates/grid-tools/src/speech.rs:1051 grid-tools::speech::insert	docs/SPEECH_AUDIO_RESEARCH.md:121	F595		insert insert_into	0x45EAE0: priority 0 first; otherwise by event priority, then message priority.
 0x0045EC00	speech_evaluate	func	crates/grid-tools/src/speech.rs:990 grid-tools::speech::evaluate	docs/SPEECH_AUDIO_RESEARCH.md:94 ; docs/AUDIO_RESEARCH.md:1972	F667 F595	[O]	evaluate	the evaluation, queue and playback rules of `audio_event_speech_manager` (0x45EC00,
@@ -538,7 +551,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00465690	speech_manager_load	func	crates/grid-tools/src/speech.rs:860 grid-tools::speech::set_player_name	docs/SPEECH_AUDIO_RESEARCH.md:160	F623	[V]	player_name_lines set_player_name	race the engineer's phrases are `Names_Player/pit/Chief_{OK,WD,BL}_<name>` (0x465690
 0x00465B80	info_collector_ctor	func	not ported		F667	[O]		0x438C10 copies the last two into the player's record (0x4390F7–0x439107) while the car has a scorer. A subagent traced them from the record layout of constr...
 0x00465DB6		label	not ported	docs/SPEECH_AUDIO_RESEARCH.md:459				inside 0x00465B80; `AITermUserImpact` (+0xB448) is only ever cleared (0x4310EB, 0x465DB6), so it is always 0.
-0x00466BA0	speech_new	func	crates/grid-tools/src/speech.rs:818 grid-tools::speech::new	docs/AUDIO_RESEARCH.md:952 ; docs/REPLAY.md:220	F803	[O]	new	A new race world (0x466BA0): every count 0. `seed`: the generator is AUTHORED, since the
+0x00466BA0	speech_new	func	crates/grid-tools/src/speech.rs:818 grid-tools::speech::new	docs/AUDIO_RESEARCH.md:952 ; docs/REPLAY.md:220	F803 F1443	[O]	new	also constructs the audio collisions queue (calls 0x449190): the audio-manager constructor (AUDIO_RESEARCH §53.4) | A new race world (0x466BA0): every count 0. `seed`: the generator is AUTHORED, since the
 0x00466CCC		label	not ported	docs/REPLAY.md:220				inside 0x00466BA0; argument; its only caller speech_new 0x466BA0 (at 0x466CCC) is called at 0x67A281 and
 0x00467E20	audio_load_mode_job	func	not ported	docs/AUDIO_RESEARCH.md §52	F1417	[O]		ProcessJobs entry: loads by mode (0x467A10); mode 2 (race) sets manager +0x34D5E, which enables the swoosh rays and update
 0x004682A0		func	crates/grid-tools/src/ambience_audio.rs:363 grid-tools::ambience_audio (in spawn) ; crates/grid-world/src/contact_manifold.rs:148 grid-world::contact_manifold (in orient)	docs/AUDIO_RESEARCH.md:1853 ; docs/CONTACT_REORIENTATION_RESEARCH.md:87		[D]		ordering of 0x4682A0].
@@ -988,6 +1001,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00555620		func	crates/grid-app/src/career_screen.rs:1227 grid-app::career_screen (in payout_text)	docs/CAREER_RESEARCH.md:233 ; docs/CAREER_SCREEN.md:143	F494	[V]		The bank screen's rows (0x555620) [V]: prize, sponsorship, team
 0x00559FA0	release_counted_reference	func	not ported	docs/RACE_HUD.md:1001	F1032	[V]		`release_counted_reference` (0x559FA0) is an atomic reference release rather than a slide dispatch.
 0x0055A040	build_race_intro_distance_message	func	not ported	docs/FRONT_END_FLOW.md:457		[D]		The cue payload constructor (`0x55A040`) receives the same camera path with the
+0x0055F930	return_false_stub	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		shared xor al,al; ret: base race class 0xCE9320 vfunc +0x7C
 0x0055FD80		func	not ported	docs/FRONT_END_FLOW.md:363		[V]		not a function entry in the master analysis; [V] `ScreenLoadingStats` (vtable 0xCCDBE0, GetType 0x55FD80): its parse method 0x504700 looks
 0x00560750		func	not ported	docs/AI_AVOID_RECOVERY_RESEARCH.md:615				type name "ai"). Device slots +4/+8 (0x560750, shared with the other input devices)
 0x00560E30		func	not ported	docs/DISCIPLINES.md:248				0x560E30) and the entry vector at +0x1D8/+0x1DC; 0x67A8DD stores it in the race object at
@@ -1556,7 +1570,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00640950		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:294				| 0x00640950 | standings_find | line of a driver |
 0x006409E0		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:295				| 0x006409E0 | standings_points_of_rank | points of the first line with a rank |
 0x00640A10		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:296				| 0x00640A10 | standings_count_rank | lines with a rank |
-0x00641BE0		func	not ported	docs/FLASHBACK.md:287	F795	[D]		build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
+0x00641980	race_factory_register	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		adds a factory to the registry 0xE6DF50 unless its key is present
+0x006419E0	race_factory_create	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		registry lookup by key (entry +4) and create (entry vfunc +4)
+0x00641BE0	multi_part_race_delete	func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class destructor | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
 0x00641D70		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:109		[I]		not a function entry in the master analysis; (R vf 0x7C true) R vf 0x84 = 0x641D70, the same test recursively). [I] For a plain race this
 0x00642570		func	crates/grid-tools/src/career/rules.rs:237 grid-tools::career::rules::sponsor_race_pay	docs/CAREER_RESEARCH.md:373		[V]		A sponsor's pay for one race (0x652010, 0x642570) [V]: `money_reward ×
 0x00642630	team_livery_sponsor_slots	func	not ported	docs/TEAM_LIVERY.md:30	F798	[V]		[V] Sponsors: 0x649AB0 and 0x642630 read `sponsor.file_string` with
@@ -1698,6 +1714,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00660600	prepare_garage_track	func	crates/grid-app/src/garage_world.rs:18 grid-app::garage_world::route_for_phase	docs/GARAGE_WORLD.md:13	F1056	[V]	route_for_phase	`prepare_garage_track` (0x660600): the phase is one-based, the pool order is not.
 0x00660654		label	not ported		F1056			inside 0x00660600; Original `prepare_garage_track` (0x660600) finds the `event_track_pool` row whose `order_index` equals phase minus one, then reads `track_model_id`. The phas...
 0x006606BF		label	not ported		F1056			inside 0x00660600; Original `prepare_garage_track` (0x660600) finds the `event_track_pool` row whose `order_index` equals phase minus one, then reads `track_model_id`. The phas...
+0x00660BF0	event_build_races	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		builds the event races through the format factory registry 0xE6DF50 keyed by the competition format index
 0x00660E90	player_team_position	func	crates/grid-tools/src/career/rules.rs:293 grid-tools::career::rules::player_team_first ; crates/grid-tools/src/career/state.rs:1021 grid-tools::career::state::apply_event_in_classes ; crates/grid-tools/src/career/data.rs:1081 grid-tools::career::data	docs/CAREER_RESEARCH.md:212 ; docs/FIDELITY_BACKLOG.md:120	F793 F771	[V]	player_team_first	(0x660E90); routine A does the same for `use_lemans_selection` events;
 0x00661830		func	not ported	docs/LE_MANS.md:110 ; docs/SPEECH_CAREER_PARAMETERS.md:138	F429 G130	[V]		[V observation, I bug] 0x661830 takes best lap and time of result row i
 0x00662850	HiredTeamMate	func	crates/grid-tools/src/career/state.rs:70 grid-tools::career::state::HiredTeamMate ; crates/grid-tools/src/career/data.rs:320 grid-tools::career::data::Hireable ; crates/grid-tools/src/career/mod.rs:970 grid-tools::career (in catalogue_reads_the_career_tables)	docs/CAREER_RESEARCH.md:383 ; docs/CAREER_SCREEN.md:230	F466	[V]	Hireable	The hire pool is `driver.can_be_hired` (345 rows) [D, V 0x662850].
@@ -1734,7 +1751,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0066A020		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:119				`0x66A020` parses `vehiclepfxconfig.xml`; the kickup speed-range **max** attributes go to
 0x0066B1D0	rank_promotion_check	func	crates/grid-tools/src/career/state.rs:320 grid-tools::career::state::licence_countdown	docs/CAREER_RESEARCH.md:61	F774	[V]	licence_countdown	The licence countdown (+0x1694) [V 0x66B1D0]: 7 at the start, one
 0x0066BBA0	in_class	func	crates/grid-tools/src/career/rules.rs:249 grid-tools::career::rules::in_class ; crates/grid-app/src/career_screen.rs:3216 grid-app::career_screen (in collect)	docs/CAREER_RESEARCH.md:202	F495	[V]	class_position	driver's livery row, 0x66BBA0). The F424 field has none.
-0x0066CD80		func	not ported	docs/FLASHBACK.md:287	F795	[D]		build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
+0x0066CD80	multi_part_race_new	func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class constructor (base 0x66BA00, then vtable 0xCE93F0) | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
 0x0066D1C0		func	crates/grid-app/src/career_screen.rs:5336 grid-app::career_screen (in head_to_heads_race_the_rival_alone) ; crates/grid-tools/src/career/field.rs:121 grid-tools::career::field::field	docs/CAREER_SCREEN.md:220	F478	[V]		The rows plus the player [V 0x66D1C0]: one rival, no team mate.
 0x0066D350	team_draw	func	crates/grid-tools/src/career/field.rs:203 grid-tools::career::field::team_draw ; crates/grid-tools/src/series.rs:341 grid-tools::series::Field	docs/SERIES.md:508 ; docs/CAREER_RESEARCH.md:679 ; docs/CAREER_SCREEN.md:69	F614 F474 F401	[V]	place_guests	(0x66D350, `cand[rng(0, k)]`); without such a team each overwrites a
 0x0066D800		func	not ported	docs/CAREER_RESEARCH.md:665		[V]		12.1 Race draw [V 0x67BC80, 0x664E30, 0x66D800]
@@ -1753,9 +1770,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006702EE		label	not ported		F1135			inside 0x0066FF70; Native Bay Bridge Trophy (isolated PID 25748): each DNF held raw index `0x0B`, yet skipped the score/race-count branch at `0x6702A5`; both `total=0` and `rac...
 0x00670470	champ_win_place	func	crates/grid-tools/src/speech.rs:2544 grid-tools::speech (in publish)	docs/SPEECH_CAREER_PARAMETERS.md:55 ; docs/SPEECH_AUDIO_RESEARCH.md:388	F624 F596	[O]		Record +0x40, a championship value (0x670470) [I: not ported, as `driverChampWinPos`].
 0x006706B0	player_standing	func	crates/grid-tools/src/speech.rs:2384 grid-tools::speech (in block)	docs/SPEECH_CAREER_PARAMETERS.md:86 ; docs/SPEECH_AUDIO_RESEARCH.md:901	F624	[I]		race (0x6706B0). [I] The results are the current order once a car has finished.
-0x00670B20		func	not ported	docs/FLASHBACK.md:287	F795	[D]		build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
+0x00670B20		func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		size function that calls 0x66CD80, not a builder | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
 0x00670C50		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:160		[O]		not a function entry in the master analysis; trial. E+0x50 is built only by 0x670C50, only for kinds 1 and 2, from
-0x006723E0		func	not ported	docs/FLASHBACK.md:288	F795	[D]		not a function entry in the master analysis; event-factory 0x6723E0 slots) and whether the first part inherits the previous race's count.
+0x006723E0	race_factory_drift_gp	func	not ported	docs/FLASHBACK.md:288 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		format key 3 (drift_grand_prix): builds the multi-part race 0x66CD80 around 0x689260 | not a function entry in the master analysis; event-factory 0x6723E0 slots) and whether the first part inherits the previous race's count.
+0x00672470	race_factory_pro_touge	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		format key 5: builds the multi-part race 0x66CD80 around 0x6892E0
+0x00672500	race_factory_midnight_touge	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		format key 6: builds the multi-part race 0x66CD80 around 0x689340
 0x00673B20	unlocked_offers	func	crates/grid-tools/src/career/rules.rs:227 grid-tools::career::rules::unlocked_offers ; crates/grid-tools/src/career/state.rs:997 grid-tools::career::state::apply_event	docs/CAREER_RESEARCH.md:364		[V]		sponsor offers unlocked by the player's position (0x673B20).
 0x00673F20		func	crates/grid-tools/src/career/field.rs:112 grid-tools::career::field::field	docs/CAREER_RESEARCH.md:679 ; docs/CAREER_SCREEN.md:69	F474	[V]		own-team event (0x673F20): the player and the hired team mate
 0x00674020		func	crates/grid-tools/src/career/field.rs:117 grid-tools::career::field::field	docs/CAREER_SCREEN.md:114 ; docs/CAREER_RESEARCH.md:708	F474	[V]		race offer (0x674020): the player overwrites the lowest-index car of
@@ -2018,7 +2037,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006BD6B0		func	not ported	docs/RACE_HUD.md:542				T 2 with a driver offer of objective type 2 (0x6BD480, 0x6BD6B0): up to seven cars of the named
 0x006BD900		func	not ported	docs/RACE_HUD.md:544		[I]		T 3 (0x6BD900; probably online, it also drives the chat box [I]): the two nearest cars on one
 0x006BF070		func	crates/grid-app/src/name_tag.rs:4 grid-app::name_tag	docs/AUDIO_RESEARCH.md:1707 ; docs/RACE_HUD.md:526	F770	[V]		[D: update 0x6BF070, team path 0x6BD0B0, rival lookup 0x6BCE60, limits 0x6A80A0, anchor
-0x006BF990		func	not ported	docs/FLASHBACK.md:62	F795	[D]		not a function entry in the master analysis; vfunc +0x7C returns 1 only for a multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990),
+0x006BF990		func	not ported	docs/FLASHBACK.md:62 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		shared mov al,1; ret stub (155 references); +0x7C of the multi-part race class 0xCE93F0, not exclusive code | not a function entry in the master analysis; vfunc +0x7C returns 1 only for a multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990),
 0x006BFCD0	fe_anim_sfx_event	func	not ported	docs/AUDIO_RESEARCH.md:2391	F788	[O]		not a function entry in the master analysis; the front-end animations' `sfx` events (handler 0x6BFCD0 plays the event's sample, a3 = 1):
 0x006C0050		func	not ported	docs/RACE_HUD.md:575				not a function entry in the master analysis; block into a flag and shows or hides the `boost` animation (0x6C1030, 0x6C0050, 0x8CFE00); no value
 0x006C0070		func	not ported	docs/AUDIO_RESEARCH.md:1698				not a function entry in the master analysis; Start 0x6A0390 (from the deferred OSD command 0x6C0070, queued by 0x6C1240): +0x140 = the
@@ -5507,7 +5526,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CE8D40		vtable	not ported	docs/TRACK_LOD.md:127				into the route-track plugin object (`this`, vtable 0xCE8D40):
 0x00CE8F6C		global	not ported	docs/DISCIPLINES.md:465				eventTrackPoolId %d not found` (0xCE8F6C..0xCE9020).
 0x00CE8FD4		global	not ported	docs/CAMERA_VIEWS.md:101		[D]		Camera local** 0x8007B0 [D]: eye = position − (0, 0, fall-back) (0x800320), looking at target + heave. **Fall-back** = tiltFallback · ramp(speed, minimumTilt...
-0x00CE93F0		vtable	not ported	docs/FLASHBACK.md:62	F795	[D]		vfunc +0x7C returns 1 only for a multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990),
+0x00CE93F0		vtable	not ported	docs/FLASHBACK.md:62 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class; built only for format keys 3, 5, 6 (Drift GP, pro touge, midnight touge) | vfunc +0x7C returns 1 only for a multi-part race class (vtable 0xCE93F0, +0x7C = 0x6BF990),
 0x00CE9608		global	crates/grid-app/src/camera.rs:32 grid-app::camera::ROLL_SPEED_SCALE	docs/CAMERA_VIEWS.md:99		[D]		yaw-rate gain 1/π (0xCE9608) · 1.4 (0xE4DD98) and the rate scale of
 0x00CE96B0		vtable	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:50				| 0x00872580 | `update_task_tick` | Update-task tick (vtable 0xCE96B0). |
 0x00CE97B4		global	not ported	docs/RACE_RULES_RESEARCH.md:162		[V]		chequered_flag (0xCE97B4–0xCE97D0, 0xD10A30).
@@ -5981,6 +6000,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00E5EBEC		global	not ported	docs/RACE_HUD.md:601	F810	[D]		once per race-setup object (its flag +8). It finds the setup through the type key 0xE5EBEC (the
 0x00E5FE0F		global	not ported		F494	[V]		release grid-app.exe sha256 c38bf23b…e5fe0f
 0x00E6B887		global	not ported		G281			Root authors small direct run-derby-first01.py with explicit --run-root, strict source/HEAD/exe/currentinput guards, native0/firstReady/terminal/restoration,...
+0x00E6DF50	race_factory_registry	global	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		race factory registry (16 slots at 0xE6DF60); keys 2..10 registered by static initializers 0x68EFE0..0x68F2E0
 0x00E6DFF4		global	crates/grid-app/src/name_tag.rs:116 grid-app::name_tag::fade	docs/RACE_HUD.md:548	F782	[I]		with the minimum 0 ([0xE6DFF4] is never written [I]).
 0x00E6DFF8	terminal_damage_delay_total	global	not ported	docs/REPLAY.md:155 ; docs/RACE_HUD.md:513	F778	[O]		(0x944430). Exit 0x57F170 stores the state's total time in 0xE6DFF8, which the terminal replay's
 0x00E6E000	g_saved_ingame_camera	global	not ported	docs/FLASHBACK.md:141 ; docs/RESET_AND_RESPAWN_RESEARCH.md:550		[D]		holds the camera through +0x338, 0xE6E000, 0x832570 and +0x2C90 vfunc +0x38(1));

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1443](F1443.md) | 2026-12-14 | Flashback formats and track prop sounds |
 | [F1442](F1442.md) | 2026-12-14 | Race intro shots, results rows and loading pages RE (rows 223, 224, 226) |
 | [F1441](F1441.md) | 2026-12-14 | Camera transitions, replay views and View Tweak RE (row 250) |
 | [F1440](F1440.md) | 2026-12-13 | Night lights RE: sun-shadow night switch and light limits |
