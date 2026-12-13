@@ -78,6 +78,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0040C000		label	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:40 ; docs/AI_CHOREOGRAPHER_PORT.md:69		[V]		inside 0x0040BFD0; | Choreographer events (ai_choreographer.xml, 0x401000–0x40C000) | Mistakes (brake_lock, brake_spin, powerout_spin), tyre blow-outs, engine failures on AI ca...
 0x0040FD60		func	crates/grid-tools/src/ambience_audio.rs:346 grid-tools::ambience_audio (in spawn)	docs/AUDIO_RESEARCH.md:1847		[O]		0x40FD60: a free slot [I: the first].
 0x00410000		label	not ported	docs/AUDIO_RESEARCH.md:1062		[O]		inside 0x0040FFC0; `local/compatibility/grid-unpacked.exe` (0x410000–0x460000). GRID was not launched. Render evidence
+0x00410350	car_audio_part_infos	func	not ported	docs/AUDIO_RESEARCH.md		[O]		fills the separation (+97BC), dangling (+9B64) and slam (+9F0C) CollisionInfo tables of the 234 damage parts from the manager slots (base+0x30..+0x64); called by 43B1F0 at 43B7A8
 0x00410600	smashed_windows	func	crates/grid-app/src/damage_parts.rs:493 grid-app::damage_parts::smashed_windows ; crates/grid-tools/src/audio_mix.rs:558 grid-tools::audio_mix::WINDOW_TREBLE_FACTORS	docs/AUDIO_RESEARCH.md:3016		[I]	WINDOW_TREBLE_FACTORS	window factor, 0x410600).
 0x00410850	airborne	func	crates/grid-tools/src/collision_audio.rs:331 grid-tools::collision_audio::airborne	docs/AUDIO_RESEARCH.md:346	F502	[O]		410850: the car is airborne when none of its wheel records has a contact
 0x004108B0	displacement	func	crates/grid-tools/src/collision_audio.rs:797 grid-tools::collision_audio::displacement	docs/AUDIO_RESEARCH.md:887	F504	[O]		4108B0 and 4486E0, the player only, once per tick: the change of the
@@ -224,6 +225,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00424780	info_collector_damage	func	crates/grid-tools/src/speech.rs:2286 grid-tools::speech (in frame)	docs/SPEECH_AUDIO_RESEARCH.md:248	F614 F611 F596	[O]		0x431200 and 0x424780 on this frame's car.
 0x00424B60		func	crates/grid-app/src/crowd_sound.rs:158 grid-app::crowd_sound (in tick)	docs/AUDIO_RESEARCH.md:409				not a function entry in the master analysis; The ReactiveCrowd events since the last tick (0x424B60 → 0x41F2D0).
 0x00424B90	audio_on_begin_start_lights	func	not ported	docs/AUDIO_RESEARCH.md:2060 ; docs/AUDIO_RESEARCH.md (§51 Stop flag)	F1416	[O]		not a function entry in the master analysis; audio message handler for BeginStartLightSequence (subscribed by 0x44C670 through 0x6D7070): sets the in-race audio flags, stops the flagged HUD voices (0x4200C0) and calls 0x4112E0
+0x00426020	car_audio_part_tables_clear	func	not ported	docs/AUDIO_RESEARCH.md		[O]		zeroes the +97BC/+9B64/+9F0C part tables; from 458F40 at 459079
 0x004264B0	carsetup_read_2	func	crates/grid-tools/src/speech.rs:392 grid-tools::speech::open_cockpit	docs/ENGINE_AUDIO_CONTROL.md:134 ; docs/SPEECH_AUDIO_RESEARCH.md:595				Original attribute references CB1958/CB194C lead to 41E2E0 and 4264B0; both
 0x004265D0		label	crates/grid-formats/src/audio_car_setup.rs:17 grid-formats::audio_car_setup	docs/AUDIO_RESEARCH.md:1202		[O]		inside 0x004264B0; whine's basePitch, maxPitch and mec sample (4265D0, 410C00).
 0x004273A1		label	not ported	docs/AUDIO_RESEARCH.md:1215		[O]		inside 0x004264B0; all 45 cars; readers 41EC91…41ED1B and 4273A1…42742B.
@@ -327,11 +329,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0043B8E0		label	not ported	docs/AUDIO_RESEARCH.md:1374				inside 0x0043B1F0; car-audio +4 (Turbo for the player, 43B8E0).
 0x0043B9C0		label	not ported	docs/AUDIO_RESEARCH.md:596		[O]		inside 0x0043B1F0; `local/compatibility/grid-unpacked.exe`: 42D580, 435940, 4535A0 tail, 43B9C0–43BAE4,
 0x0043BAE4		label	not ported	docs/AUDIO_RESEARCH.md:596		[O]		inside 0x0043B1F0; `local/compatibility/grid-unpacked.exe`: 42D580, 435940, 4535A0 tail, 43B9C0–43BAE4,
-0x0043BB10		func	not ported	docs/AUDIO_RESEARCH.md:359	F504	[O]		Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
+0x0043BB10	part_separation_audio	func	not ported	docs/AUDIO_RESEARCH.md:359	F504	[O]		Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
 0x0043BE90	prop_impact_sound	func	not ported	docs/AUDIO_RESEARCH.md:2798 ; docs/AUDIO_RESEARCH.md §53	F1443	[D]		prop hit: plays the preset impactCollisionInfo via collision_audio_at when minVel <= x (x = 10*impact/mass from 0x4563F0), group 5 | | World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
 0x0043BED0		func	not ported	docs/MECHANICAL_DAMAGE.md:121				(453C50, engine ≥ threshold), gear-damage clunk on shifts (43BED0), turbo misfire (44D840), brake
 0x0043BF50		func	not ported	docs/AUDIO_RESEARCH.md:909	F504	[O]		43BB10, 43BF50, 9FFE7D..A00123. GRID was not launched.
-0x0043C0C0		func	not ported	docs/AUDIO_RESEARCH.md:359				Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
+0x0043C0C0	part_slam_audio	func	not ported	docs/AUDIO_RESEARCH.md:359		[O]		plays the +9F0C slam info when the joint impulse / A69370 reaches info+0x54 (from 43D870); Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
 0x0043C250		func	crates/grid-tools/src/collision_audio.rs:740 grid-tools::collision_audio::glass	docs/AUDIO_RESEARCH.md:960	F511	[O]		43CE90 → 43C250 (cracked, message type 1) and 43C2B0 (smashed, type
 0x0043C2B0		func	crates/grid-tools/src/collision_audio.rs:740 grid-tools::collision_audio::glass	docs/AUDIO_RESEARCH.md:960	F511	[O]		43CE90 → 43C250 (cracked, message type 1) and 43C2B0 (smashed, type
 0x0043C320	handbrake_audio_update	func	crates/grid-app/src/engine_sound.rs:136 grid-app::engine_sound::HANDBRAKE_BIT ; crates/grid-tools/src/engine_audio_continuous.rs:212 grid-tools::engine_audio_continuous ; crates/grid-tools/src/mech_audio.rs:20 grid-tools::mech_audio::HANDBRAKE_ON	docs/AUDIO_RESEARCH.md:388 ; docs/REPLAY.md:212	F803 F583 F582	[O]	HANDBRAKE_BIT	button (vehicle +0xE38, 43C320's input).
@@ -356,7 +358,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0043D515		label	not ported	docs/AUDIO_RESEARCH.md:369				inside 0x0043CF10; resolves them into M+0xF8/+0xFC (string references 43D4E8, 43D515), but no reader of those
 0x0043D59D	INFOS	label	crates/grid-tools/src/mech_audio.rs:14 grid-tools::mech_audio::INFOS					inside 0x0043CF10; The car-audio table entries (43D59D…43D6A3) with a CollisionInfo.
 0x0043D6A3		label	crates/grid-tools/src/mech_audio.rs:14 grid-tools::mech_audio::INFOS					inside 0x0043CF10; The car-audio table entries (43D59D…43D6A3) with a CollisionInfo.
-0x0043D850		func	not ported	docs/AUDIO_RESEARCH.md:908	F504	[O]		not a function entry in the master analysis; 20 October 2026, Claude Code. Static: 43B1F0 (car-audio constructor), 458EE0..458F1C, 43D850,
+0x0043D850	part_separation_callback	func	not ported	docs/AUDIO_RESEARCH.md:908	F504	[O]		body callback +7BF4 -> 43BB10; not a function entry in the master analysis; 20 October 2026, Claude Code. Static: 43B1F0 (car-audio constructor), 458EE0..458F1C, 43D850,
+0x0043D870	part_slam_hinge_callback	func	not ported	docs/AUDIO_RESEARCH.md		[O]		joint callback registered by 4490A0 -> 43C0C0
 0x0043D8A0		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:444				0x43D8A0).
 0x0043DDD0	prop_break_message_sound	func	not ported	docs/AUDIO_RESEARCH.md:2798 ; docs/AUDIO_RESEARCH.md §53	F1443	[D]		NeBehaviourBroadcastMessage handler: preset breakCollisionInfo at x = |message velocity|, group 5 | | World and prop collisions | 1 | 43BE90, 43DDD0, 454D60 [I: identity] |
 0x0043DF60	prop_uproot_message_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		NeConstraintBreakMessage handler: preset uprootCollisionInfo at x = 1.0 (silent with shipped data: minVel 1.79)
@@ -403,6 +406,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00448810	levels	func	crates/grid-tools/src/collision_audio.rs:534 grid-tools::collision_audio::levels	docs/AUDIO_RESEARCH.md:556		[O]		One car's scrape loop (453710, per frame 458780, levels 448810).
 0x00448F75		label	not ported	docs/AUDIO_RESEARCH.md:960		[O]		inside 0x00448E50; Static: 43C0C0, 43C250, 43C2B0, 43CE90, 43CF10..43D5A0 (loader), 448F75, 4486E0, 41DC90,
 0x00449190	audio_collisions_queue_new	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		Audio Collisions Queue constructor; subscribes to the break and constraint-break messages; builds 0x421080
+0x004490A0	part_slam_hinge_register	func	not ported	docs/AUDIO_RESEARCH.md		[O]		registers 43D870 on a part joint once (flag +A4D9+part); called by 44D9D0
 0x004492D0	pool_voices	label	crates/grid-app/src/tyre_sound.rs:311 grid-app::tyre_sound::pool_voices					inside 0x00449190; tyres are Important, the opponents' Unimportant (4492D0, 449270). A lost
 0x004493A0	prop_impact_variety_sound	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		impactVariety: first of three infos whose [minVel,maxVel] holds x, else the third; x = |impulse|/mass
 0x004496A0		func	not ported	docs/AUDIO_RESEARCH.md:2799				| Ambience emitters, crowd | 0 | 411750, 4496A0 |
@@ -428,10 +432,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0044D6D0		func	crates/grid-tools/src/mech_audio.rs:607 grid-tools::mech_audio::play	docs/AUDIO_RESEARCH.md:1309		[O]		group), then the Spindle (44D560) and Hiss (44D6D0) loops at
 0x0044D840	mech_audio_play	func	crates/grid-tools/src/mech_audio.rs:470 grid-tools::mech_audio::Turbo ; crates/grid-tools/src/engine_audio_continuous.rs:204 grid-tools::engine_audio_continuous	docs/AUDIO_RESEARCH.md:1306 ; docs/MECHANICAL_DAMAGE.md:121		[O]	Turbo play	451260 and 44D840 state of the player.
 0x0044D9B6		label	not ported					note: dash entry +0x1C = car-audio +0x81C (turbo boost), the cockpit boost feed [D]
-0x0044D9D0		func	not ported	docs/AUDIO_RESEARCH.md:359				Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
+0x0044D9D0	part_dangling_audio	func	not ported	docs/AUDIO_RESEARCH.md:359		[O]		plays the +9B64 dangling info at x = 10*(+A60C + +A610) (body callback +7C04, 44E0E0); Not traced: part separation and impact sounds (43BB10, 43C0C0, 44D9D0),
 0x0044DB50	brake_damage_voice	func	not ported	docs/AUDIO_RESEARCH.md:1615	F586 F583 F582	[O]		453A70 / 44DB50, brake damage [O].** b = 9961D0(2), the brake pedal. | note: merge retained theirs comment: 453A70 / 44DB50, brake damage [O].** b = 9961D0(2), the brake pedal.
 0x0044DF60	engine_damage_loop	func	crates/grid-tools/src/damage_audio.rs:186 grid-tools::damage_audio::engine	docs/AUDIO_RESEARCH.md:1589	F586 F583 F582	[O]	engine	§27): the engine damage loop 44DF60, the brake damage loops 453A70/44DB50, | note: merge retained theirs comment: §27): the engine damage loop 44DF60, the brake damage loops 453A70/44DB50,
 0x0044E100	prop_debris_pass	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		per-frame walk of all world bodies: prop bodies -> 0x43DFC0 or 0x4493A0, car parts -> 0x43DFC0
+0x0044E0E0	part_dangling_callback	func	not ported	docs/AUDIO_RESEARCH.md		[O]		body callback +7C04 (registered at 458F17) -> 44D9D0
 0x0044E220	crowd_sound_tick	func	crates/grid-app/src/crowd_sound.rs:150 grid-app::crowd_sound::tick ; crates/grid-tools/src/crowd_audio.rs:488 grid-tools::crowd_audio::tick	docs/AUDIO_RESEARCH.md:407	F667 F656	[O]	crowd_audio_tick tick	Once per successful vehicle tick: 0x44E220 for the player's car.
 0x0044E543		label	crates/grid-tools/src/crowd_audio.rs:23 grid-tools::crowd_audio::RADIUS					inside 0x0044E220; Query radius (0xCB3EB4) and result capacity (0x44E543: 250).
 0x0044E694	GRANDSTAND_PEOPLE	label	crates/grid-tools/src/crowd_audio.rs:26 grid-tools::crowd_audio::GRANDSTAND_PEOPLE					inside 0x0044E220; More people than this in the queried cells selects GrandStandCrowd (0x44E694).
@@ -486,7 +491,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00453C50		func	not ported	docs/MECHANICAL_DAMAGE.md:121				(453C50, engine ≥ threshold), gear-damage clunk on shifts (43BED0), turbo misfire (44D840), brake
 0x00453DA0	suspension_damage_audio	func	crates/grid-tools/src/damage_audio.rs:290 grid-tools::damage_audio::suspension_damage	docs/AUDIO_RESEARCH.md:1626	F586 F582	[O]	suspension_damage	the suspension one-shots 4560E0/4441F0 with the damage one-shot 453DA0, and | note: merge retained theirs comment: the suspension one-shots 4560E0/4441F0 with the damage one-shot 453DA0, and
 0x00454430	steering_damage_voice	func	not ported	docs/AUDIO_RESEARCH.md:1636	F586 F582	[O]		4562F0 / 454430 / 44ED30, steering damage [O].** m = max(99A540(2), 99A540(3)) (the rear | note: merge retained theirs comment: 4562F0 / 454430 / 44ED30, steering damage [O].** m = max(99A540(2), 99A540(3)) (the rear
-0x00454560		func	crates/grid-tools/src/collision_audio.rs:766 grid-tools::collision_audio::landing	docs/AUDIO_RESEARCH.md:871	F502	[O]		the car's position, and cleared. The 454560 call while airborne with
+0x00454560	particulate_glass_loop	func	crates/grid-tools/src/collision_audio.rs:766 grid-tools::collision_audio::landing	docs/AUDIO_RESEARCH.md:871	F502	[O]		the car's position, and cleared. The 454560 call while airborne with
 0x00454620	audio_collisions_queue_update	func	not ported	docs/AUDIO_RESEARCH.md §53	F1443	[D]		queue per-frame update (vtable 0xCB2B28 slot); calls 0x44E100 while active
 0x00454870		func	not ported	docs/SPEECH_AUDIO_RESEARCH.md:189				Reset per race (re)start (0x454870 → 0x444E30(1) → 0x438840):**
 0x00454910		func	crates/grid-tools/src/speech.rs:1915 grid-tools::speech::flashback	docs/SPEECH_AUDIO_RESEARCH.md:462				A flashback (0x453000, 0x454910): 0x452520(0), then `usedFlashback`.

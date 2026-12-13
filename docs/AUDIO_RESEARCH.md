@@ -920,15 +920,75 @@ called at 458C84 for the player only), A69820; Yaw/Pitch curves in worktree `loc
 - [O] 43BB10: if the per-part CollisionInfo at +97BC + 4·part is set, 435EA0 plays it at x = 1.0
   (so at its curve's level for 1.0) at the part position from record +30 (minus the car
   position +A420 for the player, flag +A4D8), with the cooldown on, group slot +0. Otherwise it
-  logs an error with the part index. No static writer of +97BC was found; the table probably
-  comes from the per-part ImpactVarieties (CBonnetImpact, CBootImpact, CBumperImpact,
-  CDoorImpact, CExhaustImpact, CWingImpact) by a pointer loop [I].
+  logs an error with the part index. The table's writer is 410350 (§17.3, row 209; the
+  earlier "no static writer" came from scans for the table base only).
 - [O] 43BF50(pos): slot 9 of the car's ImpactVariety table (+24) at x = |car velocity|
   (+A480), no cooldown, group slot +18 (Wheels). Its caller and the slot's variety were not
   traced.
-- Next: find the +97BC writer (search for stores relative to a pointer into +97BC, or break on
-  it in a capture) and the part order of the damage code, then port part sounds through the
-  port's detached-part events.
+- Next: port the part sounds through the port's detached-part events (§17.3, row 312).
+
+### 17.3 Part separation, dangling and slam tables; the glass slots (row 209)
+
+13 December 2026, Claude Code. Static: 410350, 426020, 43B1F0 (43B782, 43B7A8), 43CF10..43D5B6,
+43BB10, 43C0C0, 43D850, 43D870, 44D9D0, 44E0E0, 4490A0, 454560, 455FA0 (45603E),
+457BE0 (458C09..458C64), 458EFC, 458F17, 9FF4F0 (9FFBF9, 9FFE5C, 9FFEA0, A00123). Scans:
+every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and every
+`[[car+0x2C]+0x18]+D` read for the glass slots. GRID was not launched.
+
+- [O] The car-audio object holds three tables of 234 (0xEA) CollisionInfo pointers, one per
+  damage part, 0x3A8 bytes apart: +97BC separation, +9B64 dangling, +9F0C slam. 426020 (from
+  458F40 at 459079) and the constructor 43B1F0 (at 43B782) zero them. 410350, called by
+  43B1F0 at 43B7A8, fills them from the manager's slots through [car+2C]+18 = manager+0x70,
+  then zeroes the 0xEA "slam hinge registered" flags at +A4D9. Earlier scans looked only for
+  the three table bases and missed it.
+- [O] The loader 43CF10 names the slots (manager offset; base+0x70+): YawImpact +74,
+  PitchImpact +78, CarScrapeRoof +7C, SuspensionUp +80, SuspensionDown +84, DamageBreak +88,
+  DamageGear +8C, DamageEscapeSteam +90, FlappingWheels +94, DamageSuspension +98,
+  DamageSteering +9C, then the part infos +A0..+D4 below, RimScraping +D8, RimRolling +DC,
+  WindScreenCrack +E0, WindScreenSmash +E4, WindowCrack +E8, WindowSmash +EC,
+  HeadLightCrack +F0, HeadLightSmash +F4, WindSlow +F8, WindFast +FC, ParticulateGlass +100
+  (looked up by 42D3B0), DummyEngine +104 and DummyExhaust +108 (435FE0), TurboHiss +10C,
+  TurboSpindle next. The symbols.tsv name of 43CF10 (HANDBRAKE_ON) does not describe it.
+- [O] Table contents (410350):
+
+  | Table | Played by | CollisionInfo (manager slot) | Parts |
+  | --- | --- | --- | --- |
+  | +97BC separation | 43BB10, through body callback +7BF4 (43D850) | BonnetSeparation (+A0) | 0x0A, 0x60, 0x61 |
+  | | | BootSeparation (+A8) | 0x0B, 0x62, 0x63, 0x64 |
+  | | | BumperSeparation (+B0) | 0x0C–0x11 |
+  | | | WingSeparation (+B8) | 0x54–0x57 |
+  | | | DoorSeparation (+C0) | 0x16–0x19 |
+  | | | SpoilerSeparation (+C8) | 0x45, 0x46 |
+  | | | ExSeparation (+D0) | 0x1F, 0x65, 0x66 |
+  | +9B64 dangling | 44D9D0, through body callback +7C04 (44E0E0, registered at 458F17) | BumperDangling (+B4) | 0x0C–0x11 |
+  | | | WingDangling (+BC) | 0x54, 0x55, 0x56 (not 0x57) |
+  | | | SpoilerDangling (+CC) | 0x45, 0x46 |
+  | | | ExDangling (+D4) | 0x65, 0x66 |
+  | +9F0C slam | 43C0C0, through the hinge callback 43D870 (registered by 4490A0) | BonnetSlam (+A4) | 0x0A |
+  | | | BootSlam (+AC) | 0x0B |
+  | | | DoorSlam (+C4) | 0x16–0x19 |
+
+- [O] Triggers in the damage code 9FF4F0: the separation callback at 9FFEA0 when the part's
+  byte [esi+4] is set, and at A00123; the dangling callback at 9FFE5C when the part's state
+  ([esi−0x1F4]) is neither 4 nor 5 (`seta` at 9FFBF9). 44D9D0 plays the dangling info at
+  x = 10·(+A60C + +A610), the frame's |Δω.z| + |Δω.x| (§16). Before that it calls 4490A0(part)
+  once per part (flag +A4D9+part), which registers 43D870 on the part's joint
+  (`[ecx + (word[+A2B4]·0xEA + part)·8 + 0x420]`, through A69320/A7E200). 43D870 calls 43C0C0,
+  which plays the slam info when the joint impulse divided by A69370 reaches info+0x54.
+- [O] ParticulateGlass (base+0x90) is read only by 454560 and the frame update 457BE0. It is
+  not glass: 455FA0 (landing, §15) calls 454560 while the car is airborne and +A614 (|ω.x|)
+  or +A618 (|ω.z|) exceeds 0.5, a tumble. 454560 moves the level +A5E4 toward
+  min(0.2·(+A614 + +A618), 1.0): up by 0.025 a frame, otherwise times 0.975. It then starts
+  the loop at +A3B4 (44F010, at the cockpit offset +7E0) or updates it (44F160). While the
+  loop exists, 457BE0 lowers the level by 0.05 a frame on the ground (+A5EB == 0, level > 0)
+  and updates it at that level. Neither stops the voice; 44F160 applies the curve and the
+  444280 clamps.
+- [O] HeadLightCrack (base+0x80) and HeadLightSmash (base+0x84) have no reader: none in the
+  displacement sweep, none among the `[[car+2C]+18]` reads, and 410350 copies only
+  base+0x30..+0x64. [I] They are loaded but never played. A computed-offset read is not
+  excluded statically.
+- Port: nothing of the part sounds or of 454560 is ported. Rows 312 (part sounds) and 347
+  (tumble loop); row 209 keeps the headlight check.
 
 ### 17.1 The 42D580 queue is network replication (F505)
 
@@ -999,9 +1059,8 @@ Static: 43C0C0, 43C250, 43C2B0, 43CE90, 43CF10..43D5A0 (loader), 448F75, 4486E0,
   and type 2 as "it smashed", by the info names and by 9D12B0's states 1 and 3. The port
   plays one sound per rise of its window state. A window that goes straight from intact to
   smashed plays only the smash.
-- Not ported: HeadLightCrack/Smash and ParticulateGlass (the per-part tables +9F0C and +9B64 of
-  43C0C0/44D9D0 have no static writer, like +97BC in §17); WindSlow/WindFast (§7: never
-  started).
+- Not ported: ParticulateGlass, the airborne tumble loop 454560 (§17.3, row 347);
+  WindSlow/WindFast (§7: never started). HeadLightCrack/Smash have no reader (§17.3).
 
 ## 18. Engine banks of every raceable car (F519)
 
