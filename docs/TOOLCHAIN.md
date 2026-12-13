@@ -357,7 +357,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\push_main.ps1 -NoBatch
    without queue time. It does nothing for the docs and crate tiers (the gate is the same work)
    or when a recorded pass covers it; `-NoPrecheck` skips it.
 1. fetch, rebase onto origin/main; a stop on `log/` or `PROJECT_LOG.md` is resolved with
-   `log_entry.py check --fix`, any other conflict aborts the rebase and fails. `check --fix` then
+   `log_entry.py check --fix`, a stop on `docs/FIDELITY_BACKLOG.md` with `backlog_merge.py`
+   when both sides only appended numbered rows (below); any other conflict aborts the rebase
+   and fails. `check --fix` then
    numbers the new entries (`log/new-<slug>.md`, below) and renumbers taken ones; the result is
    amended into HEAD as the owner, and `Fnew-<slug>` or the old number in the commit message is
    replaced.
@@ -396,6 +398,25 @@ one gate when it fails; the precheck stops most failing commits before they queu
 checks a two-commit batch (one gate, both pushed, the waiter reports the batched push) and the
 fallback (a batch with a failing commit: three gates, the good commit pushed alone, the bad one
 fails its own gate).
+
+**Backlog row conflicts (row 351).** Sessions append rows to the end of the numbered table in
+`docs/FIDELITY_BACKLOG.md`, so two pushes that each add a row conflict on the same lines; one
+push once needed eleven attempts. When a rebase or a batch cherry-pick stops on that file,
+push_main runs `py -I tools/backlog_merge.py resolve`. It reads the three index stages, merges
+them again with `git merge-file --diff3` and resolves a conflict hunk only when it lies in the
+numbered table (header `| # | area | discrepancy | … |`), every line on all three sides is a
+numbered row, each side keeps the hunk's base rows unchanged and only adds rows whose numbers
+the base table lacks, and the sides add no number twice (an identical row on both counts once).
+The hunk becomes the base rows plus both sides' new rows ordered by number; the whole table
+must then hold each number once. The result is staged and checked out (line endings by the
+checkout's settings) and the rebase continues. Anything else (an edit or removal of an existing
+row, including an edit of the last row next to the other side's new row; a duplicate number; a
+conflict in another table or in prose) prints `backlog_merge: REFUSED: <reason>`, and push_main
+aborts the rebase and stops with `conflict in docs/FIDELITY_BACKLOG.md that is not add-only
+rows: <reason>`: rebase by hand, renumbering a duplicate row. Self-tests:
+`py -I tools/backlog_merge_test.py` (add-only, duplicate, edit, other table; a few seconds) and
+the `backlog` case of `tools\push_main_test.ps1` (two sessions append rows and push in turn; then
+a duplicate row 4 stops the second push).
 
 **Log numbers at push time (item 4).** `py -I tools/log_entry.py new "Title"` writes
 `log/new-<slug>.md` (slug: the title's words, at most 32 characters, plus 4 random hex digits)

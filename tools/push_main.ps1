@@ -29,7 +29,9 @@ One round:
      It does nothing when the gate's tier is docs or crate or a recorded pass covers it. A failure
      stops here: the gate would have failed too, and no queue time was spent.
   1. git fetch; rebase HEAD onto origin/main. A stop on log/ or PROJECT_LOG.md is resolved with
-     tools/log_entry.py check --fix and the rebase continues; any other conflict aborts the
+     tools/log_entry.py check --fix and the rebase continues. A stop on docs/FIDELITY_BACKLOG.md
+     is resolved with tools/backlog_merge.py when both sides only appended numbered rows
+     (row 351); an edit of an existing row, a duplicate number or any other conflict aborts the
      rebase and fails. Then check --fix again: it numbers new entries (log/new-<slug>.md, item 4)
      and renumbers taken ones; the result is committed with --amend, and Fnew-<slug> or the old
      number in HEAD's commit message is replaced by the new number (other mentions in files this
@@ -74,6 +76,7 @@ Set-Location -LiteralPath $repo
 $prepush = Join-Path $PSScriptRoot 'prepush.ps1'
 $Owner = @('-c', 'user.name=Evgeniy Lupashin', '-c', 'user.email=34810566+PipeKnight@users.noreply.github.com')
 $pendingDir = Join-Path (Get-BuildLockRoot 'push') 'pending'
+$BacklogPath = 'docs/FIDELITY_BACKLOG.md'
 
 function Invoke-GitRaw {
     # Runs git, returns @{ Code; Out } without throwing.
@@ -108,19 +111,33 @@ function Invoke-LogFix {
     }
     return [pscustomobject]@{ Code = $code; Out = $o }
 }
+function Invoke-BacklogMerge {
+    # tools/backlog_merge.py resolve: add-only row conflicts in docs/FIDELITY_BACKLOG.md (row 351).
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $o = @(& py -I tools/backlog_merge.py resolve --path $BacklogPath 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE } finally { $ErrorActionPreference = $saved }
+    $o | Where-Object { $_ -like 'backlog_merge:*' } | ForEach-Object { Write-Host "push_main: $_" }
+    return [pscustomobject]@{ Code = $code; Out = $o }
+}
 function Invoke-WithLogResolve([string]$Op, [string[]]$Start) {
-    # git rebase/cherry-pick <Start>; stops on log/ and PROJECT_LOG.md are resolved with check --fix.
+    # git rebase/cherry-pick <Start>; stops on log/ and PROJECT_LOG.md are resolved with check --fix,
+    # add-only row conflicts in docs/FIDELITY_BACKLOG.md with tools/backlog_merge.py.
     # Returns $null when it finished, else the reason (the operation is aborted).
     $env:GIT_EDITOR = 'true'
     try {
         $r = Invoke-GitRaw @Owner $Op @Start
         for ($i = 0; (Test-InProgress $Op) -and $i -lt 50; $i++) {
             $unmerged = @(Invoke-Git diff --name-only --diff-filter=U)
-            $foreign = @($unmerged | Where-Object { $_ -notlike 'log/*' -and $_ -ne 'PROJECT_LOG.md' })
+            $foreign = @($unmerged | Where-Object { $_ -notlike 'log/*' -and $_ -ne 'PROJECT_LOG.md' -and $_ -ne $BacklogPath })
             if ($foreign.Count) { $null = Invoke-GitRaw $Op --abort; return "conflict outside log/ in $($foreign -join ', ')" }
             if (-not $unmerged.Count -and $r.Code -ne 0) {
                 $null = Invoke-GitRaw $Op --abort; return "$Op stopped without a log conflict: $(($r.Out | Select-Object -Last 2) -join ' | ')" }
-            if ($unmerged.Count) {
+            if ($unmerged -contains $BacklogPath) {
+                $bm = Invoke-BacklogMerge
+                if ($bm.Code -ne 0) {
+                    $null = Invoke-GitRaw $Op --abort
+                    return "conflict in $BacklogPath that is not add-only rows: $(($bm.Out | Where-Object { $_ -like 'backlog_merge:*' } | Select-Object -Last 1) -replace '^backlog_merge: (REFUSED: )?', '')" }
+            }
+            if (@($unmerged | Where-Object { $_ -ne $BacklogPath }).Count) {
                 $null = Invoke-LogFix
                 $left = @(Invoke-Git diff --name-only --diff-filter=U)
                 if ($left.Count) { $null = Invoke-GitRaw $Op --abort; return "log_entry.py check --fix left $($left -join ', ') unmerged" }
