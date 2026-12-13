@@ -39,7 +39,9 @@ FLT_MAX and parking radius FLT_MAX, so **cars never sleep** [D+P].
   force or torque exceeds its wake threshold; otherwise it grows by the step and, at turnOffTime,
   clamps there and reports asleep [D]. Already ported as `impact_frame::asleep` [P].
 - If every body of the island reports asleep, the frame returns **status 1** before solving;
-  capacity overflows return 1 as well [D]. Status 2 (every body outside its parking radius) is the
+  capacity overflows return 1 as well [D]: more than 200 bodies or 1000 constraints, or more than
+  3000 rows in B7ACC0. Ported in row 15 for islands without a car (`impact_frame::over_limit`;
+  RUNTIME_LIMITS_AUDIT section 2.2); an island with a car is solved over them (AUTHORED). Status 2 (every body outside its parking radius) is the
   park path (section 8); the sleep test has priority.
 - **B77310** writes the status to the root (+0x30) and, for a nonzero status, clears every island
   contact's written-back normal force (+0x3C = 0, B0F0A0) [D].

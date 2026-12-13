@@ -474,6 +474,16 @@ fn tick(
             });
         }
         next.contacts.extend(contacts);
+        // The port's row buffer follows the contacts the provider found (four
+        // rows each, the manager bound); the original's limit is per island
+        // (MAX_ISLAND_ROWS, applied in the frames).
+        let need = (4 * next.contacts.len()).min(crate::MAX_SOLVER_ROWS);
+        if manager.capacity < need {
+            if manager.rows.len() < need {
+                manager.rows.resize(need, [0; 48]);
+            }
+            manager.capacity = need;
+        }
     }
     // AD6C40: the external pool's asleep bodies wake their islands.
     let external = next.contacts[..external_count.min(next.contacts.len())].to_vec();
@@ -700,6 +710,18 @@ fn calculate_impl(
                 scale,
                 radii: ids.iter().map(|&i| f(&groups.bodies[i], 0x3fc)).collect(),
             });
+        // B7B850's per-island limits. A body that cannot sleep (a car,
+        // +0x3B4 FLT_MAX) keeps its island solved over them: AUTHORED, as
+        // the original would return 1 and AD8130 would sleep (B24D70) a
+        // racing car's island; with the focus flag +0x11C set its other
+        // branch (B24EF0) freezes far bodies instead and skips +0x414 ones.
+        // Callers count such islands from `visits` (RUNTIME_LIMITS_AUDIT S2).
+        let sleepless = ids
+            .iter()
+            .any(|&i| f(&groups.bodies[i], 0x3b4) == f32::MAX);
+        let over_limit = !sleepless
+            && (ids.len() > crate::MAX_ISLAND_BODIES
+                || contact_ids.len() > crate::MAX_ISLAND_CONTACTS);
         let mut frame_input = impact_frame::Input {
             park,
             bodies: settings,
@@ -713,7 +735,13 @@ fn calculate_impl(
                 // Moved, not copied: the frame hands it back (or the call fails
                 // and this working copy of the manager is discarded).
                 rows: std::mem::take(&mut manager.rows),
-                capacity: manager.capacity,
+                // B7ACC0's row limit (status 1 on overflow); see above for
+                // an island with a car.
+                capacity: if sleepless {
+                    manager.capacity
+                } else {
+                    manager.capacity.min(crate::MAX_ISLAND_ROWS)
+                },
                 iterations: manager.iterations,
                 initial_ends: manager.ends,
                 workspace: manager.workspace[..ids.len()].to_vec(),
@@ -746,7 +774,9 @@ fn calculate_impl(
         } else {
             crate::stage_timing::Stage::FramePlain
         });
-        let frame = if several_registered {
+        let frame = if over_limit {
+            impact_frame::over_limit(frame_input)
+        } else if several_registered {
             // Car-to-car contact group: per-owner deformation phases.
             let mut taken: Vec<_> = ids.iter().map(|&i| registrations[i].take()).collect();
             let raw: Vec<_> = contact_ids.iter().map(|&i| groups.contacts[i]).collect();
@@ -813,7 +843,7 @@ fn calculate_impl(
         if frame.status != 0 {
             // A car cannot pass the sleep test (turnOffTime FLT_MAX), so its
             // status 1 is a capacity overflow; nor leave a FLT_MAX radius.
-            if frame.status == 1 && ids.iter().any(|&i| f(&groups.bodies[i], 0x3b4) == f32::MAX) {
+            if frame.status == 1 && sleepless {
                 return Err(Error(
                     "unsupported grouped physical sleep or capacity status",
                 ));
@@ -1106,5 +1136,108 @@ mod tests {
         let apart = calculate(&free, &manager).unwrap();
         assert_eq!(apart.visits.len(), 2);
         assert_eq!(f(&apart.groups.bodies[1], 0x220), 1.);
+    }
+
+    /// `n` free bodies in a row joined by `n - 1` joints (one island); the
+    /// last one moves. `sleepless` gives them +0x3B4 FLT_MAX (a car).
+    fn joint_chain(n: usize, sleepless: bool) -> (contact_groups::Input, Manager) {
+        use crate::joint::{
+            self, Bodies, Joint,
+            tests::{body_at, descriptor},
+        };
+        let identity =
+            std::array::from_fn(|r| std::array::from_fn(|c| if r == c { 1. } else { 0. }));
+        let mut bodies = vec![[0; 0x424 / 4]; n];
+        for (i, body) in bodies.iter_mut().enumerate() {
+            body[0x334 / 4] = 0x1c0;
+            for o in [0x90, 0x110, 0x150, 0x190] {
+                store_matrix(body, o, identity);
+            }
+            body[0x3b4 / 4] = if sleepless { f32::MAX } else { 1. }.to_bits();
+            for o in [0x3b8, 0x3bc, 0x3c0, 0x3c4] {
+                body[o / 4] = f32::MAX.to_bits();
+            }
+            body[0x3f0 / 4] = 1f32.to_bits();
+            body[0x3f4 / 4] = 1f32.to_bits();
+            body[0x1c0 / 4] = (2.5 * i as f32).to_bits();
+        }
+        bodies[n - 1][0x220 / 4] = 1f32.to_bits();
+        let (ra, rb) = (body_at([0., 0., 0.]), body_at([2., 0., 0.]));
+        let joints = (0..n - 1)
+            .map(|i| {
+                let mut d = descriptor([1., 0., 0.], -0.05, 0.05);
+                let mut j = Joint::filled(0);
+                joint::construct(
+                    &mut j,
+                    &mut d,
+                    &Bodies {
+                        a: &ra,
+                        b: Some(&rb),
+                        fixed: false,
+                    },
+                    0,
+                );
+                contact_groups::WorldJoint {
+                    joint: j,
+                    a: i as u32 + 1,
+                    b: i as u32 + 2,
+                    fixed: None,
+                }
+            })
+            .collect();
+        let input = contact_groups::Input {
+            bodies,
+            contacts: vec![],
+            active_order: (0..n).collect(),
+            selector: 0,
+            joints,
+        };
+        let manager = Manager {
+            parameters: [1. / 60., 1., 1., 1., 1., 0., 0.2, 0.003, 1., 0.2, 0.2],
+            gravity: [0.; 4],
+            correction: None,
+            materials: vec![[0.; 13]],
+            rows: vec![[0; 48]; 4 * crate::MAX_ISLAND_ROWS],
+            capacity: 4 * crate::MAX_ISLAND_ROWS,
+            iterations: 5,
+            ends: [0; 4],
+            properties: vec![(1., identity); n],
+            workspace: vec![[[0.; 4]; 2]; n],
+            cached_pair: None,
+            cached_material: [0.; 13],
+            park: None,
+            parked: 0,
+        };
+        (input, manager)
+    }
+
+    /// B7B850: an island over `maxBodiesInIsland` is not solved and sleeps
+    /// (status 1, AD8130 -> B24D70); one at the limit is solved. An island
+    /// with a car is solved over the limit (AUTHORED, RUNTIME_LIMITS_AUDIT S2).
+    #[test]
+    fn an_island_over_the_body_limit_sleeps_unsolved() {
+        let n = crate::MAX_ISLAND_BODIES;
+        let (input, manager) = joint_chain(n, false);
+        let at = calculate(&input, &manager).unwrap();
+        assert_eq!(at.visits.len(), 1);
+        assert_eq!(at.visits[0].1, n);
+        assert!(at.visits[0].3, "the island at the limit is solved");
+        assert_ne!(at.groups.bodies[n - 1][0x400 / 4], contact_groups::ASLEEP);
+
+        let (input, manager) = joint_chain(n + 1, false);
+        let over = calculate(&input, &manager).unwrap();
+        assert_eq!(over.visits.len(), 1);
+        assert_eq!(over.visits[0].1, n + 1);
+        assert!(!over.visits[0].3, "nothing is integrated");
+        for (body, before) in over.groups.bodies.iter().zip(&input.bodies) {
+            assert_eq!(body[0x400 / 4], contact_groups::ASLEEP);
+            assert_eq!(body[0x1c0 / 4], before[0x1c0 / 4]);
+            assert_eq!(f(body, 0x220), 0.);
+        }
+
+        let (input, manager) = joint_chain(n + 1, true);
+        let car = calculate(&input, &manager).unwrap();
+        assert!(car.visits[0].3, "an island with a car is still solved");
+        assert_ne!(car.groups.bodies[n][0x400 / 4], contact_groups::ASLEEP);
     }
 }

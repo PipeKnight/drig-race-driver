@@ -45,7 +45,7 @@ const POOL_SLACK: usize = 16;
 /// Live pieces from which [`PropWorld::contacts`] may use the compute pool.
 const PARALLEL_PIECES: usize = 8;
 /// Pool slots added per live piece, up to the world bound.
-const SLOTS_PER_PIECE: usize = 12;
+pub(crate) const SLOTS_PER_PIECE: usize = 12;
 /// AUTHORED: a piece this far below the lowest road chunk has tunnelled
 /// through the ground and is held (see [`PropWorld::hold_lost`]).
 pub const LOST_DEPTH: f32 = 100.;

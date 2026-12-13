@@ -200,16 +200,21 @@ pub(crate) fn calculate_owned(mut input: Input) -> Result<Output, Error> {
     run(&input, Some(rows), NoCallbacks).map(|(out, _)| out)
 }
 
-/// `rows` replaces `input.step.rows` when the caller gave the buffer away.
-#[allow(clippy::assign_op_pattern)] // Preserve original force and damping operand order.
-fn run<C: Callbacks>(
-    input: &Input,
-    mut rows: Option<Vec<crate::contact_rows::Row>>,
-    mut callbacks: C,
-) -> Result<(Output, C), Error> {
-    let delta = input.step.parameters[0];
+/// B7B850's capacity exit: an island over the per-island limits
+/// ([`crate::MAX_ISLAND_BODIES`], [`crate::MAX_ISLAND_CONTACTS`]) returns
+/// status 1 before its bodies are read, so nothing is integrated, timed or
+/// solved; the caller sleeps it as any status-1 island.
+pub(crate) fn over_limit(mut input: Input) -> Output {
+    let rows = std::mem::take(&mut input.step.rows);
+    let mut out = initial(&input, rows);
+    out.status = 1;
+    out
+}
+
+/// The frame's output before any work: the inputs handed back unchanged.
+fn initial(input: &Input, rows: Vec<crate::contact_rows::Row>) -> Output {
     let s = &input.step;
-    let mut out = Output {
+    Output {
         status: 0,
         started: false,
         bodies: input.bodies.clone(),
@@ -222,13 +227,25 @@ fn run<C: Callbacks>(
             bodies: s.bodies.clone(),
             contacts: s.contacts.clone(),
             metadata: vec![[0; 2]; s.contacts.len()],
-            rows: Vec::new(),
+            rows,
             workspace: s.workspace.clone(),
             cached_pair: s.cached_pair,
             cached_material: s.cached_material,
             joints: s.joints.clone(),
         },
-    };
+    }
+}
+
+/// `rows` replaces `input.step.rows` when the caller gave the buffer away.
+#[allow(clippy::assign_op_pattern)] // Preserve original force and damping operand order.
+fn run<C: Callbacks>(
+    input: &Input,
+    mut rows: Option<Vec<crate::contact_rows::Row>>,
+    mut callbacks: C,
+) -> Result<(Output, C), Error> {
+    let delta = input.step.parameters[0];
+    let s = &input.step;
+    let mut out = initial(input, Vec::new());
     if s.iterations == 0 {
         out.step.rows = rows.take().unwrap_or_else(|| s.rows.clone());
         return Ok((out, callbacks));

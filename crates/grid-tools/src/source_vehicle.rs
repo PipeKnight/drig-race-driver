@@ -1651,12 +1651,10 @@ impl Runtime {
                 .map(|(c, _)| c)
                 .collect());
         };
-        let first = self
-            .state
-            .world
-            .groups
-            .contacts
-            .len()
+        // The provider fills the world's contact arena after the external
+        // (wheel) prefix, so its first slot is the arena less what remains
+        // (physical_world, row 15), not the retained pool's length.
+        let first = grid_world::MAX_WORLD_CONTACTS
             .checked_sub(remaining)
             .ok_or(Error("invalid geometry capacity"))?;
         let mut out = Vec::new();
@@ -2896,7 +2894,9 @@ mod tests {
                 .tick_with_geometry(controls, |bodies, remaining| {
                     calls += 1;
                     assert_eq!(bodies.len(), 1);
-                    assert!((16..=20).contains(&remaining));
+                    // The arena less the four wheel slots at most (row 15).
+                    let arena = grid_world::MAX_WORLD_CONTACTS;
+                    assert!((arena - 4..=arena).contains(&remaining));
                     Ok(Vec::new())
                 })
                 .unwrap();

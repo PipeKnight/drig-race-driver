@@ -35,6 +35,8 @@ pub struct MultiRuntime {
     pub last_car_contacts: usize,
     /// Active contact slots of the last tick (wheel, body and car records).
     last_active: usize,
+    /// Contact pool use since the start or the last reset.
+    pub pool: PoolUse,
     /// Per car: summed unit normals (pushing the car) of the last tick's body
     /// contacts with static geometry, and the car-to-car normals with the
     /// other car's index (see [`Self::obstruction`]).
@@ -307,11 +309,26 @@ fn pushing_normal(contact: &contact_groups::Contact, centre: [f32; 3]) -> [f32; 
 /// Speed below which another car counts as an obstruction (0x4022F0, 2 m/s).
 const OBSTRUCTION_SPEED: f32 = 2.;
 
-/// Contact pool slots for `n` cars: 64 for one or two cars (the single-car
-/// layout), 24 per car above that, up to 256 (AUTHORED budget, below the
-/// original world bound; prop pieces add their own slots).
+/// Initial contact pool slots for `n` cars: 64 for one or two cars (the
+/// single-car layout), 24 per car above that, up to 256. The pool grows to
+/// what a tick uses (`physical_world::advance_counted`), up to the original
+/// arena `maxContacts` ([`grid_world::MAX_WORLD_CONTACTS`]); the original's
+/// other limits are per island (B7B850, [`grid_world::MAX_ISLAND_CONTACTS`]).
 fn pool_slots(n: usize) -> usize {
     (24 * n).clamp(64, 256)
+}
+
+/// Contact pool use: the largest retained pool, the ticks whose contacts grew
+/// it past the former fixed pool ([`pool_slots`] plus twelve per prop piece
+/// or lost wheel, whose overflow dropped the later bodies' contacts before
+/// row 15), and the solved islands over the
+/// original per-island limits (B7B850; only car islands are solved over
+/// them, RUNTIME_LIMITS_AUDIT S2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolUse {
+    pub peak: usize,
+    pub ticks_grown: u64,
+    pub islands_over_limit: u64,
 }
 
 impl MultiRuntime {
@@ -440,6 +457,7 @@ impl MultiRuntime {
             last_body_contacts: 0,
             last_car_contacts: 0,
             last_active: 0,
+            pool: PoolUse::default(),
             statics_normals: vec![[0.; 3]; n],
             body_counts: vec![0; n],
             prop_slots: Vec::new(),
@@ -712,6 +730,7 @@ impl MultiRuntime {
         }
         self.ticks = 0;
         self.last_active = 0;
+        self.pool = PoolUse::default();
         self.last_body_contacts = 0;
         self.last_car_contacts = 0;
         self.statics_normals = vec![[0.; 3]; self.cars.len()];
@@ -897,7 +916,7 @@ impl MultiRuntime {
         };
         for ((i, car), stage) in self.cars.iter().enumerate().zip(stages) {
             if let Some(stage) = stage {
-                if used + 4 > pool_slots(n) {
+                if used + 4 > previous.groups.contacts.len() {
                     return Err(Error("shared wheel contact pool exhausted"));
                 }
                 match stage {
@@ -1226,6 +1245,11 @@ impl MultiRuntime {
         }
         let _commit_timer = crate::perf::Timer::start(crate::perf::Stage::Commit);
         let mut world = world;
+        self.pool.islands_over_limit += world
+            .visits
+            .iter()
+            .filter(|v| v.1 > grid_world::MAX_ISLAND_BODIES || v.2 > grid_world::MAX_ISLAND_CONTACTS)
+            .count() as u64;
         let mut shapes = None;
         let mut props_next = None;
         if let Some(current) = &self.props {
@@ -1445,11 +1469,18 @@ impl MultiRuntime {
         for (car, cached) in self.cars.iter_mut().zip(directions) {
             car.pair_directions = cached;
         }
+        let pool_before = self.world.groups.contacts.len();
         self.world = world;
         self.ticks += 1;
         self.last_body_contacts = body_contacts;
         self.last_car_contacts = car_contacts;
         self.last_active = active;
+        let former = self.props.as_ref().map_or(0, |p| {
+            crate::dynamic_props::SLOTS_PER_PIECE * (p.pieces.len() + p.wheels.len())
+        });
+        let slots = self.world.groups.contacts.len();
+        self.pool.peak = self.pool.peak.max(slots);
+        self.pool.ticks_grown += u64::from(slots > pool_before.max(pool_slots(n) + former));
         self.statics_normals = statics_normals;
         self.body_counts = body_counts;
         self.prop_slots = prop_slots;

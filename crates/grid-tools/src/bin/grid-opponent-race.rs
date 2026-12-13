@@ -1578,6 +1578,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "race ticks={} car_contacts={car_contacts} car0_max_speed={maximum_speed:.2}",
         multi.ticks
     );
+    println!(
+        "contact_pool peak={} ticks_grown={} islands_over_limit={}",
+        multi.pool.peak, multi.pool.ticks_grown, multi.pool.islands_over_limit
+    );
     if let Some(props) = multi.dynamic_props() {
         println!(
             "dynamic_props breaks={} pieces={} events={:?}",

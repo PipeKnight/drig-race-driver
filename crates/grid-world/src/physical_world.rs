@@ -279,9 +279,18 @@ fn advance_counted(
         selector,
         joints: std::mem::take(&mut previous.groups.joints),
     };
+    // The original's narrowphase fills one arena of `maxContacts` (B3AC80
+    // worker +0x14, at most `maxContactsPerCollision` per pair in B39500), so a
+    // provider gets all of it, not the retained pool's length; the pool grows
+    // below to what was used and never shrinks (RUNTIME_LIMITS_AUDIT S2).
+    let arena = if provider.is_some() {
+        crate::MAX_WORLD_CONTACTS
+    } else {
+        capacity
+    };
     let carry = contact_groups::Carry {
         dirty_head: world[4],
-        contact_capacity: capacity,
+        contact_capacity: arena,
     };
     let mut out = if let Some(provider) = provider {
         if !registrations.is_empty() {
@@ -312,6 +321,9 @@ fn advance_counted(
         )?
     };
     let active = out.groups.contacts;
+    if active.len() > slots.len() {
+        slots.resize(active.len(), contact_groups::EMPTY_CONTACT);
+    }
     slots[..active.len()].copy_from_slice(&active);
     out.groups.contacts = slots;
     out.pool_used = 0;
@@ -529,6 +541,33 @@ mod tests {
         assert!(out.groups.bodies[1][0x400 / 4] != contact_groups::ASLEEP);
     }
 
+    /// The provider fills the original's arena, not the retained pool; the
+    /// pool grows to the slots a tick used (row 15: the fixed pool dropped
+    /// the later bodies' contacts).
+    #[test]
+    fn the_pool_grows_to_what_the_provider_found() {
+        let mut previous = completed();
+        previous.groups.contacts.resize(3, [0; 32]);
+        let mut c = [0; 0x80 / 4];
+        c[1] = 1;
+        c[2] = 2;
+        c[0xc / 4] = 0x01000001;
+        c[0x3c / 4] = f32::MAX.to_bits();
+        c[0x64 / 4] = 1f32.to_bits();
+        let mut slots = previous.groups.contacts.clone();
+        slots[0] = c;
+        let (out, active) =
+            advance_with_geometry_provider_counted(&previous, &slots, 1, &[], |_, remaining| {
+                assert_eq!(remaining, crate::MAX_WORLD_CONTACTS - 1);
+                Ok(vec![c; 5])
+            })
+            .unwrap();
+        assert_eq!(active, 6);
+        assert_eq!(out.groups.contacts.len(), 6);
+        assert!(out.manager.capacity >= 4 * 6);
+        assert!(out.manager.rows.len() >= out.manager.capacity);
+    }
+
     #[test]
     fn retained_geometry_point_is_not_translated_by_body_center() {
         let mut previous = completed();
@@ -580,7 +619,8 @@ mod tests {
         let mut calls = 0;
         let out = advance_with_geometry_provider(&previous, &slots, 1, &[], |bodies, remaining| {
             calls += 1;
-            assert_eq!(remaining, 2);
+            // The original's arena less the external prefix.
+            assert_eq!(remaining, crate::MAX_WORLD_CONTACTS - 1);
             assert_eq!(bodies[0][0x1c0 / 4], next_x.to_bits());
             assert_eq!(bodies[0][0x200 / 4], next_x.to_bits());
             assert_eq!(bodies[0][0x2a0 / 4], 2f32.to_bits());
@@ -608,9 +648,13 @@ mod tests {
             )))
             .is_err()
         );
+        // More than the arena's room is refused; less grows the pool.
         assert!(
-            advance_with_geometry_provider(&previous, &slots, 1, &[], |_, _| Ok(vec![c; 3]))
-                .is_err()
+            advance_with_geometry_provider(&previous, &slots, 1, &[], |_, _| Ok(vec![
+                c;
+                crate::MAX_WORLD_CONTACTS
+            ]))
+            .is_err()
         );
         let mut invalid = c;
         invalid[0x50 / 4] = f32::NAN.to_bits();

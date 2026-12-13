@@ -446,6 +446,13 @@ pub const MAX_WORLD_SHAPES: usize = MAX_STATIC_SHAPES + 1 + MAX_WORLD_BODIES;
 pub const MAX_WORLD_CONTACTS: usize = 10000;
 /// Solver row bound matching four rows per pooled contact.
 pub const MAX_SOLVER_ROWS: usize = 4 * MAX_WORLD_CONTACTS;
+/// Per-island limits of B7B850 (`maxBodiesInIsland`, `maxContactsInIsland`,
+/// `maxDOFConstraintsInIsland` as the game sets them, read from the live
+/// manager): an island over them is not solved and returns status 1, which
+/// AD8130 turns into sleep (B24D70). RUNTIME_LIMITS_AUDIT section 2 and S2.
+pub const MAX_ISLAND_BODIES: usize = 200;
+pub const MAX_ISLAND_CONTACTS: usize = 1000;
+pub const MAX_ISLAND_ROWS: usize = 3000;
 
 #[cfg(test)]
 mod tests {

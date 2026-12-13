@@ -82,7 +82,7 @@ F317 changed these limits:
 
 Effect on this audit:
 - **R01 and R04 are resolved for pause purposes.** 312 ported pieces plus 12 cars cannot reach 1000.
-- **R05 remains:** 208 car geometry slots at 12 cars.
+- **R05 remains:** 208 car geometry slots at 12 cars. *Resolved in row 15 (section 2.2).*
 - **R06 remains:** pieces never despawn; *F541:* pieces at rest sleep after turnOffTime (1 s) and leave the active list ([BODY_SLEEPING.md](BODY_SLEEPING.md)), so a resting piece no longer drifts. *F342:* a piece more than 100 m (AUTHORED) below the lowest road chunk is held (`PropWorld::hold_lost`), so a lost piece can no longer reach the 1e5 domain and pause the world; the tunnelling itself is open (DYNAMIC_PROPS_RESEARCH.md "Soak fixes (F342)").
 - The refusal is a deviation from the original's farthest-first restore, which F317 recorded but did not port.
 
@@ -95,6 +95,61 @@ Effect on this audit:
 The existing read-only snapshot `local/world-settings/paused01.json` reads world+788 = 200/1000/3000. [V] static, re-checked in this audit with `pe.py dis 0x5F5E10`; [Live] snapshot.
 
 So the original's per-island limit is **200 bodies / 1000 contacts / 3000 rows**, and an island over it is skipped for that step (B7B850). The port's 1000-body per-group guard is looser than the original. That is safe for pausing, but a fidelity difference only for islands of more than 200 bodies, which needs about 190 touching pieces in one island.
+
+### 2.2 Contact arena and island limits (row 15, F1419)
+
+The original fills one contact arena and limits each island; it has no per-car or per-world
+budget below that. Static reading of the master project's decompiles [D]:
+
+- **B18E70** configures the collision producer: +0x18 maxContinuousCollisions 1000, +0x1C
+  maxBroadPhaseCollisions 10000, +0x20 maxContacts 10000 (the contact arena, producer +0x960),
+  +0x24 external contacts 1000, +0x28 maxContactsPerCollision 20.
+- **B18A00** creates the narrowphase workers and divides those capacities among them; **B3AC80**
+  is the worker constructor. **B38EE0** and **B39200** reset a worker each step (used count and
+  contact cursor to 0; B39200 also calls each held contact's virtual +8).
+- **B39500** generates one pair: its capacity is min(20, room left in the arena). Pairs are
+  visited in worker bucket order, so only once the 10000-slot arena is full do later pairs get
+  nothing.
+- **B15E70** adds an external contact and drops it at 1000.
+- **B7B850** (island frame): more bodies than manager +0x68 (200) or constraints than +0x6C
+  (1000) returns status 1 before preparation; a row overflow in **B7ACC0** (3000 DOF rows,
+  +0x70) also returns 1. With the manager focus flag +0x11C set, a second branch first freezes
+  the bodies farthest from the focus point (**B24EF0**) until the island fits.
+- **AD8130** sleeps a status-1 island (B24D70) and parks a status-2 one (B24DF0).
+
+Before row 15 the multi-car pool was a fixed `clamp(24n, 64, 256)` slots for the whole world
+(R05): the geometry provider received what the wheel contacts left, and filled it car by car, so
+a later car lost its wall contacts, then its car pairs (16 each, skipped below 16 slots), then
+the prop pieces lost theirs. The original has nothing like that below 10000 slots.
+
+The port since row 15:
+
+- A geometry provider is given the original arena (`MAX_WORLD_CONTACTS`, 10000) less the
+  external prefix (`physical_world::advance_counted`). The retained pool grows to the slots a
+  tick used and never shrinks; the row buffer grows to four rows per contact
+  (`grouped_physical_frame`). `pool_slots` is now only the initial size.
+- `MAX_ISLAND_BODIES`/`MAX_ISLAND_CONTACTS`/`MAX_ISLAND_ROWS` = 200/1000/3000. An island without
+  a car over the body or contact limit returns status 1 unsolved (`impact_frame::over_limit`)
+  and sleeps; its row capacity is min(manager capacity, 3000), so a row overflow sleeps it too.
+- **AUTHORED:** an island with a car (a body with +0x3B4 = FLT_MAX) is solved over the limits.
+  The original would sleep the whole island, or with +0x11C freeze its farthest bodies; freezing
+  racing cars would be a visible defect, and whether +0x11C is set in a race is unknown.
+  `MultiRuntime::pool` counts such islands; `grid-opponent-race` prints
+  `contact_pool peak=… ticks_grown=… islands_over_limit=…` (the largest pool, the ticks that grew it past the former budget, and the over-limit car islands).
+- Not ported: the per-pair capacity stays 16 for car hull pairs (original 20), the arena is not
+  divided among workers, external contacts have no 1000 limit (the port has 4 per car), and
+  the B24EF0 freeze-farthest branch.
+
+Measured (release, rustc 1.99.0, `grid-opponent-race`) [V]: the row 31 first-corner matrix (13
+routes x 10/11/12 cars x seeds 0-5, 2000 ticks, the last car excluded as reference; 234 runs)
+and four 12-car Detroit route 8 demolition derbies (6000 ticks), each with and without
+`GRID_DYNAMIC_PROPS`. All 476 outputs before and after the port are byte-identical apart from
+the new `contact_pool` line. No tick's contacts grew the pool past the former budget
+(`ticks_grown=0` in every run), and no island exceeded the original limits
+(`islands_over_limit=0`). The largest pool was 1984 slots with props and 652 without (12 slots per
+lost wheel or piece from `reserve`). In these scenarios the fixed pool never starved, so the
+pile-up losses there have another cause; the port matters for bigger pile-ups and debris fields
+than these.
 
 ### Route extents (observation)
 
@@ -122,7 +177,7 @@ Score = likelihood (H 3, M 2, L 1) × impact. Impact: race freeze or crash 3, wr
 | R02 | **No failure containment.** One car's or piece's `Err` from any guard freezes all cars, and R discards the whole race. This multiplies every freeze row below. | B amplifier, D01, D07, D09 | — | multiplier | — | Island skipped for one step; the race continues | **yes** |
 | R03 | **[Resolved by F322: domain removed; 9E6660/999C00/9EF360 have none, see §5 S4]** **Collision damage and body impact reject points or poses beyond ±1000 m.** The first impact past 1 km freezes the race. | B01, B02 | H on 34 routes; None on Donington and Nürburgring | freeze | 9 (route) | No evidence of such a limit (9E6660/999C00/9EF360 to confirm) | **yes** on those routes |
 | R04 | **[Resolved by F317: all now 1000 / 1513 shapes]** **Caps queued behind R01.** Per-group 16 bodies (`impact_frame`, `impact_step`, `contact_rows`), 513 shapes, 64 bodies per group (`main_contact_response`, `physical_response`, `impact_correction`). A pile-up group with a tyre stack passes 16 at once. | A15, A17, A19, A21–A23, A01 (shapes) | H once R01 is raised | freeze | 9 | 200 bodies per island; refuse at allocation | **yes** |
-| R05 | **Silent contact starvation at 12 cars.** The pool is clamped to 256 (24 × 12 = 288), leaving 208 geometry slots filled in car-index order: later cars lose wall contacts, then all car-car contacts, then piece ground contacts. Nothing is logged. | C04–C07, A50 | M (pile-ups) | wrong physics (tunnelling, sinking pieces) | 4 | 1000 contacts per island, 80 per owner, 20 per collision | **yes** |
+| R05 | **Silent contact starvation at 12 cars.** The pool is clamped to 256 (24 × 12 = 288), leaving 208 geometry slots filled in car-index order: later cars lose wall contacts, then all car-car contacts, then piece ground contacts. Nothing is logged. | C04–C07, A50 | M (pile-ups) | wrong physics (tunnelling, sinking pieces) | 4 | 1000 contacts per island, 80 per owner, 20 per collision | **yes**; *resolved in row 15 (§2.2)* |
 | R06 | **Falling-piece time bomb.** A piece that sinks or tunnels free-falls forever. About 150 s later \|pose\| > 1e5 fails `Mesh::world_bounds` on every tick. | A25 (fed by R05) | M | freeze, recurs | 6 | Pieces sleep after 1 s; original bound unknown (B44E80/B444D0) | **yes** |
 | R07 | **About 120 finite and ±1e6 guards** in the vehicle, suspension, wheel, solver and deformation code. Any numeric blow-up in a pile-up becomes a whole-race pause. | B03, A03, A16, A18, A20–A22, A26, A43 | M | freeze | 6 | The original propagates the value and keeps running | **yes** |
 | R08 | ~~**Stuck AI never leaves the standings.** An AI that latches "Retire" brakes forever, so the race never ends by itself and the player must press F.~~ Closed: F620 retires the stopped car on its removal request; F755 ports the latch, the racing-state gate and the terminal input 1:1 (docs/RESET_AND_RESPAWN_RESEARCH.md §9). | C27 | M | wrong race result | 4 | 0x77E3B0 retire timer retires the car | **yes** |
@@ -264,7 +319,7 @@ IDs match the per-area work tables. Rows were grouped when several guards share 
 | C01 | `dynamic_props.rs:858-931` → `contact_groups.rs:75` | `PropWorld::apply` appends pieces with no body bound | pause on the next tick | yes | **H** (R01) | port; original refuses or recycles (§2) |
 | C02 | `source_vehicle.rs:745-751` | solo apply, same as C01 | pause | yes | M (15 pieces) | as C01 |
 | C03 | `multi.rs:116` | cars ∉ 1..=12 | startup Err | no | 20 cars impossible | authored (original 20 slots) |
-| C04 | `multi.rs:69-71` | pool = clamp(24n, 64, 256); rows 4× | sizing | — | already 256 at 11 or more cars | authored (RACE_MODE.md "port guards") |
+| C04 | `multi.rs:69-71` | pool = clamp(24n, 64, 256); rows 4× | sizing | — | already 256 at 11 or more cars | authored (RACE_MODE.md "port guards"); *row 15: initial size only, the pool grows to the 10000 arena (§2.2)* |
 | C05 | `multi.rs:416-425` | provider stops at `remaining`; at most 32 per car | **silent drop** (later cars first) | yes | M | authored |
 | C06 | `multi.rs:455-488` | car pairs at most 16 each; stop at `remaining` | silent drop | yes | M (start and first corner) | authored |
 | C07 | `dynamic_props.rs:728-805` | piece budgets 8 track / 4 pair / 8 car; last in order | silent (pieces sink) | yes | L | authored ("not recovered") |
@@ -381,8 +436,8 @@ The original design notes for this group follow.
 
 ### S2. Contact budget and ordering (R05)
 
-- Size the contact pool from the original per-island and per-owner limits (1000 contacts per island, 80 per owner, 20 per collision) instead of `clamp(24n, 64, 256)`. Then raise `MAX_WORLD_CONTACTS` and `MAX_SOLVER_ROWS` consistently (A06, A17, A19, A21, B33, B35).
-- Where a port budget remains, fill it fairly. Use round-robin over cars, then pairs, then pieces, instead of car-index order, and count the truncations in the report so a starved car is visible.
+- *Done in row 15 (section 2.2):* the provider gets the original 10000-slot arena, the pool grows to what a tick uses, and the per-island limits (200 bodies, 1000 contacts, 3000 rows) sleep an island without a car. The per-owner 80 was already ported; per collision is still 16 for car hull pairs (original 20).
+- No port budget remains below the arena, so no fair fill is needed; `MultiRuntime::pool` reports the peak and the islands over the limits.
 - Verify C20 (the body-event window versus the active contact count returned by grid-world) and use the returned count.
 
 ### S3. Failure containment and recovery (R02, R16, R09)
