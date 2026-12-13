@@ -81,7 +81,7 @@ The noise adds at most `amp · √2` to the up normal's X/Z before normalisation
 
 0.0305° is within the 0.032° bound above. On a 1080p frame with a 70° vertical field of view it is about one pixel at the edge of a mounted view.
 
-**Live evidence of the original** (2026-12-13, Fnew-grid-tools-cpu-time-test-no-long-cf5c) [V]. `capture_grid_camera.py sample` read car +0x10 every 2 ms of wall time from the research copy, in the foreground with macro input, on Long Beach with the Viper. Analysis: `local/orig-cap/an160w.py` (steps deduplicated on the physical pose, tilt of the up row from the window's mean, and the residual after a centred 9-step mean, which removes slow suspension motion):
+**Live evidence of the original** (2026-12-13, F1431) [V]. `capture_grid_camera.py sample` read car +0x10 every 2 ms of wall time from the research copy, in the foreground with macro input, on Long Beach with the Viper. Analysis: `local/orig-cap/an160w.py` (steps deduplicated on the physical pose, tilt of the up row from the window's mean, and the residual after a centred 9-step mean, which removes slow suspension motion):
 
 | window | engine speed +0x1894 | speed | steps | tilt from mean, max / RMS | per-step max | residual max / RMS |
 |---|---|---|---|---|---|---|

@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1431](F1431.md) | 2026-12-13 | grid-tools CPU-time test no longer flakes under load; the original's standing tremble and Drift GP results scene captured |
+| [F1430](F1430.md) | 2026-12-13 | Cockpit camera at a standstill, original against port (row 160) |
 | [F1429](F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
 | [F1428](F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 | [F1427](F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |

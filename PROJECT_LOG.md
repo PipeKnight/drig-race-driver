@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1431](log/F1431.md) | 2026-12-13 | grid-tools CPU-time test no longer flakes under load; the original's standing tremble and Drift GP results scene captured |
+| [F1430](log/F1430.md) | 2026-12-13 | Cockpit camera at a standstill, original against port (row 160) |
 | [F1429](log/F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
 | [F1428](log/F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 | [F1427](log/F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1374](log/F1374.md) | 2026-12-12 | C: full at night: build dirs evicted to free space |
 | [F1373](log/F1373.md) | 2026-12-11 | Cockpit side mirror glass dents with its housing (row 178) |
 | [F1372](log/F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
-| [F1371](log/F1371.md) | 2026-12-11 | Results screen names check |
-| [F1370](log/F1370.md) | 2026-12-11 | Career multi-round formats |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

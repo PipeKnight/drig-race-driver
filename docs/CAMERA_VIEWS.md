@@ -240,6 +240,21 @@ So damping is Coulomb (a constant speed off per frame): the offset moves only wh
 
 **Live check** (run C, 1480 rows synced with the raw capture's record time, Python reference model fed the 21 % of camera frames the sampler missed from neighbouring rows): eye p50 0.0 mm, p99 3 mm, max 4.9 mm (crash); direction p99 0.06°, max 0.127°; roll max 0.044°. The rigid seat of F470 for comparison: direction p99 2.3°, max 6.3°. 0–14 s (before the crash): eye ≤ 0.1 mm, direction ≤ 0.007°.
 
+**Standing cockpit tremble, live (row 160; F1430)** [V]. The original's head-cam record (+0x00 quaternion, +0x10 eye, +0x30 fov 0.8378) was sampled every 2 ms of wall time from the research copy (Long Beach, Viper, interior view, muted, macro input; `capture_grid_camera.py sample`, one row per change of the record time +0xF0, 60 camera frames/s). Two runs: standing at idle, then Restart Race and throttle pulses (2.0 s and 1.6 s) while the car is held in the start countdown. The port's `camera::tests::standing_cockpit_trace` (ignored test) drives the same car on Long Beach in the first `Rig::Head` view for 16 s at 62.5 ticks/s, holding it with the handbrake, idle for 4 s and then throttle pulses of 2 s on, 1 s off. Analysis: `local/orig-cap/cockpit.py` (turns from the mean and per frame, computed from the vector part so float32 rows resolve 0.001°; residual = turn from a centred 9-frame mean).
+
+| window | eye from mean, max / RMS | camera turn from mean, max / RMS | per-frame turn, max | residual, max / RMS |
+|---|---|---|---|---|
+| original, idle (5.5 s; 1.8 s) | 0.49 / 0.20 mm; 0.32 / 0.09 mm | 0.027° / 0.012°; 0.019° / 0.007° | 0.020°; 0.011° | 0.028° / 0.009°; 0.012° / 0.003° |
+| port, idle (4 s) | 0.49 / 0.20 mm | 0.029° / 0.012° | 0.016° | 0.026° / 0.008° |
+| original, revving in the countdown (3.3 s; 3.0 s) | 3.3 / 1.1 mm; 3.0 / 0.9 mm | 0.245° / 0.084°; 0.224° / 0.068° | 0.030°; 0.025° | 0.019° / 0.006°; 0.025° / 0.010° |
+| port, revving, handbrake (8 s, first onset included) | 6.1 / 1.3 mm | 0.450° / 0.096° | 0.132° | 0.060° / 0.014° |
+| port, revving, handbrake (3.2 s, 9.0–12.2 s) | 4.1 / 1.3 mm | 0.305° / 0.099° | 0.066° | 0.059° / 0.014° |
+
+- **The original's cockpit camera adds no motion of its own at a standstill.** Its body spring offset (+0x130) and head spring offset (+0x190) stay exactly 0 at idle and while revving in both runs; in the same run while driving they reach 68.9 mm and 10.3°, so the fields are the right ones. The springs' Coulomb damping (above) holds them still as long as the filtered car-frame acceleration stays under 12 and 15.9 m/s². The camera's turn equals the model frame's (revving RMS 0.0838° against 0.0837°). The camera-in-car residual of about 0.011° RMS is the limit of reading car +0x10 and the record at slightly different moments, not camera motion.
+- **The port's head camera is rigid on the model frame too:** camera turn and model-frame turn agree to 0.0001°, the camera-in-car turn is 0.0000° and the eye in the car frame moves 0.016 mm (float noise). Its springs see the same small accelerations and stay at rest.
+- **At idle the two agree:** eye 0.20 mm RMS in both, turn 0.012° RMS in both, per-frame 0.011–0.020° against 0.016°.
+- **While revving the port's body moves more and in sharper steps** than the original's. Peak tilt is 1.3–1.4 times the original's, per-frame steps 2.2–2.6 times and the residual 1.5–2 times. The largest steps (0.10–0.13° per frame) come at the first throttle onset from idle, ticks 376–378, and the car creeps up to 0.044 m/s against the original's 0.014 m/s. The difference is in the body's response or in how the car is held (handbrake in the port, the countdown hold in the original), not in the camera: row 332.
+
 ### Look input [D, E, F499]
 
 Traced statically and emulated function by function in Unicorn 2.1.4 against reference models (worktree camera-dynamics `local/cam/look/`: `look-findings.md`, `look_emu.py`, `results.txt`). Nothing was run live.

@@ -2301,6 +2301,52 @@ mod tests {
         }
     }
 
+    /// Row 160 cockpit measurement (ignored; GRID_GAME_ROOT, GRID_CAMERA_OUT):
+    /// the Viper standing on the Long Beach grid under the app's hold
+    /// (handbrake), 4 s of idle, then 8 s of throttle pulses (2 s on, 1 s off)
+    /// like the original's capture held in the countdown. Writes per physics
+    /// tick: time, engine speed +0x1894, speed, the head-cam's orientation
+    /// (x, y, z, w) and eye, then the model frame's orientation and position,
+    /// for local/orig-cap/cockpit.py.
+    #[test]
+    #[ignore]
+    fn standing_cockpit_trace() {
+        use grid_tools::source_vehicle::{Controls, Runtime, DELTA};
+        let (Ok(root), Ok(output)) = (std::env::var("GRID_GAME_ROOT"), crate::dev::var("GRID_CAMERA_OUT")) else {
+            return;
+        };
+        let root = Path::new(&root);
+        let route = grid_tools::route::Route::new("tracks/usa/long_beach/route_0").unwrap();
+        let model = grid_tools::car::Car::new("vip").unwrap();
+        let mut runtime = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let views = Views::load(root, "vip").unwrap();
+        let rig = &views.0.iter().find(|v| matches!(v.rig, Rig::Head(_))).unwrap().rig;
+        let mut history = History::default();
+        let hold = Controls { handbrake: true, ..Default::default() };
+        let mut out = String::new();
+        for i in 0..1000u32 {
+            // 2 s settling, 4 s idle, then pulses of 125 ticks on, 62 off.
+            let throttle = i >= 375 && (i - 375) % 187 < 125;
+            runtime.tick(Controls { throttle: if throttle { 1. } else { 0. }, ..hold }).unwrap();
+            let sample = Sample::of(&runtime, 0);
+            let shot = shot(rig, &mut history, &sample, DELTA, Look::default(), |o| o);
+            if i < 125 {
+                continue;
+            }
+            let b = &runtime.state.car.owner.vehicle;
+            let f = |o: usize| f32::from_bits(b[o / 4]);
+            let (_, body, at) = sample.pose.to_scale_rotation_translation();
+            let mut row = vec![i as f32 * DELTA, f(0x1894), f(0x1648)];
+            row.extend(shot.rotation.to_array());
+            row.extend(shot.eye.to_array());
+            row.extend(body.to_array());
+            row.extend(at.to_array());
+            out += &row.iter().map(|x| format!("{x:.9}")).collect::<Vec<_>>().join("\t");
+            out.push('\n');
+        }
+        std::fs::write(output, out).unwrap();
+    }
+
     /// Diagnostic: the port's views driven by a decoded live trace of the
     /// original (local/cam/live/decode.py: t, step, speed, state, wheels x4,
     /// pose, angular, velocity, ...). Writes per row and view: eye, forward,
