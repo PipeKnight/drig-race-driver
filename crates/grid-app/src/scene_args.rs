@@ -565,21 +565,7 @@ pub(crate) fn parse(
                     graphics.grass_receive_shadows = enabled;
                 }
             }
-            "--aa" => {
-                graphics.anti_aliasing = match args.next().as_deref() {
-                    Some("taa") => 0,
-                    Some("smaa") => 1,
-                    Some("off") => 2,
-                    Some("dlaa") if cfg!(feature = "dlaa") => 3,
-                    Some("dlaa") => return Err("DLAA needs an optional --features dlaa native SDK build".into()),
-                    Some("dlss-quality") if cfg!(feature = "dlaa") => graphics::AA_DLSS_QUALITY,
-                    Some("dlss-quality") => {
-                        println!("graphics_dlss_quality requested=true supported=false effective=smaa reason=native-sdk-not-built");
-                        1
-                    }
-                    _ => return Err("--aa needs taa, smaa, dlaa, dlss-quality or off".into()),
-                };
-            }
+            "--aa" => graphics.anti_aliasing = parse_anti_aliasing(args.next().as_deref())?,
             "--wheel-motion" => {
                 graphics.smooth_wheel_motion = match args.next().as_deref() {
                     Some("smooth") => true,
@@ -1070,7 +1056,7 @@ pub(crate) fn parse(
                 println!(
                     "--car STEM: purchased car folder cars/STEM for the player and the car scene (default lac; bmw is the other Touring_cars model). --opponent-cars STEM[,STEM...]: opponent models, cycled over the field (default: the player's car; bmw,lac alternates as in the euro_touring 6+6 roster)."
                 );
-                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|dlss-quality|off: SMAA default. Native DLAA and DLSS Quality use the optional dlaa SDK build and fall back to SMAA without runtime/adapter support.");
+                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|dlss-quality|dlss-balanced|dlss-performance|dlss-ultra-performance|off: SMAA default. DLAA and DLSS use the optional dlaa SDK build. DLSS falls back to SMAA without the native build, runtime or adapter support.");
                 println!("--temporal-audit TICK: bounded raw main-view motion/depth plus frozen matrices; live enhanced offscreen --drive/--render-fps only; evidence under ignored local/.");
                 println!("{}", settings::HELP);
                 println!("{}", assists::HELP);
@@ -1185,4 +1171,45 @@ pub(crate) fn parse(
         scripted,
         handbrake_from,
     }))
+}
+
+
+fn parse_anti_aliasing(value: Option<&str>) -> Result<u8, &'static str> {
+    use graphics::NativeAaMode;
+
+    match value {
+        Some("taa") => return Ok(0),
+        Some("smaa") => return Ok(1),
+        Some("off") => return Ok(2),
+        _ => {}
+    }
+    let mode = NativeAaMode::ALL
+        .into_iter()
+        .find(|mode| Some(mode.argument()) == value)
+        .ok_or("--aa needs taa, smaa, dlaa, dlss-quality, dlss-balanced, dlss-performance, dlss-ultra-performance or off")?;
+    if cfg!(feature = "dlaa") {
+        return Ok(mode as u8);
+    }
+    if mode == NativeAaMode::Dlaa {
+        return Err("DLAA needs an optional --features dlaa native SDK build");
+    }
+    println!(
+        "{} requested=true supported=false effective=smaa reason=native-sdk-not-built",
+        mode.log_label()
+    );
+    Ok(1)
+}
+
+#[test]
+fn dlss_cli_preserves_native_modes_or_falls_back_to_smaa() {
+    for (argument, id) in [
+        ("dlss-quality", 4),
+        ("dlss-balanced", 5),
+        ("dlss-performance", 6),
+        ("dlss-ultra-performance", 7),
+    ] {
+        let expected = if cfg!(feature = "dlaa") { id } else { 1 };
+        assert_eq!(parse_anti_aliasing(Some(argument)), Ok(expected));
+    }
+    assert!(parse_anti_aliasing(Some("dlss-unknown")).is_err());
 }

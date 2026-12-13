@@ -199,6 +199,7 @@ fn apply(scene: &mut Scene, items: &[Item]) {
 /// Reads back the next `count` consecutive frames, starting with the next
 /// update.
 fn frames(scene: &mut Scene, count: usize) -> Vec<Vec<u8>> {
+    let device = scene.app.world().resource::<RenderDevice>().clone();
     let data = Arc::new(Mutex::new(Vec::new()));
     let sink = data.clone();
     let reader = scene
@@ -217,6 +218,10 @@ fn frames(scene: &mut Scene, count: usize) -> Vec<Vec<u8>> {
             got.truncate(count);
             return got;
         }
+        // The next extraction consumes the map callbacks for this submitted frame.
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("complete frame readback before the next update");
     }
     panic!("fewer than {count} readbacks within 40 frames");
 }

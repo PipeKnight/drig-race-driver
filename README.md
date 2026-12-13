@@ -125,6 +125,21 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
   </tr>
 </table>
 
+## Anti-aliasing and DLSS performance at 1440p
+
+Test PC: Intel Core i7-12700, GeForce RTX 4070 (12 GB VRAM), 32 GB RAM, and Windows 11 Pro Insider Preview (build 26320). The benchmark used Vulkan, NVIDIA driver 621.47 and DLSS SDK 310.5.3.
+
+Each number is the average FPS over matched driving intervals from two runs per mode. All 48 runs used the Enhanced graphics profile, a 2560×1440 window, and VSync and frame pacing off.
+
+| Scenario | SMAA | DLAA | DLSS Quality | DLSS Balanced | DLSS Performance | DLSS Ultra Performance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington Park, two turns | 58.49 | 77.65 | 97.75 | 98.56 | 98.26 | 98.54 |
+| Detroit, fence and smoke | 74.64 | 105.66 | 127.78 | 128.98 | 128.20 | 129.74 |
+| Shibuya, damaged BMW and smoke | 34.76 | 75.12 | 88.54 | 88.24 | 89.01 | 88.66 |
+| Shibuya, Type2 post-processing and smoke | 36.61 | 74.60 | 87.98 | 88.64 | 89.00 | 88.62 |
+
+DLSS Quality delivered 18–26% more FPS than DLAA and 67–155% more than SMAA in these scenarios. The three more aggressive presets added at most 2 FPS over Quality on this PC. The table comes from the development build that first enabled all four DLSS presets. [Benchmark details and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#additional-super-resolution-presets)
+
 ## What you need
 
 - A legally purchased Steam or GOG copy of **Race Driver: GRID** (2008) for PC.
