@@ -223,6 +223,17 @@ enum Phase {
     Lights,
 }
 
+/// flow.bin (docs/AUDIO_RESEARCH.md §33): `race_intro` (a race's grid intro) runs inside
+/// `set_audio_intro`, so Intro; the scripted intros (`race_intro_drift`, `race_intro_dd`,
+/// `race_intro_driver_offer`) run inside `set_audio_normal`. The frame delay after either sets
+/// no mode, so it keeps the intro's until `pan_to_vehicle` sets StartLine. No reveal (a
+/// restart, a skipped intro) sets nothing here.
+fn intro_audio_mode(phase: Phase, reveals: bool, scripted: bool) -> Option<usize> {
+    use grid_tools::audio_mix::{INTRO, NORMAL};
+    (reveals && matches!(phase, Phase::Reveal | Phase::Approach | Phase::Handoff(_)))
+        .then_some(if scripted { NORMAL } else { INTRO })
+}
+
 #[derive(Resource)]
 pub(crate) struct Presentation {
     source: Source,
@@ -245,6 +256,11 @@ impl Presentation {
 
     pub(crate) fn lights(&self) -> bool {
         self.phase == Phase::Lights
+    }
+
+    /// The pre-race intro's mix mode, while its reveal runs (row 215).
+    pub(crate) fn intro_audio_mode(&self) -> Option<usize> {
+        intro_audio_mode(self.phase, self.reveals(), self.source.scripted_intro)
     }
 
     fn reveals(&self) -> bool {
@@ -493,6 +509,21 @@ fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 215: a grid intro is heard in the Intro mix, a scripted one in Normal, through the
+    /// frame delay after it; the pre-race wait, the pan and the lights set nothing here.
+    #[test]
+    fn the_race_intro_is_heard_in_the_intro_mix() {
+        use grid_tools::audio_mix::{INTRO, NORMAL};
+        for phase in [Phase::Reveal, Phase::Approach, Phase::Handoff(2), Phase::Handoff(1)] {
+            assert_eq!(intro_audio_mode(phase, true, false), Some(INTRO));
+            assert_eq!(intro_audio_mode(phase, true, true), Some(NORMAL));
+            assert_eq!(intro_audio_mode(phase, false, false), None);
+        }
+        for phase in [Phase::Waiting, Phase::Prepare, Phase::Pan, Phase::PreLights, Phase::Lights] {
+            assert_eq!(intro_audio_mode(phase, true, false), None);
+        }
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

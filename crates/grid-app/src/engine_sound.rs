@@ -593,7 +593,8 @@ pub(crate) struct AudioMode(pub(crate) Mutex<audio_mix::ModeMix>);
 /// and leaving the pause sets Normal (`c_pause_set_audio_normal`), even during the start
 /// lights; a restart returns to StartLine. The post-race stats are Intro
 /// (`c_post_set_audio_intro`), the results EndOfRace, a replay from the results Normal
-/// (`c_post_set_audio_normal`). The in-race terminal-damage replay changes nothing.
+/// (`c_post_set_audio_normal`). The in-race terminal-damage replay changes nothing. A race's
+/// grid intro is Intro and a scripted intro Normal (`race_start::intro_audio_mode`, row 215).
 #[allow(clippy::too_many_arguments)]
 fn mix_mode(
     mode: Res<AudioMode>,
@@ -603,6 +604,7 @@ fn mix_mode(
     pause: Option<Res<super::pause_menu::PauseMenu>>,
     replay: Option<Res<super::replay::Replay>>,
     driving: Option<Res<super::Driving>>,
+    presentation: Option<Res<super::race_start::Presentation>>,
     time: Res<Time<Real>>,
     mut flow: Local<Option<usize>>,
     mut resumed: Local<Option<u64>>,
@@ -632,6 +634,8 @@ fn mix_mode(
         audio_mix::INTRO
     } else if results {
         audio_mix::END_OF_RACE
+    } else if let Some(intro) = presentation.as_ref().and_then(|p| p.intro_audio_mode()) {
+        intro
     } else if start_line && resumed.is_none() {
         audio_mix::START_LINE
     } else {

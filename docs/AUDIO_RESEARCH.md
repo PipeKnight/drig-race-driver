@@ -2240,6 +2240,7 @@ the mode rows of `GroupModeVolumes.bin`. GRID was not launched.
 - a replay from the results: Normal;
 - post-race stats: Intro;
 - results: EndOfRace;
+- a race's grid intro (reveal, approach, hand-off): Intro; a scripted intro: Normal;
 - the countdown: StartLine;
 - otherwise Normal.
 
@@ -2251,9 +2252,20 @@ tick-driven sources (tyres, collisions, ambience, crowd) are frozen while paused
 - Transition: the port has no darken between the results and a replay or restart, so the mode
   would last no time at all.
 - PausedReplay: the port has no knockout tree.
-- Intro before the race: the port has no race intro.
 
-**Test.** `engine_sound::tests::mix_mode_follows_the_state_flow`.
+**Before the race (row 215) [O, flow.bin].** In all four flows (`c_`, `f_`, `t_`, `m_`),
+`race_intro` (the grid intro of a race or Le Mans) runs inside `*_pre_set_audio_intro`
+(Intro), and `race_intro_drift`, `race_intro_dd` and `race_intro_driver_offer` run inside
+`*_pre_set_audio_norma_intro` (Normal). `prerace` before it and the `state_frame_delay` after
+it set no mode; `pan_to_vehicle` runs inside `*_pre_set_audio_startline`. The fourth
+`set_audio_intro` (`*_pre_wait_set_audio_intro`, inside StartLine) holds only the network
+participants' wait. Port: `race_start::intro_audio_mode` gives Intro, or Normal for a scripted
+intro, while the reveal, its approach and the hand-off frames run on a segment that reveals;
+`mix_mode` sets it before StartLine. [I] The port's countdown already runs during `prerace`,
+so that wait is StartLine; the original keeps the mode the load left.
+
+**Test.** `engine_sound::tests::mix_mode_follows_the_state_flow`,
+`race_start::tests::the_race_intro_is_heard_in_the_intro_mix`.
 
 ## 34. Crowd gasps ported (backlog row 70)
 
