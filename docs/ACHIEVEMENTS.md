@@ -23,10 +23,10 @@ of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md
 
 | Xbox | Original title | DRIG event | Xbox G | GameFAQs description | DRIG trigger proposal | DRIG status or dependency | Xbox icon |
 |---:|---|---|---:|---|---|---|---|
-| [1](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Spin%20%26%20Win) | Spin & Win | `win-after-full-spin` | 10 | You spun your car 360º and still won the race | Win after spinning a full turn | Implemented. Slip angle turns 340° or more at speed, then a classified win | [PNG](gamefaqs-achievements/icons/01.png) |
-| [2](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Airborne) | Airborne | `airtime-one-second` | 15 | You took to the air for more than 1 second! | Stay off the ground for longer than a second | Implemented. Over 1.0 s with no wheel or body contact | [PNG](gamefaqs-achievements/icons/02.png) |
+| [1](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Spin%20%26%20Win) | Spin & Win | `win-after-full-spin` | 10 | You spun your car 360º and still won the race | Win after spinning a full turn | Implemented. A spin of the original's yaw-rate detector (over 306° within 4.5 s), then a classified win | [PNG](gamefaqs-achievements/icons/01.png) |
+| [2](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Airborne) | Airborne | `airtime-one-second` | 15 | You took to the air for more than 1 second! | Stay off the ground for longer than a second | Implemented. 1.0 s or more with no wheel contact | [PNG](gamefaqs-achievements/icons/02.png) |
 | [3](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Road%20Block) | Road Block | `multi-car-pileup` | 10 | You were in a pile-up with over 3 cars! | Take part in a multi-car pileup | Implemented. Player in a contact group of more than three cars within 2 s | [PNG](gamefaqs-achievements/icons/03.png) |
-| [4](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Car%20Wreck) | Car Wreck | `severe-car-damage` | 5 | You have caused insane damage to your car | Cause severe damage to the player car | Implemented. Total damage of 25 % or terminal damage | [PNG](gamefaqs-achievements/icons/04.png) |
+| [4](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Car%20Wreck) | Car Wreck | `severe-car-damage` | 5 | You have caused insane damage to your car | Cause severe damage to the player car | Implemented. Terminal damage this race with lattice deformation above 0.25 | [PNG](gamefaqs-achievements/icons/04.png) |
 | [5](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Combo%20King) | Combo King | `drift-chain-50` | 20 | You achieved a x50 drift multiplier | Reach a 50× drift chain | Implemented. Drift combo reaches 50 | [PNG](gamefaqs-achievements/icons/05.png) |
 | [6](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gotta%20Drive%20%27Em%20All) | Gotta Drive 'Em All | `drive-base-roster` | 30 | You’ve driven every car in the game! | Drive the full original car roster | Planned. Waits for a confirmed base roster and per-car history across sessions | [PNG](gamefaqs-achievements/icons/06.png) |
 | [7](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Driver%20for%20Hire) | Driver for Hire | `race-for-teams-in-every-region` | 10 | You have raced for a team from every region! | Drive for a team in every region | Planned. Waits for career team offers with region IDs | [PNG](gamefaqs-achievements/icons/07.png) |
@@ -38,16 +38,16 @@ of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md
 | [13](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Corporate%20Power) | Corporate Power | `fill-sponsor-slots` | 10 | You filled all livery slots with sponsors! | Fill the sponsorship slots | Planned. Career sponsor slots exist (`SPONSOR_SLOTS`, `CareerState::place_sponsor`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/13.png) |
 | [14](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Stick%20Shift) | Stick Shift | `win-with-manual-gears` | 10 | You won a race using manual gears! | Win with manual shifting | Implemented. Manual gears for the whole race, then a win | [PNG](gamefaqs-achievements/icons/14.png) |
 | [15](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gentleman%20Driver) | Gentleman Driver | `win-event-without-rival-contact` | 30 | You won an entire Event having made no contact with other cars | Win a whole event without touching rivals | Implemented. No rival contact in any round of a won event; Race Day counts as one round | [PNG](gamefaqs-achievements/icons/15.png) |
-| [16](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hard%20Charger) | Hard Charger | `win-from-last-in-twelve-car-grid` | 20 | You won a race starting from the back of the pack! | Win a twelve-car race from the last grid slot | Implemented. Last slot of a 12+ car grid, then a win | [PNG](gamefaqs-achievements/icons/16.png) |
+| [16](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hard%20Charger) | Hard Charger | `win-from-last-in-twelve-car-grid` | 20 | You won a race starting from the back of the pack! | Win a twelve-car race from the last grid slot | Implemented. Last slot of a grid of more than 11 cars, then a win | [PNG](gamefaqs-achievements/icons/16.png) |
 | [17](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=High%20Mileage) | High Mileage | `drive-750-miles-in-one-car` | 30 | You've driven 1200km/750 miles in a single car | Cover 750 mi in one vehicle | Implemented. Saved per-car odometer | [PNG](gamefaqs-achievements/icons/17.png) |
 | [18](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Short%20Haul) | Short Haul | `drive-500-miles-total` | 30 | You’ve driven 800km/500 miles | Cover 500 mi across vehicles | Implemented. Saved total odometer | [PNG](gamefaqs-achievements/icons/18.png) |
 | [19](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Long%20Haul) | Long Haul | `drive-1000-miles-total` | 40 | You’ve driven 1,600km/1,000 miles | Reach 1,000 mi total | Implemented. Saved total odometer | [PNG](gamefaqs-achievements/icons/19.png) |
 | [20](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Head%202%20Head) | Head 2 Head | `first-career-head-to-head-win` | 30 | You won your first Head 2 Head! | Win the first head-to-head contest | Planned. Career events carry the Head 2 Head flag (`head_to_head` in career/data.rs); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/20.png) |
 | [21](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hire%20%26%20Fire) | Hire & Fire | `hire-higher-ranked-teammate` | 10 | You've replaced your teammate with a higher ranked driver | Upgrade to a better-ranked teammate | Planned. Waits for career teammate contracts and rankings | [PNG](gamefaqs-achievements/icons/21.png) |
 | [22](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Flashback%20%26%20Win) | Flashback & Win | `flashback-circuit-win` | 5 | You have used the Flashback feature and won the race | Recover with Flashback and go on to win | Implemented for ordinary circuit races | [PNG](gamefaqs-achievements/icons/22.png) |
-| [23](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Rolling) | Keep Rolling | `roll-over-20-times` | 10 | You have rolled your car a total of 20 times | Accumulate twenty rollovers | Implemented. Saved count of upside-down episodes | [PNG](gamefaqs-achievements/icons/23.png) |
-| [24](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Sunday%20Drivers) | Sunday Drivers | `win-a-lap-clear` | 30 | You lapped the entire field | Finish a full lap ahead of the field | Implemented. Win with every running rival a lap or more down | [PNG](gamefaqs-achievements/icons/24.png) |
-| [25](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=You%20Again%3F) | You Again? | `lap-a-rival` | 20 | You lapped an opposing car! | Put a competitor a lap down | Implemented. Lead a running rival by a lap on track | [PNG](gamefaqs-achievements/icons/25.png) |
+| [23](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Rolling) | Keep Rolling | `roll-over-20-times` | 10 | You have rolled your car a total of 20 times | Accumulate twenty rollovers | Implemented. Saved count of rolls (rounded half rolls per episode), more than 20 | [PNG](gamefaqs-achievements/icons/23.png) |
+| [24](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Sunday%20Drivers) | Sunday Drivers | `win-a-lap-clear` | 30 | You lapped the entire field | Finish a full lap ahead of the field | Implemented. Finish (win or not) with every other car a lap or more down, more than 11 cars, more than one lap | [PNG](gamefaqs-achievements/icons/24.png) |
+| [25](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=You%20Again%3F) | You Again? | `lap-a-rival` | 20 | You lapped an opposing car! | Put a competitor a lap down | Implemented. Lead a running rival by a lap in a career round of more than 11 cars and more than one lap | [PNG](gamefaqs-achievements/icons/25.png) |
 | [26](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Last%20Man%20Standing) | Last Man Standing | `win-demolition-derby` | 20 | You managed to be the sole survivor in a Demolition Derby | Outlast all rivals in the derby | Implemented. Every rival out, the player still running | [PNG](gamefaqs-achievements/icons/26.png) |
 | [27](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Rookie) | Le Mans Rookie | `finish-le-mans-endurance` | 15 | You have completed your first Le Mans 24 hour race | Finish a Le Mans 24-hour event | Implemented. Classified at the end of the time-limited Le Mans race | [PNG](gamefaqs-achievements/icons/27.png) |
 | [28](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Drifting) | Keep Drifting | `drift-five-seconds` | 10 | You executed a 5 second drift | Keep a drift going for five seconds | Implemented. One drift lasts 5 s | [PNG](gamefaqs-achievements/icons/28.png) |
@@ -61,7 +61,7 @@ of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md
 | [36](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=City%20Slicker) | City Slicker | `race-at-every-city-venue` | 20 | You’ve raced in every city! | Race at each city venue | Planned. Waits for a confirmed city venue set and saved race history | [PNG](gamefaqs-achievements/icons/36.png) |
 | [37](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=1st%20and%202nd%20at%20Global) | 1st and 2nd at Global | `finish-team-one-two-at-global-tier` | 25 | Congratulations! Your team was placed 2nd and 1st! | Put both teammates in the top two at the global tier | Planned. Waits for the career global tier and teammate results | [PNG](gamefaqs-achievements/icons/37.png) |
 | [38](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hot%20Lap) | Hot Lap | `beat-authored-lap-benchmark` | 20 | You broke the original lap record! | Beat the benchmark lap | Planned. Waits for the authored benchmark laps and lap validity | [PNG](gamefaqs-achievements/icons/38.png) |
-| [39](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Speed%20Demon) | Speed Demon | `career-reach-200-mph` | 10 | You topped 200mph | Reach 200 mph in a career race | Implemented. 200 mph in any player race | [PNG](gamefaqs-achievements/icons/39.png) |
+| [39](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Speed%20Demon) | Speed Demon | `career-reach-200-mph` | 10 | You topped 200mph | Reach 200 mph in a career race | Implemented. Over 200 mph in any player race | [PNG](gamefaqs-achievements/icons/39.png) |
 | [40](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Touge%20King) | Touge King | `win-touge-on-highest-difficulty` | 20 | You won a Touge Event on EXTREME | Win Touge on the highest difficulty | Planned. Waits for the race to know the difficulty setting | [PNG](gamefaqs-achievements/icons/40.png) |
 | [41](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Back%20To%20Front) | Back To Front | `win-crossing-line-in-reverse` | 10 | You crossed the finish line in reverse | Take the finish in reverse while leading | Implemented. Reverse gear or moving backwards across the line, then a win | [PNG](gamefaqs-achievements/icons/41.png) |
 | [42](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Winning%20Streak) | Winning Streak | `win-every-event-round` | 15 | You have won all races in an Event! | Win all rounds of a multi-race event | Implemented. Every round of a career event of two or more rounds won | [PNG](gamefaqs-achievements/icons/42.png) |
@@ -105,9 +105,10 @@ Twenty more achievements are decided by a race alone, without career state
 (`crates/grid-app/src/achievements/race.rs`). Each kind of condition has one shared
 mechanism that runs in every player race, on every track, layout, car and discipline:
 
-- Player telemetry each fixed tick: slip angle for Spin & Win, wheel and body contact for
+- Player telemetry each fixed tick: the heading's yaw rate for Spin & Win, wheel contact for
   Airborne, the body's up axis for Keep Rolling, speed for Speed Demon and the odometers,
-  damage for Car Wreck, the drift combo and drift length, and the gearbox mode.
+  terminal damage and lattice deformation for Car Wreck, the drift combo and drift length,
+  and the gearbox mode.
 - Car-to-car contacts of the field: Road Block and the no-contact record for Gentleman Driver.
 - The standings at the player's finish: wins, grid slot, laps covered, reverse crossing,
   derby eliminations and the Le Mans time limit.
@@ -129,7 +130,7 @@ mechanism that runs in every player race, on every track, layout, car and discip
 | 18 | Short Haul | `drive-500-miles-total` | during the race (saved distance) |
 | 19 | Long Haul | `drive-1000-miles-total` | during the race (saved distance) |
 | 23 | Keep Rolling | `roll-over-20-times` | during the race (saved count) |
-| 24 | Sunday Drivers | `win-a-lap-clear` | at the player's win |
+| 24 | Sunday Drivers | `win-a-lap-clear` | at the player's finish |
 | 25 | You Again? | `lap-a-rival` | during the race |
 | 26 | Last Man Standing | `win-demolition-derby` | when the last rival is out, in a field of at least 8 cars (0x64E130 via 0x5D4200 [V], F1338) |
 | 27 | Le Mans Rookie | `finish-le-mans-endurance` | at the end of the Le Mans race |
@@ -141,13 +142,16 @@ mechanism that runs in every player race, on every track, layout, car and discip
 Wins count where First Win! counts: classified circuit races in Race Day and GRID World.
 Scripted and autopilot races unlock nothing and add no distance, unless
 `GRID_ACHIEVEMENTS_CHECK=1` is set; that check unlocks locally only and never reports to
-RecompLauncher. In DRIG a Flashback does not undo a contact, a spin or distance already
-driven. The original rewinds all three with the rest of its car monitor (docs/re/ACHIEVEMENTS_RE.md,
-"The car monitor"); backlog row 368 tracks the difference.
+RecompLauncher. As in the original's car monitor (docs/re/ACHIEVEMENTS_RE.md, "The car
+monitor"), a Flashback rewinds this race's distance, top speed, airtime, rolls, spins and
+contact to the rewind point; unlocks already granted stay. Spin & Win, Flashback & Win, Back
+To Front and Hard Charger do not have the original's game-mode and event-type gates yet
+(backlog row 388).
 
 The thresholds come from the original game configuration where it has them (500, 1000 and
 750 miles, 1.0 s in the air, 20 rolls, 200 mph, a 50x combo, a 5 s drift, a pile-up of more
-than 3 cars, 25 % damage). Where the original rule was not read, DRIG's rule is an
+than 3 cars, lattice deformation above 0.25, more than 11 cars for Hard Charger, You Again?
+and Sunday Drivers). Where the original rule was not read, DRIG's rule is an
 interpretation; [re/ACHIEVEMENTS_RE.md](re/ACHIEVEMENTS_RE.md) lists the original addresses,
 the thresholds and each interpretation.
 
@@ -183,7 +187,7 @@ Record inputs at the subsystem that owns the fact. Race results, career saves an
 state are separate sources. Accumulate per-race facts only for the active attempt and
 commit long-term progress at a defined boundary. Verify how the original treats distance,
 contacts and other counters during Flashback before choosing whether to rewind those facts
-or keep a run-level total.
+or keep a run-level total (done for the race-side measures, which the original rewinds).
 
 ### 3. Add persistence and a player-facing collection
 

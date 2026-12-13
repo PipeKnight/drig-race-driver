@@ -1469,17 +1469,23 @@ fn body_sides(vehicle: &[u32]) -> [f32; 4] {
     [side(third..nz, 0..nx), side(0..third.max(1), 0..nx), side(0..nz, 0..nx / 2), side(0..nz, nx / 2..nx)]
 }
 
-/// 0x424650 for a car other than the player's: 0x99EBB0 (the RMS lattice displacement over the
-/// whole lattice × 5/3, clamped to 1; 0 unless lattice byte +0xA4AD is set) plus the mean of the
-/// six components, as percentages.
+/// 0x424650 for a car other than the player's: [`lattice_deformation`] plus the mean of the six
+/// components, as percentages.
 pub fn ai_total_percent(vehicle: &[u32]) -> f32 {
     let f = |o: usize| vehicle.get(o / 4).copied().map_or(0., f32::from_bits);
-    let base = 0x2300;
     let components: f32 = (0..6).map(|i| f(0xcdf0 + 4 * i)).sum();
+    lattice_deformation(vehicle) * 100. + components * (1. / 6.) * 100.
+}
+
+/// 0x99EBB0: the RMS lattice displacement over the whole lattice × 5/3, clamped to 0..1; 0 unless
+/// lattice byte +0xA4AD is set. Car Wreck needs more than 0.25 (0x5D4200).
+pub fn lattice_deformation(vehicle: &[u32]) -> f32 {
+    let f = |o: usize| vehicle.get(o / 4).copied().map_or(0., f32::from_bits);
+    let base = 0x2300;
     let dim = |i: usize| vehicle.get((base + 0xa414) / 4 + i).copied().unwrap_or(0) as usize;
     let count = dim(0) * dim(1) * dim(2);
     let flag = vehicle.get((base + 0xa4ad) / 4).is_some_and(|w| (w >> (8 * ((base + 0xa4ad) % 4))) & 255 != 0);
-    let lattice = if flag && count > 0 {
+    if flag && count > 0 {
         let sum: f32 = (0..count)
             .map(|k| {
                 let record = base + 0x2590 + k * 0x50;
@@ -1489,8 +1495,7 @@ pub fn ai_total_percent(vehicle: &[u32]) -> f32 {
         ((sum / count as f32).sqrt() * 1.666_666_6).clamp(0., 1.)
     } else {
         0.
-    };
-    lattice * 100. + components * (1. / 6.) * 100.
+    }
 }
 
 /// 0x424650 for the player:

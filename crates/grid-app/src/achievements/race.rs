@@ -12,10 +12,15 @@
 //! - long-term progress kept in `achievements/progress.json` beside the
 //!   unlock files (odometers, rolls, the current event's rounds).
 //!
+//! A Flashback restores this race's measures (distance, top speed, airtime,
+//! rolls, spins, contact) to their values at the rewind point, as the
+//! original's car monitor recordable does (write 0x99E460, apply 0x99E990);
+//! unlocks already granted stay.
+//!
 //! [`Tracker`] is pure logic; [`tick`] feeds it from the running race.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     f32::consts::{PI, TAU},
     path::{Path, PathBuf},
 };
@@ -33,11 +38,12 @@ pub(crate) const MILE: f64 = 1609.344;
 pub(crate) const SHORT_HAUL_MILES: f64 = 500.;
 pub(crate) const LONG_HAUL_MILES: f64 = 1000.;
 pub(crate) const ONE_CAR_MILES: f64 = 750.;
-/// `secondsInAir`: the time off the ground must exceed it.
+/// `secondsInAir`: the time with no wheel contact must reach it
+/// (0x5D4200 `1.0 <= S+0xf8`).
 pub(crate) const AIRTIME: f32 = 1.;
-/// `rollCount`.
+/// `rollCount`: the rolls must exceed it (0x5D4200, strict).
 pub(crate) const ROLLS: u32 = 20;
-/// `fastestSpeed`, mph, as m/s.
+/// `fastestSpeed`, mph, as m/s: the top speed must exceed it (strict).
 pub(crate) const SPEED_DEMON: f32 = 200. * MILE as f32 / 3600.;
 /// `driftKingCombo` and `longestDrift` (s).
 pub(crate) const DRIFT_COMBO: i32 = 50;
@@ -47,21 +53,24 @@ pub(crate) const DRIFT_SECONDS: f32 = 5.;
 pub(crate) const PILEUP_OVER: usize = 3;
 /// Contacts this close together (s) belong to one pile-up (interpretation).
 pub(crate) const PILEUP_WINDOW: f32 = 2.;
-/// `terminalDamageAchievement` 0.25 read as 25 % of the total damage
-/// (0x424650; interpretation).
-pub(crate) const SEVERE_DAMAGE_PERCENT: f32 = 25.;
-/// Hard Charger: a win from the last grid slot of more than 11 cars
-/// (0x5D0EF0 tests `count > 11`).
-pub(crate) const HARD_CHARGER_GRID: usize = 12;
-/// A full spin: the unwrapped slip angle turns this far (interpretation:
-/// 360° less a 20° tolerance for where the spin settles).
-pub(crate) const SPIN: f32 = TAU - 20. * PI / 180.;
-/// Below this horizontal speed (m/s) the slip angle is not measured.
-pub(crate) const SPIN_MIN_SPEED: f32 = 3.;
-/// Slower than [`SPIN_MIN_SPEED`] this long (s) starts a new slip reference.
-pub(crate) const SPIN_REST: f32 = 1.;
-/// Upright and upside down by the body's up axis (pose +Y column) height.
+/// `terminalDamageAchievement`: Car Wreck needs more lattice deformation
+/// (0x99EBB0) than this, strict (0x5D4200).
+pub(crate) const WRECK_DEFORMATION: f32 = 0.25;
+/// Hard Charger, You Again? and Sunday Drivers need more than 11 cars
+/// (0x5D0EF0 and 0x5D4200 test `count > 11`).
+pub(crate) const BIG_FIELD: usize = 12;
+/// The spin detector's period T (0x988B30): it arms at a yaw rate of
+/// 2π/(1.5 T) (80°/s) and a spin must complete within 1.5 T.
+pub(crate) const SPIN_T: f32 = 3.;
+/// A spin: more yaw than this (rad, 306°) one way within 1.5 [`SPIN_T`].
+pub(crate) const SPIN: f32 = 5.340_708;
+/// Roll thresholds by the body's up axis (pose +Y column) height: an
+/// episode starts below it; each crossing of −it or back above it is a half
+/// roll (monitor +0x108 and +0x10c).
 pub(crate) const UPRIGHT: f32 = 0.5;
+/// A roll episode ends this long (s) after its start or last half roll
+/// (monitor +0x114).
+pub(crate) const ROLL_SETTLE: f32 = 1.5;
 /// Moving backwards over the line faster than this (m/s) counts as reverse.
 pub(crate) const REVERSE_SPEED: f32 = 0.5;
 /// Driven time (s) between saves of the progress during a race.
@@ -75,11 +84,11 @@ pub(crate) struct Sample {
     pub pose: [f32; 16],
     pub velocity: [f32; 3],
     pub wheels_in_contact: [bool; 4],
-    /// The body touched anything this tick (track, props, cars, walls).
-    pub body_contact: bool,
-    pub damage_percent: f32,
-    /// Terminal damage (a wheel, engine or gearbox failure).
-    pub wrecked: bool,
+    /// The car is out of the running (0x99A720: terminal damage, a lost
+    /// wheel or a disqualification).
+    pub terminal: bool,
+    /// Lattice deformation 0..1 (0x99EBB0); read only while terminal.
+    pub deformation: f32,
     pub manual: bool,
     pub reverse_gear: bool,
     /// Car-to-car contacts this tick, field indices (0 is the player).
@@ -97,6 +106,8 @@ pub(crate) struct Field {
     pub laps: Vec<f64>,
     pub status: Vec<Status>,
     pub over: bool,
+    /// The event's laps (0x5E62B0).
+    pub event_laps: u32,
 }
 
 /// What kind of race this is, fixed for the race.
@@ -286,23 +297,50 @@ impl Progress {
     }
 }
 
+/// The measures of one race a Flashback restores (the car monitor's
+/// recordable 0x99E460/0x99E990: distance +0x60, top speed +0x70, airtime
+/// +0xf8, the roll episode and total, the spin detector with its count, the
+/// contact byte +0x154).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stats {
+    /// Metres driven this race.
+    pub distance_m: f64,
+    /// Top speed this race (m/s).
+    pub top_speed: f32,
+    /// Seconds with no wheel contact.
+    air: f32,
+    roll: Option<Roll>,
+    /// Rolls this race: the rounded half rolls of finished episodes.
+    pub rolls: u32,
+    /// The body's last heading (rad) about the vertical axis.
+    heading: Option<f32>,
+    /// The armed spin detector: yaw so far (rad) and its time (s).
+    turning: Option<(f32, f32)>,
+    pub spins: u32,
+    /// The player touched another car.
+    pub car_contact: bool,
+}
+
+/// A roll episode (monitor +0x118 timer, +0x11c half rolls, +0x129 side).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Roll {
+    inverted: bool,
+    timer: f32,
+    halves: f32,
+}
+
 /// The state of one race attempt (a segment).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tracker {
     kind: Kind,
-    /// Seconds with no wheel or body contact.
-    air: f32,
-    /// Unwrapped slip angle (rad) and the last raw one; `None`: no reference.
-    slip: Option<(f32, f32)>,
-    /// Seconds below [`SPIN_MIN_SPEED`].
-    slow: f32,
-    spun: bool,
-    /// The car has been upright since the last roll.
-    upright: bool,
+    stats: Stats,
     /// Recent car-to-car contacts: (age s, a, b).
     contacts: Vec<(f32, usize, usize)>,
-    /// The player touched another car.
-    car_contact: bool,
+    /// The car was out of the running at the last tick.
+    terminal: bool,
+    /// Times the car became terminal this race (monitor +0x98; a Flashback
+    /// does not restore it).
+    wrecks: u32,
     /// Manual gears at every tick so far.
     manual: bool,
     /// Grid: (start position, cars), from the first tick with standings.
@@ -320,15 +358,38 @@ impl Tracker {
         Self {
             kind,
             manual: true,
-            upright: true,
             ..Self::default()
         }
     }
 
-    /// A flashback rewound the race: the continuous measures restart.
+    /// The measures a Flashback restores.
+    pub(crate) fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// A Flashback rewound the race to where the measures were `to`: this
+    /// race's distance and rolls leave the long-term progress again.
+    pub(crate) fn restore(&mut self, to: Stats, car: &str, progress: &mut Progress) {
+        let metres = to.distance_m - self.stats.distance_m;
+        progress.total_m = (progress.total_m + metres).max(0.);
+        if let Some(m) = progress.car_m.get_mut(car) {
+            *m = (*m + metres).max(0.);
+        }
+        progress.rolls = progress
+            .rolls
+            .saturating_add(to.rolls)
+            .saturating_sub(self.stats.rolls);
+        self.stats = to;
+        self.contacts.clear();
+    }
+
+    /// A Flashback rewound the race to a point with no recorded measures:
+    /// the continuous ones restart.
     pub(crate) fn rewound(&mut self) {
-        self.air = 0.;
-        self.slip = None;
+        self.stats.air = 0.;
+        self.stats.roll = None;
+        self.stats.heading = None;
+        self.stats.turning = None;
         self.contacts.clear();
     }
 
@@ -365,6 +426,15 @@ impl Tracker {
             self.started = true;
             self.drive(s, car, progress, &mut out);
         }
+        // Car Wreck (0x5D4200): the car became terminal this race, is still
+        // terminal and its lattice is deformed by more than 0.25.
+        if s.terminal && !self.terminal {
+            self.wrecks += 1;
+        }
+        self.terminal = s.terminal;
+        if !self.finished && self.wrecks > 0 && s.terminal && s.deformation > WRECK_DEFORMATION {
+            out.push(Achievement::CarWreck);
+        }
         self.pileup(s, &mut out);
         if let Some(f) = &s.field {
             self.field(s, f, &mut out);
@@ -382,37 +452,28 @@ impl Tracker {
     ) {
         let [vx, vy, vz] = s.velocity;
         let speed = (vx * vx + vy * vy + vz * vz).sqrt();
-        out.extend(progress.drive(car, f64::from(speed * s.dt)));
+        let metres = f64::from(speed * s.dt);
+        self.stats.distance_m += metres;
+        out.extend(progress.drive(car, metres));
         self.unsaved += s.dt;
-        if speed >= SPEED_DEMON {
+        let stats = &mut self.stats;
+        stats.top_speed = stats.top_speed.max(speed);
+        if stats.top_speed > SPEED_DEMON {
             out.push(Achievement::SpeedDemon);
         }
         if !s.manual {
             self.manual = false;
         }
-        // Airtime: no wheel and no body contact.
-        if s.wheels_in_contact.iter().any(|&c| c) || s.body_contact {
-            self.air = 0.;
+        // Airtime: no wheel contact (a body scraping a wall does not stop it).
+        if s.wheels_in_contact.iter().any(|&c| c) {
+            stats.air = 0.;
         } else {
-            self.air += s.dt;
-            if self.air > AIRTIME {
+            stats.air += s.dt;
+            if stats.air >= AIRTIME {
                 out.push(Achievement::Airborne);
             }
         }
-        // Rolls: upside down after being upright.
-        let up = s.pose[5];
-        if up > UPRIGHT {
-            self.upright = true;
-        } else if up < -UPRIGHT && self.upright {
-            self.upright = false;
-            progress.rolls += 1;
-            if progress.rolls == ROLLS {
-                out.push(Achievement::KeepRolling);
-            }
-        }
-        if s.damage_percent >= SEVERE_DAMAGE_PERCENT || s.wrecked {
-            out.push(Achievement::CarWreck);
-        }
+        self.roll(s, progress, out);
         if let Some((combo, length)) = s.drift {
             if combo >= DRIFT_COMBO {
                 out.push(Achievement::ComboKing);
@@ -424,37 +485,74 @@ impl Tracker {
         self.spin(s);
     }
 
-    /// Slip angle between the body's forward axis and the horizontal
-    /// velocity, unwrapped: a full turn of it is a spin.
-    fn spin(&mut self, s: &Sample) {
-        let (fx, fz) = (s.pose[8], s.pose[10]);
-        let (vx, vz) = (s.velocity[0], s.velocity[2]);
-        let speed = (vx * vx + vz * vz).sqrt();
-        if speed < SPIN_MIN_SPEED || fx.hypot(fz) < 1e-3 {
-            self.slow += s.dt;
-            if self.slow >= SPIN_REST {
-                self.slip = None;
+    /// Roll episodes (0xA053F0): the up axis below [`UPRIGHT`] starts one;
+    /// each crossing below −[`UPRIGHT`] or back above [`UPRIGHT`] adds a half
+    /// roll and restarts the timer; [`ROLL_SETTLE`] without one ends the
+    /// episode, which adds its half rolls rounded (to even, as the x87
+    /// default) to the rolls.
+    fn roll(&mut self, s: &Sample, progress: &mut Progress, out: &mut Vec<Achievement>) {
+        let up = s.pose[5];
+        let Some(roll) = &mut self.stats.roll else {
+            if up < UPRIGHT {
+                self.stats.roll = Some(Roll::default());
             }
             return;
-        }
-        self.slow = 0.;
-        let raw = (fx * vz - fz * vx).atan2(fx * vx + fz * vz);
-        let total = match self.slip {
-            None => raw,
-            Some((total, last)) => {
-                let mut d = raw - last;
-                if d > PI {
-                    d -= TAU;
-                } else if d < -PI {
-                    d += TAU;
-                }
-                total + d
-            }
         };
-        if total.abs() >= SPIN {
-            self.spun = true;
+        roll.timer += s.dt;
+        if roll.timer >= ROLL_SETTLE {
+            let rolls = roll.halves.round_ties_even() as u32;
+            self.stats.roll = None;
+            self.stats.rolls += rolls;
+            progress.rolls = progress.rolls.saturating_add(rolls);
+            if progress.rolls > ROLLS {
+                out.push(Achievement::KeepRolling);
+            }
+        } else if (!roll.inverted && up < -UPRIGHT) || (roll.inverted && up > UPRIGHT) {
+            roll.halves += 0.5;
+            roll.inverted = !roll.inverted;
+            roll.timer = 0.;
         }
-        self.slip = Some((total, raw));
+    }
+
+    /// The spin detector (0x988B30) on the body's heading about the vertical
+    /// axis: a yaw rate of at least 2π/(1.5 T) arms it; yaw one way of more
+    /// than [`SPIN`] within 1.5 T is a spin; turning back or running out of
+    /// time disarms it. There is no speed minimum.
+    fn spin(&mut self, s: &Sample) {
+        let stats = &mut self.stats;
+        let (fx, fz) = (s.pose[8], s.pose[10]);
+        if fx.hypot(fz) < 1e-3 || s.dt <= 0. {
+            stats.heading = None;
+            stats.turning = None;
+            return;
+        }
+        let heading = fx.atan2(fz);
+        let Some(last) = stats.heading.replace(heading) else {
+            return;
+        };
+        let mut d = heading - last;
+        if d > PI {
+            d -= TAU;
+        } else if d < -PI {
+            d += TAU;
+        }
+        let window = 1.5 * SPIN_T;
+        stats.turning = match stats.turning {
+            Some((angle, _)) if angle * d < 0. => None,
+            Some((angle, time)) => {
+                let (angle, time) = (angle + d, time + s.dt);
+                if angle.abs() > SPIN {
+                    stats.spins += 1;
+                    None
+                } else if time > window {
+                    None
+                } else {
+                    Some((angle, time))
+                }
+            }
+            None if (d / s.dt).abs() >= TAU / window => Some((d, s.dt)),
+            None => None,
+        };
     }
 
     /// A connected group of cars in contact within [`PILEUP_WINDOW`] that
@@ -468,7 +566,7 @@ impl Tracker {
             if a != b {
                 self.contacts.push((0., a, b));
                 if a == 0 || b == 0 {
-                    self.car_contact = true;
+                    self.stats.car_contact = true;
                 }
             }
         }
@@ -499,8 +597,13 @@ impl Tracker {
         };
         let laps = f.laps.first().copied().unwrap_or(0.);
         let rivals = || f.status.iter().zip(&f.laps).skip(1);
-        // Lapping needs laps: not in the derby arena.
+        // You Again? (0x5D4200): more than 11 cars, game mode 0 (a career
+        // round), event laps > 1, the player not finished; not in the derby
+        // arena, which has no laps.
         if !self.kind.derby
+            && self.kind.round.is_some()
+            && f.status.len() >= BIG_FIELD
+            && f.event_laps > 1
             && player == Status::Racing
             && rivals().any(|(&st, &l)| st == Status::Racing && laps - l >= 1.)
         {
@@ -526,9 +629,19 @@ impl Tracker {
 
     /// The player crossed the line for the last time.
     fn finish(&mut self, s: &Sample, f: &Field, laps: f64, out: &mut Vec<Achievement>) {
+        // Sunday Drivers (0x5D0EF0): at the player's finish, win or not, more
+        // than 11 cars, event laps > 1 and every other car (finished, running
+        // or out) at least a lap behind.
+        if self.kind.circuit
+            && f.status.len() >= BIG_FIELD
+            && f.event_laps > 1
+            && f.laps.iter().skip(1).all(|&l| laps - l >= 1.)
+        {
+            out.push(Achievement::SundayDrivers);
+        }
         let won = self.kind.circuit && f.position == 1 && self.started;
         if won {
-            if self.spun {
+            if self.stats.spins > 0 {
                 out.push(Achievement::SpinWin);
             }
             if self.manual {
@@ -536,7 +649,7 @@ impl Tracker {
             }
             if self
                 .grid
-                .is_some_and(|(slot, cars)| cars >= HARD_CHARGER_GRID && slot == cars)
+                .is_some_and(|(slot, cars)| cars >= BIG_FIELD && slot == cars)
             {
                 out.push(Achievement::HardCharger);
             }
@@ -545,12 +658,8 @@ impl Tracker {
             if s.reverse_gear || forward < -REVERSE_SPEED {
                 out.push(Achievement::BackToFront);
             }
-            let mut racing = rivals_on(f).peekable();
-            if racing.peek().is_some() && racing.all(|l| laps - l >= 1.) {
-                out.push(Achievement::SundayDrivers);
-            }
             // A single race is its own event (Race Day).
-            if self.kind.round.is_none() && !self.car_contact {
+            if self.kind.round.is_none() && !self.stats.car_contact {
                 out.push(Achievement::GentlemanDriver);
             }
         }
@@ -563,19 +672,9 @@ impl Tracker {
             event,
             round,
             self.kind.circuit && position == 1,
-            self.car_contact,
+            self.stats.car_contact,
         ))
     }
-}
-
-/// Laps of the rivals still on the track (racing or classified).
-fn rivals_on(f: &Field) -> impl Iterator<Item = f64> + '_ {
-    f.status
-        .iter()
-        .zip(&f.laps)
-        .skip(1)
-        .filter(|(st, _)| !matches!(st, Status::Out(_)))
-        .map(|(_, &l)| l)
 }
 
 // ---- The running race ----------------------------------------------------
@@ -587,6 +686,12 @@ pub(crate) struct RaceAchievements {
     tracker: Tracker,
     progress: Progress,
     last: Option<(u64, u64)>,
+    /// The tracker's measures after each processed tick, kept while the
+    /// Instant Replay window (the reach of a Flashback) covers it.
+    history: VecDeque<(u64, Stats)>,
+    /// A Flashback rewound the race; the measures are restored at the next
+    /// tick the tracker runs (after the jump-in's ticks run again).
+    rewind: bool,
     /// Unlocked in this segment, for the results screen.
     earned: Vec<Achievement>,
     shown: usize,
@@ -611,6 +716,8 @@ pub(crate) fn install(app: &mut App, circuit: bool) {
         tracker: Tracker::default(),
         progress: Progress::load(crate::settings::data_dir()),
         last: None,
+        history: VecDeque::new(),
+        rewind: false,
         earned: Vec::new(),
         shown: 0,
         round_recorded: false,
@@ -648,16 +755,18 @@ pub(crate) fn tick(
         state.earned.clear();
         state.shown = 0;
         state.round_recorded = false;
+        state.history.clear();
+        state.rewind = false;
     } else if state.last == Some(now) {
         return;
     } else if state.last.is_some_and(|(_, tick)| now.1 < tick) {
-        state.tracker.rewound();
+        state.rewind = true;
     }
     state.last = Some(now);
     if now.1 == 0
         || driving.paused
         || driving.failure.is_some()
-        || replay.is_some_and(|r| r.owns_input())
+        || replay.as_ref().is_some_and(|r| r.owns_input())
     {
         return;
     }
@@ -674,7 +783,21 @@ pub(crate) fn tick(
         return;
     }
     let runtime = &driving.runtime;
-    let (car_contacts, body_contact) = contacts(&driving);
+    let car = runtime.car().stem();
+    if std::mem::take(&mut state.rewind) {
+        // The measures after the last tick before this one.
+        match state.history.iter().rposition(|&(t, _)| t < now.1) {
+            Some(i) => {
+                state.history.truncate(i + 1);
+                let to = state.history[i].1;
+                state.tracker.restore(to, car, &mut state.progress);
+            }
+            None => {
+                state.history.clear();
+                state.tracker.rewound();
+            }
+        }
+    }
     let field = driving.opponents.as_ref().map(|o| {
         let s = &o.standings;
         Field {
@@ -682,21 +805,26 @@ pub(crate) fn tick(
             laps: (0..s.len()).map(|c| s.laps_covered(c)).collect(),
             status: (0..s.len()).map(|c| s.status(c)).collect(),
             over: s.over(),
+            event_laps: s.laps(),
         }
     });
     let [vx, vy, vz, _] = runtime.velocity();
+    let terminal = runtime.not_running();
     let sample = Sample {
         dt: grid_tools::source_vehicle::DELTA,
         pose: runtime.pose(),
         velocity: [vx, vy, vz],
         wheels_in_contact: runtime.wheels_in_contact(),
-        body_contact,
-        damage_percent: grid_tools::speech::total_damage_percent(&runtime.state.car.owner.vehicle),
-        wrecked: runtime.terminal_wheel().is_some(),
+        terminal,
+        deformation: if terminal {
+            grid_tools::speech::lattice_deformation(&runtime.state.car.owner.vehicle)
+        } else {
+            0.
+        },
         manual: runtime.assists.transmission
             == grid_tools::source_vehicle::assists::Transmission::Manual,
         reverse_gear: runtime.reverse_gear(),
-        car_contacts,
+        car_contacts: car_contacts(&driving),
         drift: drift
             .as_ref()
             .and_then(|d| d.entries.first())
@@ -704,9 +832,21 @@ pub(crate) fn tick(
         field,
     };
     let finished = state.tracker.finished;
-    let earned = state
-        .tracker
-        .tick(&sample, runtime.car().stem(), &mut state.progress);
+    let earned = state.tracker.tick(&sample, car, &mut state.progress);
+    // The measures for a later Flashback, back to the replay window's start.
+    match &replay {
+        Some(replay) => {
+            state.history.push_back((now.1, state.tracker.stats()));
+            let start = replay.stream.memory_start();
+            if start < replay.stream.frames().end {
+                let oldest = replay.stream.tick(start);
+                while state.history.len() > 1 && state.history[1].0 <= oldest {
+                    state.history.pop_front();
+                }
+            }
+        }
+        None => state.history.clear(),
+    }
     // Saved every SAVE_EVERY driven seconds and at the finish.
     let mut save = state.tracker.save_due() || (!finished && state.tracker.finished);
     // A finished career round joins the event's record.
@@ -733,17 +873,14 @@ pub(crate) fn tick(
     }
 }
 
-/// This tick's car-to-car contacts of the field and whether the player's
-/// body touched anything.
-fn contacts(driving: &crate::Driving) -> (Vec<(usize, usize)>, bool) {
+/// This tick's car-to-car contacts of the field.
+fn car_contacts(driving: &crate::Driving) -> Vec<(usize, usize)> {
     use grid_tools::source_vehicle::multi::Contacted;
     match &driving.opponents {
         Some(o) => {
             let mut pairs = Vec::new();
-            let mut body = false;
             for k in 0..o.multi.cars.len() {
                 for (_, contacted) in o.multi.contact_impacts(k) {
-                    body |= k == 0;
                     if let Contacted::Car(j) = contacted
                         && j != k
                     {
@@ -753,9 +890,9 @@ fn contacts(driving: &crate::Driving) -> (Vec<(usize, usize)>, bool) {
             }
             pairs.sort_unstable();
             pairs.dedup();
-            (pairs, body)
+            pairs
         }
-        None => (Vec::new(), !driving.runtime.contact_impacts().is_empty()),
+        None => Vec::new(),
     }
 }
 
@@ -804,6 +941,7 @@ mod tests {
             laps: laps.to_vec(),
             status: status.to_vec(),
             over: false,
+            event_laps: 5,
         }
     }
 
@@ -838,17 +976,18 @@ mod tests {
     }
 
     #[test]
-    fn airtime_over_one_second_without_any_contact() {
+    fn airtime_of_one_second_without_wheel_contact() {
         let (mut t, mut p) = (circuit(), Progress::default());
         let mut air = driving(30.);
         air.wheels_in_contact = [false; 4];
         assert!(run(&mut t, &mut p, &air, 59).is_empty(), "under one second");
         assert_eq!(run(&mut t, &mut p, &air, 3), [Achievement::Airborne]);
-        // The body scraping a wall is not flight.
+        // One wheel down is not flight; the body touching does not matter
+        // (the sample has no body contact).
         let (mut t, mut p) = (circuit(), Progress::default());
-        let mut scrape = air.clone();
-        scrape.body_contact = true;
-        assert!(run(&mut t, &mut p, &scrape, 120).is_empty());
+        let mut one = air.clone();
+        one.wheels_in_contact[2] = true;
+        assert!(run(&mut t, &mut p, &one, 120).is_empty());
         // A wheel touching restarts the count.
         let (mut t, mut p) = (circuit(), Progress::default());
         run(&mut t, &mut p, &air, 50);
@@ -882,10 +1021,26 @@ mod tests {
         }
     }
 
+    /// The car turns from `from` to `to` degrees in `seconds` at `speed`.
+    fn turn(t: &mut Tracker, p: &mut Progress, from: f32, to: f32, seconds: f32, speed: f32) {
+        let steps = (seconds / DT).round() as usize;
+        for i in 0..=steps {
+            let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
+            let mut s = driving(speed);
+            s.pose[8] = a.sin();
+            s.pose[10] = a.cos();
+            s.pose[0] = a.cos();
+            s.pose[2] = -a.sin();
+            s.field = Some(racing(1, 2));
+            t.tick(&s, "car", p);
+        }
+    }
+
     #[test]
     fn a_full_spin_then_a_win_is_spin_and_win() {
         let (mut t, mut p) = (circuit(), Progress::default());
         spin(&mut t, &mut p, 0., 360.);
+        assert_eq!(t.stats().spins, 1);
         assert!(finish(&mut t, &mut p, win(2)).contains(&Achievement::SpinWin));
         // Half a spin is a slide, not a spin.
         let (mut t, mut p) = (circuit(), Progress::default());
@@ -894,8 +1049,26 @@ mod tests {
         // A slide one way and back does not add up.
         let (mut t, mut p) = (circuit(), Progress::default());
         spin(&mut t, &mut p, 0., 170.);
-        spin(&mut t, &mut p, 170., -170.);
+        spin(&mut t, &mut p, 170., 0.);
         assert!(!finish(&mut t, &mut p, win(2)).contains(&Achievement::SpinWin));
+        // Just over 306° within 4.5 s counts, 300° does not.
+        for (degrees, spun) in [(310., 1), (300., 0)] {
+            let (mut t, mut p) = (circuit(), Progress::default());
+            turn(&mut t, &mut p, 0., degrees, 2., 20.);
+            assert_eq!(t.stats().spins, spun, "{degrees}");
+        }
+        // Too slow to arm (36°/s), or armed but past 306° only after 4.5 s.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        turn(&mut t, &mut p, 0., 360., 10., 20.);
+        assert_eq!(t.stats().spins, 0);
+        let (mut t, mut p) = (circuit(), Progress::default());
+        turn(&mut t, &mut p, 0., 100., 1., 20.);
+        turn(&mut t, &mut p, 100., 330., 4., 20.);
+        assert_eq!(t.stats().spins, 0);
+        // No speed minimum: a car spinning on the spot.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        turn(&mut t, &mut p, 0., -360., 2., 0.);
+        assert_eq!(t.stats().spins, 1);
         // A spin and a loss earns nothing.
         let (mut t, mut p) = (circuit(), Progress::default());
         spin(&mut t, &mut p, 0., -360.);
@@ -935,17 +1108,38 @@ mod tests {
     }
 
     #[test]
-    fn severe_damage_at_a_quarter_or_terminal_damage() {
+    fn a_wreck_is_terminal_damage_with_a_deformed_lattice() {
+        let out = |status| {
+            let mut st = vec![Status::Racing; 2];
+            st[0] = status;
+            Some(field(1, &st, &[1., 1.]))
+        };
         let (mut t, mut p) = (circuit(), Progress::default());
         let mut s = driving(10.);
-        s.damage_percent = 24.9;
-        assert!(t.tick(&s, "car", &mut p).is_empty());
-        s.damage_percent = 25.;
+        s.field = out(Status::Racing);
+        t.tick(&s, "car", &mut p);
+        // Terminal, but the lattice is barely bent; the player is out at once.
+        s.terminal = true;
+        s.deformation = 0.25;
+        s.field = out(Status::Out(Out::Wrecked));
+        assert!(t.tick(&s, "car", &mut p).is_empty(), "strictly above 0.25");
+        s.deformation = 0.26;
         assert_eq!(t.tick(&s, "car", &mut p), [Achievement::CarWreck]);
         assert!(t.tick(&s, "car", &mut p).is_empty(), "once per race");
+        // Deformed but running: no wreck.
         let (mut t, mut p) = (circuit(), Progress::default());
         let mut s = driving(10.);
-        s.wrecked = true;
+        s.deformation = 0.9;
+        assert!(run(&mut t, &mut p, &s, 10).is_empty());
+        // Terminal again after a Flashback to before the failure still counts:
+        // the failure count is not restored.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        let mut s = driving(10.);
+        let before = t.stats();
+        s.terminal = true;
+        t.tick(&s, "car", &mut p);
+        t.restore(before, "car", &mut p);
+        s.deformation = 0.5;
         assert_eq!(t.tick(&s, "car", &mut p), [Achievement::CarWreck]);
     }
 
@@ -1027,46 +1221,89 @@ mod tests {
         assert!(!finish(&mut t, &mut p, win(2)).contains(&Achievement::BackToFront));
     }
 
+    /// The player finished `cars` cars with 5 laps; rivals on 3.9 laps, one
+    /// out on 1.
+    fn lapped_field(cars: usize) -> Field {
+        let mut status = vec![Status::Racing; cars];
+        status[0] = Status::Finished;
+        status[cars - 1] = Status::Out(Out::Wrecked);
+        let mut laps = vec![3.9; cars];
+        laps[0] = 5.;
+        laps[cars - 1] = 1.;
+        field(1, &status, &laps)
+    }
+
     #[test]
-    fn a_win_with_every_rival_a_lap_down() {
-        let st = [
-            Status::Finished,
-            Status::Racing,
-            Status::Racing,
-            Status::Out(Out::Wrecked),
-        ];
-        let (mut t, mut p) = (circuit(), Progress::default());
-        run(&mut t, &mut p, &driving(10.), 1);
-        assert!(
-            finish(&mut t, &mut p, field(1, &st, &[5., 3.9, 4., 1.]))
-                .contains(&Achievement::SundayDrivers)
-        );
-        let (mut t, mut p) = (circuit(), Progress::default());
-        run(&mut t, &mut p, &driving(10.), 1);
-        assert!(
-            !finish(&mut t, &mut p, field(1, &st, &[5., 3.9, 4.1, 1.]))
-                .contains(&Achievement::SundayDrivers)
-        );
+    fn every_other_car_a_lap_down_at_the_finish() {
+        let sunday = |t: &mut Tracker, f: Field| {
+            let mut p = Progress::default();
+            run(t, &mut p, &driving(10.), 1);
+            finish(t, &mut p, f).contains(&Achievement::SundayDrivers)
+        };
+        assert!(sunday(&mut circuit(), lapped_field(12)));
+        // In a career round too, and not only for a win: the finish decides.
+        let mut career = Tracker::new(Kind {
+            circuit: true,
+            round: Some((3, 1)),
+            ..Kind::default()
+        });
+        let mut not_won = lapped_field(12);
+        not_won.position = 2;
+        assert!(sunday(&mut career, not_won));
+        // 11 cars; one car (even a finished one) less than a lap behind;
+        // a one-lap event; no circuit race.
+        assert!(!sunday(&mut circuit(), lapped_field(11)));
+        let mut close = lapped_field(12);
+        close.status[4] = Status::Finished;
+        close.laps[4] = 4.1;
+        assert!(!sunday(&mut circuit(), close));
+        let mut one_lap = lapped_field(12);
+        one_lap.event_laps = 1;
+        assert!(!sunday(&mut circuit(), one_lap));
+        assert!(!sunday(&mut Tracker::new(Kind::default()), lapped_field(12)));
     }
 
     #[test]
     fn lapping_a_rival_on_track() {
-        let (mut t, mut p) = (circuit(), Progress::default());
-        let mut s = driving(10.);
-        let st = [Status::Racing, Status::Racing, Status::Out(Out::Retired)];
-        s.field = Some(field(1, &st, &[3.95, 3., 0.]));
+        let career = || {
+            Tracker::new(Kind {
+                circuit: true,
+                round: Some((3, 0)),
+                ..Kind::default()
+            })
+        };
+        let field = |cars: usize, lead: f64| {
+            let mut status = vec![Status::Racing; cars];
+            status[cars - 1] = Status::Out(Out::Retired);
+            let mut laps = vec![3.5; cars];
+            laps[0] = 3. + lead;
+            laps[cars - 1] = 0.;
+            field(1, &status, &laps)
+        };
+        let lapping = |t: &mut Tracker, f: Field| {
+            let mut s = driving(10.);
+            s.field = Some(f);
+            t.tick(&s, "car", &mut Progress::default())
+                .contains(&Achievement::YouAgain)
+        };
         assert!(
-            t.tick(&s, "car", &mut p).is_empty(),
+            !lapping(&mut career(), field(12, 1.45)),
             "the retired car does not count"
         );
-        s.field = Some(field(1, &st, &[4., 3., 0.]));
-        assert_eq!(t.tick(&s, "car", &mut p), [Achievement::YouAgain]);
+        assert!(lapping(&mut career(), field(12, 1.5)));
+        // 11 cars; a one-lap event; Race Day (game mode 0 is the career).
+        assert!(!lapping(&mut career(), field(11, 1.5)));
+        let mut one_lap = field(12, 1.5);
+        one_lap.event_laps = 1;
+        assert!(!lapping(&mut career(), one_lap));
+        assert!(!lapping(&mut circuit(), field(12, 1.5)));
         // No laps in the derby arena.
-        let mut t = Tracker::new(Kind {
+        let mut derby = Tracker::new(Kind {
             derby: true,
+            round: Some((3, 0)),
             ..Kind::default()
         });
-        assert!(!t.tick(&s, "car", &mut p).contains(&Achievement::YouAgain));
+        assert!(!lapping(&mut derby, field(12, 1.5)));
     }
 
     #[test]
@@ -1137,40 +1374,90 @@ mod tests {
         assert!(t.tick(&s, "car", &mut p).is_empty());
     }
 
+    /// The body's up axis at height `up` for `seconds`.
+    fn lean(t: &mut Tracker, p: &mut Progress, up: f32, seconds: f32) -> Vec<Achievement> {
+        let mut s = driving(5.);
+        s.pose[5] = up;
+        run(t, p, &s, (seconds / DT).round() as usize)
+    }
+
     #[test]
-    fn rolls_count_across_races() {
+    fn rolls_are_rounded_half_rolls_per_episode() {
+        // A full roll: over onto the roof and back onto the wheels; the
+        // episode ends 1.5 s after the last half roll.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        lean(&mut t, &mut p, 0., 0.2);
+        lean(&mut t, &mut p, -1., 0.5);
+        lean(&mut t, &mut p, 1., 1.4);
+        assert_eq!(p.rolls, 0, "the episode is still open");
+        lean(&mut t, &mut p, 1., 0.2);
+        assert_eq!((p.rolls, t.stats().rolls), (1, 1));
+        // Onto the roof and resting there: half a roll rounds to none.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        lean(&mut t, &mut p, -1., 3.);
+        assert_eq!(p.rolls, 0);
+        // One and a half rolls round to two; on the side for long is none.
+        let (mut t, mut p) = (circuit(), Progress::default());
+        for up in [-1., 1., -1.] {
+            lean(&mut t, &mut p, up, 0.5);
+        }
+        lean(&mut t, &mut p, -1., 1.6);
+        assert_eq!(p.rolls, 2);
+        let (mut t, mut p) = (circuit(), Progress::default());
+        lean(&mut t, &mut p, 0., 5.);
+        assert_eq!(p.rolls, 0, "lying on the side");
+    }
+
+    #[test]
+    fn keep_rolling_above_twenty_across_races() {
         let mut p = Progress {
-            rolls: ROLLS - 2,
+            rolls: ROLLS - 1,
             ..Progress::default()
         };
-        let mut t = circuit();
-        let mut over = driving(5.);
-        over.pose[5] = -1.;
-        assert!(t.tick(&over, "car", &mut p).is_empty());
-        assert!(
-            t.tick(&over, "car", &mut p).is_empty(),
-            "still the same roll"
-        );
-        let mut tilted = driving(5.);
-        tilted.pose[5] = 0.;
-        t.tick(&tilted, "car", &mut p);
-        assert!(
-            t.tick(&over, "car", &mut p).is_empty(),
-            "not upright in between"
-        );
-        assert_eq!(p.rolls, ROLLS - 1);
-        let mut t = circuit();
-        t.tick(&driving(5.), "car", &mut p);
-        assert_eq!(t.tick(&over, "car", &mut p), [Achievement::KeepRolling]);
-        assert_eq!(p.rolls, ROLLS);
+        let roll = |t: &mut Tracker, p: &mut Progress| {
+            lean(t, p, -1., 0.5);
+            lean(t, p, 1., 2.)
+        };
+        assert!(roll(&mut circuit(), &mut p).is_empty());
+        assert_eq!(p.rolls, ROLLS, "twenty is not enough");
+        assert_eq!(roll(&mut circuit(), &mut p), [Achievement::KeepRolling]);
+        assert_eq!(p.rolls, ROLLS + 1);
+    }
+
+    #[test]
+    fn a_flashback_restores_the_race_measures() {
+        let (mut t, mut p) = (circuit(), Progress::default());
+        let mut s = driving(20.);
+        s.field = Some(racing(1, 2));
+        run(&mut t, &mut p, &s, 60);
+        let at = t.stats();
+        let (total, car) = (p.total_m, p.car_m["car"]);
+        // Past the rewind point: faster, a roll, a spin, contact.
+        let mut fast = driving(80.);
+        fast.field = Some(racing(1, 2));
+        fast.car_contacts = vec![(0, 1)];
+        run(&mut t, &mut p, &fast, 60);
+        lean(&mut t, &mut p, -1., 0.5);
+        lean(&mut t, &mut p, 1., 2.);
+        spin(&mut t, &mut p, 0., 360.);
+        let later = t.stats();
+        assert!(later.top_speed > at.top_speed && later.rolls == 1 && later.spins == 1);
+        assert!(later.car_contact && later.distance_m > at.distance_m);
+        p.rolls += 5; // rolls of earlier races stay
+        t.restore(at, "car", &mut p);
+        assert_eq!(t.stats(), at);
+        assert!((p.total_m - total).abs() < 1e-6 && (p.car_m["car"] - car).abs() < 1e-6);
+        assert_eq!(p.rolls, 5);
+        assert!(finish(&mut t, &mut p, win(2)).contains(&Achievement::GentlemanDriver));
     }
 
     #[test]
     fn two_hundred_mph() {
         let (mut t, mut p) = (circuit(), Progress::default());
         assert!(
-            t.tick(&driving(SPEED_DEMON - 0.1), "car", &mut p)
-                .is_empty()
+            t.tick(&driving(SPEED_DEMON), "car", &mut p)
+                .is_empty(),
+            "strictly above"
         );
         assert_eq!(
             t.tick(&driving(SPEED_DEMON + 0.1), "car", &mut p),

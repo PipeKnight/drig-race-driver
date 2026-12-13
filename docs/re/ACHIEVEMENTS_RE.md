@@ -155,29 +155,50 @@ player telemetry each fixed tick, car-to-car contacts of the field, the standing
 player's finish, and long-term progress saved in `achievements/progress.json` beside the
 unlock files. Where the original's exact rule was not read, DRIG's rule is marked [I]:
 
-Differences from the recovered rules are listed in backlog row 368, with an unbuilt patch for
-the spin detector, the more-than-11-cars gates and Sunday Drivers. Until it lands:
+The recovered rules above are ported (backlog row 368, closed by F1447):
 
-- [I] Spin & Win: the slip angle between the body's forward axis and its horizontal velocity,
-  unwrapped while the car moves faster than 3 m/s, turns at least 340° (a full turn less a
-  20° settling tolerance), then the player wins. A slide one way and back does not add up.
-- [I] Airborne: more than 1.0 s with no wheel contact and no body contact (a car scraping a
-  wall on its roof is not flying).
+- [D] Spin & Win: the spin detector of 0x988B30 on the body's heading about the vertical axis
+  (arm at 80°/s, more than 306° within 4.5 s, a reversal disarms, no speed minimum), then a
+  classified win.
+- [D] Airborne: 1.0 s or more with no wheel in contact; contact of the body does not matter.
+- [D] Car Wreck: the player car became terminal this race (vehicle +0xd234 left 7, the
+  monitor's +0x98), is still terminal, and its lattice deformation 0x99EBB0
+  (`grid_tools::speech::lattice_deformation`) is above 0.25. The check runs outside the racing
+  state because the port retires a terminal car in the same tick.
+- [D] Keep Rolling: the roll episodes of 0xA053F0 (up below 0.5 opens one, each crossing of
+  −0.5 or back above 0.5 adds a half roll and restarts the timer, 1.5 s without a crossing ends
+  it); the episode's half rolls, rounded half to even like the x87 default, join the saved
+  total, which must exceed 20. [I] The port rounds per episode at its end like the original
+  but saves the total only then; an episode open at the finish is lost (row 390).
+- [D] Speed Demon: the race's top speed above 200 mph, in every player race (the catalogue's
+  career wording is a proposal).
+- [D] Hard Charger: the last grid slot of more than 11 cars, then a win.
+- [D] You Again?: more than 11 cars, event laps > 1, the player still racing, a lead of a lap
+  or more over another car. [I] Game mode 0 is taken as a career round (not Race Day), and an
+  "unfinished car" as one still racing: a retired car does not count (row 389).
+- [D] Sunday Drivers: at the player's finish, win or not: more than 11 cars, event laps > 1 and
+  every other car, finished or out, a lap or more behind. [I] Game modes 0 and 5 are taken as
+  a career round and a Race Day race.
+- [D] Flashback: each tick inside the replay's memory window keeps a snapshot of the race's
+  measures (distance, top speed, airtime, the roll episode and count, the spin detector and
+  count, the contact flag). The first tick after a rewind restores the snapshot taken before
+  the rewind point and moves the saved odometers and roll total back by the difference.
+  Unlocks already granted stay, and the terminal count is not restored, as in the original.
+- [I] Not ported: the game-mode and event-type gates of Spin & Win, Flashback & Win and Back
+  To Front (DRIG has no test drive mode; event types 3 and 4 are not identified) and Hard
+  Charger's mode-object vtable +0x7c; game mode 5 is not identified (backlog row 388).
+
+Interpretations that remain:
+
 - [I] Road Block: the player belongs to a connected group of more than three cars in contact,
   counting contacts less than 2 s apart.
-- [I] Car Wreck: total damage (0x424650) of at least 25 %, or terminal damage.
-- [I] Keep Rolling: one roll is one episode upside down (body up axis below −0.5) after being
-  upright (above 0.5); counted across races.
 - [I] Odometers: the length of the 3D velocity each tick while the player races; the cool-down
   lap after the finish does not count. Per-car distance is keyed by the car's model stem.
-- [I] Speed Demon: 200 mph in any player race (the catalogue's career wording is a
-  proposal; the original reads `fastestSpeed` without a career check that was found).
-- [I] You Again? and Sunday Drivers compare laps covered along the racing line (one lap or more).
+- [I] You Again? and Sunday Drivers compare laps covered along the racing line.
 - [I] Wins count in classified circuit races (the Race Day and career results flow), as First Win.
 - [I] Gentleman Driver: a Race Day race is its own one-round event; a career event's rounds are
-  recorded as they finish and decided when the event is paid. Contact is not undone by a
-  Flashback. Winning Streak needs at least two rounds and is decided at the same point.
+  recorded as they finish and decided when the event is paid. A Flashback undoes contact
+  after the rewind point. Winning Streak needs at least two rounds and is decided at the same point.
 - [I] Le Mans Rookie: the player is classified when the time-limited Le Mans race ends.
 - [D]/[I] Back To Front: reverse gear at the finish (as 0x5D0EF0), or the car moving backwards
   across the line faster than 0.5 m/s.
-- [D] Hard Charger: the last slot of a grid of 12 or more cars, then a win (0x5D0EF0).
