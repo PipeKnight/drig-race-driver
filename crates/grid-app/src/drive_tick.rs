@@ -283,11 +283,13 @@ pub(crate) fn drive_tick(
         for (i, driver) in opponents.drivers.iter_mut().enumerate() {
             let car = &opponents.multi.cars[i + 1];
             all.push(if held {
+                // The start controller's S for this car: the intro and pan
+                // cameras hold or rev the field, the lights give S = 0.
+                let state = grid_presentation
+                    .as_ref()
+                    .map_or(grid_tools::ai_driver::START_STATE_AT_LIGHTS, |p| p.start_state(i + 1));
                 grid_tools::source_vehicle::Controls {
-                    throttle: driver.held_throttle(
-                        grid_tools::ai_driver::START_STATE_AT_LIGHTS,
-                        grid_tools::source_vehicle::DELTA,
-                    ),
+                    throttle: driver.held_throttle(state, grid_tools::source_vehicle::DELTA),
                     handbrake: true,
                     ..Default::default()
                 }
@@ -739,8 +741,19 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
     driving.report("reset", driving.last_controls.unwrap_or_default());
     driving.runtime.reset();
     driving.auto_reset.reset();
-    if let Some(opponents) = &mut driving.opponents {
+    // The field is placed again on its slots, continuing the formation
+    // stream (docs/START_FORMATION.md section 8): wide slots give new
+    // lateral offsets, narrow ones the same poses.
+    let regrid = if let Some(opponents) = &mut driving.opponents {
         opponents.multi.reset();
+        std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+        let regrid = opponents.multi.regrid();
+        std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+        regrid
+    } else {
+        driving.runtime.regrid()
+    };
+    if let Some(opponents) = &mut driving.opponents {
         // A race base is drawn anew, as for a new race (crate::ai_seed).
         opponents.ai_seed = opponents.ai_seed.restarted(crate::ai_seed::fresh);
         opponents.ai_seed.log("restart");
@@ -766,7 +779,7 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
     }
     driving.segment += 1;
     driving.last_controls = None;
-    driving.failure = None;
+    driving.failure = regrid.err().map(|e| format!("restart grid placement failed: {e:?}"));
     driving.notices.clear();
     driving.paused = false;
     if let Some(trial) = trial {

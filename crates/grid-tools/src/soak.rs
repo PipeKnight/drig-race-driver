@@ -1251,13 +1251,21 @@ impl Session {
     /// `R` (grid-app `drive_actions`).
     pub fn reset(&mut self) {
         self.runtime.reset();
+        // As the app's restart: the field is placed again, continuing the
+        // formation stream (docs/START_FORMATION.md section 8).
         if let Some(race) = &mut self.race {
             race.multi.reset();
+            std::mem::swap(&mut self.runtime, &mut race.multi.cars[0]);
+            let regrid = race.multi.regrid();
+            std::mem::swap(&mut self.runtime, &mut race.multi.cars[0]);
+            regrid.expect("a loaded field takes its grid slots again");
             for driver in &mut race.drivers {
                 driver.reset();
             }
             let positions = race.positions(&self.runtime);
             race.pacing.reset(&self.ai.as_ref().expect("a race has AI data").line, &positions);
+        } else {
+            self.runtime.regrid().expect("a loaded car takes its grid slot again");
         }
         if let Some(c) = &mut self.countdown {
             c.reset();

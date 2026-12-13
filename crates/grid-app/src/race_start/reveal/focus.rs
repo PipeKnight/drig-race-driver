@@ -19,6 +19,8 @@ pub(in crate::race_start) struct Source {
     look_duration: f32,
     strength: f32,
     revert: f32,
+    /// Look time of the enter event's `start_look_at` cue.
+    look_cue: f32,
 }
 
 struct DistanceClock {
@@ -152,7 +154,14 @@ impl Source {
             look_duration,
             strength,
             revert,
+            look_cue: super::cue_time(enter, default_key, "start_look_at")?,
         })
+    }
+
+    /// The look has passed its `start_look_at` cue: the cue handler 0x59BE60
+    /// sets S = 3 for the looked-at car (FIRST_CORNER_LIVE §24).
+    pub(super) fn looks_at(&self, playback: &Playback) -> bool {
+        playback.look.as_ref().is_some_and(|look| look.elapsed >= self.look_cue)
     }
 
     pub(super) fn pose(&self, playback: &Playback) -> (Mat4, Vec3) {

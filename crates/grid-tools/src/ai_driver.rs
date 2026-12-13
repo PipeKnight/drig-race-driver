@@ -1202,10 +1202,11 @@ const STOPPED_SPEED: f32 = 1e-4;
 /// activation (0x7836E0 timer +0x34).
 const CRUISE_SCORE: u8 = 3;
 const CRUISE_FIRST_PICK: f32 = 0.5;
-/// Start state S during the light countdown (row 161): the start controller
-/// at race manager +0xAF0 holds the field at S = 1 while the intro cameras
-/// run, then 0x404500 restores S = 0 for every car, so the field holds full
-/// throttle until the go (FIRST_CORNER_LIVE §22.3).
+/// Start state S during the light countdown (row 161): each camera state's
+/// exit restores S = 0 for every car through the start controller at race
+/// manager +0xAF0 (0x404500), so the field holds full throttle until the
+/// go. The intro and pan cameras before it write 1, 2 and 3
+/// (FIRST_CORNER_LIVE §24; grid-app `race_start::Presentation::start_state`).
 pub const START_STATE_AT_LIGHTS: u8 = 0;
 /// Alongside gaps above this are "no car on that side" (0xCBD664 = 2000).
 const ALONGSIDE_EMPTY_GAP: f32 = 2000.;
@@ -3115,9 +3116,10 @@ impl AiDriver {
 
     /// Throttle while held on the grid (0x775BF0): random on/off pulses.
     /// State 3: on 0.20..0.48 s, off 0.01..0.70 s; state 2: on 0.08..0.18 s,
-    /// off 0.60..1.15 s (.rdata constants); other states give 0. Only the
-    /// cinematic cameras write S = 2/3 (one featured car, or the race-target
-    /// shot 0x59D050); no race start does. The random stream is authored.
+    /// off 0.60..1.15 s (.rdata constants); other states give 0. The race
+    /// intro cameras write S = 2 to the field and 3 to the looked-at car;
+    /// the drift intro writes 3 to the field (FIRST_CORNER_LIVE §24). The
+    /// random stream is authored.
     pub fn grid_rev(&mut self, state: u8, dt: f32) -> f32 {
         let ranges = match state {
             3 => [[0.2, 0.48], [0.01, 0.7]],

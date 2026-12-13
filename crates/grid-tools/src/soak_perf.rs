@@ -334,12 +334,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn process_cpu_time_advances_with_work() {
+        // Spin until the process's CPU time moves, not for a fixed wall time: on a loaded
+        // machine a thread can get less than one scheduler tick (15.6 ms) of CPU in 100 ms of
+        // wall time, and the old fixed window failed a gate that way (2026-12-13).
         let a = process_cpu_ms().unwrap();
         let mut x = 0u64;
         let start = std::time::Instant::now();
-        while start.elapsed().as_millis() < 100 {
-            x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+        while process_cpu_ms().unwrap() <= a {
+            assert!(start.elapsed().as_secs() < 30, "process CPU time did not advance in 30 s");
+            for _ in 0..100_000 {
+                x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+            }
         }
-        assert!(process_cpu_ms().unwrap() > a);
     }
 }

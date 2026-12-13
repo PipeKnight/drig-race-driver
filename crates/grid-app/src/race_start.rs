@@ -263,6 +263,29 @@ impl Presentation {
         self.segment = segment;
     }
 
+    /// The start state S (drv+0x3168) the start controller holds `car` at
+    /// (port car index: 0 is the player) in the current phase
+    /// (FIRST_CORNER_LIVE §24): the intro's own writes while it runs
+    /// ([`reveal::Reveal::start_state`]); S = 1 during the pan (its enter
+    /// 0x57A840); S = 0 after each camera state's exit (0x58BAF0, 0x598180,
+    /// 0x57A9C0), so through the pre-light wait and the lights, and with
+    /// the head cam from the intro's exit on. Nothing writes S before the
+    /// intro's enter [I: 0]. A restart and the no-intro disciplines skip
+    /// the intro and take the pan's S = 1 only.
+    pub(crate) fn start_state(&self, car: usize) -> u8 {
+        match self.phase {
+            Phase::Reveal | Phase::Approach if self.reveals() => self
+                .source
+                .reveal
+                .as_ref()
+                .map_or(grid_tools::ai_driver::START_STATE_AT_LIGHTS, |reveal| {
+                    reveal.start_state(&self.approach, car)
+                }),
+            Phase::Pan => 1,
+            _ => grid_tools::ai_driver::START_STATE_AT_LIGHTS,
+        }
+    }
+
     pub(crate) fn camera_locked(&self) -> bool {
         matches!(self.phase, Phase::Waiting | Phase::Prepare | Phase::Reveal | Phase::Approach | Phase::Handoff(_) | Phase::Pan)
     }
@@ -502,20 +525,26 @@ mod tests {
         assert_eq!(p.phase, Phase::Waiting);
         p.advance(0., true, false, None);
         assert_eq!(p.phase, Phase::Prepare);
+        assert_eq!(p.start_state(1), 0);
         p.advance(0.1, true, false, None);
         assert_eq!(p.phase, Phase::Pan);
+        // Pan enter 0x57A840 holds the field at S = 1 (throttle 0).
+        assert_eq!(p.start_state(1), 1);
         p.advance(1.7, true, false, None);
         assert!(p.hud_hidden());
         p.advance(0.2, true, false, None);
         assert!(!p.hud_hidden() && p.camera_locked());
         p.advance(0.6, true, false, None);
         assert_eq!(p.phase, Phase::PreLights);
+        // Pan exit 0x57A9C0 restores S = 0 (full throttle) up to the go.
+        assert_eq!(p.start_state(1), 0);
         p.advance(0.99, true, false, None);
         assert!(!p.lights());
         p.advance(5., false, false, None);
         assert!(!p.lights());
         p.advance(0.02, true, false, None);
         assert!(p.lights());
+        assert_eq!(p.start_state(1), 0);
         assert_eq!(p.shot(base), base);
 
         // The separate route timer starts from its full duration once
@@ -548,8 +577,11 @@ mod tests {
         assert_eq!(p.phase, Phase::Prepare);
         assert!(p.camera_locked() && p.hud_hidden());
         assert!(!p.uses_pan_camera(true));
+        assert_eq!(p.start_state(1), 0);
         p.advance(0.1, true, true, None);
         assert_eq!(p.phase, Phase::PreLights);
+        // No pan state: nothing writes S, the field stays at S = 0.
+        assert_eq!(p.start_state(1), 0);
         assert!(!p.hud_hidden() && !p.uses_pan_camera(true));
         p.advance(0.99, true, true, None);
         assert!(!p.lights());
@@ -582,11 +614,14 @@ mod tests {
                 p.advance(0., true, head_cam, None);
                 p.advance(0.1, true, head_cam, None);
                 assert_eq!(p.phase, Phase::Reveal);
+                // The drift intro (0x59D050) revs the whole field at S = 3.
+                assert_eq!((p.start_state(0), p.start_state(1)), (3, 3));
                 let opening = p.reveal_shot().unwrap();
                 p.advance(duration, true, head_cam, None);
                 assert_eq!(p.phase, Phase::Approach);
                 for _ in 0..50 {
                     p.advance(0.1, true, head_cam, None);
+                    assert_eq!(p.start_state(1), 3);
                 }
                 let driver = p.reveal_shot().unwrap();
                 assert!(driver.eye.distance(opening.eye) > 1., "{path}");
@@ -599,12 +634,15 @@ mod tests {
                 }
                 let check_handoff = |p: &mut Presentation| {
                     assert_eq!(p.phase, Phase::Handoff(2));
+                    // The intro's exit 0x598180 restored S = 0.
+                    assert_eq!(p.start_state(1), 0);
                     p.advance(0.1, false, head_cam, None);
                     assert_eq!(p.phase, Phase::Handoff(2));
                     p.advance(0.1, true, head_cam, None);
                     assert_eq!(p.phase, Phase::Handoff(1));
                     p.advance(0.1, true, head_cam, None);
                     assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
+                    assert_eq!(p.start_state(1), u8::from(!head_cam));
                     assert!(p.reveal_shot().is_none() && !p.lights());
                     if !head_cam {
                         p.advance(2.5, true, head_cam, None);
@@ -613,6 +651,7 @@ mod tests {
                     assert!(!p.lights());
                     p.advance(0.02, true, head_cam, None);
                     assert!(p.lights());
+                    assert_eq!(p.start_state(1), 0);
                 };
                 check_handoff(&mut p);
 
@@ -660,9 +699,11 @@ mod tests {
             let opening = p.reveal_shot().unwrap();
             p.advance(0., true, head_cam, None);
             p.advance(0.1, true, head_cam, None);
+            assert_eq!((p.start_state(0), p.start_state(1)), (3, 3), "{path}");
             p.advance(duration, true, head_cam, None);
             for _ in 0..50 {
                 p.advance(0.1, true, head_cam, None);
+                assert_eq!(p.start_state(1), 3, "{path}");
             }
             assert!(p.uses_drift_stage());
             assert!(p.reveal_shot().unwrap().eye.distance(opening.eye) > 1., "{path}");
@@ -673,10 +714,12 @@ mod tests {
             }
             assert_eq!(p.phase, Phase::Handoff(2));
             assert!(!p.uses_drift_stage() && p.reveal_shot().is_none());
+            assert_eq!(p.start_state(1), 0, "{path}");
             p.advance(0.1, true, head_cam, None);
             assert_eq!(p.phase, Phase::Handoff(1));
             p.advance(0.1, true, head_cam, None);
             assert_eq!(p.phase, if head_cam { Phase::PreLights } else { Phase::Pan });
+            assert_eq!(p.start_state(1), u8::from(!head_cam), "{path}");
 
             p.reset(1);
             assert!(!p.uses_drift_stage() && p.reveal_shot().is_none());
@@ -763,6 +806,9 @@ mod tests {
             p.advance(0., true, head_cam, scene);
             p.advance(0.1, true, head_cam, scene);
             assert_eq!(p.phase, Phase::Reveal);
+            // StateRaceIntro's enter 0x59DC10 revs the field at S = 2.
+            let other = (focus_slot + 1) % cars;
+            assert_eq!((p.start_state(focus_slot), p.start_state(other)), (2, 2), "{path}");
             p.advance(1.2, true, head_cam, scene);
             let middle = p.reveal_shot().unwrap();
             assert!(middle.eye.distance(first.eye) > 1., "{path}");
@@ -773,13 +819,25 @@ mod tests {
             p.advance(1.2, true, head_cam, scene);
             assert_eq!(p.phase, Phase::Approach);
             let mut frames = 0;
+            let (mut featured, mut field) = (Vec::new(), Vec::new());
             while p.phase == Phase::Approach && frames < 600 {
+                featured.push(p.start_state(focus_slot));
+                field.push(p.start_state(other));
                 p.advance(0.05, true, head_cam, scene);
                 frames += 1;
             }
+            // `start_look_at` (0x59BE60) revs the looked-at car at S = 3;
+            // the rest stay at 2 until `end` holds the field at 1.
+            featured.dedup();
+            field.dedup();
+            println!("{path}: featured S {featured:?}, field S {field:?}");
+            assert!(featured.starts_with(&[2, 3]), "{path}: {featured:?}");
+            assert!(field.first() == Some(&2) && !field.contains(&3), "{path}: {field:?}");
+            assert!(featured.iter().chain(&field).all(|s| (1..=3).contains(s)));
             println!("{path} cars={cars} slot={focus_slot}: approach={:.2}s focus={} next={:?}",
                 f64::from(frames) * 0.05, p.approach.focusing(), p.phase);
             assert_eq!(p.phase, next);
+            assert_eq!(p.start_state(other), u8::from(!head_cam), "{path}");
             assert!(p.approach.focusing(), "{path} slot={focus_slot}");
             assert!(frames > 60, "{path}: approach must allow the full focus hold");
             assert!(p.reveal_shot().is_none() && !p.lights());
@@ -794,11 +852,14 @@ mod tests {
             println!("{path} cars={cars}: eye {:?} → {:?}, next={next:?}", first.eye, middle.eye);
             // Restart skips the intro selector, including on a Career grid
             // with a valid reveal. It rejoins the same view/light handoff.
+            assert_eq!(p.start_state(other), 0);
             p.reset(1);
             p.advance(0., true, head_cam, scene);
             p.advance(p.source.prepare, true, head_cam, scene);
             assert_eq!(p.phase, next);
             assert!(!p.lights() && !p.approach.focusing());
+            // No intro on a restart: only the pan's S = 1.
+            assert_eq!(p.start_state(focus_slot), u8::from(!head_cam));
         }
     }
 

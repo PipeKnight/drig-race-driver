@@ -956,6 +956,9 @@ Callers by value:
 
 ### 22.3 What a race start does [V writers, I sequence]
 
+Corrected by §24: the race intro writes S = 2 to the whole field and the drift intro S = 3;
+the one-car write is the looked-at car's S = 3.
+
 1. **PreLights**: the intro or pan camera holds the whole field with S = 1, so throttle is 0
    with the force brake. This is the 3.7 s throttle-0 phase of §2, and its length is the
    intro's length.
@@ -1087,3 +1090,51 @@ Car 9 is lost only with seed 0, the default that `port1`/`port2` used, so "every
   - an original capture of a three-abreast entry, to see whether the original gives way there
     (CAPTURE_BACKLOG row 1);
   - the yaw response of §20.
+
+## 24. The intro and pan cameras' start states, ported (row 260, F1427)
+
+Static reading of the camera states (vtable slots: 3 enter, 5 activated, 6 update, 10 exit,
+13 cue handler). Code [V], sequence [I]; no live capture.
+
+| State (vtable) | Function | S written |
+|---|---|---|
+| StateRaceIntro (0xCDB6E8) | enter 0x59DC10 (write at 0x59E1D7) | 2 for every car except race-info +0x2B0 entry 0, which goes to 0x404740 and gets no write |
+| | next shot 0x5977B0 (0x597825) | 2 for every car, at each new featured shot |
+| | cue handler 0x59BE60, `start_look_at` (0x59C33A) | 3 for the looked-at car only |
+| | `end` cue (0x59C52B), sequence end (0x5978DC), list exhausted 0x597FB0 (0x598070), skip action 0x25 in update 0x59BCC0 (0x59BDCD) | 1 for every car |
+| | exit 0x58BAF0 | 0 (0x404500) |
+| StateRaceIntroDrift (0xCDB7D0) | slot 5 0x59D050 (0x59D10E/0x59D1D4) | 3 if `results_sequence` (+0x178) is 0, else 1 |
+| | update 0x59D220: skip (0x59D330), after the 1.1 s pre-fade hold (0x59D3DE) | 1 when +0x178 is 0 |
+| | exit 0x598180 | 0 |
+| StateInGamePanToVehicle (0xCDB184) | enter 0x57A840 (0x57A8B3) | 1 for every car |
+| | exit 0x57A9C0 | 0 |
+
+- 0x59A889 is never reached. Nothing writes S at the lights or at the go: each camera state's
+  exit has already restored 0. Every set-S call also reloads the controller's 10 s timer
+  (+0xD0), which looks inert [I]. S before the first intro write is unknown [I: 0].
+- So a career race with the head cam: S = 2 (the looked-at car 3) through the intro, 1 from its
+  `end`, then 0. With the pan: the same, then 1 during the pan and 0 at the pre-light wait. The
+  drift intro (Pro Touge, Drift GP): 3 through the intro, 1 after its pre-fade hold, then 0.
+  Restart Race and the no-intro disciplines run only the pan (S = 1, then 0) or nothing.
+- The port takes race-info entry 0 to be the player [I]; the player's own controls never use S.
+- This matches the live restart of §2 (3.7 s at throttle 0 during the pan, then 3.04 s at
+  1.0), and corrects §22.3, which had the field at S = 1 during the intro.
+
+Port: `race_start::Presentation::start_state(car)` maps the presentation phase to these values
+(Reveal/Approach: the intro's own writes from `reveal::Reveal::start_state`; Pan: 1; Waiting,
+Prepare, Handoff, PreLights and Lights: 0), and `drive_tick` holds each opponent with
+`AiDriver::held_throttle(state)`: 1 → throttle 0, 2/3 → the 0x775BF0 rev pulses, 0 → 1.0. The
+presentation runs for every offline grid discipline (standard races, Pro Touge, Drift GP, Race
+Day Battle and Derby without the intro), so they share one path; runs without a presentation
+(the soak, scripted tests) keep S = 0. Tests: the race_start presentation tests assert S in
+every phase for the pan, the head cam, the Grid `race_intro` (featured 2 → 3, field 2 → 1),
+Pro Touge and Drift GP (3, then 0), and restarts.
+
+Remaining differences, each with its own backlog row:
+- the port holds every state with the handbrake; the original's S < 2 hold forces the brake
+  (request +0xA5), and S ≥ 2 does not (row 302);
+- the rev pulses draw from the driver's own random stream, so the intro's length shifts the
+  driver's later draws; the original's generator for 0x775BF0 is not identified (row 303);
+- the race-start factors (B = 1, torque 1.05) apply from tick 0, the original's only after the
+  go (F1381, row 304).
+

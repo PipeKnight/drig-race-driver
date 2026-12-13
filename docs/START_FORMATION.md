@@ -51,7 +51,7 @@ and car gets it. On most grids it changes nothing: the slot is narrower than the
 - `0x916DB0` grid-manager ctor (from `0x6791F0`, race-world setup): `+0x244 = 0.0`,
   `+0x248 = 1`, and `0xA68440(0x12345678)` seeds the Mt at `+0x24C`. Of the 52 callers of the
   seeder this is the only one on `+0x24C`, so the stream is not reseeded during a race [V];
-  a new race builds a new manager [I].
+  a new race builds a new manager [I]. A restart keeps it (section 8).
 
 So the lateral offsets of one field are a fixed sequence: the n-th car (in place_field order)
 that has room takes the n-th draw of `Mt(0x12345678)`. Cars without room take no draw.
@@ -144,9 +144,39 @@ The mixed group checks that a car without room (stk, half width 1.062) takes no 
 next car takes the following one; the x87 versus f64 evaluation of `0xA683B0` rounded to the
 same f32 in every case.
 
+## 8. Restart Race continues the stream [D] (F1427)
+
+Static trace (row 279):
+- StateRestartRace `0x59B1B0` posts a race reset. Its handler `0x65B2C0` is registered by the
+  race-world setup `0x6791F0` (update_task_init) and also called from `0x669700`. It calls
+  `0x6333C0`, then place_field `0x916F20`, then `0x5BF7E0(0)`, all on the race's existing
+  grid manager.
+- The manager's Mt at `+0x24C` is seeded only by its ctor `0x916DB0`, called from `0x6791F0`
+  (section 2). A restart does not run `0x6791F0`, so it builds no new manager.
+- So each restart places the field again with the **next** draws of the same stream: on a grid
+  with room, every Restart Race gives new lateral offsets. The port's restart restored the
+  initial world and repeated the first race's offsets.
+
+Port: the runtimes keep their grid slot and the formation stream after the load
+(`Runtime::grid_slot`/`formation`, `MultiRuntime::formation`). `MultiRuntime::regrid` (the
+field, player included, in load order) and `Runtime::regrid` (a car alone) draw the next
+offsets after the reset and move each car with room to its new grounded grid pose; a car
+without room takes no draw and keeps its pose, as in the original. The app's Restart Race
+(`drive_tick::restart`) and the soak's reset call them, so every track, car and discipline
+takes the same path. On grids without room (Donington, Milan with saloons) a restart stays
+bit-identical to the first start.
+
+Test: `multi::tests::restart_places_the_field_again_continuing_the_formation_stream` (Shibuya
+with room: each restart moves each car by exactly the difference of consecutive draws;
+Donington: no draw, the same poses; the field then ticks).
+
 ## Open
 
-- [I] Restart: the port reuses the initial world, so a restart repeats the field's offsets;
-  whether the original rebuilds the manager (new draws from the same seed, so the same
-  offsets) on restart was not traced (FIDELITY_BACKLOG row 279).
+- [I] Load-time placement count (FIDELITY_BACKLOG row 300): load_vehicles_task_update
+  `0x615850` state 8 calls `0x600520`, which calls `0x6333C0` and place_field too. If the
+  first race's field is placed twice before the lights, its offsets are draws n+1..2n, not
+  1..n as the port and the section 6 probe assume. Needs the call order traced, or a live
+  read of the start poses on a grid with room (Shibuya).
+- [I] Drift GP restart (row 301): the reset handler's `0x5BF7E0(0)` restores the Drift GP
+  grid after place_field; whether it places the pair again (one more draw each) is not traced.
 - Rolling start for a future test-drive mode (section 5, row 277).

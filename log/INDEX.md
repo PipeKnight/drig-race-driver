@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1427](F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 | [F1426](F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |
 | [F1425](F1425.md) | 2026-12-13 | Row 185 caliper debris |
 | [F1424](F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |

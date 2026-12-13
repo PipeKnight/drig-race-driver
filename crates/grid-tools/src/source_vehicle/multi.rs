@@ -24,6 +24,9 @@ pub type DeformationParameters = (
 #[derive(Clone)]
 pub struct MultiRuntime {
     pub cars: Vec<Runtime>,
+    /// The field's formation stream after its last placement: Restart Race
+    /// continues it ([`Self::regrid`]).
+    formation: super::Formation,
     geometry: Vec<Arc<crate::body_geometry::BodyGeometry>>,
     world: grouped_physical_frame::Output,
     shapes: Vec<contact_groups::Shape>,
@@ -447,6 +450,7 @@ impl MultiRuntime {
             crate::reset_line_crossing::ResetLines::read_route(root, route)?.map(Arc::new);
         Ok(Self {
             cars,
+            formation,
             geometry,
             initial_world: Arc::new(world.clone()),
             world,
@@ -782,6 +786,29 @@ impl MultiRuntime {
             }
         }
         Ok(false)
+    }
+
+    /// Restart Race: the field is placed again in car order with the next
+    /// draws of its formation stream (0x65B2C0 → 0x916F20 on the same grid
+    /// manager, docs/START_FORMATION.md section 8). Cars that fill their
+    /// slot draw nothing and keep their starting pose, so a field on narrow
+    /// slots restarts exactly as it started. Call after [`Self::reset`],
+    /// with the player's car in slot 0.
+    pub fn regrid(&mut self) -> Result<(), Error> {
+        let mut formation = self.formation.clone();
+        let mut placements = Vec::with_capacity(self.cars.len());
+        for (i, car) in self.cars.iter().enumerate() {
+            placements.push(car.regrid_placement(&self.world.groups.bodies[i], &mut formation)?);
+        }
+        for (i, placement) in placements.into_iter().enumerate() {
+            if let Some(placement) = placement {
+                apply_placement(&mut self.world.groups.bodies[i], &placement.physical);
+                self.cars[i].commit_placement(placement);
+                self.speeds[i] = 0.;
+            }
+        }
+        self.formation = formation;
+        Ok(())
     }
 
     /// [`Runtime::place_at_rest`] for car `i`, on its body in the shared
@@ -2288,6 +2315,71 @@ mod tests {
                 }
                 let props = multi.dynamic_props().unwrap();
                 eprintln!("pieces {}", props.pieces.len());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// Restart Race places the field again from the same formation stream
+    /// (row 279, START_FORMATION.md section 8): the reset handler 0x65B2C0
+    /// calls place_field 0x916F20 on the race's grid manager, whose
+    /// Mersenne Twister was seeded once, so each restart takes the next draws.
+    /// Shibuya's 2.0 m slots leave a Lacetti room; Donington's do not, and a
+    /// restart there keeps every pose.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn restart_places_the_field_again_continuing_the_formation_stream() {
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = || {
+                    Some(crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap())
+                };
+                let slots = ["slot_00", "slot_01", "slot_02"];
+                for (path, room) in [(crate::route::SHIBUYA, true), (crate::route::DONINGTON, false)] {
+                    let route = Route::new(path).unwrap();
+                    let mut multi = MultiRuntime::lacetti_on(root, &route, &slots, &table, events()).unwrap();
+                    let start: Vec<[f32; 16]> = multi.cars.iter().map(Runtime::pose).collect();
+                    // The stream as the load and each restart consume it.
+                    let mut stream = Formation::default();
+                    let mut laterals = |multi: &MultiRuntime| -> Vec<f32> {
+                        (multi.cars.iter())
+                            .map(|car| {
+                                (stream.draw(&car.grid_slot.marker(), car.hull.max[0]).unwrap()).unwrap_or(0.)
+                            })
+                            .collect()
+                    };
+                    let mut previous = (start.clone(), laterals(&multi));
+                    for restart in 1..=2 {
+                        multi.reset();
+                        multi.regrid().unwrap();
+                        let poses: Vec<[f32; 16]> = multi.cars.iter().map(Runtime::pose).collect();
+                        let lateral = laterals(&multi);
+                        for (car, (pose, before)) in poses.iter().zip(&previous.0).enumerate() {
+                            let moved = (12..15).map(|k| (pose[k] - before[k]).powi(2)).sum::<f32>().sqrt();
+                            let expected = (lateral[car] - previous.1[car]).abs();
+                            eprintln!("{path} restart {restart} car {car}: moved {moved:.4} m, lateral {:.4} -> {:.4}",
+                                previous.1[car], lateral[car]);
+                            assert!((moved - expected).abs() < 0.01, "{path} {restart} {car}: {moved} {expected}");
+                            if !room {
+                                assert_eq!(pose, before, "{path}: no room, no draw, the same pose");
+                            }
+                        }
+                        if room {
+                            assert_ne!(poses, previous.0, "{path}: the stream moved on");
+                        }
+                        previous = (poses, lateral);
+                    }
+                    let drive = [Controls::default(); 3];
+                    for tick in 0..60 {
+                        multi.tick(&drive).unwrap_or_else(|e| panic!("{path} tick {tick}: {}", e.0));
+                    }
+                }
             })
             .unwrap()
             .join()

@@ -46,6 +46,8 @@ pub(crate) struct Reveal {
     fov: f32,
     near: f32,
     motion: Motion,
+    /// Approach time of the `race_intro`/`drift_intro` `end` cue.
+    end_time: f32,
     pub(super) focus_car: Option<usize>,
     /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
     /// one the opening's cue starts (0x59D4F0, [`turn`]).
@@ -264,6 +266,7 @@ impl Reveal {
             Some(car) => car - usize::from(car <= grid.player_slot),
         };
         let mut movement = vec![channel(osd::Semantic::Translation)?, channel(osd::Semantic::Rotation)?];
+        let end_time = if results { f32::INFINITY } else { cue_time(approach, approach_start, "end")? };
         let motion = if scripted {
             movement.push(channel(osd::Semantic::Scale)?);
             // The authored end cue arms the pre-fade hold (0x59D79E).
@@ -305,6 +308,7 @@ impl Reveal {
             fov: lens.fov_degrees.to_radians(),
             near: lens.near,
             motion,
+            end_time,
             focus_car: grid.focus_car,
             loops,
         })
@@ -386,6 +390,29 @@ impl Reveal {
             Motion::Focus(_) => playback.pose.unwrap_or_else(|| self.approach_camera(&playback.focus)),
         };
         pose.shot(self.fov, self.near)
+    }
+
+    /// The start state S (drv+0x3168) this intro holds `car` at
+    /// (FIRST_CORNER_LIVE §24): `race_intro` (StateRaceIntro) writes 2 to
+    /// the field at its enter and at each new shot, 3 to the looked-at car
+    /// at `start_look_at`, and 1 to the field at `end`. `drift_intro`
+    /// (StateRaceIntroDrift, before the race) writes 3 to the field until
+    /// its pre-fade hold ends, then 1.
+    pub(super) fn start_state(&self, playback: &Playback, car: usize) -> u8 {
+        match &self.motion {
+            Motion::Scripted { exit_time } => {
+                if playback.scripted_time > *exit_time { 1 } else { 3 }
+            }
+            Motion::Focus(focus) => {
+                if playback.focus.animation_time >= self.end_time {
+                    1
+                } else if self.focus_car == Some(car) && focus.looks_at(&playback.focus) {
+                    3
+                } else {
+                    2
+                }
+            }
+        }
     }
 
     pub(super) fn begin_approach(&self, playback: &mut Playback, track: &Track) {

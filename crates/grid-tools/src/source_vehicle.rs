@@ -48,6 +48,11 @@ pub struct Runtime {
     cache: rectangle_cull::Cache,
     pair: [usize; 2],
     pub ticks: u64,
+    /// The car's grid slot and, for a car placed alone (no shared field),
+    /// the formation stream after its own draw: Restart Race places it again
+    /// from there ([`Self::regrid`], docs/START_FORMATION.md section 8).
+    grid_slot: GridSlot,
+    formation: Formation,
     /// Display-only accumulator copied with the rest of a Flashback checkpoint.
     dirt: f32,
     /// The race's starting dirt: a career car's carried level (0x656F80 →
@@ -235,12 +240,41 @@ impl Formation {
     /// port computes in f64), where `slack` is half the slot width less the
     /// car's half width. No draw and 0 when the car fills the slot.
     pub fn lateral(&mut self, marker: &grid::Marker, half_width: f32) -> Result<f32, Error> {
+        Ok(self.draw(marker, half_width)?.unwrap_or(0.))
+    }
+
+    /// [`Self::lateral`], `None` when the car fills the slot (no draw).
+    pub fn draw(&mut self, marker: &grid::Marker, half_width: f32) -> Result<Option<f32>, Error> {
         let Some(slack) = spawn::reference_lateral_slack(marker.corners, half_width)? else {
-            return Ok(0.);
+            return Ok(None);
         };
         let (lo, hi) = (f64::from(-0.0 - slack), f64::from(slack));
         let u = f64::from(self.rng.next_u32()) * (1. / 4_294_967_296.);
-        Ok((lo + u * (hi - lo)) as f32)
+        Ok(Some((lo + u * (hi - lo)) as f32))
+    }
+}
+
+/// A car's grid slot, kept for Restart Race ([`Runtime::regrid`]).
+#[derive(Clone, Copy)]
+struct GridSlot {
+    raw_transform: [f32; 16],
+    corners: [[f32; 3]; 3],
+    center: [f32; 3],
+    forward: [f32; 3],
+}
+
+impl GridSlot {
+    fn of(m: &grid::Marker) -> Self {
+        Self { raw_transform: m.raw_transform, corners: m.corners, center: m.center, forward: m.forward }
+    }
+
+    fn marker(&self) -> grid::Marker {
+        grid::Marker {
+            raw_transform: self.raw_transform,
+            corners: self.corners,
+            center: self.center,
+            forward: self.forward,
+        }
     }
 }
 
@@ -650,6 +684,8 @@ impl Runtime {
             cache,
             pair,
             ticks: 0,
+            grid_slot: GridSlot::of(&marker),
+            formation: formation.clone(),
             dirt: 0.,
             start_dirt: 0.,
             last_body_contacts: 0,
@@ -1791,6 +1827,40 @@ impl Runtime {
         grounded_grid_pose(
             &self.track, owner, marker, front_extent, lateral, &mut rectangle_cull::Cache::default(),
         )
+    }
+
+    /// Restart Race for a car placed alone: the car takes the next draw of
+    /// its formation stream, as the original's race reset (0x65B2C0) places
+    /// the field again (0x916F20) on the same grid manager, whose stream is
+    /// not reseeded. A car that fills its slot draws nothing and keeps its
+    /// starting pose. Call after [`Self::reset`].
+    pub fn regrid(&mut self) -> Result<(), Error> {
+        let mut formation = self.formation.clone();
+        let body = *self.state.world.groups.bodies.first().ok_or(Error("missing car body"))?;
+        if let Some(placement) = self.regrid_placement(&body, &mut formation)? {
+            apply_placement(&mut self.state.world.groups.bodies[0], &placement.physical);
+            self.commit_placement(placement);
+        }
+        self.formation = formation;
+        Ok(())
+    }
+
+    /// The car at rest on its slot with the next lateral draw of
+    /// `formation`; `None` (no draw) when the car fills the slot.
+    pub(crate) fn regrid_placement(
+        &self,
+        physical: &grid_world::contact_groups::Body,
+        formation: &mut Formation,
+    ) -> Result<Option<Placement>, Error> {
+        let marker = self.grid_slot.marker();
+        let Some(lateral) = formation.draw(&marker, self.hull.max[0])? else {
+            return Ok(None);
+        };
+        let owner = &self.state.car.owner.vehicle;
+        let front_extent = self.hull.max[2] + f32::from_bits(owner[0x1638 / 4]);
+        let mut cache = self.cache;
+        let pose = grounded_grid_pose(&self.track, owner, &marker, front_extent, lateral, &mut cache)?;
+        self.moving_placement(physical, pose, [0.; 4], [0.; 4]).map(Some)
     }
     pub fn ai_extents(&self) -> crate::ai_driver::Extents {
         crate::ai_driver::Extents::from_vehicle(self.hull, &self.state.car.owner.vehicle)
