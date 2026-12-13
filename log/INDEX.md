@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1429](F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
 | [F1428](F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 | [F1427](F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 | [F1426](F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |

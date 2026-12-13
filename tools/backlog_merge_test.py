@@ -1,4 +1,4 @@
-"""Self-test of tools/backlog_merge.py: add-only backlog conflicts are resolved, the rest refused.
+"""Self-test of tools/backlog_merge.py: added rows and one-sided row edits are merged, the rest refused.
 
     py -I tools/backlog_merge_test.py        # prints one PASS/FAIL line
 
@@ -8,8 +8,12 @@ commits one change on main and another on a topic branch, rebases the topic onto
 `backlog_merge.py resolve` in the stopped rebase:
   add-only   main appends rows 4 and 6, the topic row 5: resolved, rows 1-6 in order, the
              rebase continues and the checkout is clean (CRLF in the working file);
+  edit       main appends row 4, the topic edits row 3 (the last row, as when a session marks
+             it closed): resolved with the edit and row 4 (row 352);
+  edit-main  the same with the sides swapped (main edits row 3, the topic appends row 4);
   duplicate  both sides append a different row 4: refused, the file stays unmerged;
-  edit       main appends row 4, the topic edits row 3 (the last row): refused;
+  both-edit  both sides edit row 3 differently (main also appends row 4): refused;
+  remove     main appends row 4, the topic removes row 3: refused;
   other      both sides append a row to the other numbered table: refused.
 Python standard library and git only; a few seconds.
 """
@@ -97,25 +101,36 @@ def main():
     failures, done = [], []
     last3 = row(3, "three").replace("| t | three |", "| c | three |")
     last_other = "| 2 | second |\n"
+    edited = BASE.replace("| c | three |", "| c | **closed** three |")
+    four = add_after(BASE, last3, row(4, "main four"))
+    with_four = add_after(edited, last3.replace("| c | three |", "| c | **closed** three |"), row(4, "main four"))
+    # name: (main text, topic text, expected merged text or None for a refusal, report part)
     cases = {
         "add-only": (add_after(BASE, last3, row(4, "main four") + row(6, "main six")),
-                     add_after(BASE, last3, row(5, "topic five")), True),
-        "duplicate": (add_after(BASE, last3, row(4, "main four")),
-                      add_after(BASE, last3, row(4, "topic four")), False),
-        "edit": (add_after(BASE, last3, row(4, "main four")),
-                 BASE.replace("| c | three |", "| c | three, edited |"), False),
+                     add_after(BASE, last3, row(5, "topic five")),
+                     add_after(BASE, last3, row(4, "main four") + row(5, "topic five") + row(6, "main six")),
+                     "added rows 4, 5, 6"),
+        "edit": (four, edited, with_four, "one-sided edit of row(s) 3"),
+        "edit-main": (edited, four, with_four, "one-sided edit of row(s) 3"),
+        "duplicate": (four, add_after(BASE, last3, row(4, "topic four")), None, "row 4 is added twice"),
+        "both-edit": (add_after(BASE.replace("| c | three |", "| c | three, main |"),
+                                last3.replace("| c | three |", "| c | three, main |"), row(4, "main four")),
+                      edited, None, "both sides edit existing row 3"),
+        "remove": (four, BASE.replace(last3, ""), None, "removes existing row 3"),
         "other": (add_after(BASE, last_other, "| 3 | main third |\n"),
-                  add_after(BASE, last_other, "| 3 | topic third |\n"), False),
+                  add_after(BASE, last_other, "| 3 | topic third |\n"), None, "outside the numbered table"),
     }
     with tempfile.TemporaryDirectory(prefix="backlog-merge-test-") as tmp:
-        for name, (main_doc, topic_doc, ok) in cases.items():
+        for name, (main_doc, topic_doc, want, report) in cases.items():
             try:
                 repo, stopped, res = scenario(tmp, name, main_doc, topic_doc)
                 out = res.stdout.strip()
                 if not stopped:
                     failures.append(f"{name}: the rebase did not stop on a conflict")
                     continue
-                if ok:
+                if report not in out:
+                    failures.append(f"{name}: report lacks {report!r}: {out!r}")
+                if want is not None:
                     if res.returncode != 0:
                         failures.append(f"{name}: expected resolved, got exit {res.returncode}: {out}")
                         continue
@@ -124,16 +139,13 @@ def main():
                         failures.append(f"{name}: rebase --continue failed: {cont.stdout}{cont.stderr}")
                         continue
                     blob = git(repo, "show", f"HEAD:{DOC}").stdout
-                    want = add_after(BASE, last3, row(4, "main four") + row(5, "topic five") + row(6, "main six"))
                     if blob != want:
-                        failures.append(f"{name}: merged text differs from the expected rows 1-6")
+                        failures.append(f"{name}: merged text differs from the expected one")
                     work = (repo / DOC).read_bytes()
                     if b"\r\n" not in work or b"<<<<" in work:
                         failures.append(f"{name}: working file lacks CRLF or holds conflict markers")
                     if git(repo, "status", "--porcelain").stdout.strip():
                         failures.append(f"{name}: checkout not clean after the rebase")
-                    if "added rows 4, 5, 6" not in out:
-                        failures.append(f"{name}: unexpected report {out!r}")
                 else:
                     if res.returncode != 1 or "REFUSED" not in out:
                         failures.append(f"{name}: expected REFUSED exit 1, got exit {res.returncode}: {out}")
@@ -142,7 +154,7 @@ def main():
                     if unmerged != [DOC]:
                         failures.append(f"{name}: the file should stay unmerged, got {unmerged}")
                     git(repo, "rebase", "--abort")
-                done.append(f"{name} ({out.removeprefix('backlog_merge: ')[:60]})")
+                done.append(f"{name} ({out.removeprefix('backlog_merge: ')[:70]})")
             except Exception as error:  # report every case
                 failures.append(f"{name}: {error}")
     if failures:

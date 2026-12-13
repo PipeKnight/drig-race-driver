@@ -135,7 +135,7 @@ function Invoke-WithLogResolve([string]$Op, [string[]]$Start) {
                 $bm = Invoke-BacklogMerge
                 if ($bm.Code -ne 0) {
                     $null = Invoke-GitRaw $Op --abort
-                    return "conflict in $BacklogPath that is not add-only rows: $(($bm.Out | Where-Object { $_ -like 'backlog_merge:*' } | Select-Object -Last 1) -replace '^backlog_merge: (REFUSED: )?', '')" }
+                    return "conflict in $BacklogPath that backlog_merge.py cannot resolve: $(($bm.Out | Where-Object { $_ -like 'backlog_merge:*' } | Select-Object -Last 1) -replace '^backlog_merge: (REFUSED: )?', '')" }
             }
             if (@($unmerged | Where-Object { $_ -ne $BacklogPath }).Count) {
                 $null = Invoke-LogFix

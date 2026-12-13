@@ -19,7 +19,9 @@ log/new-<slug>.md entry. Cases:
   backlog   (row 351) C and B each append a row to docs/FIDELITY_BACKLOG.md and push one after
             the other: B's rebase stops on the backlog, backlog_merge.py resolves it, origin
             holds rows 1-3 in order. Then both append a different row 4: B's push stops with
-            "not add-only rows", its rebase aborted, origin keeps C's row 4.
+            "cannot resolve", its rebase aborted, origin keeps C's row 4. Then (row 352) C appends
+            row 5 while B, reset to the old main, marks row 4 closed: B's push takes the edit and
+            C's row 5 through.
 The batch and fallback cases leave an untracked draft entry (log/new-b-draft-0000.md, placeholder bullet) in B's
 working tree: the push must neither number nor commit it, and it stays untracked
 (F1118).
@@ -64,6 +66,11 @@ function Add-BacklogRow([string]$Clone, [int]$N, [string]$Text) {
     $path = Join-Path $Clone 'docs\FIDELITY_BACKLOG.md'
     $t = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
     Write-Lf $path $t.Replace("`n## Closed", "$(New-BacklogRow $N $Text)`n## Closed")
+}
+function Set-BacklogRow([string]$Clone, [int]$N, [string]$Old, [string]$New) {
+    $path = Join-Path $Clone 'docs\FIDELITY_BACKLOG.md'
+    $t = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+    Write-Lf $path $t.Replace((New-BacklogRow $N $Old), (New-BacklogRow $N $New))
 }
 function Get-OriginRows($Case) {
     return @((Invoke-G $Case.Origin show main:docs/FIDELITY_BACKLOG.md) | Where-Object { $_ -match '^\| \d+ \|' } | ForEach-Object { ($_ -split '\|')[3].Trim() })
@@ -204,12 +211,21 @@ try {
     Add-BacklogRow $k.B 4 'b dup'; Add-Work $k.B 'b-dup'
     $rc2 = Wait-Push (Start-Push $k $k.C 'c2'); $rb2 = Wait-Push (Start-Push $k $k.B 'b2')
     if ($rc2.Code -ne 0) { $p += "duplicate: C exit $($rc2.Code)" }
-    if ($rb2.Code -eq 0 -or $rb2.Text -notmatch 'backlog_merge: REFUSED: row 4 is added twice' -or $rb2.Text -notmatch 'not add-only rows') { $p += "duplicate: B exit $($rb2.Code) without the refusal" }
+    if ($rb2.Code -eq 0 -or $rb2.Text -notmatch 'backlog_merge: REFUSED: row 4 is added twice' -or $rb2.Text -notmatch 'that backlog_merge.py cannot resolve') { $p += "duplicate: B exit $($rb2.Code) without the refusal" }
     if ((Get-OriginRows $k) -contains 'b dup') { $p += 'duplicate: B row 4 reached origin' }
     if (Test-Path -LiteralPath (Join-Path $k.B '.git\rebase-merge')) { $p += 'duplicate: B left in a rebase' }
+    # row 352: a one-sided edit of the last row beside the other side's appended row.
+    $null = Invoke-G $k.B fetch -q origin; $null = Invoke-G $k.B reset -q --hard origin/main
+    Add-BacklogRow $k.C 5 'c five'; Add-Work $k.C 'c-five'
+    Set-BacklogRow $k.B 4 'c dup' '**closed** c dup'; Add-Work $k.B 'b-close'
+    $rc3 = Wait-Push (Start-Push $k $k.C 'c3'); $rb3 = Wait-Push (Start-Push $k $k.B 'b3')
+    if ($rc3.Code -ne 0 -or $rb3.Code -ne 0) { $p += "edit: exits C $($rc3.Code), B $($rb3.Code)" }
+    if ($rb3.Text -notmatch 'one-sided edit of row\(s\) 4') { $p += 'edit: B did not report the one-sided edit' }
+    $rows = Get-OriginRows $k
+    if (($rows -join ',') -ne 'seed row,b row,c row,**closed** c dup,c five') { $p += "edit: origin rows $($rows -join ', ')" }
     if ($p.Count) {
         $failures.Add("backlog: $($p -join '; ')")
-        foreach ($r in @(@('B1', $rb), @('B2', $rb2))) { $failures.Add("  $($r[0]) output: $((($r[1].Text -split "`r?`n") | Where-Object { $_ } | Select-Object -Last 12) -join ' | ')") }
+        foreach ($r in @(@('B1', $rb), @('B2', $rb2), @('B3', $rb3))) { $failures.Add("  $($r[0]) output: $((($r[1].Text -split "`r?`n") | Where-Object { $_ } | Select-Object -Last 12) -join ' | ')") }
     } else { $done.Add('backlog') }
 } catch {
     $failures.Add("harness: $($_.Exception.Message)")

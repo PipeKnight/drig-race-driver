@@ -1,21 +1,24 @@
-"""Resolve a rebase conflict in docs/FIDELITY_BACKLOG.md where both sides only appended table rows.
+"""Resolve a rebase conflict in docs/FIDELITY_BACKLOG.md where the sides appended rows or edited different rows.
 
     py -I tools/backlog_merge.py resolve [--path docs/FIDELITY_BACKLOG.md]
 
 Run in a checkout whose rebase or cherry-pick stopped with the file unmerged; tools/push_main.ps1
-calls it next to `log_entry.py check --fix` (docs/TOOLCHAIN.md "Pushing to main", backlog row
-351). It reads the three index stages (base, ours, theirs), merges them again with
+calls it next to `log_entry.py check --fix` (docs/TOOLCHAIN.md "Pushing to main", backlog rows
+351 and 352). It reads the three index stages (base, ours, theirs), merges them again with
 `git merge-file --diff3` and accepts each conflict hunk only when:
   - the hunk lies in the numbered table (the one headed `| # | area | discrepancy | ... |`),
     not in another table or in prose;
-  - every line of the hunk, on all three sides, is a numbered row of that table;
-  - each side keeps the hunk's base rows unchanged and in order (no edit or removal of an
-    existing row) and only adds rows whose numbers the base table does not hold;
-  - the two sides add no row number twice (a row added identically on both sides counts once).
-The resolved hunk holds the base rows and both sides' new rows, ordered by row number; the
-whole numbered table must then hold every number once. The result is staged
-(`git update-index`) and checked out, line endings by the checkout's own settings. Anything
-else prints `backlog_merge: REFUSED: <reason>`, exits 1 and leaves the file unmerged, so
+  - every line of the hunk, on all three sides, is a numbered row of that table, each number
+    once per side;
+  - each side keeps every base row of the hunk (no removal); a base row edited by one side
+    and kept unchanged by the other is taken edited (row 352), while different edits of the
+    same row on both sides are refused (identical edits count once);
+  - new rows carry numbers the base table does not hold, and the two sides add no number
+    twice (a row added identically on both sides counts once).
+The resolved hunk holds the base rows (with the one-sided edits) and both sides' new rows,
+ordered by row number; the whole numbered table must then hold every number once. The result
+is staged (`git update-index`) and checked out, line endings by the checkout's own settings.
+Anything else prints `backlog_merge: REFUSED: <reason>`, exits 1 and leaves the file unmerged, so
 push_main aborts the rebase and stops as before. Python standard library and git only.
 Self-test: tools/backlog_merge_test.py.
 """
@@ -84,38 +87,51 @@ def in_numbered_table(done):
 
 
 def merge_hunk(base, ours, theirs, base_numbers):
-    """The resolved lines of one conflict hunk, or Refused."""
+    """The resolved lines of one conflict hunk with its added and edited numbers, or Refused.
+
+    Rows are keyed by number: a base row that one side edits and the other keeps is taken
+    edited (row 352); edits of one row on both sides (unless identical), removals, duplicate
+    additions and lines that are no numbered row are refused."""
+    sides = {}
     for side, lines in (("base", base), ("ours", ours), ("theirs", theirs)):
+        rows = {}
         for line in lines:
-            if row_number(line) is None:
-                raise Refused(f"the conflict holds a line that is no numbered row ({side}: {bare(line)[:60]!r})")
-    added = {}
-    for side, lines in (("ours", ours), ("theirs", theirs)):
-        bare_side = [bare(x) for x in lines]
-        pos = 0
-        for b in base:
-            try:
-                pos = bare_side.index(bare(b), pos) + 1
-            except ValueError:
-                raise Refused(f"{side} edits or removes existing row {row_number(b)}") from None
-        base_set = {bare(b) for b in base}
-        for line in lines:
-            if bare(line) in base_set:
-                continue
             n = row_number(line)
+            if n is None:
+                raise Refused(f"the conflict holds a line that is no numbered row ({side}: {bare(line)[:60]!r})")
+            if n in rows:
+                raise Refused(f"{side} holds row {n} twice in one conflict")
+            rows[n] = line
+        sides[side] = rows
+    b, o, t = sides["base"], sides["ours"], sides["theirs"]
+    out, added, edited = {}, [], []
+    for n, line in b.items():
+        for side, rows in (("ours", o), ("theirs", t)):
+            if n not in rows:
+                raise Refused(f"{side} removes existing row {n}")
+        o_new, t_new = bare(o[n]) != bare(line), bare(t[n]) != bare(line)
+        if o_new and t_new and bare(o[n]) != bare(t[n]):
+            raise Refused(f"both sides edit existing row {n}")
+        out[n] = o[n] if o_new else t[n] if t_new else line
+        if o_new or t_new:
+            edited.append(n)
+    for side, rows in (("ours", o), ("theirs", t)):
+        for n, line in rows.items():
+            if n in b:
+                continue
             if n in base_numbers:
-                raise Refused(f"{side} edits existing row {n} or adds a duplicate of it")
-            if n in added:
-                if bare(added[n][1]) == bare(line):
+                raise Refused(f"{side} adds row {n}, which the base table already holds elsewhere")
+            if n in out:
+                if bare(out[n]) == bare(line):
                     continue
-                raise Refused(f"row {n} is added twice ({added[n][0]} and {side})")
-            added[n] = (side, line)
-    rows = list(base) + [line for _, line in added.values()]
-    return sorted(rows, key=row_number), sorted(added)
+                raise Refused(f"row {n} is added twice (ours and theirs)")
+            out[n] = line
+            added.append(n)
+    return [out[n] for n in sorted(out)], sorted(added), sorted(edited)
 
 
 def merge_texts(base, ours, theirs):
-    """Three-way merge of the backlog text. Returns (merged text, added numbers, hunks)."""
+    """Three-way merge of the backlog text. Returns (merged text, added numbers, edited numbers, hunks)."""
     with tempfile.TemporaryDirectory(prefix="backlog-merge-") as tmp:
         paths = []
         for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
@@ -130,7 +146,7 @@ def merge_texts(base, ours, theirs):
         raise Refused(f"git merge-file failed ({r.returncode}): {r.stderr.decode(errors='replace').strip()}")
     merged = r.stdout.decode("utf-8")
     base_numbers = set(table_numbers(base.splitlines(keepends=True)))
-    out, added_all, hunks = [], [], 0
+    out, added_all, edited_all, hunks = [], [], [], 0
     state, parts = None, {}
     for line in merged.splitlines(keepends=True):
         b = bare(line)
@@ -147,9 +163,10 @@ def merge_texts(base, ours, theirs):
         elif b == SEP:
             state = "theirs"
         elif b.startswith(THEIRS + " ") or b == THEIRS:
-            lines, added = merge_hunk(parts["base"], parts["ours"], parts["theirs"], base_numbers)
+            lines, added, edited = merge_hunk(parts["base"], parts["ours"], parts["theirs"], base_numbers)
             out.extend(lines)
             added_all.extend(added)
+            edited_all.extend(edited)
             hunks += 1
             state = None
         else:
@@ -166,7 +183,7 @@ def merge_texts(base, ours, theirs):
     for i, line in enumerate(out[:-1]):
         if not line.endswith("\n"):
             out[i] = line + "\n"
-    return "".join(out), sorted(added_all), hunks
+    return "".join(out), sorted(added_all), sorted(edited_all), hunks
 
 
 def git(*args, data=None):
@@ -192,11 +209,11 @@ def resolve(path):
     if len({stages[2][0], stages[3][0]}) != 1:
         raise Refused(f"{path}: the two sides differ in file mode")
     text = {k: git("cat-file", "blob", sha).decode("utf-8") for k, (_, sha) in stages.items()}
-    merged, added, hunks = merge_texts(text[1], text[2], text[3])
+    merged, added, edited, hunks = merge_texts(text[1], text[2], text[3])
     sha = git("hash-object", "-w", "--no-filters", "--stdin", data=merged.encode("utf-8")).decode().strip()
     git("update-index", "--cacheinfo", f"{stages[2][0]},{sha},{path}")
     git("checkout", "--", path)
-    return added, hunks
+    return added, edited, hunks
 
 
 def main():
@@ -206,12 +223,13 @@ def main():
     res.add_argument("--path", default=DEFAULT_PATH, help="repository-relative path (default %(default)s)")
     args = parser.parse_args()
     try:
-        added, hunks = resolve(args.path)
+        added, edited, hunks = resolve(args.path)
     except Refused as why:
         print(f"backlog_merge: REFUSED: {why}")
         return 1
     print(f"backlog_merge: resolved {args.path}: {hunks} conflict(s), added rows "
-          f"{', '.join(map(str, added))} kept from both sides")
+          f"{', '.join(map(str, added)) or 'none'} kept from both sides"
+          f"{', one-sided edit of row(s) ' + ', '.join(map(str, edited)) if edited else ''}")
     return 0
 
 

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1429](log/F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
 | [F1428](log/F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 | [F1427](log/F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 | [F1426](log/F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1372](log/F1372.md) | 2026-12-11 | Desktop memory attribution per asset family (row 176) |
 | [F1371](log/F1371.md) | 2026-12-11 | Results screen names check |
 | [F1370](log/F1370.md) | 2026-12-11 | Career multi-round formats |
-| [F1369](log/F1369.md) | 2026-12-11 | Broski readme claims checked: Le Mans length, points label, totalled AI |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
