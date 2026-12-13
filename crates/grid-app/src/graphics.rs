@@ -450,11 +450,56 @@ impl PostprocessOptions {
     }
 }
 
-pub(super) const AA_DLSS_QUALITY: u8 = 4;
+/// Numeric IDs shared by scene settings and the native AA selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum NativeAaMode {
+    Dlaa = 3,
+    Quality = 4,
+    Balanced = 5,
+    Performance = 6,
+    UltraPerformance = 7,
+}
+
+impl NativeAaMode {
+    pub const ALL: [Self; 5] = [
+        Self::Dlaa,
+        Self::Quality,
+        Self::Balanced,
+        Self::Performance,
+        Self::UltraPerformance,
+    ];
+
+    pub fn argument(self) -> &'static str {
+        match self {
+            Self::Dlaa => "dlaa",
+            Self::Quality => "dlss-quality",
+            Self::Balanced => "dlss-balanced",
+            Self::Performance => "dlss-performance",
+            Self::UltraPerformance => "dlss-ultra-performance",
+        }
+    }
+
+    pub fn log_label(self) -> &'static str {
+        match self {
+            Self::Dlaa => "graphics_dlaa",
+            Self::Quality => "graphics_dlss_quality",
+            Self::Balanced => "graphics_dlss_balanced",
+            Self::Performance => "graphics_dlss_performance",
+            Self::UltraPerformance => "graphics_dlss_ultra_performance",
+        }
+    }
+}
 
 impl Settings {
+    pub(super) fn native_aa_mode(&self) -> Option<NativeAaMode> {
+        NativeAaMode::ALL
+            .into_iter()
+            .find(|mode| *mode as u8 == self.anti_aliasing)
+    }
+
     pub fn uses_native_reconstruction(&self) -> bool {
-        matches!(self.anti_aliasing, 3 | AA_DLSS_QUALITY)
+        self.native_aa_mode().is_some()
     }
     pub fn select_grade(&mut self, choice: Option<bool>, playable_race: bool) {
         // Explicit authored display overrides keep their former path. Controlled
@@ -999,8 +1044,9 @@ mod graphics_settings_tests {
     }
 
     #[test]
-    fn baseline_dlaa_prepares_only_main_view_without_enhanced_display_or_lighting() {
-        for aa in [1, 3] {
+    fn baseline_native_aa_prepares_only_main_view_without_enhanced_display_or_lighting() {
+        let cases = [(1, false)].into_iter().chain(NativeAaMode::ALL.map(|mode| (mode as u8, true)));
+        for (aa, native) in cases {
             let mut world = World::new();
             world.insert_resource(GlobalAmbientLight {
                 brightness: 321.,
@@ -1029,10 +1075,10 @@ mod graphics_settings_tests {
             let view = world.entity(camera);
             assert_eq!(view.get::<Exposure>().unwrap().ev100, 9.5);
             assert_eq!(*view.get::<Tonemapping>().unwrap(), Tonemapping::Reinhard);
-            assert_eq!(view.contains::<Hdr>(), aa == 3);
-            assert_eq!(view.contains::<bevy::core_pipeline::prepass::DepthPrepass>(), aa == 3);
-            assert_eq!(view.contains::<bevy::core_pipeline::prepass::MotionVectorPrepass>(), aa == 3);
-            assert_eq!(*view.get::<Msaa>().unwrap(), if aa == 3 { Msaa::Off } else { Msaa::Sample4 });
+            assert_eq!(view.contains::<Hdr>(), native);
+            assert_eq!(view.contains::<bevy::core_pipeline::prepass::DepthPrepass>(), native);
+            assert_eq!(view.contains::<bevy::core_pipeline::prepass::MotionVectorPrepass>(), native);
+            assert_eq!(*view.get::<Msaa>().unwrap(), if native { Msaa::Off } else { Msaa::Sample4 });
             assert!(!view.contains::<Bloom>());
             assert_eq!(view.get::<ColorGrading>().unwrap().global.post_saturation, 0.73);
             assert!(!view.contains::<ScreenSpaceAmbientOcclusion>());

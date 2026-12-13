@@ -1,4 +1,4 @@
-//! Optional DLAA and DLSS Quality through Bevy's pinned DLSS integration.
+//! Optional DLAA and DLSS Super Resolution through Bevy's pinned DLSS integration.
 //! Main camera only. Unsupported Vulkan devices/SDKs retain SMAA Ultra.
 use bevy::{
     anti_alias::{
@@ -23,7 +23,7 @@ use bevy::{
         view::{ExtractedView, ViewTarget},
     },
 };
-use super::graphics::AA_DLSS_QUALITY;
+use super::graphics::NativeAaMode;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -148,29 +148,25 @@ fn resolve_aa(
     mut settings: ResMut<super::graphics::Settings>,
     supported: Option<Res<DlssSuperResolutionSupported>>,
 ) {
-    if settings.uses_native_reconstruction() && supported.is_none() {
+    if let Some(mode) = settings.native_aa_mode()
+        && supported.is_none()
+    {
         // Resolve support before Startup derives camera attachments and materials.
-        let label = if settings.anti_aliasing == AA_DLSS_QUALITY {
-            "graphics_dlss_quality"
-        } else {
-            "graphics_dlaa"
-        };
         settings.anti_aliasing = 1;
-        println!("{label} requested=true supported=false effective=smaa reason=runtime-sdk-or-device-unavailable");
+        println!(
+            "{} requested=true supported=false effective=smaa reason=runtime-sdk-or-device-unavailable",
+            mode.log_label()
+        );
     }
 }
 
 #[test]
 fn effective_aa_is_resolved_before_scene_setup() {
-    let cases = [
-        (3, false, 1),
-        (3, true, 3),
-        (AA_DLSS_QUALITY, false, 1),
-        (AA_DLSS_QUALITY, true, AA_DLSS_QUALITY),
-        (0, false, 0),
-        (1, false, 1),
-        (2, false, 2),
-    ];
+    let native_cases = NativeAaMode::ALL.into_iter().flat_map(|mode| {
+        let id = mode as u8;
+        [(id, false, 1), (id, true, id)]
+    });
+    let cases = native_cases.chain([(0, false, 0), (1, false, 1), (2, false, 2)]);
     for (requested, supported, expected) in cases {
         let mut app = App::new();
         app.insert_resource(super::graphics::Settings {
@@ -196,33 +192,31 @@ fn activate(
     state: Res<State>,
     views: Query<Entity, With<super::ViewerCamera>>,
 ) {
-    if !settings.uses_native_reconstruction() || supported.is_none() {
+    let Some(mode) = settings.native_aa_mode().filter(|_| supported.is_some()) else {
         return;
-    }
-    let quality = settings.anti_aliasing == AA_DLSS_QUALITY;
-    let mode = if quality {
-        DlssPerfQualityMode::Quality
-    } else {
-        DlssPerfQualityMode::Dlaa
     };
     state.forced_history_reset.store(settings.dlaa_reset_every_frame, Ordering::Release);
     for entity in &views {
         state.ready.store(false, Ordering::Release);
         let mut view = commands.entity(entity);
         view.insert(Dlss {
-            perf_quality_mode: mode,
+            perf_quality_mode: mode.ngx_mode(),
             reset: true,
             ..default()
         });
-        if quality {
-            println!("graphics_dlss_quality requested=true supported=true effective=dlss-quality dispatch_verified=false");
-        } else {
+        if mode == NativeAaMode::Dlaa {
             // The late DLAA passes still require 1:1 coverage.
             view.insert(DlaaView);
             if background_enabled() {
                 view.insert(bevy::core_pipeline::prepass::DepthPrepassDoubleBuffer);
             }
             println!("graphics_dlaa requested=true supported=true effective=dlaa native_resolution=true sharpening=false dispatch_verified=false");
+        } else {
+            println!(
+                "{} requested=true supported=true effective={} dispatch_verified=false",
+                mode.log_label(),
+                mode.argument()
+            );
         }
     }
 }
@@ -238,21 +232,23 @@ fn report_prepared(
             &ViewTarget,
         ),
     >,
-    mut previous: Local<Option<(UVec2, UVec2)>>,
+    mut previous: Local<Option<(NativeAaMode, UVec2, UVec2)>>,
 ) {
     for (view, resolution, prepass, dlss, mip_bias, target) in &views {
         let output = UVec2::new(view.viewport.z, view.viewport.w);
         let input = resolution.0;
-        let label = if dlss.perf_quality_mode == DlssPerfQualityMode::Quality {
-            "graphics_dlss_quality"
-        } else {
-            "graphics_dlaa"
+        let Some(mode) = NativeAaMode::ALL
+            .into_iter()
+            .find(|mode| mode.ngx_mode() == dlss.perf_quality_mode)
+        else {
+            continue;
         };
+        let label = mode.log_label();
         let forced_history_reset = state.forced_history_reset.load(Ordering::Acquire);
         let depth = prepass.depth.as_ref().map(|value| value.texture.texture.size());
         let motion = prepass.motion_vectors.as_ref().map(|value| value.texture.texture.size());
         if (forced_history_reset && !dlss.reset)
-            || !valid_extents(dlss.perf_quality_mode, input, output)
+            || !valid_extents(mode, input, output)
             || !depth.is_some_and(|extent| extent.width >= input.x && extent.height >= input.y)
             || !motion.is_some_and(|extent| extent.width >= input.x && extent.height >= input.y)
         {
@@ -261,40 +257,66 @@ fn report_prepared(
             }
             return;
         }
-        if *previous != Some((input, output)) {
+        if *previous != Some((mode, input, output)) {
             println!(
                 "{label} prepared=true input={}x{} output={}x{} depth=true motion=true mip_bias={} history_reset={} forced_history_reset={} scope=context-and-completed-render-schedule-not-gpu-readback",
                 input.x, input.y, output.x, output.y, mip_bias.0, dlss.reset, forced_history_reset
             );
-            if dlss.perf_quality_mode == DlssPerfQualityMode::Quality {
+            if mode != NativeAaMode::Dlaa {
                 println!("{label} attachments colour={:?} depth={depth:?} motion={motion:?} viewport={:?}", target.main_texture().size(), view.viewport);
             }
-            *previous = Some((input, output));
+            *previous = Some((mode, input, output));
         }
         state.ready.store(true, Ordering::Release);
     }
 }
 
-fn valid_extents(mode: DlssPerfQualityMode, input: UVec2, output: UVec2) -> bool {
+impl NativeAaMode {
+    fn ngx_mode(self) -> DlssPerfQualityMode {
+        match self {
+            Self::Dlaa => DlssPerfQualityMode::Dlaa,
+            Self::Quality => DlssPerfQualityMode::Quality,
+            Self::Balanced => DlssPerfQualityMode::Balanced,
+            Self::Performance => DlssPerfQualityMode::Performance,
+            Self::UltraPerformance => DlssPerfQualityMode::UltraPerformance,
+        }
+    }
+}
+
+fn valid_extents(mode: NativeAaMode, input: UVec2, output: UVec2) -> bool {
     input.min_element() > 0
-        && match mode {
-            DlssPerfQualityMode::Dlaa => input == output,
-            DlssPerfQualityMode::Quality => input.x < output.x && input.y < output.y,
-            _ => false,
+        && if mode == NativeAaMode::Dlaa {
+            input == output
+        } else {
+            input.x < output.x && input.y < output.y
         }
 }
 
 #[test]
-fn dlss_quality_requires_unequal_extents_while_dlaa_keeps_native_size() {
+fn super_resolution_modes_use_reduced_extents_and_dlaa_keeps_native_size() {
     let output = UVec2::new(1921, 1081);
     let input = UVec2::new(1281, 721);
-    assert!(valid_extents(DlssPerfQualityMode::Quality, input, output));
-    assert!(!valid_extents(DlssPerfQualityMode::Quality, output, output));
-    assert!(!valid_extents(DlssPerfQualityMode::Quality, output, input));
-    assert!(!valid_extents(DlssPerfQualityMode::Quality, UVec2::ZERO, output));
-    assert!(valid_extents(DlssPerfQualityMode::Dlaa, output, output));
-    assert!(!valid_extents(DlssPerfQualityMode::Dlaa, input, output));
+    let modes = [
+        (NativeAaMode::Quality, DlssPerfQualityMode::Quality),
+        (NativeAaMode::Balanced, DlssPerfQualityMode::Balanced),
+        (NativeAaMode::Performance, DlssPerfQualityMode::Performance),
+        (
+            NativeAaMode::UltraPerformance,
+            DlssPerfQualityMode::UltraPerformance,
+        ),
+    ];
+    for (mode, sdk_mode) in modes {
+        assert_eq!(mode.ngx_mode(), sdk_mode);
+        assert!(valid_extents(mode, input, output));
+        assert!(!valid_extents(mode, output, output));
+        assert!(!valid_extents(mode, UVec2::new(input.x, output.y), output));
+        assert!(!valid_extents(mode, output, input));
+        assert!(!valid_extents(mode, UVec2::ZERO, output));
+    }
+    assert!(valid_extents(NativeAaMode::Dlaa, output, output));
+    assert!(!valid_extents(NativeAaMode::Dlaa, input, output));
 }
+
 #[derive(Default)]
 struct History {
     tick: u64,
@@ -331,11 +353,9 @@ fn reset_on_cut(
             || camera.rotation.angle_between(old.rotation).abs() > 1.2;
         if cut {
             dlss.reset = true;
-            let label = if settings.anti_aliasing == AA_DLSS_QUALITY {
-                "graphics_dlss_quality"
-            } else {
-                "graphics_dlaa"
-            };
+            let label = settings
+                .native_aa_mode()
+                .map_or("graphics_dlaa", NativeAaMode::log_label);
             println!("{label} history_reset=true tick={tick} view={view}");
         }
     }

@@ -18,9 +18,74 @@ NVIDIA describes DLSS 5 Neural Rendering as an additional in-engine appearance s
 
 ## Mode and dependency
 
-With the optional `dlaa` feature and the verified runtime beside the executable, `grid-app --menu --aa dlss-quality` requests fixed Super Resolution Quality for the main camera. The existing `--aa dlaa` path uses equal sizes. Missing SDK or adapter support selects SMAA before camera and material setup. A featureless package also accepts the Quality argument and selects SMAA. The underlying Bevy context and evaluation calls still report their own failures. Live device loss, dynamic resolution, additional quality modes and resolution transitions outside the tested cases require separate qualification.
+With the optional `dlaa` feature and the verified runtime beside the executable, `grid-app --menu --aa dlss-quality` requests fixed Super Resolution Quality for the main camera. The existing `--aa dlaa` path uses equal sizes. Missing SDK or adapter support selects SMAA before camera and material setup. A featureless package also accepts the Quality argument and selects SMAA. The underlying Bevy context and evaluation calls still report their own failures. Live device loss, dynamic resolution and resolution transitions outside the tested cases require separate qualification.
 
 The first Windows/Vulkan build on RTX 4070 requested NGX MaxQuality and dispatched successfully, but 1920×1080 output used a 960×540 viewport. In dlss_wgpu 4.0.0, `render_resolution()` returned the minimum permitted input size even though context creation used NGX's optimal size. The backport exposes the optimal fixed size in that accessor and retains the original min/max query. It leaves the DLAA equal-size case intact. [Vendored dependency](../third_party/README.md#dlss_wgpu-400) · [Upstream changelog](https://github.com/bevyengine/dlss_wgpu/blob/main/CHANGELOG.md)
+
+## Additional Super Resolution presets
+
+The candidate adds command-line selections for the three additional fixed presets. The SDK
+chooses the optimal input extent for the requested output and preset.
+
+| Preset | Command-line value for --aa |
+| --- | --- |
+| Quality | dlss-quality |
+| Balanced | dlss-balanced |
+| Performance | dlss-performance |
+| Ultra Performance | dlss-ultra-performance |
+
+All four presets use the same camera setup, reduced-viewport smoke, transparency and
+Type2 paths and the same SMAA fallback. Only DLAA enables the equal-size optical and
+thin-geometry companions.
+
+The additional presets dispatched in five same-tick motion fixtures on RTX 4070,
+Vulkan driver 621.47 and SDK 310.5.3. On 1920×1080 output, Quality, Balanced,
+Performance and Ultra Performance used 1280×720, 1114×626, 960×540 and 640×360,
+respectively. All five native modes reported seven resets in the camera/restart
+fixture. Each upscaling preset without the DLL produced the same Detroit final
+PNG as explicit SMAA. The six modes ran with Enhanced, where SMAA is active.
+The original Detroit and Shibuya references used Baseline, where the normal
+raster path retains MSAA 4×. The Shibuya comparison uses steering -0.075 in all
+arms so the BMW survives the full script with damage after recent physics changes.
+The matched 1440p FPS comparison is recorded below.
+
+The comparison uses SMAA, DLAA and Quality controls, the same native binary and DLL,
+the same scripted inputs and the same output viewport. Run the four windowed fixtures
+from the table below with two samples per mode in mirrored order. Keep VSync and frame
+pacing off and capture only logs during FPS sampling. Report confirmed internal and
+output sizes, FPS, repeat spread and window frame-time tails. Validate static and
+moving captures at 1080p, 1440p and 4K. Require successful native dispatch,
+matching frame clocks, no render errors, readable HUD and no conspicuous persistent
+ghosting or transparency ordering errors in turns, smoke and camera cuts. Keep the
+missing-runtime raster control for each preset. Record the actual window output
+extent before attributing an FPS result to 4K.
+
+### RTX 4070 at 2560×1440
+
+The 2026-12-13 re-run used release `feda4c95f66f`, Vulkan driver 621.47 and
+SDK 310.5.3. All 48 windowed runs presented at 2560×1440 with VSync and frame
+pacing off. The output sizes and final simulated poses matched within each
+scenario. FPS is total frames divided by time across two mirrored repeats,
+after removing the first two driving intervals and pairing the remaining
+focused one-second intervals by simulation tick. The largest repeat spread
+for any mode on any scenario was 1.77%.
+
+| Scenario | SMAA | DLAA | Quality | Balanced | Performance | Ultra Performance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington, two turns | 58.49 | 77.65 | 97.75 | 98.56 | 98.26 | 98.54 |
+| Detroit, fence and smoke | 74.64 | 105.66 | 127.78 | 128.98 | 128.20 | 129.74 |
+| Shibuya, damaged BMW and smoke | 34.76 | 75.12 | 88.54 | 88.24 | 89.01 | 88.66 |
+| Shibuya, Type2 and smoke | 36.61 | 74.60 | 87.98 | 88.64 | 89.00 | 88.62 |
+
+NGX reported 1707×960 for Quality, 1485×835 for Balanced, 1280×720 for
+Performance and 853×480 for Ultra Performance. SMAA and DLAA rendered at
+2560×1440. Quality improved FPS by 17.87–25.89% over DLAA and 67.12–154.70%
+over the actual Enhanced SMAA path. The other presets were within 1.53% of
+Quality on all four scenarios. These measurements establish the measured
+throughput on this build and machine. Isolating the limiting stage requires a
+separate per-pass timing run. The same run stores per-window P99 values and
+worst frame time, with 26, 9, 12 and 12 paired intervals in table order.
+Raw window logs and the timing receipt are indexed in the preset log.
 
 ## Initial diagnostic results
 

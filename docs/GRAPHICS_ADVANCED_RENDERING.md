@@ -40,7 +40,33 @@ The repository baseline reviewed for the plan is `0b8eed64`. The lockfile pins B
 
 ### SR2. Additional modes and release support
 
-After Quality passes, qualify Balanced and Performance at 1440p and 4K. Include 1080p Quality to expose thin-detail loss early. Test odd viewport sizes, settings persistence, resizing and actual valid mode combinations. Dynamic resolution needs a separate size-range, allocation and history test. Add it when measured spikes or GPU budgets justify it. Frame Generation has its own presentation, HUD, latency and SDK requirements and stays outside this rollout. Ray Reconstruction is considered with the ray passes.
+Qualify Balanced, Performance and Ultra Performance with Quality, DLAA and SMAA
+controls at the same output size. The [Super Resolution test matrix](GRAPHICS_DLSS_QUALITY.md#additional-super-resolution-presets)
+covers 1080p, 1440p and 4K. Test odd viewport sizes, resizing and repeated scene loads.
+Dynamic resolution needs a separate size-range, allocation and history test.
+Ray Reconstruction is considered with the ray passes.
+
+### Reflex and Frame Generation feasibility
+
+Reflex can run independently. For a future Frame Generation integration use
+Streamline Reflex and PC Latency Stats from the start. The existing Bevy Vulkan
+initialization offers instance and device callbacks. The engine still needs a
+shared frame token, Reflex sleep at the frame pacing boundary and matching input,
+simulation, submission and presentation markers. Bevy's main and render schedules
+must keep these markers associated with the frame that actually reaches present.
+Measure latency and frame pacing with Reflex off, on and on plus Boost under
+matched load. [NVIDIA Reflex guide](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideReflex.md)
+
+Frame Generation is a separate integration at swapchain and present. The NVIDIA
+Vulkan sample verifies that single frame generation has a Vulkan integration
+route. In this engine, prove Streamline access to the Vulkan entry points used by
+wgpu, then provide HUD-free display colour, HUD information, depth and motion
+vectors with the correct subrect and resource lifetime through present. Verify
+device and runtime support, transitions through resize, menus and replay, and
+frame pacing. Report real render FPS, presented FPS and latency separately.
+Vulkan currently lacks Streamline's DLSS-G VSync feature and Dynamic Multi Frame
+Generation according to the NVIDIA guide. [NVIDIA Frame Generation guide](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md)
+· [NVIDIA Vulkan sample](https://github.com/nvpro-samples/vk_streamline)
 
 ## Neural Rendering feasibility
 
