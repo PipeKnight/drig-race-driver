@@ -1153,8 +1153,14 @@ impl Runtime {
             let props = self
                 .props
                 .get_or_insert_with(|| crate::dynamic_props::PropWorld::new(Default::default()));
-            for (wheel, s) in spawns {
-                props.add_wheel(
+            for (wheel, caliper, s) in spawns {
+                let add = if caliper {
+                    crate::dynamic_props::PropWorld::add_caliper
+                } else {
+                    crate::dynamic_props::PropWorld::add_wheel
+                };
+                add(
+                    props,
                     &mut self.state.world,
                     &mut self.state.shapes,
                     0,
@@ -1182,13 +1188,15 @@ impl Runtime {
     }
 
     /// The debris bodies of the wheels `lost` this tick (9DC270 state 4,
-    /// loose_wheel), by wheel record. `index` is the car's place in its
-    /// world (the authored kick seed). Empty without body geometry.
+    /// loose_wheel), by wheel record, each followed by its brake caliper's
+    /// (`true`) on a car with `m_calipers_come_off_with_wheels` whose model
+    /// has the caliper node (9FA6E0's order). `index` is the car's place in
+    /// its world (the authored kick seed). Empty without body geometry.
     pub(crate) fn loose_wheels(
         &self,
         lost: [bool; 4],
         index: usize,
-    ) -> Result<Vec<(usize, crate::loose_wheel::Spawn)>, Error> {
+    ) -> Result<Vec<(usize, bool, crate::loose_wheel::Spawn)>, Error> {
         let Some(nodes) = &self.wheel_nodes else {
             return Ok(Vec::new());
         };
@@ -1214,18 +1222,43 @@ impl Runtime {
             let spin = f(0x1990 + partner * 0x150 + 0x104);
             let deflated = (v[(0x22e0 + i) / 4] >> ((0x22e0 + i) % 4 * 8)) & 255 != 0;
             let seed = (self.ticks as u32) ^ (((index * 4 + i) as u32) << 24);
+            let spin = if spin.is_finite() { spin } else { 0. };
             out.push((
                 i,
+                false,
                 crate::loose_wheel::spawn(
                     nodes,
                     i,
                     deflated,
                     &car,
                     &crate::loose_wheel::wheel_motion(&poses[i]),
-                    if spin.is_finite() { spin } else { 0. },
+                    spin,
                     crate::loose_wheel::kick(strength, seed),
                 )?,
             ));
+            if self.loose_parts.calipers_with_wheels && nodes.calipers[i].is_some() {
+                // The caliper node steers and travels with the wheel but
+                // does not spin (9FA6E0's caliper pose).
+                let still = WheelPose {
+                    phase: 0.,
+                    ..poses[i]
+                };
+                out.push((
+                    i,
+                    true,
+                    crate::loose_wheel::spawn_caliper(
+                        nodes,
+                        i,
+                        &car,
+                        &crate::loose_wheel::wheel_motion(&still),
+                        spin,
+                        crate::loose_wheel::kick(
+                            strength,
+                            crate::loose_wheel::caliper_seed(seed),
+                        ),
+                    )?,
+                ));
+            }
         }
         Ok(out)
     }

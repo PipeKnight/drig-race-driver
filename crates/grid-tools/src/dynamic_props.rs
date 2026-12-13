@@ -1459,7 +1459,8 @@ pub enum Pressed {
     ParkedDeep,
 }
 
-/// A wheel a car lost (car +22E4 + `wheel`), or a body panel it lost
+/// A wheel a car lost (car +22E4 + `wheel`), the brake caliper that left
+/// with it (`caliper`, loose_wheel::spawn_caliper), or a body panel it lost
 /// (`panel`, loose_panel), as a dynamic body.
 #[derive(Clone)]
 pub struct LooseWheel {
@@ -1467,6 +1468,8 @@ pub struct LooseWheel {
     pub wheel: usize,
     /// The detached body part (`loose_parts::PARTS`); `wheel` is unused then.
     pub panel: Option<&'static str>,
+    /// Wheel record `wheel`'s caliper (node 0x33 + i), not the wheel.
+    pub caliper: bool,
     pub spec: std::sync::Arc<PieceSpec>,
     pub body: usize,
     pub token: u32,
@@ -2970,6 +2973,7 @@ impl PropWorld {
             car,
             wheel,
             panel: None,
+            caliper: false,
             spec: std::sync::Arc::new(spec),
             body,
             token,
@@ -2998,6 +3002,27 @@ impl PropWorld {
         Ok(added)
     }
 
+    /// Add the brake caliper that left with car `car`'s wheel `wheel` as a
+    /// dynamic body, as [`Self::add_wheel`] adds the wheel (9FA6E0 calls
+    /// 9DC270 state 4 for part 0x33 + i on a car with +EDEB set).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_caliper(
+        &mut self,
+        world: &mut grouped_physical_frame::Output,
+        shapes: &mut Vec<contact_groups::Shape>,
+        car: usize,
+        wheel: usize,
+        spec: PieceSpec,
+        linear: [f32; 4],
+        angular: [f32; 4],
+    ) -> Result<bool, Error> {
+        let added = self.add_wheel(world, shapes, car, wheel, spec, linear, angular)?;
+        if added && let Some(last) = self.wheels.last_mut() {
+            last.caliper = true;
+        }
+        Ok(added)
+    }
+
     /// Detached panels for presentation: (car, part, pose at the loss, pose now).
     pub fn panel_poses(
         &self,
@@ -3016,7 +3041,20 @@ impl PropWorld {
     ) -> Vec<(usize, usize, Matrix, Matrix)> {
         self.wheels
             .iter()
-            .filter(|w| w.panel.is_none())
+            .filter(|w| w.panel.is_none() && !w.caliper)
+            .filter_map(|w| Some((w.car, w.wheel, w.spec.pose, body_pose(bodies.get(w.body)?))))
+            .collect()
+    }
+
+    /// Calipers that left with a wheel, for presentation: (car, wheel, pose
+    /// at the loss, pose now).
+    pub fn caliper_poses(
+        &self,
+        bodies: &[contact_groups::Body],
+    ) -> Vec<(usize, usize, Matrix, Matrix)> {
+        self.wheels
+            .iter()
+            .filter(|w| w.caliper)
             .filter_map(|w| Some((w.car, w.wheel, w.spec.pose, body_pose(bodies.get(w.body)?))))
             .collect()
     }
@@ -4178,6 +4216,7 @@ mod tests {
             car: 0,
             wheel: 2,
             panel: None,
+            caliper: false,
             spec: std::sync::Arc::new(
                 PieceSpec::loose_wheel(0.3, 0.2, 20., std::array::from_fn(|r| {
                     std::array::from_fn(|c| f32::from(r == c))

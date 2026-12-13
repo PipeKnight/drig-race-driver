@@ -425,6 +425,20 @@ pub(crate) fn lost_with_wheel(joint: &str) -> bool {
         .is_some_and(|(_, name)| name.starts_with("wheel_") || name.starts_with("tyre_"))
 }
 
+/// The brake caliper of a wheel record (`<lod>_hub_caliper_<side>`): on a
+/// car that sets `m_calipers_come_off_with_wheels` it leaves with the lost
+/// wheel as debris of its own (grid_tools::loose_wheel::spawn_caliper).
+#[derive(Component, Clone, Copy)]
+pub(crate) struct Caliper(pub(crate) usize);
+
+impl Caliper {
+    pub(crate) fn of(joint: &str) -> Option<Self> {
+        let (_, name) = joint.split_once('_')?;
+        let side = name.strip_prefix("hub_caliper_")?;
+        ["bl", "br", "fl", "fr"].iter().position(|s| *s == side).map(Self)
+    }
+}
+
 pub(crate) fn wheel_joint(joint: &[u8]) -> Option<usize> {
     let name = std::str::from_utf8(joint).ok()?;
     let (_, name) = name.split_once('_')?;

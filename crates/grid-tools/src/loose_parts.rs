@@ -75,6 +75,9 @@ pub struct Config {
     pub rear_bumper_side: Rule,
     /// `m_wheel_detach_level` (+1C3C); no flag gates the wheel rule.
     pub wheel_detach: f32,
+    /// `m_calipers_come_off_with_wheels` (car +EDEB): a lost wheel's brake
+    /// caliper becomes debris too (9FA6E0, loose_wheel::spawn_caliper).
+    pub calipers_with_wheels: bool,
     pub crack_cos: f32,
     pub smash_cos: f32,
     pub smash_light: f32,
@@ -162,6 +165,7 @@ impl Config {
             // reads the attribute when present.
             wheel_detach: value("PARTS", "m_wheel_detach_level")
                 .unwrap_or(2. * parts("m_bonnet_detach_level")),
+            calipers_with_wheels: flag("m_calipers_come_off_with_wheels"),
             // Loader defaults cos(1 deg) / cos(2 deg) when WINDOW is absent.
             crack_cos: value("WINDOW", "crackCosTheta").unwrap_or(1f32.to_radians().cos()),
             smash_cos: value("WINDOW", "smashCosTheta").unwrap_or(2f32.to_radians().cos()),
@@ -685,6 +689,7 @@ mod tests {
             front_bumper_side: Rule::default(),
             rear_bumper_side: Rule::default(),
             wheel_detach: 6.,
+            calipers_with_wheels: false,
             crack_cos: 0.999903,
             smash_cos: 0.999391,
             smash_light: 0.1,
@@ -764,6 +769,12 @@ mod tests {
             let c = Config::read(Path::new(&root), &Car::new(stem).unwrap()).unwrap();
             assert!(!c.disabled, "{stem}");
             assert_eq!((c.wheel_detach, c.scalar), (6., 4.), "{stem}");
+            assert!(!c.calipers_with_wheels, "{stem}");
+        }
+        // +EDEB: set on df3 and je4 only (absent on fmj).
+        for (stem, set) in [("df3", true), ("je4", true), ("fmj", false), ("stk", false)] {
+            let c = Config::read(Path::new(&root), &Car::new(stem).unwrap()).unwrap();
+            assert_eq!(c.calipers_with_wheels, set, "{stem}");
         }
     }
 
@@ -807,6 +818,7 @@ mod tests {
             half_width: 0.9,
             roof: 1.4,
             wheel_detach: 6.,
+            calipers_with_wheels: false,
         }
     }
 

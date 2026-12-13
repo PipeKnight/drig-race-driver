@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1425](log/F1425.md) | 2026-12-13 | Row 185 caliper debris |
 | [F1424](log/F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |
 | [F1423](log/F1423.md) | 2026-12-12 | Row 54: Drift GP results counters, sounds and career staging |
 | [F1422](log/F1422.md) | 2026-12-13 | Row 12: AE8AD0 for box pieces measured again, not adopted |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1368](log/F1368.md) | 2026-12-11 | Row 177: default output kept at auto, HRTF stutter from denormal tails, audio-thread load metric |
 | [F1367](log/F1367.md) | 2026-12-11 | Verify timed Race Day starts and trace the drift intro |
 | [F1366](log/F1366.md) | 2026-12-11 | Trace both Pro Touge starts and the Race Day grid choice |
-| [F1365](log/F1365.md) | 2026-12-10 | Bind the active Race Day preview cards |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

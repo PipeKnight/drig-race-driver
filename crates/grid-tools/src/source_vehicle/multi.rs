@@ -1564,8 +1564,14 @@ impl MultiRuntime {
         let props = self
             .props
             .get_or_insert_with(|| crate::dynamic_props::PropWorld::new(Default::default()));
-        for (wheel, s) in spawns {
-            props.add_wheel(
+        for (wheel, caliper, s) in spawns {
+            let add = if caliper {
+                crate::dynamic_props::PropWorld::add_caliper
+            } else {
+                crate::dynamic_props::PropWorld::add_wheel
+            };
+            add(
+                props,
                 &mut self.world,
                 &mut self.shapes,
                 i,

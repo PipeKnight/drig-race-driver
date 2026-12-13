@@ -636,6 +636,9 @@ pub(crate) fn setup(
                     },
                     damage_parts::Joint::new(&part.joint),
                 ));
+                if let Some(caliper) = crate::Caliper::of(&part.joint) {
+                    entity.insert(caliper);
+                }
                 car_reflection_overlay::DiscWheel::attach(entity, 0, &part.joint);
                 if interior {
                     entity.insert((
@@ -743,6 +746,9 @@ pub(crate) fn setup(
                         },
                         damage_parts::Joint::new(&part.joint),
                     ));
+                    if let Some(caliper) = crate::Caliper::of(&part.joint) {
+                        opponent.insert(caliper);
+                    }
                     car_reflection_overlay::DiscWheel::attach(&mut opponent, car, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut opponent, &part.material);
                     car_reflection_overlay::ExteriorGrill::attach(&mut opponent, &part.material);
@@ -865,6 +871,9 @@ pub(crate) fn setup(
                         car_batch::hidden_layer(),
                         bevy::light::NotShadowCaster,
                     ));
+                    if let Some(caliper) = crate::Caliper::of(&part.joint) {
+                        entity.insert(caliper);
+                    }
                     car_reflection_overlay::DiscWheel::attach(&mut entity, k, &part.joint);
                     car_reflection_overlay::lamp_linear_trial::Cabin::attach(&mut entity, &part.material);
                     car_reflection_overlay::ExteriorGrill::attach(&mut entity, &part.material);

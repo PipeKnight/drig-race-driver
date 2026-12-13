@@ -158,9 +158,13 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   velocity. 9DB0E0 then adds R_car × kick (+30) to the linear and R_car × spin (+40, about the axle) to the
   angular velocity, with the car's rows +15E0.
 - Lifetime: there is no despawn timer. The part stays a body until the car is reset.
-- Not ported: the optional 0x33 + i caliper bodies (`m_calipers_come_off_with_wheels` is 1 only on df3 and
-  je4; the Lacetti and the BMW have 0, so 9FA6E0 does not detach theirs). On df3 and je4 the port keeps the
-  caliper on the hub.
+- The caliper body (0x33 + i, only when car +EDEB is set: df3 and je4) goes through the same 9DC270 →
+  9DB0E0 → 9D9F80 path. 98C560 counts the caliper as wheel-like, so it gets the same spin (+40, the axle
+  partner's spin by 98C5C0) and, during an impact, its own random kick (+30). 9D9F80's wheel shape branch
+  covers only the tyre and wheel ids, so the caliper gets the default shape: 9A87B0's rounded box of the
+  node bounds (shell min(half extent) × 0.5, at most 0.2), density 600, mass capped at car mass × 0.015,
+  angular damping 0.2, the descriptor otherwise as the wheel's. Its pose is the caliper node's world
+  transform: steering yaw and suspension travel, no spin (9FA6E0's caliper branch).
 
 ### Port
 
@@ -177,9 +181,18 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   simulates the wheel. Without body geometry (`prepare_body_geometry` not run) no body is made.
 - grid-app `damage_parts` draws the rim and tyre at body(now) × body(at loss)⁻¹ × the wheel's frame at
   the loss. The authored flight (`Debris::step`) remains only when the world has no body for that wheel.
-- The rim and tyre meshes of a lost wheel leave the car; the disc and caliper stay, as in the original.
-  The disc holds the wheel's motion of the loss tick (`LostWheel::hub`), so after the loss it no longer
-  spins or follows the empty corner's travel (backlog row 96, F1401).
+- The rim and tyre meshes of a lost wheel leave the car; the disc stays, as in the original. The disc
+  holds the wheel's motion of the loss tick (`LostWheel::hub`), so after the loss it no longer spins or
+  follows the empty corner's travel (backlog row 96, F1401). The caliper stays too, except on a car with
+  `m_calipers_come_off_with_wheels` (`loose_parts::Config::calipers_with_wheels`, read from the car's PARTS data for every car; df3 and je4 among the shipped ones):
+  there `loose_wheel::spawn_caliper` makes it a body of its own right after the wheel, through
+  `PropWorld::add_caliper` (the same loose-wheel list, flagged `caliper`), and `damage_parts` draws the
+  `hub_caliper_<side>` meshes (`Caliper` component) at body(now) × body(at loss)⁻¹ × the caliper's frame at
+  the loss (steer and travel, phase 0). Its kick seed continues the wheel's LCG past the wheel's four
+  draws (AUTHORED, like the wheel's seed). The thin-panel lying rule of `loose_panel` is not applied: the
+  original's caliper box rests on any face. Backlog row 185.
+- Replays do not record the caliper body: during a replay the caliper is drawn at the hub (backlog row
+  308).
 - Not ported: the caliper's steering and travel while the wheel is attached. The port draws the caliper
   rigid at its bind pose in the car's static batch; moving it would add one unbatched part per wheel.
 - Log line `drive_wheel_detached car= tick= wheel= impact_strength=`; the HUD says
@@ -272,7 +285,9 @@ Release, cargo/rustc 1.99.0. Outputs in this worktree's private `local/wheel-bod
 - The cylinder is the port's twelve-sided prism, not a true cylinder; a rolling wheel bumps slightly.
 - 7E9D60's per-wheel record (+6C) consumer, and 9B9A90's caller 9BA2B6 (decompiled in
   `local/soak-residuals/decomp/w1/`, not analysed further).
-- The caliper bodies (0x33 + i) when `m_calipers_come_off_with_wheels` is set (not on the shipped cars).
+- Replays draw a detached caliper at the hub (row 308).
+- The caliper body starts inside its wheel's cylinder and the port lets the two collide, so the wheel is
+  pushed out; whether the original filters that pair is not traced (row 309).
 - No comparison with the running game, also for the wheel body's flight. Two AI cars in twelve lose a wheel in a two-lap Donington race
   (section 4); whether the original loses wheels as often is not checked.
 - Ride height of the bare corner (section 4 [I]) against the original.

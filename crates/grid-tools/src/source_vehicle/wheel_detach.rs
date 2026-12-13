@@ -85,7 +85,11 @@ fn lose_front_left(stem: &str, route: &str) {
     car.add_loose_wheels(lost).unwrap();
     let props = car.dynamic_props().expect("a prop world for the wheel");
     // The same hit detaches body panels too (bodies of their own, F565).
-    let wheels: Vec<_> = props.wheels.iter().filter(|w| w.panel.is_none()).collect();
+    let wheels: Vec<_> = props
+        .wheels
+        .iter()
+        .filter(|w| w.panel.is_none() && !w.caliper)
+        .collect();
     assert_eq!(wheels.len(), 1);
     let loose = wheels[0].clone();
     assert_eq!((loose.car, loose.wheel), (0, 2));
@@ -457,5 +461,100 @@ fn a_panel_pinned_against_a_held_car_stops_being_turned() {
         for (part, speed) in &fastest {
             assert!(*speed < 0.1, "{part} still moves at {speed} m/s");
         }
+    });
+}
+
+/// Per tick: the caliper body's and the wheel body's centre (homogeneous).
+type Track = Vec<([f32; 4], [f32; 4])>;
+
+/// Lose the front-left wheel of `stem` on Donington and return, per tick of
+/// the 4 s after the loss, the caliper body's and the wheel body's centres
+/// (empty when the car has no caliper body) and the hub at the loss.
+fn caliper_track(stem: &str) -> (Track, [f32; 3]) {
+    let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+    let root = Path::new(&root);
+    let table =
+        grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+    let model = Car::new(stem).unwrap();
+    let route = Route::new(crate::route::DONINGTON).unwrap();
+    let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+    let geometry = car.prepare_body_geometry(root, &table).unwrap();
+    for _ in 0..125 {
+        car.tick_with_body_geometry(DRIVE, &geometry).unwrap();
+    }
+    // The car's own wheel strength sets the threshold: raise the hit until
+    // the front-left wheel goes.
+    let base = 6. * (mass(&car) * 4.);
+    let lost = [1.01, 2., 4., 8., 16.]
+        .into_iter()
+        .map(|k| car.detach_wheels(&[front_left_hit(&car, base * k)]))
+        .find(|lost| lost.iter().any(|&l| l))
+        .unwrap_or_default();
+    assert_eq!(lost, [false, false, true, false], "{stem}");
+    let hub = world(&car, car.wheels()[2].anchor);
+    car.add_loose_wheels(lost).unwrap();
+    let props = car.dynamic_props().unwrap();
+    let pick = |caliper: bool| {
+        props
+            .wheels
+            .iter()
+            .filter(|w| w.panel.is_none() && w.caliper == caliper)
+            .map(|w| (w.car, w.wheel, w.body))
+            .collect::<Vec<_>>()
+    };
+    let (calipers, wheels) = (pick(true), pick(false));
+    assert_eq!(wheels.len(), 1, "{stem}");
+    assert!(calipers.len() <= 1, "{stem}");
+    let Some(&(owner, wheel, body)) = calipers.first() else {
+        return (Vec::new(), hub);
+    };
+    assert_eq!((owner, wheel), (0, 2), "{stem}");
+    let tyre = wheels[0].2;
+    let at = |car: &Runtime, b: usize| crate::dynamic_props::body_pose(&car.bodies()[b])[3];
+    let mut track = vec![(at(&car, body), at(&car, tyre))];
+    for _ in 0..240 {
+        car.tick_with_body_geometry(Controls::default(), &geometry)
+            .unwrap();
+        track.push((at(&car, body), at(&car, tyre)));
+    }
+    (track, hub)
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_flagged_car_loses_its_caliper_with_the_wheel() {
+    run(|| {
+        let dist =
+            |a: [f32; 4], b: [f32; 3]| (0..3).map(|j| (a[j] - b[j]).powi(2)).sum::<f32>().sqrt();
+        // je4 sets m_calipers_come_off_with_wheels: the caliper becomes a
+        // body at the hub and then moves on its own.
+        let (track, hub) = caliper_track("je4");
+        assert!(!track.is_empty(), "je4 has a caliper body");
+        let (start, _) = track[0];
+        assert!(
+            dist(start, hub) < 0.4,
+            "the caliper starts at the hub: {start:?} vs {hub:?}"
+        );
+        for (k, (c, w)) in track.iter().enumerate().step_by(30) {
+            println!(
+                "je4 tick {k}: caliper {c:?} wheel {w:?} from hub {:.3}",
+                dist(*c, hub)
+            );
+        }
+        assert!(
+            track
+                .iter()
+                .all(|(c, w)| c.iter().chain(w).all(|v| v.is_finite()))
+        );
+        let (end, _) = *track.last().unwrap();
+        assert!(
+            dist(end, hub) > 0.3,
+            "the caliper leaves the hub: {end:?} vs {hub:?}"
+        );
+        // The Lacetti does not set the flag: no caliper body.
+        assert!(
+            caliper_track("lac").0.is_empty(),
+            "the Lacetti keeps its caliper"
+        );
     });
 }

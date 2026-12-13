@@ -9,6 +9,12 @@
 //! - the body starts with the car's angular velocity and its velocity at the
 //!   node (A69820, A697C0); 9DB0E0 then adds the part's kick (+30) and spin
 //!   (+40), both car-frame vectors (car +15E0.. rows).
+//!
+//! On a car that sets `m_calipers_come_off_with_wheels` (car +EDEB) 9FA6E0
+//! turns the brake caliper 0x33 + i into debris too (9DC270(part, 4)): the
+//! same launch (a wheel-like part of 98C560, with its own kick and its axle
+//! partner's spin, 98C5C0), but 9D9F80's switch gives it the default rounded
+//! box (9A87B0) of its node bounds, as a detached panel (`spawn_caliper`).
 use crate::{car::Car, dynamic_props::PieceSpec, source_vehicle::WheelPose};
 use grid_formats::{mesh, pssg, scene};
 use grid_world::{Error, physical_pose::Matrix};
@@ -22,6 +28,9 @@ type V3 = [f32; 3];
 pub struct WheelNodes {
     pub tyres: [(V3, V3); 4],
     pub wheels: [(V3, V3); 4],
+    /// The brake caliper nodes (`hub_caliper_<side>`), where the model has
+    /// them with valid bounds.
+    pub calipers: [Option<(V3, V3)>; 4],
 }
 
 const SUFFIX: [&str; 4] = ["bl", "br", "fl", "fr"];
@@ -32,7 +41,8 @@ pub const MASS_CAP: f32 = 0.015;
 
 impl WheelNodes {
     /// From the car's `_highLOD.pssg`, LOD0 draws: every draw of joint
-    /// `<lod>_tyre_<suffix>` / `<lod>_wheel_<suffix>` through its rest matrix.
+    /// `<lod>_tyre_<suffix>` / `<lod>_wheel_<suffix>` /
+    /// `<lod>_hub_caliper_<suffix>` through its rest matrix.
     pub fn read(root: &Path, car: &Car) -> Result<Self, Box<dyn std::error::Error>> {
         let bytes = grid_formats::game_fs::read(root.join(car.file("_highLOD.pssg")))?;
         let tree = pssg::read_tree(&bytes)?;
@@ -41,12 +51,13 @@ impl WheelNodes {
         let empty = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         let mut tyres = [empty; 4];
         let mut wheels = [empty; 4];
+        let mut calipers = [empty; 4];
         for draw in &draws {
             let joint = String::from_utf8_lossy(draw.joint);
             let Some((_, name)) = joint.split_once('_') else {
                 continue;
             };
-            let Some((kind, side)) = name.split_once('_') else {
+            let Some((kind, side)) = name.rsplit_once('_') else {
                 continue;
             };
             let Some(i) = SUFFIX.iter().position(|s| *s == side) else {
@@ -55,6 +66,7 @@ impl WheelNodes {
             let target = match kind {
                 "tyre" => &mut tyres[i],
                 "wheel" => &mut wheels[i],
+                "hub_caliper" => &mut calipers[i],
                 _ => continue,
             };
             for p in &sources[draw.source].positions[draw.vertices.clone()] {
@@ -65,13 +77,19 @@ impl WheelNodes {
                 }
             }
         }
-        for (lo, hi) in tyres.iter().chain(&wheels) {
-            // Empty (inverted or NaN) or implausibly large extents.
-            if (0..3).any(|j| !(f32::MIN_POSITIVE..=5.).contains(&(hi[j] - lo[j]))) {
-                return Err("missing or invalid wheel node bounds".into());
-            }
+        // Empty (inverted or NaN) or implausibly large extents.
+        let valid = |(lo, hi): &(V3, V3)| {
+            (0..3).all(|j| (f32::MIN_POSITIVE..=5.).contains(&(hi[j] - lo[j])))
+        };
+        if !tyres.iter().chain(&wheels).all(valid) {
+            return Err("missing or invalid wheel node bounds".into());
         }
-        Ok(Self { tyres, wheels })
+        let calipers = calipers.map(|b| valid(&b).then_some(b));
+        Ok(Self {
+            tyres,
+            wheels,
+            calipers,
+        })
     }
 }
 
@@ -201,7 +219,77 @@ pub fn spawn(
         &pose_rows,
     );
     let spec = PieceSpec::loose_wheel(size[2] * 0.5, size[0], mass, pose)?;
-    let at = pose[3];
+    let (linear, angular) = launch(car, &pose_rows, pose[3], kick, spin)
+        .ok_or(Error("nonfinite loose wheel launch"))?;
+    Ok(Spawn {
+        spec,
+        linear,
+        angular,
+    })
+}
+
+/// The seed of the caliper's kick when its wheel's kick used `seed`: the
+/// caliper's 9DC270 call draws the next four CRT `rand` bytes, so the
+/// authored LCG continues past the wheel's four.
+pub fn caliper_seed(seed: u32) -> u32 {
+    (0..4).fold(seed, |s, _| s.wrapping_mul(0x41c6_4e6d).wrapping_add(12345))
+}
+
+/// The debris body of wheel record `wheel`'s brake caliper (node 0x33 + i,
+/// car +EDEB set). 9D9F80 sends the caliper to its default shape: a box of
+/// the node bounds rounded by min(0.2, half the smallest half extent), as
+/// `loose_panel::spawn`, mass = bounds volume x 600 capped at 0.015 x car
+/// +15A0, the lost wheel's body words (angular damping 0.2). 9FA6E0 poses
+/// the caliper node with the steering yaw and the wheel centre's travel but
+/// not the spin, so `motion` is the wheel motion with a zero spin phase. The
+/// launch is the wheel's: point velocity, kick and the axle spin.
+pub fn spawn_caliper(
+    nodes: &WheelNodes,
+    wheel: usize,
+    car: &CarMotion,
+    motion: &Matrix,
+    spin: f32,
+    kick: V3,
+) -> Result<Spawn, Error> {
+    let (lo, hi) = nodes.calipers[wheel].ok_or(Error("caliper without node bounds"))?;
+    let half: V3 = std::array::from_fn(|j| ((hi[j] - lo[j]) * 0.5).max(0.005));
+    let centre: V3 = std::array::from_fn(|j| (hi[j] + lo[j]) * 0.5);
+    let radius = (half[0].min(half[1]).min(half[2]) * 0.5).min(0.2);
+    let mass = (8. * half[0] * half[1] * half[2] * DENSITY).min(car.mass * MASS_CAP);
+    let pose_rows = rows(&car.pose);
+    let pose = product(
+        &product(
+            &product(&translation(centre), &translation(car.offset)),
+            motion,
+        ),
+        &pose_rows,
+    );
+    let spec = PieceSpec::loose_panel(
+        half.map(|h| 2. * (h - radius)),
+        radius,
+        mass,
+        f32::from_bits(0x3e4c_cccd), // 0.2 (CB870C)
+        pose,
+    )?;
+    let (linear, angular) = launch(car, &pose_rows, pose[3], kick, spin)
+        .ok_or(Error("nonfinite loose caliper launch"))?;
+    Ok(Spawn {
+        spec,
+        linear,
+        angular,
+    })
+}
+
+/// 9DB0E0's launch of a wheel-like part at `at`: the car's velocity at the
+/// point (A697C0) plus R_car x kick, and the car's angular velocity (A69820)
+/// plus R_car x (spin, 0, 0). None when not finite.
+fn launch(
+    car: &CarMotion,
+    pose_rows: &Matrix,
+    at: [f32; 4],
+    kick: V3,
+    spin: f32,
+) -> Option<([f32; 4], [f32; 4])> {
     let r: V3 = std::array::from_fn(|j| at[j] - car.centre[j]);
     let w = car.angular;
     let along = |v: V3| -> V3 {
@@ -218,14 +306,11 @@ pub fn spawn(
     ];
     let axle = along([spin, 0., 0.]);
     let angular = [w[0] + axle[0], w[1] + axle[1], w[2] + axle[2], 0.];
-    if linear.iter().chain(&angular).any(|v| !v.is_finite()) {
-        return Err(Error("nonfinite loose wheel launch"));
-    }
-    Ok(Spawn {
-        spec,
-        linear,
-        angular,
-    })
+    linear
+        .iter()
+        .chain(&angular)
+        .all(|v| v.is_finite())
+        .then_some((linear, angular))
 }
 
 #[cfg(test)]
@@ -243,6 +328,7 @@ mod tests {
         WheelNodes {
             tyres: [tyre; 4],
             wheels: [([0.68, 0.06, 1.06], [0.82, 0.56, 1.56]); 4],
+            calipers: [Some(([0.55, 0.2, 1.1], [0.65, 0.5, 1.3])); 4],
         }
     }
 
@@ -278,6 +364,44 @@ mod tests {
         assert!((moved.spec.pose[3][1] - (0.31 - 0.39)).abs() < 1e-6);
         let deflated = spawn(&nodes(), 2, true, &car, &motion, 0., [0.; 3]).unwrap();
         assert!(deflated.spec.mass < s.spec.mass + 1e-6);
+    }
+
+    #[test]
+    fn a_caliper_body_is_a_rounded_box_launched_like_its_wheel() {
+        let car = CarMotion {
+            pose: identity(),
+            centre: [0.; 3],
+            velocity: [0., 0., 20.],
+            angular: [0., 1., 0.],
+            mass: 1140.,
+            offset: [0.; 3],
+        };
+        let motion = translation([0.; 3]);
+        let s = spawn_caliper(&nodes(), 2, &car, &motion, 50., [0.; 3]).unwrap();
+        // Half extents (0.05, 0.15, 0.1); rounding half the smallest, 0.025.
+        assert!((s.spec.shapes[0].shell - 0.025).abs() < 1e-6);
+        let crate::dynamic_props::Primitive::Box(size) = s.spec.shapes[0].primitive else {
+            panic!("a box");
+        };
+        for (got, want) in size.iter().zip([0.05, 0.25, 0.15]) {
+            assert!((got - want).abs() < 1e-5, "{size:?}");
+        }
+        // 0.1 x 0.3 x 0.2 x 600 = 3.6 kg, below the 17.1 kg cap.
+        assert!((s.spec.mass - 3.6).abs() < 1e-4);
+        let at = s.spec.pose[3];
+        for (got, want) in at.iter().zip([0.6, 0.35, 1.2, 1.]) {
+            assert!((got - want).abs() < 1e-6, "{at:?}");
+        }
+        // Point velocity: w x r = (1.2, 0, -0.6); the axle spin as the wheel's.
+        for (got, want) in s.linear.iter().zip([1.2, 0., 19.4, 0.]) {
+            assert!((got - want).abs() < 1e-5, "{:?}", s.linear);
+        }
+        assert_eq!(s.angular, [50., 1., 0., 0.]);
+        let mut bare = nodes();
+        bare.calipers[2] = None;
+        assert!(spawn_caliper(&bare, 2, &car, &motion, 50., [0.; 3]).is_err());
+        // The caliper draws the next random bytes after its wheel's.
+        assert_ne!(kick(Some(1.), caliper_seed(7)), kick(Some(1.), 7));
     }
 
     #[test]

@@ -122,6 +122,11 @@ fn only_rims_and_tyres_leave_with_a_lost_wheel() {
     assert!(!lost_with_wheel("x0_disc_fl"));
     assert!(!lost_with_wheel("x0_hub_caliper_fl"));
     assert!(!lost_with_wheel("x0_bonnet"));
+    // The caliper is debris of its own (Caliper, backlog row 185).
+    assert_eq!(Caliper::of("x0_hub_caliper_fl").map(|c| c.0), Some(2));
+    assert_eq!(Caliper::of("LOD1_hub_caliper_bl").map(|c| c.0), Some(0));
+    assert!(Caliper::of("x0_disc_fl").is_none());
+    assert!(Caliper::of("x0_hub_caliper").is_none());
 }
 
 #[test]
