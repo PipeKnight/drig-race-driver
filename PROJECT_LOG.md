@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1422](log/F1422.md) | 2026-12-13 | Row 12: AE8AD0 for box pieces measured again, not adopted |
 | [F1421](log/F1421.md) | 2026-12-13 | Row 284: warm-up specimens for glass shards and car-glass panes |
 | [F1420](log/F1420.md) | 2026-12-13 | Free C: by retiring four finished worktrees |
 | [F1419](log/F1419.md) | 2026-12-12 | Row 15: contact arena and island limits |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1365](log/F1365.md) | 2026-12-10 | Bind the active Race Day preview cards |
 | [F1364](log/F1364.md) | 2026-12-11 | Night build mode until 22:00 for the owner |
 | [F1363](log/F1363.md) | 2026-12-10 | AI and race-rules rows 32 34 37 38 39 123 124 161 |
-| [F1362](log/F1362.md) | 2026-12-11 | Row 178 reopened: side mirror comes away again |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

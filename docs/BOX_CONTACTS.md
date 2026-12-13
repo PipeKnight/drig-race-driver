@@ -258,6 +258,48 @@ measured. The patches are kept in the main checkout as
   the larger-shell piece margin until the stepping question is decided. Adopting the
   original's pairing without its frame-rate step loses more pieces.
 
+### Second attempt, 13 December 2026 (row 12, F1422)
+
+The port was rebuilt on main 70491489a (row 15) and measured more widely. The patch, with two
+temporary switches that turn each half off, is in this worktree's
+`local/row12/row12-ae8ad0-with-switches.patch`; the runs are in `local/row12/`.
+
+- Change: a box piece (kind 0, not marked round, every half-size in (0, 1000), shell in
+  0..=1) became the static side of the box query (B7EA60 through AE8AD0) in two places. The
+  first is car against piece, which replaced the car-to-car hull path. The second is any piece
+  against a box piece, which replaced the AUTHORED face-axis test. The piece-pair cull summed the
+  two shells (B7F520). Other pairs kept the larger shell. A flat loose panel (a zero size) keeps
+  the old paths, because the query refuses it.
+- [V] `grid-soak quick --cars 1 --chaos prop --ticks 8000`, 160 seeds:
+
+  | Build | Donington 1..80 | Long Beach route_0 1..40 | Nurburgring route_1 1..40 | Breaks (D/LB/N) |
+  |---|---|---|---|---|
+  | main (row 15) | 1 fail (seed 51) | 0 | 1 fail (seed 27) | 372 / 212 / 327 |
+  | both halves | 0 | 0 | 0 | 217 / 190 / 293 |
+  | piece pairs only | 0 | - | 1 (seed 27) | 345 / - / 221 |
+  | car against piece only | 0 | - | 5 (seeds 5, 16, 17, 31, 32, ticks 983-1022) | 228 / - / 211 |
+
+  Both main failures are a prop piece falling through the world: Donington seed 51, body 2 at
+  tick 825, and Nurburgring seed 27, body 8 at tick 1032 (backlog rows 293 and 294).
+- [V] Row 31 first-corner matrix (13 routes, 10/11/12 cars, seeds 0-17, 702 runs, dynamic
+  props): main lost 228 cars (12-car 91), both halves lost 232 (12-car 95). No run failed and
+  no body sank. The per-route differences are of the size the seeds alone give.
+- [V] Detroit route_8 derby (12 cars, seeds 0-19, 6000 ticks): main lost 30 cars, with 6
+  retirements (all lost wheels). Both halves lost 40, with 19 retirements (17 lost wheels, 1
+  terminal damage, 1 AI failure). Piece pairs only lost 36, with 14 retirements. Car against
+  piece only lost 34, with 17 retirements. Car contacts in the first four seeds went from 66,121
+  to 45,130. With both switches off, the experiment build's derby output was byte-identical to
+  the both-halves build on seeds 16-19.
+- [I] Each half moves cars in the derby on its own, so the extra wheel losses are not one bad
+  branch. The single-direction box contact pushes a deep overlap out along its smallest axis
+  in one step. At the fixed 16 ms step (row 11), cars in the derby enter crates and blocks
+  0.5 m or more, so that push is large, and it reaches the car's wheels and body as impact. That
+  is the mechanism this section describes for boards, seen here on cars. It was not traced
+  per event.
+- Decision: not adopted. It removes the two board losses of the soak sweep, but it triples
+  the derby's wheel-loss retirements, and the damage model must stay as it is. Row 12 stays
+  open, blocked by row 11, like the first attempt.
+
 ## Race results and the solo lap (F351)
 
 [V] Release, cargo/rustc 1.99.0; outputs in the main checkout's `local/soak-residuals/runs/identity/`:
