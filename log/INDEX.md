@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1424](F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |
 | [F1423](F1423.md) | 2026-12-12 | Row 54: Drift GP results counters, sounds and career staging |
 | [F1422](F1422.md) | 2026-12-13 | Row 12: AE8AD0 for box pieces measured again, not adopted |
 | [F1421](F1421.md) | 2026-12-13 | Row 284: warm-up specimens for glass shards and car-glass panes |
