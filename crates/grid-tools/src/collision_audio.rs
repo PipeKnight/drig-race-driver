@@ -758,6 +758,16 @@ impl Listener {
         self.one_shot(info, 1., position, group, false, out);
     }
 
+    /// 9FF4F0 → 43D850 → 43BB10, when the damage code detaches part `id`
+    /// (the original part id, `speech::part_id`): its separation
+    /// CollisionInfo ([`separation_info`]) at x = 1.0 with the cooldown,
+    /// group slot +0, at the part's place.
+    pub fn separation(&mut self, car: &Car, id: u32, position: [f32; 3], out: &mut Vec<Play>) {
+        let Some(info) = separation_info(id) else { return };
+        let group = if car.player { PANEL_COLL } else { AI };
+        self.one_shot(info, 1., position, group, true, out);
+    }
+
     /// 455FA0, once per tick after the step: while `airborne` the airtime
     /// grows (the first frame restarts the timer at 0.01 s, later frames
     /// read its elapsed time); on the first grounded tick a positive airtime
@@ -843,6 +853,23 @@ impl Listener {
         self.cooldown.insert(variety.to_owned(), (0., limit));
         false
     }
+}
+
+/// 410350's separation table (car audio +97BC): the CollisionInfo 43BB10
+/// plays when part `id` comes off. A part without an entry (the mirrors
+/// 0x58/0x59, the exhaust 0x22) plays nothing; 43BB10 only logs "Cannot
+/// find separeting mapping" (AUDIO_RESEARCH §17.3).
+pub fn separation_info(id: u32) -> Option<&'static str> {
+    Some(match id {
+        0x0A | 0x60 | 0x61 => "BonnetSeparation",
+        0x0B | 0x62..=0x64 => "BootSeparation",
+        0x0C..=0x11 => "BumperSeparation",
+        0x16..=0x19 => "DoorSeparation",
+        0x1F | 0x65 | 0x66 => "ExSeparation",
+        0x45 | 0x46 => "SpoilerSeparation",
+        0x54..=0x57 => "WingSeparation",
+        _ => return None,
+    })
 }
 
 /// A playing one-shot.
@@ -1237,6 +1264,57 @@ mod tests {
     }
 
     #[test]
+    fn a_part_that_comes_off_plays_its_separation_info_once_per_cooldown() {
+        let curve = |variety: &str| Curve {
+            variety: variety.into(),
+            min_vel: 0.,
+            max_vel: 1.,
+            min_vol: -12.,
+            max_vol: -3.,
+            min_pitch: 1.,
+            max_pitch: 1.,
+        };
+        let names = ["BonnetSeparation", "BumperSeparation", "WingSeparation", "ExSeparation"];
+        let bank = Arc::new(Bank {
+            sounds: Vec::new(),
+            varieties: HashMap::new(),
+            infos: names.iter().map(|n| (n.to_string(), curve(n))).collect(),
+            impacts: HashMap::new(),
+            car_scrape: HashMap::new(),
+        });
+        let mut listener = Listener::new(bank);
+        let mut c = car();
+        let mut out = Vec::new();
+        // 410350's table, by the original part ids.
+        let ids = [10, 15, 34, 84, 87, 88, 101];
+        let infos: Vec<_> = ids.iter().map(|&id| separation_info(id)).collect();
+        assert_eq!(
+            infos,
+            [
+                Some("BonnetSeparation"),
+                Some("BumperSeparation"),
+                None,
+                Some("WingSeparation"),
+                Some("WingSeparation"),
+                None,
+                Some("ExSeparation")
+            ]
+        );
+        // x = 1.0 is the curve's top; the player's go to Panel Coll.
+        listener.separation(&c, 10, [1., 2., 3.], &mut out);
+        // The cooldown holds a second bonnet; a mirror (0x58) has no entry.
+        listener.separation(&c, 10, [1., 2., 3.], &mut out);
+        listener.separation(&c, 0x58, [1., 2., 3.], &mut out);
+        c.player = false;
+        listener.separation(&c, 0x0C, [4., 5., 6.], &mut out);
+        let got: Vec<_> = out.iter().map(|p| (p.variety.as_str(), p.volume_db, p.position, p.group)).collect();
+        assert_eq!(
+            got,
+            [("BonnetSeparation", -3., [1., 2., 3.], PANEL_COLL), ("BumperSeparation", -3., [4., 5., 6.], AI)]
+        );
+    }
+
+    #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn shipped_collision_data_and_listener() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
@@ -1254,6 +1332,12 @@ mod tests {
         for name in ["WindScreenCrack", "WindScreenSmash", "WindowCrack", "WindowSmash"] {
             assert_eq!(bank.infos[name].at(1.), (-7., 0.95), "{name}");
             assert!(bank.varieties.contains_key(&bank.infos[name].variety), "{name}");
+        }
+        // Every separation info of 410350's table exists and names a variety.
+        for id in 0..0xEA {
+            if let Some(name) = separation_info(id) {
+                assert!(bank.varieties.contains_key(&bank.infos[name].variety), "{name}");
+            }
         }
         let fb = &bank.varieties["carFBHard"];
         assert_eq!((fb.min_distance, fb.max_distance, fb.samples.len()), (4., 40., 9));

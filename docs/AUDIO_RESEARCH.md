@@ -906,7 +906,7 @@ called at 458C84 for the player only), A69820; Yaw/Pitch curves in worktree `loc
   the car). Called by the app's collision tick and by `grid-opponent-race`'s trace. Test: the
   displacement part of `shipped_collision_data_and_listener`. Not heard.
 
-## 17. Part sounds and the car-audio groups (research, not ported)
+## 17. Part sounds and the car-audio groups (separation ported)
 
 20 October 2026, Claude Code. Static: 43B1F0 (car-audio constructor), 458EE0..458F1C, 43D850,
 43BB10, 43BF50, 9FFE7D..A00123. GRID was not launched.
@@ -925,7 +925,7 @@ called at 458C84 for the player only), A69820; Yaw/Pitch curves in worktree `loc
 - [O] 43BF50(pos): slot 9 of the car's ImpactVariety table (+24) at x = |car velocity|
   (+A480), no cooldown, group slot +18 (Wheels). Its caller and the slot's variety were not
   traced.
-- Next: port the part sounds through the port's detached-part events (§17.3, row 312).
+- Port: the separation sounds (§17.3, row 312); dangling and slam are not ported.
 
 ### 17.3 Part separation, dangling and slam tables; the glass slots (row 209)
 
@@ -987,8 +987,22 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   displacement sweep, none among the `[[car+2C]+18]` reads, and 410350 copies only
   base+0x30..+0x64. [I] They are loaded but never played. A computed-offset read is not
   excluded statically.
-- Port: nothing of the part sounds or of 454560 is ported. Rows 312 (part sounds) and 347
-  (tumble loop); row 209 keeps the headlight check.
+- Port (row 312, Fnew-part-separation-sounds-3af1): separation, for every car. When `damage_parts` follows a part to
+  Detached (the simulation's 9EC9B0 decision or a forced one), it queues the car, the original
+  part id (`speech::part_id`, name table 0xE4EF20) and the part's world centre in
+  `collision_sound::PartSeparations`. The next collision tick plays `separation_info(id)` through
+  `Listener::separation` at x = 1.0 with the cooldown, Panel Coll for the player and AI otherwise.
+  A Flashback's catch-up clears the queue: those parts were heard when they first came off. The
+  port has no spoiler and no 0x60..0x64 parts, so those entries are unused; `exhaust_b` (0x22)
+  and the mirrors have none, as in the original. [I] The place is the part's bounds centre (the
+  car's origin for a part without bounds), not record +0x30. Tests: `a_part_that_comes_off_plays_its_separation_info_once_per_cooldown`, and
+  `shipped_collision_data_and_listener` checks that every table info exists.
+- [O] The dangling gate: 9FF4F0 calls +7C04 (44E0E0 → 44D9D0, the call at 9FFE64) for every
+  part whose state is not 4 or 5 (`seta` at 9FFBF9), attached parts included. 44E0E0 checks only
+  the car-audio object, and 44D9D0 reads the part's body (record +0x64) through A69630
+  (`[ecx+8]`, no null check). So either an attached part holds a body there, or something not
+  seen statically keeps body-less parts away. Not traced; it decides which parts rattle.
+- Not ported: dangling and slam (row 312), 454560 (row 347); row 209 keeps the headlight check.
 
 ### 17.1 The 42D580 queue is network replication (F505)
 

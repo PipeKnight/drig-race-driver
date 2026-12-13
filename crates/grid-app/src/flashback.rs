@@ -1027,6 +1027,10 @@ fn advance(world: &mut World) {
         }
     }
     world.resource_mut::<crate::Driving>().paused = true;
+    // Parts that come off again on the way were heard when they first did.
+    if let Some(mut parts) = world.get_resource_mut::<crate::collision_sound::PartSeparations>() {
+        parts.0.clear();
+    }
     let reached = world.resource::<crate::Driving>().runtime.ticks;
     if result.is_ok() && reached < pending.target {
         return;

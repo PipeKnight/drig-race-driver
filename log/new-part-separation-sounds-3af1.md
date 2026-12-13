@@ -1,0 +1,8 @@
+Fnew-part-separation-sounds-3af1 Part separation sounds (2026-12-13, Claude Code).
+- Backlog row 312 narrowed: a part that comes off now plays its separation CollisionInfo, for every car. The damage code's 9FF4F0 sets the part's "just detached" byte (record +0x250) and calls the separation callback 43D850 → 43BB10. That function looks up 410350's table by the original part id and plays the info through 435EA0 at x = 1.0 with the cooldown on, group slot +0 (Panel Coll for the player, AI otherwise). The table covers bonnet, boot, bumpers, doors, exhausts 0x1F/0x65/0x66, spoiler and wings; the mirrors and `exhaust_b` (0x22) have no entry and play nothing (AUDIO_RESEARCH §17.3). All the part CollisionInfos (separation, dangling and slam) exist in the shipped `audio/CollisionInfos.bin`.
+- Port:
+  - `collision_audio::separation_info` (the table) and `Listener::separation`;
+  - `collision_sound::PartSeparations`, filled by `damage_parts::tick` on a part's transition to Detached with the original part id (`speech::part_id`) and the part's world centre. The car's origin stands in for a part without bounds [I];
+  - a Flashback's catch-up clears the queue.
+- Still open in row 312: dangling (44D9D0) and slam (43C0C0). New [O]: 9FF4F0 calls the dangling callback for every part state but 4 and 5, attached parts included, and 44D9D0 reads the part body without a null check. Before porting, trace which parts actually reach it.
+- Tests: `a_part_that_comes_off_plays_its_separation_info_once_per_cooldown` (grid-tools); `shipped_collision_data_and_listener` checks every table info against the shipped bank (ignored, needs GRID_GAME_ROOT). Not heard.

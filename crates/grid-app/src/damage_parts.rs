@@ -1036,7 +1036,11 @@ fn row_pose(m: &[[f32; 4]; 4]) -> Mat4 {
     Mat4::from_cols_array(&std::array::from_fn(|i| m[i / 4][i % 4]))
 }
 
-pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>) {
+pub(crate) fn tick(
+    driving: Res<crate::Driving>,
+    mut damage: ResMut<DamageParts>,
+    mut separations: Option<ResMut<crate::collision_sound::PartSeparations>>,
+) {
     let ticks = driving.runtime.ticks;
     let damage = &mut *damage;
     // Every fixed step, also one that does not advance: what each part was
@@ -1192,6 +1196,12 @@ pub(crate) fn tick(driving: Res<crate::Driving>, mut damage: ResMut<DamageParts>
                 State::Attached => *part = Part::default(),
                 State::Loose => part.rate = 3.,
                 State::Detached => {
+                    // 9FF4F0 → 43D850: the part's separation sound, at its
+                    // centre (the car's origin without bounds).
+                    if let (Some(s), Some(id)) = (separations.as_mut(), grid_tools::speech::part_id(name)) {
+                        let at = layout.bounds.get(name).map_or(Vec3::ZERO, |&(min, max)| (min + max) * 0.5);
+                        s.0.push((index, id, r.pose.transform_point3(at).to_array()));
+                    }
                     // Drawn at its world body (loose_panel); the AUTHORED
                     // flight only without one: carried along, pushed outward
                     // and up.

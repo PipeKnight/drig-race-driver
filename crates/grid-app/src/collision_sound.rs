@@ -209,6 +209,7 @@ pub(crate) fn install_systems(
     })
     .insert_resource(PendingSource(Some(source)))
     .init_resource::<GlassBreaks>()
+    .init_resource::<PartSeparations>()
     .add_systems(Startup, start)
     .add_systems(FixedUpdate, tick.after(super::drive_tick))
     .add_systems(Update, (audibility, replayed.after(super::replay::control), release_shots).in_set(super::engine_sound::Hear));
@@ -249,6 +250,11 @@ struct PendingSource(Option<CollisionSource>);
 #[derive(Resource, Default)]
 pub(crate) struct GlassBreaks(pub(crate) Vec<(usize, usize, bool)>);
 
+/// Parts that came off since the last tick, as (car, original part id, the
+/// part's world centre): the damage code's separation callback 43D850.
+#[derive(Resource, Default)]
+pub(crate) struct PartSeparations(pub(crate) Vec<(usize, u32, [f32; 3])>);
+
 fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets: ResMut<Assets<CollisionSource>>) {
     if let Some(source) = pending.0.take() {
         // ONCE: the decoder never ends; LOOP's rodio `repeat_infinite` would
@@ -267,6 +273,7 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 pub(crate) fn tick(
     mut sound: ResMut<CollisionSound>,
     mut glass: ResMut<GlassBreaks>,
+    mut separations: ResMut<PartSeparations>,
     driving: Res<super::Driving>,
     listening: super::engine_sound::Listening,
     mut pending: Option<ResMut<super::replay::PendingShots>>,
@@ -367,6 +374,10 @@ pub(crate) fn tick(
         for &(_, window, smashed) in glass.0.iter().filter(|(car, ..)| *car == k) {
             sound.listener.glass(&car, window, smashed, &mut plays);
         }
+        // 43D850 → 43BB10: parts that came off.
+        for &(_, id, position) in separations.0.iter().filter(|(car, ..)| *car == k) {
+            sound.listener.separation(&car, id, position, &mut plays);
+        }
         priorities.resize(plays.len(), car_priority);
         // 458780 after the step: the scrape loop's level, pitch and place.
         if let Some(voice) = sound.listener.scrape_frame(k, &car)
@@ -465,6 +476,7 @@ pub(crate) fn tick(
         }
     }
     glass.0.clear();
+    separations.0.clear();
 }
 
 /// A replay's collision one-shots: those of the frames crossed forward this
