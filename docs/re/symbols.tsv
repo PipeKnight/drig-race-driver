@@ -1196,6 +1196,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005C3790		func	not ported	docs/RACE_HUD.md:468		[D]		(+0x3c), WR through 0x5C3790 against its WR lap (+0x38), which posts `NewWorldRecordMessage`
 0x005C3890	WorldRecord	func	crates/grid-app/src/race_hud.rs:368 grid-app::race_hud::WorldRecord	docs/RACE_HUD.md:467 ; docs/re/ACHIEVEMENTS_RE.md:38	F777	[D]	vehicle_grade_id lap_record_check	grade (0x5C3890 [D]), or the lap that beat that row earlier this
 0x005C42C0	achievement_manager_ctor	func		docs/re/ACHIEVEMENTS_RE.md:16		[D]		Builds the achievement object (0x108 bytes), kept at app+0x2280.
+0x005C4520	achievement_lap_completed	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		listener vf1: called by line_crossing 0x912170 on every lap the human completes [D]
 0x005C47B0	event_end_achievements	func		docs/re/ACHIEVEMENTS_RE.md:37		[D]		When an event ends. Gentleman Driver (index 0x23): the event was won a
 0x005C5000		label	not ported	docs/AI_CHOREOGRAPHER_PORT.md:68				inside 0x005C47B0; | Catch-up (catchup.xml, 0x90A000–0x917000, race manager 0x5C5000) | Engine torque factor per AI from its gap to the player, clamped 0.1–2.0, written to engi...
 0x005C54D0	stage_drift_gp_pair	func	crates/grid-app/src/race_start/drift_stage.rs grid-app::race_start::drift_stage::prepare	docs/FRONT_END_FLOW.md:914	F1367	[D]		Selects type 5 and places the local player and matching loaded rival in slots 0 and 1.
@@ -1218,6 +1219,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005C8A10	world_colour_nodes_and_particle_compose	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:458 ; docs/GRAPHICS_AUDIT.md:133 ; docs/TRACK_LOD.md:411		[D]		before main colour-target setup, then world-colour traversal `0x5C8A10`.
 0x005C8F1A		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:470				inside 0x005C8A10; car-glass classifier. In `0x5C8A10`, exact compose calls at `0x5C8F1A` and `0x5C8FAA`
 0x005C8FAA		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:470				inside 0x005C8A10; car-glass classifier. In `0x5C8A10`, exact compose calls at `0x5C8F1A` and `0x5C8FAA`
+0x005CBD40	car_race_progress_capped	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		laps completed plus lap fraction of a car, capped at the event laps (read by You Again?/Sunday Drivers) [D]
+0x005CBDE0	lap_lead_min_max	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		min or max over the other cars of the player progress minus theirs (You Again? max over unfinished cars, Sunday Drivers min over all) [D]
 0x005CC2B0	app_main_loop	func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:40		[V]		| 0x005CC2B0 | `app_main_loop` | Main loop. |
 0x005CC6D0	csm_plugin_init	func	not ported	docs/CAR_LOD.md:84 ; docs/SUN_SHADOWS.md:7	F652	[O]		[O] The original's CSM plugin (`CMR6PluginCSMShadows`, init 0x5CC6D0) renders **three depth maps** (`depthMap0..2`, CSM +0x638/+0x63C/+0x640), all of one siz...
 0x005CC951		label	not ported	docs/SUN_SHADOWS.md:44				inside 0x005CC6D0; Defaults for all four entries: 0x5B4990 (called four times from the plugin init, loop at 0x5CC951). Then 0x5B4620 rewrites mode 1, 0x5B4720 mode 2, 0x5B4860 ...
@@ -1230,9 +1233,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005CFB30	entity_manager_load	func	not ported	docs/BODY_SLEEPING.md:182	F548	[D]		not a function entry in the master analysis; +0x640 is the entity buffer its load method **5CFB30** (slot 4) allocates. So parking runs in
 0x005D0000		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:372				not a function entry in the master analysis; The setter's caller was not found in 0x401000–0x40C000 or 0x5B0000–0x5D0000.
 0x005D0BE0		func	not ported	docs/RACE_HUD.md:467		[D]		through 0x5D0BE0) checks each completed lap in 0x5C3890: PB through 0x5C36C0 against its PB lap
-0x005D0EF0	race_achievement_tick	func	crates/grid-app/src/achievements/race.rs:54 grid-app::achievements::race::HARD_CHARGER_GRID	docs/re/ACHIEVEMENTS_RE.md:35		[D]		Per race tick. Back To Front: the gear is reverse (gear index 9) when 
+0x005D0EF0	race_achievement_tick	func	crates/grid-app/src/achievements/race.rs:54 grid-app::achievements::race::HARD_CHARGER_GRID	docs/re/ACHIEVEMENTS_RE.md:35 ; docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		Back To Front: the gear is reverse (gear index 9) when  ; also race_achievement_finish ; listener vf2, not a per-tick check: called at the human's last line crossing (0x912170, not Le Mans) and at time-limit expiry (0x90E1B0): Back To Front, Flashback & Win 0x2C, 0x32, Hard Charger 0x24, Spin & Win 0x0C, Sunday Drivers 0x2E [D]
 0x005D1A60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:38				| 0x005D1A60 | `app_exit_message_handler` | Handles the exit message and ends the main loop. |
-0x005D4200		func	crates/grid-app/src/achievements/race.rs:509 grid-app::achievements::race (in field)	docs/DEMOLITION_DERBY.md:47 ; docs/ACHIEVEMENTS.md:134 ; docs/FIDELITY_BACKLOG.md:127		[V]		0x64E130 (its only caller is the award routine 0x5D4200): at least
+0x005D4200	achievement_periodic_check	func	crates/grid-app/src/achievements/race.rs:509 grid-app::achievements::race (in field)	docs/DEMOLITION_DERBY.md:47 ; docs/ACHIEVEMENTS.md:134 ; docs/FIDELITY_BACKLOG.md:127 ; docs/re/ACHIEVEMENTS_RE.md	F1437	[V]		0x64E130 (its only caller is the award routine 0x5D4200): at least ; achievement manager +0 vf1: distance, airtime, Car Wreck, Speed Demon, drift, You Again?, Keep Rolling, odometers, Road Block and others [D]
 0x005D5530	race_day_catch_up	func	crates/grid-app/src/event_menu.rs:601 grid-app::event_menu::AI_TOUGE ; crates/grid-tools/src/ai_pacing.rs:45 grid-tools::ai_pacing::race_day_catch_up	docs/AI_CHOREOGRAPHER_PORT.md:19	F439 G130	[V]	AI_TOUGE	Touge formats use the `_touge` catch-up configs (0x5D5530, F439).
 0x005D5F00	race_finish_achievements	func		docs/re/ACHIEVEMENTS_RE.md:36		[D]		At the player's finish. Index 0x5b counts won races with no contact fl
 0x005D7050		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:42				| 0x005D7050 | `app_shutdown` | Application shutdown; signals the task quit event. |
@@ -1250,6 +1253,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005E3330		func	not ported	docs/RACE_HUD.md:440				above, z − f.z·behind), target = (x, 10, z), up Y (lookAt 0x5E3330). Then it draws the track
 0x005E3FD0	vis_params_set_frustum	func	not ported	docs/TRACK_LOD.md		[O]		copies the frustum into vis params P+0x00
 0x005E4DD0		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:36				| 0x005E4DD0 | `bind_message` | Binds a message class to a handler. |
+0x005E62B0	race_event_laps	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		the event lap count (XOR-protected field +0x14) [D]
 0x005E7F30		func	not ported	docs/FRAME_STEPPING.md:24 ; docs/LAUNCH_AND_GRID_START.md:12 ; docs/CAR_MANAGER.md:21	F543 F280	[O]		Physics task `5E7F30` is one of the per-frame tasks. Task objects have a three-slot vtable, and
 0x005E7F97		label	not ported	docs/CONTACT_GROUPS.md:13				inside 0x005E7F30; The registered car job uses `A0A290`, whose pointer occurs at method-table`D1543C`; no direct branch or literal occurrence of synchronous`A09A80` was found b...
 0x005E8980	read_profile_team_name	func	not ported	docs/FRONT_END_FLOW.md:293		[D]		`read_profile_team_name` (0x5E8980), which rejects an absent or empty `Player_TeamName`
@@ -1519,6 +1523,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0063E300		func	not ported	docs/LE_MANS.md:87				light, 0x63E300 → 0x90DE60) and gains dt per manager update; it freezes at
 0x0063E4E0		func	not ported	docs/RACE_RULES_RESEARCH.md:80 ; docs/RESET_AND_RESPAWN_RESEARCH.md:521				loaded flag +0x41 (called from 0x669700 at 0x669ECD); 0x7E4D80 frees it (from 0x63E4E0).
 0x0063E710		func	crates/grid-tools/src/hud_audio.rs:217 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:244				not a function entry in the master analysis; Start-light message state 0 / 1 (handler 0x63E710).
+0x0063E7C0	flashback_return_handler	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		on returning from a flashback: achievement_set_flag 0x5B81F0 (Flashback & Win) and flashback counter [app+0x22F0]+0xA0 += 1 [D]
 0x0063EBC0	replay_state_message_handler	func	crates/grid-app/src/replay.rs:405 grid-app::replay::request_terminal	docs/REPLAY.md:64 ; docs/FLASHBACK.md:86	F794 F780	[O]	request_terminal	last 10 s [D: 0xDB4FEC, read by StateInstantReplayRewind and 0x63EBC0],
 0x0063F320		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:41 ; docs/FLASHBACK.md:58	F795	[D]		state takes the current event (mode object 0x640020, vfunc +0x80 = 0x63F320) and its current
 0x0063FF70	car_set_livery_user_check	func	not ported	docs/TEAM_LIVERY.md:10	F798	[V]		[V] Three callers (0x63FF70, 0x649C60, 0x643460) read
@@ -1773,6 +1778,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006797F0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:58		[V]		not a function entry in the master analysis; Construction (race set-up 0x6797F0) [V]:
 0x006799EC		func	not ported	docs/RACE_RULES_RESEARCH.md:41				not a function entry in the master analysis; The race manager sits at +0xF8 of the 0xF370-byte object built at 0x6799EC (constructor 0x911C90).
 0x00679BE1		func	not ported	docs/FLASHBACK.md:279	F794	[D]		not a function entry in the master analysis; (registered at 0x679BE1 through 0x685990, and called by the race set-up 0x669700 at 0x669FD4),
+0x0067A1D0	create_car_monitor	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		allocates the Car Monitor (0x9E9E80) and stores it at app+0x2190 [D]
 0x0067A281		func	not ported	docs/REPLAY.md:220 ; docs/SPEECH_AUDIO_RESEARCH.md:195		[I]		not a function entry in the master analysis; argument; its only caller speech_new 0x466BA0 (at 0x466CCC) is called at 0x67A281 and
 0x0067A297		func	not ported	docs/REPLAY.md:221				not a function entry in the master analysis; 0x67A297 with `[esi+0x21DC]+0x1C`, so the role is `[[x+0x21DC]+0x1C]+0x24`. Its writer was not
 0x0067A507		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:506				not a function entry in the master analysis; Construction.** Ctor 0x7E6160 (size 0x54), called at 0x67A507 in the race set-up
@@ -3171,7 +3177,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00908A20		func	crates/grid-app/src/reverb_sound.rs:153 grid-app::reverb_sound::track ; crates/grid-tools/src/reverb.rs:8 grid-tools::reverb	docs/AUDIO_RESEARCH.md:2500				not a function entry in the master analysis; Every frame: the player's car against the boxes (0x9139C0, 0x908A20), then the camera's
 0x00908C60	split	func	crates/grid-tools/src/virtual_race.rs:309 grid-tools::virtual_race::split			[I]		Split `i`, 0 for a split not recorded [I 0x908C60].
 0x00908CF0	order	func	crates/grid-tools/src/race.rs:529 grid-tools::race::order	docs/LE_MANS.md:102 ; docs/RACE_RULES_RESEARCH.md:72	F308	[V]		unfinished cars rank by race progress [V 0x908cf0];
-0x00908EC0	race_entry_of_vehicle	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		manager entry (+0x68+i*0xC08) whose +0x78 is the vehicle
+0x00908EC0	race_entry_of_vehicle	func	not ported	docs/AI_RULES_RE_2026_12.md ; docs/re/ACHIEVEMENTS_RE.md	F1435	[V]		manager entry (+0x68+i*0xC08) whose +0x78 is the vehicle ; vf+8 position, vf+0x14 laps completed (achievement checks) [D]
 0x00908F20		func	not ported	docs/RACE_RULES_RESEARCH.md:191		[V]		(0x908F20(0) = the car whose position is 0) is within 20 m of the line.
 0x00908F90	tracker_set_race_listener	func	not ported (achievements/race.rs runs the checks)	docs/LE_MANS.md:116	F1347	[D]		Writes tracker+0xF1E4 = the race listener (app+0x2280 + 8, achievement manager); caller 0x67AB33.
 0x00909000		func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md:725				not a function entry in the master analysis; `local/ai-choreographer/decomp/c1` (0x401000–0x40C000 and 0x909000–0x90C000: event,
@@ -3457,6 +3463,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00986930	crowd_path_rewind_first_pose	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1077		[A]		time and cursors via 0x00955060 and 0x00986930. The update at 0x00760820 advances
 0x00986960		func	crates/grid-app/src/crowd_billboards.rs:1263 grid-app::crowd_billboards (in new)					0x769D50 copies up to 100 keys on each channel before 0x986960 sorts them.
 0x00986990		func	crates/grid-app/src/crowd_preview.rs:146 grid-app::crowd_preview (in one)					0x986990 packs width in low half and height in high half; finite positive
+0x00988B30	spin_detector_update	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		car monitor +0x130: arms at yaw rate >= 2pi/(1.5T) (T=3 s), counts a spin when the yaw since arming exceeds 5.340708 rad within 1.5T; a reversal disarms [D]
 0x00988F10	vehicle_owner_description	func	not ported	docs/TRACK_ENVIRONMENT.md	G356	[D]		Returns per-car owner+44C description link, not singleton manager.
 0x00989490		func	not ported	docs/DEFORMATION_CONSTRUCTION.md:7 ; docs/DEFORMATION_GRID.md:65 ; docs/DEFORMATION_LAYOUT.md:3				[DEFORMATION_LAYOUT.md](DEFORMATION_LAYOUT.md) Supplied-bounds deformation layout — The independent Rust `deformation_layout` module reproduces complete orig...
 0x00989A00		func	not ported	docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:126				4. Stiffness comes from 989A00 using O's grid at the O-local point. If it is
@@ -3560,7 +3567,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0099A580		func	crates/grid-tools/src/damage_audio.rs:52 grid-tools::damage_audio	docs/AUDIO_RESEARCH.md:1602				99A580(i): the suspension damage levels (vehicle +0xCE18).
 0x0099A5C0		func	crates/grid-tools/src/damage_audio.rs:54 grid-tools::damage_audio	docs/AUDIO_RESEARCH.md:1602				99A5C0(i): the brake damage levels (vehicle +0xCE28).
 0x0099A5E0		func	not ported	docs/SOURCE_DAMAGE_REGIONS.md:5				The original `99A5E0` loader and binary-document/accessor dispatch establish the mapping for gearbox, driveshaft, turbo, radiator and exhaust. Source center ...
-0x0099A720		func	crates/grid-tools/src/speech.rs:1369 grid-tools::speech	docs/DEMOLITION_DERBY.md:47 ; docs/SPEECH_AUDIO_RESEARCH.md:391		[I]		Terminally damaged: the damage status (+0x444, vehicle +0xD234) is not 7 (0x99A720).
+0x0099A720		func	crates/grid-tools/src/speech.rs:1369 grid-tools::speech	docs/DEMOLITION_DERBY.md:47 ; docs/SPEECH_AUDIO_RESEARCH.md:391 ; docs/re/ACHIEVEMENTS_RE.md	F1437	[I]		Terminally damaged: the damage status (+0x444, vehicle +0xD234) is not 7 (0x99A720). ; vehicle damage status +0x444 != 7 (terminal); gates Car Wreck in 0x5D4200 [D]
 0x0099B150	rm_set_full_physics_budget	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		9 when > 12 cars and owner+0x80 != 3, else 40
 0x0099B1C0	rm_profile_speed	func	not ported	docs/AI_RULES_RE_2026_12.md	F1435	[V]		lerp(slow, full byte, perf) helper
 0x0099B6D0		func	not ported	docs/RACE_HUD.md:403		[D]		slower profile [D 0x99B6D0; V 13 classes]. Speed = byte × scale [I: m/s].
@@ -3590,7 +3597,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0099DE70	simple_font_ctor	func	crates/grid-formats/src/interior.rs:182 grid-formats::interior::SimpleFont ; crates/grid-app/src/dash.rs:65 grid-app::dash				SimpleFont	Character → glyph (0x99DE70's table; anything else is glyph 0). | note: zeroes the 256-entry translate table [D]
 0x0099DEE0	simple_font_blit	func	not ported					note: copies 32x32 glyph blocks into the readout texture, R/B swap; unknown char -> glyph 0 [D]
 0x0099E020	simple_font_translate	func	not ported					note: table[translate[i]] = i [D]
-0x0099EBB0		func	crates/grid-tools/src/speech.rs:1472 grid-tools::speech::ai_total_percent	docs/SPEECH_AUDIO_RESEARCH.md:498	F611	[O]		0x424650 for a car other than the player's: 0x99EBB0 (the RMS lattice displacement over the
+0x0099E460	car_monitor_record_write	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		replay/flashback recordable write of the car monitor (frame monitor+0xC) [D]
+0x0099E990	car_monitor_flashback_apply	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		restores distance, top speed, airtime, rolls, spin tracker and contact byte +0x154 of the car monitor; not the terminal-damage count +0x98 [D]
+0x0099EBB0		func	crates/grid-tools/src/speech.rs:1472 grid-tools::speech::ai_total_percent	docs/SPEECH_AUDIO_RESEARCH.md:498 ; docs/re/ACHIEVEMENTS_RE.md	F611	[O]		0x424650 for a car other than the player's: 0x99EBB0 (the RMS lattice displacement over the ; lattice deformation 0..1 that Car Wreck compares with terminalDamageAchievement 0.25 (strict) [D]
 0x0099ED10		func	crates/grid-tools/src/speech.rs:1411 grid-tools::speech					The body-side terms of 0x424650 in the order 0x99EEB0, 0x99ED10, 0x99F1F0, 0x99F050
 0x0099EEB0		func	crates/grid-tools/src/speech.rs:1411 grid-tools::speech					The body-side terms of 0x424650 in the order 0x99EEB0, 0x99ED10, 0x99F1F0, 0x99F050
 0x0099F050		func	crates/grid-tools/src/speech.rs:1411 grid-tools::speech					The body-side terms of 0x424650 in the order 0x99EEB0, 0x99ED10, 0x99F1F0, 0x99F050
@@ -3815,6 +3824,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009E9B03		label	not ported	docs/AUDIO_RESEARCH.md:961				inside 0x009E99B0; 4109F0, 9E9B03..9E9BF8, 435EA0; `CollisionInfos.bin`. GRID was not launched.
 0x009E9B06		label	not ported	docs/AUDIO_RESEARCH.md:977		[O]		inside 0x009E99B0; [O] The window parts are 0x4E..0x53 (the damage code tests 0x4F..0x53 for state 2 at 9E9B06).
 0x009E9DE0	digital_display_init	func	not ported	docs/COCKPIT.md:271				Digital readouts (0x9E9DE0, 0x99DAC0, 0x9D07F0): | note: two simple_font_text textures, set_int(0) twice [D]
+0x009E9E80	car_monitor_ctor	func	not ported	docs/re/ACHIEVEMENTS_RE.md	F1437	[D]		Car Monitor (vtables 0xD17A08, 0xD14ED0, 0xD14E80 at +0xC): per-race player statistics for achievements and speech [D]
 0x009EA4F0		func	not ported	docs/DEFORMATION_PUBLICATION.md:13 ; docs/SOURCE_DEFORMATION_READER.md:25				The original probe invokes whole A03220 with its real A03030,9EA4F0,9D1A90,9D1820 and other reached helpers. Stable setup/no pending rebuild prevents A01960 ...
 0x009EA6E0		func	not ported	docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:52 ; docs/DEFORMATION_GRID.md:70 ; docs/DEFORMATION_SYNCHRONIZATION.md:69		[V]		[IMPACT_PRODUCER.md](IMPACT_PRODUCER.md) Whole collision producer — The complete original `9EA6E0` routine and an independent Rust generation/body/solver/res...
 0x009EA6F6		label	not ported	docs/IMPACT_RESPONSE.md:28				inside 0x009EA6E0; `tools/probe_impact_response.c` maps the hash-checked private analysis image, executes the real producer prologue, and stops on an own-thread hardware execut...
@@ -3920,7 +3930,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00A04660		func	not ported	docs/CAR_LOD.md:39		[O]		The real work happens in the call 0x608940 -> 0x5FD310 -> 0xA04660 -> 0x9F42A0. 0x5FD310 passes the active CameraPlugin camera (FOV in radians at `+0x50`, co...
 0x00A04D40	vehicle_lights_set_one	func	not ported					note: car i light state; i == 0 also sets the cockpit backlight [D]
 0x00A04DB0	interior_feed_displays	func	crates/grid-app/src/dash.rs:88 grid-app::dash::Values	docs/COCKPIT.md:263	F630	[D]	Values	0xA04DB0). Presentation only: materials and part poses, never the | note: feeds value lists: tach car+0x17A4*dash+0x18, speed 0xA7DDD0(car+0x1648), drift, gear car+0x196C, boost dash+0x1C, damages [D]
-0x00A053F0		func	not ported	docs/VEHICLE_UPDATE.md:18				Do not translate Ghidra's spurious float10 return/stack variables directly into Rust. Instruction inspection is required to recover real arguments and operat...
+0x00A053F0	car_monitor_update	func	not ported	docs/VEHICLE_UPDATE.md:18 ; docs/re/ACHIEVEMENTS_RE.md	F1437			Do not translate Ghidra's spurious float10 return/stack variables directly into Rust. Instruction inspection is required to recover real arguments and operat... ; car monitor per-frame update: distance +0x60, top speed +0x70, airtime +0xF8, rolls +0x124, slip flag, spin detector, terminal-damage transitions +0x98 [D]
 0x00A06050		func	not ported	docs/CONTACT_PREPARATION.md:3 ; docs/CONTACT_REDUCTION.md:3 ; docs/DEFORMATION_GRID.md:72				Aligned `local/behavior/callback-callers-20261009.json` establishes A064A0's cdecl7arguments: linked owner, contact-pointer array, signed count, supplied sca...
 0x00A064A0		func	not ported	docs/DEFORMATION_GRID.md:132 ; docs/CAR_TO_CAR_DEFORMATION_RESEARCH.md:22 ; docs/COLLISION_CALLBACK.md:5	F258 F151			Bulk (`+41C`, A064A0)** also runs once per side. Each side reverses the
 0x00A06505		label	not ported	docs/CONTACT_PREPARATION.md:7				inside 0x00A064A0; `local/behavior/live-preparation-20261009-01/capture.json`, SHA-256 `01494826897ba2d55f618fcaf51ddf1863085438112a8eb9f0941511c2d976a6`, retains six whole A06...

@@ -141,7 +141,9 @@ mechanism that runs in every player race, on every track, layout, car and discip
 Wins count where First Win! counts: classified circuit races in Race Day and GRID World.
 Scripted and autopilot races unlock nothing and add no distance, unless
 `GRID_ACHIEVEMENTS_CHECK=1` is set; that check unlocks locally only and never reports to
-RecompLauncher. A Flashback does not undo a contact, a spin or distance already driven.
+RecompLauncher. In DRIG a Flashback does not undo a contact, a spin or distance already
+driven. The original rewinds all three with the rest of its car monitor (docs/re/ACHIEVEMENTS_RE.md,
+"The car monitor"); backlog row 368 tracks the difference.
 
 The thresholds come from the original game configuration where it has them (500, 1000 and
 750 miles, 1.0 s in the air, 20 rolls, 200 mph, a 50x combo, a 5 s drift, a pile-up of more

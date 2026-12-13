@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1437](log/F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
 | [F1436](log/F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
 | [F1435](log/F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
 | [F1434](log/F1434.md) | 2026-12-13 | Row 286: the island focus freeze (B24EF0) runs in every race |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1380](log/F1380.md) | 2026-12-12 | Live capture of AI rows 2, 10, 12 and 15 compared with the port |
 | [F1379](log/F1379.md) | 2026-12-12 | Post-race stats lighting zone and funky camera timing (row 162) |
 | [F1378](log/F1378.md) | 2026-12-12 | Replay audio heard from the live camera: silent stretch at every replay loop |
-| [F1377](log/F1377.md) | 2026-12-11 | Opponents no longer freeze while the warm-up outlasts the start hold |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
