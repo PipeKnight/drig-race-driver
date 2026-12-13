@@ -232,6 +232,9 @@ In collector offsets: `bonusObjWinPos` +0x88, `teammateNumber` +0x94, +0x98, `nu
 ### Adjacent (same branch, not asked)
 - `terminalDamageCount` (0x418360, +0xA0 = block +0x40) = history +0x54 (sum of past races'
   `[game+0x280]+0x98`, 0x60F950) + the current race's `[game+0x2190]+0x98`, every refresh [O].
+  `[game+0x2190]` is the car monitor (ctor 0x9E9E80); +0x98 counts the car's status word leaving 7
+  (0xA06034). The port counts the current race (SPEECH_AUDIO_RESEARCH §13); the history part is
+  FIDELITY_BACKLOG row 311.
 - `teamToBeatNum` (0x419040, +0xA4 = block +0x44): offers of kind 1/2 with objective class 2 (beat
   rival), the `team` row's `id`; else 0 [O, decompile only].
 

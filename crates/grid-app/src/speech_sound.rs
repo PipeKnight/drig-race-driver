@@ -47,6 +47,8 @@ pub(crate) struct SpeechSound {
     identities: Identities,
     /// The career race's values (§19).
     career: Option<speech::CareerRace>,
+    /// The player car's carsetup `openCockpit` (`speech::open_cockpit`).
+    open_cockpit: bool,
     commands: Sender<Command>,
     /// Codriver and 3DSpeech levels in dB.
     group_db: Arc<[AtomicU32; 2]>,
@@ -181,6 +183,7 @@ pub(crate) fn audio_name(profile: &crate::settings::Settings) -> Option<&str> {
 }
 
 /// Loads the rules from `root`; without them the race runs silent of speech.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install(
     app: &mut App,
     root: PathBuf,
@@ -189,6 +192,7 @@ pub(crate) fn install(
     identities: Identities,
     audio_name: Option<&str>,
     career: Option<speech::CareerRace>,
+    open_cockpit: bool,
 ) -> Result<(), String> {
     let rules = Arc::new(Rules::load(&root)?);
     app.add_audio_source::<SpeechSource>();
@@ -224,6 +228,7 @@ pub(crate) fn install(
         player_slot,
         identities,
         career,
+        open_cockpit,
         commands,
         group_db,
         ends: 0.,
@@ -345,7 +350,7 @@ fn view(
             .filter(|c| c.state == grid_tools::loose_parts::State::Detached)
             .filter_map(|c| speech::part_id(c.part))
             .collect(),
-        // [I] Car description byte +0xD4 is not traced to a port field.
+        // Set by the caller from the player car's carsetup (`speech::open_cockpit`).
         open_cockpit: false,
         status_changes: Vec::new(),
         ai_events: Vec::new(),
@@ -420,6 +425,7 @@ fn tick(
             derby: derby.is_some(),
         };
         let Some(mut v) = view(&driving, listening.trial.as_deref(), kind, sound.player_slot, &sound.identities, sound.career.as_ref()) else { return };
+        v.open_cockpit = sound.open_cockpit;
         // 0x438C10 copies the player's drift scorer (car 0) into its record (0x4390F7).
         v.drift = drift.as_ref().and_then(|d| d.entries.first()).map(|e| (e.scorer.rating as i32, e.scorer.combo_failed));
         // The choreographer's messages since the last speech frame (several ticks can pass).

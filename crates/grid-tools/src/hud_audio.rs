@@ -467,8 +467,11 @@ impl Player {
 
     /// Port: end every looped voice (bank flag 0x10) at once, in any slot,
     /// when the scene that started them is over; one-shots play out. The
-    /// original's per-voice stop-on-state-change flag (Play's second
-    /// argument, +0x770) has no reader found yet. Returns the voices stopped.
+    /// original's per-voice stop flag (Play's second argument, +0x770) is
+    /// read by 0x4200C0, which stops the flagged voices when the race intro
+    /// hands over to the cameras (0x420280) and at `BeginStartLightSequence`
+    /// (0x424B90); no ported sound sets it (AUDIO_RESEARCH §51). Returns the
+    /// voices stopped.
     pub fn stop_looped(&mut self) -> usize {
         let bank = &self.bank;
         let mut stopped = 0;

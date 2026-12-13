@@ -589,13 +589,30 @@ registered, including the ones that stay constant. An unregistered name would re
 - Restart Race re-enables a collector that terminal damage disabled. Whether the original's load
   handler runs on a restart is not established (§5); without it, speech would stay silent after
   restarting a wrecked car.
-- `isPlayerCarOpenCockpit` (car description +0xD4) is not traced to a port field and reads 0.
+- `isPlayerCarOpenCockpit` [O static]: block +0xB72C is copied at 0x452A07 (0x451A20) from the
+  player car description's byte +0xD4, cleared at 0x465EC1 and read by the getter 0x418E70. The
+  description is built by 0x41E1A0 (`ret 0x48`), whose last argument becomes +0xD4 (0x41E26B); the
+  carsetup readers 0x41E2E0 and 0x4264B0 pass `stricmp(openCockpit, "true") == 0`. Nine of the 45
+  `audio/carsetup.bin` cars are open (b05, b06, c65, cre, df3, fmj, lc7, r10, tch). The only rule
+  that reads it is `carDamLossBumper` (`isPlayerCarOpenCockpit` == 0, `lossBumper` == 1), so open
+  cars have no bumper-loss line. Port: `speech::open_cockpit` reads the player car's carsetup row
+  when the race audio is installed.
 
 **Not available outside the career or without a profile.**
 - `bonusObjWinPos`, `driverChampWinPos`, `1_2Finish`, `hasNoDamageObj`, `anyDamageIndOn` and the
   test-drive targets.
-- `terminalDamageCount` (profile) is 0, so `terminalDamRestart` and `terminalDamNoRestart`
-  (count > 1) do not play.
+- `terminalDamageCount` (block +0x40, getter 0x418360) [O static] is set at 0x451DD7 on every
+  refresh in every mode: the profile history's count (`[game+0x22F0]`+0x54, past races) plus this
+  race's car monitor `[game+0x2190]`+0x98. The car monitor (ctor 0x9E9E80, vtable 0xD17A08) is made
+  once by the race-world set-up 0x6791F0 (0x67A1E0, the only writer of +0x2190); its ctor zeroes
+  +0x94 and +0x98. Its update 0xA053F0 sets `al` = the car's status word +0xD234 != 7 and, when
+  `al` is set and +0x94 is clear, adds 1 to +0x98 (0xA06034); then +0x94 = `al`. So it counts each
+  departure from 7, and a flashback keeps the count: a second wreck in a race gives count 2, which
+  `terminalDamRestart` / `terminalDamNoRestart` (`terminalDam` == 1, count > 1, once a race) need.
+  [I] The car is taken as the player's, and whether Restart Race builds a new monitor is not
+  established. Port: the collector counts the player's departures from 7 every frame, enabled or
+  not, keeps the count through flashbacks and starts again on a restart; the history part is 0
+  (FIDELITY_BACKLOG row 311).
 - `newPersonalBest` and `newWorldRecord` (broadcast messages) have no sender in the port.
 
 ## 14. The port, part 2 step 3: accidents and AI events
@@ -628,7 +645,11 @@ registered, including the ones that stay constant. An unregistered name would re
 - `AInDistance` = the entry's lap fraction (vf 0x3C → 0x417860);
 - `AInTermDam` = its status is not 7.
 
-`AInForcedRetire` from race state +0x2E64 == 2 is not ported [I: no writer of state 2 is traced].
+`AInForcedRetire` from race state +0x2E64 == 2 is not ported. [O static] A scan of every
+`[reg+0x2E64]` displacement in the image finds stores of 3 (0x404827, StateRetireRace::enter
+0x585E32, 0x6DBE97, wheel_command 0x828AD3), 1 (0x59AC7C, 0x59AD27) and 0 (0x65B440, 0xA0C7A6, the
+initialiser 0x9DDF72) and no store of 2; 0x59AAC0 (0x59AB2A) is the only other reader of 2. [I] A
+store through a computed address is not excluded, so the line may be dead in the original.
 
 **Messages [O] (§9, §10).**
 - `TerminalDamageMessage`: the app sends one when a car's status word (+0xD234) leaves 7. The

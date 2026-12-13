@@ -102,6 +102,13 @@ pub(crate) fn install_race_audio(
                     c.points = profile.points.clone().unwrap_or_default();
                     c
                 }),
+                // Model 0 is the player's (`Field`).
+                field.models.first().is_some_and(|car| {
+                    grid_tools::speech::open_cockpit(root, car).unwrap_or_else(|error| {
+                        warn!("Open cockpit flag unavailable; closed assumed: {error}");
+                        false
+                    })
+                }),
             )
         {
             warn!("Speech unavailable; driving continues: {error}");

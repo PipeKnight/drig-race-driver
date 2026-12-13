@@ -387,6 +387,16 @@ pub struct Speech {
     pub pa: bool,
 }
 
+/// `isPlayerCarOpenCockpit` [O static]: speech block +0xB72C is copied at 0x452A07 (0x451A20)
+/// from the player car's description byte +0xD4. The car description is built by 0x41E1A0, whose
+/// last argument (+0xD4, 0x41E26B) the carsetup readers 0x41E2E0 and 0x4264B0 set to
+/// `stricmp(openCockpit, "true") == 0` (docs/SPEECH_AUDIO_RESEARCH.md §13).
+pub fn open_cockpit(root: &Path, car: &crate::car::Car) -> Result<bool, String> {
+    let bytes = grid_formats::game_fs::read(root.join("audio/carsetup.bin")).map_err(|e| format!("audio/carsetup.bin: {e}"))?;
+    let setup = grid_formats::audio_car_setup::read(&bytes, car.stem()).map_err(|e| format!("carsetup: {e:?}"))?;
+    Ok(setup.open_cockpit)
+}
+
 /// `audio/audioEventSpeech.bin` (0x45C5C0).
 #[derive(Clone, Debug, Default)]
 pub struct Bank {
@@ -1565,7 +1575,8 @@ pub struct RaceView {
     pub drift: Option<(i32, bool)>,
     /// Part ids ([`part_id`]) the player's car lost this frame (0x9FF4F0 → 0x417D60).
     pub parts_lost: Vec<u32>,
-    /// Car description byte +0xD4 (`isPlayerCarOpenCockpit`), read before the race.
+    /// Car description byte +0xD4 (`isPlayerCarOpenCockpit`), read before the race: the player
+    /// car's carsetup `openCockpit` ([`open_cockpit`]).
     pub open_cockpit: bool,
     /// `TerminalDamageMessage`s of this frame (0x9E64E0 → 0x417C10): the entry and its new
     /// damage status.
@@ -1773,6 +1784,12 @@ pub struct Collector {
     /// Race history `numRaceWins`, `numEventWins` (0x418DA0, 0x418DB0).
     race_wins: Option<u32>,
     event_wins: Option<u32>,
+    /// The race's car monitor (`[game+0x2190]`, 0x9E9E80): the times the player's status word
+    /// left 7 (+0x98) and last frame's "not 7" (+0x94).
+    terminal_count: u32,
+    terminal_edge: bool,
+    /// Block +0x40 `terminalDamageCount` (0x418360).
+    terminal_damage_count: u32,
     /// +0xB720 `playerVehicleID`.
     player_id: u32,
     slots: [Slot; AI_SLOTS],
@@ -1875,6 +1892,9 @@ impl Default for Collector {
             damage_indicator: false,
             race_wins: None,
             event_wins: None,
+            terminal_count: 0,
+            terminal_edge: false,
+            terminal_damage_count: 0,
             player_id: 0,
             slots: [Slot::default(); AI_SLOTS],
             ai_spin: false,
@@ -1911,6 +1931,11 @@ impl Collector {
     /// - `startAfterRestart` becomes 1 and stays (§5).
     pub fn restart(&mut self) {
         self.reset(true);
+        // [I] The car monitor is made by the race-world set-up 0x6791F0 and reset by nothing
+        // else; whether a restart builds a new one is not established. The port starts the count
+        // again, as for a new race.
+        self.terminal_count = 0;
+        self.terminal_edge = false;
         // [I] The load handler 0x4391E0 enables the collector at a race set-up; whether a
         // restart runs it is not established (§5). The port enables it, or a terminal damage
         // would silence the speech for every later restart.
@@ -1954,6 +1979,7 @@ impl Collector {
         self.pace = 0.;
         self.track_laps = 0;
         self.running = 0;
+        self.terminal_damage_count = 0;
         self.player = Record::default();
         self.plus1 = Default::default();
         self.minus1 = Default::default();
@@ -2092,6 +2118,14 @@ impl Collector {
                 slot.events[k] = e.on;
             }
         }
+        // The car monitor's update (0xA053F0, 0xA06034) counts every frame, enabled or not, each
+        // time the player's status word leaves 7. [I] Its order against the collector is not
+        // established; the port counts first, so a block refresh on that frame sees the count.
+        let terminal = v.entries.get(v.player).is_some_and(|e| e.terminal);
+        if terminal && !self.terminal_edge {
+            self.terminal_count += 1;
+        }
+        self.terminal_edge = terminal;
         if self.enabled {
             self.frame(v, dt);
         }
@@ -2395,6 +2429,10 @@ impl Collector {
         self.damage_indicator = self.no_damage && v.damage_indicator;
         self.race_wins = c.and_then(|c| c.race_wins);
         self.event_wins = c.and_then(|c| c.event_wins);
+        // 0x451DD7, every refresh in every mode: the profile history's count (+0x54 of
+        // `[game+0x22F0]`, past races) plus this race's car monitor. [I] The port keeps no
+        // history of past races' terminal damage (FIDELITY_BACKLOG row 311), so it adds 0.
+        self.terminal_damage_count = self.terminal_count;
         if let Some(c) = c
             && c.final_race
             && !c.standing.is_empty()
@@ -2450,6 +2488,7 @@ impl Collector {
         // Part 2.
         let c = &self.copy;
         p.flag(TerminalDam, self.player.terminal);
+        p.set(TerminalDamageCount, self.terminal_damage_count as f32);
         p.set(BodyDam, self.body);
         p.set(FrontDam, self.sides[0]);
         p.set(RearDam, self.sides[1]);
@@ -3052,6 +3091,27 @@ mod tests {
         assert_eq!(c.update(&v, 0.1).get(Param::TerminalDam), 0.);
     }
 
+    /// `terminalDamageCount` follows the car monitor: a flashback keeps the count, so a second
+    /// wreck reaches the `terminalDamRestart` rule (count > 1); a restart starts again.
+    #[test]
+    fn terminal_damage_count_follows_the_car_monitor() {
+        let mut c = Collector::default();
+        let mut v = racing(0.5);
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 0.);
+        v.entries[0].terminal = true;
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 1.);
+        // Still wrecked: one count per departure from 7.
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 1.);
+        c.flashback();
+        v.entries[0].terminal = false;
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 1.);
+        v.entries[0].terminal = true;
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 2.);
+        c.restart();
+        v.entries[0].terminal = false;
+        assert_eq!(c.update(&v, 0.1).get(Param::TerminalDamageCount), 0.);
+    }
+
     #[test]
     fn pace_counts_moving_ai_cars() {
         let mut c = Collector::default();
@@ -3474,6 +3534,19 @@ mod tests {
         let played = lapping_lines(|t| if ((t / 10.) as u32).is_multiple_of(2) { 0.02 } else { -0.07 }, 120.);
         assert!(played.iter().any(|m| m == "lappedDriver"), "{played:?}");
         assert!(!played.iter().any(|m| m == "dontWorryCarAhead"), "{played:?}");
+    }
+
+    /// `isPlayerCarOpenCockpit`: the nine carsetup rows with `openCockpit="true"`, and a closed car.
+    #[test]
+    #[ignore = "requires the purchased GRID installation (GRID_GAME_ROOT)"]
+    fn purchased_open_cockpit_cars() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT");
+        let root = Path::new(&root);
+        for stem in ["b05", "b06", "c65", "cre", "df3", "fmj", "lc7", "r10", "tch"] {
+            let car = crate::car::Car::new(stem).unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_eq!(open_cockpit(root, &car), Ok(true), "{stem}");
+        }
+        assert_eq!(open_cockpit(root, &crate::car::Car::default()), Ok(false));
     }
 
     /// The purchased files: every parameter of the slice resolves and the documented quirks hold.
