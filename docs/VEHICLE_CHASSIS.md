@@ -81,7 +81,18 @@ The noise adds at most `amp · √2` to the up normal's X/Z before normalisation
 
 0.0305° is within the 0.032° bound above. On a 1080p frame with a 70° vertical field of view it is about one pixel at the edge of a mounted view.
 
-**Live evidence of the original.** None so far. The F470 captures (CM02, run C) write a row only when the physical pose changes. The pose stayed bit-identical through the first 1.23 s of the run (the start countdown), so there are no standing rows of car +0x10. It is open whether the original runs 9BE1E0 while the car is held at the start. The port ticks the car through the countdown, so its noise shows there. A check of the original needs a capture that samples car +0x10 on a timer, not on pose changes, while the car stands at the start, idles and revs. That needs the game in the foreground with macro input.
+**Live evidence of the original** (2026-12-13, Fnew-grid-tools-cpu-time-test-no-long-cf5c) [V]. `capture_grid_camera.py sample` read car +0x10 every 2 ms of wall time from the research copy, in the foreground with macro input, on Long Beach with the Viper. Analysis: `local/orig-cap/an160w.py` (steps deduplicated on the physical pose, tilt of the up row from the window's mean, and the residual after a centred 9-step mean, which removes slow suspension motion):
+
+| window | engine speed +0x1894 | speed | steps | tilt from mean, max / RMS | per-step max | residual max / RMS |
+|---|---|---|---|---|---|---|
+| standing, idle (3 s) | 74 | ≤0.006 m/s | 210 at 70/s | 0.0284° / 0.0143° | 0.0156° | 0.0232° / 0.0085° |
+| held in the start countdown, revving (6.9 s) | 105..657 | ≤0.025 m/s | 289 at 42/s | 0.0754° / 0.0221° | 0.0166° | 0.0225° / 0.0067° |
+| standing, idle after a stop (4.5 s) | 74 | ≤0.017 m/s | 332 at 74/s | 0.1705° / 0.0295° | 0.0169° | 0.0195° / 0.0069° |
+
+- The original runs 9BE1E0 while the car is held at the start: the pose and car +0x10 change on almost every step in the countdown, and the up row changes on 86–89 % of steps.
+- The tremble is the same at idle and while revving: the per-step and residual amplitudes do not grow with engine speed. Its spectrum has no peak; it is noise per physics step, not an engine frequency. This matches the noise-table source and confirms that no RPM-driven source exists.
+- The larger tilt from the mean while revving and after the stop is slow body motion (dominant 0.4–0.7 Hz): torque reaction and settling, not tremble.
+- The port matches: 0.0305° max and 0.0115° RMS at a standstill against the original's 0.0284° and 0.0143°.
 
 The original draws the car on the same frame. car_scene_update 0xA18460 calls model_frame 0x9AE3A0 for the car's scene node, so the body, the cockpit (`interiorRoot`) and the mounted cameras all carry this matrix. Since row 160 the app draws every car on `camera::drawn_frame` (model frame · T(−car +0x1630)), through `DrivingState::shown_pose`. With identity rows this is exactly the physics pose. The drawn body therefore also gets the acceleration lean and the suspension roll and pitch that row 66 listed as missing.
 

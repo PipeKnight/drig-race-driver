@@ -2,8 +2,10 @@
 
     python -I tools/capture_grid_camera.py scan SESSION.json CAR_HEX local/OUT.json
     python -I tools/capture_grid_camera.py capture SESSION.json SCAN.json SECONDS local/OUT.tsv
+    python -I tools/capture_grid_camera.py sample SESSION.json SCAN.json SECONDS PERIOD_MS local/OUT.tsv
 
-`scan` walks the committed private read-write memory (bounded to 512 MiB) for
+`scan` walks the committed private read-write memory (bounded to 1.5 GiB, read
+in 16 MiB chunks, twice: once for the objects, once for the entries) for
 in-race camera objects (Chase vtable 0xD00278, Mounted 0xD00008, Head
 0xD00140) whose target (+0x64, vtable 0xCFF640) points at the car CAR_HEX
 (target +8), then for each object at the view-manager entries that hold it
@@ -17,6 +19,15 @@ physical +0x1D0 (0x60: pose, angular and linear velocity), car +0x10 (0x40:
 the model-frame matrix of 0x9AE3A0; from header version CM02), and per view the
 record +0x00..+0x14F (orientation +0x0, eye +0x10, FOV +0x30) and the object
 +0x190 (heave) and +0x220..+0x23F (spin blend, held forward).
+
+`sample` (header CS01) writes one row every PERIOD_MS of wall time whether or
+not anything changed, for a car standing still, whose physical block may not
+change at all (F1376): QPC seconds, world +0x7C4 (8), car +0x10 (0x40), car
++0x1640 (16: speed +0x1648), car +0x1880 (0x20: torque factor +0x1888, engine
+speed +0x1894) and physical +0x1D0 (0x60), then per view of the scan (as in
+`capture`; a `#view` header line each) the record +0x00..+0x1AF: orientation
+quaternion +0x00, eye +0x10, FOV +0x30 and, for the head-cam, the body and head
+spring states +0x110..+0x1AF.
 
 The process is opened with PROCESS_QUERY_INFORMATION | PROCESS_VM_READ only
 (VirtualQueryEx needs the first), after the identity checks of
@@ -37,7 +48,8 @@ SHA = "b1da1b2d9469fb0c973dbaaad29b230c1567f212c54de849326f80b4aece34a6"
 VTABLES = {0xD00278: "chase", 0xD00008: "mounted", 0xD00140: "head"}
 FOV_OFFSET = {"chase": 0x118, "mounted": 0x110, "head": None}
 TARGET_VTABLE = 0xCFF640
-SCAN_LIMIT = 512 << 20
+SCAN_LIMIT = 1536 << 20
+CHUNK = 16 << 20
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.OpenProcess.restype = wt.HANDLE
@@ -106,6 +118,20 @@ def regions(h):
         addr = base + size
 
 
+def chunks(h, read):
+    """(address, bytes) of every scan region in pieces of at most CHUNK bytes,
+    each overlapping the next by 4 bytes so no aligned word is split."""
+    for base, size in regions(h):
+        at = base
+        while at < base + size:
+            n = min(CHUNK + 4, base + size - at)
+            try:
+                yield at, read(at, n)
+            except OSError:
+                pass
+            at += CHUNK
+
+
 def scan(session, car_hex, out):
     if "local" not in os.path.abspath(out).replace("\\", "/").split("/") or os.path.exists(out):
         sys.exit("output must be a new file under local/")
@@ -113,17 +139,13 @@ def scan(session, car_hex, out):
     read = reader(h)
     ptr = lambda a: struct.unpack("<I", read(a, 4))[0]
     f32 = lambda a: struct.unpack("<f", read(a, 4))[0]
-    objects, words = [], {}
-    for base, size in regions(h):
-        try:
-            data = read(base, size)
-        except OSError:
-            continue
-        for i in range(0, size - 3, 4):
+    objects = set()
+    for base, data in chunks(h, read):
+        for i in range(0, len(data) - 3, 4):
             w = struct.unpack_from("<I", data, i)[0]
             if w in VTABLES:
-                objects.append((base + i, VTABLES[w]))
-        words[base] = data
+                objects.add((base + i, VTABLES[w]))
+    objects = sorted(objects)
     if car_hex == "auto":
         # The car every in-race camera targets (CAR_HEX "auto": exactly one).
         cars = set()
@@ -139,23 +161,26 @@ def scan(session, car_hex, out):
         car = cars.pop()
     else:
         car = int(car_hex, 16)
-    views = []
+    mine = []
     for obj, kind in objects:
         try:
             target = ptr(obj + 0x64)
-            if not 0x10000 < target < 0x7FFE0000 or ptr(target) != TARGET_VTABLE or ptr(target + 8) != car:
-                continue
+            if 0x10000 < target < 0x7FFE0000 and ptr(target) == TARGET_VTABLE and ptr(target + 8) == car:
+                mine.append((obj, kind))
         except OSError:
             continue
-        needle = struct.pack("<I", obj)
-        entries = []
-        for base, data in words.items():
+    found = {obj: set() for obj, _ in mine}
+    for base, data in chunks(h, read):
+        for obj in found:
+            needle = struct.pack("<I", obj)
             at = data.find(needle)
             while at != -1:
                 if at % 4 == 0 and base + at != obj:
-                    entries.append(base + at)
+                    found[obj].add(base + at)
                 at = data.find(needle, at + 1)
-        for entry in entries:
+    views = []
+    for obj, kind in mine:
+        for entry in sorted(found[obj]):
             record = entry + 0x10
             try:
                 fov = f32(record + 0x30)
@@ -218,11 +243,51 @@ def capture(session, scan_path, seconds, out):
     print(json.dumps({"rows": rows, "views": len(views), "out": out}))
 
 
+def sample(session, scan_path, seconds, period_ms, out):
+    if "local" not in os.path.abspath(out).replace("\\", "/").split("/") or os.path.exists(out):
+        sys.exit("output must be a new file under local/")
+    if not 0.5 <= seconds <= 120 or not 0.5 <= period_ms <= 100:
+        sys.exit("0.5..120 s, 0.5..100 ms")
+    s, h = open_game(session)
+    read = reader(h)
+    ptr = lambda a: struct.unpack("<I", read(a, 4))[0]
+    sc = json.load(open(scan_path, encoding="utf-8"))
+    if sc["pid"] != s["Pid"]:
+        sys.exit("scan belongs to another process")
+    car, physical, world = (int(sc[k], 16) for k in ("car", "physical", "world"))
+    views = [(v["kind"], int(v["object"], 16), int(v["record"], 16)) for v in sc.get("views", []) if v["fov_match"] or v["kind"] == "head"]
+    wrapper = ptr(car + 0xDB0)
+    period = period_ms / 1000
+    start = time.perf_counter()
+    rows = 0
+    with open(out, "x", encoding="ascii") as f:
+        f.write(f"#CS01\tpid={s['Pid']}\tcar={car:x}\tphysical={physical:x}\tworld={world:x}\tperiod_ms={period_ms}\n")
+        for kind, obj, record in views:
+            f.write(f"#view\t{kind}\t{obj:x}\t{record:x}\n")
+        while rows < 250000:
+            due = start + rows * period
+            if due - start > seconds:
+                break
+            while time.perf_counter() < due:
+                pass
+            t = time.perf_counter()
+            if ptr(car + 0xDB0) != wrapper or ptr(wrapper + 8) != physical:
+                sys.exit("car ownership changed")
+            parts = [read(world + 0x7C4, 8), read(car + 0x10, 0x40), read(car + 0x1640, 16),
+                     read(car + 0x1880, 0x20), read(physical + 0x1D0, 0x60)]
+            parts += [read(record, 0x1B0) for _, _, record in views]
+            f.write(f"{t:.6f}\t" + "\t".join(x.hex() for x in parts) + "\n")
+            rows += 1
+    print(json.dumps({"rows": rows, "out": out}))
+
+
 def main():
     if len(sys.argv) == 5 and sys.argv[1] == "scan":
         scan(*sys.argv[2:])
     elif len(sys.argv) == 6 and sys.argv[1] == "capture":
         capture(sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5])
+    elif len(sys.argv) == 7 and sys.argv[1] == "sample":
+        sample(sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), sys.argv[6])
     else:
         sys.exit(__doc__)
 

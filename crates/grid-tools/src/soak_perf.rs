@@ -334,17 +334,25 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn process_cpu_time_advances_with_work() {
-        // Spin until the process's CPU time moves, not for a fixed wall time: on a loaded
-        // machine a thread can get less than one scheduler tick (15.6 ms) of CPU in 100 ms of
-        // wall time, and the old fixed window failed a gate that way (2026-12-13).
+        // Windows charges process CPU time in clock ticks (about 15.6 ms), and on a loaded
+        // machine this thread may get less than one tick in any fixed wall interval (at Idle
+        // priority beside a busy core, not even in 60 s), so a wall-time bound fails a correct
+        // counter. The claim is that the counter never goes back and advances while the
+        // process works: work until it moves. The bound is work, not time: 10_000 chunks of
+        // 100_000 dependent multiply-adds are about a second of CPU, dozens of ticks.
         let a = process_cpu_ms().unwrap();
-        let mut x = 0u64;
-        let start = std::time::Instant::now();
-        while process_cpu_ms().unwrap() <= a {
-            assert!(start.elapsed().as_secs() < 30, "process CPU time did not advance in 30 s");
+        let (mut x, mut last) = (0u64, a);
+        for _ in 0..10_000 {
+            if last > a {
+                return;
+            }
             for _ in 0..100_000 {
                 x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
             }
+            let now = process_cpu_ms().unwrap();
+            assert!(now >= last, "process CPU time went back from {last} to {now} ms");
+            last = now;
         }
+        assert!(last > a, "process CPU time stayed at {a} ms through about a second of work");
     }
 }
