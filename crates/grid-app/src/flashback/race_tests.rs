@@ -91,11 +91,17 @@ fn jump_in(app: &mut App) -> u64 {
     frame(app);
     keys(app).release(KeyCode::F12);
     assert!(matches!(flashback(app).stage, Stage::Flash { index: 0, .. }));
+    // Each frame runs at least one tick again (then stops at RUN_BUDGET of
+    // real time), so the ticks to run bound the frames; a frame count would
+    // depend on the machine's load.
+    let bound = flashback(app)
+        .pending
+        .map_or(0, |p| p.target.saturating_sub(p.base));
     let mut frames = 0;
     while flashback(app).restoring() {
         frame(app);
         frames += 1;
-        assert!(frames < 200);
+        assert!(frames <= bound, "{frames} frames for {bound} ticks to run again");
     }
     let r = replay(app);
     let target = r.stream.tick(r.stream.frames().end - 1);
