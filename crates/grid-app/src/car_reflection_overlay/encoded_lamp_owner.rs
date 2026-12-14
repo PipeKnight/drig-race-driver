@@ -7,7 +7,7 @@ use crate::cockpit::windscreen;
 use crate::track_decals::source_light::{DecalMaterial, SHADER as DECAL_SHADER};
 use bevy::{
     asset::{UntypedAssetId, uuid_handle},
-    camera::CompositingSpace,
+    camera::{CompositingSpace, primitives::Aabb, visibility::NoFrustumCulling},
     core_pipeline::{
         core_3d::{MainTransparentPassDelegate, MainTransparentPassInput, Transparent3d},
         prepass::DeferredPrepass,
@@ -65,6 +65,11 @@ struct Covers {
     windscreens: bool,
     viewer: Option<Entity>,
     materials: HashMap<MainEntity, Cover>,
+    /// World-space boxes of the entities the last main-view replay drew,
+    /// extracted with this frame's transforms (see [`Bounds`]).
+    bounds: HashMap<MainEntity, (Vec3, Vec3)>,
+    /// Main entities of the last replayed phase: whose boxes to extract next.
+    wanted: Mutex<Vec<MainEntity>>,
 }
 
 impl Covers {
@@ -187,10 +192,18 @@ fn extract(
     draws: Extract<Query<(Entity, &Draw)>>,
     decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>)>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
+    boxes: Extract<Query<(&GlobalTransform, &Aabb), Without<NoFrustumCulling>>>,
     mut covers: ResMut<Covers>,
 ) {
     covers.viewer = camera.single().ok();
     covers.materials.clear();
+    let wanted = std::mem::take(covers.wanted.get_mut().unwrap_or_else(|e| e.into_inner()));
+    covers.bounds.clear();
+    for entity in wanted {
+        if let Ok((transform, aabb)) = boxes.get(entity.id()) {
+            covers.bounds.insert(entity, world_box(transform, aabb));
+        }
+    }
     if covers.optics {
         covers.materials.extend(
             draws
@@ -465,12 +478,214 @@ fn encoded_descriptor(
     Some(descriptor)
 }
 
+/// One run of the replay. A stock span renders its phase ranges in one pass;
+/// a cover span seeds, draws and resolves its cover items. `rect` holds the
+/// pixels the span can touch (see [`Bounds`]).
 enum Span {
-    Stock(Range<usize>),
+    Stock {
+        ranges: Vec<Range<usize>>,
+        rects: Vec<IRect>,
+    },
     Cover {
         centre: SortedRenderPhase<Transparent3d>,
         lanes: Option<SortedRenderPhase<Transparent3d>>,
+        rects: Vec<IRect>,
     },
+}
+
+impl Span {
+    /// Whether no batch of the span can touch a pixel of `rect`.
+    fn apart(&self, rect: IRect) -> bool {
+        let (Span::Stock { rects, .. } | Span::Cover { rects, .. }) = self;
+        rects.iter().all(|r| apart(*r, rect))
+    }
+}
+
+/// Pixels of margin around a projected box: covers the two-sample lanes'
+/// half-pixel offset and any sub-pixel jitter.
+const RECT_MARGIN: i32 = 2;
+
+/// Union that ignores empty rectangles (an empty `IRect` still has corners).
+fn join(a: IRect, b: IRect) -> IRect {
+    if a.is_empty() {
+        b
+    } else if b.is_empty() {
+        a
+    } else {
+        a.union(b)
+    }
+}
+
+fn apart(a: IRect, b: IRect) -> bool {
+    a.intersect(b).is_empty()
+}
+
+/// World box of a mesh entity's local `Aabb`, grown by a small margin.
+fn world_box(transform: &GlobalTransform, aabb: &Aabb) -> (Vec3, Vec3) {
+    let affine = transform.affine();
+    let centre = affine.transform_point3a(aabb.center);
+    let m = affine.matrix3;
+    let h = aabb.half_extents;
+    let half = (m.x_axis.abs() * h.x + m.y_axis.abs() * h.y + m.z_axis.abs() * h.z) * 1.02
+        + Vec3A::splat(0.02);
+    (Vec3::from(centre - half), Vec3::from(centre + half))
+}
+
+/// Conservative screen rectangles of phase items in the replayed view.
+///
+/// Every cover change used to open a new span (about six passes, three of
+/// them full screen) because the phase interleaves cover and stock items by
+/// distance. A cover batch whose rectangle is apart from every span drawn
+/// since the last compatible cover span cannot share a pixel with them, so
+/// it joins that span: blending, depth and the masked resolve give the same
+/// value in every pixel. An item without a box (no `Aabb`, `NoFrustumCulling`,
+/// first frame, a corner behind the camera) covers the whole view and keeps
+/// the stock order. `GRID_LAMP_SPAN_MERGE=0` keeps the per-change spans.
+struct Bounds<'a> {
+    covers: &'a Covers,
+    clip_from_world: Mat4,
+    size: Vec2,
+    full: IRect,
+    merge: bool,
+    /// Rectangles smaller than this on both axes draw through the stock path; 0 = never.
+    small: i32,
+}
+
+impl Bounds<'_> {
+    fn rect(&self, entity: MainEntity) -> IRect {
+        let Some(&(min, max)) = self.covers.bounds.get(&entity) else {
+            return self.full;
+        };
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        for i in 0..8 {
+            let corner = Vec3::new(
+                if i & 1 == 0 { min.x } else { max.x },
+                if i & 2 == 0 { min.y } else { max.y },
+                if i & 4 == 0 { min.z } else { max.z },
+            );
+            let clip = self.clip_from_world * corner.extend(1.0);
+            if clip.w <= 1e-4 {
+                return self.full;
+            }
+            let ndc = clip.truncate().truncate() / clip.w;
+            let pixel = Vec2::new((ndc.x * 0.5 + 0.5) * self.size.x, (0.5 - ndc.y * 0.5) * self.size.y);
+            lo = lo.min(pixel);
+            hi = hi.max(pixel);
+        }
+        if !(lo.is_finite() && hi.is_finite()) {
+            return self.full;
+        }
+        IRect::new(
+            lo.x.floor() as i32 - RECT_MARGIN,
+            lo.y.floor() as i32 - RECT_MARGIN,
+            hi.x.ceil() as i32 + RECT_MARGIN,
+            hi.y.ceil() as i32 + RECT_MARGIN,
+        )
+        .intersect(self.full)
+    }
+}
+
+/// Span planning settings, read once.
+struct Tuning {
+    /// Hoist a cover batch into an earlier span past batches that cannot touch its pixels.
+    merge: bool,
+    /// Draw a cover batch through the stock (linear) path when its screen rectangle is smaller
+    /// than this many pixels on both axes, at an 800-pixel-high view; scaled with the view height.
+    small_px: f32,
+    /// Diagnostic: alternate the settings above with both off every this many frames and report
+    /// the frame interval of each half (`lamp_span_ab`).
+    ab_period: u64,
+    /// Diagnostic (`GRID_LAMP_AB_MODE=backing`): the A/B "off" half keeps the span settings and
+    /// drops the opaque sample backing instead (measurement only: the lane seed changes).
+    ab_backing: bool,
+}
+
+fn tuning() -> &'static Tuning {
+    static TUNING: std::sync::OnceLock<Tuning> = std::sync::OnceLock::new();
+    TUNING.get_or_init(|| {
+        let var = |name| crate::dev::var(name).ok();
+        let tuning = Tuning {
+            merge: var("GRID_LAMP_SPAN_MERGE").as_deref() != Some("0"),
+            small_px: var("GRID_LAMP_SMALL_PX").and_then(|v| v.parse().ok()).unwrap_or(SMALL_PX),
+            ab_period: var("GRID_LAMP_SPAN_AB").and_then(|v| v.parse().ok()).unwrap_or(0),
+            ab_backing: var("GRID_LAMP_AB_MODE").as_deref() == Some("backing"),
+        };
+        println!(
+            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={}",
+            tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing
+        );
+        tuning
+    })
+}
+
+/// Default for `Tuning::small_px`.
+const SMALL_PX: f32 = 64.0;
+
+/// Per-frame span counts and frame intervals, printed as `lamp_span_stats` every 600 frames, or
+/// after every on/off pair of halves with `ab_period`.
+#[derive(Default)]
+struct SpanStats {
+    frames: u64,
+    last: Option<std::time::Instant>,
+    /// Per variant (0 = settings on, 1 = off): frames, interval sum (s), cover spans, stock
+    /// spans, hoisted batches, small batches.
+    sums: [[f64; 6]; 2],
+}
+
+static SPAN_STATS: Mutex<Option<SpanStats>> = Mutex::new(None);
+
+/// Render-thread time spent planning and recording the replay, per variant (nanoseconds).
+static REPLAY_NS: [std::sync::atomic::AtomicU64; 2] =
+    [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+
+struct ReplayTimer(usize, std::time::Instant);
+
+impl Drop for ReplayTimer {
+    fn drop(&mut self) {
+        REPLAY_NS[self.0].fetch_add(self.1.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+}
+
+/// The variant planned for this frame: 0 = settings on, 1 = off (only with `ab_period`).
+fn span_variant() -> usize {
+    let period = tuning().ab_period;
+    let frames = SPAN_STATS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |s| s.frames);
+    usize::from(period != 0 && (frames / period) % 2 == 1)
+}
+
+fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small: usize) {
+    let mut guard = SPAN_STATS.lock().unwrap_or_else(|e| e.into_inner());
+    let stats = guard.get_or_insert_with(SpanStats::default);
+    let now = std::time::Instant::now();
+    let period = tuning().ab_period;
+    // The first frame of each A/B half pays the switch; leave its interval out.
+    let first = period != 0 && stats.frames.is_multiple_of(period);
+    if let Some(last) = stats.last.replace(now)
+        && !first
+    {
+        let sums = &mut stats.sums[variant];
+        sums[0] += 1.0;
+        sums[1] += (now - last).as_secs_f64();
+        for (sum, add) in sums[2..].iter_mut().zip([cover, stock, hoisted, small]) {
+            *sum += add as f64;
+        }
+    }
+    stats.frames += 1;
+    let every = if period != 0 { 2 * period } else { 600 };
+    if stats.frames.is_multiple_of(every) {
+        for (variant, sums) in stats.sums.iter().enumerate().filter(|(_, s)| s[0] > 0.0) {
+            let n = sums[0];
+            println!(
+                "lamp_span_stats variant={} frames={n} frame_ms={:.3} cover_spans={:.2} stock_spans={:.2} hoisted={:.2} small={:.2} replay_ms={:.3}",
+                ["on", "off"][variant], 1000.0 * sums[1] / n, sums[2] / n, sums[3] / n, sums[4] / n, sums[5] / n,
+                REPLAY_NS[variant].load(Ordering::Relaxed) as f64 / 1e6 / n
+            );
+        }
+        if period == 0 {
+            stats.sums = Default::default();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -506,9 +721,12 @@ fn get_encoded_pipeline(
     Ok(id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan(
     input: &MainTransparentPassInput,
     covers: &Covers,
+    bounds: &Bounds,
+    variant: usize,
     pipelines: &PipelineCache,
     variants: &mut Variants,
     allow_decals: bool,
@@ -552,11 +770,12 @@ fn plan(
     let mut spans = Vec::new();
     let mut start = 0;
     let mut counts = Counts::default();
+    let (mut hoisted, mut small) = (0, 0);
     while start < items.len() {
         let (_, leader) = items.get_index(start).ok_or("phase index")?;
         let count = leader.batch_range.len();
         let end = start + count.max(1);
-        let kind = active(leader).map(|cover| cover.kind);
+        let mut kind = active(leader).map(|cover| cover.kind);
         if end > items.len() || (kind.is_some() && count == 0) {
             return Err("invalid stock batch length");
         }
@@ -571,6 +790,20 @@ fn plan(
         if count > 0 {
             pipelines.get_render_pipeline(leader.pipeline).ok_or("stock pipeline pending or failed")?;
         }
+        let item_rects: Vec<IRect> = if bounds.merge || bounds.small > 0 {
+            batch.iter().map(|(_, item)| bounds.rect(item.main_entity())).collect()
+        } else {
+            Vec::new()
+        };
+        let rect = item_rects.iter().fold(IRect::EMPTY, |rect, r| join(rect, *r));
+        // A cover only a few pixels across (a distant car) looks the same blended linearly;
+        // the encoded replay would cost a span of full passes for it.
+        if kind.is_some() && bounds.small > 0 && !item_rects.is_empty()
+            && rect.width() < bounds.small && rect.height() < bounds.small
+        {
+            kind = None;
+            small += 1;
+        }
         if let Some(kind) = kind {
             let id = get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 1)?;
             let can_pair = allow_samples
@@ -584,15 +817,33 @@ fn plan(
             } else {
                 None
             };
-            if !matches!(spans.last(), Some(Span::Cover { lanes, .. }) if lanes.is_some() == pair.is_some()) {
+            let compatible =
+                |span: &Span| matches!(span, Span::Cover { lanes, .. } if lanes.is_some() == pair.is_some());
+            let mut target = None;
+            for (index, span) in spans.iter().enumerate().rev() {
+                // Covers of one span blend together in encoded space; hoist only past
+                // and next to covers it cannot touch, as consecutive covers did before.
+                if compatible(span) && (index + 1 == spans.len() || span.apart(rect)) {
+                    target = Some(index);
+                    break;
+                }
+                if !bounds.merge || !span.apart(rect) {
+                    break;
+                }
+            }
+            hoisted += usize::from(target.is_some_and(|index| index + 1 != spans.len()));
+            let index = target.unwrap_or_else(|| {
                 spans.push(Span::Cover {
                     centre: SortedRenderPhase::default(),
                     lanes: pair.map(|_| SortedRenderPhase::default()),
+                    rects: Vec::new(),
                 });
-            }
-            let Some(Span::Cover { centre, lanes }) = spans.last_mut() else {
+                spans.len() - 1
+            });
+            let Some(Span::Cover { centre, lanes, rects }) = spans.get_mut(index) else {
                 unreachable!()
             };
+            rects.push(rect);
             for (_, item) in batch.iter() {
                 let Cover { asset, window, .. } = active(item).ok_or("cover not active")?;
                 counts.windows += usize::from(window);
@@ -622,13 +873,23 @@ fn plan(
                     phase.add_retained(with_pipeline(paired));
                 }
             }
-        } else if let Some(Span::Stock(range)) = spans.last_mut() {
-            range.end = end;
+        } else if let Some(Span::Stock { ranges, rects }) = spans.last_mut() {
+            match ranges.last_mut() {
+                Some(last) if last.end == start => last.end = end,
+                _ => ranges.push(start..end),
+            }
+            rects.extend(item_rects);
         } else {
-            spans.push(Span::Stock(start..end));
+            spans.push(Span::Stock { ranges: std::iter::once(start..end).collect(), rects: item_rects });
         }
         start = end;
     }
+    if bounds.merge {
+        let entities = items.iter().map(|(_, item)| item.main_entity()).collect();
+        *covers.wanted.lock().unwrap_or_else(|e| e.into_inner()) = entities;
+    }
+    let cover_spans = spans.iter().filter(|span| matches!(span, Span::Cover { .. })).count();
+    span_stats(variant, cover_spans, spans.len() - cover_spans, hoisted, small);
     (counts.optics + counts.decals + counts.windscreens != 0)
         .then_some((spans, counts))
         .ok_or("no visible cover")
@@ -799,13 +1060,36 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     if covers.decals && !allow_decals {
         report_once("decals require non-jittered forward native main");
     }
-    let planned = plan(&input, covers, pipelines, &mut state.variants, allow_decals, sample_passes.is_some())
+    let view = input.extracted_view;
+    let bounds = Bounds {
+        covers,
+        clip_from_world: view
+            .clip_from_world
+            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse()),
+        size: Vec2::new(extent.width as f32, extent.height as f32),
+        full: IRect::new(0, 0, extent.width as i32, extent.height as i32),
+        merge: false,
+        small: 0,
+    };
+    let variant = span_variant();
+    let _timer = ReplayTimer(variant, std::time::Instant::now());
+    let bounds = if variant == 0 || tuning().ab_backing {
+        let tuning = tuning();
+        Bounds {
+            merge: tuning.merge,
+            small: (tuning.small_px * extent.height as f32 / 800.0).round() as i32,
+            ..bounds
+        }
+    } else {
+        bounds
+    };
+    let planned = plan(&input, covers, &bounds, variant, pipelines, &mut state.variants, allow_decals, sample_passes.is_some())
         .or_else(|reason| {
             // Until the decal arm is ready, keep the existing optics replay
             // where the same sorted phase is safe with stock decals.
             if allow_decals && (covers.optics || covers.windscreens) {
                 report_once(reason);
-                plan(&input, covers, pipelines, &mut state.variants, false, sample_passes.is_some())
+                plan(&input, covers, &bounds, variant, pipelines, &mut state.variants, false, sample_passes.is_some())
             } else {
                 Err(reason)
             }
@@ -864,6 +1148,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     };
 
     let mut backing = sample_passes.zip(sample_bindings.as_ref())
+        .filter(|_| variant == 0 || !tuning().ab_backing)
         .and_then(|((sample, _, _), (targets, ..))| {
             if input.world.get::<DeferredPrepass>(input.view_entity).is_some()
                 || input.world.get::<TemporalJitter>(input.view_entity).is_some()
@@ -883,26 +1168,26 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     // Commit point for the main attachments; the backing only writes scratch.
     for span in spans {
         let result = match span {
-            Span::Stock(range) => {
+            Span::Stock { ranges, .. } => {
                 let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                     label: Some("lamp replay stock span"),
                     color_attachments: &[Some(input.target.get_color_attachment())],
                     depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
                     ..default()
                 });
-                let result = input
-                    .phase
-                    .render_range(&mut pass, input.world, input.view_entity, range.clone());
+                let result = ranges.iter().try_for_each(|range| {
+                    input.phase.render_range(&mut pass, input.world, input.view_entity, range.clone())
+                });
                 drop(pass);
                 if let Some(prepared) = &backing
-                    && let Err(error) = prepared.draw_paint(&input, ctx, &range)
+                    && let Err(error) = prepared.draw_paint(&input, ctx, &ranges)
                 {
                     warn!("lamp opaque vehicle finish replay failed: {error:?}");
                     backing = None;
                 }
                 result
             }
-            Span::Cover { centre, lanes } => {
+            Span::Cover { centre, lanes, .. } => {
                 let sampled = lanes.as_ref().zip(sample_bindings.as_ref());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
                     let mut source = input.depth.texture.as_image_copy();

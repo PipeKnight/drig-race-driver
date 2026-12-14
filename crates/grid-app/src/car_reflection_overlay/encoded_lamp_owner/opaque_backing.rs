@@ -206,8 +206,10 @@ pub(super) fn prepare<'a>(
     collect_bins!(cutout, cutout_draw);
 
     let mut paint_ranges = Vec::new();
-    for span in spans {
-        let Span::Stock(range) = span else { continue };
+    for range in spans.iter().flat_map(|span| match span {
+        Span::Stock { ranges, .. } => ranges.as_slice(),
+        Span::Cover { .. } => &[],
+    }) {
         let mut i = range.start;
         while i < range.end {
             let (_, item) = input.phase.items.get_index(i)?;
@@ -301,9 +303,9 @@ impl Prepared<'_> {
         &self,
         input: &MainTransparentPassInput,
         ctx: &mut RenderContext,
-        stock: &Range<usize>,
+        stock: &[Range<usize>],
     ) -> Result<(), DrawError> {
-        if self.paint_ranges.iter().any(|range| stock.contains(&range.start)) {
+        if self.paint_ranges.iter().any(|range| stock.iter().any(|s| s.contains(&range.start))) {
             self.draw(input, ctx, false, Some(stock))?;
         }
         Ok(())
@@ -314,7 +316,7 @@ impl Prepared<'_> {
         input: &MainTransparentPassInput,
         ctx: &mut RenderContext,
         clear: bool,
-        stock: Option<&Range<usize>>,
+        stock: Option<&[Range<usize>]>,
     ) -> Result<(), DrawError> {
         for (samples, layer) in [(1, &self.targets.reference), (2, &self.targets.pair)] {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -335,7 +337,7 @@ impl Prepared<'_> {
                 pass.set_scissor_rect(0, 0, width, height);
             }
             if let Some(stock) = stock {
-                for range in self.paint_ranges.iter().filter(|range| stock.contains(&range.start)) {
+                for range in self.paint_ranges.iter().filter(|range| stock.iter().any(|s| s.contains(&range.start))) {
                     input.phase.render_range(&mut pass, input.world, input.view_entity, range.clone())?;
                 }
             } else {

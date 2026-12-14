@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1460](log/F1460.md) | 2026-12-12 | Lamp replay cut 1: fewer cover passes |
 | [F1459](log/F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |
 | [F1458](log/F1458.md) | 2026-12-14 | Backlog rows 419 and 420: DLSS preset plateau and SMAA cost |
 | [F1457](log/F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1403](log/F1403.md) | 2026-12-12 | Backlog: close rows 100 and 177, add row 190 (asphalt reflections) |
 | [F1402](log/F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
 | [F1401](log/F1401.md) | 2026-12-12 | Row 96: lost-wheel hub, disc holds its pose at the loss |
-| [F1400](log/F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

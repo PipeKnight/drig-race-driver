@@ -13,6 +13,12 @@
 //! offscreen captures never open one). `[diagnostics] window_shots = S,S,...`
 //! (`GRID_WINDOW_SHOTS`) saves what the window shows, the HUD included, at
 //! those seconds of real time to `<data dir>/window-shot-S.png`.
+//! `GRID_WINDOW_SHOT_TICKS=T,T,...` saves the window at the first frame that
+//! draws simulation tick T or later to `<data dir>/window-shot-tick-T.png`
+//! and prints `window_shot tick=T drawn=N alpha=A`. With
+//! `GRID_TICK_INTERPOLATION=0` and `GRID_MAX_TICKS_PER_FRAME=1` two runs of
+//! the same seed draw the same state there, which gives matched frames of the
+//! windowed render path (offscreen `--render` captures use another target).
 //! `[diagnostics] window_frames = START,SECONDS` (`GRID_WINDOW_FRAMES`)
 //! captures every frame the window shows over that stretch of real time and
 //! appends it, box-averaged by [`FRAME_SCALE`], to
@@ -51,6 +57,9 @@ pub(crate) struct Drawn {
 
 pub(crate) fn install(app: &mut App) {
     install_window_shots(app);
+    if !tick_shot_list().is_empty() {
+        app.add_systems(Last, tick_shots);
+    }
     if !crate::settings::diagnostics().window_frames.is_empty() {
         app.add_systems(Last, window_frames.before(bevy::diagnostic::update_frame_count));
     }
@@ -148,6 +157,40 @@ fn window_shots(screen: &str, mut commands: Commands, time: Res<Time<Real>>, mut
         println!("window_shot at_s={at} path={}", path.display());
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
         *next += 1;
+    }
+}
+
+fn tick_shot_list() -> &'static [u64] {
+    static LIST: OnceLock<Vec<u64>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        crate::dev::var("GRID_WINDOW_SHOT_TICKS")
+            .map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect())
+            .unwrap_or_default()
+    })
+}
+
+fn tick_shots(
+    mut commands: Commands,
+    driving: Option<Res<crate::driving_state::Driving>>,
+    mut next: Local<usize>,
+) {
+    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    let Some(driving) = driving else {
+        return;
+    };
+    let ticks = driving.runtime.ticks;
+    let mut spawned = false;
+    while let Some(&at) = tick_shot_list().get(*next)
+        && ticks >= at
+    {
+        *next += 1;
+        if spawned {
+            continue;
+        }
+        spawned = true;
+        let path = crate::settings::data_dir().join(format!("window-shot-tick-{at}.png"));
+        println!("window_shot tick={at} drawn={ticks} alpha={:.3} path={}", driving.shown.alpha, path.display());
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
 }
 
