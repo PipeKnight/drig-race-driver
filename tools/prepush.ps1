@@ -20,11 +20,12 @@ Tiers (each also runs the ones above it):
              when that tool exists, tools/fidelity_progress.py (the table check of the
              "Fidelity backlog items" workflow) when docs/FIDELITY_BACKLOG.md or that tool
              changed (F1036), and no text file under third_party/ may contain CR (F877).
-  crate      the changed leaf crates only: their release tests with --include-ignored, and
-             release Clippy -D warnings for them; for grid-app also the render smoke (one
-             offscreen frame of the release grid-app, F714) and the Android Clippy.
-  workspace  the release test suite of the whole workspace with --include-ignored, the
-             workspace release Clippy -D warnings, the render smoke and the Android Clippy.
+  crate      the changed leaf crates only: their release tests with --include-ignored (a crate
+             without local tests, such as grid-probes, gets its release Clippy -D warnings
+             instead); for grid-app also the render smoke (one offscreen frame of the release
+             grid-app, F714).
+  workspace  the release test suite of the whole workspace with --include-ignored and the
+             render smoke.
   full       workspace + rebuild grid-opponent-race and grid-soak, the identity check against
              tools/identity.tsv and grid-soak quick: the AGENTS.md "Check levels" gate.
 
@@ -106,6 +107,15 @@ dead-code errors it hid passed every tier. Without the Android tools (build_andr
 default C:\Users\debros\Tools) the step reports "skipped (no Android tools)", not a pass;
 GRID_PREPUSH_ANDROID=0 skips it on purpose. Limit 20 min.
 
+Clippy moved to CI (F1462): since this entry the gates run no Windows, Linux or Android
+Clippy by default. The GitHub CI runs all three on every push to main (docs/TOOLCHAIN.md,
+"Continuous integration"), and push_main prints a red banner when the newest finished run on
+main failed. Clippy errors are then fixed after the push instead of blocking it: the steps cost
+5-7 min of build-lock time per gate, and about half of push_main's time was other gates' lock
+waits. The exception is a crate with no local test step (grid-probes, settings, a minor
+grid-tools CLI): its own Clippy stays, so it still compiles before the push. -Clippy (or
+GRID_PREPUSH_CLIPPY=1) restores the steps described in the next two paragraphs.
+
 Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
 --all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
 `cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
@@ -128,7 +138,7 @@ Details: Get-CodeKey below and docs/TOOLCHAIN.md "Pre-push tiers".
 
 Precheck (-Precheck, F994 item 5; push_main runs it before it queues for a gate): 10 of the
 12 full gates that failed between 20 and 27 November 2026 failed in the changed crate's own
-Clippy or tests. -Precheck runs sanity, Clippy and the tests of the changed crates only (paths
+Clippy or tests. -Precheck runs sanity and the tests of the changed crates only (Clippy only with -Clippy or for a crate without tests) (paths
 under crates/<name>/ and the members a dependency change reaches), without priority, and records
 the pass. It does nothing when the gate's tier is docs or crate (the gate is the same work), when
 the gate already passed with this code key, or when no crate changed. Tests: grid-app and
@@ -173,7 +183,10 @@ param(
     # Queue the gate's locks before every ordinary waiter (push_main passes it; F994 item 3).
     [switch]$Priority,
     # Only the changed crates' Clippy and tests, before queueing a gate ("Precheck" above).
-    [switch]$Precheck
+    [switch]$Precheck,
+    # Also run the Windows, Linux and Android Clippy steps that moved to CI ("Clippy moved to
+    # CI" above); GRID_PREPUSH_CLIPPY=1 does the same.
+    [switch]$Clippy
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
@@ -421,9 +434,15 @@ $appTest = 'test --release -p grid-app --lib --bins --test * --no-fail-fast -- -
 $formatsTest = 'test --release -p grid-formats --lib --test * --no-fail-fast -- --include-ignored'
 $renderSmoke = $false; $raceSoak = $false
 Add-Step 'sanity' 'sanity' 'diff --check, Markdown links, script parse, log tool' ''
+# Clippy runs in CI ("Clippy moved to CI" above): locally only with -Clippy, or for the crates
+# that have no test step here, so every changed crate still compiles before the push.
+$allClippy = ($Clippy -or $env:GRID_PREPUSH_CLIPPY -eq '1')
+$testedCrates = @('grid-app', 'grid-formats', 'grid-tools', 'grid-world')
+function Get-ClippyCrates([string[]]$Changed) { @($Changed | Where-Object { $allClippy -or $testedCrates -notcontains $_ }) }
 if ($Precheck) {
-    if ($precheckCrates.Count) { Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($precheckCrates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20 }
-    if ($precheckCrates.Count) { Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($precheckCrates -join ',')) 'build' 20 }
+    $clippyCrates = Get-ClippyCrates $precheckCrates
+    if ($clippyCrates.Count) { Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($clippyCrates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20 }
+    if ($allClippy -and $precheckCrates.Count) { Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($precheckCrates -join ',')) 'build' 20 }
     foreach ($c in $precheckCrates) {
         switch ($c) {
             'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
@@ -434,8 +453,9 @@ if ($Precheck) {
     }
 } else {
     if ($tier -eq 1) {
-        Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($crates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20
-        Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($crates -join ',')) 'build' 20
+        $clippyCrates = Get-ClippyCrates $crates
+        if ($clippyCrates.Count) { Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($clippyCrates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20 }
+        if ($allClippy) { Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($crates -join ',')) 'build' 20 }
         foreach ($c in $crates) {
             switch ($c) {
                 'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
@@ -445,13 +465,13 @@ if ($Precheck) {
         }
     }
     if ($tier -ge 2) {
-        Add-Step 'clippy-workspace' 'cargo' 'clippy --release --workspace --all-targets -- -D warnings' 'build' 20
-        Add-Step 'linux-clippy' 'linux' 'tools\linux_clippy.ps1' 'build' 20
+        if ($allClippy) { Add-Step 'clippy-workspace' 'cargo' 'clippy --release --workspace --all-targets -- -D warnings' 'build' 20 }
+        if ($allClippy) { Add-Step 'linux-clippy' 'linux' 'tools\linux_clippy.ps1' 'build' 20 }
         Add-Test 'test-workspace' 'test --workspace --release --lib --test * --bin grid-app --no-fail-fast -- --include-ignored' 45
     }
     $renderSmoke = ($tier -ge 2 -or $crates -contains 'grid-app')
     $raceSoak = ($tier -ge 3)
-    if ($renderSmoke) { Add-Step 'android-clippy' 'android' 'tools\build_android.ps1 -Clippy' 'build' 20 }
+    if ($renderSmoke -and $allClippy) { Add-Step 'android-clippy' 'android' 'tools\build_android.ps1 -Clippy' 'build' 20 }
     if ($renderSmoke) { Add-Step 'build-grid-app' 'cargo' 'build --release -p grid-app --bin grid-app' 'build' 40 }
     if ($raceSoak) { Add-Step 'build-race-soak' 'cargo' 'build --release -p grid-tools --bin grid-opponent-race --bin grid-soak' 'build' 10 }
 }

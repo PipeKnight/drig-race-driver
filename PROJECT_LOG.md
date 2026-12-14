@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1462](log/F1462.md) | 2026-12-14 | Clippy moved from push_main to CI; Android Clippy CI job |
 | [F1461](log/F1461.md) | 2026-12-14 | Linux CI fix: cfg(windows) DX12_LOSS, Linux Clippy in prepush, red-main banner |
 | [F1460](log/F1460.md) | 2026-12-12 | Lamp replay cut 1: fewer cover passes |
 | [F1459](log/F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1405](log/F1405.md) | 2026-12-12 | Gap sweep: untracked open findings get backlog rows 192-270 |
 | [F1404](log/F1404.md) | 2026-12-12 | Row 189: the F1372 DeviceLost crash predates the row 168 exit path |
 | [F1403](log/F1403.md) | 2026-12-12 | Backlog: close rows 100 and 177, add row 190 (asphalt reflections) |
-| [F1402](log/F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

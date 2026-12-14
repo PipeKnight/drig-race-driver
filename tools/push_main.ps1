@@ -30,7 +30,7 @@ broken main is noticed at the next push instead of six pushes later. It never bl
 (the push may be the fix); without gh or a network it says so in one line.
 
 One round:
-  0. (once, before any lock) prepush -Precheck: the changed crates' own Clippy and tests (item 5).
+  0. (once, before any lock) prepush -Precheck: the changed crates' own tests (item 5; Clippy runs in CI).
      It does nothing when the gate's tier is docs or crate or a recorded pass covers it. A failure
      stops here: the gate would have failed too, and no queue time was spent.
   1. git fetch; rebase HEAD onto origin/main. A stop on log/ or PROJECT_LOG.md is resolved with
@@ -334,7 +334,7 @@ try {
             $pre.Out | Where-Object { $_ -match '^prepush: (precheck|\S+ (pass|FAIL)|passed|FAILED)' } | ForEach-Object { Write-Host "  $_" }
             if ($pre.Code -ne 0) {
                 $pre.Out | Select-Object -Last 30 | ForEach-Object { Write-Host "    $_" }
-                throw 'push_main: prepush -Precheck failed (the changed crate''s own Clippy or tests); nothing queued, nothing pushed'
+                throw 'push_main: prepush -Precheck failed (the changed crate''s own tests); nothing queued, nothing pushed'
             }
         }
     }

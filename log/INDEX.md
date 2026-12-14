@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1462](F1462.md) | 2026-12-14 | Clippy moved from push_main to CI; Android Clippy CI job |
 | [F1461](F1461.md) | 2026-12-14 | Linux CI fix: cfg(windows) DX12_LOSS, Linux Clippy in prepush, red-main banner |
 | [F1460](F1460.md) | 2026-12-12 | Lamp replay cut 1: fewer cover passes |
 | [F1459](F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |

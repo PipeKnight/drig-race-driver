@@ -134,8 +134,9 @@ or secrets are in the workflow, and its token can only read the repository.
 |---|---|---|
 | Linux | `ubuntu-24.04` | apt: `pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev` (bevy_audio's ALSA, gilrs' udev, winit's Wayland/xkbcommon); `cargo clippy --release --workspace --all-targets -- -D warnings`; `cargo t --no-fail-fast` |
 | Windows | `windows-2025` | the same Clippy command (Windows-only code, rust-lld from `.cargo/config.toml`) |
+| Android | `ubuntu-24.04` | `rustup target add aarch64-linux-android`; NDK 30.0.16248370 through the runner's `sdkmanager`; `cargo install cargo-ndk --version 4.1.2 --locked`; `cargo ndk -t arm64-v8a -P 31 clippy --release --lib -p grid-app -- -D warnings` (the command of `tools\build_android.ps1 -Clippy`, F1462) |
 
-Both jobs install the toolchain named by `rust-toolchain.toml` (`rustup toolchain install`) and use
+All jobs install the toolchain named by `rust-toolchain.toml` (`rustup toolchain install`) and use
 `Swatinem/rust-cache` v2.9.3; only main saves the cache, so pull requests reuse it without
 filling the 10 GB repository cache limit. Actions are pinned to commit hashes (checkout v7.0.1
 `3d3c42e5`, rust-cache v2.9.3 `d1527c8f`, read with `git ls-remote` on 2026-11-24). A pull
@@ -165,18 +166,30 @@ What CI leaves out, and why:
   runner's CPU (`lscpu`) before the tests.
 - **Render smoke, identity check, `grid-soak quick`.** They need the game data (prepush and the
   build gate run them locally).
-- **Android, macOS, Linux packaging.** Built by the release tools, not by CI.
+- **Android, macOS, Linux packaging.** Built by the release tools, not by CI (the Android job
+  only runs Clippy for the Android target).
 
 Linux-only failures so far, each found on main after the push: the Intel-only vendor test
 (F913/F917), case-sensitive file lookups in grid-tools tests (F1388) and a test static used only
-under `#[cfg(windows)]` (F1461, `dead_code` from `-D warnings`). Since F1461 prepush runs the
-Linux Clippy locally (`linux-clippy`, see "Pre-push tiers" below), and push_main prints a
-banner when the newest finished CI run on main failed (`gh run list`; it never blocks a push,
-which may be the fix). Linux tests still run only on CI; `cargo t` in WSL takes about 7 min.
+under `#[cfg(windows)]` (F1461, `dead_code` from `-D warnings`). Since F1461 push_main prints a red banner when the
+newest finished CI run on main failed (`gh run list`; it never blocks a push, which may be the
+fix). Linux tests run only on CI; `cargo t` in WSL takes about 7 min.
+
+**Clippy only in CI (F1462).** The owner preferred a short push_main to catching every Clippy
+error before the push: a red main now shows in the banner, and the next push fixes it. Since
+F1462 prepush runs no Windows, Linux or Android Clippy by default; CI runs all three on every
+push to main. Measured before the change (1-14 December 2026, push-lock history and 280
+prepush `summary.md` files): push_main held the push lock for a median 32 min (p90 66 min) in
+the crate tier and 43 min (p90 87 min) in the full tier; lock waits for other sessions' builds
+were 47 % and 58 % of the gate time. The Clippy steps were 5-7 min of build-lock work per
+gate (Windows about 100 s, Android about 90 s, Linux 130-225 s). A crate with no local test
+step (grid-probes, settings, a minor grid-tools CLI) keeps its own Clippy, so it still compiles
+before the push; `prepush.ps1 -Clippy` (or `GRID_PREPUSH_CLIPPY=1`) runs all three locally, for
+a change that touches `cfg(windows)`, `cfg(target_os = ...)` or other platform code.
 
 CI does not replace `tools/prepush.ps1`: it runs none of the asset tests or identity checks, which
-are where simulation regressions show. It catches a change that breaks the build, Clippy or a
-data-free test on Linux or Windows, including pull requests from contributors who do not own the
+are where simulation regressions show. It catches a change that breaks the build, Clippy (since
+F1462 only here) or a data-free test on Linux, Windows or the Android target, including pull requests from contributors who do not own the
 game. `.github/**` takes prepush's docs tier: the workflow is no cargo input.
 
 Measured on GitHub (2026-11-24, cold cache): Linux job 21 min 16 s (run #1) and 22 min 18 s
@@ -216,8 +229,8 @@ Exit code 0 when every check passed.
 | Tier | Runs | Chosen for |
 |---|---|---|
 | docs | no cargo: `git diff --check` (conflict markers fail, whitespace is listed), relative Markdown links on added lines must exist (links into `local/` are skipped), changed `.ps1` files must parse, changed `.py` files must parse, `tools/log_entry.py check` when that tool exists, `tools/fidelity_progress.py` (the table check of the "Fidelity backlog items" workflow) when `docs/FIDELITY_BACKLOG.md` or that tool changed (F1036), no text file under `third_party/` may contain CR (F877) | `docs/`, `log/`, `*.md`, LICENSE, .git* files, `.github/` (the CI workflow, no cargo input), launchers `*.cmd` (the build gate smoke-runs them), `android/` (no cargo check covers it: build an APK), `tools/` scripts that no Rust code names (comments do not count) |
-| crate | that crate's release tests with `--include-ignored` and `cargo clippy --release -p CRATE --all-targets -- -D warnings`; for grid-app also the render smoke (below) | `crates/grid-app/**` and `settings/**` (grid-app's tests read the profiles); `crates/grid-probes/**` (Clippy only); grid-tools binaries other than grid-opponent-race and grid-soak; grid-formats `tests/`/`examples/` |
-| workspace | the whole release test suite, workspace Clippy and the render smoke | grid-formats modules the simulation cannot reach; a `tools/` file named by Rust code outside comments |
+| crate | that crate's release tests with `--include-ignored` (a crate without a local test step gets `cargo clippy --release -p CRATE --all-targets -- -D warnings` instead; other Clippy runs in CI since F1462); for grid-app also the render smoke (below) | `crates/grid-app/**` and `settings/**` (grid-app's tests read the profiles); `crates/grid-probes/**` (Clippy only); grid-tools binaries other than grid-opponent-race and grid-soak; grid-formats `tests/`/`examples/` |
+| workspace | the whole release test suite and the render smoke (workspace Clippy only with `-Clippy`) | grid-formats modules the simulation cannot reach; a `tools/` file named by Rust code outside comments |
 | full | workspace + `cargo build --release -p grid-tools --bin grid-opponent-race --bin grid-soak`, the identity check against `tools/identity.tsv`, `grid-soak quick` | `crates/grid-world/**`, the grid-tools library and its race/soak binaries, sim-reachable grid-formats modules and `lib.rs`, the root Cargo.toml, rust-toolchain, `.cargo/`, `tools/identity.tsv`, and any path the table does not name |
 
 **Dependency changes (F994 item 2).** `third_party/<crate>/**` (the vendored patches),
@@ -257,7 +270,8 @@ rendering errors); it passed `--view start`, which has no skinned mesh in frame.
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
 
-Linux Clippy (F1461). Wherever Clippy runs (every tier but docs, and `-Precheck`), the gate also
+Linux Clippy (F1461; since F1462 only with `-Clippy` or `GRID_PREPUSH_CLIPPY=1`, CI runs it on
+every push). Wherever Clippy runs (every tier but docs, and `-Precheck`), the gate also
 runs `tools\linux_clippy.ps1` under the same build-lock hold (`linux-clippy`, limit 20 min): the
 CI Linux job's Clippy in WSL2 `Ubuntu-24.04`, on the changed crates (crate tier, precheck) or the
 workspace (workspace and full tiers). It copies the working tree (`git ls-files`, so uncommitted
@@ -268,8 +282,8 @@ rest of it away, so an item that only Windows code uses is dead code only on Lin
 says "skipped (no WSL Linux toolchain)"; GRID_PREPUSH_LINUX=0 skips it on purpose. Setup:
 docs/LINUX.md (rustup with `rust-toolchain.toml`, the apt packages of the CI job).
 
-Android Clippy (L11, F1118). Wherever the render smoke
-runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold
+Android Clippy (L11, F1118; since F1462 only with `-Clippy`, CI's Android job runs it on every
+push). Wherever the render smoke runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold
 (`android-clippy`, limit 20 min), so `cfg(target_os = "android")` code is compiled before a
 push; F779's Android E0425 had passed every tier. Without the Android tools the step says
 "skipped (no Android tools)"; GRID_PREPUSH_ANDROID=0 skips it on purpose. Still not covered:
@@ -487,7 +501,7 @@ docs 34 and 7). The 12 failures:
   median 397 s against 1310 s for a full gate, and the 2 sanity failures take seconds.
 
 Changes: item 2 sends such patches to the crate tier [grid-app]; push_main runs
-`prepush -Precheck` before it queues for the gate. Precheck runs sanity, then Clippy and the
+`prepush -Precheck` before it queues for the gate. Precheck runs sanity, then (since F1462 Clippy only with `-Clippy` or for a crate without tests) the
 tests of the changed crates only (paths under `crates/<name>/` and the members a dependency
 change reaches; grid-app and grid-formats as in the crate tier, grid-tools `--lib --bins`,
 grid-world `--lib`, grid-probes Clippy only), without priority, and records its pass, so the

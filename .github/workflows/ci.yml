@@ -1,7 +1,9 @@
 # CI: the checks that need no GRID game data (docs/TOOLCHAIN.md, "Continuous integration").
-# Local equivalent: the Clippy step and `cargo t` of tools\prepush.ps1's workspace tier, without
+# Clippy runs only here since F1462: Linux, Windows and Android (tools\prepush.ps1 -Clippy
+# runs the same three locally). `cargo t` is the workspace tier's test step without
 # `--include-ignored`: the tests that read the game data are #[ignore = "requires ..."] and are
-# skipped. No game data, keys or secrets are used here.
+# skipped. No game data, keys or secrets are used here. push_main prints a red banner when the
+# newest finished run on main failed.
 name: CI
 
 on:
@@ -76,3 +78,34 @@ jobs:
           cache-on-failure: true
       - name: Clippy (workspace, -D warnings)
         run: cargo clippy --release --workspace --all-targets -- -D warnings
+
+  # `cfg(target_os = "android")` code compiles only for an Android target (F779, L11). The same
+  # command as tools\build_android.ps1 -Clippy: the NDK and cargo-ndk versions that script pins.
+  android:
+    name: Android (Clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NDK_VERSION: "30.0.16248370"
+      CARGO_NDK_VERSION: "4.1.2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain and the Android target
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          rustc -vV
+          cargo clippy -V
+      # The runner image has the Android SDK and sdkmanager, not this NDK version.
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      - name: Clippy (grid-app for Android arm64-v8a, -D warnings)
+        run: cargo ndk -t arm64-v8a -P 31 clippy --release --lib -p grid-app -- -D warnings
