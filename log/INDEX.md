@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1464](F1464.md) | 2026-12-15 | Review the retained Codex graphics worktrees |
 | [F1463](F1463.md) | 2026-12-14 | Flashback jump-in test: frame bound from the ticks to run, not a fixed 200 |
 | [F1462](F1462.md) | 2026-12-14 | Clippy moved from push_main to CI; Android Clippy CI job |
 | [F1461](F1461.md) | 2026-12-14 | Linux CI fix: cfg(windows) DX12_LOSS, Linux Clippy in prepush, red-main banner |
