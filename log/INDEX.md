@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1451](F1451.md) | 2026-12-14 | Owner queue: in-game settings (Q54) and release without a command (Q55) |
 | [F1450](F1450.md) | 2026-12-13 | Row 198: device-lost diagnostics, report and safer next start |
 | [F1449](F1449.md) | 2026-12-13 | Row 184 attached caliper steers and travels |
 | [F1448](F1448.md) | 2026-12-14 | Owner queue: scope of the 2026-12-14 release |

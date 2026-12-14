@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1451](log/F1451.md) | 2026-12-14 | Owner queue: in-game settings (Q54) and release without a command (Q55) |
 | [F1450](log/F1450.md) | 2026-12-13 | Row 198: device-lost diagnostics, report and safer next start |
 | [F1449](log/F1449.md) | 2026-12-13 | Row 184 attached caliper steers and travels |
 | [F1448](log/F1448.md) | 2026-12-14 | Owner queue: scope of the 2026-12-14 release |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1394](log/F1394.md) | 2026-12-12 | Rows 152 and 153 rechecked without a build |
 | [F1393](log/F1393.md) | 2026-12-12 | Emergency C: cleanup: Frida temp, dedup and small cold batch to HSE |
 | [F1392](log/F1392.md) | 2026-12-12 | APK v2 and v3 signature check; site mirrors the README player text (L13, L16) |
-| [F1391](log/F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
