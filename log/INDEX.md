@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1448](F1448.md) | 2026-12-14 | Owner queue: scope of the 2026-12-14 release |
 | [F1447](F1447.md) | 2026-12-14 | Port the recovered race achievement rules |
 | [F1446](F1446.md) | 2026-12-11 | Race start waits for a cold warm-up; Le Mans 24 reflection slicing; owner freeze report |
 | [F1445](F1445.md) | 2026-12-13 | Row 332: engine onset branch at a standstill |

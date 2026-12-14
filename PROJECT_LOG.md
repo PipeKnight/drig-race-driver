@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1448](log/F1448.md) | 2026-12-14 | Owner queue: scope of the 2026-12-14 release |
 | [F1447](log/F1447.md) | 2026-12-14 | Port the recovered race achievement rules |
 | [F1446](log/F1446.md) | 2026-12-11 | Race start waits for a cold warm-up; Le Mans 24 reflection slicing; owner freeze report |
 | [F1445](log/F1445.md) | 2026-12-13 | Row 332: engine onset branch at a standstill |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1391](log/F1391.md) | 2026-12-12 | Match trial verdict: 408 of 495 exact, 5.66% of the Neon scope |
 | [F1390](log/F1390.md) | 2026-12-12 | Row 92: the original's PC graphics options |
 | [F1389](log/F1389.md) | 2026-12-12 | Phone GPU regression: crowd coverage replay skipped on the mobile base |
-| [F1388](log/F1388.md) | 2026-12-12 | Linux CI: case lookups return the on-disk spelling |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
