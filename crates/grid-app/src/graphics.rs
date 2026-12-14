@@ -491,6 +491,47 @@ impl NativeAaMode {
     }
 }
 
+/// The `[video] anti_aliasing` and `--aa` name of an [`Settings::anti_aliasing`]
+/// code (docs/SETTINGS.md).
+pub fn aa_name(code: u8) -> &'static str {
+    match code {
+        0 => "taa",
+        2 => "off",
+        _ => NativeAaMode::ALL
+            .into_iter()
+            .find(|mode| *mode as u8 == code)
+            .map_or("smaa", |mode| mode.argument()),
+    }
+}
+
+/// The [`Settings::anti_aliasing`] code of an `[video] anti_aliasing` or
+/// `--aa` name.
+pub fn aa_code(name: &str) -> Option<u8> {
+    match name {
+        "taa" => Some(0),
+        "smaa" => Some(1),
+        "off" => Some(2),
+        _ => NativeAaMode::ALL
+            .into_iter()
+            .find(|mode| mode.argument() == name)
+            .map(|mode| mode as u8),
+    }
+}
+
+/// The DLAA and DLSS codes this build and machine can offer: the optional
+/// `dlaa` build with its NGX runtime beside the executable. The graphics
+/// card is checked when a race starts; a card without support draws SMAA
+/// (native_dlaa.rs `resolve_aa`).
+pub fn native_aa_codes() -> Vec<u8> {
+    #[cfg(feature = "dlaa")]
+    {
+        if crate::native_dlaa::runtime_available() {
+            return NativeAaMode::ALL.map(|mode| mode as u8).to_vec();
+        }
+    }
+    Vec::new()
+}
+
 impl Settings {
     pub(super) fn native_aa_mode(&self) -> Option<NativeAaMode> {
         NativeAaMode::ALL

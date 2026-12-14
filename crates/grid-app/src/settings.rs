@@ -696,7 +696,8 @@ pub struct Settings {
     pub sound_speech: Option<u8>,
     pub sound_music: Option<u8>,
     /// `[sound] speakers`: `auto` (the default, voice_out::DEFAULT_SPEAKERS: the output device's
-    /// layout), `stereo`, `quad`, `5.1` or `7.1` (voice_out.rs; FIDELITY_BACKLOG rows 142, 177).
+    /// layout), `mono`, `stereo`, `quad`, `5.1` or `7.1` (voice_out.rs; FIDELITY_BACKLOG rows
+    /// 142, 177, 397, 398). The pause menu's Sound Setup has a Speakers row for it.
     pub sound_speakers: Option<String>,
     /// `[sound] hrtf`: on/off, the optional binaural headphone mode (crate grid-tools
     /// binaural.rs, docs/AUDIO_RESEARCH.md §43). Stereo output only; off by default, which
@@ -730,6 +731,19 @@ pub struct Settings {
     pub frame_latency: Option<std::num::NonZero<u32>>,
     /// `[video] refresh_pacing`: auto, on or off (refresh_pace.rs).
     pub refresh_pacing: Option<crate::refresh_pace::Mode>,
+    /// `[video] fps_limit`: off, below_refresh or frames per second
+    /// (refresh_pace.rs `Limit`, docs/VRR.md).
+    pub fps_limit: Option<crate::refresh_pace::Limit>,
+    /// `[video] anti_aliasing`: smaa, off, taa or a DLAA/DLSS mode, the
+    /// `--aa` names (graphics.rs `aa_code`). Applies at the next race.
+    pub anti_aliasing: Option<u8>,
+    /// `[video] look`, `track_grade`, `tint`, `bloom`, `vignette`: the
+    /// Picture screen (picture.rs, rows 400-402); `None` keeps the default.
+    pub look: Option<crate::graphics::Preset>,
+    pub track_grade: Option<bool>,
+    pub tint: Option<bool>,
+    pub bloom: Option<bool>,
+    pub vignette: Option<bool>,
     /// `[video] shadows`: off, low, medium, high or ultra (shadow_layout.rs).
     pub shadows: Option<crate::shadow_layout::Quality>,
     /// `[graphics]`: the original's graphicsDetail preset and advanced options
@@ -1082,11 +1096,8 @@ impl Settings {
                 ("private", "body_events") => self.body_events = private(value),
                 ("private", "deformation") => self.deformation = private(value),
                 ("sound", "speakers") => {
-                    if !matches!(
-                        value.trim().to_ascii_lowercase().as_str(),
-                        "auto" | "stereo" | "headphones" | "2" | "quad" | "4" | "5.1" | "6" | "7.1" | "8"
-                    ) {
-                        return Err(at("`speakers` needs auto, stereo, quad, 5.1 or 7.1".into()));
+                    if crate::voice_out::Speakers::parse(value).is_none() {
+                        return Err(at("`speakers` needs auto, mono, stereo, quad, 5.1 or 7.1".into()));
                     }
                     self.sound_speakers = Some(value.trim().to_string());
                 }
@@ -1119,6 +1130,22 @@ impl Settings {
                 ("video", "refresh_pacing") => {
                     self.refresh_pacing = Some(crate::refresh_pace::Mode::parse(value).map_err(at)?)
                 }
+                ("video", "fps_limit") => {
+                    self.fps_limit = Some(crate::refresh_pace::Limit::parse(value).map_err(at)?)
+                }
+                ("video", "anti_aliasing") => {
+                    self.anti_aliasing = Some(crate::graphics::aa_code(value).ok_or_else(|| {
+                        at("anti_aliasing needs smaa, off, taa, dlaa, dlss-quality, dlss-balanced, dlss-performance or dlss-ultra-performance".into())
+                    })?)
+                }
+                ("video", "look") => {
+                    self.look = Some(crate::graphics::Preset::parse(value)
+                        .map_err(|_| at("look needs enhanced or baseline".into()))?)
+                }
+                ("video", "track_grade") => self.track_grade = Some(on(&key, value).map_err(at)?),
+                ("video", "tint") => self.tint = Some(on(&key, value).map_err(at)?),
+                ("video", "bloom") => self.bloom = Some(on(&key, value).map_err(at)?),
+                ("video", "vignette") => self.vignette = Some(on(&key, value).map_err(at)?),
                 ("video", "tone_map") => {
                     let mut display = crate::graphics::Settings::default();
                     display.tone_map(value).map_err(|e| at(e.into()))?;
@@ -1236,6 +1263,11 @@ impl Settings {
     /// `[video] refresh_pacing`, default `auto`.
     pub fn video_refresh_pacing(&self) -> crate::refresh_pace::Mode {
         self.refresh_pacing.unwrap_or_default()
+    }
+
+    /// `[video] fps_limit`, default off.
+    pub fn video_fps_limit(&self) -> crate::refresh_pace::Limit {
+        self.fps_limit.unwrap_or_default()
     }
 
     /// The refresh rate in use, also the frame cap on Android. With the
@@ -1549,7 +1581,7 @@ const TUNE_KEYS: [&str; 6] = [
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects / speech / music / hrtf`, `[osd] lap_timer / position / minimap / dials /
+/// `[sound] effects / speech / music / speakers / hrtf` (`speakers` only when not `auto`), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1565,6 +1597,10 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("effects", Some(o.effects.to_string())),
             ("speech", Some(o.speech.to_string())),
             ("music", Some(o.music.to_string())),
+            (
+                "speakers",
+                (o.speakers != crate::voice_out::Speakers::Auto).then(|| o.speakers.key().to_owned()),
+            ),
             ("hrtf", on(o.hrtf)),
         ],
     );
@@ -2224,6 +2260,12 @@ display_mode_hz = 30
             present_mode: PresentMode::AutoVsync,
             refresh_hz: Some(120.),
             frame_latency: None,
+            fps_limit: crate::refresh_pace::Limit::Off,
+            refresh_pacing: crate::refresh_pace::Mode::Auto,
+            anti_aliasing: 1,
+            window: None,
+            window_size: None,
+            picture: Default::default(),
             fov: crate::camera::Fov::DEFAULT,
             graphics: Default::default(),
         };
@@ -2311,6 +2353,7 @@ display_mode_hz = 30
             lap_timer: false,
             mph: true,
             hrtf: true,
+            speakers: crate::voice_out::Speakers::Mono,
             ..Default::default()
         };
         o.tunes = [[10, 95], [5, 100], [0, 85]];
@@ -2333,6 +2376,7 @@ display_mode_hz = 30
         let back = crate::pause_menu::initial_options(&s, None);
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
+        assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
         assert_eq!(back.linearity, 70);
         assert_eq!((s.osd_lap_timer, s.osd_mph, s.osd_fps), (Some(false), Some(true), Some(true)));

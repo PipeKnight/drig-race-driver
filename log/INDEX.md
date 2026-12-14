@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1474](F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |
 | [F1473](F1473.md) | 2026-12-15 | Compaction only before waits over a day |
 | [F1472](F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
 | [F1471](F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |

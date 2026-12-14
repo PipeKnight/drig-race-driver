@@ -8,6 +8,10 @@
 //! (`grid_tools::speaker_pan`); `[sound] speakers` can force stereo or another layout. HUD,
 //! speech and music stay stereo (the mixer plays them from the front pair).
 //!
+//! `[sound] speakers = mono` (the Sound Setup's Speakers row, FIDELITY_BACKLOG row 398) plays
+//! the stereo mix with both channels the same: the master voice folds the front pair to
+//! (L + R) / 2, so a centred voice keeps its level and nothing is heard on one side only.
+//!
 //! Every voice adds its pre-pan signal to the reverb bus (`reverb_sound`), and with
 //! GRID_AUDIO_RECORD=DIR its output frames to the recording bus written to DIR as a WAV file.
 //!
@@ -46,6 +50,72 @@ static CHANNELS: AtomicU8 = AtomicU8::new(2);
 /// master voice's `audio_load` rows.
 static BINAURAL_ACTIVE: AtomicU32 = AtomicU32::new(0);
 static HRTF: AtomicBool = AtomicBool::new(false);
+/// `[sound] speakers = mono`: the master voice folds the front pair ([`fold_mono`]).
+static MONO: AtomicBool = AtomicBool::new(false);
+/// The [`Speakers`] choice the race's output was set up with ([`set_output`]), as its index
+/// in [`Speakers::ALL`]: the Sound Setup tells when the chosen one differs.
+static APPLIED: AtomicU8 = AtomicU8::new(0);
+
+/// `[sound] speakers`: the device's layout, mono, or a forced layout. The Sound Setup's
+/// Speakers row cycles them in this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speakers {
+    #[default]
+    Auto,
+    Mono,
+    Stereo,
+    Quad,
+    Surround51,
+    Surround71,
+}
+
+impl Speakers {
+    pub const ALL: [Self; 6] = [Self::Auto, Self::Mono, Self::Stereo, Self::Quad, Self::Surround51, Self::Surround71];
+    /// The settings value (`auto`, `mono`, `stereo`, `quad`, `5.1`, `7.1`, and the channel
+    /// counts and `headphones` as aliases); `None` for anything else.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "mono" | "1" => Self::Mono,
+            "stereo" | "headphones" | "2" => Self::Stereo,
+            "quad" | "4" => Self::Quad,
+            "5.1" | "6" => Self::Surround51,
+            "7.1" | "8" => Self::Surround71,
+            _ => return None,
+        })
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Mono => "mono",
+            Self::Stereo => "stereo",
+            Self::Quad => "quad",
+            Self::Surround51 => "5.1",
+            Self::Surround71 => "7.1",
+        }
+    }
+    /// The Speakers row's value.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Mono => "Mono",
+            Self::Stereo => "Stereo",
+            Self::Quad => "Quad",
+            Self::Surround51 => "5.1",
+            Self::Surround71 => "7.1",
+        }
+    }
+    /// The next choice right (`up`) or left, wrapping like the menu's combo boxes.
+    pub fn step(self, up: bool) -> Self {
+        let n = Self::ALL.len();
+        let at = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[if up { (at + 1) % n } else { (at + n - 1) % n }]
+    }
+    /// The choice the race's output was set up with (Auto before the first race).
+    pub fn applied() -> Self {
+        Self::ALL.get(usize::from(APPLIED.load(Ordering::Relaxed))).copied().unwrap_or_default()
+    }
+}
 
 /// The layout the 3D voices are panned to. Voices read it when they start; it is set once,
 /// before the first voice, from the settings and the device.
@@ -61,6 +131,25 @@ pub(crate) fn set_layout(layout: Layout) {
     HRTF.store(binaural, Ordering::Relaxed);
     let output = if binaural { Layout::Stereo } else { layout };
     CHANNELS.store(output.channels() as u8, Ordering::Relaxed);
+}
+
+/// Sets up the race's output from the profile's `[sound] speakers` and `[sound] hrtf`
+/// ([`profile_output`]; mono plays the stereo layout folded by the master voice).
+pub(crate) fn set_output(speakers: Option<&str>, hrtf: Option<bool>) {
+    let chosen = speakers.and_then(Speakers::parse).unwrap_or_default();
+    set_layout(profile_output(speakers, hrtf));
+    MONO.store(chosen == Speakers::Mono, Ordering::Relaxed);
+    let at = Speakers::ALL.iter().position(|s| *s == chosen).unwrap_or(0);
+    APPLIED.store(at as u8, Ordering::Relaxed);
+}
+
+/// The mono output: both front channels carry (L + R) / 2. A centred voice (equal on both)
+/// keeps its level; the other channels, if any, stay.
+pub(crate) fn fold_mono(frame: &mut [f32]) {
+    if let [l, r, ..] = frame {
+        let m = 0.5 * (*l + *r);
+        (*l, *r) = (m, m);
+    }
 }
 
 /// `[sound] speakers` when it is not set: `auto`, the device's layout (stereo on headphones
@@ -80,6 +169,10 @@ pub(crate) fn choose_output(speakers: &str, hrtf: bool) -> Layout {
     if !hrtf {
         return layout;
     }
+    if Speakers::parse(speakers) == Some(Speakers::Mono) {
+        println!("audio_output version=1 hrtf=ignored reason=mono layout={}", layout.name());
+        return layout;
+    }
     if layout == Layout::Stereo {
         return Layout::Binaural;
     }
@@ -87,14 +180,15 @@ pub(crate) fn choose_output(speakers: &str, hrtf: bool) -> Layout {
     layout
 }
 
-/// `[sound] speakers`: `auto` (the default device's layout), `stereo`, `quad`, `5.1`, `7.1`.
+/// `[sound] speakers`: `auto` (the default device's layout), `mono` (stereo, folded by the
+/// master voice), `stereo`, `quad`, `5.1`, `7.1`.
 pub(crate) fn choose_layout(setting: &str) -> Layout {
-    match setting.trim().to_ascii_lowercase().as_str() {
-        "stereo" | "2" | "headphones" => Layout::Stereo,
-        "quad" | "4" => Layout::Quad,
-        "5.1" | "6" => Layout::Surround51,
-        "7.1" | "8" => Layout::Surround71,
-        _ => device_layout(),
+    match Speakers::parse(setting) {
+        Some(Speakers::Mono | Speakers::Stereo) => Layout::Stereo,
+        Some(Speakers::Quad) => Layout::Quad,
+        Some(Speakers::Surround51) => Layout::Surround51,
+        Some(Speakers::Surround71) => Layout::Surround71,
+        Some(Speakers::Auto) | None => device_layout(),
     }
 }
 
@@ -785,6 +879,30 @@ mod tests {
         assert_eq!(profile_output(Some("5.1"), None), Layout::Surround51);
         assert_eq!(profile_output(Some("headphones"), Some(false)), Layout::Stereo);
     }
+
+    #[test]
+    fn mono_folds_the_front_pair_and_cycles_in_the_menu_order() {
+        // Mono plays the stereo layout, without the headphone mode.
+        assert_eq!(profile_output(Some("mono"), None), Layout::Stereo);
+        assert_eq!(profile_output(Some("mono"), Some(true)), Layout::Stereo);
+        // A voice on the left is heard on both sides; a centred one keeps its level.
+        let mut frame = [0.8, 0.0, 0.3];
+        fold_mono(&mut frame);
+        assert_eq!(frame, [0.4, 0.4, 0.3]);
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        let mut centre = [c, c];
+        fold_mono(&mut centre);
+        assert_eq!(centre, [c, c]);
+        // Every choice saves and reads back; right wraps from 7.1 to Auto.
+        for s in Speakers::ALL {
+            assert_eq!(Speakers::parse(s.key()), Some(s));
+        }
+        assert_eq!(Speakers::parse(" Headphones "), Some(Speakers::Stereo));
+        assert_eq!(Speakers::parse("surround"), None);
+        assert_eq!(Speakers::Auto.step(true), Speakers::Mono);
+        assert_eq!(Speakers::Surround71.step(true), Speakers::Auto);
+        assert_eq!(Speakers::Auto.step(false), Speakers::Surround71);
+    }
 }
 
 /// Installs the output stage's own voices: the master voice, the recorder (GRID_AUDIO_RECORD)
@@ -843,6 +961,9 @@ pub(crate) mod master {
                 let mut frame = [0.; LIMIT_CHANNELS];
                 MASTER.take(&mut frame[..n]);
                 let pole = DcBlock::pole(DC_BLOCK_HZ, RATE as f32);
+                if MONO.load(Ordering::Relaxed) {
+                    fold_mono(&mut frame[..n]);
+                }
                 for (dc, v) in self.dc.iter_mut().zip(frame.iter_mut()).take(n) {
                     *v = dc.process(*v, pole);
                     self.peak = self.peak.max(v.abs());

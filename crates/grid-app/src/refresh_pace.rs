@@ -146,6 +146,15 @@ impl Mode {
         }
     }
 
+    /// The settings-file value [`Mode::parse`] reads back.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
     pub fn enabled(self) -> bool {
         match self {
             Self::Auto => cfg!(any(target_os = "macos", target_os = "ios", target_os = "android")),
@@ -153,6 +162,66 @@ impl Mode {
             Self::Off => false,
         }
     }
+}
+
+/// `[video] fps_limit`: the player's frame-rate cap (AUTHORED, owner
+/// 2026-12-14: variable refresh, G-Sync and FreeSync, needs frames held a few
+/// below the display's rate so they never wait for vsync). Off by default:
+/// the frame rate is set by the present mode alone as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Limit {
+    #[default]
+    Off,
+    /// [`below_refresh`] of the display the window is on.
+    BelowRefresh,
+    /// A fixed number of frames per second.
+    Hz(u32),
+}
+
+/// The fixed caps a player may set (the settings file takes any `LIMIT_HZ`).
+pub const LIMIT_HZ: std::ops::RangeInclusive<u32> = 20..=1000;
+
+impl Limit {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value.trim() {
+            "off" => Ok(Self::Off),
+            "below_refresh" => Ok(Self::BelowRefresh),
+            n => n
+                .parse::<u32>()
+                .ok()
+                .filter(|n| LIMIT_HZ.contains(n))
+                .map(Self::Hz)
+                .ok_or_else(|| "`fps_limit` is off, below_refresh or 20..1000".into()),
+        }
+    }
+
+    /// The settings-file value [`Limit::parse`] reads back.
+    pub fn key(self) -> String {
+        match self {
+            Self::Off => "off".into(),
+            Self::BelowRefresh => "below_refresh".into(),
+            Self::Hz(n) => n.to_string(),
+        }
+    }
+
+    /// The cap for a display of `refresh_hz` (`None`: no cap, or the display
+    /// rate is not known yet).
+    pub fn hz(self, refresh_hz: Option<f32>) -> Option<f32> {
+        match self {
+            Self::Off => None,
+            Self::BelowRefresh => refresh_hz.map(below_refresh),
+            Self::Hz(n) => Some(n as f32),
+        }
+    }
+}
+
+/// A cap just below a variable-refresh display's rate: `hz - hz²/3600`
+/// (60 -> 59, 144 -> 138, 165 -> 157.4, 240 -> 224). The margin grows with
+/// the rate because the sleep's error is a larger share of a shorter period.
+/// The formula is the one NVIDIA Reflex is reported to use for its
+/// automatic cap (an interpretation, docs/VRR.md); at least 1 below.
+pub fn below_refresh(hz: f32) -> f32 {
+    (hz - (hz * hz / 3600.).max(1.)).max(1.)
 }
 
 /// The divisors `n` a display of `refresh_hz` offers, fastest first: 1
@@ -267,6 +336,8 @@ pub struct RefreshPace {
     enabled: bool,
     /// The fixed cap (Android `refresh_hz` with the thermal cap).
     cap_hz: Option<f32>,
+    /// The player's cap (`[video] fps_limit`).
+    limit: Limit,
     pacer: Pacer,
     refresh_hz: Option<f32>,
     due: Option<Instant>,
@@ -279,10 +350,11 @@ pub struct RefreshPace {
 }
 
 impl RefreshPace {
-    pub fn new(mode: Mode, cap_hz: Option<f32>) -> Self {
+    pub fn new(mode: Mode, cap_hz: Option<f32>, limit: Limit) -> Self {
         Self {
             enabled: mode.enabled(),
             cap_hz,
+            limit,
             pacer: Pacer::default(),
             refresh_hz: None,
             due: None,
@@ -302,18 +374,39 @@ impl RefreshPace {
         self.cap_hz = hz;
     }
 
+    /// The player's cap; the Video screen changes it live (front_end.rs).
+    pub fn set_limit(&mut self, limit: Limit) {
+        if self.limit != limit {
+            println!("refresh_pace limit={limit:?}");
+            self.limit = limit;
+        }
+    }
+
+    /// Pacing on or off (`[video] refresh_pacing`); the Video screen changes
+    /// it live. Off drops a pace in force at once.
+    pub fn set_mode(&mut self, mode: Mode) {
+        let enabled = mode.enabled();
+        if self.enabled != enabled {
+            println!("refresh_pace mode={mode:?} enabled={enabled}");
+            self.enabled = enabled;
+            if !enabled {
+                self.pacer = Pacer::default();
+            }
+        }
+    }
+
     /// Pacing is on (`[video] refresh_pacing`, by platform for `auto`).
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
-    /// The rate frames are held to: the lower of the cap and the pace,
-    /// `None` at plain vsync.
+    /// The rate frames are held to: the lowest of the cap, the player's
+    /// limit and the pace, `None` at plain vsync.
     pub fn target_hz(&self) -> Option<f32> {
-        match (self.cap_hz, self.pace_hz()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [self.cap_hz, self.limit.hz(self.refresh_hz), self.pace_hz()]
+            .into_iter()
+            .flatten()
+            .reduce(f32::min)
     }
 
     /// The paced rate, `None` at plain vsync.
@@ -415,6 +508,9 @@ impl RefreshPace {
                 state.anchor.count = 0;
             }
             let refresh = refresh();
+            if state.refresh_hz.is_none() && refresh.is_some() && state.limit == Limit::BelowRefresh {
+                println!("refresh_pace limit_hz={:?}", state.limit.hz(refresh));
+            }
             if refresh.map(f32::round) != state.refresh_hz.map(f32::round) {
                 println!("refresh_pace display_hz={refresh:?} was={:?} enabled={}", state.refresh_hz, state.enabled);
             }
@@ -454,10 +550,11 @@ impl RefreshPace {
 }
 
 /// Paces this app's frames (`mode` from `[video] refresh_pacing`, `cap_hz`
-/// the fixed cap: Android's `refresh_hz`).
-pub fn install(app: &mut App, mode: Mode, cap_hz: Option<f32>) {
-    println!("refresh_pace mode={mode:?} enabled={} cap_hz={cap_hz:?}", mode.enabled());
-    app.insert_resource(RefreshPace::new(mode, cap_hz)).add_systems(Last, pace);
+/// the fixed cap: Android's `refresh_hz`, `limit` the player's
+/// `[video] fps_limit`).
+pub fn install(app: &mut App, mode: Mode, cap_hz: Option<f32>, limit: Limit) {
+    println!("refresh_pace mode={mode:?} enabled={} cap_hz={cap_hz:?} limit={limit:?}", mode.enabled());
+    app.insert_resource(RefreshPace::new(mode, cap_hz, limit)).add_systems(Last, pace);
 }
 
 #[cfg(test)]
@@ -567,7 +664,7 @@ mod tests {
     fn simulate(windows: usize, work: impl Fn(usize, usize) -> f32) -> Vec<Option<f32>> {
         let period = 1000. / 120.;
         let start = Instant::now();
-        let mut p = RefreshPace::new(Mode::On, None);
+        let mut p = RefreshPace::new(Mode::On, None, Limit::Off);
         let (mut t, mut sleep, mut window, mut frame) = (0f32, 0f32, 0usize, 0usize);
         let mut paced = Vec::new();
         while window < windows {
@@ -717,6 +814,51 @@ mod tests {
         // And to a 144 Hz one: measured anew, then 72.
         assert_eq!(run(&mut p, 144., 1, 12., 12.), 144.);
         assert_eq!(run(&mut p, 144., 2, 11., 11.), 72.);
+    }
+
+    #[test]
+    fn limit_parse_key_and_rate() {
+        for v in ["off", "below_refresh", "20", "157", "1000"] {
+            assert_eq!(Limit::parse(v).unwrap().key(), v);
+        }
+        assert!(Limit::parse("19").is_err() && Limit::parse("1001").is_err() && Limit::parse("on").is_err());
+        assert_eq!(Limit::Off.hz(Some(165.)), None);
+        assert_eq!(Limit::BelowRefresh.hz(None), None);
+        assert_eq!(Limit::Hz(97).hz(None), Some(97.));
+        let r = |hz: f32| below_refresh(hz);
+        assert_eq!(r(60.), 59.);
+        assert!((r(144.) - 138.24).abs() < 0.01 && (r(165.) - 157.44).abs() < 0.01 && r(240.) == 224.);
+    }
+
+    /// The limit holds frames on a display with no pacing (the desktop
+    /// default): a frame of 1 ms work at 165 Hz sleeps to about 97 Hz, and
+    /// `below_refresh` takes the rate once the display is known.
+    #[test]
+    fn limit_sleeps_to_the_cap() {
+        let mut p = RefreshPace::new(Mode::Off, None, Limit::Hz(97));
+        let t0 = Instant::now();
+        let mut now = t0;
+        let mut frames = 0;
+        while now - t0 < Duration::from_secs(3) {
+            let sleep = p.frame(now, 0., || Some(165.), || true);
+            now += sleep + Duration::from_millis(1);
+            frames += 1;
+        }
+        let rate = frames as f32 / (now - t0).as_secs_f32();
+        assert!((rate - 97.).abs() < 1., "{rate}");
+        assert_eq!(p.pace_hz(), None);
+
+        let mut p = RefreshPace::new(Mode::Off, None, Limit::BelowRefresh);
+        let mut now = Instant::now();
+        assert_eq!(p.frame(now, 0., || Some(165.), || false), Duration::ZERO);
+        now += Duration::from_millis(1001);
+        p.frame(now, 0., || Some(165.), || false);
+        assert!((p.target_hz().unwrap() - 157.44).abs() < 0.01);
+        p.set_limit(Limit::Off);
+        assert_eq!(p.target_hz(), None);
+        p.set_limit(Limit::Hz(30));
+        p.cap_hz = Some(60.);
+        assert_eq!(p.target_hz(), Some(30.));
     }
 
     #[test]

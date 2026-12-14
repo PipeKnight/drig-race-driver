@@ -4121,6 +4121,14 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             crate::macos_pad::install(&mut app);
         }
         crate::ui_font::install(&mut app);
+        // The frame rate limit and refresh pacing, as on the event menu (the
+        // garage app above has them through app_plugins; docs/VRR.md).
+        crate::refresh_pace::install(
+            &mut app,
+            profile.video_refresh_pacing(),
+            crate::android_cap(&profile),
+            profile.video_fps_limit(),
+        );
         app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
             .add_systems(Startup, spawn_camera);
         app
@@ -4135,6 +4143,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
     crate::frame_pacing::install_window_shots(&mut app);
+    // The main menu's Options list (Sound, Screen, Advanced, Video; row 411).
+    let options_list = crate::pause_menu::PauseMenu::menu_options(
+        input_settings.device == crate::input::Device::Wheel,
+        crate::pause_menu::initial_options(&profile, Some(&actions)),
+    );
     crate::input::install(&mut app, actions);
     // The livery designer's pill carousel under the Team Branding panel.
     let patterns = screen.cat.livery_choices.patterns.iter().map(|p| p.1.clone()).collect();
@@ -4144,6 +4157,10 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if hosted && auto().is_none() && crate::event_menu::auto_ticks().is_none() {
         app.insert_resource(crate::update::config(&profile, screen.dir.join("settings.ini")));
     }
+    // The main menu's Options link: the Video screen (row 411).
+    crate::front_end::install_options(&mut app, crate::front_end::Video::from_settings(&profile));
+    crate::pause_menu::install_menu_options(&mut app, options_list);
+    app.configure_sets(Update, crate::front_end::OptionsMenu.after(update));
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
@@ -4313,12 +4330,18 @@ fn update(
     mut camera: Option<ResMut<crate::garage_world::GarageCamera>>,
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
+    mut options: Option<ResMut<crate::front_end::FrontEnd>>,
 ) {
     // In-app update (docs/UPDATES.md), as on Race Day: the health report of
     // a new version (the main menu is the player start's first screen), the
     // daily check and the question once per run over the main menu.
     crate::update::tick(updates.as_deref(), time.elapsed_secs());
     if *done || fade.leaving() {
+        keys.clear();
+        return;
+    }
+    // The Options overlay (front_end::install_options) has the input.
+    if options.as_deref().is_some_and(|o| o.busy()) {
         keys.clear();
         return;
     }
@@ -4372,6 +4395,13 @@ fn update(
                         crate::transition::Speed::Quick, "garage_race_day");
                 }
                 Some("exit") => act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels),
+                // The original's Options: Sound, Screen, Video (row 411).
+                Some("options") if options.is_some() => {
+                    if let Some(options) = options.as_deref_mut() {
+                        options.ask_options_list();
+                        screen.message.clear();
+                    }
+                }
                 Some(link) => screen.message = format!("{}: unavailable", labels.get(&format!("main_menu_{link}_button_title"))),
                 None => {}
             }

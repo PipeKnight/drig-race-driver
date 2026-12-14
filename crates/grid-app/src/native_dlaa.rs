@@ -76,7 +76,7 @@ fn interface_plugin_group_keeps_standard_aa_without_dlss() {
 }
 
 #[cfg(target_os = "windows")]
-fn runtime_available() -> bool {
+pub(crate) fn runtime_available() -> bool {
     const DLL: &str = "nvngx_dlss.dll";
     std::env::current_exe().is_ok_and(|exe| exe.with_file_name(DLL).is_file())
         || std::env::var_os("DLSS_SDK").is_some_and(|sdk| {
@@ -88,7 +88,7 @@ fn runtime_available() -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn runtime_available() -> bool {
+pub(crate) fn runtime_available() -> bool {
     true
 }
 

@@ -171,6 +171,9 @@ pub(crate) fn parse(
         ..default()
     };
     options.apply(&mut graphics);
+    if let Some(code) = profile_anti_aliasing(profile.anti_aliasing, &options) {
+        graphics.anti_aliasing = code;
+    }
     if profile.graphics_options != crate::graphics_options::Choice::default() {
         println!("{}", options.log_line(&profile.graphics_options));
     }
@@ -1175,18 +1178,57 @@ pub(crate) fn parse(
 
 
 fn parse_anti_aliasing(value: Option<&str>) -> Result<u8, &'static str> {
+    let code = value
+        .and_then(graphics::aa_code)
+        .ok_or("--aa needs taa, smaa, dlaa, dlss-quality, dlss-balanced, dlss-performance, dlss-ultra-performance or off")?;
+    native_or_smaa(code)
+}
+
+/// `[video] anti_aliasing` (the Video screen, row 396): kept off by
+/// Multisampling off; `--aa` later wins. DLAA and DLSS fall back to SMAA in
+/// a build without the native SDK.
+fn profile_anti_aliasing(
+    code: Option<u8>,
+    options: &crate::graphics_options::Knobs,
+) -> Option<u8> {
+    let code = code.filter(|_| !options.anti_aliasing_off)?;
+    Some(native_or_smaa(code).unwrap_or_else(|reason| {
+        println!(
+            "graphics_aa source=settings requested={} effective=smaa reason={reason}",
+            graphics::aa_name(code)
+        );
+        1
+    }))
+}
+
+#[test]
+fn settings_anti_aliasing_reaches_the_race_unless_multisampling_is_off() {
+    use crate::graphics_options::{Choice, Knobs};
+    let on = Knobs::default();
+    let mut off_choice = Choice::default();
+    off_choice.set("multisampling", "off").unwrap();
+    let off = off_choice.knobs();
+    assert!(off.anti_aliasing_off && !on.anti_aliasing_off);
+    let native = if cfg!(feature = "dlaa") { 4 } else { 1 };
+    assert_eq!(profile_anti_aliasing(None, &on), None);
+    assert_eq!(profile_anti_aliasing(Some(1), &on), Some(1));
+    assert_eq!(profile_anti_aliasing(Some(4), &on), Some(native));
+    // DLAA without the SDK build is SMAA here, not the `--aa dlaa` error.
+    assert_eq!(profile_anti_aliasing(Some(3), &on), Some(if cfg!(feature = "dlaa") { 3 } else { 1 }));
+    assert_eq!(profile_anti_aliasing(Some(4), &off), None);
+    for code in 0..8 {
+        assert_eq!(graphics::aa_code(graphics::aa_name(code)), Some(code));
+    }
+}
+
+/// `code`, or SMAA for a DLSS mode in a build without the native SDK; DLAA
+/// there is an error.
+fn native_or_smaa(code: u8) -> Result<u8, &'static str> {
     use graphics::NativeAaMode;
 
-    match value {
-        Some("taa") => return Ok(0),
-        Some("smaa") => return Ok(1),
-        Some("off") => return Ok(2),
-        _ => {}
-    }
-    let mode = NativeAaMode::ALL
-        .into_iter()
-        .find(|mode| Some(mode.argument()) == value)
-        .ok_or("--aa needs taa, smaa, dlaa, dlss-quality, dlss-balanced, dlss-performance, dlss-ultra-performance or off")?;
+    let Some(mode) = NativeAaMode::ALL.into_iter().find(|mode| *mode as u8 == code) else {
+        return Ok(code);
+    };
     if cfg!(feature = "dlaa") {
         return Ok(mode as u8);
     }

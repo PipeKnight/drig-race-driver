@@ -203,6 +203,7 @@ mod opaque_conservative_motion;
 mod livery_carousel;
 mod particles;
 mod pause_menu;
+mod picture;
 mod achievements;
 mod post_race;
 mod results_art;
@@ -659,6 +660,7 @@ pub(crate) fn hosted_garage_app(
     scene_profile.render_height = profile.render_height;
     scene_profile.render_height_version = profile.render_height_version;
     scene_profile.refresh_pacing = profile.refresh_pacing;
+    scene_profile.fps_limit = profile.fps_limit;
     let (route, camera) = garage;
     scene_app(vec!["--resolution".into(), "1280x800".into()], true, scene_profile, Some((route, camera, menu)))?
         .ok_or_else(|| "could not build the hosted garage app".into())
@@ -777,18 +779,13 @@ fn scene_app(
     }
     let player_livery_package = if use_hero { hero } else { player_car.livery(player_livery) };
     let playable_race = drive && output.is_none() && !headless && !collision;
-    graphics.preset = graphics::Preset::for_scene(
-        graphics_choice,
-        playable_race && !reference && !mobile::enabled(),
-    );
-    graphics.select_grade(grade_choice, playable_race);
     // Persisted play preferences never configure controlled tools, captures or probes.
     // This uses parsed mode state, not car/route/profile identity or a filename whitelist.
-    let display_research = reference || smoke_policy_explicit || native_smoke_arm.is_some()
+    let research_without_grade = reference || smoke_policy_explicit || native_smoke_arm.is_some()
         || source_haze || include_batches || start_view || window_sort_explicit || car_transparent_sort
         || surface_specular_explicit || paint_response_explicit
         || reflection_calibration || graphics.reflection_mode == 3 || graphics.moving_probe
-        || graphics.track_grade || graphics.window_pilot != window_response::Mode::Off
+        || graphics.window_pilot != window_response::Mode::Off
         || graphics.object_coverage != object_materials::CoverageMode::Off
         || foundation_front != foundation_front::Mode::Off || foundation_backing != foundation_backing::Mode::Off
         || crowd_preview != crowd_preview::Mode::Off || crowd_flash_preview != flash_preview::Mode::Off
@@ -799,6 +796,21 @@ fn scene_app(
         || capture_orbit_rate.is_some() || render_fixed_step || eye.is_some() || target.is_some()
         || texture_override_path.is_some() || surface_rgb_override.is_some() || audio_check
         || profile.diagnostics != settings::Diagnostics::default();
+    // The Picture screen's preferences (picture.rs, rows 400-402): an
+    // ordinary race only, under the command line's --graphics and --grade.
+    let picture = picture::Picture::from_settings(&profile);
+    let ordinary_picture = graphics::ordinary_display_context(
+        drive, output.is_some(), drive_ticks.is_some(), headless, collision, research_without_grade);
+    let (graphics_choice, grade_choice) =
+        picture.choices(ordinary_picture, mobile::enabled(), graphics_choice, grade_choice);
+    picture.apply_postprocess(ordinary_picture, &mut graphics.postprocess);
+    println!("{}", picture.log_line(ordinary_picture));
+    graphics.preset = graphics::Preset::for_scene(
+        graphics_choice,
+        playable_race && !reference && !mobile::enabled(),
+    );
+    graphics.select_grade(grade_choice, playable_race);
+    let display_research = research_without_grade || graphics.track_grade;
     let ordinary_display_preferences = graphics::ordinary_display_context(
         drive, output.is_some(), drive_ticks.is_some(), headless, collision, display_research);
     graphics.display_preferences(&profile, ordinary_display_preferences)?;

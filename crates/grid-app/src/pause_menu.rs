@@ -175,6 +175,9 @@ pub struct Options {
     /// `[sound] hrtf`: the port's optional binaural headphone mode (no counterpart in
     /// the original; off by default). It takes effect at the next race start.
     pub hrtf: bool,
+    /// `[sound] speakers`: the port's Speakers row (Auto, Mono, Stereo, Quad, 5.1, 7.1;
+    /// voice_out.rs). It takes effect at the next race start.
+    pub speakers: crate::voice_out::Speakers,
 }
 
 impl Default for Options {
@@ -193,6 +196,7 @@ impl Default for Options {
             dials: true,
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
+            speakers: crate::voice_out::Speakers::Auto,
         }
     }
 }
@@ -237,6 +241,9 @@ pub enum Command {
     /// `instant_replay`: the last 10 s (docs/REPLAY.md); the menu stays
     /// open underneath and shows again after Replay Exit.
     InstantReplay,
+    /// Options > Video (row 411): open the race front end's Video screen
+    /// over the menu; its Back returns here and saves a change.
+    Video,
     /// Options changed (applied at once).
     Apply(Options),
     /// A settings screen was left: the original autosaves the profile
@@ -261,6 +268,7 @@ enum Field {
     Tune(usize, usize),
     Linearity,
     MultiTurn,
+    Speakers,
     Hrtf,
 }
 
@@ -287,10 +295,13 @@ const ADVANCED: [(&str, Field); 8] = [
     ("900_degree_mode_toggle_header", Field::MultiTurn),
 ];
 
-/// The port's own Sound Setup row after the original three: the optional binaural
-/// headphone mode (`[sound] hrtf`). Its label is not in the language table.
+/// The port's own Sound Setup rows after the original three: the speaker layout
+/// (`[sound] speakers`, with the mono output) and the optional binaural headphone mode
+/// (`[sound] hrtf`). Their labels are not in the language table.
+const SPEAKERS_LABEL: &str = "Speakers";
 const HRTF_LABEL: &str = "3D headphones (HRTF)";
-const SOUND_ROWS: [(&str, Field); 4] = [SOUND[0], SOUND[1], SOUND[2], (HRTF_LABEL, Field::Hrtf)];
+const SOUND_ROWS: [(&str, Field); 5] =
+    [SOUND[0], SOUND[1], SOUND[2], (SPEAKERS_LABEL, Field::Speakers), (HRTF_LABEL, Field::Hrtf)];
 
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
     match setup {
@@ -337,6 +348,14 @@ pub struct PauseMenu {
     /// Retire Race was confirmed; keep the race paused until the overlay is black.
     pub(crate) retiring: bool,
     can_retire_event: bool,
+    /// The Options screen ends with Video (row 411): the race front end's
+    /// Video screen over the pause menu; set while that front end exists.
+    pub(crate) video_item: bool,
+    /// The Video screen is up over the menu; the menu waits until it closes.
+    pub(crate) video_open: bool,
+    /// The main menu's Options list ([`install_menu_options`]): opened at
+    /// Options, whose Back closes it.
+    standalone: bool,
 }
 
 impl PauseMenu {
@@ -360,6 +379,9 @@ impl PauseMenu {
             darken: None,
             retiring: false,
             can_retire_event: false,
+            video_item: false,
+            video_open: false,
+            standalone: false,
         }
     }
 
@@ -377,6 +399,35 @@ impl PauseMenu {
         } else {
             &[Setup::Sound, Setup::Screen]
         }
+    }
+
+    /// While Options > Video is up the menu takes no input; nor on the frame
+    /// its Back closed it (the same press would also leave Options).
+    pub(crate) fn video_waits(&mut self, front_open: bool) -> bool {
+        if !self.video_open {
+            return false;
+        }
+        if !front_open {
+            self.video_open = false;
+        }
+        true
+    }
+
+    /// The main menu's Options list: Sound, Screen (and Advanced on a
+    /// wheel) as in the pause menu, then Video; Back closes it.
+    pub fn menu_options(wheel: bool, values: Options) -> Self {
+        let mut menu = Self::new(Variant::FreeRace, wheel, false, values);
+        menu.standalone = true;
+        menu.video_item = true;
+        menu
+    }
+
+    /// Opens a [`PauseMenu::menu_options`] list at its first row.
+    pub fn open_options(&mut self) {
+        self.open = true;
+        self.screen = Screen::Options;
+        self.options = 0;
+        self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
     }
 
     pub(crate) fn close(&mut self) {
@@ -540,12 +591,19 @@ impl PauseMenu {
             }
             Screen::Options => {
                 let setups = self.setups();
+                if back && self.standalone {
+                    self.close();
+                    return None;
+                }
                 if back {
                     self.screen = Screen::Main;
                     return None;
                 }
                 if nav.up || nav.down {
-                    self.options = wrap(self.options, setups.len(), nav.up);
+                    self.options = wrap(self.options, setups.len() + usize::from(self.video_item), nav.up);
+                }
+                if nav.select && self.options == setups.len() {
+                    return Some(Command::Video);
                 }
                 if nav.select {
                     self.screen = Screen::Setup(setups[self.options]);
@@ -614,6 +672,7 @@ fn change(values: &mut Options, field: Field, up: bool) {
         // 20 steps, as the option's integer slider (`wheelLinearity` /20) [D].
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
+        Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
 }
@@ -775,6 +834,11 @@ impl PauseMenu {
                         (l(id), String::new(), true, i == self.options)
                     })
                     .collect();
+                if self.video_item {
+                    // The race front end's Video screen; no language string of its own.
+                    let chosen = self.options == view.rows.len();
+                    view.rows.push(("Video".into(), String::new(), true, chosen));
+                }
                 view.help = help(true, "default_buttontext_back", None);
             }
             Screen::Setup(setup) => {
@@ -799,7 +863,8 @@ impl PauseMenu {
                             Field::Dials => Some(on(v.dials)),
                             Field::SpeedUnit => Some(l(if v.mph { "mph" } else { "kph" })),
                             Field::Tune(g, w) => Some(format!("{}%", v.tunes[*g][*w])),
-                            Field::Hrtf => Some(hrtf_value(v.hrtf, &on)),
+                            Field::Speakers => Some(speakers_value(v.speakers)),
+                            Field::Hrtf => Some(hrtf_value(v.hrtf, v.speakers, &on)),
                             _ => None,
                         };
                         let enabled = value.is_some();
@@ -827,10 +892,12 @@ impl PauseMenu {
 
 /// The HRTF row's value: on/off, and when that is not what plays now, why (it needs a
 /// stereo output and applies at the next race start; voice_out.rs).
-fn hrtf_value(chosen: bool, on: &dyn Fn(bool) -> String) -> String {
+fn hrtf_value(chosen: bool, speakers: crate::voice_out::Speakers, on: &dyn Fn(bool) -> String) -> String {
     use grid_tools::speaker_pan::Layout;
     let playing = crate::voice_out::layout() == Layout::Binaural;
-    let note = if chosen && crate::voice_out::output_layout() != Layout::Stereo {
+    let note = if chosen && speakers == crate::voice_out::Speakers::Mono {
+        " (not in mono)"
+    } else if chosen && crate::voice_out::output_layout() != Layout::Stereo {
         " (stereo only)"
     } else if chosen != playing {
         " (next race)"
@@ -838,6 +905,12 @@ fn hrtf_value(chosen: bool, on: &dyn Fn(bool) -> String) -> String {
         ""
     };
     format!("{}{note}", on(chosen))
+}
+
+/// The Speakers row's value, with "(next race)" while the race plays another choice.
+fn speakers_value(chosen: crate::voice_out::Speakers) -> String {
+    let note = if chosen != crate::voice_out::Speakers::applied() { " (next race)" } else { "" };
+    format!("{}{note}", chosen.label())
 }
 
 /// Initial option values from the settings and the input map.
@@ -856,6 +929,11 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         minimap: settings.osd_minimap.unwrap_or(base.minimap),
         dials: settings.osd_dials.unwrap_or(base.dials),
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
+        speakers: settings
+            .sound_speakers
+            .as_deref()
+            .and_then(crate::voice_out::Speakers::parse)
+            .unwrap_or(base.speakers),
         ..base
     };
     if let Some(actions) = actions {
@@ -878,6 +956,79 @@ pub fn install(app: &mut App, menu: PauseMenu, labels: Labels) {
         .add_systems(Update, update.before(crate::drive_actions))
         .add_systems(Update, (spawn, present, veil).chain().after(update))
         .add_systems(Update, pause_bloom.after(update));
+}
+
+/// The main menu's Options (row 411): the pause menu's Options list with
+/// its Sound, Screen and Advanced screens and then Video, which opens the
+/// front end's Video screen ([`crate::front_end::install_options`], which
+/// must be installed first). The menu asks for it with
+/// [`crate::front_end::FrontEnd::ask_options_list`]. The settings are saved
+/// as in the pause menu and apply at the next race.
+pub fn install_menu_options(app: &mut App, menu: PauseMenu) {
+    let mut menu = menu;
+    menu.save_to = Some(crate::settings::data_dir().join("settings.ini"));
+    app.insert_resource(menu).add_systems(
+        Update,
+        (menu_options_update, spawn, present)
+            .chain()
+            .after(crate::front_end::options_update)
+            .in_set(crate::front_end::OptionsMenu),
+    );
+}
+
+/// Input of the main menu's Options list. The frame the main menu asks
+/// for it only opens it (its Select asked); while Video is up, and on the
+/// frame Video's Back closes it, the list takes no input.
+fn menu_options_update(
+    mut menu: ResMut<PauseMenu>,
+    mut front: ResMut<crate::front_end::FrontEnd>,
+    mut actions: ResMut<Actions>,
+    time: Option<Res<Time<Real>>>,
+    sink: Option<Res<crate::hud_sound::HudSink>>,
+    mut was_open: Local<bool>,
+) {
+    if !menu.open {
+        // Closed (by its Back or from outside): the main menu has the input again.
+        if std::mem::take(&mut *was_open) {
+            front.options_list = false;
+            return;
+        }
+        if front.options_list {
+            *was_open = true;
+            menu.open_options();
+            crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
+            log_line!("drive_menu version=1 action=options_list");
+        }
+        return;
+    }
+    if menu.video_waits(front.open) {
+        return;
+    }
+    let dt = time.map_or(0., |t| t.delta_secs());
+    let mut repeat = menu.repeat;
+    let mut nav = nav(&actions, &mut repeat, dt);
+    menu.repeat = repeat;
+    nav.pause = false;
+    let command = menu.step(nav);
+    crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
+    match command {
+        Some(Command::Video) => {
+            front.open_video();
+            menu.video_open = true;
+        }
+        Some(Command::Apply(values)) => apply_tunes(&mut actions, &values),
+        Some(Command::Save(values, tunes)) => {
+            if let Some(path) = &menu.save_to {
+                match crate::settings::save_options(path, &values, tunes) {
+                    Ok(()) => log_line!("drive_menu version=1 action=save tunes={tunes} path={}", path.display()),
+                    Err(error) => log_line!("drive_menu version=1 action=save_failed error={error:?}"),
+                }
+            }
+        }
+        _ => {}
+    }
+    front.options_list = menu.open;
+    *was_open = menu.open;
 }
 
 /// The pause effect keeps the race's look and overrides `FinalMix`
@@ -982,10 +1133,10 @@ pub fn update(
     mut actions: ResMut<Actions>,
     mut shifts: ResMut<ShiftQueue>,
     mut trial: Option<ResMut<crate::time_trial::Trial>>,
-    (time, mut post, front, mut leave): (
+    (time, mut post, mut front, mut leave): (
         Option<Res<Time<Real>>>,
         Option<ResMut<crate::post_race::PostRace>>,
-        Option<Res<crate::front_end::FrontEnd>>,
+        Option<ResMut<crate::front_end::FrontEnd>>,
         crate::transition::Leave,
     ),
     mut replay: Option<ResMut<crate::replay::Replay>>,
@@ -995,8 +1146,11 @@ pub fn update(
 ) {
     // A replay owns the input; after it the menu shows again. The front end
     // owns it before the race. Nothing more after leaving (the fade runs).
+    if menu.video_waits(front.as_ref().is_some_and(|f| f.open)) {
+        return;
+    }
     if replay.as_ref().is_some_and(|r| r.owns_input())
-        || front.is_some_and(|f| f.open)
+        || front.as_ref().is_some_and(|f| f.open)
         || leave.leaving()
     {
         return;
@@ -1045,6 +1199,7 @@ pub fn update(
     let mut nav = nav(&actions, &mut repeat, dt);
     menu.repeat = repeat;
     script.drive(&mut menu, &mut nav, now);
+    menu.video_item = front.is_some();
     menu.can_retire_event = post.as_ref().is_some_and(|post| post.has_next_career_race())
         && result_path.as_ref().is_some_and(|path| path.has_next_round());
     let command = menu.step(nav);
@@ -1073,6 +1228,13 @@ pub fn update(
         }
         // The race restarts when the darkening ends (top of this system).
         Command::Restart => log("restart_darken"),
+        Command::Video => {
+            if let Some(front) = front.as_mut() {
+                log("video");
+                front.open_video_over_pause();
+                menu.video_open = true;
+            }
+        }
         Command::ResetCar => {
             log("reset-car");
             driving.paused = false;
@@ -1341,7 +1503,7 @@ fn present(
     mut shown: Local<Option<View>>,
 ) {
     for mut visibility in &mut panel {
-        let want = if menu.open {
+        let want = if menu.open && !menu.video_open {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -1350,7 +1512,7 @@ fn present(
             *visibility = want;
         }
     }
-    if !menu.open {
+    if !menu.open || menu.video_open {
         *shown = None;
         return;
     }
@@ -1490,6 +1652,96 @@ mod tests {
         app.world_mut().resource_mut::<PauseMenu>().darken_step(1.);
         app.update();
         assert_eq!(shown(&app), (Visibility::Hidden, 0.));
+    }
+
+    /// Row 411: in a race with the front end, Options ends with Video, which
+    /// asks for the front end's Video screen; the menu waits while it is up
+    /// and on the frame it closes, then Options works again. Without the
+    /// front end (scripted runs) there is no Video row.
+    #[test]
+    fn options_video_opens_the_video_screen_mid_race() {
+        let labels = Labels::default();
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        menu.step(press(|n| n.pause = true));
+        for _ in 0..3 {
+            menu.step(press(|n| n.down = true));
+        }
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.screen, Screen::Options);
+        assert_eq!(menu.view(&labels).rows.len(), 2);
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.options, 1, "two rows wrap without Video");
+
+        menu.video_item = true;
+        let rows = menu.view(&labels).rows;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].0, "Video");
+        menu.step(press(|n| n.down = true));
+        assert_eq!(menu.options, 2);
+        assert!(menu.view(&labels).rows[2].3, "Video is the chosen row");
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
+        assert_eq!(menu.screen, Screen::Options);
+
+        menu.video_open = true;
+        assert!(menu.video_waits(true));
+        assert!(menu.video_waits(false), "the closing frame is skipped");
+        assert!(!menu.video_waits(false));
+        menu.step(press(|n| n.back = true));
+        assert_eq!(menu.screen, Screen::Main);
+    }
+
+    /// Row 411: the main menu's Options list opens at Options with Sound,
+    /// Screen and Video; Sound works as in the pause menu, Video asks for
+    /// the Video screen, and Back closes the list. In the menu app the
+    /// main menu's request opens it, and the list closing releases the
+    /// menu.
+    #[test]
+    fn main_menu_options_list_has_sound_screen_and_video() {
+        let labels = Labels::default();
+        let mut menu = PauseMenu::menu_options(false, Options::default());
+        menu.open_options();
+        assert_eq!((menu.open, menu.screen), (true, Screen::Options));
+        let rows = menu.view(&labels).rows;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].0, "Video");
+        menu.step(press(|n| n.select = true));
+        assert_eq!(menu.screen, Screen::Setup(Setup::Sound));
+        menu.step(press(|n| n.left = true));
+        assert_eq!(menu.values.effects, 90);
+        let saved = menu.step(press(|n| n.back = true));
+        assert_eq!(saved, Some(Command::Save(menu.values, false)));
+        assert_eq!(menu.screen, Screen::Options);
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
+        menu.step(press(|n| n.back = true));
+        assert!(!menu.open, "Back at Options closes the list");
+        assert!(menu.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
+
+        // The menu app: closed until asked; asked, it opens and holds the
+        // main menu (busy); closed, it releases it.
+        use crate::refresh_pace::{Limit, Mode};
+        let mut app = App::new();
+        app.insert_resource(Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
+            .insert_resource(crate::refresh_pace::RefreshPace::new(Mode::Off, None, Limit::Off))
+            .insert_resource(labels);
+        crate::front_end::install_options(
+            &mut app,
+            crate::front_end::Video::from_settings(&crate::settings::Settings::default()),
+        );
+        install_menu_options(&mut app, PauseMenu::menu_options(true, Options::default()));
+        app.world_mut().resource_mut::<PauseMenu>().save_to = None;
+        app.update();
+        assert!(!app.world().resource::<PauseMenu>().open);
+        app.world_mut().resource_mut::<crate::front_end::FrontEnd>().ask_options_list();
+        app.update();
+        let menu = app.world().resource::<PauseMenu>();
+        assert_eq!((menu.open, menu.screen), (true, Screen::Options));
+        assert_eq!(menu.view(&Labels::default()).rows.len(), 4, "a wheel adds Advanced");
+        app.update();
+        assert!(app.world().resource::<crate::front_end::FrontEnd>().busy());
+        app.world_mut().resource_mut::<PauseMenu>().close();
+        app.update();
+        assert!(!app.world().resource::<crate::front_end::FrontEnd>().busy());
     }
 
     fn press(f: impl Fn(&mut Nav)) -> Nav {
@@ -1751,6 +2003,34 @@ mod tests {
     }
 
     #[test]
+    fn sound_setup_cycles_the_speakers_and_saves_them() {
+        use crate::voice_out::Speakers;
+        let mut menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
+        menu.open = true;
+        menu.screen = Screen::Setup(Setup::Sound);
+        menu.row = fields(Setup::Sound).iter().position(|(_, f)| *f == Field::Speakers).unwrap();
+        // Right: Auto -> Mono, applied at once to the values (played from the next race).
+        assert!(matches!(menu.step(press(|n| n.right = true)), Some(Command::Apply(v)) if v.speakers == Speakers::Mono));
+        let labels = Labels::default();
+        let view = menu.view(&labels);
+        let (label, value, enabled, active) = &view.rows[menu.row];
+        assert_eq!((label.as_str(), *enabled, *active), (SPEAKERS_LABEL, true, true));
+        assert!(value.starts_with("Mono"), "{value}");
+        // The headphone mode says it does not play in mono.
+        menu.values.hrtf = true;
+        let view = menu.view(&labels);
+        assert!(view.rows[menu.row + 1].1.ends_with("(not in mono)"), "{:?}", view.rows[menu.row + 1]);
+        // Left twice wraps back past Auto to 7.1; leaving autosaves the choice.
+        menu.step(press(|n| n.left = true));
+        menu.step(press(|n| n.left = true));
+        assert_eq!(menu.values.speakers, Speakers::Surround71);
+        assert!(matches!(
+            menu.step(press(|n| n.back = true)),
+            Some(Command::Save(v, false)) if v.speakers == Speakers::Surround71
+        ));
+    }
+
+    #[test]
     fn standard_options_have_no_advanced_screen() {
         let menu = PauseMenu::new(Variant::FreeRace, false, true, Options::default());
         assert_eq!(menu.setups(), [Setup::Sound, Setup::Screen]);
@@ -1889,10 +2169,10 @@ mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            // The port's own rows (HRTF) are not in the original layout.
+            // The port's own rows (Speakers, HRTF) are not in the original layout.
             let ours: Vec<String> = fields(setup)
                 .iter()
-                .filter(|(s, _)| *s != HRTF_LABEL)
+                .filter(|(s, _)| *s != HRTF_LABEL && *s != SPEAKERS_LABEL)
                 .map(|(s, _)| (*s).to_owned())
                 .collect();
             assert_eq!(headers(id), ours, "{id}");

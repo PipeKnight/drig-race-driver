@@ -19,6 +19,7 @@
 //!   phone the touch menu zones, navigate it (P11).
 use crate::input::Actions;
 use crate::pause_menu::{Labels, Nav, Repeat, View};
+use crate::refresh_pace::{Limit, Mode};
 use crate::render_scale::RenderHeight;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
@@ -32,6 +33,9 @@ pub enum Screen {
     PerfTest,
     /// The original's PC "Advanced Settings" graphics screen (row 92).
     AdvancedGraphics,
+    /// The look, colour grade and post-process options (picture.rs, rows
+    /// 400-402).
+    Picture,
 }
 
 /// Race Options items [D `event_options` itemflow, the ported subset].
@@ -242,10 +246,21 @@ const PERF_ROWS: [(PerfRow, &str, &str); 14] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoRow {
     Fps,
+    /// `[video] window` and `resolution`: the desktop window (row 399).
+    DisplayMode,
+    WindowSize,
     RenderHeight,
     PresentMode,
     Refresh,
     Latency,
+    /// `[video] fps_limit` (docs/VRR.md).
+    FpsLimit,
+    /// `[video] refresh_pacing`.
+    Pacing,
+    /// `[video] anti_aliasing`: SMAA, DLAA and DLSS (row 396).
+    AntiAliasing,
+    /// Opens the Picture screen (picture.rs).
+    Picture,
     CockpitFov,
     BonnetFov,
     ChaseFov,
@@ -254,11 +269,21 @@ pub enum VideoRow {
     /// Opens the Advanced Settings screen (row 92).
     Advanced,
 }
-const VIDEO_ROWS: [(VideoRow, &str, &str); 10] = [
+const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::Fps,
         "FPS counter",
         "Shows frames per second, the average and the slowest frame of the last second at the top of the screen, and writes them to the log once a second.",
+    ),
+    (
+        VideoRow::DisplayMode,
+        "Display mode",
+        "Windowed, or Full screen: borderless over the whole display the game starts on. No effect on phones. Applies at the next race and the next start.",
+    ),
+    (
+        VideoRow::WindowSize,
+        "Window size",
+        "The window's size when windowed (full screen always takes the display's). Default: 1280x800. No effect on phones. Applies at the next race and the next start.",
     ),
     (
         VideoRow::RenderHeight,
@@ -279,6 +304,26 @@ const VIDEO_ROWS: [(VideoRow, &str, &str); 10] = [
         VideoRow::Latency,
         "Frame latency",
         "Frames prepared ahead of the screen. 1: less input lag; 3: smoother when frames are uneven. Default is 2. Applies at the next start.",
+    ),
+    (
+        VideoRow::FpsLimit,
+        "Frame rate limit",
+        "Holds the frame rate at or below this number. Below refresh: a few frames under the screen's rate, for G-Sync and FreeSync screens, so frames never wait for vsync. Off: no limit. Applies at once.",
+    ),
+    (
+        VideoRow::Pacing,
+        "Refresh pacing",
+        "On: when frames cannot keep up with the screen, holds them to an even share of its rate (165 Hz: 82.5, 55) instead of an uneven mix. Off: frames are shown as they come, best with G-Sync or FreeSync. Auto: on for phones and Macs, off on Windows and Linux. Applies at once.",
+    ),
+    (
+        VideoRow::AntiAliasing,
+        "Anti-aliasing",
+        "How edges are smoothed. SMAA: the default. DLAA: NVIDIA's deep-learning smoothing at full resolution. DLSS Quality to Ultra performance: fewer pixels drawn and the full picture rebuilt, faster. DLAA and DLSS are offered with the DLSS build; a graphics card without DLSS draws SMAA. Off while Multisampling is off in Advanced Settings. Applies at the next race.",
+    ),
+    (
+        VideoRow::Picture,
+        "Picture",
+        "The graphics look (Enhanced or Base), the track colour grade, its tint, bloom and vignette, tone mapping and saturation. Applies at the next race.",
     ),
     (
         VideoRow::CockpitFov,
@@ -328,10 +373,39 @@ const PRESENT_MODES: [PresentMode; 3] = [
 ];
 const REFRESH: [Option<f32>; 4] = [None, Some(60.), Some(90.), Some(120.)];
 const LATENCY: [Option<u32>; 4] = [None, Some(1), Some(2), Some(3)];
+const FPS_LIMITS: [Limit; 12] = [
+    Limit::Off,
+    Limit::BelowRefresh,
+    Limit::Hz(30),
+    Limit::Hz(60),
+    Limit::Hz(72),
+    Limit::Hz(90),
+    Limit::Hz(100),
+    Limit::Hz(120),
+    Limit::Hz(144),
+    Limit::Hz(160),
+    Limit::Hz(200),
+    Limit::Hz(240),
+];
+const PACING: [Mode; 3] = [Mode::Auto, Mode::On, Mode::Off];
+const DISPLAY_MODES: [Option<crate::settings::WindowMode>; 2] =
+    [None, Some(crate::settings::WindowMode::Fullscreen)];
+/// Common 16:10 and 16:9 window sizes; a size set in the file that is not
+/// listed shows as it is and the next step goes to the default.
+const WINDOW_SIZES: [Option<(u32, u32)>; 8] = [
+    None,
+    Some((1280, 720)),
+    Some((1440, 900)),
+    Some((1600, 900)),
+    Some((1680, 1050)),
+    Some((1920, 1080)),
+    Some((2560, 1440)),
+    Some((3840, 2160)),
+];
 
 /// The next value in `list` (wrapping); a value not in the list goes to the
 /// first entry.
-fn cycle<T: PartialEq + Copy>(list: &[T], current: T, up: bool) -> T {
+pub(crate) fn cycle<T: PartialEq + Copy>(list: &[T], current: T, up: bool) -> T {
     let n = list.len();
     match list.iter().position(|v| *v == current) {
         Some(i) if up => list[(i + 1) % n],
@@ -348,10 +422,20 @@ pub struct Video {
     pub present_mode: PresentMode,
     pub refresh_hz: Option<f32>,
     pub frame_latency: Option<u32>,
+    /// `[video] fps_limit` and `refresh_pacing` (refresh_pace.rs).
+    pub fps_limit: Limit,
+    pub refresh_pacing: Mode,
+    /// `[video] anti_aliasing`, a graphics.rs `Settings::anti_aliasing` code.
+    pub anti_aliasing: u8,
+    /// `[video] window` and `resolution` (row 399); `None` is the default.
+    pub window: Option<crate::settings::WindowMode>,
+    pub window_size: Option<(u32, u32)>,
     /// `[camera]` FOV offsets (owner deviation, row 103).
     pub fov: crate::camera::Fov,
     /// `[graphics]` preset and advanced options (row 92).
     pub graphics: crate::graphics_options::Choice,
+    /// The Picture screen's `[video]` keys (rows 400-402).
+    pub picture: crate::picture::Picture,
 }
 
 impl Video {
@@ -362,8 +446,15 @@ impl Video {
             present_mode: s.present_mode.unwrap_or_default(),
             refresh_hz: s.video_refresh_hz(),
             frame_latency: s.frame_latency.map(|n| n.get()),
+            fps_limit: s.video_fps_limit(),
+            refresh_pacing: s.video_refresh_pacing(),
+            anti_aliasing: s.anti_aliasing.unwrap_or(1),
+            // An explicit `windowed` is the default.
+            window: s.window.filter(|mode| *mode == crate::settings::WindowMode::Fullscreen),
+            window_size: s.window_resolution,
             fov: s.fov(),
             graphics: s.graphics_options,
+            picture: crate::picture::Picture::from_settings(s),
         }
     }
 
@@ -379,7 +470,7 @@ impl Video {
 
     /// `[video]` keys for the settings file; default latency removes the key.
     pub fn keys(&self) -> Vec<(&'static str, Option<String>)> {
-        vec![
+        let mut keys = vec![
             (
                 "render_height",
                 Some(match self.render_height {
@@ -397,6 +488,23 @@ impl Video {
                 ),
             ),
             ("frame_latency", self.frame_latency.map(|n| n.to_string())),
+            ("fps_limit", (self.fps_limit != Limit::Off).then(|| self.fps_limit.key())),
+            (
+                "refresh_pacing",
+                (self.refresh_pacing != Mode::Auto).then(|| self.refresh_pacing.key().into()),
+            ),
+            (
+                "anti_aliasing",
+                (self.anti_aliasing != 1).then(|| crate::graphics::aa_name(self.anti_aliasing).into()),
+            ),
+            (
+                "window",
+                self.window.map(|mode| match mode {
+                    crate::settings::WindowMode::Windowed => "windowed".into(),
+                    crate::settings::WindowMode::Fullscreen => "fullscreen".into(),
+                }),
+            ),
+            ("resolution", self.window_size.map(|(w, h)| format!("{w}x{h}"))),
             (
                 "render_height_version",
                 Some(crate::settings::RENDER_HEIGHT_VERSION.to_string()),
@@ -405,7 +513,9 @@ impl Video {
                 "refresh_hz_version",
                 Some(crate::settings::REFRESH_HZ_VERSION.to_string()),
             ),
-        ]
+        ];
+        keys.extend(self.picture.keys());
+        keys
     }
 
     fn change(&mut self, row: VideoRow, up: bool) {
@@ -419,11 +529,19 @@ impl Video {
             }
             VideoRow::Refresh => self.refresh_hz = cycle(&REFRESH, self.refresh_hz, up),
             VideoRow::Latency => self.frame_latency = cycle(&LATENCY, self.frame_latency, up),
+            VideoRow::FpsLimit => self.fps_limit = cycle(&FPS_LIMITS, self.fps_limit, up),
+            VideoRow::DisplayMode | VideoRow::WindowSize if cfg!(target_os = "android") => {}
+            VideoRow::DisplayMode => self.window = cycle(&DISPLAY_MODES, self.window, up),
+            VideoRow::WindowSize => self.window_size = cycle(&WINDOW_SIZES, self.window_size, up),
+            VideoRow::Pacing => self.refresh_pacing = cycle(&PACING, self.refresh_pacing, up),
+            VideoRow::AntiAliasing => {
+                self.anti_aliasing = cycle(&aa_choices(), self.anti_aliasing, up)
+            }
             VideoRow::CockpitFov => self.fov.cockpit = cycle(&FOV_STEPS, self.fov.cockpit, up),
             VideoRow::BonnetFov => self.fov.bonnet = cycle(&FOV_STEPS, self.fov.bonnet, up),
             VideoRow::ChaseFov => self.fov.chase = cycle(&FOV_STEPS, self.fov.chase, up),
             VideoRow::Detail => self.graphics.step_detail(up),
-            VideoRow::Advanced => {}
+            VideoRow::Advanced | VideoRow::Picture => {}
         }
     }
 
@@ -449,6 +567,35 @@ impl Video {
             VideoRow::Latency => self
                 .frame_latency
                 .map_or("Default (2)".into(), |n| n.to_string()),
+            VideoRow::DisplayMode | VideoRow::WindowSize if cfg!(target_os = "android") => "Phone screen".into(),
+            VideoRow::DisplayMode => match self.window {
+                None | Some(crate::settings::WindowMode::Windowed) => "Windowed".into(),
+                Some(crate::settings::WindowMode::Fullscreen) => "Full screen".into(),
+            },
+            VideoRow::WindowSize => {
+                let (w, h) = self.window_size.unwrap_or(crate::settings::WINDOW_SIZE);
+                let size = format!("{w}x{h}");
+                match (self.window, self.window_size) {
+                    (Some(crate::settings::WindowMode::Fullscreen), _) => format!("{size} (full screen: the display's)"),
+                    (_, None) => format!("Default ({size})"),
+                    _ => size,
+                }
+            }
+            VideoRow::FpsLimit => match self.fps_limit {
+                Limit::Off => "Off".into(),
+                Limit::BelowRefresh => "Below refresh".into(),
+                Limit::Hz(n) => format!("{n} FPS"),
+            },
+            VideoRow::Pacing => match self.refresh_pacing {
+                Mode::Auto if Mode::Auto.enabled() => "Auto (on)".into(),
+                Mode::Auto => "Auto (off)".into(),
+                Mode::On => "On".into(),
+                Mode::Off => "Off".into(),
+            },
+            VideoRow::AntiAliasing if self.graphics.knobs().anti_aliasing_off => {
+                "Off (Multisampling)".into()
+            }
+            VideoRow::AntiAliasing => aa_label(self.anti_aliasing).into(),
             VideoRow::CockpitFov => fov_value(self.fov.cockpit),
             VideoRow::BonnetFov => fov_value(self.fov.bonnet),
             VideoRow::ChaseFov => fov_value(self.fov.chase),
@@ -458,8 +605,29 @@ impl Video {
                 .shown_detail()
                 .map_or(crate::graphics_options::CUSTOM_LABEL, |d| crate::graphics_options::DETAILS[d].1)
                 .into(),
-            VideoRow::Advanced => String::new(),
+            VideoRow::Advanced | VideoRow::Picture => String::new(),
         }
+    }
+}
+
+/// The Anti-aliasing row's values: SMAA, then DLAA and the DLSS modes when
+/// this build and machine offer them.
+fn aa_choices() -> Vec<u8> {
+    let mut list = vec![1];
+    list.extend(crate::graphics::native_aa_codes());
+    list
+}
+
+fn aa_label(code: u8) -> &'static str {
+    match code {
+        0 => "TAA",
+        2 => "Off",
+        3 => "DLAA",
+        4 => "DLSS Quality",
+        5 => "DLSS Balanced",
+        6 => "DLSS Performance",
+        7 => "DLSS Ultra performance",
+        _ => "SMAA",
     }
 }
 
@@ -492,6 +660,11 @@ pub struct FrontEnd {
     pub open: bool,
     pub screen: Screen,
     return_to_race_day: bool,
+    /// The Video screen alone over the desktop main menu (`options_menu`,
+    /// row 411): Back closes it instead of going to Race Options.
+    standalone: bool,
+    /// The main menu's Options list is asked for or up (row 411).
+    pub(crate) options_list: bool,
     item: usize,
     row: usize,
     aids: DriverAids,
@@ -518,6 +691,8 @@ impl FrontEnd {
             open: true,
             screen: Screen::RaceOptions,
             return_to_race_day: false,
+            standalone: false,
+            options_list: false,
             // `active_default="race"`.
             item: ITEMS.len() - 1,
             video,
@@ -532,6 +707,46 @@ impl FrontEnd {
             settings: crate::settings::data_dir().join("settings.ini"),
             sounds: Vec::new(),
         }
+    }
+
+    /// The main menu's Options (row 411): the Video screen alone, closed
+    /// until [`FrontEnd::open_video`]; Back saves a change and closes it.
+    pub fn options_menu(video: Video) -> Self {
+        let mut front = Self::new(Assists::default(), video);
+        front.open = false;
+        front.standalone = true;
+        front.screen = Screen::Video;
+        front
+    }
+
+    /// Opens the Video screen of an [`FrontEnd::options_menu`] at its first row.
+    pub fn open_video(&mut self) {
+        self.open = true;
+        self.screen = Screen::Video;
+        self.row = 0;
+        self.video_undo = self.video;
+        self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
+    }
+
+    /// The pause menu's Options > Video (row 411): the Video screen alone
+    /// over the paused race; Back saves a change and closes it, and the
+    /// pause menu shows again. The race front end is not reopened after the
+    /// start, so it stays standalone for the rest of the race.
+    /// The main menu's Options: asks for the Options list
+    /// ([`crate::pause_menu::install_menu_options`]); the menu takes no
+    /// input until it closes ([`FrontEnd::busy`]).
+    pub fn ask_options_list(&mut self) {
+        self.options_list = true;
+    }
+
+    /// The Video screen or the main menu's Options list is up.
+    pub fn busy(&self) -> bool {
+        self.open || self.options_list
+    }
+
+    pub fn open_video_over_pause(&mut self) {
+        self.standalone = true;
+        self.open_video();
     }
 
     /// One frame of menu input; queues its widget sounds in `sounds`.
@@ -662,6 +877,28 @@ impl FrontEnd {
                 }
                 None
             }
+            Screen::Picture => {
+                use crate::picture::ROWS;
+                let n = ROWS.len();
+                if nav.up {
+                    self.row = (self.row + n - 1) % n;
+                }
+                if nav.down {
+                    self.row = (self.row + 1) % n;
+                }
+                if nav.left || nav.right {
+                    self.video.picture.change(ROWS[self.row].0, nav.right);
+                }
+                if nav.button3 {
+                    self.video.picture = self.video_undo.picture;
+                }
+                if nav.back {
+                    // Saved with the Video screen, as Advanced Settings.
+                    self.screen = Screen::Video;
+                    self.row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Picture).unwrap_or(0);
+                }
+                None
+            }
             Screen::Video => {
                 let n = VIDEO_ROWS.len();
                 if nav.up {
@@ -678,11 +915,20 @@ impl FrontEnd {
                     self.row = 0;
                     return None;
                 }
+                if nav.select && VIDEO_ROWS[self.row].0 == VideoRow::Picture {
+                    self.screen = Screen::Picture;
+                    self.row = 0;
+                    return None;
+                }
                 if nav.button3 {
                     self.video = self.video_undo;
                 }
                 if nav.back {
-                    self.screen = Screen::RaceOptions;
+                    if self.standalone {
+                        self.open = false;
+                    } else {
+                        self.screen = Screen::RaceOptions;
+                    }
                     if self.video != self.video_saved {
                         self.video_saved = self.video;
                         return Some(Command::SaveVideo(self.video));
@@ -768,6 +1014,25 @@ impl FrontEnd {
                     ),
                 }
             }
+            Screen::Picture => {
+                use crate::picture::ROWS;
+                View {
+                    title: "Picture".into(),
+                    subtitle: ROWS[self.row].2.into(),
+                    rows: ROWS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (row, name, _))| {
+                            ((*name).into(), self.video.picture.value(*row), true, i == self.row)
+                        })
+                        .collect(),
+                    help: format!(
+                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
+                        l("default_buttontext_back"),
+                        l("default_buttontext_undo")
+                    ),
+                }
+            }
             Screen::Video => View {
                 title: "Video".into(),
                 subtitle: VIDEO_ROWS[self.row].2.into(),
@@ -844,18 +1109,7 @@ pub fn update(
                 }
             }
         }
-        Some(Command::SaveVideo(video)) => {
-            match crate::settings::save_video(&front.settings, &video) {
-                Ok(()) => log_line!(
-                    "drive_front_end version=1 event=save_video video={video:?} path={}",
-                    front.settings.display()
-                ),
-                Err(error) => {
-                    warn!("video settings not saved: {error}");
-                    log_line!("drive_front_end version=1 event=save_video_failed error={error:?}");
-                }
-            }
-        }
+        Some(Command::SaveVideo(video)) => save_video(&front.settings, &video),
         Some(Command::Race(aids)) => {
             match driving.runtime.set_assists(aids) {
                 Ok(()) => log_line!("drive_assists {aids}"),
@@ -873,6 +1127,67 @@ pub fn update(
             leave.event();
         }
         None => {}
+    }
+}
+
+fn save_video(path: &std::path::Path, video: &Video) {
+    match crate::settings::save_video(path, video) {
+        Ok(()) => log_line!(
+            "drive_front_end version=1 event=save_video video={video:?} path={}",
+            path.display()
+        ),
+        Err(error) => {
+            warn!("video settings not saved: {error}");
+            log_line!("drive_front_end version=1 event=save_video_failed error={error:?}");
+        }
+    }
+}
+
+/// The systems of the main menu's Options overlay ([`install_options`]);
+/// the menu app orders them after its own input.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OptionsMenu;
+
+/// The main menu's Options (row 411): the race front end's Video screen over
+/// the desktop main menu, closed until the menu calls
+/// [`FrontEnd::open_video`]. Its values apply live where the menu has the
+/// part (frame rate limit, refresh pacing, present mode) and are saved with
+/// the other `[video]` keys, so the next race starts with them.
+pub fn install_options(app: &mut App, video: Video) {
+    app.insert_resource(FrontEnd::options_menu(video))
+        .add_systems(Update, (options_update, spawn, present).chain().in_set(OptionsMenu))
+        .add_systems(Update, apply_video.after(options_update).in_set(OptionsMenu));
+    log_line!("drive_front_end version=1 event=options_menu");
+}
+
+/// Input of the main menu's Options overlay: as [`update`], with no race to
+/// hold. The frame the menu opens it is skipped (its Select opened it).
+pub(crate) fn options_update(
+    mut front: ResMut<FrontEnd>,
+    actions: Res<Actions>,
+    time: Option<Res<Time<Real>>>,
+    sink: Option<Res<crate::hud_sound::HudSink>>,
+    mut shown: Local<bool>,
+) {
+    if !front.open {
+        *shown = false;
+        crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
+        return;
+    }
+    if !std::mem::replace(&mut *shown, true) {
+        crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
+        return;
+    }
+    let dt = time.map_or(0., |t| t.delta_secs());
+    let mut repeat = front.repeat;
+    let mut nav = crate::pause_menu::nav(&actions, &mut repeat, dt);
+    front.repeat = repeat;
+    // Escape is both Pause and Menu Back.
+    nav.pause = false;
+    let command = front.step(nav);
+    crate::hud_sound::drain(&mut front.sounds, sink.as_deref());
+    if let Some(Command::SaveVideo(video)) = command {
+        save_video(&front.settings, &video);
     }
 }
 
@@ -921,6 +1236,7 @@ fn apply_video(
     scale: Option<ResMut<crate::render_scale::RenderScale>>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     cameras: Option<ResMut<crate::camera::Cameras>>,
+    pace: Option<ResMut<crate::refresh_pace::RefreshPace>>,
     #[cfg(target_os = "android")] display: Option<ResMut<crate::android_display::Display>>,
 ) {
     if let Some(scale) = &scale {
@@ -946,6 +1262,10 @@ fn apply_video(
         && cameras.fov != video.fov
     {
         cameras.fov = video.fov;
+    }
+    if let Some(mut pace) = pace {
+        pace.set_limit(video.fps_limit);
+        pace.set_mode(video.refresh_pacing);
     }
     for mut window in &mut windows {
         if window.present_mode != video.present_mode {
@@ -1408,11 +1728,14 @@ mod tests {
         assert_eq!(front.screen, Screen::Video);
         let view = front.view(&Labels::default());
         assert_eq!(view.title, "Video");
-        assert_eq!(view.rows.len(), 10);
+        assert_eq!(view.rows.len(), 16);
         assert!(view.subtitle.starts_with("Shows frames per second"));
-        // FPS toggles; Render height Auto -> 720 -> 900 -> 1080 -> Native wraps.
+        // FPS toggles; past Display mode and Window size, Render height
+        // Auto -> 720 -> 900 -> 1080 -> Native wraps.
         front.step(press(|n| n.right = true));
         assert_eq!(front.video.fps, !start.fps);
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.down = true));
         front.step(press(|n| n.down = true));
         front.video.render_height = RenderHeight::Auto;
         for expected in [
@@ -1426,9 +1749,9 @@ mod tests {
             assert_eq!(front.video.render_height, expected);
         }
         // Auto shows the dynamic rows rendered now.
-        assert_eq!(front.view(&Labels::default()).rows[1].1, "Auto");
+        assert_eq!(front.view(&Labels::default()).rows[3].1, "Auto");
         front.auto_rows = Some(624);
-        assert_eq!(front.view(&Labels::default()).rows[1].1, "Auto (624)");
+        assert_eq!(front.view(&Labels::default()).rows[3].1, "Auto (624)");
         // An odd value from the file goes to the first entry.
         front.video.render_height = RenderHeight::Rows(600);
         front.step(press(|n| n.left = true));
@@ -1440,13 +1763,36 @@ mod tests {
         front.step(press(|n| n.down = true));
         front.step(press(|n| n.left = true));
         assert_eq!(front.video.refresh_hz, Some(120.));
-        assert_eq!(front.view(&Labels::default()).rows[3].1, "120 Hz");
+        assert_eq!(front.view(&Labels::default()).rows[5].1, "120 Hz");
         front.step(press(|n| n.down = true));
         front.step(press(|n| n.right = true));
         assert_eq!(front.video.frame_latency, Some(1));
+        // Frame rate limit (docs/VRR.md): Off -> Below refresh -> 30 FPS;
+        // left from Off wraps to 240.
+        assert_eq!(front.video.fps_limit, Limit::Off);
+        front.step(press(|n| n.down = true));
+        assert!(front.view(&Labels::default()).subtitle.starts_with("Holds the frame rate"));
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.fps_limit, Limit::BelowRefresh);
+        assert_eq!(front.view(&Labels::default()).rows[7].1, "Below refresh");
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.view(&Labels::default()).rows[7].1, "30 FPS");
+        front.step(press(|n| n.left = true));
+        front.step(press(|n| n.left = true));
+        front.step(press(|n| n.left = true));
+        assert_eq!(front.video.fps_limit, Limit::Hz(240));
+        // Refresh pacing: Auto -> On -> Off.
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.refresh_pacing, Mode::On);
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.view(&Labels::default()).rows[8].1, "Off");
         // The FOV rows (row 103): cockpit +10 -> +15, bonnet Original -> -5,
         // chase Original -> +5.
-        assert_eq!(front.view(&Labels::default()).rows[5].1, "+10°");
+        // Past Anti-aliasing and Picture.
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.down = true));
+        assert_eq!(front.view(&Labels::default()).rows[11].1, "+10°");
         front.step(press(|n| n.down = true));
         front.step(press(|n| n.right = true));
         front.step(press(|n| n.down = true));
@@ -1455,7 +1801,7 @@ mod tests {
         front.step(press(|n| n.right = true));
         assert_eq!(front.video.fov, crate::camera::Fov { cockpit: 15, bonnet: -5, chase: 5 });
         let rows = front.view(&Labels::default()).rows;
-        assert_eq!((rows[5].1.as_str(), rows[6].1.as_str(), rows[7].1.as_str()), ("+15°", "-5°", "+5°"));
+        assert_eq!((rows[11].1.as_str(), rows[12].1.as_str(), rows[13].1.as_str()), ("+15°", "-5°", "+5°"));
         assert!(front.view(&Labels::default()).subtitle.starts_with("Degrees added"));
         // Undo, then one change and Back: saved once.
         front.step(press(|n| n.button3 = true));
@@ -1476,6 +1822,217 @@ mod tests {
             Some(Command::SaveVideo(chosen))
         );
         assert_eq!(front.screen, Screen::RaceOptions);
+    }
+
+    /// The frame rate limit and refresh pacing save, read back and reach the
+    /// pacer live (docs/VRR.md).
+    #[test]
+    fn fps_limit_and_pacing_save_and_apply() {
+        let dir = std::env::temp_dir().join(format!("drig-fps-limit-{}", std::process::id()));
+        let path = dir.join("settings.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (limit, pacing) in [
+            (Limit::BelowRefresh, Mode::Off),
+            (Limit::Hz(97), Mode::On),
+            (Limit::Off, Mode::Auto),
+        ] {
+            let video = Video { fps_limit: limit, refresh_pacing: pacing, ..video() };
+            crate::settings::save_video(&path, &video).unwrap();
+            let mut s = crate::settings::Settings::new();
+            s.apply(&std::fs::read_to_string(&path).unwrap(), &dir).unwrap();
+            assert_eq!((s.video_fps_limit(), s.video_refresh_pacing()), (limit, pacing));
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("fps_limit") && !text.contains("refresh_pacing"), "defaults leave no key: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut app = App::new();
+        app.insert_resource(FrontEnd::new(Assists::default(), video()))
+            .insert_resource(crate::refresh_pace::RefreshPace::new(Mode::Off, None, Limit::Off))
+            .add_systems(Update, apply_video);
+        app.update();
+        app.world_mut().resource_mut::<FrontEnd>().video.fps_limit = Limit::Hz(97);
+        app.world_mut().resource_mut::<FrontEnd>().video.refresh_pacing = Mode::On;
+        app.update();
+        let pace = app.world().resource::<crate::refresh_pace::RefreshPace>();
+        assert_eq!(pace.target_hz(), Some(97.));
+        assert!(pace.enabled());
+    }
+
+    /// Row 396: the Anti-aliasing row offers DLAA and DLSS only where the
+    /// build and runtime have them, and saves `[video] anti_aliasing`.
+    #[test]
+    fn anti_aliasing_row_offers_native_modes_only_when_available_and_saves() {
+        let native = crate::graphics::native_aa_codes();
+        assert!(native.is_empty() || (cfg!(feature = "dlaa") && native.len() == 5));
+        let mut v = video();
+        assert_eq!((v.anti_aliasing, v.value(VideoRow::AntiAliasing, None).as_str()), (1, "SMAA"));
+        v.change(VideoRow::AntiAliasing, true);
+        assert_eq!(v.anti_aliasing, native.first().copied().unwrap_or(1));
+        for _ in 0..native.len() {
+            v.change(VideoRow::AntiAliasing, true);
+        }
+        assert_eq!(v.anti_aliasing, 1, "the choices wrap back to SMAA");
+        v.change(VideoRow::AntiAliasing, false);
+        assert_eq!(v.anti_aliasing, native.last().copied().unwrap_or(1));
+
+        let dir = std::env::temp_dir().join(format!("drig-aa-{}", std::process::id()));
+        let path = dir.join("settings.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        for code in [4, 3, 1] {
+            let chosen = Video { anti_aliasing: code, ..video() };
+            crate::settings::save_video(&path, &chosen).unwrap();
+            let mut s = crate::settings::Settings::new();
+            s.apply(&std::fs::read_to_string(&path).unwrap(), &dir).unwrap();
+            assert_eq!(Video::from_settings(&s), chosen);
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("anti_aliasing"), "SMAA leaves no key: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut dlss = Video { anti_aliasing: 4, ..video() };
+        assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "DLSS Quality");
+        dlss.graphics.set("multisampling", "off").unwrap();
+        assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "Off (Multisampling)");
+    }
+
+    /// Row 399: Display mode and Window size step, save the `[video]`
+    /// `window` and `resolution` keys that the next start and race read
+    /// (settings.rs `window_shape`), and a default leaves no key.
+    #[test]
+    fn display_mode_and_window_size_rows_save_and_shape_the_window() {
+        use crate::settings::WindowMode;
+        let mut v = video();
+        if cfg!(target_os = "android") {
+            v.change(VideoRow::DisplayMode, true);
+            assert_eq!((v.window, v.value(VideoRow::DisplayMode, None).as_str()), (None, "Phone screen"));
+            return;
+        }
+        assert_eq!(v.value(VideoRow::DisplayMode, None), "Windowed");
+        assert_eq!(v.value(VideoRow::WindowSize, None), "Default (1280x800)");
+        v.change(VideoRow::DisplayMode, true);
+        assert_eq!(v.window, Some(WindowMode::Fullscreen));
+        assert_eq!(v.value(VideoRow::DisplayMode, None), "Full screen");
+        v.change(VideoRow::WindowSize, false);
+        assert_eq!(v.window_size, Some((3840, 2160)), "down wraps to the largest");
+        v.change(VideoRow::WindowSize, true);
+        v.change(VideoRow::WindowSize, true);
+        assert_eq!(v.window_size, Some((1280, 720)));
+
+        let dir = std::env::temp_dir().join(format!("drig-window-{}", std::process::id()));
+        let path = dir.join("settings.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::settings::save_video(&path, &v).unwrap();
+        let mut s = crate::settings::Settings::new();
+        s.apply(&std::fs::read_to_string(&path).unwrap(), &dir).unwrap();
+        assert_eq!(Video::from_settings(&s), v);
+        let (mode, size) = s.window_shape(crate::settings::WINDOW_SIZE);
+        assert!(matches!(mode, bevy::window::WindowMode::BorderlessFullscreen(_)));
+        assert_eq!(size, (1280, 720));
+        crate::settings::save_video(&path, &video()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.lines().any(|l| l.starts_with("window =") || l.starts_with("resolution =")), "defaults leave no key: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+        // An explicit `windowed` reads as the default.
+        let mut s = crate::settings::Settings::new();
+        s.apply("[video]\nwindow = windowed\n", std::path::Path::new(".")).unwrap();
+        assert_eq!(Video::from_settings(&s).window, None);
+    }
+
+    /// Rows 400-402: the Video screen's Picture row opens the Picture
+    /// screen; a change there, Undo and Back work like Advanced Settings,
+    /// and leaving the Video screen saves the keys, which read back.
+    #[test]
+    fn picture_screen_opens_from_video_changes_and_saves() {
+        let mut front = FrontEnd::options_menu(video());
+        front.open_video();
+        let picture_row = VIDEO_ROWS.iter().position(|r| r.0 == VideoRow::Picture).unwrap();
+        for _ in 0..picture_row {
+            front.step(press(|n| n.down = true));
+        }
+        front.step(press(|n| n.select = true));
+        assert_eq!((front.screen, front.row), (Screen::Picture, 0));
+        assert_eq!(front.view(&Labels::default()).rows.len(), crate::picture::ROWS.len());
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.picture.look, Some(crate::graphics::Preset::Enhanced));
+        front.step(press(|n| n.button3 = true));
+        assert_eq!(front.video.picture, crate::picture::Picture::default(), "Undo");
+        front.step(press(|n| n.down = true));
+        front.step(press(|n| n.right = true));
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.picture.track_grade, Some(false));
+        front.step(press(|n| n.back = true));
+        assert_eq!((front.screen, front.row), (Screen::Video, picture_row));
+        let changed = front.video;
+        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+
+        let dir = std::env::temp_dir().join(format!("drig-picture-{}", std::process::id()));
+        let path = dir.join("settings.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::settings::save_video(&path, &changed).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().any(|l| l == "track_grade = off"), "{text}");
+        let mut s = crate::settings::Settings::new();
+        s.apply(&text, &dir).unwrap();
+        assert_eq!(Video::from_settings(&s), changed);
+        crate::settings::save_video(&path, &video()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.lines().any(|l| l.starts_with("track_grade =") || l.starts_with("look =")), "defaults leave no key: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Row 411: the main menu's Options open the Video screen alone; Back
+    /// saves a change and closes it (no Race Options behind it).
+    #[test]
+    fn pause_menu_video_opens_over_the_race_and_back_closes_it() {
+        let mut front = FrontEnd::new(Assists::default(), video());
+        assert!(front.open, "the race front end starts open");
+        front.open = false;
+        front.open_video_over_pause();
+        assert_eq!((front.open, front.screen, front.row), (true, Screen::Video, 0));
+        front.step(press(|n| n.right = true));
+        let changed = front.video;
+        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+        assert!(!front.open, "Back returns to the pause menu, not Race Options");
+    }
+
+    #[test]
+    fn main_menu_options_open_the_video_screen_and_back_closes_it() {
+        let mut front = FrontEnd::options_menu(video());
+        assert!(!front.open);
+        front.open_video();
+        assert_eq!((front.open, front.screen, front.row), (true, Screen::Video, 0));
+        assert_eq!(front.view(&Labels::default()).title, "Video");
+        let start = front.video;
+        front.step(press(|n| n.right = true));
+        assert_eq!(front.video.fps, !start.fps);
+        let changed = front.video;
+        assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+        assert!(!front.open);
+        assert!(front.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
+        // Again from the first row; an unchanged Back saves nothing.
+        front.open_video();
+        front.step(press(|n| n.down = true));
+        front.open_video();
+        assert_eq!(front.row, 0);
+        assert_eq!(front.step(press(|n| n.back = true)), None);
+        assert!(!front.open);
+
+        // The overlay's systems run in a menu app: no input keeps it open,
+        // and its values apply live (the frame rate limit).
+        let mut app = App::new();
+        app.insert_resource(crate::input::Actions::new(crate::input::ActionMap::keyboard(), crate::input::Pads::Off))
+            .insert_resource(crate::refresh_pace::RefreshPace::new(Mode::Off, None, Limit::Off));
+        install_options(&mut app, video());
+        app.update();
+        assert!(!app.world().resource::<FrontEnd>().open);
+        app.world_mut().resource_mut::<FrontEnd>().open_video();
+        app.update();
+        app.update();
+        assert!(app.world().resource::<FrontEnd>().open);
+        app.world_mut().resource_mut::<FrontEnd>().video.fps_limit = Limit::Hz(97);
+        app.update();
+        assert_eq!(app.world().resource::<crate::refresh_pace::RefreshPace>().target_hz(), Some(97.));
     }
 
     /// Row 92: Overall Detail steps the presets, Advanced Settings sets one
