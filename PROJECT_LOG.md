@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1459](log/F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |
 | [F1458](log/F1458.md) | 2026-12-14 | Backlog rows 419 and 420: DLSS preset plateau and SMAA cost |
 | [F1457](log/F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
 | [F1456](log/F1456.md) | 2026-12-13 | Row 209: the part sound tables are filled by 410350; the glass slot is the tumble loop, the headlight slots are never read |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1402](log/F1402.md) | 2026-12-12 | Backlog rows for row 96 and earlier gaps |
 | [F1401](log/F1401.md) | 2026-12-12 | Row 96: lost-wheel hub, disc holds its pose at the loss |
 | [F1400](log/F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
-| [F1399](log/F1399.md) | 2026-12-12 | Row 111: the 1000 m camera far culls nothing; main-pass vis query traced |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

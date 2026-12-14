@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1459](F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |
 | [F1458](F1458.md) | 2026-12-14 | Backlog rows 419 and 420: DLSS preset plateau and SMAA cost |
 | [F1457](F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
 | [F1456](F1456.md) | 2026-12-13 | Row 209: the part sound tables are filled by 410350; the glass slot is the tumble loop, the headlight slots are never read |
