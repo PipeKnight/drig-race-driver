@@ -12,7 +12,7 @@ use bevy::{
 };
 use grid_tools::{
     audio_mix::{self, Table},
-    collision_audio::{Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, contacts_of},
+    collision_audio::{AI, Bank, Car, Heights, LOOP_SLOTS, Listener, Mixer, PANEL_COLL, TUMBLE, TUMBLE_SLOTS, contacts_of},
     damage_audio::{self, Damage, Place},
     source_vehicle::{DELTA, Runtime, multi::Contacted},
     voice_pool::{IMPORTANT, UNIMPORTANT, VITAL, full_level_db},
@@ -95,6 +95,10 @@ impl CollisionSound {
         pool.allowed(key)
     }
 }
+
+/// The voice-pool key slot of a car's tumble loop (its scrape is 0, the
+/// player's damage loops 1 + slot).
+const TUMBLE_KEY: usize = 100;
 
 /// Sends the one-shots the pool granted and forgets the ones it dropped.
 fn release_shots(mut sound: ResMut<CollisionSound>, pool: Res<VoicePool>) {
@@ -348,6 +352,7 @@ pub(crate) fn tick(
             }
         }
         // 455FA0: the landing after airtime.
+        let airborne = grid_tools::collision_audio::airborne(runtime);
         {
             let table = sound.table.clone();
             let first = plays.len();
@@ -357,7 +362,6 @@ pub(crate) fn tick(
                 crashed |= set;
                 set
             };
-            let airborne = grid_tools::collision_audio::airborne(runtime);
             sound.listener.landing(k, &car, airborne, DELTA, &mut crash, &mut plays);
             priorities.resize(plays.len(), IMPORTANT);
             if crashed && plays.len() > first {
@@ -369,6 +373,28 @@ pub(crate) fn tick(
             let omega = grid_tools::collision_audio::angular_velocity(runtime);
             sound.listener.displacement(&car, omega, &mut plays);
             priorities.resize(plays.len(), UNIMPORTANT);
+        }
+        // 455FA0 → 454560: the tumble loop at the cockpit, on group slot +0
+        // (Panel Coll for the player, AI otherwise) at the car's +0xA3C4
+        // priority; once started it is never stopped (§17.3). Below the
+        // quietest level it holds no channel [I].
+        let omega = grid_tools::collision_audio::angular_velocity(runtime);
+        if let Some(x) = sound.listener.tumble(k, airborne, omega)
+            && let Some(curve) = sound.bank.infos.get(TUMBLE)
+            && let Some(variety) = sound.bank.varieties.get(&curve.variety)
+        {
+            let (volume_db, pitch) = curve.at(x);
+            let offsets = sound.emitters.get(model).copied().unwrap_or([[0., 0., 2.], [0., 0.5, 0.]]);
+            let at = Mat4::from_cols_array(&car.pose).transform_point3(Vec3::from_array(offsets[1]));
+            let group_id = if k == 0 { PANEL_COLL } else { AI };
+            let distance_db = audio_mix::distance_db(at.distance(listener.position), variety.min_distance, variety.max_distance);
+            let group = group_db(sound, group_id);
+            let level = level_db(volume_db, group, distance_db);
+            let heard = volume_db >= grid_tools::collision_audio::QUIETEST
+                && sound.held_loop(&mut pool, k, TUMBLE_KEY, car_priority, group_id, level);
+            let gain = if heard { audio_mix::backend_gain(volume_db, group, distance_db) } else { 0. };
+            let pan = listener.gains(at);
+            let _ = sound.starts.send(Start::Scrape(TUMBLE_SLOTS + k, curve.variety.clone(), pitch, gain, pan));
         }
         // 43CE90: cracked and smashed windows.
         for &(_, window, smashed) in glass.0.iter().filter(|(car, ..)| *car == k) {

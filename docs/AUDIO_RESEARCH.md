@@ -871,7 +871,7 @@ GRID was not launched.
 - [O] 455FA0, per frame (skipped when the car's +20 → +6C is 3):
   - airborne: when +A4B0 == 0 it restarts the timer +A4B8 and sets +A4B0 = 0.01 (CB0DE4);
     otherwise +A4B0 = the timer's elapsed seconds. With +A614 or +A618 above 0.5 it also
-    calls 454560 (not traced);
+    calls 454560, the tumble loop (§17.3);
   - grounded: a positive +A4B0 goes to 4535A0(PrimaryBot, x = +A4B0, position), then
     +A4B0 = 0. The position is the car origin for the player (Car listener) and the pose
     position for AI cars.
@@ -987,7 +987,7 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   displacement sweep, none among the `[[car+2C]+18]` reads, and 410350 copies only
   base+0x30..+0x64. [I] They are loaded but never played. A computed-offset read is not
   excluded statically.
-- Port (row 312, Fnew-part-separation-sounds-3af1): separation, for every car. When `damage_parts` follows a part to
+- Port (row 312, F1455): separation, for every car. When `damage_parts` follows a part to
   Detached (the simulation's 9EC9B0 decision or a forced one), it queues the car, the original
   part id (`speech::part_id`, name table 0xE4EF20) and the part's world centre in
   `collision_sound::PartSeparations`. The next collision tick plays `separation_info(id)` through
@@ -1002,7 +1002,18 @@ every write or `lea` with a displacement in +0x9700..+0xA2B8 (121 hits), and eve
   the car-audio object, and 44D9D0 reads the part's body (record +0x64) through A69630
   (`[ecx+8]`, no null check). So either an attached part holds a body there, or something not
   seen statically keeps body-less parts away. Not traced; it decides which parts rattle.
-- Not ported: dangling and slam (row 312), 454560 (row 347); row 209 keeps the headlight check.
+- Port (row 347, F1454): the tumble loop, every car. `Listener::tumble` keeps each car's level
+  (454560's steps in the air, 457BE0's −0.05 on the ground, held otherwise), and
+  `collision_sound::tick` loops `TUMBLE` (ParticulateGlass) at the carsetup Cockpit offset on
+  the car's group (Panel Coll for the player, AI otherwise), from the car's first tumble on, in
+  loop slot `TUMBLE_SLOTS + k`. The shipped curve is −48 dB at level 0 and −6 dB at 1, pitch 1, so
+  the never-stopped voice is silent at rest. Below `QUIETEST` (−42 dB) the port holds no pool
+  channel [I]. Per tick, not per frame [I]. Tests: `a_tumbling_car_raises_its_loop_and_the_ground_lowers_it`;
+  `shipped_collision_data_and_listener` checks the curve. Not heard.
+- [O, port] A replay plays only the recorded collision one-shots; the scrape, tumble and
+  player damage loops run only in the live tick. Whether the original re-derives them in a
+  replay is not traced (row 348).
+- Not ported: dangling and slam (row 312); row 209 keeps the headlight check.
 
 ### 17.1 The 42D580 queue is network replication (F505)
 
@@ -1073,8 +1084,7 @@ Static: 43C0C0, 43C250, 43C2B0, 43CE90, 43CF10..43D5A0 (loader), 448F75, 4486E0,
   and type 2 as "it smashed", by the info names and by 9D12B0's states 1 and 3. The port
   plays one sound per rise of its window state. A window that goes straight from intact to
   smashed plays only the smash.
-- Not ported: ParticulateGlass, the airborne tumble loop 454560 (§17.3, row 347);
-  WindSlow/WindFast (§7: never started). HeadLightCrack/Smash have no reader (§17.3).
+- Not ported: WindSlow/WindFast (§7: never started). HeadLightCrack/Smash have no reader (§17.3).
 
 ## 18. Engine banks of every raceable car (F519)
 
@@ -3646,5 +3656,17 @@ shipped game never plays a prop rolling sound and the port should not add one.
   `clamp((x − min)/(max − min))` gives t = 0. The `temp` preset (3.0 > 1.0) is used by 101 infos,
   among them the car's `carBot*`, `Yaw*` and `Pitch*` one-shots that the port already plays, so
   those play 3 dB quieter and at pitch 0.9 instead of 1.1 today [D for the formula; not heard].
+  Fixed in F1454: `Curve::at` now orders the two speeds the way 435EA0 does (t = 0 up to the
+  smaller, 1 from the larger, the lerp between), so past the minVel gate an inverted info plays at
+  its max values. Correction from the decoded file: the 101 `temp` users are not inverted where
+  it matters, because each car info (`carBot*`, `Yaw*`, `Pitch*`) sets its own minVel and maxVel
+  (carBotSoft 0.175 to 0.37). Only 5 infos come out inverted: the `prop` users `uprootSmall`,
+  `uprootMed`, `uprootLarge` and `FIXME` (1.79 > 1.0), and the scrape info `DirtScrub`
+  (0.1 > 0.02), whose level the scrape loop takes from its envelope, not from `Curve::at`. So the
+  car one-shots never played too quiet; the fix matters for the uprootings of row 384 [D]. The
+  same commit adds 435EA0's first test to the port's one-shots: below the info's minVel it returns
+  before 435B20, with no sound. The band choices of 0x4493A0, 0x4535A0 and 0x4486E0 test minVel ≤ x ≤ maxVel
+  literally, as the port's `Curve::contains` does, so an inverted soft or med info never takes
+  `x` in either [D].
 - The spatial-audio work on the sfx path (row 214) is not touched here; these rows describe the
   rules only.

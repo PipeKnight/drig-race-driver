@@ -34,18 +34,25 @@ pub struct Curve {
 }
 
 impl Curve {
-    /// 435EA0: t = clamp((x − minVel)/(maxVel − minVel)); volume and pitch
-    /// lerped, then clamped by the voice setters (42C100, 42C150). With
-    /// minVel = maxVel, t is 0 up to it and 1 above (435EEF; the cracksmash
-    /// preset at x = 1.0).
+    /// 435EA0: t = clamp((x − lo)/(hi − lo)) with lo, hi the smaller and
+    /// larger of minVel and maxVel; volume and pitch lerped from the min to
+    /// the max values, then clamped by the voice setters (42C100, 42C150).
+    /// With maxVel ≤ minVel (435EEF) t is 0 up to maxVel and 1 from minVel
+    /// on, so past the minVel gate an inverted info (the `prop` uproots and
+    /// DirtScrub, AUDIO_RESEARCH §53.7) plays at its max values, and
+    /// minVel = maxVel gives 0 up to it and 1 above (cracksmash at x = 1.0).
     pub fn at(&self, x: f32) -> (f32, f32) {
-        let span = self.max_vel - self.min_vel;
-        let t = if span != 0. {
-            ((x - self.min_vel) / span).clamp(0., 1.)
-        } else if x <= self.max_vel {
-            0.
+        let (lo, hi) = if self.min_vel < self.max_vel {
+            (self.min_vel, self.max_vel)
         } else {
+            (self.max_vel, self.min_vel)
+        };
+        let t = if x <= lo {
+            0.
+        } else if x >= hi {
             1.
+        } else {
+            (x - lo) / (hi - lo)
         };
         let volume = self.min_vol + (self.max_vol - self.min_vol) * t;
         let pitch = self.min_pitch + (self.max_pitch - self.min_pitch) * t;
@@ -433,6 +440,9 @@ pub struct Listener {
     air: Vec<(f32, f32)>,
     /// The player's angular velocity of the previous tick (+0xA2E0).
     spin: Option<[f32; 3]>,
+    /// Each car's tumble loop level (+0xA5E4); `None` until its loop
+    /// starts (+0xA3B4).
+    tumble: Vec<Option<f32>>,
 }
 
 /// The roof scrape info (4559C0 passes the car's fixed roof entry instead of
@@ -473,7 +483,7 @@ fn length(a: [f32; 3]) -> f32 {
 
 impl Listener {
     pub fn new(bank: Arc<Bank>) -> Self {
-        Self { bank, cooldown: HashMap::new(), random: 0x2545_f491, scrapes: Vec::new(), air: Vec::new(), spin: None }
+        Self { bank, cooldown: HashMap::new(), random: 0x2545_f491, scrapes: Vec::new(), air: Vec::new(), spin: None, tumble: Vec::new() }
     }
 
     pub fn scrape(&self, car: usize) -> Option<&Scrape> {
@@ -624,8 +634,13 @@ impl Listener {
         out.pop()
     }
 
+    /// 435EA0: nothing below the info's minVel (its first test returns
+    /// before 435B20), else the curve's volume and pitch through 435B20.
     fn one_shot(&mut self, info: &str, x: f32, position: [f32; 3], group: usize, cooldown: bool, out: &mut Vec<Play>) {
         let Some(curve) = self.bank.infos.get(info).cloned() else { return };
+        if x < curve.min_vel {
+            return;
+        }
         let (volume_db, pitch) = curve.at(x);
         if volume_db < QUIETEST {
             return;
@@ -773,8 +788,8 @@ impl Listener {
     /// read its elapsed time); on the first grounded tick a positive airtime
     /// is played as the PrimaryBot impact (carBot soft/med/hard 0.175–2 s,
     /// through 4535A0, so a long one asks the player's mix for Crashed) at
-    /// the car's position, and cleared. The 454560 call while airborne with
-    /// spinning wheels (+A614/+A618 > 0.5) is not ported.
+    /// the car's position, and cleared. Its 454560 call is
+    /// [`Listener::tumble`].
     pub fn landing(
         &mut self,
         k: usize,
@@ -832,6 +847,35 @@ impl Listener {
             };
             self.one_shot(&three[pick], x, position, DISPLACEMENT, true, out);
         }
+    }
+
+    /// 455FA0 → 454560 and 457BE0, every car, once per tick: the level of
+    /// car `k`'s tumble loop ([`TUMBLE`] at the cockpit), `None` before its
+    /// first tumble. Airborne with abs(ω.x) or abs(ω.z) above 0.5 (`omega`,
+    /// the world angular velocity, +A614/+A618) the level steps toward
+    /// min(0.2·(abs(ω.x) + abs(ω.z)), 1): +0.025 while below it, ×0.975
+    /// otherwise; the first such tick starts the loop. On the ground a
+    /// positive level falls by 0.05. Otherwise the loop keeps its level, and
+    /// nothing stops it: at level 0 the curve gives −48 dB. Per frame in the
+    /// original, per tick here [I].
+    pub fn tumble(&mut self, k: usize, airborne: bool, omega: [f32; 3]) -> Option<f32> {
+        if self.tumble.len() <= k {
+            self.tumble.resize(k + 1, None);
+        }
+        let level = &mut self.tumble[k];
+        let (x, z) = (omega[0].abs(), omega[2].abs());
+        if airborne {
+            if (x > 0.5 || z > 0.5) && (x + z).is_finite() {
+                let target = (0.2 * (x + z)).min(1.);
+                let l = level.get_or_insert(0.);
+                *l = if target <= *l { *l * 0.975 } else { *l + 0.025 };
+            }
+        } else if let Some(l) = level.as_mut()
+            && *l > 0.
+        {
+            *l -= 0.05;
+        }
+        *level
     }
 
     fn sweetener(&mut self, info: &str, x: f32, position: [f32; 3], group: usize, out: &mut Vec<Play>) {
@@ -918,6 +962,13 @@ const LOOP_GLIDE: f32 = 0.002;
 
 /// Loop slots of the cars' scrapes; the player's damage loops follow.
 pub const LOOP_SLOTS: usize = 64;
+
+/// Loop slot of car k's tumble loop: `TUMBLE_SLOTS + k`.
+pub const TUMBLE_SLOTS: usize = 2 * LOOP_SLOTS;
+
+/// The tumble loop's CollisionInfo (manager +0x100, car-audio base +0x90):
+/// named for glass, read only by 454560 and 457BE0 (AUDIO_RESEARCH §17.3).
+pub const TUMBLE: &str = "ParticulateGlass";
 
 /// One-shots playing at once at most [I: no cap found in 435B20; bounded here].
 pub const VOICES: usize = 32;
@@ -1212,9 +1263,17 @@ mod tests {
         let (v, p) = c.at(6.5);
         assert!((v + 1.5).abs() < 1e-6 && (p - 0.975).abs() < 1e-6);
         // minVel = maxVel (cracksmash): t = 0 up to it, 1 above.
-        let flat = Curve { min_vel: 1., max_vel: 1., ..c };
+        let flat = Curve { min_vel: 1., max_vel: 1., ..c.clone() };
         assert_eq!(flat.at(1.), (-3., 0.85));
         assert_eq!(flat.at(1.5), (0., 1.1));
+        // maxVel below minVel (the temp preset's 3.0 and 1.0): from minVel on
+        // t = 1, the max values; between the two the lerp runs from maxVel.
+        let inverted = Curve { min_vel: 3., max_vel: 1., ..c };
+        assert_eq!(inverted.at(3.), (0., 1.1));
+        assert_eq!(inverted.at(7.), (0., 1.1));
+        assert_eq!(inverted.at(1.), (-3., 0.85));
+        let (v, p) = inverted.at(2.);
+        assert!((v + 1.5).abs() < 1e-6 && (p - 0.975).abs() < 1e-6);
     }
 
     #[test]
@@ -1264,6 +1323,44 @@ mod tests {
     }
 
     #[test]
+    fn a_tumbling_car_raises_its_loop_and_the_ground_lowers_it() {
+        let bank = Arc::new(Bank {
+            sounds: Vec::new(),
+            varieties: HashMap::new(),
+            infos: HashMap::new(),
+            impacts: HashMap::new(),
+            car_scrape: HashMap::new(),
+        });
+        let mut l = Listener::new(bank);
+        // No loop before the first tumble: on the ground, or a slow spin in the air.
+        assert_eq!(l.tumble(1, false, [3., 0., 3.]), None);
+        assert_eq!(l.tumble(1, true, [0.4, 9., -0.5]), None);
+        assert_eq!(l.tumble(1, true, [f32::NAN, 0., 2.]), None);
+        // ω.x = 1, ω.z = −1: the target is 0.4, reached by +0.025 steps.
+        let levels: Vec<f32> = (0..30).map(|_| l.tumble(1, true, [1., 0., -1.]).unwrap()).collect();
+        assert!((levels[0] - 0.025).abs() < 1e-6 && (levels[1] - 0.05).abs() < 1e-6);
+        assert!(levels.iter().all(|&v| v <= 0.425 + 1e-5));
+        // Past the target it falls by 2.5 %, then climbs again.
+        let over = levels.iter().position(|&v| v > 0.4).unwrap();
+        assert!((levels[over + 1] - levels[over] * 0.975).abs() < 1e-6);
+        // A huge spin aims at 1.0 at most.
+        let mut fast = Listener::new(l.bank.clone());
+        let top = (0..60).map(|_| fast.tumble(0, true, [40., 0., 40.]).unwrap()).fold(0., f32::max);
+        assert!((1. - 1e-5..=1.025 + 1e-5).contains(&top));
+        // Airborne without a spin: the level holds.
+        let held = *levels.last().unwrap();
+        assert_eq!(l.tumble(1, true, [0.1, 0., 0.1]), Some(held));
+        // On the ground: −0.05 a tick while positive, then it stays.
+        let ground: Vec<f32> = (0..12).map(|_| l.tumble(1, false, [0.; 3]).unwrap()).collect();
+        assert!((ground[0] - (held - 0.05)).abs() < 1e-6);
+        let last = *ground.last().unwrap();
+        assert!(last <= 0. && last > -0.05);
+        assert_eq!(l.tumble(1, false, [0.; 3]), Some(last));
+        // The other car never tumbled.
+        assert_eq!(l.tumble(0, false, [0.; 3]), None);
+    }
+
+    #[test]
     fn a_part_that_comes_off_plays_its_separation_info_once_per_cooldown() {
         let curve = |variety: &str| Curve {
             variety: variety.into(),
@@ -1307,6 +1404,17 @@ mod tests {
         listener.separation(&c, 0x58, [1., 2., 3.], &mut out);
         c.player = false;
         listener.separation(&c, 0x0C, [4., 5., 6.], &mut out);
+        // An info whose minVel is above x = 1.0 is silent (435EA0's gate).
+        let mut gated = Listener::new(Arc::new(Bank {
+            sounds: Vec::new(),
+            varieties: HashMap::new(),
+            infos: [("WingSeparation".to_string(), Curve { min_vel: 1.5, ..curve("WingSeparation") })].into(),
+            impacts: HashMap::new(),
+            car_scrape: HashMap::new(),
+        }));
+        let mut silent = Vec::new();
+        gated.separation(&c, 84, [0.; 3], &mut silent);
+        assert!(silent.is_empty());
         let got: Vec<_> = out.iter().map(|p| (p.variety.as_str(), p.volume_db, p.position, p.group)).collect();
         assert_eq!(
             got,
@@ -1328,17 +1436,41 @@ mod tests {
         let soft = &bank.infos["carFBSoft"];
         assert_eq!((soft.min_vel, soft.max_vel, soft.min_vol, soft.max_vol), (3., 10., -3., 0.));
         assert_eq!(bank.infos["carBotSoft"].variety, "carLandSoft");
+        // An info with maxVel below minVel plays at its max values past the gate.
+        let mut inverted: Vec<&str> = bank.infos.iter().filter(|(_, c)| c.max_vel < c.min_vel).map(|(n, _)| n.as_str()).collect();
+        inverted.sort_unstable();
+        eprintln!("{} CollisionInfos with maxVel < minVel: {inverted:?}", inverted.len());
+        for name in &inverted {
+            let c = &bank.infos[*name];
+            assert_eq!(c.at(c.min_vel), (c.max_vol.clamp(-48., 0.), c.max_pitch.clamp(0.5, 2.)), "{name}");
+        }
+        // The temp preset is inverted (3.0 > 1.0), but its car users override
+        // both speeds: carBotSoft rises from 0.175 to 0.37.
+        assert_eq!((bank.infos["carBotSoft"].min_vel, bank.infos["carBotSoft"].max_vel), (0.175, 0.37));
+        assert_eq!(inverted, ["DirtScrub", "FIXME", "uprootLarge", "uprootMed", "uprootSmall"]);
         // The glass infos use the cracksmash preset: −7 dB, pitch 0.95 at x = 1.
         for name in ["WindScreenCrack", "WindScreenSmash", "WindowCrack", "WindowSmash"] {
             assert_eq!(bank.infos[name].at(1.), (-7., 0.95), "{name}");
             assert!(bank.varieties.contains_key(&bank.infos[name].variety), "{name}");
         }
-        // Every separation info of 410350's table exists and names a variety.
+        // The tumble loop: −48 dB at level 0, −6 dB at 1, pitch 1.
+        let tumble = &bank.infos[TUMBLE];
+        assert_eq!((tumble.at(0.), tumble.at(1.)), ((-48., 1.), (-6., 1.)));
+        assert!(bank.varieties.contains_key(&tumble.variety));
+        // Every separation info of 410350's table exists and names a variety;
+        // those with a minVel above x = 1.0 are silent in the original too.
+        let mut gated_parts = Vec::new();
         for id in 0..0xEA {
             if let Some(name) = separation_info(id) {
                 assert!(bank.varieties.contains_key(&bank.infos[name].variety), "{name}");
+                if bank.infos[name].min_vel > 1. {
+                    gated_parts.push(name);
+                }
             }
         }
+        gated_parts.sort_unstable();
+        gated_parts.dedup();
+        eprintln!("separation infos below their minVel at x = 1.0: {gated_parts:?}");
         let fb = &bank.varieties["carFBHard"];
         assert_eq!((fb.min_distance, fb.max_distance, fb.samples.len()), (4., 40., 9));
         let mut listener = Listener::new(bank.clone());

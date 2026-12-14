@@ -201,6 +201,12 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1457](log/F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
+| [F1456](log/F1456.md) | 2026-12-13 | Row 209: the part sound tables are filled by 410350; the glass slot is the tumble loop, the headlight slots are never read |
+| [F1455](log/F1455.md) | 2026-12-13 | Part separation sounds |
+| [F1454](log/F1454.md) | 2026-12-14 | Airborne tumble loop and inverted collision curves |
+| [F1453](log/F1453.md) | 2026-12-13 | Speech open cockpit and terminal damage count |
+| [F1452](log/F1452.md) | 2026-12-13 | Row 211: a replay is heard through the audio camera of its shot |
 | [F1451](log/F1451.md) | 2026-12-14 | Owner queue: in-game settings (Q54) and release without a command (Q55) |
 | [F1450](log/F1450.md) | 2026-12-13 | Row 198: device-lost diagnostics, report and safer next start |
 | [F1449](log/F1449.md) | 2026-12-13 | Row 184 attached caliper steers and travels |
@@ -255,12 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1400](log/F1400.md) | 2026-12-12 | Drift GP results panels and sounds traced |
 | [F1399](log/F1399.md) | 2026-12-12 | Row 111: the 1000 m camera far culls nothing; main-pass vis query traced |
 | [F1398](log/F1398.md) | 2026-12-12 | Drift GP intro pair and results scene |
-| [F1397](log/F1397.md) | 2026-12-12 | Owner listen test 4 verdict and the crash clip rebuilt from his input log |
-| [F1396](log/F1396.md) | 2026-12-12 | Washington track rows 102, 108, 109: rechecked, kerb-lip audit |
-| [F1395](log/F1395.md) | 2026-12-12 | Bench diagnostics reach the hosted race |
-| [F1394](log/F1394.md) | 2026-12-12 | Rows 152 and 153 rechecked without a build |
-| [F1393](log/F1393.md) | 2026-12-12 | Emergency C: cleanup: Frida temp, dedup and small cold batch to HSE |
-| [F1392](log/F1392.md) | 2026-12-12 | APK v2 and v3 signature check; site mirrors the README player text (L13, L16) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

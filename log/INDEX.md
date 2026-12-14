@@ -8,6 +8,12 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1457](F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
+| [F1456](F1456.md) | 2026-12-13 | Row 209: the part sound tables are filled by 410350; the glass slot is the tumble loop, the headlight slots are never read |
+| [F1455](F1455.md) | 2026-12-13 | Part separation sounds |
+| [F1454](F1454.md) | 2026-12-14 | Airborne tumble loop and inverted collision curves |
+| [F1453](F1453.md) | 2026-12-13 | Speech open cockpit and terminal damage count |
+| [F1452](F1452.md) | 2026-12-13 | Row 211: a replay is heard through the audio camera of its shot |
 | [F1451](F1451.md) | 2026-12-14 | Owner queue: in-game settings (Q54) and release without a command (Q55) |
 | [F1450](F1450.md) | 2026-12-13 | Row 198: device-lost diagnostics, report and safer next start |
 | [F1449](F1449.md) | 2026-12-13 | Row 184 attached caliper steers and travels |
