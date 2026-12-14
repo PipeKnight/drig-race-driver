@@ -24,6 +24,11 @@ experiment build or measurement. Experiment builds use the build lock while a ga
 A push_main of the old flow (before F994) holds the build lock for its whole gate instead;
 both still exclude each other's pushes through the round's final fetch (a moved main is a new round).
 
+Red main (F1461): before anything else push_main asks GitHub (gh run list) for the CI run of the
+newest main commit that has one and prints a banner when it failed, with the failed jobs, so a
+broken main is noticed at the next push instead of six pushes later. It never blocks the push
+(the push may be the fix); without gh or a network it says so in one line.
+
 One round:
   0. (once, before any lock) prepush -Precheck: the changed crates' own Clippy and tests (item 5).
      It does nothing when the gate's tier is docs or crate or a recorded pass covers it. A failure
@@ -291,12 +296,36 @@ function Test-PushedByBatch([string]$PendingFile) {
     return $r
 }
 
+# Red main (header): one gh call, a banner on failure, never a stop.
+function Show-MainCi {
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if (-not $gh) { Write-Host 'push_main: CI state of main unknown (no gh)'; return }
+    try {
+        $json = & $gh.Source run list --workflow CI --branch main --limit 5 --json 'databaseId,headSha,status,conclusion,url' 2>$null
+        $runs = @(($json -join "`n") | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.status -eq 'completed' })
+    } catch { $runs = @() }
+    if (-not $runs.Count) { Write-Host 'push_main: CI state of main unknown (gh run list gave nothing)'; return }
+    $last = $runs[0]
+    if ($last.conclusion -eq 'success') { Write-Host "push_main: CI on main green at $($last.headSha.Substring(0, 12))"; return }
+    $jobs = ''
+    try {
+        $j = (& $gh.Source run view $last.databaseId --json jobs 2>$null) -join "`n" | ConvertFrom-Json
+        $jobs = (@($j.jobs | Where-Object { $_.conclusion -eq 'failure' } | ForEach-Object { $_.name }) -join '; ')
+    } catch { }
+    Write-Host '================================================================================'
+    Write-Host "push_main: CI ON MAIN IS RED: $($last.conclusion) at $($last.headSha.Substring(0, 12))$(if ($jobs) { " ($jobs)" })"
+    Write-Host "push_main: $($last.url)"
+    Write-Host 'push_main: fix main first, or make this push the fix (docs/TOOLCHAIN.md "Continuous integration")'
+    Write-Host '================================================================================'
+}
+
 $lock = $null
 $pending = $null
 $result = 'FAILED'
 $started = Get-Date
 $batchFailed = $false
 try {
+    Show-MainCi
     if (-not $NoPrecheck) {
         $base0 = Sync-Main
         if (-not $base0) { $result = 'ALREADY ON MAIN: origin/main holds this change; nothing to push' }

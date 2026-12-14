@@ -167,6 +167,13 @@ What CI leaves out, and why:
   build gate run them locally).
 - **Android, macOS, Linux packaging.** Built by the release tools, not by CI.
 
+Linux-only failures so far, each found on main after the push: the Intel-only vendor test
+(F913/F917), case-sensitive file lookups in grid-tools tests (F1388) and a test static used only
+under `#[cfg(windows)]` (F1461, `dead_code` from `-D warnings`). Since F1461 prepush runs the
+Linux Clippy locally (`linux-clippy`, see "Pre-push tiers" below), and push_main prints a
+banner when the newest finished CI run on main failed (`gh run list`; it never blocks a push,
+which may be the fix). Linux tests still run only on CI; `cargo t` in WSL takes about 7 min.
+
 CI does not replace `tools/prepush.ps1`: it runs none of the asset tests or identity checks, which
 are where simulation regressions show. It catches a change that breaks the build, Clippy or a
 data-free test on Linux or Windows, including pull requests from contributors who do not own the
@@ -249,6 +256,17 @@ objects, looking at skinned armco (`--camera 214,2.4,874 --look-at 223,1.0,893`;
 rendering errors); it passed `--view start`, which has no skinned mesh in frame. A non-zero
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
+
+Linux Clippy (F1461). Wherever Clippy runs (every tier but docs, and `-Precheck`), the gate also
+runs `tools\linux_clippy.ps1` under the same build-lock hold (`linux-clippy`, limit 20 min): the
+CI Linux job's Clippy in WSL2 `Ubuntu-24.04`, on the changed crates (crate tier, precheck) or the
+workspace (workspace and full tiers). It copies the working tree (`git ls-files`, so uncommitted
+edits count) to `~/drig-clippy/src` on the ext4 disk and keeps `~/drig-clippy/target`, so a
+later run re-checks only what changed. Windows Clippy compiles `cfg(windows)` code in and the
+rest of it away, so an item that only Windows code uses is dead code only on Linux (row 198's
+`DX12_LOSS` test static, six red pushes). Without WSL, the distribution or cargo in it the step
+says "skipped (no WSL Linux toolchain)"; GRID_PREPUSH_LINUX=0 skips it on purpose. Setup:
+docs/LINUX.md (rustup with `rust-toolchain.toml`, the apt packages of the CI job).
 
 Android Clippy (L11, F1118). Wherever the render smoke
 runs, the gate also runs `tools\build_android.ps1 -Clippy` under the same build-lock hold

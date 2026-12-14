@@ -106,6 +106,16 @@ dead-code errors it hid passed every tier. Without the Android tools (build_andr
 default C:\Users\debros\Tools) the step reports "skipped (no Android tools)", not a pass;
 GRID_PREPUSH_ANDROID=0 skips it on purpose. Limit 20 min.
 
+Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
+--all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
+`cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
+code only on Linux: it passed every tier and turned main red for six pushes, the third Linux-only
+CI failure after F913 and F1388. Wherever Clippy runs (all tiers but docs, and -Precheck) the gate
+also runs `tools\linux_clippy.ps1` (the changed crates, or the workspace from the workspace tier
+up) in WSL2 Ubuntu-24.04 under the same build-lock hold. Without WSL, the distribution or cargo
+in it the step reports "skipped (no WSL Linux toolchain)", not a pass; GRID_PREPUSH_LINUX=0
+skips it on purpose. Limit 20 min (a cold target dir takes about 130 s, docs/TOOLCHAIN.md).
+
 Pass cache (v2): a run whose steps all passed records them (name and command) under its code key
 in C:\cargo-build\prepush-cache (machine-wide). The key is the content of every non-documentation
 path, this script, the toolchain and the private inputs; not the tier. A later run with the same
@@ -413,6 +423,7 @@ $renderSmoke = $false; $raceSoak = $false
 Add-Step 'sanity' 'sanity' 'diff --check, Markdown links, script parse, log tool' ''
 if ($Precheck) {
     if ($precheckCrates.Count) { Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($precheckCrates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20 }
+    if ($precheckCrates.Count) { Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($precheckCrates -join ',')) 'build' 20 }
     foreach ($c in $precheckCrates) {
         switch ($c) {
             'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
@@ -424,6 +435,7 @@ if ($Precheck) {
 } else {
     if ($tier -eq 1) {
         Add-Step 'clippy-crates' 'cargo' ("clippy --release " + (($crates | ForEach-Object { "-p $_" }) -join ' ') + ' --all-targets -- -D warnings') 'build' 20
+        Add-Step 'linux-clippy' 'linux' ('tools\linux_clippy.ps1 -Crates ' + ($crates -join ',')) 'build' 20
         foreach ($c in $crates) {
             switch ($c) {
                 'grid-app' { Add-Test 'test-grid-app' $appTest 40 }
@@ -434,6 +446,7 @@ if ($Precheck) {
     }
     if ($tier -ge 2) {
         Add-Step 'clippy-workspace' 'cargo' 'clippy --release --workspace --all-targets -- -D warnings' 'build' 20
+        Add-Step 'linux-clippy' 'linux' 'tools\linux_clippy.ps1' 'build' 20
         Add-Test 'test-workspace' 'test --workspace --release --lib --test * --bin grid-app --no-fail-fast -- --include-ignored' 45
     }
     $renderSmoke = ($tier -ge 2 -or $crates -contains 'grid-app')
@@ -790,8 +803,9 @@ foreach ($s in $steps) {
     $log = Join-Path $Out ('{0:D2}-{1}.log' -f $n, $s.Name)
     if ($covered.ContainsKey($s.Name)) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (cached pass)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
+    if ($s.Kind -eq 'linux' -and $env:GRID_PREPUSH_LINUX -eq '0') { Write-Host "prepush: $($s.Name) skipped (GRID_PREPUSH_LINUX=0)"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (GRID_PREPUSH_LINUX=0)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'android' -and $androidSkip) { Write-Host "prepush: $($s.Name) $androidSkip"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $androidSkip; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
-    $t0 = Get-Date; $waited = 0; $code = 1
+    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($s.Lock -and -not $gateLock) {
@@ -813,6 +827,12 @@ foreach ($s in $steps) {
         'identity' { $code = Invoke-Identity $log }
         'render' { $code = Invoke-RenderSmoke $log }
         'android' { $code = Invoke-Logged $log 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'tools\build_android.ps1')`" -Clippy" }
+        'linux' {
+            $linuxArgs = ($s.Command -replace '^tools\\linux_clippy\.ps1', '').Trim()
+            $code = Invoke-Logged $log 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'tools\linux_clippy.ps1')`" -NoLock -Log `"$log.wsl`" $linuxArgs"
+            # Exit 2: no WSL, distribution or cargo there; reported as a skip, like a missing Android tool chain.
+            if ($code -eq 2) { $linuxSkip = $true; $code = 0 }
+        }
         'soak' {
             $env:GRID_AI_CHARACTERISTICS = $characteristics
             $soak = Join-Path (Get-TargetDir) 'release\grid-soak.exe'
@@ -821,7 +841,7 @@ foreach ($s in $steps) {
         }
     }
     $secs = [int]((Get-Date) - $t0).TotalSeconds
-    $status = if ($stepTimedOut) { 'TIMEOUT' } elseif ($code -eq 0) { 'pass' } else { 'FAIL' }
+    $status = if ($stepTimedOut) { 'TIMEOUT' } elseif ($linuxSkip) { 'skipped (no WSL Linux toolchain; see docs/LINUX.md)' } elseif ($code -eq 0) { 'pass' } else { 'FAIL' }
     if ($stepTimedOut) {
         $failedAny = $true
         $verdict = "prepush: $($s.Name) TIMEOUT after $secs s ($limitNote); killed $($stepKilled.Count) process(es): $($stepKilled -join ' ')"

@@ -348,6 +348,9 @@ mod tests {
         assert_eq!(parse_simulation("x"), None);
     }
 
+    // Only the Windows-only DX12 test below uses it: without the cfg, Linux Clippy
+    // fails with dead_code (F1461).
+    #[cfg(windows)]
     static DX12_LOSS: Loss = Loss::new();
 
     /// A DX12 device removed in the driver, as on a TDR or page fault: wgpu

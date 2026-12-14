@@ -613,6 +613,7 @@ description is the first header found. Rows with a single file are validators wi
 | install | Install the repository's git hooks once per clone (docs/TOOLCHAIN.md "Git hooks"). | [hooks/install.py](hooks/install.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | keep_awake | Temporarily prevent automatic system sleep with a renewable, expiring Windows power request. | [keep_awake.ps1](keep_awake.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lamp_fades | Compare owned lamp-fade inputs against unchanged, hash-guarded GRID code. | [build_lamp_fades_probe.cmd](build_lamp_fades_probe.cmd), [probe_lamp_fades.c](probe_lamp_fades.c), [validate_lamp_fades.py](validate_lamp_fades.py) | [LAMP_REFLECTOR_RESEARCH](../docs/LAMP_REFLECTOR_RESEARCH.md) |
+| linux_clippy | Runs the GitHub Linux CI job's Clippy (`cargo clippy --release --all-targets -- -D warnings`) on this checkout's working tree in WSL2, so code that only Windows compiles … | [linux_clippy.ps1](linux_clippy.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lock_board | Read-only board of the build, gpu and push locks: holders, queues and the history of holds. | [lock_board.py](lock_board.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lock_board_test | Self-test of tools/lock_board.py, the read-only board of the build, gpu and push locks. | [lock_board_test.py](lock_board_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | lock_front | Keep Codex/OpenCode jobs at the front of the build and gpu lock queues (owner, 2026-12-01). | [lock_front.py](lock_front.py) | [OWNER_QUEUE](../docs/OWNER_QUEUE.md) |
