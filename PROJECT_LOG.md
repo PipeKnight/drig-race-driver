@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1483](log/F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
 | [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
 | [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
 | [F1480](log/F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1426](log/F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |
 | [F1425](log/F1425.md) | 2026-12-13 | Row 185 caliper debris |
 | [F1424](log/F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |
-| [F1423](log/F1423.md) | 2026-12-12 | Row 54: Drift GP results counters, sounds and career staging |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
