@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
 | [F1480](log/F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
 | [F1479](log/F1479.md) | 2026-12-13 | Career deformation snapshot carried between races (row 144) |
 | [F1478](log/F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1424](log/F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |
 | [F1423](log/F1423.md) | 2026-12-12 | Row 54: Drift GP results counters, sounds and career staging |
 | [F1422](log/F1422.md) | 2026-12-13 | Row 12: AE8AD0 for box pieces measured again, not adopted |
-| [F1421](log/F1421.md) | 2026-12-13 | Row 284: warm-up specimens for glass shards and car-glass panes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

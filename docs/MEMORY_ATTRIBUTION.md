@@ -190,7 +190,7 @@ committed region grouped by allocation, protection and owner, plus the resident 
 region (`QueryWorkingSetEx`) and sampled strings from the largest private allocations. Runs:
 9000-tick AI races under `build_lock.ps1 -Gpu`, silent, snapshots at 12/25/45/70/100/140 s
 with the GPU Process Memory counters beside them. Evidence: `local/mem176b/` in the
-loving-elgamal worktree (`<run>/vm.txt`, `snap-*.json`, `stdout.log`).
+main checkout (`<run>/vm.txt`, `snap-*.json`, `stdout.log`).
 
 Committed / resident MB at t 140 s (resident was not measured in the first three runs):
 
