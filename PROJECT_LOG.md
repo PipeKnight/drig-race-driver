@@ -135,7 +135,7 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - Earlier foundations are indexed in G379–G383 for DLAA hints, crowd readers, lamp ownership and source lighting.
 
 ### Android and platforms
-- [v0.1.2](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.2) is the Latest public release (2026-12-04, F1143). The Android importer accepts the supported GOG build, and the complete 1,957-file import passed desktop JVM tests with the original Steam and GOG data.
+- [v0.1.3](https://github.com/PipeKnight/drig-race-driver/releases/tag/v0.1.3) is the Latest public release (2026-12-15, F1470): Windows exe and zip, Linux AppImage and tar.gz and the macOS DMG from release-packages CI, and the signed Android APK. Its player notes are the "Changes in v0.1.3" section of docs/PLAYER_README.md.
 - Desktop (#93): Steam remains the default when both installs are present; Windows can find the registered GOG build. The shared physics parameter reader derives identical BP01, DF01 and CD01 from either executable; see [settings](docs/SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe).
 - v0.1.0 published 2026-11-24 (F909): GitHub Latest release, tag on 1ed1b050; Windows exe, Linux tar.gz and AppImage; the macOS DMG follows.
   Windows player build F906: one exe without the `dev-tools` feature, portable
@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1470](log/F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
 | [F1469](log/F1469.md) | 2026-12-15 | Prepare DRIG v0.1.3: version, player change notes, backlog rows 421 and 422 |
 | [F1468](log/F1468.md) | 2026-12-15 | Releases build the profile APK, not the drift play APK |
 | [F1467](log/F1467.md) | 2026-12-15 | Reclaim C drive space from Codex and OpenCode artifacts |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1413](log/F1413.md) | 2026-12-12 | L40: tree cards sample their atlases at the original's -1 mip bias; alpha to coverage rejected by eye |
 | [F1412](log/F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |
 | [F1411](log/F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
-| [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
