@@ -109,7 +109,9 @@ Three windows were measured: all transcripts (the earliest from October), since 
    context. `still waiting` text turns are rarer (20 since 19 November).
 7. **Cache rebuilds** after an idle gap longer than the 1-hour TTL (86 since 19 November) and
    after compactions (186) are about equal, and together about half of all cache writes. They
-   are a small part of the total (point 2).
+   are a small part of the total tokens (point 2), but not of the cost: a 1-hour cache write
+   costs 2x the base input price and a read 0.05x, so rebuilds weigh about 40 times more per
+   token than reads. F1471 measured the causes and the price shares (15 December).
 8. **Large single results and images are no longer a problem.** Since 19 November: 33 tool
    results of 16 KiB or more (most of them whole-file `Read`s of persisted tool outputs and
    long scripts), 33 repeated reads of an already-read file, 26 images (4 above the API's
@@ -142,6 +144,9 @@ Three windows were measured: all transcripts (the earliest from October), since 
 5. **Keep the compaction cap; avoid idle gaps over one hour in big sessions** (points 3 and 7).
    A session that will sit idle for hours should compact or be released first, so the cache
    rebuild after the gap is small.
+   Since 15 December (F1471) a session that may wait longer than 55 minutes also runs
+   `tools/cache_keepalive.py` in the background and restarts it on each notice, so the cache
+   never expires during the wait; one keep-alive turn only reads the cache.
 6. **Tool output caps stay as they are** (point 8): verdict-only scripts, `head -c`/`grep`
    on logs, cropped images. They are already followed; no new rule needed.
 
