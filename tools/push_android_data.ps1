@@ -99,6 +99,20 @@ foreach ($file in $traced) {
     $covered = $items | Where-Object { $file -ieq $_ -or $file.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }
     if (-not $covered) { $items += $file }
 }
+# The menu offers a drift format only when every car of its pool is present
+# (event_menu.rs Catalog::build), and the AI field draws from the whole pool,
+# while the traced race drew only some of them: without `imp` the drift APK's
+# menu had no Drift Battle and opened on a Donington race (found by the
+# build's -Stage check, 2026-12-15). A pool car the trace never read comes
+# whole, with its engine sounds. The pool is the database's drift_battle
+# series (raceable cars; `grid-app --menu-routes` lists drift_battle per route).
+if ($Event -eq 'drift-nurburgring') {
+    foreach ($stem in @('cor', 'imp', 'mop', 'gto', 'soa', 's15', 'rx7')) {
+        if ($traced | Where-Object { $_.StartsWith("cars\$stem\", [StringComparison]::OrdinalIgnoreCase) }) { continue }
+        $items += @("cars\$stem", "audio\eng_$stem.WIP", "audio\mec_$stem.WIP",
+            "audio\cars\${stem}engine.ini", "audio\cars\${stem}gear.ini")
+    }
+}
 $eventText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\android\events\$Event.ini")) -replace "`r`n", "`n"
 
 # The drive profile, shared with the code-only APK's import (P10):

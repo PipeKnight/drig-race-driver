@@ -76,6 +76,9 @@ $log = Join-Path $work 'grid-app.log'
 $started = Get-Date
 $env:GRID_MENU_AUTO = "$Ticks"
 $env:GRID_AUTOPILOT = '1'
+# A fixed field: a series' AI cars are drawn from the clock otherwise, so the
+# trace and a -Stage check would read different cars' files (2026-12-15).
+$env:GRID_SERIES_SEED = '1'
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
 try {
     $app = Start-Process -FilePath $exePath -ArgumentList "--menu --data-dir `"$data`"" -WorkingDirectory $root `
@@ -89,7 +92,7 @@ try {
         Start-Sleep -Seconds 2
     }
 } finally {
-    Remove-Item Env:GRID_MENU_AUTO, Env:GRID_AUTOPILOT -ErrorAction SilentlyContinue
+    Remove-Item Env:GRID_MENU_AUTO, Env:GRID_AUTOPILOT, Env:GRID_SERIES_SEED -ErrorAction SilentlyContinue
     # Only this executable's processes (never another checkout's game).
     Get-Process grid-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath } | Stop-Process -Force
 }
