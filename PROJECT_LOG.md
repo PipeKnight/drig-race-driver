@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1475](log/F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
 | [F1474](log/F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |
 | [F1473](log/F1473.md) | 2026-12-15 | Compaction only before waits over a day |
 | [F1472](log/F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1418](log/F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
 | [F1417](log/F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 | [F1416](log/F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
-| [F1415](log/F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
