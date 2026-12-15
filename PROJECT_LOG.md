@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1469](log/F1469.md) | 2026-12-15 | Prepare DRIG v0.1.3: version, player change notes, backlog rows 421 and 422 |
 | [F1468](log/F1468.md) | 2026-12-15 | Releases build the profile APK, not the drift play APK |
 | [F1467](log/F1467.md) | 2026-12-15 | Reclaim C drive space from Codex and OpenCode artifacts |
 | [F1466](log/F1466.md) | 2026-12-15 | Release APK lock hold raised to 120 minutes |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1412](log/F1412.md) | 2026-12-13 | Rows 273 and 272: silence on the start hold, the script end and main-thread stalls |
 | [F1411](log/F1411.md) | 2026-12-13 | Row 276: a replay starts without the live tyre voices; no tick after the finish replay |
 | [F1410](log/F1410.md) | 2026-12-13 | Row 176 closed: Le Mans memory attributed by address-space region |
-| [F1409](log/F1409.md) | 2026-12-13 | Per-race AI start seed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

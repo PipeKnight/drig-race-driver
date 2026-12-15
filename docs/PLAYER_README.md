@@ -54,6 +54,45 @@ ones. Attach the log of the run that went wrong to a bug report.
 Earlier test builds kept their data in %APPDATA%\GRID Reassembly. To keep
 it, copy settings.ini and the playtest folder from there into DRIG-data.
 
+## Changes in v0.1.3
+
+- **Graphics.** Desktop races use the Enhanced look with the original track colour grading,
+  tint, bloom and vignette by default; `--no-type2`, `--no-tint`, `--no-bloom` and
+  `--no-vignette` turn them off. Dynamic car reflections are on by default on PCs with a
+  discrete GPU. More original detail is back: hot brake discs glow, cars and their windows
+  gather dirt, the driver, wheels and exhausts are lit as authored, and laser signs, animated
+  signs, light shafts and reflective roads look as in GRID. Distant trees no longer show small
+  holes.
+- **Fixes.** A shader bug that crashed AMD Radeon GPUs on Vulkan at the race start is fixed
+  (issue #103). Android devices without BC texture support, such as phones with Mali GPUs, get
+  past the loading screen (issue #102). Windows no longer flash white while loading, and
+  opponents no longer jump forward at the start of a race after a long first shader warm-up. On
+  Linux, game files are found even when the letter case of their names differs.
+- **GPU errors.** If the graphics driver loses the device, DRIG writes `gpu-device-lost.txt`,
+  shows a message and exits instead of crashing. The next start avoids the failed backend or
+  uses safe video settings. The DX12 device hang on Radeon from issue #103 is now reported in
+  detail, but its cause is not yet fixed.
+- **Race Day.** The setup screens use the original menu rows, page headings, car and route
+  previews and the garage backdrop. You can pick stock liveries and set race options and Driver
+  Assists before the race loads. Pro Touge and Drift GP play their original intros, and Drift GP
+  ends with the rival results scene, its score counters and sounds.
+- **Career.** The 13 events that were missing now appear: Drift GPs, drift battles, Pro and
+  Midnight Touge, demolition and drift freestyle.
+- **Achievements.** 23 of GRID's 54 achievements unlock in real races, and new unlocks appear on
+  the results screen.
+- **Racing.** Cars slipstream each other, line up in their grid slots as in the original and
+  react differently at each start. A car no longer passes through thin track objects at speed.
+  Brake calipers steer with their wheel and, on cars built that way, come off with it. Cockpit
+  mirror glass stays on its housing when the mirror is dented or torn off.
+- **Audio.** Sound no longer freezes or loops after a wreck, a retirement or the race end.
+  Replays are heard from the replay camera, without silent gaps. Ten cars regain their gear
+  whine, parts that come off and cars tumbling in the air make their sounds, the HRTF headphone
+  mode no longer stutters, and a limiter keeps loud crashes from clipping.
+- **Performance.** Dynamic car reflections cost much less: Donington at 1280x800 on an RTX 4070
+  runs at 114 FPS with them against 133 with static reflections, where the old dynamic mode gave
+  about 30. Le Mans 24 Hours spends far less time on its day-night lighting, and car lamp
+  reflections need fewer render passes.
+
 ## Changes in v0.1.2
 
 - **GOG on desktop and Android.** DRIG accepts the GOG offline edition of GRID
