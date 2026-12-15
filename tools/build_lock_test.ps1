@@ -4,7 +4,7 @@ Self-test of the build lock's hold limit (tools\build_lock.ps1) against a privat
 
 .DESCRIPTION
 Sets GRID_BUILD_LOCK_ROOT to a new folder (-Root, default a new folder in %TEMP%), so the real
-lock in C:\cargo-build\build-lock and its holders are never touched, and runs sixteen cases with
+lock in C:\cargo-build\build-lock and its holders are never touched, and runs seventeen cases with
 dummy PowerShell processes that carry a unique tag in their command line (the survivor check and
 the final cleanup look only at those):
 
@@ -60,6 +60,11 @@ time) and the commit headroom (GRID_BUILD_LOCK_TEST_HEADROOM_GIB, 100 GiB unless
   pass-old         an old-version queue entry (no lock_format/all_slots) at the front: a new
                    waiter behind it takes slot 2 while slot 1 is held, and by day (slot 1 free,
                    the old waiter still first) does not take slot 1.
+  checkout-cap     one build-lock queue entry per git checkout: with an entry of a checkout in
+                   the queue, an ordinary waiter from a subfolder of it waits outside the queue
+                   (no entry) and runs once the twin is gone; a -Priority waiter of the same
+                   checkout queues and runs at once; Get-BuildLockCheckout finds a .git folder
+                   or file upward and nothing outside a checkout.
 
 About 4 min. Exit code 0 when every case passed.
 
@@ -609,6 +614,40 @@ try {
     }
     if (-not (Test-Free)) { $p += 'lock not free' }
     Add-Result 'pass-old' $p ''
+
+    # 17. checkout-cap: one build-lock queue entry per git checkout. A live entry of checkout
+    # $co sits in the queue; an ordinary waiter from $co waits outside the queue until it
+    # leaves, a -Priority waiter from $co queues and runs at once. Get-BuildLockCheckout finds
+    # a checkout from a subfolder, by a .git folder or a .git file (a worktree), and none here.
+    $p = @()
+    $env:GRID_BUILD_LOCK_TEST_NOW = $dayClock
+    $co = Join-Path $Root 'cap-checkout'; $co2 = Join-Path $Root 'cap-worktree'
+    New-Item -ItemType Directory -Force -Path (Join-Path $co '.git'), (Join-Path $co 'sub'), $co2 | Out-Null
+    Set-Content -LiteralPath (Join-Path $co2 '.git') -Value 'gitdir: elsewhere'
+    $found = @(& $ps -NoProfile -ExecutionPolicy Bypass -Command ". '$lockScript'; foreach (`$x in '$co\sub', '$co2', '$Root') { '[' + (Get-BuildLockCheckout `$x) + ']' }")
+    $want = @("[$co]", "[$co2]", '[]')
+    if (($found -join '|') -ne ($want -join '|')) { $p += "Get-BuildLockCheckout gave $($found -join ' ')" }
+    $sl = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $work 'sleeper.ps1')`"", $tag)
+    $twin = Join-Path $Root ('queue\{0:D19}-{1}.json' -f ([DateTime]::UtcNow.Ticks - 10000000), $sl.Id)
+    [IO.File]::WriteAllText($twin, (@{ id = "build-$($sl.Id)-1"; pid = $sl.Id; purpose = "cap twin $tag"; kind = 'build'; priority = $false; lock_format = 2; all_slots = $false
+        worktree = $co; checkout = $co; queued_utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress))
+    Set-Location -LiteralPath (Join-Path $co 'sub')
+    try {
+        $b = Start-Wrapper @('-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'capb $tag'")
+        $rp = Invoke-Wrapper @('-Priority', '-HoldMinutes', '1', $ps, '-NoProfile', '-Command', "Write-Output 'capp $tag'")
+    } finally { Set-Location -LiteralPath $Root }
+    if ($rp.Code -ne 0 -or $rp.Out -notmatch "capp $tag") { $p += "priority waiter of the checkout: exit $($rp.Code)" }
+    $outside = $false
+    for ($i = 0; $i -lt 120 -and -not $outside; $i++) { Start-Sleep -Milliseconds 250; $outside = (@(Get-Content -LiteralPath $b.Out -ErrorAction SilentlyContinue) -join "`n") -match 'outside the queue: this checkout already has a queued build' }
+    if (-not $outside) { $p += 'the second waiter of the checkout did not wait outside the queue' }
+    $inQueue = @(Get-ChildItem -LiteralPath (Join-Path $Root 'queue') -Filter "*-$($b.P.Id).json" -ErrorAction SilentlyContinue).Count
+    if ($inQueue) { $p += 'the second waiter of the checkout has a queue entry while its twin is queued' }
+    Stop-Process -Id $sl.Id -Force -ErrorAction SilentlyContinue; $null = $sl.WaitForExit(10000)
+    $rb = Wait-Wrapper $b 60
+    if ($rb.Code -ne 0 -or $rb.Out -notmatch "(?m)^capb $tag") { $p += "after the twin left, the waiter did not run (exit $($rb.Code))" }
+    Remove-Item -LiteralPath $twin -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Free)) { $p += 'lock not free' }
+    Add-Result 'checkout-cap' $p ''
 } finally {
     # Only processes this test started (tagged), and only the watchdogs of its own root.
     foreach ($x in @(Get-Tagged) + @(Get-TestWatchdogs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }

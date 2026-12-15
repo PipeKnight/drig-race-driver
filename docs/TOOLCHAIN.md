@@ -530,6 +530,19 @@ release line and the gpu `holds.log` say how many seconds of the hold overlapped
 hold. `-Priority` (push gates) queues before every ordinary waiter; a holder is never
 interrupted, and old clients sort priority entries first too. `-Status` prints all three.
 `tools/build_lock_test.ps1` covers the gpu lock, priority order and the lock order.
+**One queue entry per checkout (owner, 15 December 2026).** On 15 December the build queue
+held 17 waiters, several from one checkout that compiled every experiment variant as its own
+build; over the previous day one external agent made 69 holds of about 6 minutes each. AGENTS.md
+now asks for one build per batch of ready changes (variants behind a runtime switch), and
+`Enter-BuildLock` enforces part of it: an ordinary build waiter whose git checkout (the nearest
+folder upward with a `.git` folder or file, `Get-BuildLockCheckout`; the record's `checkout`)
+already has an entry in the build queue does not queue; it prints `waiting ... outside the
+queue: this checkout already has a queued build` and queues once that entry has left (acquired
+or gone). Two waiters of one checkout that queue at the same moment are settled by name: the
+later entry steps out again. `-Priority` (push gates) and `-AllSlots` waiters, the gpu and push
+locks, and folders outside a checkout are exempt; a checkout may still hold a slot and have one
+waiter. An external agent's checkout follows the cap only once its copy of `build_lock.ps1` is
+updated. `build_lock_test.ps1` case `checkout-cap` covers it.
 `tools/build_lock.ps1` holds `C:\cargo-build\build-lock\lock` open without write sharing for
 the duration of a build; Windows closes the handle when the holder dies, so a crash never leaves
 a stuck lock (a leftover file of a dead pid is reported as stale and taken over). Waiters queue

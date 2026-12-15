@@ -34,7 +34,11 @@ waits. The gpu and push locks always have one holder.
 Lock order is push -> build -> gpu: a holder of a later lock that asks for an earlier one is
 refused, so no two holders wait for each other. -Priority (push gates: prepush -Priority, which
 push_main passes) queues before every ordinary waiter; a holder is never interrupted. Old
-clients sort priority entries first too (their names are smaller).
+clients sort priority entries first too (their names are smaller). One build-lock queue entry
+per git checkout (owner, 15 December 2026): an ordinary waiter whose checkout already has an
+entry in the queue waits outside it until that entry leaves, so one checkout cannot take
+several places in a row; -Priority and -AllSlots waiters and folders outside a checkout are
+exempt.
 
 The wrapper waits for its turn, runs the command, releases the lock and exits with the
 command's exit code; when the command outlives the hold limit (-HoldMinutes, default
@@ -412,6 +416,35 @@ guard ran). Rules (docs/TOOLCHAIN.md "Build lock"):
 Read the queue before calling this: a waiter that acquires writes its slot record before it
 deletes its queue entry, so it is always counted once (or twice, which only delays).
 #>
+# The git checkout that contains $Path: the nearest folder upward with a `.git` folder or file
+# (a worktree has a file). $null outside a checkout (the self-test's lock root).
+function Get-BuildLockCheckout([string]$Path) {
+    # DirectoryInfo, not Split-Path: Split-Path -Parent of a drive ("C:") is an error, which is
+    # terminating under ErrorActionPreference Stop. Parent of a drive root is $null.
+    if (-not $Path) { return $null }
+    try {
+        $d = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Path))
+        while ($d) {
+            if ([IO.Directory]::Exists((Join-Path $d.FullName '.git')) -or [IO.File]::Exists((Join-Path $d.FullName '.git'))) { return $d.FullName.TrimEnd('\') }
+            $d = $d.Parent
+        }
+    } catch {}
+    return $null
+}
+
+# Build-lock queue entries of other waiters from checkout $Checkout (the one-entry-per-checkout
+# cap). Entries of older copies of this script carry no `checkout`; their worktree decides.
+function Get-BuildLockCheckoutEntries($Queue, [string]$Checkout, [string]$OwnEntry) {
+    $out = @()
+    if (-not $Checkout) { return $out }
+    foreach ($q in @($Queue)) {
+        if ($q.File -eq $OwnEntry) { continue }
+        $c = if ($q.Record.checkout) { "$($q.Record.checkout)" } else { Get-BuildLockCheckout "$($q.Record.worktree)" }
+        if ($c -and $c -ieq $Checkout) { $out += $q }
+    }
+    return $out
+}
+
 # A queue record written by a copy of build_lock.ps1 from before the build slots (F1244): it has
 # neither lock_format nor all_slots. Such a waiter only ever takes slot 1. An unreadable record
 # counts as new (it may be one being written).
@@ -883,6 +916,7 @@ function Enter-BuildLock {
         pid = $PID
         pid_start = Get-BuildLockProcessStart $PID
         worktree = (Get-Location).Path
+        checkout = Get-BuildLockCheckout (Get-Location).Path
         purpose = $Purpose
         queued_utc = (Get-Date).ToUniversalTime().ToString('o')
         started_utc = $null
@@ -900,11 +934,35 @@ function Enter-BuildLock {
     $ticks = $rawTicks
     if ($Priority) { $ticks -= $script:BuildLockPriorityOffset }
     $entry = Join-Path $queueDir ('{0:D19}-{1}.json' -f $ticks, $PID)
-    Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
-    Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'queued')
+    # One queue entry per checkout: an ordinary build waiter queues only when no other entry of
+    # its checkout is in the queue (push gates and all-slots requests are exempt).
+    $capCheckout = if ($Kind -eq 'build' -and -not $Priority -and -not $AllSlots) { $me.checkout } else { $null }
     $began = Get-Date
     $lastLine = ''; $lastReport = [DateTime]::MinValue
+    $queued = $false
     try {
+        while ($true) {
+            while ($capCheckout) {
+                $twins = @(Get-BuildLockCheckoutEntries @(Get-BuildLockQueue $Kind) $capCheckout $entry)
+                if (-not $twins.Count) { break }
+                $t = $twins[0].Record
+                $line = "${label}: waiting for $Purpose outside the queue: this checkout already has a queued build (pid $($t.pid) [$($t.purpose)]); one queue entry per checkout, so batch changes into one build"
+                if ($line -ne $lastLine -or ((Get-Date) - $lastReport).TotalSeconds -ge $ReportSeconds) {
+                    Write-Host $line; $lastLine = $line; $lastReport = Get-Date
+                }
+                if ($TimeoutMinutes -gt 0 -and ((Get-Date) - $began).TotalMinutes -ge $TimeoutMinutes) {
+                    throw "${label}: gave up after $TimeoutMinutes min waiting for $Purpose"
+                }
+                Start-Sleep -Seconds 3
+            }
+            Write-BuildLockEntry $entry ($me | ConvertTo-Json -Compress)
+            if (-not $queued) { Write-BuildLockHistory $root (Get-BuildLockHistoryBase $me 'queued'); $queued = $true }
+            if (-not $capCheckout) { break }
+            # Two waiters of one checkout that queued at the same moment: the later entry steps out.
+            $earlier = @(Get-BuildLockCheckoutEntries @(Get-BuildLockQueue $Kind) $capCheckout $entry | Where-Object { [string]::CompareOrdinal((Split-Path -Leaf $_.File), (Split-Path -Leaf $entry)) -lt 0 })
+            if (-not $earlier.Count) { break }
+            $null = Remove-BuildLockFile $entry
+        }
         while ($true) {
             $queue = @(Get-BuildLockQueue $Kind)
             $pos = 0
