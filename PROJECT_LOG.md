@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1478](log/F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
 | [F1477](log/F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
 | [F1476](log/F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
 | [F1475](log/F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1421](log/F1421.md) | 2026-12-13 | Row 284: warm-up specimens for glass shards and car-glass panes |
 | [F1420](log/F1420.md) | 2026-12-13 | Free C: by retiring four finished worktrees |
 | [F1419](log/F1419.md) | 2026-12-12 | Row 15: contact arena and island limits |
-| [F1418](log/F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
