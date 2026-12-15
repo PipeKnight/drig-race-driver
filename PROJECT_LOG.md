@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1466](log/F1466.md) | 2026-12-15 | Release APK lock hold raised to 120 minutes |
 | [F1465](log/F1465.md) | 2026-12-15 | Drift bundle carries the whole Drift Battle car pool |
 | [F1464](log/F1464.md) | 2026-12-15 | Review the retained Codex graphics worktrees |
 | [F1463](log/F1463.md) | 2026-12-14 | Flashback jump-in test: frame bound from the ticks to run, not a fixed 200 |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1409](log/F1409.md) | 2026-12-13 | Per-race AI start seed |
 | [F1408](log/F1408.md) | 2026-12-12 | Row 95: the crash replay no longer loops; held replay frames and AI engine mutes |
 | [F1407](log/F1407.md) | 2026-12-12 | Start formation: original grid lateral offsets ported |
-| [F1406](log/F1406.md) | 2026-12-12 | Stale doc text: Crashed mode, Career next race, achievement dependencies |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
