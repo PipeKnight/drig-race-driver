@@ -754,11 +754,12 @@ and missing private inputs. Then: merge origin/main as the owner with the usual 
 origin/main (Fa-Fb) into Codex's local main for the playable rebuild" message (`-NoMerge`);
 `tools/update_prototype.ps1` (`-NoPrototype`); optionally `tools/build_gate.ps1` (`-Gate`; a
 failure stops before the copies); the exe, changed `settings/*.ini` and non-Graphics launchers
-into `local/portable/GRID-Reassembly/` (`-NoPortable`); both private APKs from a temporary
+into `local/portable/GRID-Reassembly/` (`-NoPortable`); the private profile APK from a temporary
 detached worktree of origin/main in `local/release/apk-src-<rev>`, named
-`grid-<rev>-bundled-PRIVATE-drift-nurburgring-debug.apk` and `…-PRIVATE-profile-debug.apk` in
-`local/android/apk/` with their manifests, after which its build dir is pruned
-(`prune_build_dirs.ps1 -ForWorktree`) and the worktree removed (`-NoApk`, `-NoProfileApk`,
+`grid-<rev>-bundled-PRIVATE-profile-debug.apk` in `local/android/apk/` with its manifest (the
+bundled play APK `…-PRIVATE-drift-nurburgring-debug.apk` only with `-PlayApk`: the owner no
+longer tests it on the phone, 2026-12-15), after which its build dir is pruned
+(`prune_build_dirs.ps1 -ForWorktree`) and the worktree removed (`-NoApk`, `-PlayApk`, `-NoProfileApk`,
 `-KeepApkWorktree`), and once every new APK is in place the other `*.apk` files in
 `local/android/apk/` are deleted, their `.json` manifests kept (owner, 2026-11-02: old APKs go
 when new ones are built; a failed build keeps them); the APK test-order text (new names and sizes, the "updated" time, the upper

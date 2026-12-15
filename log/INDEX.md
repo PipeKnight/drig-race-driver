@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1468](F1468.md) | 2026-12-15 | Releases build the profile APK, not the drift play APK |
 | [F1467](F1467.md) | 2026-12-15 | Reclaim C drive space from Codex and OpenCode artifacts |
 | [F1466](F1466.md) | 2026-12-15 | Release APK lock hold raised to 120 minutes |
 | [F1465](F1465.md) | 2026-12-15 | Drift bundle carries the whole Drift Battle car pool |

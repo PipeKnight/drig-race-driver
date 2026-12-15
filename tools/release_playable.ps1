@@ -28,10 +28,11 @@ Steps, each skippable:
              the settings\*.ini and non-Graphics launchers\Play GRID*.cmd that changed or are new.
                                                                                    -NoPortable
   apk        a temporary detached worktree of origin/main in local\release\apk-src-<rev>,
-             tools\build_android.ps1 -BundleData -Event drift-nurburgring, and -BundleData -Profile
-             -Event drift-nurburgring (-ProfileEvent), copied to local\android\apk as grid-<rev>-bundled-PRIVATE-drift-nurburgring-
-             debug.apk and grid-<rev>-bundled-PRIVATE-profile-debug.apk (with their .json
-             manifests); then tools\prune_build_dirs.ps1 -ForWorktree and git worktree remove.
+             tools\build_android.ps1 -BundleData -Profile -Event drift-nurburgring (-ProfileEvent),
+             copied to local\android\apk as grid-<rev>-bundled-PRIVATE-profile-debug.apk (with its
+             .json manifest). The bundled play APK (-BundleData -Event drift-nurburgring,
+             grid-<rev>-bundled-PRIVATE-drift-nurburgring-debug.apk) is built only with -PlayApk:
+             the owner no longer tests the drift APK on the phone (2026-12-15); then tools\prune_build_dirs.ps1 -ForWorktree and git worktree remove.
              Once every new APK is in place, the other *.apk files in local\android\apk are
              deleted (owner, 2026-11-02: old APKs go when new ones are built); the small .json
              manifests stay as the record.
@@ -42,7 +43,7 @@ Steps, each skippable:
              That public APK is the only APK players get (row 133): the PRIVATE APKs are developer
              builds for the owner's phones and never go into the release folder (package_android.ps1
              and package_desktop.ps1 refuse any other .apk there).
-                                         -NoApk, -NoProfileApk, -NoPublicApk, -KeepApkWorktree
+                                         -NoApk, -PlayApk, -NoProfileApk, -NoPublicApk, -KeepApkWorktree
   test order local\android\<APK test order>.txt: the previous APK names and sizes become the new
              ones, the "updated" time and the upper end of the F range move on, and when the
              bundled data did not change the previous revision joins the "no data copy" lists.
@@ -69,6 +70,8 @@ param(
     [switch]$NoPortable,
     [switch]$NoApk,
     [switch]$NoProfileApk,
+    # Also build the bundled play APK of -Event (off since 2026-12-15: the owner no longer tests it).
+    [switch]$PlayApk,
     [switch]$NoPublicApk,
     [switch]$NoTestOrder,
     [switch]$KeepApkWorktree,
@@ -203,7 +206,7 @@ if (-not $NoPrototype) { $plan += 'update_prototype' }
 if (-not $NoPlayer) { $plan += "player build (package_desktop) into $releaseDir\player" }
 if ($Gate) { $plan += 'build gate' }
 if (-not $NoPortable) { $plan += "portable copy in $portable" }
-if (-not $NoApk) { $plan += "APKs of $($upRev.Substring(0, 12)): $Event$(if (-not $NoProfileApk) { ' + profile' })$(if (-not $NoPublicApk) { ' + public (signed, if the release key exists)' })" }
+if (-not $NoApk) { $plan += "APKs of $($upRev.Substring(0, 12)): $(@($(if ($PlayApk) { $Event }), $(if (-not $NoProfileApk) { 'profile' }), $(if (-not $NoPublicApk) { 'public (signed, if the release key exists)' })) -ne $null -join ' + ')" }
 if (-not $NoTestOrder -and -not $NoApk) { $plan += 'APK test order' }
 $plan += "draft $draftPath"
 Write-Host "release: preflight passed in $root"
@@ -315,7 +318,8 @@ if (-not $NoApk) {
             # build_android.ps1 names a bundle of a non-default event with -<event>; the profile APK
             # gets -profile after it. Releases before F539 built the profile APK with the default
             # (Donington) bundle; -ProfileEvent picks it, the release name stays ...-profile-debug.apk.
-            $variants = @(@{ Event = $Event; Args = ''; Suffix = $Event; Built = $(if ($Event -eq 'donington') { '' } else { "-$Event" }) })
+            $variants = @()
+            if ($PlayApk) { $variants += @{ Event = $Event; Args = ''; Suffix = $Event; Built = $(if ($Event -eq 'donington') { '' } else { "-$Event" }) } }
             if (-not $NoProfileApk) { $variants += @{ Event = $ProfileEvent; Args = '-Profile'; Suffix = 'profile'; Built = $(if ($ProfileEvent -eq 'donington') { '-profile' } else { "-$ProfileEvent-profile" }) } }
             foreach ($v in $variants) {
                 $log = Join-Path $releaseDir "apk-$($v.Suffix).log"
