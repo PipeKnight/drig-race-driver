@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1536](log/F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
 | [F1535](log/F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
 | [F1534](log/F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
 | [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1479](log/F1479.md) | 2026-12-13 | Career deformation snapshot carried between races (row 144) |
 | [F1478](log/F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
 | [F1477](log/F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
-| [F1476](log/F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

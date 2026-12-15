@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1536](F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
 | [F1535](F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
 | [F1534](F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
 | [F1533](F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |

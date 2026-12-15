@@ -768,6 +768,73 @@ struct PieceHistory {
     flown: bool,
     /// The body's xz at its first tick with a contact after that flight.
     touched_xz: Option<[f32; 2]>,
+    /// Its centre was below the road chunk surface over it at a tick since
+    /// its last support (or since it appeared): it went through the road.
+    below_road: bool,
+    /// Its xz at the first tick since its last support (or since it
+    /// appeared) with no road chunk under it, while it had not been below
+    /// the road: where it left the collision ground over its edge.
+    left_ground_xz: Option<[f32; 2]>,
+}
+
+impl PieceHistory {
+    /// Records one tick of the body's support and flight: whether a contact
+    /// holds it from below ([`supported`]), whether it has any contact
+    /// ([`touching`]), and its xz. A support restarts the record there.
+    fn observe(&mut self, supported: bool, touching: bool, xz: [f32; 2]) {
+        if supported {
+            self.contact_xz = Some(xz);
+            self.launch_xz = Some(xz);
+            self.flown = false;
+            self.touched_xz = None;
+            return;
+        }
+        if self.contact_xz.is_none() {
+            return;
+        }
+        match (touching, self.flown) {
+            (true, false) => self.launch_xz = Some(xz),
+            (true, true) if self.touched_xz.is_none() => self.touched_xz = Some(xz),
+            (false, _) => self.flown = true,
+            _ => {}
+        }
+    }
+
+    /// Records one tick of the body's height against the road: `y` is its
+    /// centre's height and `road` the top road chunk surface over its xz
+    /// ([`road_top`]), `None` where it has left the collision ground. A
+    /// support starts the record again from the current tick. Unlike the
+    /// flight record this starts when the body appears, so a break piece
+    /// that spawns in the air and leaves over the edge without landing
+    /// counts (quick seed 15, row 445), but a body that went below the road
+    /// first never does, wherever it drifts afterwards.
+    fn observe_ground(&mut self, supported: bool, xz: [f32; 2], y: f32, road: Option<f32>) {
+        if supported {
+            self.below_road = false;
+            self.left_ground_xz = None;
+        }
+        match road {
+            Some(top) if y < top => self.below_road = true,
+            None if !self.below_road && self.left_ground_xz.is_none() => self.left_ground_xz = Some(xz),
+            _ => {}
+        }
+    }
+}
+
+/// The height of the top road chunk surface over `xz`, the first hit of a
+/// vertical segment from [`NO_GROUND_SPAN`] down to its negative; `None`
+/// where there is no road chunk (expected loss (i)).
+fn road_top(track: &crate::track::Track, xz: [f32; 2]) -> Option<f32> {
+    let mut cache = grid_world::rectangle_cull::Cache::default();
+    let q = track
+        .query(
+            [xz[0], NO_GROUND_SPAN, xz[1], 0.],
+            [xz[0], -NO_GROUND_SPAN, xz[1], 0.],
+            &mut cache,
+        )
+        .ok()?;
+    q.hit
+        .map(|hit| NO_GROUND_SPAN - 2. * NO_GROUND_SPAN * hit.contact.fraction)
 }
 
 /// Contacts farther than this from a body's centre are pool records kept
@@ -1164,7 +1231,8 @@ impl Session {
                 .enumerate()
                 .map(|(i, c)| Other::of(i as u32 + 1, c).human(i == 0))
                 .collect();
-            // The app's race manager (no standings here: retired cars stop racing).
+            // The app's race manager (no standings here: retired cars stop racing
+            // and nobody finishes).
             if !held {
                 let racing: Vec<bool> = (0..race.multi.cars.len())
                     .map(|i| race.multi.retirement(i).is_none())
@@ -1178,6 +1246,7 @@ impl Session {
                     &mut race.multi,
                     &mut race.drivers,
                     &racing,
+                    &[],
                     DELTA,
                 );
             }
@@ -1373,12 +1442,20 @@ impl Session {
                                 hole_on_path(car.track(), from, to).is_some()
                             })
                     });
+                // (i) over the collision ground's edge: a prop or detached
+                // piece (never a car) whose centre stood over no road chunk
+                // at a tick since its last support or its spawn, without
+                // having been below the road before (row 445).
+                let left_ground = i >= self.car_count()
+                    && history.is_some_and(|h| h.left_ground_xz.is_some());
                 if matches!(ground, Ok(q) if q.hit.is_none()) {
                     crate::dynamic_props::Pressed::NoGround
                 } else if fall_start.is_some_and(|xz| no_road_at(car.track(), xz)) {
                     crate::dynamic_props::Pressed::NoGroundAtFall
                 } else if flew_over_hole {
                     crate::dynamic_props::Pressed::NoGroundOnPath
+                } else if left_ground {
+                    crate::dynamic_props::Pressed::NoGroundOffEdge
                 } else if in_run {
                     crate::dynamic_props::Pressed::EntityBoxInRun
                 } else if parked_deep {
@@ -1446,22 +1523,12 @@ impl Session {
                     .collect(),
                 None => contacts_of(&self.runtime.state.world.groups.contacts, i),
             };
-            let xz = [p[0], p[2]];
-            if supported(contacts.iter().copied(), centre) {
-                let entry = history.entry((self.resets, i)).or_default();
-                entry.contact_xz = Some(xz);
-                entry.launch_xz = Some(xz);
-                entry.flown = false;
-                entry.touched_xz = None;
-            } else if let Some(entry) = history.get_mut(&(self.resets, i))
-                && entry.contact_xz.is_some()
-            {
-                match (touching(&contacts, centre), entry.flown) {
-                    (true, false) => entry.launch_xz = Some(xz),
-                    (true, true) if entry.touched_xz.is_none() => entry.touched_xz = Some(xz),
-                    (false, _) => entry.flown = true,
-                    _ => {}
-                }
+            let held = supported(contacts.iter().copied(), centre);
+            let entry = history.entry((self.resets, i)).or_default();
+            entry.observe(held, touching(&contacts, centre), [p[0], p[2]]);
+            // A parked body keeps its pose, so its record stands.
+            if (body[0x410 / 4] >> 24) & 255 == 0 {
+                entry.observe_ground(held, [p[0], p[2]], p[1], road_top(car.track(), [p[0], p[2]]));
             }
         }
         // Parks and wakes of every prop body (expected loss ParkedDeep).
@@ -2455,6 +2522,76 @@ mod tests {
         let hole = hole_on_path(&track, [572.9, 12.9], [628.9, -38.8]).unwrap();
         assert!(hole[0] > 572.9 && hole[0] <= 587., "{hole:?}");
         assert_eq!(hole_on_path(&track, [572.9, 12.9], [572.9, 12.9]), None);
+    }
+
+    /// The edge record counts a body that left the collision ground while
+    /// above the road, from its first tick, and never one that went below
+    /// the road over road triangles first (row 445).
+    #[test]
+    fn piece_history_counts_leaving_over_the_edge_not_going_through_the_road() {
+        // Spawned in the air over road, flies over the edge: counted where
+        // it crossed, even though it drifts back under the road while falling.
+        let mut h = PieceHistory::default();
+        h.observe_ground(false, [0., 0.], 15.8, Some(14.8));
+        h.observe_ground(false, [0., -1.], 15.2, Some(14.6));
+        h.observe_ground(false, [0., -1.2], 15.1, None);
+        h.observe_ground(false, [0., -1.1], -19., Some(14.6));
+        assert_eq!(h.left_ground_xz, Some([0., -1.2]));
+        // Spawned or wedged with road triangles beneath, goes below that
+        // road, then drifts off the edge under it: never counted.
+        let mut h = PieceHistory::default();
+        h.observe_ground(false, [0., 0.], 14.9, Some(14.8));
+        h.observe_ground(false, [0., 0.], 14.5, Some(14.8));
+        h.observe_ground(false, [0., -1.2], 10., None);
+        assert_eq!((h.below_road, h.left_ground_xz), (true, None));
+        // Spawned with its centre under the road: never counted.
+        let mut h = PieceHistory::default();
+        h.observe_ground(false, [0., 0.], 14.6, Some(14.8));
+        h.observe_ground(false, [0., -1.2], 14., None);
+        assert_eq!(h.left_ground_xz, None);
+        // A support above the road starts the record again; a support below
+        // the road does not clear it.
+        h.observe_ground(true, [0., 0.], 15., Some(14.8));
+        assert_eq!((h.below_road, h.left_ground_xz), (false, None));
+        h.observe_ground(true, [0., 0.], 14., Some(14.8));
+        h.observe_ground(false, [0., -1.2], 13., None);
+        assert_eq!((h.below_road, h.left_ground_xz), (true, None));
+    }
+
+    /// The flight record still starts only at a support.
+    #[test]
+    fn piece_history_flight_starts_at_a_support() {
+        let mut h = PieceHistory::default();
+        h.observe(false, false, [1., 2.]);
+        assert_eq!((h.launch_xz, h.flown), (None, false));
+        h.observe(true, true, [1., 2.]);
+        h.observe(false, true, [1.5, 2.]);
+        h.observe(false, false, [2., 2.]);
+        h.observe(false, true, [4., 2.]);
+        h.observe(false, true, [5., 2.]);
+        assert_eq!((h.launch_xz, h.flown, h.touched_xz), (Some([1.5, 2.]), true, Some([4., 2.])));
+    }
+
+    /// Quick seed 15 on Istanbul Park route 0 (row 445): break piece 160
+    /// spawns 1 m above the road at (721.89, -173.74), crosses the mesh edge
+    /// near z -175.15 at (722.39, -175.24), and falls 34 m while drifting
+    /// back to (722.32, -175.13), where road lies over it.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn road_top_sees_the_edge_piece_160_crossed() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let route = crate::route::Route::new("tracks/europe/istanbul_park/route_0").unwrap();
+        let bytes = grid_formats::game_fs::read(std::path::Path::new(&root).join(route.file("track.jpk"))).unwrap();
+        let track = crate::track::Track::read(&bytes).unwrap();
+        let spawn = road_top(&track, [721.891, -173.738]).unwrap();
+        assert!((spawn - 14.77).abs() < 0.05 && spawn < 15.803, "{spawn}");
+        assert_eq!(road_top(&track, [722.39, -175.235]), None);
+        assert!(road_top(&track, [722.32, -175.128]).is_some());
+        let mut h = PieceHistory::default();
+        for (xz, y) in [([721.891, -173.738], 15.803), ([722.344, -175.109], 15.332), ([722.39, -175.235], 15.157), ([722.32, -175.128], -19.629)] {
+            h.observe_ground(false, xz, y, road_top(&track, xz));
+        }
+        assert_eq!(h.left_ground_xz, Some([722.39, -175.235]));
     }
 
     #[test]

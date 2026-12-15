@@ -95,6 +95,13 @@ The differences (row 357):
      `with_progress` take `length` from it.
    - Today the conveyor sleep thresholds and event distances on open routes are in AI-line metres.
 
+**Ported (row 357, [F1536](../log/F1536.md)).** `ai_pacing::race_order` ranks
+finished cars first by finish time, then the rest by distance. `class_places` numbers the places
+within each class for the conveyor, and event selection keeps the overall place (vf +8, 0x406CF0).
+`Car::finish` carries the standings' finish time. `Metric::new` maps point-to-point runs from the
+start gate (distance 0) to the finish gate with no wrap, so `with_progress` takes the run's progress
+length.
+
 ## 2. Virtual_Performance and the reduced-mechanics cars (row 266, Q6)
 
 ### 2.1 0x9C7E30 resets a record; it computes nothing from VP [O]
@@ -202,6 +209,11 @@ Not settled:
   comes from;
 - whether early exits in 0x79A090 skip the re-choice. The port re-chooses every second (AUTHORED).
 
+**Ported (row 358, [F1536](../log/F1536.md)).** `retire_left` applies rules 3 and 4
+for the retire failure branch, with the original's heading error taken as the port's negated
+(AI_DRIVER_PORT.md). It reads the last update's heading error. Rules 1 and 2, the type-3/4 side
+mapping and the re-choice timing stay open (row 266).
+
 ## 4. Drift AI (row 264)
 
 ### 4.1 Next-corner curvature and side: 0x792580 writes view+0x84 [O]
@@ -227,6 +239,10 @@ Not settled:
   - This needs the link and gate data (`gate_index`/`segment`, the ai::Track gate directions).
 - 0x792580 is renamed next_corner_curvature in symbols.tsv; `NEXT_CORNER_DISTANCE` is only its
   constant.
+- Ported (row 356 a): `Line::next_corner_curvature` over the track view's 32-link window. A brake
+  line outside the window gives 0. The link length at the offset is the exact length between the
+  two offset points [I: link+0x1C taken as its derivative]. The port always finds a next brake
+  line, so the null case does not arise.
 
 ### 4.2 The test reads the previous tick's request [O]: the port matches
 
@@ -266,6 +282,10 @@ Not settled:
 - Change (row 356 b): re-project only `offset`, at the look-ahead point, and leave `offset_here` and
   `desired_offset`. The old-line fade waits until its reader is found (row 264).
 - The flag param_4+0x1C of 0x794870 is unidentified.
+- Ported (row 356 b): `reprojected_offset` projects the old planned point at the look-ahead onto
+  the new line, near the new line's look-ahead segment (a hint at the car's segment can miss a
+  look-ahead point beyond `Line::project`'s search window); the car-link and desired offsets stay.
+  The no-slew tick and the fade are not ported.
 
 ### 4.5 Random numbers [O]
 
@@ -280,6 +300,9 @@ Not settled:
 - Change (row 356 c): give each driver a `series::Mt`, shared with the start draws, and draw with
   `float(lo, hi)`. The seed stays authored, because the original's is clock-based (owner decision of
   2026-12-12).
+- Ported (row 356 c): `AiDriver` draws from a `series::Mt` (`Mt::float`, 0xA683B0) seeded with
+  `mix_seed(seed)`. The race start's end speed, merge and lane draws call `float(lo, hi)` directly.
+  Which other port draws match the original's call arguments was not checked.
 
 ### 4.6 A drift car wedged against a wall (Q9)
 
@@ -296,7 +319,7 @@ Not settled:
 - Row 266: rules 1 and 2 of 0x798090 (zone and link objects); the mapping of type 3/4 to the
   port's sides; the re-choice timing of 0x79A090; the meaning of x in 0xA00960.
 - New rows:
-  - 356: drift port changes a, b and c;
-  - 357: choreographer place changes 1, 2 and 3;
-  - 358: retire side 0x798090;
+  - 356: drift port changes a, b and c (ported);
+  - 357: choreographer place changes 1, 2 and 3 (ported);
+  - 358: retire side 0x798090 (rules 3 and 4 ported);
   - 359: reduced-mechanics physics LOD.
