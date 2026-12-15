@@ -20,17 +20,17 @@ README says so in text, not in the legend.
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-12-01 on `61de41cb02ad`.
+Measured 2026-12-16 on `38e3b54a76aa`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
-| **Ported** | 1,079,687 of 5,677,316 (19.02%) | 1,355 of 22,246 (6.09%) |
-| of which **verified** | 321,575 of 5,677,316 (5.66%) | 402 of 22,246 (1.81%) |
-| **Documented** | 1,848,566 of 5,677,316 (32.56%) | 2,816 of 22,246 (12.66%) |
+| **Ported** | 1,142,149 of 5,677,316 (20.12%) | 1,515 of 22,246 (6.81%) |
+| of which **verified** | 353,581 of 5,677,316 (6.23%) | 475 of 22,246 (2.14%) |
+| **Documented** | 2,088,387 of 5,677,316 (36.78%) | 3,618 of 22,246 (16.26%) |
 
 - Original **content** working: **78.9%**, the mean of five categories (routes 89.1%, cars 88.6%, formats 77.8%, disciplines 88.9%, modes 50.0%; section 4).
-- Gameplay **scenarios**: **10 of 12** passed in the last local run with game data (2026-11-30, `80e627b2cb5a`); 2 have no automated check yet, and CI can pass at most 6 of 12 (section 5).
-- DRIG's **Rust code**: 274,531 non-blank lines in 527 files under `crates/` without the probes, plus 22,992 lines of one-off research probes in `crates/grid-probes`.
+- Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-16, `38e3b54a76aa`), and CI can pass at most 6 of 12 (section 5).
+- DRIG's **Rust code**: 330,723 non-blank lines in 641 files under `crates/` without the probes, plus 23,266 lines of one-off research probes in `crates/grid-probes`.
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -40,17 +40,17 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
-| Physics & vehicle | 1,225,722 | 43.8% | 23.2% | 6.1% |
-| AI drivers | 347,608 | 36.6% | 23.4% | 17.0% |
-| Race rules & career | 811,443 | 25.2% | 17.0% | 12.4% |
-| Camera & replay | 676,270 | 36.0% | 21.9% | 2.7% |
-| UI & front end | 916,222 | 17.4% | 9.6% | 2.4% |
-| Audio | 667,078 | 32.5% | 24.6% | 2.2% |
-| Rendering & effects (game side) | 940,216 | 34.9% | 16.8% | 3.0% |
-| Input & force feedback | 59,062 | 24.3% | 14.3% | 0.0% |
-| Loading & data | 33,695 | 55.1% | 30.0% | 10.4% |
+| Physics & vehicle | 1,249,930 | 46.4% | 23.6% | 6.1% |
+| AI drivers | 356,122 | 43.8% | 25.1% | 19.0% |
+| Race rules & career | 857,053 | 28.0% | 18.6% | 13.4% |
+| Camera & replay | 631,113 | 38.4% | 23.7% | 2.9% |
+| UI & front end | 886,592 | 22.9% | 11.9% | 3.3% |
+| Audio | 660,846 | 37.5% | 27.5% | 2.4% |
+| Rendering & effects (game side) | 944,959 | 40.5% | 15.2% | 3.0% |
+| Input & force feedback | 58,626 | 28.2% | 14.4% | 0.0% |
+| Loading & data | 32,075 | 62.4% | 32.6% | 10.9% |
 
-Only 32.0% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+Only 35.1% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
 
 The game share is uncertain within 74.6-81.3% (section 3.5).
@@ -222,7 +222,7 @@ time of measurement (2026-11-30, inventory by route, car and discipline); they a
 cited entries, not a fresh run of every item.
 
 <!-- progress:content -->
-Measured 2026-12-01:
+Measured 2026-12-16:
 
 | Category | Original items | Working | Partial | Missing | Score |
 |---|---:|---:|---:|---:|---:|
@@ -243,7 +243,7 @@ its score is capped by game data, not a regression. progress.json also records t
 passed, failed, not run, and the status of each scenario).
 
 <!-- progress:scenarios -->
-| Scenario | Check | Local run with game data (2026-11-30, `80e627b2cb5a`) | CI |
+| Scenario | Check | Local run with game data (2026-12-16, `38e3b54a76aa`) | CI |
 |---|---|---|---|
 | `lap-timing` | Three laps, best lap and finish time | passed | runs on every push |
 | `lapped-opponent` | A lapped opponent still owes the full race distance | passed | runs on every push |
@@ -255,8 +255,8 @@ passed, failed, not run, and the status of each scenario).
 | `le-mans-payout` | Le Mans pays by class out of the event prize pool | passed | needs game data, not run |
 | `rookie-career` | Driver offers lead to forming a team with the shipped career tables | passed | needs game data, not run |
 | `drift-settings` | The shipped drift settings match the decoded values | passed | needs game data, not run |
-| `traffic-jarama` | Jarama route 0, quick seed 22: 5,000 ticks with no soak failure | no automated check | no automated check |
-| `donington-race` | Donington route 0: 12 AI Lacettis, one lap, all cars finish within 12,000 ticks without physics failure | no automated check | no automated check |
+| `traffic-jarama` | Jarama route 1, quick seed 22: 5,000 ticks with no soak failure | passed | needs game data, not run |
+| `donington-race` | Donington route 0: 12 AI Lacettis, one lap, all cars finish within 12,000 ticks without physics failure | passed | needs game data, not run |
 
 CI results: [scenario-progress workflow runs](https://github.com/PipeKnight/drig-race-driver/actions/workflows/scenario-progress.yml).
 <!-- /progress:scenarios -->
