@@ -244,6 +244,9 @@ pub enum Command {
     /// Options > Video (row 411): open the race front end's Video screen
     /// over the menu; its Back returns here and saves a change.
     Video,
+    /// Options > PC Settings (row 423): the front end's PC Settings hub,
+    /// opened and closed as Video.
+    PcSettings,
     /// Options changed (applied at once).
     Apply(Options),
     /// A settings screen was left: the original autosaves the profile
@@ -348,8 +351,9 @@ pub struct PauseMenu {
     /// Retire Race was confirmed; keep the race paused until the overlay is black.
     pub(crate) retiring: bool,
     can_retire_event: bool,
-    /// The Options screen ends with Video (row 411): the race front end's
-    /// Video screen over the pause menu; set while that front end exists.
+    /// The Options screen ends with Video (row 411) and PC Settings (row
+    /// 423): the race front end's screens over the pause menu; set while
+    /// that front end exists.
     pub(crate) video_item: bool,
     /// The Video screen is up over the menu; the menu waits until it closes.
     pub(crate) video_open: bool,
@@ -600,10 +604,13 @@ impl PauseMenu {
                     return None;
                 }
                 if nav.up || nav.down {
-                    self.options = wrap(self.options, setups.len() + usize::from(self.video_item), nav.up);
+                    self.options = wrap(self.options, setups.len() + 2 * usize::from(self.video_item), nav.up);
                 }
                 if nav.select && self.options == setups.len() {
                     return Some(Command::Video);
+                }
+                if nav.select && self.options == setups.len() + 1 {
+                    return Some(Command::PcSettings);
                 }
                 if nav.select {
                     self.screen = Screen::Setup(setups[self.options]);
@@ -838,6 +845,8 @@ impl PauseMenu {
                     // The race front end's Video screen; no language string of its own.
                     let chosen = self.options == view.rows.len();
                     view.rows.push(("Video".into(), String::new(), true, chosen));
+                    let chosen = self.options == view.rows.len();
+                    view.rows.push(("PC Settings".into(), String::new(), true, chosen));
                 }
                 view.help = help(true, "default_buttontext_back", None);
             }
@@ -1014,6 +1023,10 @@ fn menu_options_update(
     match command {
         Some(Command::Video) => {
             front.open_video();
+            menu.video_open = true;
+        }
+        Some(Command::PcSettings) => {
+            front.open_pc_settings();
             menu.video_open = true;
         }
         Some(Command::Apply(values)) => apply_tunes(&mut actions, &values),
@@ -1232,6 +1245,13 @@ pub fn update(
             if let Some(front) = front.as_mut() {
                 log("video");
                 front.open_video_over_pause();
+                menu.video_open = true;
+            }
+        }
+        Command::PcSettings => {
+            if let Some(front) = front.as_mut() {
+                log("pc_settings");
+                front.open_pc_settings_over_pause();
                 menu.video_open = true;
             }
         }
@@ -1674,13 +1694,17 @@ mod tests {
 
         menu.video_item = true;
         let rows = menu.view(&labels).rows;
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[2].0, "Video");
+        assert_eq!(rows.len(), 4);
+        assert_eq!((rows[2].0.as_str(), rows[3].0.as_str()), ("Video", "PC Settings"));
         menu.step(press(|n| n.down = true));
         assert_eq!(menu.options, 2);
         assert!(menu.view(&labels).rows[2].3, "Video is the chosen row");
         assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
         assert_eq!(menu.screen, Screen::Options);
+        menu.step(press(|n| n.down = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::PcSettings));
+        menu.step(press(|n| n.down = true));
+        assert_eq!(menu.options, 0, "PC Settings is the last row");
 
         menu.video_open = true;
         assert!(menu.video_waits(true));
@@ -1702,8 +1726,8 @@ mod tests {
         menu.open_options();
         assert_eq!((menu.open, menu.screen), (true, Screen::Options));
         let rows = menu.view(&labels).rows;
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[2].0, "Video");
+        assert_eq!(rows.len(), 4);
+        assert_eq!((rows[2].0.as_str(), rows[3].0.as_str()), ("Video", "PC Settings"));
         menu.step(press(|n| n.select = true));
         assert_eq!(menu.screen, Screen::Setup(Setup::Sound));
         menu.step(press(|n| n.left = true));
@@ -1711,6 +1735,8 @@ mod tests {
         let saved = menu.step(press(|n| n.back = true));
         assert_eq!(saved, Some(Command::Save(menu.values, false)));
         assert_eq!(menu.screen, Screen::Options);
+        menu.step(press(|n| n.up = true));
+        assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::PcSettings));
         menu.step(press(|n| n.up = true));
         assert_eq!(menu.step(press(|n| n.select = true)), Some(Command::Video));
         menu.step(press(|n| n.back = true));
@@ -1736,7 +1762,7 @@ mod tests {
         app.update();
         let menu = app.world().resource::<PauseMenu>();
         assert_eq!((menu.open, menu.screen), (true, Screen::Options));
-        assert_eq!(menu.view(&Labels::default()).rows.len(), 4, "a wheel adds Advanced");
+        assert_eq!(menu.view(&Labels::default()).rows.len(), 5, "a wheel adds Advanced");
         app.update();
         assert!(app.world().resource::<crate::front_end::FrontEnd>().busy());
         app.world_mut().resource_mut::<PauseMenu>().close();

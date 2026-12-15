@@ -36,6 +36,10 @@ pub enum Screen {
     /// The look, colour grade and post-process options (picture.rs, rows
     /// 400-402).
     Picture,
+    /// The PC Settings hub (pc_settings.rs, row 423).
+    PcSettings,
+    /// PC Settings > Display.
+    Display,
 }
 
 /// Race Options items [D `event_options` itemflow, the ported subset].
@@ -352,6 +356,11 @@ const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     ),
 ];
 
+/// A Video screen row's (row, label, help line).
+fn video_row(row: VideoRow) -> &'static (VideoRow, &'static str, &'static str) {
+    VIDEO_ROWS.iter().find(|r| r.0 == row).expect("every Video row is listed")
+}
+
 /// The Advanced Settings screen's help line (AUTHORED: the port's own).
 const ADVANCED_HELP: &str = "Applies at the next race. Options the original has but this port does not draw differently yet are not listed (docs/GRAPHICS_OPTIONS.md).";
 
@@ -516,6 +525,16 @@ impl Video {
         ];
         keys.extend(self.picture.keys());
         keys
+    }
+
+    /// PC Settings > Display's Undo: its rows only, back to `from`.
+    fn undo_display(&mut self, from: &Video) {
+        self.window = from.window;
+        self.window_size = from.window_size;
+        self.render_height = from.render_height;
+        self.present_mode = from.present_mode;
+        self.refresh_hz = from.refresh_hz;
+        self.frame_latency = from.frame_latency;
     }
 
     fn change(&mut self, row: VideoRow, up: bool) {
@@ -728,10 +747,6 @@ impl FrontEnd {
         self.sounds.push(grid_tools::hud_audio::Cue::ScreenWhooshIn);
     }
 
-    /// The pause menu's Options > Video (row 411): the Video screen alone
-    /// over the paused race; Back saves a change and closes it, and the
-    /// pause menu shows again. The race front end is not reopened after the
-    /// start, so it stays standalone for the rest of the race.
     /// The main menu's Options: asks for the Options list
     /// ([`crate::pause_menu::install_menu_options`]); the menu takes no
     /// input until it closes ([`FrontEnd::busy`]).
@@ -744,9 +759,42 @@ impl FrontEnd {
         self.open || self.options_list
     }
 
+    /// The pause menu's Options > Video (row 411): the Video screen alone
+    /// over the paused race; Back saves a change and closes it, and the
+    /// pause menu shows again. The race front end is not reopened after the
+    /// start, so it stays standalone for the rest of the race.
     pub fn open_video_over_pause(&mut self) {
         self.standalone = true;
         self.open_video();
+    }
+
+    /// Opens the PC Settings hub (row 423) of an [`FrontEnd::options_menu`]
+    /// at its first category; Back saves a change and closes it.
+    pub fn open_pc_settings(&mut self) {
+        self.open_video();
+        self.screen = Screen::PcSettings;
+    }
+
+    /// The pause menu's Options > PC Settings, as
+    /// [`FrontEnd::open_video_over_pause`].
+    pub fn open_pc_settings_over_pause(&mut self) {
+        self.standalone = true;
+        self.open_pc_settings();
+    }
+
+    /// Back on the Video screen or the PC Settings hub: closes it when it
+    /// stands alone, else returns to Race Options; saves a change.
+    fn leave_video(&mut self) -> Option<Command> {
+        if self.standalone {
+            self.open = false;
+        } else {
+            self.screen = Screen::RaceOptions;
+        }
+        if self.video != self.video_saved {
+            self.video_saved = self.video;
+            return Some(Command::SaveVideo(self.video));
+        }
+        None
     }
 
     /// One frame of menu input; queues its widget sounds in `sounds`.
@@ -924,15 +972,51 @@ impl FrontEnd {
                     self.video = self.video_undo;
                 }
                 if nav.back {
-                    if self.standalone {
-                        self.open = false;
-                    } else {
-                        self.screen = Screen::RaceOptions;
-                    }
-                    if self.video != self.video_saved {
-                        self.video_saved = self.video;
-                        return Some(Command::SaveVideo(self.video));
-                    }
+                    return self.leave_video();
+                }
+                None
+            }
+            Screen::PcSettings => {
+                use crate::pc_settings::{CATEGORIES, built};
+                let n = CATEGORIES.len();
+                if nav.up {
+                    self.row = (self.row + n - 1) % n;
+                }
+                if nav.down {
+                    self.row = (self.row + 1) % n;
+                }
+                // A greyed category takes no Select.
+                if nav.select && built(CATEGORIES[self.row].0) {
+                    self.screen = Screen::Display;
+                    self.row = 0;
+                    return None;
+                }
+                if nav.back {
+                    return self.leave_video();
+                }
+                None
+            }
+            Screen::Display => {
+                use crate::pc_settings::{Category, DISPLAY_ROWS, applies, index};
+                let n = DISPLAY_ROWS.len();
+                if nav.up {
+                    self.row = (self.row + n - 1) % n;
+                }
+                if nav.down {
+                    self.row = (self.row + 1) % n;
+                }
+                let row = DISPLAY_ROWS[self.row];
+                if (nav.left || nav.right) && applies(row) {
+                    self.video.change(row, nav.right);
+                }
+                if nav.button3 {
+                    let undo = self.video_undo;
+                    self.video.undo_display(&undo);
+                }
+                if nav.back {
+                    // Saved when the hub is left, as Advanced Settings.
+                    self.screen = Screen::PcSettings;
+                    self.row = index(Category::Display);
                 }
                 None
             }
@@ -1051,6 +1135,51 @@ impl FrontEnd {
                     l("default_buttontext_undo")
                 ),
             },
+            Screen::PcSettings => {
+                use crate::pc_settings::{CATEGORIES, built};
+                View {
+                    title: "PC Settings".into(),
+                    subtitle: CATEGORIES[self.row].2.into(),
+                    rows: CATEGORIES
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (category, name, _))| {
+                            ((*name).into(), String::new(), built(*category), i == self.row)
+                        })
+                        .collect(),
+                    help: format!(
+                        "Enter/A: {}    Esc/B: {} (saves)",
+                        l("default_buttontext_select"),
+                        l("default_buttontext_back")
+                    ),
+                }
+            }
+            Screen::Display => {
+                use crate::pc_settings::{DISPLAY_ROWS, applies};
+                let row = DISPLAY_ROWS[self.row];
+                let help = video_row(row).2;
+                View {
+                    title: "Display".into(),
+                    subtitle: if applies(row) {
+                        help.into()
+                    } else {
+                        format!("Not used on this device. {help}")
+                    },
+                    rows: DISPLAY_ROWS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, row)| {
+                            let value = self.video.value(*row, self.auto_rows);
+                            (l(video_row(*row).1), value, applies(*row), i == self.row)
+                        })
+                        .collect(),
+                    help: format!(
+                        "Left/Right: change    Esc/B: {}    Ctrl/X: {}",
+                        l("default_buttontext_back"),
+                        l("default_buttontext_undo")
+                    ),
+                }
+            }
         }
     }
 }
@@ -1229,16 +1358,29 @@ fn apply_perf(
     }
 }
 
-fn apply_video(
-    mut front: ResMut<FrontEnd>,
-    mut applied: Local<Option<Video>>,
-    fps: Option<ResMut<crate::fps_counter::FpsCounter>>,
-    scale: Option<ResMut<crate::render_scale::RenderScale>>,
-    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
-    cameras: Option<ResMut<crate::camera::Cameras>>,
-    pace: Option<ResMut<crate::refresh_pace::RefreshPace>>,
-    #[cfg(target_os = "android")] display: Option<ResMut<crate::android_display::Display>>,
-) {
+/// What [`apply_video`] changes live; any part may be absent (a front end
+/// without a race, a phone without a display mode).
+#[derive(bevy::ecs::system::SystemParam)]
+struct VideoTargets<'w, 's> {
+    fps: Option<ResMut<'w, crate::fps_counter::FpsCounter>>,
+    scale: Option<ResMut<'w, crate::render_scale::RenderScale>>,
+    windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
+    cameras: Option<ResMut<'w, crate::camera::Cameras>>,
+    pace: Option<ResMut<'w, crate::refresh_pace::RefreshPace>>,
+    #[cfg(target_os = "android")]
+    display: Option<ResMut<'w, crate::android_display::Display>>,
+}
+
+fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, targets: VideoTargets) {
+    let VideoTargets {
+        fps,
+        scale,
+        mut windows,
+        cameras,
+        pace,
+        #[cfg(target_os = "android")]
+        display,
+    } = targets;
     if let Some(scale) = &scale {
         let rows = scale.dynamic.as_ref().filter(|_| !scale.hold).map(|d| d.rows);
         if front.auto_rows != rows {
@@ -1405,7 +1547,7 @@ fn present(
         text.0.clone_from(&view.subtitle);
     }
     for (row, mut text, mut colour, mut node) in &mut texts.p2() {
-        let Some((label, value, _, selected)) = view.rows.get(row.0) else {
+        let Some((label, value, enabled, selected)) = view.rows.get(row.0) else {
             node.display = Display::None;
             continue;
         };
@@ -1416,10 +1558,12 @@ fn present(
         } else {
             format!("{marker}{label}:  < {value} >")
         };
-        colour.0 = if *selected {
-            Color::srgb(1., 0.78, 0.2)
-        } else {
-            Color::WHITE
+        // Greyed rows as the pause menu's (PC Settings, row 423).
+        colour.0 = match (enabled, selected) {
+            (false, false) => Color::srgba(0.6, 0.65, 0.7, 0.45),
+            (false, true) => Color::srgba(1., 0.78, 0.2, 0.5),
+            (true, true) => Color::srgb(1., 0.78, 0.2),
+            (true, false) => Color::WHITE,
         };
     }
     for mut text in &mut texts.p3() {
@@ -1994,6 +2138,80 @@ mod tests {
         let changed = front.video;
         assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
         assert!(!front.open, "Back returns to the pause menu, not Race Options");
+    }
+
+    /// Row 423: the PC Settings hub lists the seven categories with only
+    /// Display enabled; a greyed category takes no Select; Display changes
+    /// the Video values, greys the rows this platform does not use, undoes
+    /// its own rows, returns to its hub row, and the hub's Back saves and
+    /// closes, from the main menu's Options and over the pause menu.
+    #[test]
+    fn pc_settings_hub_opens_display_changes_undoes_and_saves() {
+        use crate::pc_settings::{CATEGORIES, DISPLAY_ROWS, applies};
+        let labels = Labels::default();
+        for over_pause in [false, true] {
+            let mut front = if over_pause {
+                let mut front = FrontEnd::new(Assists::default(), video());
+                front.open = false;
+                front.open_pc_settings_over_pause();
+                front
+            } else {
+                let mut front = FrontEnd::options_menu(video());
+                front.open_pc_settings();
+                front
+            };
+            assert_eq!((front.open, front.screen, front.row), (true, Screen::PcSettings, 0));
+            let view = front.view(&labels);
+            assert_eq!(view.title, "PC Settings");
+            assert_eq!(view.rows.len(), CATEGORIES.len());
+            let enabled: Vec<bool> = view.rows.iter().map(|r| r.2).collect();
+            assert_eq!(enabled, [true, false, false, false, false, false, false]);
+
+            // A greyed category: the cursor moves, Select does nothing.
+            front.step(press(|n| n.down = true));
+            front.step(press(|n| n.select = true));
+            assert_eq!((front.screen, front.row), (Screen::PcSettings, 1));
+            assert!(front.view(&labels).subtitle.starts_with("Not here yet"));
+            front.step(press(|n| n.up = true));
+            front.step(press(|n| n.select = true));
+            assert_eq!((front.screen, front.row), (Screen::Display, 0));
+            let view = front.view(&labels);
+            assert_eq!(view.title, "Display");
+            assert_eq!(view.rows.len(), DISPLAY_ROWS.len());
+            for (row, shown) in DISPLAY_ROWS.iter().zip(&view.rows) {
+                assert_eq!(shown.2, applies(*row), "{row:?} greyed by platform");
+            }
+
+            // Render height (third row) changes the Video value.
+            let start = front.video;
+            front.step(press(|n| n.down = true));
+            front.step(press(|n| n.down = true));
+            front.step(press(|n| n.right = true));
+            assert_ne!(front.video.render_height, start.render_height);
+            // A greyed row does not change.
+            let greyed = DISPLAY_ROWS.iter().position(|r| !applies(*r)).unwrap();
+            front.row = greyed;
+            let before = front.video;
+            front.step(press(|n| n.right = true));
+            assert_eq!(front.video, before, "greyed {:?}", DISPLAY_ROWS[greyed]);
+            assert!(front.view(&labels).subtitle.starts_with("Not used on this device"));
+            // Undo restores the Display rows only.
+            front.video.fps = !front.video.fps;
+            front.step(press(|n| n.button3 = true));
+            assert_eq!(front.video.render_height, start.render_height);
+            assert_eq!(front.video.fps, !start.fps, "Undo leaves other categories");
+            front.video.fps = start.fps;
+            front.row = 2;
+            front.step(press(|n| n.right = true));
+            let changed = front.video;
+            assert_ne!(changed, start);
+
+            front.step(press(|n| n.back = true));
+            assert_eq!((front.open, front.screen, front.row), (true, Screen::PcSettings, 0));
+            assert_eq!(front.step(press(|n| n.back = true)), Some(Command::SaveVideo(changed)));
+            assert!(!front.open, "the hub's Back closes it");
+            assert!(front.sounds.contains(&grid_tools::hud_audio::Cue::ScreenWhooshOut));
+        }
     }
 
     #[test]

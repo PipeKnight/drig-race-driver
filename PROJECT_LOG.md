@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1484](log/F1484.md) | 2026-12-15 | PC Settings hub with Display page |
 | [F1483](log/F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
 | [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
 | [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1427](log/F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 | [F1426](log/F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |
 | [F1425](log/F1425.md) | 2026-12-13 | Row 185 caliper debris |
-| [F1424](log/F1424.md) | 2026-12-13 | Archive Codex archived sessions and three retired worktree folders to HSE |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

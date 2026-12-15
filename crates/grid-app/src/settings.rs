@@ -155,6 +155,9 @@ pub struct Diagnostics {
     /// touch screen (input.rs `scripted_press`; tools/android_bench.ps1,
     /// F927). Empty: off.
     pub camera_presses: Vec<f32>,
+    /// `START,STEP,KEYS`: scripted menu presses for menu smoke runs and
+    /// screenshots (input.rs `menu_press`; row 423). Empty: off.
+    pub menu_presses: Option<String>,
     /// Performance test switches at start (`auto` or a list such as
     /// `shadows,foliage`; perf_test.rs, docs/ANDROID_GPU.md section 7).
     pub perf_test: Option<String>,
@@ -207,6 +210,7 @@ impl Default for Diagnostics {
             window_shots: Vec::new(),
             window_frames: Vec::new(),
             camera_presses: Vec::new(),
+            menu_presses: None,
             perf_test: None,
             pre_rotation: false,
             sustained_performance: false,
@@ -255,6 +259,7 @@ impl Diagnostics {
             window_shots: text("GRID_WINDOW_SHOTS").map_or_else(Vec::new, |v| seconds_list(&v).unwrap_or_default()),
             window_frames: text("GRID_WINDOW_FRAMES").map_or_else(Vec::new, |v| frame_range(&v).unwrap_or_default()),
             camera_presses: text("GRID_CAMERA_PRESSES").map_or_else(Vec::new, |v| seconds_list(&v).unwrap_or_default()),
+            menu_presses: text("GRID_MENU_PRESSES").filter(|v| crate::input::menu_presses_valid(v)),
             perf_test: text("GRID_PERF_TEST"),
             pre_rotation: text("GRID_PRE_ROTATION").is_some_and(|v| v == "1"),
             sustained_performance: text("GRID_SUSTAINED_PERFORMANCE").is_some_and(|v| v == "1"),
@@ -317,6 +322,12 @@ impl Diagnostics {
             "window_shots" => self.window_shots = seconds_list(value).ok_or_else(|| number(key))?,
             "window_frames" => self.window_frames = frame_range(value).ok_or_else(|| number(key))?,
             "camera_presses" => self.camera_presses = seconds_list(value).ok_or_else(|| number(key))?,
+            "menu_presses" => {
+                self.menu_presses = text();
+                if self.menu_presses.as_deref().is_some_and(|v| !crate::input::menu_presses_valid(v)) {
+                    return Err(format!("{key}: START,STEP,KEYS with KEYS of u d l r s b x p ."));
+                }
+            }
             "perf_test" => self.perf_test = text(),
             "pre_rotation" => self.pre_rotation = on(key, value)?,
             "sustained_performance" => self.sustained_performance = on(key, value)?,

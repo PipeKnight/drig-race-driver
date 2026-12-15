@@ -742,7 +742,9 @@ impl Actions {
 
     /// B7C120 for every action: the value is the maximum over the bindings
     /// (starting at 0), "down" is any binding at or above its threshold, and
-    /// the pressed edge is down now but not on the previous update.
+    /// the pressed edge is down now but not on the previous update. The game
+    /// reads through [`Actions::update_with`]; this form is for the tests.
+    #[cfg(test)]
     pub fn update(&mut self, raw: impl Fn(Source) -> Option<f32>) {
         self.update_with(raw, true);
     }
@@ -1089,8 +1091,11 @@ pub fn sample(
     };
     #[cfg(not(windows))]
     let wheel_on = false;
-    let presses = &crate::settings::diagnostics().camera_presses;
-    let held = real.as_ref().and_then(|r| scripted_press(r.elapsed_secs(), presses));
+    let diagnostics = crate::settings::diagnostics();
+    let held = real.as_ref().and_then(|r| {
+        scripted_press(r.elapsed_secs(), &diagnostics.camera_presses)
+            .or_else(|| menu_press(r.elapsed_secs(), diagnostics.menu_presses.as_deref()?))
+    });
     let was_down = held.is_some_and(|a| actions.down(a));
     actions.update_with(|source| match source {
         Source::Key(k) => keys.as_ref().map(|k2| f32::from(k2.pressed(k))),
@@ -1108,11 +1113,14 @@ pub fn sample(
     if let Some(action) = held {
         actions.hold(action, was_down);
         if !was_down {
-            log_line!(
-                "camera_press action={} t_s={:.1}",
-                if action == Action::LookBack { "look" } else { "view" },
-                real.as_ref().map_or(0., |r| r.elapsed_secs())
-            );
+            let t = real.as_ref().map_or(0., |r| r.elapsed_secs());
+            match action {
+                Action::ChangeView | Action::LookBack => log_line!(
+                    "camera_press action={} t_s={t:.1}",
+                    if action == Action::LookBack { "look" } else { "view" },
+                ),
+                _ => log_line!("menu_press action={action:?} t_s={t:.1}"),
+            }
         }
     }
     for shift in actions.shifts() {
@@ -1141,6 +1149,48 @@ fn scripted_press(t: f32, presses: &[f32]) -> Option<Action> {
     } else {
         (since < look).then_some(Action::LookBack)
     }
+}
+
+/// Diagnostics `menu_presses = START,STEP,KEYS` (`GRID_MENU_PRESSES`, row
+/// 423): from START seconds of real time, one key of KEYS every STEP
+/// seconds, held 100 ms: `u` `d` `l` `r` menu up/down/left/right, `s`
+/// select, `b` back, `x` button 3 (Undo), `p` pause, `.` nothing. For menu
+/// smoke runs and window screenshots without a keyboard.
+fn menu_press(t: f32, script: &str) -> Option<Action> {
+    let (start, step, keys) = menu_script(script)?;
+    if t < start {
+        return None;
+    }
+    let i = ((t - start) / step).floor();
+    let key = keys.chars().nth(i as usize)?;
+    if t - start - i * step >= 0.1 {
+        return None;
+    }
+    use Action::*;
+    match key {
+        'u' => Some(MenuUp),
+        'd' => Some(MenuDown),
+        'l' => Some(MenuLeft),
+        'r' => Some(MenuRight),
+        's' => Some(MenuSelect),
+        'b' => Some(MenuBack),
+        'x' => Some(MenuButton3),
+        'p' => Some(Pause),
+        _ => None,
+    }
+}
+
+fn menu_script(script: &str) -> Option<(f32, f32, &str)> {
+    let mut parts = script.splitn(3, ',');
+    let start: f32 = parts.next()?.trim().parse().ok()?;
+    let step: f32 = parts.next()?.trim().parse().ok()?;
+    let keys = parts.next()?.trim();
+    (start >= 0. && step >= 0.15).then_some((start, step, keys))
+}
+
+/// A `menu_presses` value [`menu_press`] can run.
+pub(crate) fn menu_presses_valid(script: &str) -> bool {
+    menu_script(script).is_some_and(|(_, _, keys)| keys.chars().all(|c| "udlrsbxp.".contains(c)))
 }
 
 /// Bevy's default stick dead zone (+-0.05), change threshold (0.01) and
@@ -1692,6 +1742,21 @@ mod virtual_rig;
 mod tests {
     use super::*;
     use CalibrationType::*;
+
+    #[test]
+    fn menu_presses_press_each_key_once_per_step() {
+        let script = "2,0.5,ds.p";
+        assert!(menu_presses_valid(script));
+        assert!(!menu_presses_valid("2,0.5,dq"), "unknown key");
+        assert!(!menu_presses_valid("2,0.1,d"), "a step under the 100 ms hold");
+        assert_eq!(menu_press(1.9, script), None);
+        assert_eq!(menu_press(2.05, script), Some(Action::MenuDown));
+        assert_eq!(menu_press(2.2, script), None, "released after 100 ms");
+        assert_eq!(menu_press(2.55, script), Some(Action::MenuSelect));
+        assert_eq!(menu_press(3.05, script), None, "a dot waits");
+        assert_eq!(menu_press(3.55, script), Some(Action::Pause));
+        assert_eq!(menu_press(4.05, script), None, "the script has ended");
+    }
 
     #[test]
     fn camera_presses_follow_the_phone_bench_schedule() {

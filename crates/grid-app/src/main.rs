@@ -203,6 +203,7 @@ mod opaque_conservative_motion;
 mod livery_carousel;
 mod particles;
 mod pause_menu;
+mod pc_settings;
 mod picture;
 mod achievements;
 mod post_race;
