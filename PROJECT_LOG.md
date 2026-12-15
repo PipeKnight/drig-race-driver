@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1477](log/F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
 | [F1476](log/F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
 | [F1475](log/F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
 | [F1474](log/F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1420](log/F1420.md) | 2026-12-13 | Free C: by retiring four finished worktrees |
 | [F1419](log/F1419.md) | 2026-12-12 | Row 15: contact arena and island limits |
 | [F1418](log/F1418.md) | 2026-12-13 | Row 280: the gate caps RAM at 6 GB and commit at 10 GB |
-| [F1417](log/F1417.md) | 2026-12-13 | Row 207: swooshes are switched off in the shipped build |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

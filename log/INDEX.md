@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1477](F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
 | [F1476](F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
 | [F1475](F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
 | [F1474](F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |

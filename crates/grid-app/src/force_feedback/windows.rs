@@ -293,7 +293,12 @@ pub struct Wheel {
 /// State shared between the game and the FFB thread.
 #[derive(Default)]
 pub struct Shared {
+    /// The last good poll; the default (no axes, no buttons, POVs centred) while `live` is false.
     pub state: WheelState,
+    /// The last poll succeeded. False before the first poll and after a failed one (device lost,
+    /// unplugged or not acquired): the input layer then ignores the wheel's bindings until a
+    /// neutral frame (`input::Actions::arm_wheel`), and the force is zero.
+    pub live: bool,
     /// The FFB task, set by the race (`crate::ffb`).
     pub ffb: Option<Ffb>,
     /// Send the effect channels to the first connected XInput pad.
@@ -660,6 +665,25 @@ fn pump() {
     }
 }
 
+/// One device tick: store the poll in `s` and return the constant force's magnitude.
+/// AUTHORED for a failed poll (the original keeps polling a lost device): the sample is cleared,
+/// `live` drops, the damping history is reset and the force is zero, so a lost wheel never keeps
+/// a stale steering, pedal or button value or a torque computed from it.
+fn tick(s: &mut Shared, polled: Option<WheelState>, damping: &mut Damping, out: &Output, dt: f64) -> i32 {
+    let Some(state) = polled else {
+        s.state = WheelState::default();
+        s.live = false;
+        *damping = Damping::default();
+        return 0;
+    };
+    s.state = state;
+    s.live = true;
+    if !s.ffb.as_ref().is_some_and(Ffb::wheel) {
+        return 0;
+    }
+    damping.magnitude(out, state.axes[0].unwrap_or(0.5), dt)
+}
+
 /// `7ED380`: Sleep(10), tick the device with the current outputs, then process the snapshots.
 fn run(tx: &mpsc::Sender<Option<Wheel>>, shared: &Arc<Mutex<Shared>>) {
     // A hidden top-level window for the exclusive cooperative level FFB needs.
@@ -695,17 +719,13 @@ fn run(tx: &mpsc::Sender<Option<Wheel>>, shared: &Arc<Mutex<Shared>>) {
             pad.set(now, (0, 0));
             return;
         }
-        if let Some(state) = state {
-            s.state = state;
-        }
         let fed = s.fed.is_some_and(|t| now - t < Duration::from_millis(250));
         let out = match &s.ffb {
             Some(ffb) if fed => ffb.output(),
             _ => Output::default(),
         };
+        let magnitude = tick(&mut s, state, &mut damping, &out, dt);
         if let Some(w) = wheel.as_mut().filter(|w| w.info.force_feedback) {
-            let axis = s.state.axes[0].unwrap_or(0.5);
-            let magnitude = if s.ffb.as_ref().is_some_and(|f| f.wheel()) { damping.magnitude(&out, axis, dt) } else { 0 };
             w.set_force(magnitude);
         }
         if s.rumble {
@@ -714,5 +734,43 @@ fn run(tx: &mpsc::Sender<Option<Wheel>>, shared: &Arc<Mutex<Shared>>) {
         if let Some(ffb) = s.ffb.as_mut() {
             ffb.process(dt);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Rand, Setup};
+    use super::*;
+
+    /// A device whose polls go Some, None, None, Some (lost and back), with the wheel effect on
+    /// and a constant force asked for: on loss the shared sample is cleared, the wheel is marked
+    /// not live and the force is zero; the next good poll restores both.
+    #[test]
+    fn failed_poll_clears_the_sample_and_zeroes_the_force() {
+        let setup = Setup { devices: Vec::new(), cars: Vec::new(), samples: Vec::new(), effects: Vec::new(), rand: Rand(1) };
+        let mut s = Shared { ffb: Some(Ffb::new(setup, "mock", true)), ..Shared::default() };
+        assert!(!s.live, "no sample before the first poll");
+        let out = Output { force: 0.5, ..Output::default() };
+        let mut held = WheelState { buttons: 1 << 8, ..WheelState::default() };
+        held.axes[0] = Some(0.75);
+        held.axes[1] = Some(0.0);
+        held.pov[0] = 9000;
+        let mut damping = Damping::default();
+        for (polled, live) in [(Some(held), true), (None, false), (None, false), (Some(held), true)] {
+            let magnitude = tick(&mut s, polled, &mut damping, &out, 0.01);
+            assert_eq!(s.live, live);
+            if live {
+                assert_eq!(s.state, held);
+                assert_ne!(magnitude, 0);
+            } else {
+                assert_eq!(s.state, WheelState::default(), "no stale axis, button or POV");
+                assert_eq!(magnitude, 0, "no torque from a lost wheel");
+                assert_eq!(damping, Damping::default());
+            }
+        }
+        // No wheel effect (a rumble task or none): live sample, zero force.
+        s.ffb = None;
+        assert_eq!(tick(&mut s, Some(held), &mut damping, &out, 0.01), 0);
+        assert!(s.live);
     }
 }

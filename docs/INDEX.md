@@ -902,6 +902,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [WHEEL_RADIUS.md](WHEEL_RADIUS.md) Five-sample wheel radius selection (F081) — `grid-world::wheel_radius::adjustment` selects the nearest of five supplied angular samples and returns selected radius …
 - [WHEEL_ROTATION.md](WHEEL_ROTATION.md) Supplied wheel rotation contributions (F102) — `wheel_rotation::prepare` reproduces the active `9c1f60` operations preceding suspension/contact/tyre impulses.
 - [WHEEL_ROTATION_FILTERING.md](WHEEL_ROTATION_FILTERING.md) Wheel rotation quality, 30–300 FPS — This is graphics work in codex/grid-graphics, not a change to source vehicle dynamics.
+- [WHEEL_TESTING_RU.md](WHEEL_TESTING_RU.md) Russian-language edition
 - [WHOLE_VEHICLE_DRIVER.md](WHOLE_VEHICLE_DRIVER.md) Complete selected original vehicle driver — F182 — The existing independently authored Rust driver now agrees with **one call to whole unchanged original `A03670`**, …
 
 ## Other

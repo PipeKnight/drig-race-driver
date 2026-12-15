@@ -286,6 +286,13 @@ pub enum Source {
     WheelPov(u8),
 }
 
+impl Source {
+    /// A DirectInput wheel source, gated by [`Actions::arm_wheel`].
+    fn is_wheel(self) -> bool {
+        matches!(self, Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Binding {
     pub source: Source,
@@ -461,6 +468,10 @@ impl ActionMap {
     /// separate pedals uniNegative dz 0 sat 1 (uniPositive with `wheel_pedals=normal`), Gear
     /// Up/Down, Handbrake and Change View on buttons; axes and buttons are settings. Only axes the
     /// device has are bound: an unbound uniNegative pedal would read full (B7C120's idle 0).
+    /// Optional, unbound by default: an H-pattern shifter's Gear 1..6 and Reverse buttons (the G25
+    /// preset's buttons 8..14 layout; button numbers differ by device) and a handbrake axis
+    /// (uniPositive, or uniNegative when inverted, threshold 0.5 like the original's digital
+    /// handbrake, read as Hand Brake > 0.5 by 827D10) on top of the handbrake button.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn generic_wheel(w: &WheelKeys, has_axis: impl Fn(u8) -> bool) -> (Self, Vec<String>) {
         use Action::*;
@@ -472,12 +483,19 @@ impl ActionMap {
         } else {
             CalibrationType::UniPositive
         });
+        let handbrake = w.handbrake_axis.map(|(axis, inverted)| {
+            let kind = if inverted { CalibrationType::UniNegative } else { CalibrationType::UniPositive };
+            (Handbrake, axis, full(kind))
+        });
         for (action, axis, calibration) in [
             (SteerLeft, 0, full(CalibrationType::BiLower)),
             (SteerRight, 0, full(CalibrationType::BiUpper)),
             (Accelerate, w.accelerate(), pedal),
             (Brake, w.brake(), pedal),
-        ] {
+        ]
+        .into_iter()
+        .chain(handbrake)
+        {
             if has_axis(axis) {
                 map.bind(action, Source::WheelAxis(axis), calibration);
             } else {
@@ -492,6 +510,11 @@ impl ActionMap {
             (ChangeView, w.view()),
         ] {
             map.bind(action, Source::WheelButton(b), button);
+        }
+        for (action, b) in [Gear1, Gear2, Gear3, Gear4, Gear5, Gear6, GearReverse].into_iter().zip(w.gears) {
+            if let Some(b) = b {
+                map.bind(action, Source::WheelButton(b), button);
+            }
         }
         (map, missing)
     }
@@ -652,6 +675,22 @@ struct State {
     pressed: bool,
 }
 
+/// A wheel binding below this calibrated value counts as released for [`Actions::arm_wheel`].
+#[cfg_attr(not(windows), allow(dead_code))] // The DirectInput wheel only.
+const WHEEL_NEUTRAL: f32 = 0.25;
+
+/// What [`Actions::arm_wheel`] changed.
+#[cfg_attr(not(windows), allow(dead_code))] // The DirectInput wheel only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WheelArm {
+    /// The sample was lost: the wheel's bindings read released.
+    Lost,
+    /// A live frame with a pedal, button or POV held: still released, waiting for neutral.
+    Held,
+    /// A live neutral frame: the wheel drives again.
+    Armed,
+}
+
 /// Action values of the current frame, latched for every fixed tick in it.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Actions {
@@ -663,6 +702,12 @@ pub struct Actions {
     menu_device: MenuDevice,
     /// A DirectInput wheel is bound (its sources read the device thread's state).
     wheel: bool,
+    /// The wheel's bindings drive ([`Actions::arm_wheel`]); false until a live neutral frame.
+    #[cfg_attr(not(windows), allow(dead_code))] // The DirectInput wheel only.
+    wheel_armed: bool,
+    /// A live but held frame blocked the rearm (logged once per wait).
+    #[cfg_attr(not(windows), allow(dead_code))] // The DirectInput wheel only.
+    wheel_held: bool,
     /// `wheel_trace=on`: log the wheel's axes and buttons when they change.
     #[cfg_attr(not(windows), allow(dead_code))]
     trace: bool,
@@ -684,6 +729,8 @@ impl Actions {
             menu_down: [0; 2],
             menu_device: MenuDevice::Keyboard,
             wheel: false,
+            wheel_armed: false,
+            wheel_held: false,
             trace: false,
         }
     }
@@ -697,12 +744,19 @@ impl Actions {
     /// (starting at 0), "down" is any binding at or above its threshold, and
     /// the pressed edge is down now but not on the previous update.
     pub fn update(&mut self, raw: impl Fn(Source) -> Option<f32>) {
+        self.update_with(raw, true);
+    }
+
+    /// [`Actions::update`]; with `wheel` false the wheel's bindings are skipped (they contribute
+    /// nothing: value 0, not down, no edge), so a lost or not yet neutral wheel reads released
+    /// instead of B7C120's idle raw, which is full for an inverted pedal.
+    fn update_with(&mut self, raw: impl Fn(Source) -> Option<f32>, wheel: bool) {
         let mut menu_down = [0; 2];
         let menu = Action::MenuLeft as usize..=Action::MenuBack as usize;
         for (index, (bindings, state)) in self.map.bindings.iter().zip(&mut self.state).enumerate() {
             let mut value = 0f32;
             let mut down = false;
-            for binding in bindings {
+            for binding in bindings.iter().filter(|b| wheel || !b.source.is_wheel()) {
                 let c = &binding.calibration;
                 let sample = raw(binding.source);
                 let v = c.value(sample.unwrap_or_else(|| c.idle()));
@@ -739,6 +793,40 @@ impl Actions {
 
     pub(crate) fn menu_device(&self) -> MenuDevice {
         self.menu_device
+    }
+
+    /// AUTHORED wheel loss handling (the original keeps reading a lost device's last state): with
+    /// no live sample (`live` false: before the first poll or after a failed one) the wheel's
+    /// bindings disarm; they rearm on the first live frame in which every wheel binding with a
+    /// sample, steering aside, reads below [`WHEEL_NEUTRAL`]: pedals and handbrake released, no
+    /// button or POV direction held. Steering is a position, not a command, so any angle rearms.
+    /// A gear button held through a reconnect therefore never shifts, and a pedal held through it
+    /// counts only after it was released once. Returns what changed, for the log.
+    #[cfg_attr(not(windows), allow(dead_code))] // The DirectInput wheel only.
+    pub(crate) fn arm_wheel(&mut self, live: bool, raw: impl Fn(Source) -> Option<f32>) -> Option<WheelArm> {
+        if !live {
+            self.wheel_held = false;
+            return std::mem::take(&mut self.wheel_armed).then_some(WheelArm::Lost);
+        }
+        if self.wheel_armed {
+            return None;
+        }
+        let steering = [Action::SteerLeft as usize, Action::SteerRight as usize];
+        let held = self
+            .map
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !steering.contains(i))
+            .flat_map(|(_, b)| b)
+            .filter(|b| b.source.is_wheel())
+            .any(|b| raw(b.source).is_some_and(|r| WHEEL_NEUTRAL <= b.calibration.value(r)));
+        if held {
+            return (!std::mem::replace(&mut self.wheel_held, true)).then_some(WheelArm::Held);
+        }
+        self.wheel_armed = true;
+        self.wheel_held = false;
+        Some(WheelArm::Armed)
     }
 
     pub fn value(&self, action: Action) -> f32 {
@@ -950,7 +1038,8 @@ pub fn sample(
     let pad = pads.iter().min_by_key(|(e, _)| *e).map(|(_, p)| p);
     #[cfg(windows)]
     let wheel = if actions.wheel {
-        crate::force_feedback::windows::started().and_then(|h| h.shared.lock().ok().map(|s| s.state))
+        crate::force_feedback::windows::started()
+            .and_then(|h| h.shared.lock().ok().and_then(|s| s.live.then_some(s.state)))
     } else {
         None
     };
@@ -983,10 +1072,27 @@ pub fn sample(
             state.pov[0]
         );
     }
+    #[cfg(windows)]
+    let wheel_on = actions.wheel && {
+        let raw = |source| wheel.as_ref().and_then(|w| wheel_raw(w, source));
+        if let Some(change) = actions.arm_wheel(wheel.is_some(), raw) {
+            log_line!(
+                "drive_input_wheel {}",
+                match change {
+                    WheelArm::Lost => "lost: no device sample; wheel input released until a neutral frame",
+                    WheelArm::Held => "held: release the pedals, handbrake and buttons to arm the wheel",
+                    WheelArm::Armed => "armed",
+                }
+            );
+        }
+        actions.wheel_armed
+    };
+    #[cfg(not(windows))]
+    let wheel_on = false;
     let presses = &crate::settings::diagnostics().camera_presses;
     let held = real.as_ref().and_then(|r| scripted_press(r.elapsed_secs(), presses));
     let was_down = held.is_some_and(|a| actions.down(a));
-    actions.update(|source| match source {
+    actions.update_with(|source| match source {
         Source::Key(k) => keys.as_ref().map(|k2| f32::from(k2.pressed(k))),
         Source::Unmapped => None,
         Source::Touch(b) => mobile.as_ref().map(|m| f32::from(m.held.down(b))),
@@ -998,7 +1104,7 @@ pub fn sample(
         #[cfg(not(windows))]
         Source::WheelAxis(_) | Source::WheelButton(_) | Source::WheelPov(_) => None,
         _ => pad.and_then(|p| pad_raw(p, source)),
-    });
+    }, wheel_on);
     if let Some(action) = held {
         actions.hold(action, was_down);
         if !was_down {
@@ -1155,6 +1261,12 @@ pub struct WheelKeys {
     pub gear_down: Option<u8>,
     pub handbrake: Option<u8>,
     pub view: Option<u8>,
+    /// `wheel_gear1`..`wheel_gear6`, `wheel_gear_reverse`: an H-pattern shifter's buttons
+    /// (unbound by default).
+    pub gears: [Option<u8>; 7],
+    /// `wheel_handbrake_axis=rx` (raw rises when pulled) or `-rx` (inverted): an analog handbrake
+    /// axis (unbound by default), read as a button at 0.5.
+    pub handbrake_axis: Option<(u8, bool)>,
     /// `wheel_trace=on`: log the wheel's axes and buttons when they change.
     pub trace: Option<bool>,
 }
@@ -1280,6 +1392,16 @@ impl Settings {
                         settings.wheel.brake = Some(axis);
                     }
                 }
+                "wheel_handbrake_axis" => {
+                    let (inverted, name) = match value.strip_prefix('-') {
+                        Some(name) => (true, name),
+                        None => (false, value.as_str()),
+                    };
+                    let axis = wheel_axis(name).ok_or_else(|| {
+                        format!("input setting `{key}` needs an axis x, y, z, rx, ry, rz, slider0 or slider1, with - when inverted")
+                    })?;
+                    settings.wheel.handbrake_axis = Some((axis, inverted));
+                }
                 "wheel_pedals" => {
                     settings.wheel.pedals_inverted = Some(match value.as_str() {
                         "inverted" => true,
@@ -1287,7 +1409,8 @@ impl Settings {
                         _ => return Err("input setting `wheel_pedals` needs inverted or normal".into()),
                     })
                 }
-                "wheel_gear_up" | "wheel_gear_down" | "wheel_handbrake" | "wheel_view" => {
+                "wheel_gear_up" | "wheel_gear_down" | "wheel_handbrake" | "wheel_view" | "wheel_gear1" | "wheel_gear2"
+                | "wheel_gear3" | "wheel_gear4" | "wheel_gear5" | "wheel_gear6" | "wheel_gear_reverse" => {
                     let b = match value.trim_start_matches("button").parse::<u8>() {
                         Ok(b) if b < 64 => b,
                         _ => return Err(format!("input setting `{key}` needs a button number 0..63")),
@@ -1296,7 +1419,12 @@ impl Settings {
                         "wheel_gear_up" => settings.wheel.gear_up = Some(b),
                         "wheel_gear_down" => settings.wheel.gear_down = Some(b),
                         "wheel_handbrake" => settings.wheel.handbrake = Some(b),
-                        _ => settings.wheel.view = Some(b),
+                        "wheel_view" => settings.wheel.view = Some(b),
+                        "wheel_gear_reverse" => settings.wheel.gears[6] = Some(b),
+                        gear => {
+                            let n = gear.trim_start_matches("wheel_gear").parse::<usize>().unwrap_or(1);
+                            settings.wheel.gears[n - 1] = Some(b);
+                        }
                     }
                 }
                 _ => return Err(format!("unknown input setting `{key}`")),
@@ -1442,6 +1570,18 @@ impl std::fmt::Display for Settings {
                 write!(f, ",{name}={b}")?;
             }
         }
+        for (n, button) in w.gears.iter().enumerate() {
+            if let Some(b) = button {
+                match n {
+                    6 => write!(f, ",wheel_gear_reverse={b}")?,
+                    _ => write!(f, ",wheel_gear{}={b}", n + 1)?,
+                }
+            }
+        }
+        if let Some((axis, inverted)) = w.handbrake_axis {
+            let name = WHEEL_AXES[usize::from(axis)].to_ascii_lowercase();
+            write!(f, ",wheel_handbrake_axis={}{name}", if inverted { "-" } else { "" })?;
+        }
         if let Some(v) = w.trace {
             write!(f, ",wheel_trace={}", on(v))?;
         }
@@ -1544,6 +1684,9 @@ fn read_preset(path: &std::path::Path) -> Result<(ActionMap, Vec<String>), Strin
     }
     Ok(ActionMap::pad(&preset))
 }
+
+#[cfg(all(test, windows))]
+mod virtual_rig;
 
 #[cfg(test)]
 mod tests {
@@ -2101,5 +2244,143 @@ mod tests {
         .unwrap();
         assert_eq!(off, "off");
         assert_eq!(keyboard.map, ActionMap::keyboard());
+    }
+
+    /// A fake wheel record for the gating tests: axes raw/65536, buttons as a mask.
+    #[derive(Clone, Copy)]
+    struct Rig {
+        axes: [Option<f32>; 8],
+        buttons: u64,
+    }
+
+    impl Rig {
+        /// Centred steering, inverted pedals on Y and Rz at the top (released), handbrake axis
+        /// Rx at 0, nothing pressed.
+        fn neutral() -> Self {
+            let mut axes = [None; 8];
+            axes[0] = Some(0.5);
+            axes[1] = Some(65535. / 65536.);
+            axes[3] = Some(0.);
+            axes[5] = axes[1];
+            Self { axes, buttons: 0 }
+        }
+
+        fn raw(&self, source: Source) -> Option<f32> {
+            match source {
+                Source::WheelAxis(i) => self.axes[usize::from(i)],
+                Source::WheelButton(b) => Some(f32::from(u8::from(self.buttons >> b & 1 != 0))),
+                _ => None,
+            }
+        }
+    }
+
+    /// One frame as `sample` runs it: arm, then update with the wheel gated.
+    fn wheel_frame(actions: &mut Actions, rig: Option<Rig>) -> (Option<WheelArm>, Vec<Shift>) {
+        let raw = |source| rig.and_then(|r| r.raw(source));
+        let change = actions.arm_wheel(rig.is_some(), raw);
+        let armed = actions.wheel_armed;
+        actions.update_with(raw, armed);
+        (change, actions.shifts().collect())
+    }
+
+    fn h_pattern_keys() -> WheelKeys {
+        WheelKeys {
+            gears: [Some(8), Some(9), Some(10), Some(11), Some(12), Some(13), Some(14)],
+            handbrake_axis: Some((3, false)),
+            ..WheelKeys::default()
+        }
+    }
+
+    #[test]
+    fn lost_wheel_reads_released_and_rearms_only_on_a_neutral_frame() {
+        let (map, missing) = ActionMap::generic_wheel(&h_pattern_keys(), |_| true);
+        assert!(missing.is_empty());
+        let mut a = Actions::new(map, Pads::Any);
+        // Before the first poll: inverted pedals read released, not B7C120's idle full.
+        assert_eq!(wheel_frame(&mut a, None), (None, vec![]));
+        assert_eq!(a.controls().throttle, 0.);
+        assert_eq!(a.controls().brake, 0.);
+        let mut driving = Rig::neutral();
+        driving.axes[0] = Some(0.75);
+        driving.axes[1] = Some(0.);
+        driving.buttons = 1 << 10;
+        // Live but held at start: still released, logged once.
+        assert_eq!(wheel_frame(&mut a, Some(driving)), (Some(WheelArm::Held), vec![]));
+        assert_eq!(wheel_frame(&mut a, Some(driving)), (None, vec![]));
+        assert_eq!(a.controls().throttle, 0.);
+        // Neutral (steering may stay turned): armed, no edge.
+        let mut turned = Rig::neutral();
+        turned.axes[0] = Some(0.9);
+        assert_eq!(wheel_frame(&mut a, Some(turned)), (Some(WheelArm::Armed), vec![]));
+        assert!(a.controls().steering < -0.7);
+        assert_eq!(wheel_frame(&mut a, Some(driving)), (None, vec![Shift::Gear(3)]));
+        assert_eq!(a.controls().throttle, 1.);
+        // The mock device: Some, None, None, Some (held through the loss).
+        assert_eq!(wheel_frame(&mut a, None), (Some(WheelArm::Lost), vec![]));
+        let c = a.controls();
+        assert_eq!((c.throttle, c.brake, c.steering, c.handbrake), (0., 0., 0., false));
+        assert!(!a.down(Action::Gear3));
+        assert_eq!(wheel_frame(&mut a, None), (None, vec![]));
+        assert_eq!(wheel_frame(&mut a, Some(driving)), (Some(WheelArm::Held), vec![]), "no gear latched on return");
+        assert_eq!(a.controls().throttle, 0.);
+        assert_eq!(wheel_frame(&mut a, Some(Rig::neutral())), (Some(WheelArm::Armed), vec![]));
+        assert_eq!(wheel_frame(&mut a, Some(driving)), (None, vec![Shift::Gear(3)]));
+    }
+
+    #[test]
+    fn generic_wheel_h_pattern_and_analog_handbrake() {
+        let (map, missing) = ActionMap::generic_wheel(&h_pattern_keys(), |_| true);
+        assert!(missing.is_empty());
+        let mut a = Actions::new(map, Pads::Any);
+        let mut rig = Rig::neutral();
+        assert_eq!(wheel_frame(&mut a, Some(rig)).0, Some(WheelArm::Armed));
+        for (button, gear) in [(8, 1), (9, 2), (10, 3), (11, 4), (12, 5), (13, 6), (14, -1)] {
+            rig.buttons = 1 << button;
+            assert_eq!(wheel_frame(&mut a, Some(rig)).1, vec![Shift::Gear(gear)]);
+            assert_eq!(wheel_frame(&mut a, Some(rig)).1, vec![], "one edge per press");
+            // Neutral (no gear button): no shift, as with the original's G25 preset.
+            rig.buttons = 0;
+            assert_eq!(wheel_frame(&mut a, Some(rig)).1, vec![]);
+        }
+        // Analog handbrake: engaged above half travel; the button still works.
+        for (pull, engaged) in [(0.25, false), (0.75, true), (0., false)] {
+            rig.axes[3] = Some(pull);
+            wheel_frame(&mut a, Some(rig));
+            assert_eq!(a.controls().handbrake, engaged, "{pull}");
+        }
+        rig.buttons = 1 << 6;
+        wheel_frame(&mut a, Some(rig));
+        assert!(a.controls().handbrake);
+        // Inverted handbrake axis, and a handbrake axis the device lacks.
+        let keys = WheelKeys { handbrake_axis: Some((6, true)), ..WheelKeys::default() };
+        let (map, _) = ActionMap::generic_wheel(&keys, |_| true);
+        let mut a = Actions::new(map, Pads::Any);
+        let mut rig = Rig::neutral();
+        rig.axes[6] = Some(65535. / 65536.);
+        assert_eq!(wheel_frame(&mut a, Some(rig)).0, Some(WheelArm::Armed));
+        rig.axes[6] = Some(0.1);
+        wheel_frame(&mut a, Some(rig));
+        assert!(a.controls().handbrake);
+        let (_, missing) = ActionMap::generic_wheel(&keys, |axis| axis != 6);
+        assert_eq!(missing, ["axisSlider0"]);
+        // Defaults bind no gear buttons and no handbrake axis.
+        let (map, _) = ActionMap::generic_wheel(&WheelKeys::default(), |_| true);
+        assert!(map.bindings(Action::Gear1).is_empty() && map.bindings(Action::GearReverse).is_empty());
+        assert_eq!(map.bindings(Action::Handbrake).len(), 1);
+    }
+
+    #[test]
+    fn wheel_shifter_and_handbrake_settings_round_trip() {
+        let s = Settings::parse(
+            "wheel_gear1=8 wheel_gear2=button9 wheel_gear6=13 wheel_gear_reverse=14 wheel_handbrake_axis=-Slider1",
+        )
+        .unwrap();
+        assert_eq!(s.wheel.gears, [Some(8), Some(9), None, None, None, Some(13), Some(14)]);
+        assert_eq!(s.wheel.handbrake_axis, Some((7, true)));
+        assert_eq!(Settings::parse(&s.to_string()).unwrap(), s);
+        assert_eq!(Settings::parse("wheel_handbrake_axis=rx").unwrap().wheel.handbrake_axis, Some((3, false)));
+        assert!(Settings::parse("wheel_gear7=1").is_err());
+        assert!(Settings::parse("wheel_gear1=64").is_err());
+        assert!(Settings::parse("wheel_handbrake_axis=throttle").is_err());
     }
 }

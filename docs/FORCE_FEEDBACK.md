@@ -273,7 +273,16 @@ Differences from the original:
 - Wheels other than the original's four named presets get the AUTHORED generic preset: X
   steering, pedals on Y and Rz (uniNegative), Gear Up/Down on buttons 4/5, Handbrake 6, Change
   View 17 (the G25 preset's), all settings (`[input]` `wheel_*`, docs/SETTINGS.md). Only axes
-  the device has are bound.
+  the device has are bound. Optional settings add an H-pattern shifter (Gear 1..6 and Reverse on
+  buttons, as the G25 preset's buttons 8..14; releasing to neutral keeps the gear, as there) and an
+  analog handbrake axis (engaged above half travel, the original's digital Hand Brake > 0.5).
+- A failed poll (device lost, unplugged or not acquired) clears the shared sample and zeroes the
+  force at once; the original keeps the last state [A]. The input layer then reads the wheel's
+  bindings as released (value 0, no edges; B7C120's idle raw would read an inverted pedal as
+  full) and rearms them only on a live frame with the pedals, handbrake, buttons and POV released
+  (`drive_input_wheel lost|held|armed` lines). The same holds before the first poll, so a pedal
+  or gear button held at start counts only after it was released once. The device is not
+  re-opened: a wheel unplugged mid-run comes back only if DirectInput reacquires it (backlog).
 - `DISCL_EXCLUSIVE|DISCL_BACKGROUND` on a hidden window of the FFB thread [A: the original's
   flags are open]; without force feedback, or when exclusive access fails, the wheel is read
   non-exclusively.
@@ -291,6 +300,8 @@ Differences from the original:
 | `wheel_accelerate`, `wheel_brake` | `x`, `y`, `z`, `rx`, `ry`, `rz`, `slider0`, `slider1` (default `y`, `rz`) | [A] generic preset |
 | `wheel_pedals` | `inverted` (default: released at the top of the axis) / `normal` | [A] |
 | `wheel_gear_up`, `wheel_gear_down`, `wheel_handbrake`, `wheel_view` | button numbers 0..63 (default 4, 5, 6, 17) | [A] |
+| `wheel_gear1` .. `wheel_gear6`, `wheel_gear_reverse` | button numbers 0..63 of an H-pattern shifter (default unbound; the G25 preset uses 8..13 and 14) | [A], G25 preset layout |
+| `wheel_handbrake_axis` | an axis name as above, `-` in front when inverted (released at the top), e.g. `rx` or `-slider0` (default unbound) | [A]: the original's handbrake is a button |
 | `wheel_trace` | `on` / `off` (default): log `drive_input_wheel_trace` lines with the axes and buttons when they change, to find a wheel's pedal axes and buttons | [A] |
 
 ### 7.2 Android [A]
