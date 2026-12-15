@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1471](F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
 | [F1470](F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
 | [F1469](F1469.md) | 2026-12-15 | Prepare DRIG v0.1.3: version, player change notes, backlog rows 421 and 422 |
 | [F1468](F1468.md) | 2026-12-15 | Releases build the profile APK, not the drift play APK |
