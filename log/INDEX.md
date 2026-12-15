@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1473](F1473.md) | 2026-12-15 | Compaction only before waits over a day |
 | [F1472](F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
 | [F1471](F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
 | [F1470](F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |

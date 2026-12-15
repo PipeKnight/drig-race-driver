@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1473](log/F1473.md) | 2026-12-15 | Compaction only before waits over a day |
 | [F1472](log/F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
 | [F1471](log/F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
 | [F1470](log/F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1416](log/F1416.md) | 2026-12-13 | Rows 285 and 271: the HUD stop flag and the silent instant replay |
 | [F1415](log/F1415.md) | 2026-12-13 | Row 275: looped HUD voices stop by name and at the race stop |
 | [F1414](log/F1414.md) | 2026-12-12 | Row 113: window retest of the race start, no blink after the warm-up |
-| [F1413](log/F1413.md) | 2026-12-12 | L40: tree cards sample their atlases at the original's -1 mip bias; alpha to coverage rejected by eye |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
