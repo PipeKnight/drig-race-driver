@@ -13,6 +13,8 @@ single functions, names, strings or code. docs/PROGRESS.md defines every number.
 docs/progress/matching.tsv holds one row per objdiff push (docs/re/OBJDIFF_PILOT.md): exact code
 bytes of the published Neon-library report and its scope. The chart draws it as a percentage; --check
 also requires its last row to equal docs/re/objdiff_pilot/report.json. Add the row with each push.
+Each measurement also adds a row dated that day with entry "measured" (one per day), so the series
+reaches the date of the release measurement like the other lines.
 
 Status of a function (highest that holds), from the symbols.tsv func/label rows inside it:
   verified    a row with a Rust port (not grid-probes) and confidence [V]
@@ -287,6 +289,18 @@ def read_matching() -> list[dict]:
         return list(csv.DictReader(f, delimiter="	"))
 
 
+def update_matching(date: str) -> None:
+    """Add today's row from the published report, replacing an earlier measured row of the same day."""
+    if not MATCH_REPORT.exists():
+        return
+    m = json.loads(MATCH_REPORT.read_text(encoding="utf-8"))["measures"]
+    rows = [r for r in read_matching() if not (r["date"] == date and r["entry"] == "measured")]
+    rows.append({"date": date, "entry": "measured", "matched_code": str(int(m.get("matched_code", 0))),
+                 "total_code": str(int(m["total_code"]))})
+    text = "\t".join(MATCHING_COLUMNS) + "\n" + "".join("\t".join(r[c] for c in MATCHING_COLUMNS) + "\n" for r in rows)
+    MATCHING.write_text(text, encoding="utf-8", newline="\n")
+
+
 def matching_check(rows: list[dict]) -> str | None:
     """The last matching row must be the published objdiff report, so the chart shows what main holds."""
     if not rows or not MATCH_REPORT.exists():
@@ -547,6 +561,7 @@ def main() -> int:
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8", newline="\n")
     history = [r for r in read_history() if r["date"] != p["date"]] + [history_row(p)]
     write_history(history)
+    update_matching(p["date"])
     for name, text in derived_files(p, history).items():
         (OUT / name).write_text(text, encoding="utf-8", newline="\n")
     doc = PROGRESS_DOC.read_text(encoding="utf-8")

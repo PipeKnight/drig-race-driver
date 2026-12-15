@@ -330,7 +330,9 @@ to 0 for the game code series.
   library, not the game code above). The series starts on 2026-12-07 with F1155 (0.0074%) and
   F1162 (0.3322%); several pushes on one day share that day's position, so the line climbs straight
   up there. Each push adds a row in the same commit as the report; `--check` fails when the last
-  row differs from `docs/re/objdiff_pilot/report.json`.
+  row differs from `docs/re/objdiff_pilot/report.json`. Each progress measurement (after a
+  release) also adds a row dated that day with entry `measured`, taken from the same report, so the
+  series reaches the release date like the other lines (owner, 2026-12-16).
 - **Assumption:** the 2026-10-21 history rewrite changed commit authorship, not file contents or
   committer dates, so the rewritten commits stand for the state of each day. Observation: 25
   first-parent commits have an author date different from the committer date; the backfill uses the

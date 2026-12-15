@@ -24,7 +24,7 @@
 <polyline fill="none" stroke="#0891b2" stroke-width="2" points="366.3,51.0 372.1,51.0 460.0,16.0"/>
 <circle cx="460.0" cy="16.0" r="3" fill="#0891b2"/>
 <rect x="472" y="94" width="10" height="10" fill="#0891b2"/><text x="487" y="103">Gameplay scenarios passed</text>
-<polyline fill="none" stroke="#e11d48" stroke-width="2" points="407.3,226.0 407.3,225.3 407.3,222.3 407.3,220.0 407.3,214.1"/>
-<circle cx="407.3" cy="214.1" r="3" fill="#e11d48"/>
+<polyline fill="none" stroke="#e11d48" stroke-width="2" points="407.3,226.0 407.3,225.3 407.3,222.3 407.3,220.0 407.3,214.1 460.0,214.1"/>
+<circle cx="460.0" cy="214.1" r="3" fill="#e11d48"/>
 <rect x="472" y="112" width="10" height="10" fill="#e11d48"/><text x="487" y="121">Engine code matched</text>
 </svg>
