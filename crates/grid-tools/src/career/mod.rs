@@ -898,7 +898,10 @@ mod tests {
         assert_eq!(c.cars[0].carry, carry::Carry::default(), "a bought car starts clean");
         assert!(c.record_carried_wear(43, 5000., 0));
         assert!(c.record_carried_wear(43, 3000., 1));
-        assert_eq!(c.cars[0].carry, carry::Carry { wash_m: 8000., terminal_damage: 1 });
+        assert_eq!(c.cars[0].carry, carry::Carry { wash_m: 8000., terminal_damage: 1, deformation: None });
+        assert!(!c.record_deformation(44, [1; grid_world::deformation_snapshot::BYTES]), "not owned");
+        assert!(c.record_deformation(43, [1; grid_world::deformation_snapshot::BYTES]));
+        assert_eq!(c.cars[0].carry.deformation, Some([1; grid_world::deformation_snapshot::BYTES]));
         c.sell_car(&cat, 0).unwrap();
         c.buy_car(&cat, 43).unwrap();
         assert_eq!(c.cars[0].carry, carry::Carry::default(), "0x5E96F0/0x5E96E0 at the sale");
@@ -945,7 +948,7 @@ mod tests {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
-            carry: carry::Carry { wash_m: 12345.5, terminal_damage: 2 },
+            carry: carry::Carry { wash_m: 12345.5, terminal_damage: 2, deformation: None },
         });
         let text = save::write(&c).unwrap();
         assert!(text.contains(" 12345.5 2\n"), "the carried wear is saved");

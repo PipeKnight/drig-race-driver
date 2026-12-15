@@ -62,7 +62,7 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     for car in &c.cars {
         put(format!(
-            "car {} {} {} {} {} {:?} {:?} {}",
+            "car {} {} {} {} {} {:?} {:?} {}{}",
             car.vehicle_id,
             car.livery,
             car.race_wins,
@@ -70,7 +70,8 @@ pub fn write(c: &Career) -> Result<String, Error> {
             car.major_crashes,
             car.odometer_m,
             car.carry.wash_m,
-            car.carry.terminal_damage
+            car.carry.terminal_damage,
+            car.carry.deformation.map_or(String::new(), |d| format!(" {}", crate::career::carry::snapshot_hex(&d)))
         ));
     }
     if let Some(t) = &c.team_mate {
@@ -218,6 +219,11 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 carry: crate::career::carry::Carry {
                     wash_m: f.next().map_or(Ok(0.0), |v| num(Some(v), key))?,
                     terminal_damage: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
+                    // Saves before the snapshot (row 144) end at the count.
+                    deformation: f
+                        .next()
+                        .map(|v| crate::career::carry::snapshot_from_hex(v).ok_or_else(|| Error(format!("{key}: bad deformation snapshot"))))
+                        .transpose()?,
                 },
             }),
             "team_mate" => {
@@ -347,13 +353,22 @@ mod tests {
             event_wins: 1,
             major_crashes: 0,
             odometer_m: 1500.0,
-            carry: crate::career::carry::Carry { wash_m: 900.25, terminal_damage: 3 },
+            carry: crate::career::carry::Carry { wash_m: 900.25, terminal_damage: 3, deformation: Some([0x88; grid_world::deformation_snapshot::BYTES]) },
         });
         let text = write(&c).unwrap();
         let body = &text[..text.rfind("checksum ").unwrap()];
-        assert!(body.contains("car 43 1 2 1 0 1500.0 900.25 3\n"), "{body}");
+        let hex = "88".repeat(grid_world::deformation_snapshot::BYTES);
+        assert!(body.contains(&format!("car 43 1 2 1 0 1500.0 900.25 3 {hex}\n")), "{body}");
         assert_eq!(read(&text).unwrap(), c);
-        let old = body.replace(" 900.25 3\n", "\n");
+        // A save before the snapshot ends at the terminal-damage count.
+        let no_snapshot = body.replace(&format!(" {hex}"), "");
+        let no_snapshot = format!("{no_snapshot}checksum {:016x}\n", fnv1a(no_snapshot.as_bytes()));
+        let back = read(&no_snapshot).unwrap();
+        assert_eq!(back.cars[0].carry.deformation, None);
+        assert_eq!(back.cars[0].carry.terminal_damage, 3);
+        let bad = body.replace(&format!(" {hex}"), " 88");
+        assert!(read(&format!("{bad}checksum {:016x}\n", fnv1a(bad.as_bytes()))).is_err());
+        let old = body.replace(&format!(" 900.25 3 {hex}\n"), "\n");
         let old = format!("{old}checksum {:016x}\n", fnv1a(old.as_bytes()));
         let back = read(&old).unwrap();
         assert_eq!(back.cars[0].carry, Default::default());

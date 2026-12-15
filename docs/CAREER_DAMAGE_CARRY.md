@@ -22,8 +22,8 @@ the retail executable's; no decompiled text is quoted.
   user livery, docs/TEAM_LIVERY.md "Which cars wear it").
 - [I] Of the three maintained levels, only dirt has a visible consumer. The
   scratch and dent scalars are written to car fields that nothing reads.
-- [O] The port carries the dirt level (this change). The deformation
-  snapshot is the remainder of row 144.
+- [O] The port carries the dirt level and the deformation snapshot (row
+  144). The wash remains (see "Wash and repair").
 
 ## Wear counters: the livery history item
 
@@ -109,6 +109,24 @@ the retail executable's; no decompiled text is quoted.
 - [I] This is the carrier behind the community report: dents and broken
   parts persist in menus and later races, while the mechanical damage of
   the next race starts fresh.
+- [D] The race-end writer is `race_history_record_race` 0x60F950. When the
+  vehicle history item of the player's model exists (the team owns it), it
+  packs the body into a local buffer, sets `+0x394` and copies the 0xCB
+  dwords to `+0x68`. Unlike the wear counters, this has no `_user` livery
+  test; that test gates only the livery history's distance and count.
+- [D] At load, 0x5F87A0 resolves the car's `vehicle_livery` row to its
+  vehicle id and calls 0x656F80 with both. 0x656F80 restores the snapshot
+  whenever the vehicle history item exists and its snapshot is valid,
+  again without a livery test. A second branch of 0x5F87A0 (session mode
+  `+0x50 == 2` with a flag at `+0x4E4`) applies a snapshot held by another
+  object instead (`+0x1AC`); what that mode is was not traced (row 315).
+- [D] 0x63D380, after the unpack, calls 0x9BFD60, 0xA076F0, 0x9A2110,
+  0x9EA460 (on car `+0x2300`), 0x9D1A90 (the light and part smash, ported
+  in grid-app damage_parts) and 0x9DE440 (the wheel damage state, ported in
+  grid-world wheel_deformation). The first four were not traced (row 314).
+- [D] Two more callers pack a snapshot: 0x70D0E0 (passes it to 0x7055A0)
+  and 0x9D74D0 (packs, then unpacks two copies of the body). Neither was
+  traced (row 316).
 
 ## Wash and repair
 
@@ -144,13 +162,35 @@ the retail executable's; no decompiled text is quoted.
   adds them and a terminal-damage count (1 when the player's classification
   is not undamaged) to the owned car. Selling the car drops its wear; a
   purchase starts clean.
+- [O] The deformation snapshot (row 144):
+  - `grid_world::deformation_snapshot` ports `pack` (0x98A5E0) and
+    `unpack` (0x9A73D0) byte for byte on the deformation descriptor (car
+    `+0x2300`);
+  - every career race run with the deformation body writes the packed body
+    to the result file (`deformation <hex>`, `Runtime::deformation_snapshot`).
+    On accepting the result, the career stores it on the owned car of that
+    model (`Career::record_deformation`, `Carry::deformation`), whatever the
+    livery, as 0x60F950 does. The save appends it as hex to the `car` line;
+    older saves read as no snapshot. Selling drops it; a purchase starts
+    without one;
+  - the next race's profile gets `[game] career_damage = <hex>` for the
+    owned car of the race's model, and the race restores it before the
+    first tick in every runtime of the player car
+    (`Runtime::apply_deformation_snapshot`; also the touge's second run). A
+    race without the deformation body ignores it, as 0x63D380 does when the
+    body is inactive (`deformation_active` 0x98A110);
+  - [I] in place of the untraced follow-up calls, the port marks the body
+    dirty as an impact does (the five bytes `+0xC7F0..+0xC7F4`), so the
+    hull, the wheel state and the part smash rebuild from the restored
+    nodes. A restart returns to the restored body (the restored state is
+    the start state; reset re-arms the hull rebuild `+0xC7F2`).
+  - The damage and detachment model is unchanged: the restore only sets
+    node positions, node health and the fourth float, as the original.
 - Not ported:
   - the wash (sender unidentified), so carried dirt saturates at the car's
     maximum after 100 miles;
   - the scratch and dent scalars (no visible consumer);
-  - the deformation snapshot (remainder of row 144). The damage and
-    detachment model stays unchanged; the snapshot would only restore node
-    positions and node bytes at race load.
+  - the snapshot callers and follow-up calls listed above (rows 314-316).
 - [I] Whether the original re-applies the carried dirt on a restart is not
   traced; the port does.
 
@@ -170,6 +210,7 @@ the retail executable's; no decompiled text is quoted.
 | 0x5E98E0 | `vehicle_history_set_odometer_clear_snapshot` |
 | 0x5E9890 | `vehicle_history_reset` |
 | 0x5F22A0 | `vehicle_history_ctor` |
+| 0x60F950 | `race_history_record_race` |
 | 0x98A5E0 | `deformation_snapshot_pack` |
 | 0x9A73D0 | `deformation_snapshot_unpack` |
 | 0x98A110 | `deformation_active` |

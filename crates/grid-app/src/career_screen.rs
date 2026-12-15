@@ -889,6 +889,9 @@ pub struct RaceOut {
     /// Metres the player drove, when the race carries an owned car's wear
     /// (the team's user livery; 0x60F950 adds stats+0x60, row 144).
     pub distance_m: Option<f32>,
+    /// The player's packed deformation body at the race end (0x60F950 →
+    /// 0x98A5E0, row 144). None when the race ran without deformation.
+    pub deformation: Option<grid_tools::career::carry::Snapshot>,
 }
 
 pub fn write_race_out(out: &RaceOut) -> String {
@@ -906,6 +909,9 @@ pub fn write_race_out(out: &RaceOut) -> String {
     }
     if let Some(d) = out.distance_m {
         s += &format!("distance {d}\n");
+    }
+    if let Some(d) = &out.deformation {
+        s += &format!("deformation {}\n", grid_tools::career::carry::snapshot_hex(d));
     }
     if let Some(f) = out.result.flashbacks {
         s += &format!("flashbacks {} {}\n", f.used, f.maximum);
@@ -928,7 +934,7 @@ pub fn read_race_out(text: &str) -> Result<RaceOut, String> {
         return Err("not a career race result".into());
     }
     let (mut result, mut settings, mut best_lap, mut top_mph, mut fb) = (None, None, None, None, None);
-    let mut distance_m = None;
+    let (mut distance_m, mut deformation) = (None, None);
     for line in lines {
         let mut f = line.split_whitespace();
         match f.next() {
@@ -936,6 +942,9 @@ pub fn read_race_out(text: &str) -> Result<RaceOut, String> {
             Some("best") => best_lap = f.next().and_then(|v| v.parse().ok()),
             Some("top") => top_mph = f.next().and_then(|v| v.parse().ok()),
             Some("distance") => distance_m = f.next().and_then(|v| v.parse().ok()).filter(|d: &f32| d.is_finite() && *d >= 0.),
+            Some("deformation") => {
+                deformation = Some(f.next().and_then(grid_tools::career::carry::snapshot_from_hex).ok_or("bad deformation")?)
+            }
             Some("order") => {
                 result = Some(RaceResult {
                     order: f.map(classified).collect::<Result<_, _>>()?,
@@ -958,6 +967,7 @@ pub fn read_race_out(text: &str) -> Result<RaceOut, String> {
         best_lap,
         top_mph,
         distance_m,
+        deformation,
     })
 }
 
@@ -1031,6 +1041,7 @@ impl InProgress {
             best_lap: self.best_lap,
             top_mph: self.top_mph,
             distance_m: None,
+            deformation: None,
         })
     }
 
@@ -1047,8 +1058,15 @@ impl InProgress {
     /// `_user` livery (stats+0x60, stats+0x98). The race reports a distance
     /// only when the player wore the team's user livery.
     fn carry_wear(&self, out: &RaceOut, career: &mut Career, cat: &Catalogue) {
-        let Some(distance) = out.distance_m else { return };
         let Some(vehicle) = cat.vehicles.values().find(|v| v.stem == self.car) else { return };
+        // 0x60F950 packs the deformation body into the vehicle history
+        // whenever the team owns the model, without the livery test [D].
+        if let Some(snapshot) = out.deformation
+            && career.record_deformation(vehicle.id, snapshot)
+        {
+            log_line!("drive_career version=1 event=carried_deformation vehicle={}", vehicle.id);
+        }
+        let Some(distance) = out.distance_m else { return };
         let wrecked = out.result.order.iter().any(|c| c.entrant == Entrant::Player && !c.undamaged);
         if career.record_carried_wear(vehicle.id, distance, u32::from(wrecked))
             && let Some(car) = career.cars.iter().find(|c| c.vehicle_id == vehicle.id)
@@ -1573,6 +1591,7 @@ pub fn race_out(
     top_mps: f32,
     flashbacks: Option<Flashbacks>,
     distance_m: Option<f32>,
+    deformation: Option<grid_tools::career::carry::Snapshot>,
 ) -> RaceOut {
     use grid_tools::source_vehicle::assists::{Level, Transmission};
     let order = rows
@@ -1606,6 +1625,7 @@ pub fn race_out(
         best_lap: rows.iter().find(|r| r.car == 0).and_then(|r| r.best).map(|b| b.0),
         top_mph: (top_mps > 0.).then_some(top_mps * MPS_TO_MPH),
         distance_m,
+        deformation,
     }
 }
 
@@ -1662,7 +1682,7 @@ pub fn write_result(
         used: f.manager.used,
         maximum: f.manager.maximum,
     });
-    let out = race_out(&rows, &driving.runtime.assists, top.map_or(0., |t| t.0), fb, distance.and_then(|d| d.metres()));
+    let out = race_out(&rows, &driving.runtime.assists, top.map_or(0., |t| t.0), fb, distance.and_then(|d| d.metres()), driving.runtime.deformation_snapshot());
     if out.result.position(Entrant::Player).is_none() {
         log_line!("drive_career version=1 event=race_result_missing");
         return;
@@ -3698,6 +3718,19 @@ fn career_dirt_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String 
     if dirt > 0. { format!("career_dirt = {dirt}\n") } else { String::new() }
 }
 
+/// `[game] career_damage`: the owned car's carried deformation snapshot.
+/// 0x656F80 restores it for the player's car whenever the team owns the
+/// model and the snapshot is valid (0x5E9860), with no livery or offer test
+/// [D] (docs/CAREER_DAMAGE_CARRY.md).
+fn career_damage_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String {
+    cat.vehicles
+        .values()
+        .find(|v| v.stem == e.car)
+        .and_then(|vehicle| career.cars.iter().find(|c| c.vehicle_id == vehicle.id))
+        .and_then(|car| car.carry.deformation)
+        .map_or(String::new(), |d| format!("career_damage = {}\n", grid_tools::career::carry::snapshot_hex(&d)))
+}
+
 fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Career, e: &InProgress) -> Result<(), String> {
     let next = e.next().ok_or("event finished")?;
     let offer = e.offer.and_then(|id| cat.driver_offers.get(&id));
@@ -3737,7 +3770,8 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let rival = rival_line(cat, e, next, points.as_deref());
     let livery = team_livery_line(cat, career, e);
     let dirt = career_dirt_line(cat, career, e);
-    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}{dirt}"), 1);
+    let damage = career_damage_line(cat, career, e);
+    profile = profile.replacen("[game]\n", &format!("[game]\n{reveal}{results}results_team = {team}\n{speech}{rival}{livery}{dirt}{damage}"), 1);
     crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
     log_line!(
         "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",
@@ -3911,6 +3945,7 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
         best_lap: None,
         top_mph: None,
         distance_m: None,
+        deformation: None,
     };
     let dir = std::env::temp_dir().join(format!("drig-loading-fixture-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -5167,6 +5202,7 @@ mod tests {
             best_lap: None,
             top_mph: None,
             distance_m: None,
+            deformation: None,
         }
     }
 
@@ -6432,6 +6468,7 @@ mod carry_tests {
             best_lap: None,
             top_mph: None,
             distance_m,
+            deformation: None,
         }
     }
 
@@ -6460,6 +6497,36 @@ mod carry_tests {
         let mut sold = career.clone();
         sold.sell_car(&cat, 0).unwrap();
         assert_eq!(career_dirt_line(&cat, &sold, &e), "");
+    }
+
+    /// Row 144: the race-end snapshot is kept for an owned car whatever the
+    /// livery (0x60F950) and goes into the next race's profile (0x656F80).
+    #[test]
+    fn the_race_end_deformation_snapshot_is_carried_to_the_next_race() {
+        let (cat, mut career, e) = setup();
+        assert_eq!(career_damage_line(&cat, &career, &e), "");
+        let mut snapshot = [0x88; grid_world::deformation_snapshot::BYTES];
+        snapshot[0x20] = 0x13;
+        let out = RaceOut { deformation: Some(snapshot), ..result(None, true) };
+        let back = read_race_out(&write_race_out(&out)).unwrap();
+        assert_eq!(back, out);
+        // No distance (no user livery): the dirt is not carried, the dents are.
+        e.carry_wear(&back, &mut career, &cat);
+        assert_eq!(career.cars[0].carry.wash_m, 0.);
+        assert_eq!(career.cars[0].carry.deformation, Some(snapshot));
+        let line = career_damage_line(&cat, &career, &e);
+        let mut plain = career.clone();
+        plain.team_livery = None;
+        assert_eq!(career_damage_line(&cat, &plain, &e), line, "no livery test");
+        let mut settings = crate::settings::Settings::new();
+        settings.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
+        assert_eq!(settings.career_damage, Some(snapshot));
+        assert!(crate::settings::Settings::new().apply("[game]\ncareer_damage = 88\n", Path::new(".")).is_err());
+        let bad = write_race_out(&out).replace("deformation 88", "deformation 8");
+        assert!(read_race_out(&bad).is_err());
+        let mut sold = career.clone();
+        sold.sell_car(&cat, 0).unwrap();
+        assert_eq!(career_damage_line(&cat, &sold, &e), "");
     }
 
     #[test]

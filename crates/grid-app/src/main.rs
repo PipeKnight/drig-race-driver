@@ -1810,6 +1810,24 @@ fn scene_app(
         }
         println!("drive_career_dirt start={dirt}");
     }
+    // The owned car's carried dents and broken parts (0x656F80 →
+    // `car_apply_damage_snapshot` 0x63D380 when the cars load, with no
+    // livery test [D]). A race without the deformation body ignores it,
+    // as 0x63D380 does when the body is inactive.
+    if let Some(snapshot) = &profile.career_damage {
+        let mut applied = 0;
+        let runs = driving
+            .iter_mut()
+            .map(|d| (&mut d.runtime, &mut d.geometry))
+            .chain(touge_run.iter_mut().map(|r| (&mut r.runtime, &mut r.geometry)));
+        for (runtime, geometry) in runs {
+            if let Some(geometry) = geometry.as_mut().filter(|_| runtime.deformation_enabled) {
+                runtime.apply_deformation_snapshot(snapshot, geometry)?;
+                applied += 1;
+            }
+        }
+        println!("drive_career_damage applied={applied}");
+    }
     let texture_override_keys = if let Some(path) = texture_override_path {
         if !graphics.enhanced() {
             return Err("texture overrides require enhanced graphics".into());

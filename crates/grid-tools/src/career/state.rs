@@ -644,6 +644,17 @@ impl Career {
         true
     }
 
+    /// 0x60F950 [D]: a race end packs the player's deformation body
+    /// (0x98A5E0) into the owned car's vehicle history, whatever the livery.
+    /// False when the team does not own the car.
+    pub fn record_deformation(&mut self, vehicle_id: i32, snapshot: super::carry::Snapshot) -> bool {
+        let Some(car) = self.cars.iter_mut().find(|c| c.vehicle_id == vehicle_id) else {
+            return false;
+        };
+        car.carry.deformation = Some(snapshot);
+        true
+    }
+
     /// Sells a car for its `sale_price` ("You will receive [VALUE]") [D].
     pub fn sell_car(&mut self, catalogue: &Catalogue, index: usize) -> Result<i64, String> {
         if index >= self.cars.len() {

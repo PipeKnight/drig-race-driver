@@ -877,6 +877,49 @@ impl Runtime {
         Ok(())
     }
 
+    /// The deformation snapshot a race end stores for the owned car
+    /// (0x60F950 → `deformation_snapshot_pack` 0x98A5E0, row 144,
+    /// docs/CAREER_DAMAGE_CARRY.md). None without the deformation body.
+    pub fn deformation_snapshot(&self) -> Option<grid_world::deformation_snapshot::Snapshot> {
+        self.deformation_enabled
+            .then(|| grid_world::deformation_snapshot::pack(&self.state.car.owner.vehicle[0x2300 / 4..]))
+    }
+
+    /// Restores a carried snapshot before the first tick, as
+    /// `car_apply_damage_snapshot` 0x63D380 does when the cars load:
+    /// `deformation_snapshot_unpack` 0x9A73D0, then the body refresh. A restart
+    /// returns to the restored body.
+    pub fn apply_deformation_snapshot(
+        &mut self,
+        snapshot: &grid_world::deformation_snapshot::Snapshot,
+        geometry: &mut crate::body_geometry::BodyGeometry,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.ticks != 0 || !self.deformation_enabled {
+            return Err("deformation snapshot outside the startup boundary".into());
+        }
+        let mut next = self.state.clone();
+        grid_world::deformation_snapshot::unpack(&mut next.car.owner.vehicle[0x2300 / 4..], snapshot);
+        // [I] 0x63D380 follows the unpack with 0x9BFD60, 0xA076F0, 0x9A2110,
+        // 0x9EA460, 0x9D1A90 and 0x9DE440 (not all traced). The port marks
+        // the body dirty as an impact does (all five bytes, impact
+        // generation), so the publication rebuilds the hull, the wheel state
+        // and the light smash (0x9D1A90) from the restored nodes.
+        for at in 0xc7f0..0xc7f5 {
+            byte(&mut next.car.owner.vehicle, at, 1);
+        }
+        let mut staged_geometry = geometry.clone();
+        next.car.owner = staged_geometry.publish_deformation(&next.car.owner, 0.)?;
+        next.car
+            .frame
+            .body
+            .copy_from_slice(&next.car.owner.vehicle[..vehicle_force::BODY_WORDS]);
+        next.world.groups.bodies[0] = next.car.owner.physical;
+        self.state = next;
+        self.initial = std::sync::Arc::new(self.state.clone());
+        *geometry = staged_geometry;
+        Ok(())
+    }
+
     pub fn tick_with_deforming_body_geometry(
         &mut self,
         controls: Controls,
@@ -2228,6 +2271,66 @@ mod tests {
             assert_eq!(runtime.state.world.manager.rows,first.world.manager.rows);assert_eq!(runtime.state.world.manager.workspace,first.world.manager.workspace);
             let replay=runtime.deformation_registration.as_ref().unwrap();assert_eq!((replay.random_seed,replay.bulk_calls,replay.records),(registration.random_seed,registration.bulk_calls,registration.records));assert_eq!(runtime.cache.plane,first_cache.plane);
             eprintln!("source_deformation_callbacks ticks=600 replay_ticks=600 body_contacts={contacts} bulk_calls={} records={} crt_seed={:08x} nodes_changed={changed} moved_positions={moved_positions} maximum_displacement={maximum_displacement} late_physical_failure_atomic=1 late_timing_failure_after_dirty_geometry_atomic=1 reset_replay_exact=1 authored_grid_changes=0",registration.bulk_calls,registration.records,registration.random_seed);
+        }).unwrap().join().unwrap();
+    }
+
+    /// Row 144: a dented body packed at a race end (0x98A5E0) comes back in
+    /// the next race's fresh car (0x9A73D0) to a seventh of each axis's
+    /// largest dent, with the hull rebuilt, and a restart keeps it.
+    #[test]
+    #[ignore = "requires purchased sources and private contact/event/deformation parameters"]
+    fn a_carried_deformation_snapshot_restores_the_dents() {
+        std::thread::Builder::new().stack_size(16*1024*1024).spawn(||{
+            let root=std::env::var_os("GRID_GAME_ROOT").unwrap();let root=Path::new(&root);
+            let read_env=|name|grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+            let table=read_env("GRID_CONTACT_DIRECTIONS");
+            let (limit,bulk)=crate::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS")).unwrap();
+            let events=crate::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS")).unwrap();
+            let start=|| {
+                let mut runtime=Runtime::lacetti(root,"slot_00",200679).unwrap();
+                let mut geometry=runtime.prepare_body_geometry(root,&table).unwrap();
+                runtime.enable_deformation(root,&mut geometry).unwrap();
+                runtime.body_events=Some(events);
+                runtime.register_deformation_callbacks(limit,bulk.clone(),1).unwrap();
+                (runtime,geometry)
+            };
+            let (mut raced,mut geometry)=start();
+            let controls=Controls{throttle:1.,steering:0.25,..Default::default()};
+            for _ in 0..600 { raced.tick_with_deforming_body_geometry(controls,&mut geometry).unwrap(); }
+            let snapshot=raced.deformation_snapshot().unwrap();
+            let (mut next,mut next_geometry)=start();
+            let pristine=next.state.car.owner.vehicle.clone();
+            assert!(Runtime::lacetti(root,"slot_00",200679).unwrap().deformation_snapshot().is_none());
+            next.apply_deformation_snapshot(&snapshot,&mut next_geometry).unwrap();
+            let (a,b,p)=(&raced.state.car.owner.vehicle,&next.state.car.owner.vehicle,&pristine);
+            let scale:[f32;3]=std::array::from_fn(|i|f32::from_le_bytes(snapshot[i*4..i*4+4].try_into().unwrap()));
+            assert!(scale.iter().any(|s|*s>0.01),"{scale:?}");
+            let node_count=(0..3).map(|i|b[0xc714/4+i] as usize).product::<usize>();
+            let mut moved=0;
+            for i in 0..node_count {
+                for (axis,s) in scale.iter().enumerate() {
+                    let at=0x4880/4+i*20+axis;
+                    let (raced,restored)=(f32::from_bits(a[at]),f32::from_bits(b[at]));
+                    assert!((raced-restored).abs()<=s/14.+1e-5,"node {i} axis {axis}: {raced} {restored}");
+                    moved+=usize::from(b[at]!=p[at]);
+                }
+                let health=(b[0xc580/4+i/4]>>(i%4*8)) as u8;
+                assert!([0,85,170,255].contains(&health));
+            }
+            assert!(moved>0);
+            // The hull rebuilt from the restored nodes (C7F2 consumed) and a
+            // second pack gives the same nodes.
+            assert_eq!((b[0xc7f0/4]>>16)&255,0);
+            assert_eq!(next.deformation_snapshot().unwrap()[0xc..],snapshot[0xc..]);
+            let restored=next.state.car.owner.vehicle.clone();
+            for _ in 0..10 { next.tick_with_deforming_body_geometry(Controls::default(),&mut next_geometry).unwrap(); }
+            next.reset();
+            // A restart returns to the restored body; reset re-arms the hull
+            // rebuild (C7F2) so the external geometry follows those nodes.
+            let mut expected=restored;
+            byte(&mut expected,0xc7f2,1);
+            assert_eq!(next.state.car.owner.vehicle,expected);
+            eprintln!("deformation_snapshot scale={scale:?} moved_axes={moved} nodes={node_count}");
         }).unwrap().join().unwrap();
     }
 

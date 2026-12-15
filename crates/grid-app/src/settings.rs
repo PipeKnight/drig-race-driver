@@ -618,6 +618,10 @@ pub struct Settings {
     /// (FIDELITY_BACKLOG row 144, grid_tools::career::carry). Written by the
     /// career screen for an owned car in the team livery.
     pub career_dirt: Option<f32>,
+    /// `[game] career_damage`: the owned car's carried deformation snapshot
+    /// as hex (0x32C bytes, 0x98A5E0; FIDELITY_BACKLOG row 144). Written by
+    /// the career screen; the race restores it before the start.
+    pub career_damage: Option<grid_tools::career::carry::Snapshot>,
     /// `[game] rival`: the career rival whose name tag shows (`leader`, an opponent number
     /// from 1, or 0 for none; name_tag.rs `RivalRule`, docs/RACE_HUD.md "Driver name tags").
     pub rival: Option<crate::name_tag::RivalRule>,
@@ -974,6 +978,12 @@ impl Settings {
                         return Err(at("[game] career_dirt must be 0 to 1".into()));
                     }
                     self.career_dirt = Some(dirt);
+                }
+                ("game", "career_damage") => {
+                    self.career_damage = Some(
+                        grid_tools::career::carry::snapshot_from_hex(value)
+                            .ok_or_else(|| at("[game] career_damage needs a 0x32C-byte hex snapshot".into()))?,
+                    );
                 }
                 ("game", "team_livery") => {
                     self.team_livery = Some(crate::team_livery::Design::parse(value).map_err(|e| at(format!("[game] {e}")))?)

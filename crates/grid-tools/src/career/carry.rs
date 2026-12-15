@@ -7,6 +7,10 @@
 //! car in its `_user` (team) livery [D]. When the next race loads its cars,
 //! 0x656F80 turns them into the starting dirt, scratch and dent levels with
 //! 0x63D0B0 [D]. Selling the car clears both (0x5E96F0, 0x5E96E0) [D].
+//!
+//! The same race end packs the player's deformation body into the vehicle
+//! history item (0x98A5E0 into +0x68, valid flag +0x394) and 0x656F80
+//! restores it in the next race (0x63D380, `deformation`) [D].
 
 use super::data::Vehicle;
 
@@ -18,6 +22,31 @@ pub struct Carry {
     /// Races that ended in terminal damage (+0x1C) [I: stats +0x98, the
     /// same count the career speech reads as `terminalDamageCount`].
     pub terminal_damage: u32,
+    /// The deformation snapshot of the last race in this car (vehicle
+    /// history +0x68, valid when +0x394 is set) [D]. A purchase starts
+    /// without one (0x656100 clears it) [D].
+    pub deformation: Option<Snapshot>,
+}
+
+/// A 0x32C-byte deformation snapshot (0x98A5E0).
+pub type Snapshot = grid_world::deformation_snapshot::Snapshot;
+
+/// A snapshot as lowercase hex, the form the save and the race profile use.
+pub fn snapshot_hex(snapshot: &Snapshot) -> String {
+    snapshot.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Reads [`snapshot_hex`]; None unless exactly 0x32C bytes of hex.
+pub fn snapshot_from_hex(text: &str) -> Option<Snapshot> {
+    let text = text.as_bytes();
+    if text.len() != 2 * grid_world::deformation_snapshot::BYTES {
+        return None;
+    }
+    let mut out = [0; grid_world::deformation_snapshot::BYTES];
+    for (byte, pair) in out.iter_mut().zip(text.chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(out)
 }
 
 impl Carry {
@@ -85,17 +114,17 @@ mod tests {
     fn levels_rise_one_percent_per_mile_and_per_crash_up_to_the_car_maximum() {
         let v = vehicle(0.8, 0.5, 1.0);
         assert_eq!(maintained(&v, &Carry::default()), Maintained::default());
-        let m = maintained(&v, &Carry { wash_m: 25. * MILE, terminal_damage: 3 });
+        let m = maintained(&v, &Carry { wash_m: 25. * MILE, terminal_damage: 3, deformation: None });
         assert!((m.dirt - 0.25 * 0.8).abs() < 1e-5, "{m:?}");
         assert!((m.scratches - 0.25 * 0.5).abs() < 1e-5, "{m:?}");
         assert!((m.dents - 0.03).abs() < 1e-6, "{m:?}");
-        let full = maintained(&v, &Carry { wash_m: 400. * MILE, terminal_damage: 250 });
+        let full = maintained(&v, &Carry { wash_m: 400. * MILE, terminal_damage: 250, deformation: None });
         assert_eq!(full, Maintained { dirt: 0.8, scratches: 0.5, dents: 1.0 });
     }
 
     #[test]
     fn a_car_whose_maxima_are_zero_carries_nothing() {
-        let m = maintained(&vehicle(0., 0., 0.), &Carry { wash_m: 1e6, terminal_damage: 9 });
+        let m = maintained(&vehicle(0., 0., 0.), &Carry { wash_m: 1e6, terminal_damage: 9, deformation: None });
         assert_eq!(m, Maintained::default());
     }
 
@@ -106,6 +135,17 @@ mod tests {
         c.record_race(2500.5, 1);
         c.record_race(f32::NAN, 0);
         c.record_race(-3., 0);
-        assert_eq!(c, Carry { wash_m: 7500.5, terminal_damage: 1 });
+        assert_eq!(c, Carry { wash_m: 7500.5, terminal_damage: 1, deformation: None });
+    }
+
+    #[test]
+    fn a_snapshot_round_trips_through_hex_and_a_bad_one_is_refused() {
+        let mut s = [0u8; grid_world::deformation_snapshot::BYTES];
+        s.iter_mut().enumerate().for_each(|(i, b)| *b = (i * 7) as u8);
+        let hex = snapshot_hex(&s);
+        assert_eq!(hex.len(), 2 * s.len());
+        assert_eq!(snapshot_from_hex(&hex), Some(s));
+        assert_eq!(snapshot_from_hex(&hex[2..]), None);
+        assert_eq!(snapshot_from_hex(&hex.replacen("0", "g", 1)), None);
     }
 }

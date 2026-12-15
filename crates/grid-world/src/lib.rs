@@ -37,6 +37,7 @@ pub mod deformation_physical_frame;
 pub mod deformation_preparation;
 pub mod deformation_publication;
 pub mod deformation_settle;
+pub mod deformation_snapshot;
 pub mod deformation_volume;
 pub mod deformation_world;
 mod deforming_group_frame;
