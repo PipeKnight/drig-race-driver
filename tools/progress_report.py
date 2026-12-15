@@ -52,7 +52,6 @@ STATUSES = ("unknown", "documented", "ported", "verified")
 CONTENT_SCORE = {"working": 1.0, "partial": 0.5, "missing": 0.0}
 HISTORY_COLUMNS = ["date", "revision", "game_bytes", "documented_pct", "ported_pct", "verified_pct",
                    "content_pct", "scenarios_passed", "scenarios_total", "source"]
-MAX_GAP_DAYS = 7  # the chart joins measurements at most this far apart (docs/PROGRESS.md section 8)
 CLASS_TITLES = {"game": "Game code", "replaced": "Replaced by the engine (Bevy, Rust readers)",
                 "library": "Third-party and runtime libraries", "generated": "Compiler-generated initializers"}
 
@@ -348,14 +347,8 @@ def chart(rows: list[dict], matching: list[dict] | None = None) -> str:
                        f'<text x="{x:.1f}" y="{h - 12}" text-anchor="{anchor}">{day.isoformat()}</text>')
     ly = t + 14
     for key, label, col in series:
-        # a line joins only measurements at most MAX_GAP_DAYS apart; a longer gap was not
-        # reconstructed, so its ends stay separate dots instead of an interpolated line
-        runs: list[list[tuple[int, float]]] = []
-        for d, v in points[key]:
-            if runs and d - runs[-1][-1][0] <= MAX_GAP_DAYS:
-                runs[-1].append((d, v))
-            else:
-                runs.append([(d, v)])
+        # one solid line through all measurements of a series, however far apart (owner, 2026-12-16)
+        runs = [points[key]] if points[key] else []
         for run in runs:
             if len(run) > 1:
                 out.append(f'<polyline fill="none" stroke="{col}" stroke-width="2" points="'

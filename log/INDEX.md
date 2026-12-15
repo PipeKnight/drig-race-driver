@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1480](F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
 | [F1479](F1479.md) | 2026-12-13 | Career deformation snapshot carried between races (row 144) |
 | [F1478](F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
 | [F1477](F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |

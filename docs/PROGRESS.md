@@ -316,8 +316,9 @@ to 0 for the game code series.
   first measurement and labels a lone point with its value; the legend stays short and the README
   gives the start dates.
 - **Days without a commit:** such a day gets the state of the last commit before it, which is what
-  `main` held that day, not an estimate. The chart joins two points only when they are at most 7
-  days apart and draws a longer gap as separate dots; the current history has no such gap.
+  `main` held that day, not an estimate. Measurements are taken after releases, so the history
+  can have gaps of several days (2026-12-02 to 2026-12-15 has no row); the chart joins every
+  series with one solid line across such a gap (owner, 2026-12-16).
 - **Method step on 2026-11-30:** the measured row reads the committed `docs/re/symbols.tsv`, which
   also holds curated rows the miner does not produce (4,797 rows against 4,601 re-mined at the same
   commit). Re-mined, 2026-11-30 gives documented 32.09%, ported 19.01%, verified 5.63%; measured,
