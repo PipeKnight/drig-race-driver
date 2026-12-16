@@ -403,10 +403,16 @@ pub(crate) fn drive_present(
     let view_change = !camera_locked && actions.as_ref().is_some_and(|a| a.pressed(input::Action::ChangeView));
     if view_change {
         // The blend's lift clears the car's collision box (0x7F9CA0).
-        let car = driving
-            .geometry
-            .as_ref()
-            .and_then(|g| g.car_box(&driving.runtime.state.world.groups.bodies[0]).ok());
+        // The shared field updates the vehicle owner, leaving the single-car
+        // world's body at the start. Keep the box in the shot's drawn frame.
+        let car = driving.geometry.as_ref().and_then(|geometry| {
+            let mut bounds = geometry.car_box(&driving.runtime.state.car.owner.physical).ok()?;
+            let shift = driving.correction_now(0);
+            for (dst, offset) in bounds.centre[..3].iter_mut().zip(shift.to_array()) {
+                *dst += offset;
+            }
+            Some(bounds)
+        });
         if let Some(t) = cameras.change_view(&sample, car.as_ref()) {
             log_line!(
                 "drive_camera event=change view={} from={} duration={} lift={} tick={}",
@@ -430,7 +436,13 @@ pub(crate) fn drive_present(
         if camera_locked { o } else { free_look::offset(free_look.as_deref(), o, side) }
     });
     let clock = (driving.segment, driving.runtime.ticks, driving.shown.steps);
-    let shot = shots.show(shot, clock, view_change, driving.shown.alpha);
+    // Never blend across rigs on a cut. The destination still needs
+    // the same fractional tick as the body, even at high speed.
+    if let Some(previous) = cameras.cut_history {
+        shots.previous = Some(previous);
+        shots.now = Some(previous);
+    }
+    let shot = shots.show(shot, clock, view_change && cameras.cut_history.is_none(), driving.shown.alpha);
     let (shot, view) = if let Some(results) = results_camera {
         if !*results_shown {
             log_line!("drive_camera event=results tick={} eye={:?}", driving.runtime.ticks, results.eye.to_array());
