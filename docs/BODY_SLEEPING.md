@@ -323,11 +323,23 @@ Interpretation [I]:
 - An island of 10000 bodies or more skips B24EF0 and keeps the flags of an earlier frame; out of
   reach of any race.
 
-**Port** (not done; FIDELITY_BACKLOG.md row 286, patch sketch in the log entry): the port has
-neither the freeze nor the second branch. `grouped_physical_frame::calculate_impl` puts an island
-over 200 bodies or 1000 contacts to sleep (status 1) unless it holds a car (AUTHORED), and its
-park enable is on only in worlds with dynamic props (row 365). The port's item limit counts
-contacts only, the original's counts contacts and joints (row 364).
+**Port** ([F1529](../log/F1529.md), rows 286, 364, 365):
+- `grouped_physical_frame::freeze_farthest` is B24EF0 together with B24C90's skip. While
+  `Manager::park` is set, it runs for each island before packing and keys, sorts and freezes as
+  above. Frozen bodies get zero velocities and leave the island's solve list. Their dropped
+  contacts lose +0x3C; dropped joints keep their state. The rest is renumbered (+0x404 and the
+  items' +0x1C/+0x20) and solved alone, so the park and sleep tests see only the rest.
+- A status-1 or status-2 result still sleeps or parks the whole island (B24D70 and B24DF0 walk
+  every body, frozen ones too).
+- The island item limit counts contacts and joints together (row 364).
+- Both race runtimes (`MultiRuntime`, `source_vehicle::Runtime`) set the park point every tick,
+  with or without props (row 365). Only diagnostic clones switch parking off.
+- Not kept as bytes: the island's +0x2D, the items' +0xD and the bodies' +0x414. Nothing outside
+  the frame reads them in the port, and B24EF0 clears them again for every island it handles.
+- The sort is stable where MSVC qsort leaves equal keys (bodies with joints) in no defined order.
+- The car exemption (row 287) now applies only while parking is off.
+- `Output::frozen_islands` counts the islands the freeze reduced; `MultiRuntime::pool`
+  adds them to `islands_over_limit`.
 
 ## Open
 

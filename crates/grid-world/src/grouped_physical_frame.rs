@@ -38,6 +38,10 @@ pub struct Output {
     pub pool_used: usize,
     /// Root identity, number of bodies, number of contacts, started, corrected.
     pub visits: Vec<(usize, usize, usize, bool, bool)>,
+    /// Islands over the body or item limits whose farthest bodies the focus
+    /// freeze (B24EF0, row 286) took out of this frame; `visits` counts only
+    /// what stayed.
+    pub frozen_islands: usize,
 }
 fn f(row: &[u32], offset: usize) -> f32 {
     f32::from_bits(row[offset / 4])
@@ -264,6 +268,156 @@ fn chain(head: u32, rows: &[[u32; 0x424 / 4]], offset: usize) -> Vec<usize> {
         id = rows[i][offset / 4];
     }
     result
+}
+
+/// B24EF0's static key buffer (F45BF8, 8 bytes per body): an island with
+/// this many bodies or more is not frozen.
+const FREEZE_BODY_BUFFER: usize = 10000;
+/// B24EF0 freezes this many bodies per round.
+const FREEZE_BATCH: usize = 20;
+
+/// The parts of an island the focus freeze took out of this frame's solve.
+struct Freeze {
+    /// The whole island in list order: B24D70 and B24DF0 sleep and park
+    /// every body of a status-1 or status-2 island, frozen ones too.
+    island: Vec<usize>,
+    /// The island's joints that stay in the solve.
+    joints: Vec<usize>,
+}
+
+/// B24EF0, called by the grouping step AD6C40 for each island while the
+/// parking enable (manager +0x11C, here `Manager::park`) is set, before
+/// B24C90 numbers it (BODY_SLEEPING.md section 9, row 286). An island over
+/// 200 bodies or 1000 items (contacts and joints together, row 364) with
+/// fewer than 10000 bodies is sorted by the squared distance from the park
+/// point to each body's position (+0x334 -> +0x1C0; unscaled; key 0 for a
+/// body with a joint), farthest first. The next 20 bodies freeze (zero
+/// velocities, +0x414) and every item whose body A, or present non-fixed
+/// body B, froze is dropped; a dropped contact loses its previous impulse
+/// (B0F0A0 zeroes +0x3C), a dropped joint keeps its state (its virtual
+/// +0xC is an empty `ret`). That repeats until the island fits. B24C90 then
+/// numbers only the rest (+0x404) and sets the kept items' solver indices,
+/// and B7B850's second branch solves them alone: frozen bodies are neither
+/// integrated nor timed this frame. The port keeps no +0x414 or item +0xD
+/// byte (nothing reads them outside this frame) and sorts stably where
+/// MSVC qsort leaves equal keys unordered.
+fn freeze_farthest(
+    groups: &mut contact_groups::Output,
+    point: [f32; 4],
+    ids: &mut Vec<usize>,
+    contact_ids: &mut Vec<usize>,
+    joint_ids: &[usize],
+) -> Option<Freeze> {
+    let bodies = ids.len();
+    let mut items = contact_ids.len() + joint_ids.len();
+    if (bodies <= crate::MAX_ISLAND_BODIES && items <= crate::MAX_ISLAND_CONTACTS)
+        || bodies >= FREEZE_BODY_BUFFER
+    {
+        return None;
+    }
+    // Body +0x320 or +0x324: the body's joint lists, broken joints included.
+    let mut jointed = vec![false; groups.bodies.len()];
+    for w in &groups.joints {
+        for id in [w.a, w.b] {
+            if id != 0 {
+                jointed[id as usize - 1] = true;
+            }
+        }
+    }
+    let mut keys: Vec<(f32, usize)> = ids
+        .iter()
+        .map(|&i| {
+            if jointed[i] {
+                return (0., i);
+            }
+            let p = v(&groups.bodies[i], 0x1c0);
+            let d: [f32; 4] = std::array::from_fn(|k| point[k] - p[k]);
+            (((d[3] * d[3] + d[2] * d[2]) + d[1] * d[1]) + d[0] * d[0], i)
+        })
+        .collect();
+    // B24C60: descending key.
+    keys.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut frozen = vec![false; groups.bodies.len()];
+    let is_frozen = |frozen: &[bool], id: u32| id != 0 && frozen[id as usize - 1];
+    let mut dropped_contacts = vec![false; contact_ids.len()];
+    let mut dropped_joints = vec![false; joint_ids.len()];
+    let mut left = bodies;
+    let mut next = 0;
+    while next < bodies && (left > crate::MAX_ISLAND_BODIES || items > crate::MAX_ISLAND_CONTACTS) {
+        for &(_, i) in &keys[next..(next + FREEZE_BATCH).min(bodies)] {
+            store(&mut groups.bodies[i], 0x220, [0.; 4]);
+            store(&mut groups.bodies[i], 0x210, [0.; 4]);
+            frozen[i] = true;
+            left -= 1;
+        }
+        next = (next + FREEZE_BATCH).min(bodies);
+        for (k, &c) in contact_ids.iter().enumerate() {
+            let raw = &mut groups.contacts[c];
+            if !dropped_contacts[k]
+                && (is_frozen(&frozen, raw[4 / 4])
+                    || (!flag(raw, 0xc) && is_frozen(&frozen, raw[8 / 4])))
+            {
+                dropped_contacts[k] = true;
+                raw[0x3c / 4] = 0;
+                items -= 1;
+            }
+        }
+        for (k, &j) in joint_ids.iter().enumerate() {
+            let w = &groups.joints[j];
+            if !dropped_joints[k]
+                && (is_frozen(&frozen, w.a)
+                    || (w.joint.byte(0xc) == 0 && is_frozen(&frozen, w.b)))
+            {
+                dropped_joints[k] = true;
+                items -= 1;
+            }
+        }
+    }
+    let island = ids.clone();
+    ids.retain(|&i| !frozen[i]);
+    let mut k = 0;
+    contact_ids.retain(|_| {
+        k += 1;
+        !dropped_contacts[k - 1]
+    });
+    let joints: Vec<usize> = joint_ids
+        .iter()
+        .zip(&dropped_joints)
+        .filter(|(_, d)| !**d)
+        .map(|(&j, _)| j)
+        .collect();
+    // B24C90 over the kept bodies and items (as contact_groups' numbering).
+    for (index, &i) in ids.iter().enumerate() {
+        groups.bodies[i][0x404 / 4] = index as u32;
+    }
+    let index = |groups: &contact_groups::Output, id: u32| groups.bodies[id as usize - 1][0x404 / 4];
+    for &c in contact_ids.iter() {
+        let raw = groups.contacts[c];
+        let a = index(groups, raw[4 / 4]);
+        let b = if !flag(&raw, 0xc) && raw[8 / 4] != 0 {
+            index(groups, raw[8 / 4])
+        } else {
+            u32::MAX
+        };
+        groups.contacts[c][0x1c / 4] = a;
+        groups.contacts[c][0x20 / 4] = b;
+    }
+    for &j in &joints {
+        let (a, b, fixed) = {
+            let w = &groups.joints[j];
+            (w.a, w.b, w.joint.byte(0xc) != 0)
+        };
+        let a = index(groups, a);
+        let b = if b != 0 && !fixed {
+            index(groups, b)
+        } else {
+            u32::MAX
+        };
+        let words = &mut groups.joints[j].joint.words;
+        words[0x1c / 4] = a;
+        words[0x20 / 4] = b;
+    }
+    Some(Freeze { island, joints })
 }
 
 /// Serial world advance followed by grouping and complete serial solving.
@@ -585,19 +739,38 @@ fn calculate_impl(
     };
     drop(islands_timer);
     let mut visits = Vec::new();
+    let mut frozen_islands = 0;
     // AD8130: status 1 sleeps (B24D70), status 2 parks (B24DF0), island by
     // island after every frame.
     let mut resting: Vec<(u32, Vec<usize>)> = Vec::new();
     let roots = chain(groups.world[1], &groups.bodies, 0x1c);
     for root in roots {
         let pack_timer = crate::stage_timing::Timer::start(crate::stage_timing::Stage::IslandPack);
-        let ids = chain(groups.bodies[root][8 / 4], &groups.bodies, 0x2fc);
+        let mut ids = chain(groups.bodies[root][8 / 4], &groups.bodies, 0x2fc);
         let mut contact_ids = Vec::new();
         let mut id = groups.bodies[root][0];
         while id != 0 {
             let i = id as usize - 1;
             contact_ids.push(i);
             id = groups.contacts[i][0x10 / 4];
+        }
+        // AD6C40 -> B24EF0 (row 286): with parking enabled, an over-limit
+        // island leaves its farthest bodies out of this frame.
+        let freeze = match manager.park {
+            Some((point, _)) => {
+                let joint_ids = std::mem::take(&mut groups.joint_groups[root]);
+                let freeze =
+                    freeze_farthest(&mut groups, point, &mut ids, &mut contact_ids, &joint_ids);
+                groups.joint_groups[root] = joint_ids;
+                freeze
+            }
+            None => None,
+        };
+        frozen_islands += usize::from(freeze.is_some());
+        if ids.is_empty() {
+            // Every body froze: nothing is solved this frame.
+            visits.push((root, 0, 0, false, false));
+            continue;
         }
         let settings = ids
             .iter()
@@ -674,7 +847,10 @@ fn calculate_impl(
         // B7B850's joint pools: the group's joints with their bodies' local
         // indices (body +0x404 is the position in `ids`).
         let local = |id: u32| groups.bodies[id as usize - 1][0x404 / 4] as usize;
-        let joint_ids = &groups.joint_groups[root];
+        let joint_ids = match &freeze {
+            Some(f) => &f.joints,
+            None => &groups.joint_groups[root],
+        };
         let joints = impact_step::Joints {
             bodies: if joint_ids.is_empty() {
                 Vec::new()
@@ -710,18 +886,19 @@ fn calculate_impl(
                 scale,
                 radii: ids.iter().map(|&i| f(&groups.bodies[i], 0x3fc)).collect(),
             });
-        // B7B850's per-island limits. A body that cannot sleep (a car,
-        // +0x3B4 FLT_MAX) keeps its island solved over them: AUTHORED, as
-        // the original would return 1 and AD8130 would sleep (B24D70) a
-        // racing car's island; with the focus flag +0x11C set its other
-        // branch (B24EF0) freezes far bodies instead and skips +0x414 ones.
-        // Callers count such islands from `visits` (RUNTIME_LIMITS_AUDIT S2).
+        // B7B850's per-island limits: bodies, and items (contacts and
+        // joints together, row 364). With parking enabled (every race) the
+        // freeze above made the island fit. Without it a body that cannot
+        // sleep (a car, +0x3B4 FLT_MAX) keeps its island solved over them:
+        // AUTHORED (row 287), as the original would return 1 and AD8130
+        // would sleep (B24D70) the car's island. Callers count such islands
+        // from `visits` (RUNTIME_LIMITS_AUDIT S2).
         let sleepless = ids
             .iter()
             .any(|&i| f(&groups.bodies[i], 0x3b4) == f32::MAX);
-        let over_limit = !sleepless
+        let over_limit = !(sleepless && manager.park.is_none())
             && (ids.len() > crate::MAX_ISLAND_BODIES
-                || contact_ids.len() > crate::MAX_ISLAND_CONTACTS);
+                || contact_ids.len() + joint_ids.len() > crate::MAX_ISLAND_CONTACTS);
         let mut frame_input = impact_frame::Input {
             park,
             bodies: settings,
@@ -851,12 +1028,17 @@ fn calculate_impl(
             for &i in &contact_ids {
                 groups.contacts[i][0x3c / 4] = 0;
             }
-            resting.push((frame.status, ids.clone()));
+            let island = match &freeze {
+                Some(f) => f.island.clone(),
+                None => ids.clone(),
+            };
+            resting.push((frame.status, island));
         }
-        for (&k, j) in groups.joint_groups[root]
-            .iter()
-            .zip(&frame.step.joints.list)
-        {
+        let kept_joints = match &freeze {
+            Some(f) => &f.joints,
+            None => &groups.joint_groups[root],
+        };
+        for (&k, j) in kept_joints.iter().zip(&frame.step.joints.list) {
             groups.joints[k].joint = j.joint.clone();
         }
         visits.push((
@@ -933,6 +1115,7 @@ fn calculate_impl(
         manager,
         pool_used,
         visits,
+        frozen_islands,
     })
 }
 
@@ -1239,5 +1422,112 @@ mod tests {
         let car = calculate(&input, &manager).unwrap();
         assert!(car.visits[0].3, "an island with a car is still solved");
         assert_ne!(car.groups.bodies[n][0x400 / 4], contact_groups::ASLEEP);
+
+        // With parking enabled (every race, row 365) the car's island is not
+        // exempt: B24EF0 freezes 20 bodies (all keys 0 here, bodies with
+        // joints) and the rest is solved (rows 286, 287).
+        let (input, mut manager) = joint_chain(n + 1, true);
+        manager.park = Some(([0.; 4], 1.));
+        let parked = calculate(&input, &manager).unwrap();
+        assert_eq!(parked.visits[0].1, n + 1 - 20);
+        assert!(parked.visits[0].3);
+    }
+
+    /// `n` free bodies 2.5 m apart along x, each touching the next through a
+    /// two-body contact (one island, no joints).
+    fn contact_chain(n: usize) -> (contact_groups::Input, Manager) {
+        let (mut input, manager) = joint_chain(n, false);
+        input.joints.clear();
+        input.contacts = (0..n - 1)
+            .map(|i| {
+                let mut c = contact_groups::EMPTY_CONTACT;
+                c[4 / 4] = i as u32 + 1;
+                c[8 / 4] = i as u32 + 2;
+                c[0x3c / 4] = 1f32.to_bits();
+                // Direction +0x60: +y.
+                c[0x64 / 4] = 1f32.to_bits();
+                c
+            })
+            .collect();
+        (input, manager)
+    }
+
+    /// B24EF0 (row 286): with parking enabled, an island over 200 bodies
+    /// freezes its farthest bodies from the park point 20 at a time until it
+    /// fits; they keep their position with zero velocity, are not asleep,
+    /// and their contacts lose the previous impulse. Bodies with a joint
+    /// have key 0 and freeze last. The rest is solved.
+    #[test]
+    fn an_over_limit_island_freezes_its_farthest_bodies() {
+        let n = crate::MAX_ISLAND_BODIES + 21;
+        let (mut input, mut manager) = contact_chain(n);
+        for i in [0, n - 1, n - 3] {
+            input.bodies[i][0x220 / 4] = 1f32.to_bits();
+        }
+        // The two farthest bodies share a joint: key 0.
+        let j = joint_chain(2, false).0.joints.remove(0);
+        input.joints.push(contact_groups::WorldJoint {
+            a: n as u32 - 1,
+            b: n as u32,
+            ..j
+        });
+        manager.park = Some(([0.; 4], 1.));
+        let out = calculate(&input, &manager).unwrap();
+        assert_eq!((out.visits.len(), out.frozen_islands), (1, 1));
+        // Two rounds: 221 -> 201 -> 181 bodies.
+        assert_eq!(out.visits[0].1, n - 40);
+        assert!(out.visits[0].3, "the rest is solved");
+        let frozen: Vec<usize> = (n - 42..n - 2).collect();
+        for (i, (body, before)) in out.groups.bodies.iter().zip(&input.bodies).enumerate() {
+            assert_ne!(body[0x400 / 4], contact_groups::ASLEEP);
+            if frozen.contains(&i) {
+                assert_eq!(body[0x1c0 / 4], before[0x1c0 / 4], "body {i} stays");
+                assert_eq!(v(body, 0x220), [0.; 4], "body {i}");
+            }
+        }
+        assert_eq!(f(&out.groups.bodies[n - 3], 0x220), 0., "a far body stops");
+        assert_eq!(out.groups.bodies[n - 3][0x1c0 / 4], input.bodies[n - 3][0x1c0 / 4]);
+        // The near body and the jointed far one are solved and keep moving
+        // (the +y contact normal leaves x free).
+        assert_ne!(f(&out.groups.bodies[0], 0x220), 0.);
+        assert_ne!(f(&out.groups.bodies[n - 1], 0x220), 0.);
+        // The dropped contacts (those with a frozen body) lost +0x3C.
+        let dropped = out
+            .groups
+            .contacts
+            .iter()
+            .filter(|c| c[0x3c / 4] == 0)
+            .count();
+        assert!(dropped >= 40, "{dropped}");
+
+        // At the limit nothing freezes; without parking the island sleeps.
+        let (input, mut manager) = contact_chain(crate::MAX_ISLAND_BODIES);
+        manager.park = Some(([0.; 4], 1.));
+        assert_eq!(calculate(&input, &manager).unwrap().visits[0].1, crate::MAX_ISLAND_BODIES);
+        let (input, manager) = contact_chain(n);
+        let asleep = calculate(&input, &manager).unwrap();
+        assert!(!asleep.visits[0].3);
+        assert_eq!(asleep.groups.bodies[0][0x400 / 4], contact_groups::ASLEEP);
+    }
+
+    /// Row 364: the item limit counts contacts and joints together.
+    #[test]
+    fn island_items_count_joints_with_contacts() {
+        let (mut input, manager) = joint_chain(10, false);
+        let contacts = crate::MAX_ISLAND_CONTACTS - 5;
+        input.contacts = (0..contacts)
+            .map(|_| {
+                let mut c = contact_groups::EMPTY_CONTACT;
+                c[4 / 4] = 1;
+                c
+            })
+            .collect();
+        let mut manager = manager;
+        manager.capacity = manager.capacity.max(4 * contacts);
+        manager.rows.resize(manager.capacity, [0; 48]);
+        let out = calculate(&input, &manager).unwrap();
+        assert_eq!((out.visits[0].1, out.visits[0].2), (10, contacts));
+        assert!(!out.visits[0].3, "995 contacts and 9 joints are over 1000");
+        assert_eq!(out.groups.bodies[0][0x400 / 4], contact_groups::ASLEEP);
     }
 }

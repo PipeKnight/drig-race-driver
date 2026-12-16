@@ -163,6 +163,7 @@ fn calculate_owned(
                 manager,
                 pool_used: 0,
                 visits: Vec::new(),
+                frozen_islands: 0,
             },
             car,
             shapes,

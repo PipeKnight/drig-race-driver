@@ -1001,11 +1001,10 @@ impl Runtime {
             ));
         }
         let staged = self.staged_controls(controls)?;
-        if self.props.is_some() {
-            self.state.world.manager.park = Some(crate::dynamic_props::park_reference(
-                &self.state.world.groups.bodies[0],
-            ));
-        }
+        // Every race frame (row 365), with or without props.
+        self.state.world.manager.park = Some(crate::dynamic_props::park_reference(
+            &self.state.world.groups.bodies[0],
+        ));
         let mut cache = self.cache;
         let query = |_, ray: grid_world::contact_ray::Ray| {
             self.track
