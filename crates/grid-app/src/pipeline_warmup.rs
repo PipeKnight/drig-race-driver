@@ -193,6 +193,10 @@ impl WarmSpecimens {
 #[derive(Component)]
 pub struct WarmSpecimen;
 
+/// Advances the phase after this frame's ornament and shadow selection.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AdvanceWarmup;
+
 #[derive(Resource, Default)]
 pub struct Warmup {
     phase: Phase,
@@ -282,7 +286,9 @@ pub fn install(app: &mut App, show_menu: bool) {
     app.insert_resource(counters).init_resource::<WarmSpecimens>().insert_resource(Warmup { show_menu, ..default() }).add_systems(
         PostUpdate,
         (
-            step.after(crate::ornament_lod::select).before(VisibilitySystems::VisibilityPropagate),
+            step.in_set(AdvanceWarmup)
+                .after(crate::ornament_lod::select)
+                .before(VisibilitySystems::VisibilityPropagate),
             // Before the light cascades and frusta are built for active cameras.
             cover_cameras.before(bevy::transform::TransformSystems::Propagate),
         ),

@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1491](log/F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
 | [F1490](log/F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
 | [F1489](log/F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
 | [F1488](log/F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1434](log/F1434.md) | 2026-12-13 | Row 286: the island focus freeze (B24EF0) runs in every race |
 | [F1433](log/F1433.md) | 2026-12-13 | AI braking-table grip 0x9AD500 ported; Porsche 911 solo weakness traced to an oversteer weave |
 | [F1432](log/F1432.md) | 2026-12-13 | Row 332: the original's countdown hold and the held-rev body roll |
-| [F1431](log/F1431.md) | 2026-12-13 | grid-tools CPU-time test no longer flakes under load; the original's standing tremble and Drift GP results scene captured |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
