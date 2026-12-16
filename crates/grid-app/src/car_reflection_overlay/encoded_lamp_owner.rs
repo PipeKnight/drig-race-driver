@@ -275,7 +275,10 @@ fn initialize(
         "lamp merge",
         &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (image(), image())),
     );
-    let pipeline = |name: &'static str, format, layout: &BindGroupLayoutDescriptor, samples,
+    let resolve_targets = || {
+        vec![Some(ColorTargetState { format: MAIN, blend: None, write_mask: ColorWrites::ALL })]
+    };
+    let pipeline = |name: &'static str, targets, layout: &BindGroupLayoutDescriptor, samples,
                     shader_defs: Vec<ShaderDefVal>, depth_stencil| {
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(name.into()),
@@ -289,11 +292,7 @@ fn initialize(
                 shader: SHADER,
                 entry_point: Some(name.into()),
                 shader_defs,
-                targets: vec![Some(ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
+                targets,
             }),
             multisample: MultisampleState { count: samples, ..default() },
             depth_stencil,
@@ -330,21 +329,15 @@ fn initialize(
         );
         let seed = pipeline(
             "seed_samples",
-            CODE,
+            seed_targets(),
             &seed_layout,
             2,
             vec!["GRID_LAMP_SEED_SAMPLES".into()],
-            Some(DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::Always),
-                stencil: default(),
-                bias: default(),
-            }),
+            Some(seed_depth(true)),
         );
         let merge = pipeline(
             "merge_samples",
-            MAIN,
+            resolve_targets(),
             &merge_layout,
             1,
             vec!["GRID_LAMP_RESOLVE_SAMPLES".into()],
@@ -357,8 +350,8 @@ fn initialize(
     };
     println!("lamp_replay_trace transfer initialized");
     commands.insert_resource(Transfer {
-        seed: pipeline("seed", CODE, &seed_layout, 1, vec![], None),
-        merge: pipeline("merge", MAIN, &merge_layout, 1, vec![], None),
+        seed: pipeline("seed", seed_targets(), &seed_layout, 1, vec![], Some(seed_depth(false))),
+        merge: pipeline("merge", resolve_targets(), &merge_layout, 1, vec![], None),
         samples,
         seed_layout,
         merge_layout,
@@ -371,6 +364,27 @@ fn initialize(
         backing_reported: AtomicBool::new(false),
         windscreens_reported: AtomicBool::new(false),
     });
+}
+
+// Seed and cover draws share a render pass. The seed initializes RGB10A2
+// while the coverage mask stays clear until the first actual cover draw.
+fn seed_targets() -> Vec<Option<ColorTargetState>> {
+    vec![
+        Some(ColorTargetState { format: CODE, blend: None, write_mask: ColorWrites::ALL }),
+        Some(ColorTargetState { format: MASK, blend: None, write_mask: ColorWrites::empty() }),
+    ]
+}
+
+// Only the multisampled seed initializes private depth lanes. A single-sample
+// seed must leave scene depth untouched for the subsequent ordered draws.
+fn seed_depth(lanes: bool) -> DepthStencilState {
+    DepthStencilState {
+        format: DEPTH,
+        depth_write_enabled: Some(lanes),
+        depth_compare: Some(CompareFunction::Always),
+        stencil: default(),
+        bias: default(),
+    }
 }
 
 fn encoded_descriptor(
@@ -931,6 +945,19 @@ fn draw_transfer(pass: &mut bevy::render::render_phase::TrackedRenderPass, rect:
     pass.draw(0..3, 0..1);
 }
 
+// A fused seed shares the pass with ordered draws. Only the transfer
+// uses the projected rectangle. Restore the full target for the geometry.
+fn draw_seed(
+    pass: &mut bevy::render::render_phase::TrackedRenderPass,
+    rect: Option<IRect>,
+    extent: Extent3d,
+) {
+    draw_transfer(pass, rect);
+    if rect.is_some() {
+        pass.set_scissor_rect(0, 0, extent.width, extent.height);
+    }
+}
+
 fn transfer(
     ctx: &mut RenderContext,
     label: &'static str,
@@ -1234,71 +1261,56 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                     let mut destination = targets.depth_copy.as_image_copy();
                     destination.aspect = TextureAspect::DepthOnly;
                     ctx.command_encoder().copy_texture_to_texture(source, destination, extent);
-                    {
-                        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-                            label: Some(if backing.is_some() {
-                                "lamp seed from opaque colour and depth lanes"
-                            } else {
-                                "lamp seed RGB10 and depth lanes"
-                            }),
-                            color_attachments: &[Some(attachment(&targets.code, true))],
-                            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                                view: &targets.depth_lanes,
-                                depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }),
-                                stencil_ops: None,
-                            }),
-                            ..default()
-                        });
-                        if let Some(prepared) = &backing {
-                            pass.set_render_pipeline(prepared.seed);
-                            pass.set_bind_group(0, &prepared.seed_group, &[]);
-                            if !gpu.backing_reported.swap(true, Ordering::Relaxed) {
-                                println!("lamp_opaque_backing samples=2 independent_depth=true centre_verified_in_shader=true");
-                            }
-                        } else {
-                            pass.set_render_pipeline(seed);
-                            pass.set_bind_group(0, bindings, &[]);
-                        }
-                        draw_transfer(&mut pass, rect);
-                    }
                     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                         label: Some("lamp ordered cover lanes"),
                         color_attachments: &[
-                            Some(attachment(&targets.code, false)),
+                            Some(attachment(&targets.code, true)),
                             Some(attachment(&targets.mask, true)),
                         ],
                         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                             view: &targets.depth_lanes,
-                            depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                            depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Discard }),
                             stencil_ops: None,
                         }),
                         ..default()
                     });
+                    if let Some(prepared) = &backing {
+                        pass.set_render_pipeline(prepared.seed);
+                        pass.set_bind_group(0, &prepared.seed_group, &[]);
+                        if !gpu.backing_reported.swap(true, Ordering::Relaxed) {
+                            println!("lamp_opaque_backing samples=2 independent_depth=true centre_verified_in_shader=true");
+                        }
+                    } else {
+                        pass.set_render_pipeline(seed);
+                        pass.set_bind_group(0, bindings, &[]);
+                    }
+                    draw_seed(&mut pass, rect, extent);
                     if let Err(error) = phase.render(&mut pass, input.world, input.view_entity) {
                         gpu.failed.store(true, Ordering::Relaxed);
                         error!("lamp sample lane replay failed: {error:?}");
                         return true;
                     }
-                } else {
-                    transfer(
-                        ctx,
-                        "lamp seed RGB10A2",
-                        seed,
-                        &seed_group,
-                        attachment(&scratch.code, true),
-                        rect,
-                    );
                 }
                 let result = {
+                    // With sample lanes the resolve reads their colour and mask.
+                    // The centre pass contributes only depth in that case.
+                    let mut code = attachment(&scratch.code, true);
+                    let mut mask = attachment(&scratch.mask, true);
+                    if sampled.is_some() {
+                        code.ops.store = StoreOp::Discard;
+                        mask.ops.store = StoreOp::Discard;
+                    }
                     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                         label: Some("lamp encoded cover span"),
-                        color_attachments: &[
-                            Some(attachment(&scratch.code, sampled.is_some())),
-                            Some(attachment(&scratch.mask, true)),
-                        ],
+                        color_attachments: &[Some(code), Some(mask)],
                         depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
                         ..default()
                     });
+                    if sampled.is_none() {
+                        pass.set_render_pipeline(seed);
+                        pass.set_bind_group(0, &seed_group, &[]);
+                        draw_seed(&mut pass, rect, extent);
+                    }
                     // Keep the existing centre depth for subsequent stock spans.
                     centre.render(&mut pass, input.world, input.view_entity)
                 };
@@ -1402,5 +1414,22 @@ mod scissor_tests {
             assert_eq!(transfer_rect(rects, full), None);
         }
         assert_eq!(transfer_rect(&[a], full), Some(a));
+    }
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+
+    #[test]
+    fn seed_leaves_coverage_and_scene_depth_for_the_cover_draws() {
+        let targets = seed_targets();
+        let code = targets[0].as_ref().unwrap();
+        let mask = targets[1].as_ref().unwrap();
+        assert_eq!((code.format, code.write_mask), (CODE, ColorWrites::ALL));
+        assert_eq!((mask.format, mask.write_mask), (MASK, ColorWrites::empty()));
+        assert_eq!(seed_depth(false).depth_write_enabled, Some(false));
+        assert_eq!(seed_depth(true).depth_write_enabled, Some(true));
+        assert_eq!(seed_depth(true).depth_compare, Some(CompareFunction::Always));
     }
 }

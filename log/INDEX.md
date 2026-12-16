@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1494](F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 | [F1493](F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
 | [F1492](F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
 | [F1491](F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
