@@ -833,7 +833,20 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // macOS may kill a relocated copy of the signed system shell. Keep
+    // the executable fixture in the test directory but run the installed sh.
+    #[cfg(target_os = "macos")]
+    fn program(dir: &Path, name: &str) -> Option<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Some(path)
+    }
+
     /// A small program the swap can start: this platform's shell, copied.
+    #[cfg(not(target_os = "macos"))]
     fn program(dir: &Path, name: &str) -> Option<PathBuf> {
         let shell = if cfg!(windows) {
             PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\cmd.exe")

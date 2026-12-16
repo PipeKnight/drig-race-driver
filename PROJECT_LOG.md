@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1495](log/F1495.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
 | [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 | [F1493](log/F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
 | [F1492](log/F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1438](log/F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
 | [F1437](log/F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
 | [F1436](log/F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
-| [F1435](log/F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
