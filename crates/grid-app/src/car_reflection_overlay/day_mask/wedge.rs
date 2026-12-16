@@ -316,8 +316,8 @@ fn sun<'a>(
     })
 }
 
-fn uniform(view: &ExtractedView, sun: &Sun) -> Result<[u8; PARAM_BYTES], &'static str> {
-    let view_from_clip = view.clip_from_view.inverse();
+fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4) -> Result<[u8; PARAM_BYTES], &'static str> {
+    let view_from_clip = projection.inverse();
     let world_from_view = view.world_from_view.to_matrix();
     let direction = *sun.light.transform.back();
     let config = &sun.light.cascade_shadow_config;
@@ -422,12 +422,22 @@ pub(super) fn prepare<'a>(
         view,
         expected_sun.ok_or("no unique authored sun")?,
     )?;
+    let projection = view.clip_from_view;
+    #[cfg(target_os = "macos")]
+    let projection = if let Some(jitter) = world.get::<bevy::render::camera::TemporalJitter>(camera) {
+        // Match prepare_view_uniforms. This pass only admits full-viewport views.
+        let mut jittered = projection;
+        jitter.jitter_projection(&mut jittered, Vec2::new(view.viewport.z as f32, view.viewport.w as f32));
+        jittered
+    } else {
+        projection
+    };
     Ok(Ready {
         pipelines,
         cache,
         atlas: sun.atlas,
         signed_casters: sun.signed_casters.unwrap_or(&pipelines.no_signed_casters),
-        params: uniform(view, &sun)?,
+        params: uniform(view, &sun, projection)?,
         authored_near: sun.authored_near,
     })
 }

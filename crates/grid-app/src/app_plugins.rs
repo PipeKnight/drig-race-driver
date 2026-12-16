@@ -202,7 +202,7 @@ pub(crate) fn add_run_plugins(
         // [video] render_height: the 3D view renders at most that many rows
         // and is stretched over the window; Android default auto (480-720
         // rows by the frame time).
-        render_scale::install(app, profile.video_render_height());
+        render_scale::install(app, profile);
         // [video] refresh_pacing: frames paced to an even share of the
         // display's refresh, under Android's fixed cap (refresh_pace.rs).
         refresh_pace::install(app, profile.video_refresh_pacing(), android_cap(profile), profile.video_fps_limit());

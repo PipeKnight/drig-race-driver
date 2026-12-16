@@ -3007,6 +3007,7 @@ name = "grid-app"
 version = "0.1.3"
 dependencies = [
  "bevy",
+ "cc",
  "cpal",
  "grid-formats",
  "grid-tools",

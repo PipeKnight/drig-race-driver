@@ -565,7 +565,7 @@ impl Bounds<'_> {
                 if i & 4 == 0 { min.z } else { max.z },
             );
             let clip = self.clip_from_world * corner.extend(1.0);
-            if clip.w <= 1e-4 {
+            if !clip.is_finite() || clip.w <= 1e-4 {
                 return self.full;
             }
             let ndc = clip.truncate().truncate() / clip.w;
@@ -576,11 +576,12 @@ impl Bounds<'_> {
         if !(lo.is_finite() && hi.is_finite()) {
             return self.full;
         }
+        // A corner grazing the camera plane can saturate the integer cast.
         IRect::new(
-            lo.x.floor() as i32 - RECT_MARGIN,
-            lo.y.floor() as i32 - RECT_MARGIN,
-            hi.x.ceil() as i32 + RECT_MARGIN,
-            hi.y.ceil() as i32 + RECT_MARGIN,
+            (lo.x.floor() as i32).saturating_sub(RECT_MARGIN),
+            (lo.y.floor() as i32).saturating_sub(RECT_MARGIN),
+            (hi.x.ceil() as i32).saturating_add(RECT_MARGIN),
+            (hi.y.ceil() as i32).saturating_add(RECT_MARGIN),
         )
         .intersect(self.full)
     }
@@ -588,6 +589,8 @@ impl Bounds<'_> {
 
 /// Span planning settings, read once.
 struct Tuning {
+    #[cfg(target_os = "macos")]
+    scissor: bool,
     /// Hoist a cover batch into an earlier span past batches that cannot touch its pixels.
     merge: bool,
     /// Draw a cover batch through the stock (linear) path when its screen rectangle is smaller
@@ -606,6 +609,8 @@ fn tuning() -> &'static Tuning {
     TUNING.get_or_init(|| {
         let var = |name| crate::dev::var(name).ok();
         let tuning = Tuning {
+            #[cfg(target_os = "macos")]
+            scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
             merge: var("GRID_LAMP_SPAN_MERGE").as_deref() != Some("0"),
             small_px: var("GRID_LAMP_SMALL_PX").and_then(|v| v.parse().ok()).unwrap_or(SMALL_PX),
             ab_period: var("GRID_LAMP_SPAN_AB").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -911,12 +916,28 @@ fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> 
     }
 }
 
+// Only seed and resolve sample the entire attachment. Both must use
+// exactly the same conservative union. Geometry, masks, clears and the
+// centre depth writes keep their original coverage and order.
+fn transfer_rect(rects: &[IRect], full: IRect) -> Option<IRect> {
+    let area = rects.iter().copied().fold(IRect::EMPTY, join).intersect(full);
+    (!area.is_empty() && area != full).then_some(area)
+}
+
+fn draw_transfer(pass: &mut bevy::render::render_phase::TrackedRenderPass, rect: Option<IRect>) {
+    if let Some(r) = rect {
+        pass.set_scissor_rect(r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32);
+    }
+    pass.draw(0..3, 0..1);
+}
+
 fn transfer(
     ctx: &mut RenderContext,
     label: &'static str,
     pipeline: &RenderPipeline,
     bind_group: &BindGroup,
     target: RenderPassColorAttachment<'_>,
+    rect: Option<IRect>,
 ) {
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some(label),
@@ -925,7 +946,7 @@ fn transfer(
     });
     pass.set_render_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    draw_transfer(&mut pass, rect);
 }
 
 fn scratch_texture(
@@ -1155,6 +1176,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             {
                 return None;
             }
+            // Retain the optical cover and decal passes. For scaled MetalFX
+            // views reuse scene colour instead of replaying opaque geometry.
+            #[cfg(target_os = "macos")]
+            if crate::spatial::uses_scene_sample(input.world, input.view_entity) {
+                return None;
+            }
             opaque_backing::prepare(backing_state, &input, sample.backing.as_ref()?, pipelines,
                                     ctx.render_device(), extent, targets, &spans)
         });
@@ -1165,6 +1192,13 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         backing = None;
     }
 
+    // Reuse the bounds already validated for span merging. Never trim
+    // independent opaque backing or native views.
+    #[cfg(target_os = "macos")]
+    let clip = tuning().scissor && bounds.merge && backing.is_none()
+        && crate::spatial::uses_scene_sample(input.world, input.view_entity);
+    #[cfg(not(target_os = "macos"))]
+    let clip = false;
     // Commit point for the main attachments; the backing only writes scratch.
     for span in spans {
         let result = match span {
@@ -1187,7 +1221,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 }
                 result
             }
-            Span::Cover { centre, lanes, .. } => {
+            Span::Cover { centre, lanes, rects } => {
+                let rect = if clip { transfer_rect(&rects, bounds.full) } else { None };
+                if rect.is_some() {
+                    static FIRST: std::sync::Once = std::sync::Once::new();
+                    FIRST.call_once(|| println!("lamp_scissor active=true"));
+                }
                 let sampled = lanes.as_ref().zip(sample_bindings.as_ref());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
                     let mut source = input.depth.texture.as_image_copy();
@@ -1220,7 +1259,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                             pass.set_render_pipeline(seed);
                             pass.set_bind_group(0, bindings, &[]);
                         }
-                        pass.draw(0..3, 0..1);
+                        draw_transfer(&mut pass, rect);
                     }
                     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                         label: Some("lamp ordered cover lanes"),
@@ -1247,6 +1286,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         seed,
                         &seed_group,
                         attachment(&scratch.code, true),
+                        rect,
                     );
                 }
                 let result = {
@@ -1272,7 +1312,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         } else {
                             ("lamp merge decoded", merge, &merge_group)
                         };
-                    transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment());
+                    transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment(), rect);
                     if let Some(prepared) = &backing
                         && sampled.is_some()
                     {
@@ -1318,4 +1358,49 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         );
     }
     true
+}
+
+#[cfg(test)]
+mod scissor_tests {
+    use super::*;
+
+    #[test]
+    fn union_includes_separated_batches_and_clamps_to_odd_targets() {
+        let full = IRect::new(0, 0, 1512, 945);
+        let a = IRect::new(-8, 201, 60, 350);
+        let b = IRect::new(850, 300, 1031, 960);
+        assert_eq!(transfer_rect(&[a, IRect::EMPTY, b], full), Some(IRect::new(0, 201, 1031, 945)));
+    }
+
+    #[test]
+    fn missing_box_or_corner_behind_camera_covers_the_view() {
+        let entity = MainEntity::from(Entity::PLACEHOLDER);
+        let mut covers = Covers::default();
+        let full = IRect::new(0, 0, 1512, 945);
+        let project = |covers: &Covers| Bounds {
+            covers,
+            clip_from_world: Mat4::perspective_rh(1.0, 1.6, 0.1, 100.0),
+            size: Vec2::new(1512., 945.),
+            full,
+            merge: true,
+            small: 0,
+        }.rect(entity);
+        assert_eq!(project(&covers), full);
+        covers.bounds.insert(entity, (Vec3::splat(-1.), Vec3::ONE));
+        assert_eq!(project(&covers), full);
+        covers.bounds.insert(entity, (Vec3::new(-1., -1., -5.), Vec3::new(1., 1., -4.)));
+        let visible = project(&covers);
+        assert!(visible.contains(IVec2::new(756, 472)));
+        assert_eq!(transfer_rect(&[visible], full), Some(visible));
+    }
+
+    #[test]
+    fn unknown_or_empty_coverage_never_sets_a_zero_scissor() {
+        let full = IRect::new(0, 0, 1512, 945);
+        let a = IRect::new(20, 10, 80, 31);
+        for rects in [&[][..], &[IRect::EMPTY], &[a, full], &[IRect::new(5, 946, 30, 980)]] {
+            assert_eq!(transfer_rect(rects, full), None);
+        }
+        assert_eq!(transfer_rect(&[a], full), Some(a));
+    }
 }

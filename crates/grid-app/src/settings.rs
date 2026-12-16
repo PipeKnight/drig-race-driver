@@ -584,6 +584,13 @@ fn android_data_dir() -> Option<PathBuf> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetalFx {
+    Off,
+    Spatial,
+    Temporal,
+}
+
 /// Values from the settings files. `None` keeps the built-in default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -734,6 +741,8 @@ pub struct Settings {
     pub update_last_check: Option<u64>,
     /// `[video] render_height`: `auto`, `native` or rows (render_scale.rs).
     pub render_height: Option<crate::render_scale::RenderHeight>,
+    /// MetalFX for a scaled macOS view. Unset uses Spatial on HiDPI.
+    pub metalfx: Option<MetalFx>,
     /// `[video] render_height_version`: [`RENDER_HEIGHT_VERSION`] once the
     /// Video screen saved the height.
     pub render_height_version: Option<u32>,
@@ -1192,6 +1201,14 @@ impl Settings {
                         parse_size(value)
                             .ok_or_else(|| at("`resolution` is WIDTHxHEIGHT, e.g. 1920x1080".into()))?,
                     )
+                }
+                ("video", "metalfx") => {
+                    self.metalfx = Some(match value.to_ascii_lowercase().as_str() {
+                        "temporal" => MetalFx::Temporal,
+                        "spatial" | "on" | "true" | "1" | "yes" => MetalFx::Spatial,
+                        "off" | "false" | "0" | "no" => MetalFx::Off,
+                        _ => return Err(at("metalfx needs spatial, temporal, on or off".into())),
+                    });
                 }
                 ("video", "render_height") => {
                     self.render_height = Some(crate::render_scale::RenderHeight::parse(value).map_err(at)?)
@@ -2617,6 +2634,20 @@ window = fullscreen
 resolution = 1280x720
 ", "--resolution 1920x1080");
         assert_eq!(s.window_resolution, Some((1920, 1080)));
+    }
+
+    #[test]
+    fn spatial_preference_is_optional_and_independent_of_height() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.metalfx, None);
+        settings.apply("[video]\nmetalfx = off\nrender_height = 945", Path::new(".")).unwrap();
+        assert_eq!(settings.metalfx, Some(MetalFx::Off));
+        settings.apply("[video]\nmetalfx = on", Path::new(".")).unwrap();
+        assert_eq!(settings.metalfx, Some(MetalFx::Spatial));
+        settings.apply("[video]\nmetalfx = Temporal", Path::new(".")).unwrap();
+        assert_eq!(settings.metalfx, Some(MetalFx::Temporal));
+        assert!(settings.apply("[video]\nmetalfx = unknown", Path::new(".")).is_err());
+        assert_eq!(settings.render_height, Some(crate::render_scale::RenderHeight::Rows(945)));
     }
 
     #[test]
