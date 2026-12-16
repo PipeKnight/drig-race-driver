@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1485](log/F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
 | [F1484](log/F1484.md) | 2026-12-15 | PC Settings hub with Display page |
 | [F1483](log/F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
 | [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1428](log/F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 | [F1427](log/F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 | [F1426](log/F1426.md) | 2026-12-13 | Row 282: tree cards draw sharpened alpha to coverage |
-| [F1425](log/F1425.md) | 2026-12-13 | Row 185 caliper debris |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

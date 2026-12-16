@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1485](F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
 | [F1484](F1484.md) | 2026-12-15 | PC Settings hub with Display page |
 | [F1483](F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
 | [F1482](F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
