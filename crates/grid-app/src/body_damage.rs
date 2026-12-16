@@ -307,6 +307,53 @@ mod tests {
     }
 
     #[test]
+    fn saved_frames_follow_dents_and_reset_in_the_same_vertex_layout() {
+        use crate::car_reflection_overlay::{lamp_linear_trial::{SAVED_NORMAL, discard_unused_pod_basis}, paint_normal::AXES};
+        use crate::mesh_stream::{VertexLayout, pack_vertices};
+        use crate::track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT};
+
+        let packed = |mesh: &Mesh| {
+            let mut bytes = Vec::new();
+            pack_vertices(mesh, 0..mesh.count_vertices(), &mut bytes);
+            bytes
+        };
+        let mut source = sheet();
+        let count = source.count_vertices();
+        source.insert_attribute(SAVED_NORMAL, vec![[0., 1., 0.]; count]);
+        source.insert_attribute(SOURCE_TANGENT, vec![[1., 0., 0.]; count]);
+        source.insert_attribute(SOURCE_BINORMAL, vec![[0., 0., 1.]; count]);
+        let mut unused = source.clone();
+        discard_unused_pod_basis(&mut unused, None);
+        assert_eq!(packed(&unused), packed(&sheet()));
+
+        let dent = field(&[[0.01, -0.01, 0.02]; 36], true);
+        let rest = field(&[[0.; 3]; 36], false);
+        for axis in AXES {
+            let mut source = source.clone();
+            source.insert_attribute(axis, vec![[0., 1., 0., 1.]; count]);
+            let mut paint_only = source.clone();
+            discard_unused_pod_basis(&mut paint_only, None);
+            assert!(!paint_only.contains_attribute(SAVED_NORMAL));
+            for shared in [SOURCE_TANGENT, SOURCE_BINORMAL, axis] {
+                assert_eq!(paint_only.attribute(shared), source.attribute(shared));
+            }
+
+            let dents = Dents::default();
+            let whole = project(&source, Mat4::IDENTITY, &dent).unwrap();
+            let changed = dents.project(&source, Mat4::IDENTITY, &dent, Some(&source)).unwrap();
+            assert!(changed.moved);
+            let current = changed.mesh.unwrap();
+            assert_eq!(VertexLayout::of(&current), VertexLayout::of(&source));
+            assert_eq!(packed(&current), packed(&whole));
+            for attr in [SAVED_NORMAL, SOURCE_TANGENT, SOURCE_BINORMAL, axis] {
+                assert!(current.attribute(attr).unwrap().get_bytes().iter().all(|&b| b == 0));
+            }
+            let reset = dents.project(&source, Mat4::IDENTITY, &rest, Some(&current)).unwrap();
+            assert_eq!(packed(&reset.mesh.unwrap()), packed(&source));
+        }
+    }
+
+    #[test]
     fn dents_have_the_bits_of_a_whole_projection() {
         let source = sheet();
         let bind = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4), Vec3::new(0.05, -0.1, 0.02));

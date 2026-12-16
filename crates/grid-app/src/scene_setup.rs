@@ -951,9 +951,7 @@ pub(crate) fn setup(
             } else if let Some(map) = controls.low_general_diffuse() {
                 general(map)[1].clone()
             } else {
-                k.checked_sub(1).and_then(|opponent| {
-                    reflection_low_liveries.get(opponent)?.get(texture?).cloned()
-                })
+                reflection_low_liveries.get(k).and_then(|bank| bank.get(texture?)).cloned()
             };
             Some((handle.id(), car_reflection_overlay::Response {
                 controls, glass, ordinary_source: controls.ordinary_source_finish(role),

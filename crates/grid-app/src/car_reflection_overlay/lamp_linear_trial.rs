@@ -46,7 +46,7 @@ const SHARED_LIGHT: Handle<Image> = uuid_handle!("3f6c2b8e-9d41-4a7f-b2e5-0c8d7a
 /// Texels of [`SHARED_LIGHT`]: four light rows, the fog colour row and the fog range row.
 const SHARED_LIGHT_TEXELS: u32 = 24;
 const CUTOFF: f32 = (127.0_f32 / 255.0).next_up();
-const SAVED_NORMAL: MeshVertexAttribute =
+pub(crate) const SAVED_NORMAL: MeshVertexAttribute =
     MeshVertexAttribute::new("LampSavedNormal", 0x4c50_4e4d, VertexFormat::Float32x3);
 const LAMP_BASIS: &str = "GRID_LAMP_SAVED_BASIS";
 
@@ -141,7 +141,9 @@ pub(crate) struct Source {
 pub(crate) fn discard_unused_pod_basis(mesh: &mut Mesh, source: Option<&Source>) {
     if source.is_none_or(|source| source.normal.is_none())
         && mesh.remove_attribute(SAVED_NORMAL).is_some()
+        && !super::paint_normal::AXES.iter().any(|axis| mesh.contains_attribute(*axis))
     {
+        // Paint uses the same two axes with its own tier-specific normal.
         mesh.remove_attribute(SOURCE_TANGENT);
         mesh.remove_attribute(SOURCE_BINORMAL);
     }

@@ -319,6 +319,7 @@ pub fn apply(
     model: &CarModel,
     car: &mut super::Car,
     number: Number,
+    origin: Option<&mut crate::car_load::LiveryOrigin>,
 ) -> Result<(), Box<dyn Error>> {
     let key = format!(
         "{}{}",
@@ -349,11 +350,14 @@ pub fn apply(
         glyphs.len(),
         result.len()
     );
+    if let Some(origin) = origin {
+        origin.record_number(&key, &car.textures, number, &result);
+    }
     car.textures.insert(key, result);
     Ok(())
 }
 
-fn prepared(
+pub(crate) fn prepared(
     root: &Path,
     model: &CarModel,
     dds: &[u8],
@@ -373,72 +377,53 @@ pub fn apply_source(
     field: &super::Field,
     car: &mut super::Car,
     manual: Option<Number>,
+    origins: &mut [Option<crate::car_load::LiveryOrigin>],
 ) -> Result<(), Box<dyn Error>> {
+    if origins.len() != car.liveries.len() + 1 {
+        return Err("race number livery origins missing".into());
+    }
     let schema = super::read(&root.join("database/schema.bin"))?;
     let data = super::read(&root.join("database/database.bin"))?;
     let numbers = grid_formats::livery_numbers::read(&schema, &data)?;
-    let model = &field.models[0];
-    let file = format!("{}_00", model.stem());
-    let player = match manual {
-        Some(n) => Some(n),
-        None => grid_formats::livery_numbers::select(&numbers, &file)?,
-    };
     let mut staged = Vec::new();
-    if let Some(number) = player {
-        let key = format!(
-            "{}{}",
-            if car.track { "car0/" } else { "" },
-            model.texture("main")
-        );
-        let original = car
-            .textures
-            .get(&key)
-            .ok_or("player number body base absent")?;
-        staged.push((
-            None,
-            key,
-            prepared(root, model, original, number)?,
-            number,
-            file,
-        ));
-    }
-    for (i, bank) in car.liveries.iter().enumerate() {
-        let car_index = i + 1;
+    for (car_index, bank) in std::iter::once(&car.textures).chain(&car.liveries).enumerate() {
         let m = *field
             .car_model
             .get(car_index)
-            .ok_or("opponent number model mapping absent")?;
-        let model = field.models.get(m).ok_or("opponent number model absent")?;
-        let index = car_index % super::livery_count(root, model).max(1);
-        let file = format!("{}_{index:02}", model.stem());
-        let key = format!("{}{}", super::model_prefix(m), model.texture("main"));
-        let original = bank
-            .get(&key)
-            .ok_or("opponent number body base absent; player fallback forbidden")?;
-        if let Some(number) = grid_formats::livery_numbers::select(&numbers, &file)? {
-            staged.push((
-                Some(i),
-                key,
-                prepared(root, model, original, number)?,
-                number,
-                file,
-            ));
+            .ok_or("race number model mapping absent")?;
+        let model = field.models.get(m).ok_or("race number model absent")?;
+        let prefix = if car.track { super::model_prefix(m) } else { String::new() };
+        let key = format!("{prefix}{}", model.texture("main"));
+        // Never allow a missing opponent base to inherit another car's number.
+        if car_index != 0 && !bank.contains_key(&key) {
+            return Err("opponent number body base absent; player fallback forbidden".into());
         }
+        let file = origins[car_index].as_ref()
+            .and_then(|origin| origin.design(&key, bank))
+            .map(|index| format!("{}_{index:02}", model.stem()));
+        let number = match (car_index, manual, file.as_deref()) {
+            (0, Some(number), _) => number,
+            (_, _, Some(file)) => {
+                let Some(number) = grid_formats::livery_numbers::select(&numbers, file)? else { continue };
+                number
+            }
+            _ => continue,
+        };
+        let original = bank.get(&key).ok_or("race number body base absent")?;
+        staged.push((car_index, key, prepared(root, model, original, number)?, number, file));
     }
-    for (bank, key, dds, number, file) in staged {
+    for (index, key, dds, number, file) in staged {
+        let file = file.as_deref().unwrap_or("custom");
         println!(
-            "car_race_number car={} value={number} livery={file} key={key:?} bytes={} selection=source-database layout=authored-equal-width source_uv=true upload=shared-helper",
-            bank.map_or(0, |i| i + 1),
-            dds.len()
+            "car_race_number car={index} value={number} livery={file} key={key:?} bytes={} selection={} layout=authored-equal-width source_uv=true upload=shared-helper",
+            dds.len(),
+            if index == 0 && manual.is_some() { "manual" } else { "source-database" }
         );
-        match bank {
-            None => {
-                car.textures.insert(key, dds);
-            }
-            Some(i) => {
-                car.liveries[i].insert(key, dds);
-            }
+        let bank = if index == 0 { &mut car.textures } else { &mut car.liveries[index - 1] };
+        if let Some(origin) = &mut origins[index] {
+            origin.record_number(&key, bank, number, &dds);
         }
+        bank.insert(key, dds);
     }
     Ok(())
 }
@@ -550,23 +535,10 @@ mod tests {
         assert!(stamped[0] < authored[0]);
         assert_eq!(stamped[3], 255);
     }
-    #[test]
-    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
-    fn source_banks_are_independent_and_a_late_failure_publishes_nothing() {
-        let root = std::path::PathBuf::from(
-            std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
-        );
-        let key = "car0/lac_main.tga".to_owned();
-        let field = super::super::Field {
-            models: vec![CarModel::new("lac").unwrap()],
-            car_model: vec![0, 0],
-        };
-        let mut car = super::super::Car {
+    fn field_car(textures: BTreeMap<String, Vec<u8>>) -> crate::Car {
+        crate::Car {
             parts: Vec::new(),
-            textures: BTreeMap::from([
-                (key.clone(), plain(128)),
-                ("sentinel".to_owned(), vec![1, 2, 3]),
-            ]),
+            textures,
             bindings: BTreeMap::new(),
             decal_materials: Default::default(),
             object_glass_materials: Default::default(),
@@ -586,20 +558,91 @@ mod tests {
             reflections: Default::default(),
             piece_skins: Default::default(),
             lamp_associations: Default::default(),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn source_banks_are_independent_and_a_late_failure_publishes_nothing() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
+        );
+        let key = "car0/lac_main.tga".to_owned();
+        let field = crate::Field {
+            models: vec![CarModel::new("lac").unwrap()],
+            car_model: vec![0, 0],
         };
+        let mut car = field_car(BTreeMap::from([
+            (key.clone(), plain(128)),
+            ("sentinel".to_owned(), vec![1, 2, 3]),
+        ]));
         let before = car.textures.clone();
         let banks_before = car.liveries.clone();
-        assert!(apply_source(&root, &field, &mut car, None).is_err());
+        let mut origins = [0, 1].map(|index| {
+            crate::car_load::LiveryOrigin::installed(&root, &field.models[0], Some(0), index, &before)
+        });
+        assert!(apply_source(&root, &field, &mut car, None, &mut origins).is_err());
         assert_eq!(car.textures, before);
         assert_eq!(car.liveries, banks_before);
         car.liveries[0].insert(key.clone(), before[&key].clone());
         car.liveries[0].insert("sentinel".to_owned(), vec![4, 5, 6]);
-        apply_source(&root, &field, &mut car, None).unwrap();
+        apply_source(&root, &field, &mut car, None, &mut origins).unwrap();
         assert_ne!(car.textures[&key], before[&key]);
         assert_ne!(car.liveries[0][&key], before[&key]);
         assert_ne!(car.textures[&key], car.liveries[0][&key]);
         assert_eq!(car.textures["sentinel"], [1, 2, 3]);
         assert_eq!(car.liveries[0]["sentinel"], [4, 5, 6]);
+    }
+
+    #[test]
+    #[ignore = "requires the installed model, livery, number and decal banks"]
+    fn reflected_designs_follow_car_indices_and_keep_custom_art() {
+        use crate::car_load::{LiveryOrigin, load_livery, low_livery_banks, low_lod, model_prefix};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let field = crate::Field {
+            models: vec![CarModel::new("lac").unwrap(), CarModel::new("nsx").unwrap()],
+            car_model: vec![0, 1, 1, 1],
+        };
+        let player = &field.models[0];
+        let rival = &field.models[1];
+        let mut car = field_car(load_livery(&root, player, 0, 1).unwrap());
+        car.liveries = [3, 1, 1].map(|n| load_livery(&root, rival, 1, n).unwrap()).into();
+        let mut origins = vec![LiveryOrigin::installed(&root, player, Some(0), 1, &car.textures)];
+        for (i, n) in [3, 1, 1].into_iter().enumerate() {
+            origins.push(LiveryOrigin::installed(&root, rival, Some(1), n, &car.liveries[i]));
+        }
+        for (m, model) in field.models.iter().enumerate() {
+            let prefix = model_prefix(m);
+            let bindings = BTreeMap::from([(format!("{prefix}Wheel"), model.texture("wheel_tm"))]);
+            let lod = low_lod(&root, model, bevy::prelude::Mat4::IDENTITY, &prefix, &bindings);
+            assert!(!lod.parts.is_empty());
+            car.low_lods.push(lod);
+        }
+        let key = "car1/nsx_main.tga";
+        car.liveries[2].get_mut(key).unwrap()[128] ^= 1;
+        let team = car.liveries[2].clone();
+        let stock = low_livery_banks(&root, &car, &field, &origins, true);
+        assert_eq!(stock.len(), 4);
+        let dry = low_livery_banks(&root, &car, &field, &origins, false);
+        assert!(dry[0].is_empty() && !dry[1].contains_key("car1/nsx_cabin.tga"));
+        assert!(stock[1].contains_key("car1/nsx_cabin.tga"));
+        apply_source(&root, &field, &mut car, None, &mut origins).unwrap();
+        let stamped = low_livery_banks(&root, &car, &field, &origins, true);
+        for (k, number) in ["25", "23", "16"].into_iter().enumerate() {
+            let m = field.car_model[k];
+            let model = &field.models[m];
+            let body = format!("{}{}", model_prefix(m), model.texture("main"));
+            let expected = prepared(&root, model, &stock[k][&body], Number::parse(number).unwrap()).unwrap();
+            assert!(stamped[k][&body] == expected);
+        }
+        assert!(car.liveries[2] == team && !stamped[3].contains_key(key));
+        assert!(stamped[3]["car1/nsx_wheel_tm.tga"] == stock[3]["car1/nsx_wheel_tm.tga"]);
+        car.liveries[0].get_mut(key).unwrap()[128] ^= 1;
+        origins[0].as_mut().unwrap().exclude_overrides(&["car0/lac_wheel_tm.tga".to_owned()].into());
+        origins[2] = None;
+        let edited = low_livery_banks(&root, &car, &field, &origins, true);
+        assert!(!edited[0].contains_key("car0/lac_wheel_tm.tga"));
+        assert!(!edited[1].contains_key(key) && edited[2].is_empty() && edited[3] == stamped[3]);
     }
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

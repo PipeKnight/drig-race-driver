@@ -438,6 +438,7 @@ pub(crate) fn specialize_cheap(
 }
 
 #[derive(AsBindGroup, Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 #[bind_group_data(CheapProgram)]
 pub(crate) struct MappedLight {
     #[uniform(100, visibility(fragment))]
@@ -675,8 +676,16 @@ impl Bindings {
     }
 }
 
+/// One base may feed several source shaders. Register each mapped material
+/// once, when it is created, rather than once per placement.
 #[derive(Resource, Default)]
-pub(crate) struct NightEmissionCopies(BTreeMap<AssetId<StandardMaterial>, Handle<MappedMaterial>>);
+pub(crate) struct NightEmissionCopies(Vec<(AssetId<StandardMaterial>, Handle<MappedMaterial>)>);
+
+impl NightEmissionCopies {
+    fn register(&mut self, source: AssetId<StandardMaterial>, copy: &Handle<MappedMaterial>) {
+        self.0.push((source, copy.clone()));
+    }
+}
 
 /// Base description used by the original ornament shadow proxy during fades.
 #[derive(Component)]
@@ -1042,7 +1051,10 @@ pub(crate) fn attach(
             && owner.is_some() && route_ornament.is_none() && !extension.glass
             && extension.light.night.w == 0. && extension.ao.is_some()
             && matches!(base.alpha_mode, AlphaMode::Mask(_));
-        let handle = handles.entry((material.0.id(), selected, cheap.is_some())).or_insert_with(|| {
+        // The base owns the diffuse image, not the source shader's specular
+        // mask, emission, or lighting constants.
+        let key = (material.0.id(), source.0.as_str(), selected, cheap.is_some());
+        let handle = handles.entry(key).or_insert_with(|| {
             let mut base = base.clone();
             let is_night_emissive = extension.light.night.w > 0.5;
             if extension.glass {
@@ -1083,7 +1095,7 @@ pub(crate) fn attach(
             let extension = MappedExtension { light: extension, shared_timeline: shared.supported };
             let handle = mapped.add(MappedMaterial { base, extension });
             if is_night_emissive && shared_night.is_none() {
-                night.0.insert(material.0.id(), handle.clone());
+                night.register(material.0.id(), &handle);
             }
             handle
         });
@@ -1119,8 +1131,8 @@ fn sync_night_emission(
     copies: Res<NightEmissionCopies>,
     mut materials: ResMut<Assets<MappedMaterial>>,
 ) {
-    for (&original, copy) in &copies.0 {
-        let (Some(source), Some(target)) = (sources.get(original), materials.get(copy)) else {
+    for (original, copy) in &copies.0 {
+        let (Some(source), Some(target)) = (sources.get(*original), materials.get(copy)) else {
             continue;
         };
         if source.emissive != target.base.emissive
@@ -1128,6 +1140,49 @@ fn sync_night_emission(
         {
             target.base.emissive = source.emissive;
         }
+    }
+}
+
+#[test]
+fn night_updates_reach_each_mask_sharing_a_base() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let mut sources = Assets::<StandardMaterial>::default();
+    let mut materials = Assets::<MappedMaterial>::default();
+    let mut images = Assets::<Image>::default();
+    let source = sources.add(StandardMaterial::default());
+    let mut copies = NightEmissionCopies::default();
+    let mut make_copy = || {
+        let mask = images.add(Image::default());
+        let copy = materials.add(MappedMaterial {
+            base: sources.get(&source).unwrap().clone(),
+            extension: MappedExtension {
+                light: MappedLight { specular: Some(mask.clone()), ..default() },
+                shared_timeline: false,
+            },
+        });
+        (copy, mask)
+    };
+    let variants = [make_copy(), make_copy()];
+    let (unrelated, _) = make_copy();
+    for (copy, _) in &variants {
+        copies.register(source.id(), copy);
+    }
+    let initial = materials.get(&unrelated).unwrap().base.emissive;
+    world.insert_resource(sources);
+    world.insert_resource(materials);
+    world.insert_resource(copies);
+    for colour in [LinearRgba::rgb(3., 1., 0.25), initial] {
+        world.resource_mut::<Assets<StandardMaterial>>().get_mut(&source).unwrap().emissive = colour;
+        world.run_system_once(sync_night_emission).unwrap();
+        let materials = world.resource::<Assets<MappedMaterial>>();
+        for (copy, mask) in &variants {
+            let material = materials.get(copy).unwrap();
+            assert_eq!(material.base.emissive, colour);
+            assert_eq!(material.extension.light.specular.as_ref(), Some(mask));
+        }
+        assert_eq!(materials.get(&unrelated).unwrap().base.emissive, initial);
     }
 }
 

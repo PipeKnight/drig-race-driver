@@ -696,7 +696,7 @@ impl Masks {
         root: &std::path::Path,
         car: &crate::Car,
         field: &crate::Field,
-        livery_origins: &[crate::car_load::LiveryOrigin],
+        livery_origins: &[Option<crate::car_load::LiveryOrigin>],
     ) -> Self {
         let raw = |dds: &[u8]| crate::body_occlusion::derive_with(dds, |p| p);
         let packed = match crate::body_occlusion::prepare_with(car, field, raw) {
@@ -706,22 +706,11 @@ impl Masks {
                 Default::default()
             }
         };
-        let low_liveries = livery_origins.iter().enumerate().map(|(i, origin)| {
-            let model = field.car_model[i + 1];
-            if car.low_lods.get(model).is_none_or(|lod| lod.parts.is_empty()) {
-                return Default::default();
-            }
-            origin.low_diffuse(root, &field.models[model], model, &car.liveries[i])
-                .unwrap_or_else(|error| {
-                    eprintln!("source_vehicle_diffuse low_livery_unavailable car={}: {error}", i + 1);
-                    Default::default()
-                })
-        }).collect();
         Self {
             body: packed,
             normals: paint_normal::Banks::prepare(root, field),
             general: Self::prepare_general(root, car, field),
-            low_liveries,
+            low_liveries: crate::car_load::low_livery_banks(root, car, field, livery_origins, false),
         }
     }
 
@@ -802,8 +791,8 @@ impl Masks {
                 ).ok()?;
                 let info = &image.texture_descriptor;
                 println!(
-                    "source_vehicle_diffuse low_livery car={} key={key} format={:?} mips={} extent={:?}",
-                    i + 1, info.format, info.mip_level_count, info.size
+                    "source_vehicle_diffuse low_livery car={i} key={key} format={:?} mips={} extent={:?}",
+                    info.format, info.mip_level_count, info.size
                 );
                 Some((key, images.add(image)))
             }).collect()

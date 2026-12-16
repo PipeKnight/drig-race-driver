@@ -426,25 +426,37 @@ pub(crate) fn load_livery(
     Ok(out)
 }
 
-/// Source of the opponent's diffuse atlases before any dynamic compositing.
+/// One car's installed design before team art, overrides or race numbers.
+/// A custom package has no database identity, even in a numbered folder.
 pub(crate) struct LiveryOrigin {
     index: usize,
     diffuse: BTreeMap<String, [u8; 32]>,
+    numbered: Option<(grid_formats::car_decals::Number, [u8; 32])>,
 }
 
 impl LiveryOrigin {
-    pub(crate) fn capture(
+    pub(crate) fn installed(
+        root: &Path,
         model: &CarModel,
-        namespace: usize,
+        namespace: Option<usize>,
         index: usize,
         high: &BTreeMap<String, Vec<u8>>,
-    ) -> Self {
-        let diffuse = ["main", "wheel_tm"].into_iter().filter_map(|suffix| {
-            let key = format!("{}{}", model_prefix(namespace), model.texture(suffix));
+    ) -> Option<Self> {
+        let path = root.join(model.livery(index));
+        if !path.is_file() || grid_formats::game_fs::overlay().is_some_and(|mods| mods.lookup(&path).is_some()) {
+            return None;
+        }
+        let prefix = namespace.map(model_prefix).unwrap_or_default();
+        Some(Self::capture(model, &prefix, index, high))
+    }
+
+    fn capture(model: &CarModel, prefix: &str, index: usize, high: &BTreeMap<String, Vec<u8>>) -> Self {
+        let diffuse = ["main", "wheel_tm", "cabin"].into_iter().filter_map(|suffix| {
+            let key = format!("{prefix}{}", model.texture(suffix));
             let dds = high.get(&key)?;
             Some((key, grid_tools::private_parameters::sha256(dds)))
         }).collect();
-        Self { index, diffuse }
+        Self { index, diffuse, numbered: None }
     }
 
     fn still_shipped(&self, key: &str, high: &BTreeMap<String, Vec<u8>>) -> bool {
@@ -453,32 +465,93 @@ impl LiveryOrigin {
         })
     }
 
-    /// Keep a generated team livery or race number on the high input for now.
-    /// Only substitute stock low art where the corresponding high art is intact.
+    pub(crate) fn design(&self, key: &str, high: &BTreeMap<String, Vec<u8>>) -> Option<usize> {
+        self.still_shipped(key, high).then_some(self.index)
+    }
+
+    pub(crate) fn exclude_overrides(&mut self, keys: &std::collections::BTreeSet<String>) {
+        self.diffuse.retain(|key, _| !keys.contains(key));
+    }
+
+    /// Remember a composite only if it was made from this exact shipped body.
+    pub(crate) fn record_number(
+        &mut self,
+        key: &str,
+        high: &BTreeMap<String, Vec<u8>>,
+        number: grid_formats::car_decals::Number,
+        composed: &[u8],
+    ) {
+        self.numbered = self.still_shipped(key, high)
+            .then(|| (number, grid_tools::private_parameters::sha256(composed)));
+    }
+
+    /// Reapply a known number on this car's own low body. A later edit to
+    /// any atlas invalidates substitution for just that atlas.
     pub(crate) fn low_diffuse(
         &self,
         root: &Path,
         model: &CarModel,
         namespace: usize,
         high: &BTreeMap<String, Vec<u8>>,
+        include_cabin: bool,
     ) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
         let prefix = model_prefix(namespace);
+        let body = format!("{prefix}{}", model.texture("main"));
+        let cabin = format!("{prefix}{}", model.texture("cabin"));
+        let number = self.numbered.and_then(|(number, expected)| {
+            (grid_tools::private_parameters::sha256(high.get(&body)?) == expected).then_some(number)
+        });
         let names: Vec<_> = self.diffuse.keys()
-            .filter(|key| self.still_shipped(key, high))
+            .filter(|key| include_cabin || **key != cabin)
+            .filter(|key| (number.is_some() && **key == body) || self.still_shipped(key, high))
             .filter_map(|key| key.strip_prefix(&prefix).map(str::as_bytes))
             .collect();
         let path = grid_formats::game_fs::lod_sibling(&model.livery(self.index))
-            .ok_or("opponent livery has no low package path")?;
+            .ok_or("livery has no low package path")?;
         if names.is_empty() || !grid_formats::game_fs::is_file(root.join(&path)) {
             return Ok(BTreeMap::new());
         }
         let bytes = read(&root.join(path))?;
         let tree = pssg::read_tree(&bytes)?;
-        texture::read_named(&tree, &names)?.into_iter().map(|texture| {
-            let id = std::str::from_utf8(texture.id)?;
-            Ok((format!("{prefix}{id}"), texture.validated_dds().0))
-        }).collect()
+        let mut low = BTreeMap::new();
+        for texture in texture::read_named(&tree, &names)? {
+            let key = format!("{prefix}{}", std::str::from_utf8(texture.id)?);
+            let mut dds = texture.validated_dds().0;
+            if key == body && let Some(n) = number {
+                match crate::car_numbers::prepared(root, model, &dds, n) {
+                    Ok(stamped) => dds = stamped,
+                    Err(error) => {
+                        eprintln!("source_vehicle_diffuse low_number_unavailable key={key}: {error}");
+                        continue;
+                    }
+                }
+            }
+            low.insert(key, dds);
+        }
+        Ok(low)
     }
+}
+
+/// Return one slot per driving car, even for custom liveries and missing
+/// low tiers. The field can contain several designs of a single model.
+pub(crate) fn low_livery_banks(
+    root: &Path,
+    car: &Car,
+    field: &Field,
+    origins: &[Option<LiveryOrigin>],
+    planar: bool,
+) -> Vec<BTreeMap<String, Vec<u8>>> {
+    std::iter::once(&car.textures).chain(&car.liveries).enumerate().map(|(i, high)| {
+        let Some(Some(origin)) = origins.get(i) else { return BTreeMap::new() };
+        let Some(&m) = field.car_model.get(i) else { return BTreeMap::new() };
+        if (i == 0 && !planar) || car.low_lods.get(m).is_none_or(|lod| lod.parts.is_empty()) {
+            return BTreeMap::new();
+        }
+        origin.low_diffuse(root, &field.models[m], m, high, planar).unwrap_or_else(|error| {
+            eprintln!("source_vehicle_diffuse low_livery_unavailable car={i}: {error}");
+            BTreeMap::new()
+        })
+    }).collect()
 }
 
 #[cfg(test)]
@@ -488,7 +561,7 @@ fn low_livery_does_not_replace_composited_high_art() {
     let body = format!("{}{}", model_prefix(1), model.texture("main"));
     let wheel = format!("{}{}", model_prefix(1), model.texture("wheel_tm"));
     let mut high = BTreeMap::from([(body.clone(), vec![1]), (wheel.clone(), vec![2])]);
-    let origin = LiveryOrigin::capture(&model, 1, 0, &high);
+    let origin = LiveryOrigin::capture(&model, &model_prefix(1), 0, &high);
     assert!(origin.still_shipped(&body, &high));
     high.insert(body.clone(), vec![3]);
     assert!(!origin.still_shipped(&body, &high));
@@ -507,17 +580,17 @@ fn low_livery_selects_installed_model_and_livery() {
     for (stem, namespace, index) in [("lac", 0, 1), ("bmw", 1, 2)] {
         let model = CarModel::new(stem).unwrap();
         let mut high = load_livery(&root, &model, namespace, index).unwrap();
-        let origin = LiveryOrigin::capture(&model, namespace, index, &high);
+        let origin = LiveryOrigin::installed(&root, &model, Some(namespace), index, &high).unwrap();
         let body = format!("{}{}", model_prefix(namespace), model.texture("main"));
         let wheel = format!("{}{}", model_prefix(namespace), model.texture("wheel_tm"));
-        let low = origin.low_diffuse(&root, &model, namespace, &high).unwrap();
+        let low = origin.low_diffuse(&root, &model, namespace, &high, false).unwrap();
         assert_eq!(low.len(), 2);
         assert!(atlas(&low, &body) < atlas(&high, &body));
         assert!(atlas(&low, &wheel) < atlas(&high, &wheel));
         let stock_body = high.get_mut(&body).unwrap();
         let last = stock_body.last_mut().unwrap();
         *last ^= 1;
-        let composited = origin.low_diffuse(&root, &model, namespace, &high).unwrap();
+        let composited = origin.low_diffuse(&root, &model, namespace, &high, false).unwrap();
         assert!(!composited.contains_key(&body));
         assert_eq!(composited[&wheel], low[&wheel]);
     }

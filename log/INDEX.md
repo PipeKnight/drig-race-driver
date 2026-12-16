@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1490](F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
 | [F1489](F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
 | [F1488](F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
 | [F1487](F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |

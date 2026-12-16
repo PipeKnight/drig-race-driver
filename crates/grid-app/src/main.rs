@@ -1542,7 +1542,8 @@ fn scene_app(
     if start_view && !track {
         return Err("start view requires a track scene".into());
     }
-    let mut livery_origins = Vec::new();
+    // Same indices as Field::car_model, including a slot for a custom player.
+    let mut livery_origins = vec![None];
     let (mut car, route_cloth) = if collision {
         let _memory_tag = mem_report::enter(mem_report::Tag::Track);
         (
@@ -1746,7 +1747,7 @@ fn scene_app(
                 let model = &field.models[m];
                 let index = opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery));
                 let high = load_livery(&root, model, m, index)?;
-                livery_origins.push(car_load::LiveryOrigin::capture(model, m, index, &high));
+                livery_origins.push(car_load::LiveryOrigin::installed(&root, model, Some(m), index, &high));
                 car.liveries.push(high);
             }
             println!(
@@ -1786,6 +1787,11 @@ fn scene_app(
             None
         })
     });
+    if !use_hero && (reference || !car.track) {
+        livery_origins[0] = car_load::LiveryOrigin::installed(
+            &root, &player_car, car.track.then_some(0), player_livery, &car.textures,
+        );
+    }
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     // Whether the player wears the team's user livery: the original carries
@@ -1848,12 +1854,18 @@ fn scene_app(
         geometry_ray::describe_texture_usage(&car, &applied);
         Some(applied)
     } else { None };
+    if user_livery {
+        livery_origins[0] = None;
+    }
+    if let Some(keys) = &texture_override_keys && let Some(origin) = &mut livery_origins[0] {
+        origin.exclude_overrides(keys);
+    }
     if graphics.source_race_numbers || graphics.player_race_number.is_some() {
         if !graphics.enhanced() { return Err("race-number pilot requires enhanced graphics".into()); }
         if graphics.source_race_numbers {
-            car_numbers::apply_source(&root, &field, &mut car, graphics.player_race_number)?;
+            car_numbers::apply_source(&root, &field, &mut car, graphics.player_race_number, &mut livery_origins)?;
         } else if let Some(number) = graphics.player_race_number {
-            car_numbers::apply(&root, &player_car, &mut car, number)?;
+            car_numbers::apply(&root, &player_car, &mut car, number, livery_origins[0].as_mut())?;
         }
     }
     #[cfg(feature = "paint-specular")]

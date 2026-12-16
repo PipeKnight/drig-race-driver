@@ -73,6 +73,18 @@ pub(crate) fn retain(
 }
 
 pub(crate) fn clear_dented_basis(mesh: &mut Mesh) {
+    // The optics shader falls back to the current geometric normal only
+    // when the entire mapped vector vanishes. Clearing the saved normal
+    // alone leaves both tangent contributions on the undeformed surface.
+    // Keep the attributes in place so streaming and reset use one layout.
+    let saved = super::lamp_linear_trial::SAVED_NORMAL;
+    if mesh.contains_attribute(saved) {
+        for axis in [saved, SOURCE_TANGENT, SOURCE_BINORMAL] {
+            if let Some(VertexAttributeValues::Float32x3(v)) = mesh.attribute_mut(axis) {
+                v.fill([0.; 3]);
+            }
+        }
+    }
     for axis in AXES {
         if let Some(VertexAttributeValues::Float32x4(normals)) = mesh.attribute_mut(axis) {
             normals.fill([0.; 4]);
