@@ -374,4 +374,4 @@ The banner and the screenshots in `docs/assets/` belong to this project: the ban
 
 ## Disclaimer
 
-This is pure 100% AI slop. I didn't made this by hand at all, it's all thanks to AI agents and I, pipeknight, take ZERO credit or responsibility of this port being unstable. It will run shitty, that's a guarantee. All I did is spent couple of sleepless night testing and pointing out the issues. Oh, yeah, and spent some pocket change on Claude sub ofc. Please be aware of it and feel free to fork this repo or use it as a reference in your future ports. Thank you and have a nice day!
+This is AI-assisted slop. I, pipeknight, decide what to build and direct the AI agents that write the code. I spend my sleepless nights testing builds and reporting bugs for the agents to fix. Oh, yeah, and I spend some pocket change on a Claude subscription, ofc. I take ZERO responsibility for this port being unstable. It'll run like shit, that's a guarantee. Feel free to fork this repo or use it as a reference for your future ports. Thank you and have a nice day!
