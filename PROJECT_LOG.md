@@ -201,6 +201,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1487](log/F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |
 | [F1486](log/F1486.md) | 2026-12-16 | Account for C drive use with a whole-volume survey |
 | [F1485](log/F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
 | [F1484](log/F1484.md) | 2026-12-15 | PC Settings hub with Display page |
@@ -260,7 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1430](log/F1430.md) | 2026-12-13 | Cockpit camera at a standstill, original against port (row 160) |
 | [F1429](log/F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
 | [F1428](log/F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
-| [F1427](log/F1427.md) | 2026-12-13 | Intro start states and restart formation draws (rows 260, 279) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
