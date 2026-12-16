@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1489](F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
+| [F1488](F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
 | [F1487](F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |
 | [F1486](F1486.md) | 2026-12-16 | Account for C drive use with a whole-volume survey |
 | [F1485](F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |

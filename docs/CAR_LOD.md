@@ -1,6 +1,6 @@
 # Car LOD selection and car shadow casters
 
-How the original picks a level of detail for each car and which cars draw into the shadow maps. Static analysis of the unpacked executable (`grid_re.py dis|xrefs|decompile`, master Ghidra project read-only) plus the shipped data. No runtime trace was taken. [O] means read in code or data, [I] means interpreted.
+How the original picks a level of detail for each car and which cars draw into the shadow maps. The selection analysis uses the unpacked executable (`grid_re.py dis|xrefs|decompile`, master Ghidra project read-only) plus the shipped data. The motion-palette check below uses retained draw records. [O] means observed, [I] means interpreted.
 
 ## Data
 
@@ -33,6 +33,37 @@ How the original picks a level of detail for each car and which cars draw into t
 BMW and 911 low files have the same level 2..5 layout (level 5 is `main_body` only). `x1_exhaust_*_emmitter` dummies also sit in the low file. No level 6 or 7 meshes and no impostor exist. A request beyond the coarsest level hides the car (below).
 
 [O] In the observed warm race load (docs/REFERENCE_DEPENDENCIES.md) the player car (lac) read `_highLOD`, `_lowLOD`, `_gen_high`, `_gen_low` and the high livery. The opponent BMW read only `_lowLOD`, `_gen_low` and low liveries. [I] Opponents normally own only levels 2..5, so their finest level is 2. The capture came from a warm process, so this is not proven for every mode (replays, FE).
+
+### Checking wheel motion across levels
+
+[O] A census of the 44 high and 44 low banks found 264 matrix palettes.
+Count named `wheel`, `tyre` and `disc` joints by corner, independently of
+the shader names. All 44 cars have 12 such joints at each of LOD0–2.
+At LOD3 five still have 12 and 39 have eight (no separate tyre). At
+LOD4 all 44 have four (wheel only); at LOD5 all have zero. The counts
+describe the banks; they do not prove which level a camera selected.
+
+[O] The joint IDs in the [motion pass](TREAD_NORMAL_DETAIL.md#le-mans-daylight-at-260957-kmh)
+and the palette length together give one candidate each for the retained
+Lacetti LOD1 and Supra LOD0, 1 and 2 groups. They give **two** candidates
+for the 32-entry group in Shibuya: NSX and Supra LOD4 both use wheel
+IDs 18, 19, 22 and 23. The eight other slots carry ID 1000 and zero weight.
+Across the two adjacent frames ending at Present 93826116:
+
+- In model coordinates, 27/32 joint origins are within 1 mm of the NSX
+  bind positions on all four uploads, versus 0/32 for the Supra. The
+  five exceptions are the four wheels and the right front bumper.
+- The draws have 106 and 248 triangles. NSX LOD4 has both counts
+  (headlight pod and tyre wall); Supra LOD4 has neither.
+- Palette entry zero is about 25 mm from the model origin. Inverting
+  the model inverse uploaded at c0 instead recovers the next c226
+  translation within 0.035 mm. The independent 58-entry Supra LOD1
+  group agrees within 0.037 mm.
+
+[I] The 32-entry group fits the NSX. The agreement identifies the more
+likely bank, not the player or the geometry of every fragment. A test
+that assumes joint zero is always the body origin, or picks the first
+bank with the right number of joints, can misidentify both pose and car.
 
 ## Selection, per frame (0x9F42A0)
 

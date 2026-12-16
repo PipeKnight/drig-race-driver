@@ -201,6 +201,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1489](log/F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
+| [F1488](log/F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
 | [F1487](log/F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |
 | [F1486](log/F1486.md) | 2026-12-16 | Account for C drive use with a whole-volume survey |
 | [F1485](log/F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
@@ -259,8 +261,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1432](log/F1432.md) | 2026-12-13 | Row 332: the original's countdown hold and the held-rev body roll |
 | [F1431](log/F1431.md) | 2026-12-13 | grid-tools CPU-time test no longer flakes under load; the original's standing tremble and Drift GP results scene captured |
 | [F1430](log/F1430.md) | 2026-12-13 | Cockpit camera at a standstill, original against port (row 160) |
-| [F1429](log/F1429.md) | 2026-12-13 | push_main merges one-sided backlog row edits |
-| [F1428](log/F1428.md) | 2026-12-13 | push_main resolves add-only FIDELITY_BACKLOG row conflicts (row 351) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

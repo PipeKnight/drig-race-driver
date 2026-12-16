@@ -533,20 +533,578 @@ the actual pre-Type2 vehicle response against a lit road. This is a
 geometric qualification of the control, separate from the lamp-cookie
 sample and the rendered result.
 
+The combined05 midnight check uses this same static pose, camera and
+lighting switch at both exterior LODs. Both pairs use the original
+reflection setting, Enhanced and Type2. The table gives mean absolute
+RGB changes **between the two port settings** before Type2, scaled
+to 0–255. Each LOD has its own projected masks.
+
+| Region | LOD0 | LOD1 |
+|---|---:|---:|
+| Sidewall / tread | 19.31 / 12.35 | 17.62 / 9.98 |
+| Rim / disc | 65.23 / 19.66 | 67.57 / 25.52 |
+| Body paint | 28.12 | 28.26 |
+| Exhaust outer / lip / liner | 39.06 / 84.19 / 54.00 | 48.69 / 53.42 / 21.29 |
+| Inner arch / painted edge | 1.34 / 65.26 | 0.00 / 18.05 |
+| Road control | 31.33 | 31.33 |
+
+All 2,288 road sites change at each LOD. At LOD1 the 48 inner arch
+sites do not change before Type2, but all change at merge and final
+(2.85 mean absolute RGB8 change). A final image difference alone
+would misidentify that region as a direct lighting response. The
+daylight reference does not supply a matched midnight measurement.
+
 #### Le Mans daylight at 260.957 km/h
 
 The [F1269 frame](../log/F1269.md) supplies the original 1280×1024
 presented image and its Day, pre-Type2 RGB10 and Type2 merge stores.
-For comparing a vehicle in the colour scene, use the actual colour
-pass's skin palette, not the model matrix used to join the shadow pass
-to telemetry. The two origins differ by **2.0126 m** on this frame.
+For comparing a vehicle in the colour scene, use its current skin
+palette. The matrix previously called the “shadow” pose is the previous
+model in the motion pass. Its origin differs by **2.0126 m** on this frame.
 The corrected pose and the same **52°** vertical projection line up the
 car and the background. The port's upright camera omits **0.0306°** of
 source roll. The camera's world transform is unchanged; its eye bearing
 from the colour-body rear is **40.899°**. The previously reported
-**58.920°** is relative to the shadow c226 origin.
+**58.920°** is relative to the previous c226 origin.
 
-The trace joins 18 shadow and colour draws by the bound position and
+The offset follows a frame boundary in this trace. Over 24 consecutive
+Presents, the same indexed body draw supplies 23 adjacent comparisons.
+The c12 body transform matches the **next** frame's c226 in 23/23 pairs
+and its own frame's c226 in 0/23 (all 16 values at apitrace print
+precision). At `Present 50484004`, colour upload `50479008` matches
+history upload `50485142` before `Present 50492552`. The draw target
+for all 24 of these first body submissions is the FP16 surface that
+feeds Swig input 1 in the selected frame. In 23/23 pairs c222 also
+matches the previous view-projection matrix, while c4 and the c12
+body match the current colour frame. This does not measure shadow lag.
+
+The **260.956771 km/h** reference is the telemetry joined to the
+previous model. Convert a logged physics pose to a model pose with
+`physics_pose * model_offset` before measuring displacement. The two
+samples marked guide tick 4009 then lie **3.24 mm** from the previous
+and **2.90 mm** from the colour transform, respectively. The second
+sample reads **260.476811 km/h** with **4.871°** of sideslip. Neither
+guide tick nor speed alone identifies the displayed pose. Across the
+23 pairs, the next sample's median distance to c12 is **2.16 mm**,
+against **2.042 m** for the current one. The closest retained moving
+port frame within 0.1 km/h of the requested speed is still **1.092 m**
+away and differs by **5.879°** in heading. Keep the aligned static
+palette for surface comparisons.
+
+**Continuous motion control.** The headless run `11/near` uses recorded
+controls with changes to steering and throttle, starting from the grid.
+It reaches tick 4356 with four contacts. Using physical translation
+rounded to 1 mm and the vehicle's published basis, the model origin is
+10.91 mm from c12. Speed is 260.47016 km/h and heading error is +0.00962°.
+At the previous model station the speed error is +0.02179 km/h. The
+eight-station comparison interpolates along the colour body's forward
+axis, not by frame number. It gives a local heading slope of +0.180°/m
+against +0.199°/m and mean absolute errors of 15 mm lateral, 0.063°
+heading, 0.138° sideslip and 0.137 km/h. Including same-tick chassis
+motion as in `camera::drawn_frame` predicts 10.70 mm and +0.0134° for
+the centre sample. This is a pose estimate, not a new rendered match.
+
+The first rendered control (`lacetti-moving-window01`) **failed** the
+trajectory check. All 4,372 input commands agree after expanding held
+values. The first different velocity is at 1127 (0.0000512 m/s
+laterally); by 4290 the positions differ by 5.83 m. The first reported
+body contacts occur at 4291, with speed falling from 261.83 to
+248.35 km/h. The contact therefore cannot explain the original drift.
+At 4356 the displayed model misses by 10.16 m and travels at
+228.11 km/h. All 19 images have the requested camera and time, but
+none qualifies for the material comparison. This result is specific
+to the diagnostic run, not the phased static comparison below.
+
+The separate BP01 control (`lacetti-moving-window02`) changed the
+impact response: on tick 4291 the damage RNG advanced and two damage
+levels became nonzero. All 4,352 observed poses and velocities, all 19
+frame registrations and all 19 PNGs nevertheless matched window01.
+This rules out the missing impact parameters for this discrepancy.
+It does not imply that disabling damage is generally equivalent.
+
+The short 1,145-tick control repeats all the measured player poses and
+velocities. The CLI's applied grip at all four wheels changes from 1.25
+to 1.1891304 at completed tick 1127. The first difference in vehicle
+velocity occurs at 1127, wheel angular speed at 1128, and wheel angle
+at 1132. Brake temperatures agree on all 32 ticks (1104–1135). This
+timing motivates a test of the race manager's inputs. The app updates
+the reference pilot before pacing, whereas the CLI paces the field
+before updating any driver. A human player has no reference pilot;
+the soak harness likewise passes `None` even for its chaos autopilot.
+Build 02 did not record the app's applied grip.
+
+**Ordering intervention.** Advancing the reference pilot before pacing
+in the CLI, just for tick 1127, reproduces the first velocity difference
+and changes applied front grip from 1.189130425 to 1.189541340. The
+continuous early-pilot run matches 19/19 wheel records and all observed
+player positions within the precision of the millimetre-rounded TSV.
+Its first velocity check still fails: 4,350/4,352 observed vectors match
+the vehicle export. The exceptions at 4291 and 4292 coincide with
+three and four reported body contacts. The app reports 68.985228 and
+68.491585 m/s, while the vehicle export gives 72.733793 and 69.133969.
+
+The app's `Runtime::velocity()` reads physical-body words at `+0x220`.
+The extra field export reads vehicle words at `+0x15c0`. A second
+observer read both vectors at the same completed step. Both cars'
+field, extra and pacing files remained byte-identical to their
+respective uninstrumented runs, for both orders. Of 4,372 ticks, the
+two exports differ only for the early-pilot player's car at 4291 and
+4292. The other car and both manager-first cars have no such differences.
+The physical vectors agree with both application logs on **4,352/4,352**
+observations each, comparing all three float32 words including signed
+zero. Twenty held-command ticks have no application observation. This
+explains the two failed comparisons without changing the FX01 result.
+
+The manager-first baseline first differs from the original app on tick
+1127. `Field::tick_with_player` consumes the driver's previous grip
+request and writes the pacing inputs. Calling the reference pilot
+before that step changes which request is consumed. The normal human,
+solo, post-finish and held paths have different contracts: the separate
+post-finish driver is not the reference pilot, a solo car has no field,
+and countdown ticks skip the manager.
+
+The manager-first diagnostic (build 03) ran the same 4,372 commands
+twice. In each run the applied torque and grip matched all 8,744
+car-tick records, and the three physical velocity components matched
+bit for bit at all 4,352 observed ticks. No pose or wheel override
+was used. The closest displayed model is at tick 4356, **10.65 mm**
+from the colour pose, including 10.36 mm of vertical error. Speed
+is 260.47017 km/h, 0.00664 km/h below the sample for that pose.
+The speed error interpolated at the previous model station is
++0.02211 km/h. The heading slope over eight stations is +0.17866°/m
+versus +0.19867°/m in the reference. The mean absolute heading and
+slip errors are 0.09667° and 0.18598°.
+
+The fixed and tracking cameras agree at 4356 and differ at the other
+18 ticks from 4344 through 4362. Only 4362 extends beyond the recorded
+camera sequence. The displayed pose, four wheel phases, light, clock
+and other non-view registration fields match in all 19 pairs. Despite
+the identical central camera, 1,123,237 of 1,310,720 final pixels
+change there (RGB8 MAE 4.707, maximum 107). The wheel phases match
+between the runs, not between the prototype and the reference.
+
+Both GPU captures reproduce their respective 19 registered images.
+Day is identical and the adapted gain is **0.990234375** in both.
+Only three pixels differ before Type2, at (897,284), (60,300) and
+(886,303); their largest channel difference is 431 RGB10. The
+velocity field changes at every pixel and Swig changes at 992,301.
+Switching just the velocity field in the CPU five-tap calculation
+reproduces the large contrast change. Switching scene or gain at
+either end changes zero codes over the 126,123 distinct test pixels.
+This attribution applies to these screen regions, not to all pixels.
+
+| Rear rim, mean axial one-pixel luma difference | Before Type2 | Swig | Merge | Final |
+|---|---:|---:|---:|---:|
+| Reference | 26.031 | 16.980 | 10.959 | 10.959 |
+| Fixed view history | 27.977 | 13.920 | 8.912 | 8.912 |
+| Tracking view history | 27.977 | 17.236 | 10.834 | 10.834 |
+
+Final RGB8 MAE against the reference, fixed → tracking, on the same
+screen masks: sidewall 39.903 → 40.004, tread 2.804 → 1.526, rim
+44.128 → 41.743, disc 48.442 → 41.396, body paint 20.897 → 18.042,
+outer exhaust 19.604 → 23.194, lip 16.974 → 12.765, liner 20.562 →
+8.269, inner arch 14.750 → 8.611, painted edge 28.864 → 26.873,
+road 1.463 → 1.344. The sidewall and outer exhaust regress. These
+are moving image errors, not comparisons of corresponding texels.
+
+The CPU estimates for the wheel, paint and road regions differ from
+Swig by at most two RGB10 codes. Expanding to all eleven masks
+exposes one exception, on the exhaust liner at (937,844) with tracking:
+red 388 predicted versus 379 measured. The last tap's alpha distance
+is 0.200250 at a 0.2 fallback threshold. Rounding interpolation to
+seven fractional bits flips that decision but creates three errors
+above two codes in the fixed run. No single tested precision from
+seven through ten bits explains both frames.
+
+Changing only the comparison operand in the captured shader, while
+keeping the equal-valued 0.20 tap weights intact, switches the liner
+from (388,337,299) at 0.199 to (379,330,295) at 0.1995. The latter is
+also the original result at 0.2. The scene, velocity and gain are
+byte-identical across the 12 trials. The 8-bit coordinate estimate
+gives 0.200745, outside the measured interval (0.199,0.1995].
+
+Checking the entire 1280 × 1024 image with that estimate finds 3
+fixed and 84 tracked pixels with errors above two RGB10 codes. At
+all 87, reversing the one decision nearest 0.2 brings the estimate
+within two. Some errors require opposite changes to the threshold:
+the tracked run has both a rejected tap at an estimated 0.199219
+and an accepted one at 0.203125. This rules out a single adjustment
+of the CPU comparison threshold as an explanation.
+
+The replay then exported each of the four actual nonnegative
+float32 distances as 30 bits in RGB10, with the comparison result
+in the two alpha bits. All 10,485,760 decisions agree with the
+exported distance compared to float32 0.2. At (937,844) the last
+distance is 0.19922179. It accepts the sample, giving (379,330,295)
+and reproducing all 12 threshold trials exactly at that pixel.
+
+With the same estimated RGB samples, replacing only the decisions
+changes 3 fixed and 85 tracked tap selections. It removes all 3 and
+84 errors above two codes, with none newly introduced. Maximum absolute
+error is one code fixed and two tracked, both on the entire images
+and in the registered regions. This identifies the branch responsible
+for the large prediction errors in these Vulkan frames; it neither
+determines the hardware sampler's internal precision nor measures the
+original D3D9 motion values.
+
+For a separate motion check, read D32 before and after each of the
+25 matched motion draws. Select pixels whose depth word changes at
+that draw and equals the depth word at the last motion draw. Unproject
+the pixel centre at that depth, undo the submitted current model and
+apply the submitted previous model and view. Compare the resulting
+displacement to the RG16F image consumed by Swig. This avoids treating
+an unrefined CPU tyre or a different surface inside an old mask as the
+writer. It cannot distinguish a later write at exactly equal depth.
+
+With tracking, all **70,689** selected sites are within 0.25 px:
+50,980 paint, 9,674 rim, 5,790 sidewall, 3,471 tread and 774 disc.
+Maximum error is 0.1433 px. Of those sites, 1,840 tread pixels also
+fall inside the original tread mask. The earlier CPU estimate had
+453/1,843 within 0.25 px on a different selection. The new result
+checks the prototype against its own submitted history; it does not
+measure the reference game's velocity attachment.
+
+The fixed-camera control selects exactly the same sites. Matching the
+25 draws by geometry and current and previous transforms removes all
+17,586 apparent ownership differences due to draw order. Only (60,300)
+changes depth in the full image. On the fixed arm 69,918/70,689 pass
+the same 0.25 px test; the maximum error is 0.380 px. At every one
+of the 771 misses the largest error points toward zero in the stored
+vector, with component magnitudes of 320–369.6875 px. In this range
+the horizontal spacing of adjacent half codes at 1280 px is 0.3125 px.
+These are raw errors, before any allowance for output quantization.
+
+In a replay of the fixed draws, replace the two output components
+with ±(0.25 + ¼ step), then ±(0.25 + ¾ step). Both pairs store
+exactly (+0.25, −0.25) at every selected site, consistent with
+truncation toward zero at these inputs. Next store `(vx + 0.25, vx)`
+in the same target. The second component agrees with the original
+horizontal value everywhere. Subtract 0.25 from the first component
+offline and keep the original vertical value. This gives finer spacing
+near −0.25. On the original 771 misses the median shift is 0.27344 px
+and the maximum error falls to 0.13592 px. All 70,689 pass using this
+diagnostic readout (maximum 0.20985 px). Depth, identity and restored
+velocity images match exactly. The original attachment still has the
+coarser values; the diagnostic does not change presentation.
+
+An isolated check of the actual scheduling blocks, using test doubles
+for drivers and the race manager, covers 14 combinations of pilot,
+field and race state. A separate post-finish driver still passes `None`
+to the manager. Its first reset now happens after the manager updates
+the opponent it clones. This ordering difference motivated the in-app
+cooldown check below. The
+held field calls only the opponents' start-throttle path.
+
+In the one-lap Donington control the autopilot finished on tick 6249
+and ran for another 51 ticks. The separate replay through player
+inputs ended wrecked on tick 2639. All 2,390 recorded input changes
+through that tick agree. The 3,592 later control records are absent,
+not disagreements. Pose and velocity first differ at 323 (0.754 mm
+and 0.04709 m/s), with first gear, four wheel contacts and zero body
+contacts on both sides. Gear first differs at 362, body contacts at
+693 and wheel contacts at 694. The control was headless and the replay
+rendered. Neither demonstrates a player handing over at the finish.
+
+#### First split in the Donington command replay
+
+The two `drive_input` rows on each of ticks 322 and 323 are identical
+between runs, including `shift=- hold=0`. The comparison below uses the
+16 ms simulation step, not the differing `wall_seconds` timestamps.
+Acceleration here means the change in speed over that step.
+
+| Tick | Pilot speed (m/s) | Replay speed (m/s) | Pilot acceleration (m/s²) | Replay acceleration (m/s²) |
+|---:|---:|---:|---:|---:|
+| 321 | 9.921259 | 9.921259 | 11.1048 | 11.1048 |
+| 322 | 10.102924 | 10.102924 | 11.3541 | 11.3541 |
+| 323 | 10.335624 | 10.288549 | 14.5437 | 11.6015 |
+| 324 | 10.570576 | 10.477206 | 14.6845 | 11.7911 |
+
+The first velocity difference points within 1.48° of the common
+tick-322 velocity. Its component along that direction is 0.047074 m/s;
+the perpendicular component is 0.001213 m/s. The reported position
+difference agrees with 16 ms times the velocity difference to 1.10 µm
+at printed precision. Both runs first exceed 10 m/s at tick 322.
+One crossing is insufficient to identify a speed threshold.
+
+`drive_assists` records the configuration only. Both report TCS,
+stability and braking on, automatic transmission and keyboard input.
+At 323, all four wheel brakes are zero and the entire `drive_handling_sample`
+record agrees. No per-tick assist activation, torque or grip is available
+in these runs. The slip samples match at 300 and differ at 325, with no
+intermediate sample.
+
+The frozen build `93ce7b09…` distinguishes the two paths before
+`drive_input` is printed. The first unheld tick is 251. With a pilot,
+the race manager receives a driver and the pilot supplies a separate
+gearbox packet. The recorded player path lacks both. Static dispatch
+therefore predicts modes 3 and 4 respectively, even with the same
+displayed gear. This is a distinction between the two experiments,
+not a recorded change of mode at 323. The pair does not isolate a cause.
+See [the channel audit](../log/F1488.md).
+
+#### Isolating the race-start grip factor
+
+The host test replayed all 75 commands from 251 to 325 after a
+250-tick countdown. It varied two inputs independently: whether the
+race manager received a pilot for car zero, and whether the car received
+the pilot's gearbox packet. The commands and the three-car field were
+the same in each test. The pilot and player controls each matched **91/91**
+available pose and velocity samples in the corresponding app recording
+after converting the printed floats back to binary32. The additional
+channels below were measured in the host, not the two old app runs.
+
+| Pilot supplied to manager | Gearbox packet | Start factor | Four wheel scales at 323 | Motion through 325 |
+|---|---|---:|---|---|
+| Yes | AI | 1.25 | all 1.25 | pilot |
+| Yes | player | 1.25 | all 1.25 | pilot |
+| No | AI | 1.25 | all 1.00 | player |
+| No | player | 1.25 | all 1.00 | player |
+| Yes | AI | 1.00 (test override) | all 1.00 | player |
+
+`grid-tools/src/ai_pacing.rs` (`Field::tick`, `grip_factor`) applies
+the start multiplier to the reference car only when it has a driver
+in the manager. The speed test uses **incoming** velocity. At 323 this
+is 10.102923 m/s, above 10 m/s for the first time and within the
+configured 750 m start interval. The requested scales were all 1.00.
+The multiplier raised all four measured wheel grip values by 25%
+(ratio error below 0.000002). The torque scale remained 1.00; torque
+after the gear ratio was 6301.6343 in both cases and first differed
+at 324. All five runs had identical steering history, inactive brake
+and traction intervention flags and zero wheel brakes across the 75
+ticks. Switching the gearbox packet alone changed the gearbox bytes
+from tick 251 but never the trajectory in this interval. Removing only
+the start multiplier reproduced the player trajectory even with the AI
+packet. This accounts for the first split, not every later difference
+in the wrecked run. It does not justify changing player grip.
+
+#### Player-input finish and handoff
+
+The host generated a fresh lap using the ordinary player path for
+both factors. The retained build 03 then ran those recorded inputs
+with rendering enabled, no autopilot and no AI-reference input mode.
+All **5,946** command changes and **5,963** available pose and velocity
+samples through the finish agreed. The app accepted lap 1 at tick
+6231 (94.172264411 s, no missed gate). The input file requested full
+braking, full left lock and the handbrake at 6232. The app instead
+reported brake 0.080000006, steering 0.24000001 and handbrake off.
+It recorded 12 command changes after the finish, covered 19.602 m
+from the line to tick 6255 and completed the script. This confirms
+the visible takeover in this test, not the internal reset fields,
+physical player input, or a full native motion comparison.
+
+The wheel angles can be compared without guessing how many whole turns
+occurred between Presents. The bind rotations of the four sets of rim,
+tyre, disc and hub-caliper joints are identity. In row-vector notation
+form `R_rotor * inverse(R_hub)` from the same colour upload, then extract
+the angle about local X. Across all 24 uploads each rim orientation
+equals the tyre and disc orientations on that corner. Reapplying the
+angle to the hub reproduces every rotor basis within 1.48 × 10⁻⁷ per
+component. This measures **visual rotation modulo 360°**, not native
+angular velocity or temperature.
+
+| Wheel | Original colour, Present 50484004 | Headless `11/near`, tick 4356 | Wrapped difference |
+|---|---:|---:|---:|
+| Rear left | −52.14° | +113.13° | +165.27° |
+| Rear right | −131.27° | +39.16° | +170.42° |
+| Front left | −148.37° | −98.96° | +49.41° |
+| Front right | −150.84° | −165.92° | −15.08° |
+
+The rear-left and front-right errors are 179.65° apart on the circle.
+A common phase shift leaves at least one error ≥89.82°. Even allowing
+the different measured phase increments between ticks 4355 and 4357,
+linear interpolation against this fixed target leaves at least 89.23°.
+Do not treat a small body error as a valid rim or tread comparison.
+
+**What changed when the joints were aligned?** In the retained static
+LOD1 capture, 45 submitted instances matched high-bank indexed positions
+and their model transforms. The 16 tyre submissions use two subdivision
+steps. Reversing the shared-edge index patterns recovers the original
+155 wall and 50 tread triangles from 2,480 and 800. The comparison tests
+the original corners, not the positions of every generated midpoint.
+All 32 rotating instances agree with the four reference angles relative
+to their submitted calipers within 0.000008°. The P99 difference due
+to the camera alone is 0.2134 px over 8,563 section-local vertex samples.
+
+As a static control, projecting the paired model and view histories
+against the RG16F velocity store gives worst residual below 0.003132 px
+on 54,498 body, 6,911 rim, 2,545 sidewall, 1,856 tread and 117 disc
+samples. The model transforms are stationary, but three translation
+words in the view-projection matrix differ by one float32 step. This
+check does not establish moving wheel history.
+
+These are mean absolute RGB differences on a 0–255 scale at Type2 merge,
+before the native HUD. Each row uses the **same screen pixels** in the
+three port controls, intersecting all three projected masks. This is a
+smaller population than the single-pose scores. All controls use the
+same executable, body, camera, clock and livery. The last column changes
+the joint palette as a whole; it does not isolate spin alone.
+
+| Region | Pixels | Rest LOD0 vs native | Rest LOD1 vs native | Aligned LOD1 vs native |
+|---|---:|---:|---:|---:|
+| Sidewall | 536 | 16.47 | 15.75 | 8.32 |
+| Tread | 1,730 | 2.57 | 2.50 | 2.07 |
+| Rim | 5,639 | 48.56 | 47.49 | 22.51 |
+| Disc | 14 | 13.17 | 13.81 | 3.64 |
+| Exhaust outer | 140 | 23.16 | 4.96 | 5.19 |
+| Exhaust lip | 42 | 32.16 | 12.81 | 12.57 |
+| Exhaust liner | 205 | 52.51 | 4.48 | 3.85 |
+| Arch inner | 43 | 1.15 | 1.13 | 0.86 |
+| Arch painted edge | 50 | 20.47 | 4.07 | 3.88 |
+| Body | 111,162 | 5.89 | 5.29 | 5.26 |
+| Road | 2,288 | 1.68 | 1.68 | 1.68 |
+
+The large exhaust differences follow the change of geometry level,
+whereas rim and sidewall depend more on joint alignment. Only 14 disc
+pixels survive the intersection. These projected regions do not prove
+individual fragment ownership or general material accuracy.
+
+In the full aligned rim mask (6,911 pixels), the mean absolute luma
+difference to four immediate neighbours is 29.55 in the native pre-Type2
+store versus 30.96 in the static port. At merge it is 11.95 versus
+17.78. Both wheels separately show the larger drop in the moving
+reference. This measures a difference in local contrast across the post
+chain, not a blur radius. The static control has no wheel motion.
+
+An additional headless replay of the same trace recovered the missing
+intermediate at draw **50482396**. The pre-Type2, merge and final PNGs
+matched the retained three byte for byte. Swig consumes the resolve of
+50482131 and writes the texture read at merge input 0 (50482733).
+In these 8-bit snapshots the 1 px rim measure goes **29.55 → 18.63 →
+11.95 → 11.95** from pre-Type2 through Swig, merge and final. The
+rear wheel alone gives **26.03 → 16.98 → 10.96 → 10.96**. The spoke
+softening is already visible at Swig and grows through merge. Exposure
+and filtering both contribute to this interval; the snapshots do not
+isolate a shutter parameter.
+
+**Motion history matters.** Across the two adjacent presentations ending
+at 50484004 the camera moved 2.035 m while the body moved 2.013 m.
+At 111,723 projected paint sites the median screen displacement with
+both views is 5.81 px; freezing the eye gives 637.05 px. The median
+difference between the predicted Swig offset and the quantized motion
+image is 0.052 px with both views. The fixed-eye driving control tests
+the current pose, not motion-blur parity.
+
+**Register the previous camera by distance.** In a separate projection
+test at 111,710 integer raster centres, the saved frame interval spans
+2.0051 m along the reference forward axis. The CLI advances 1.1529 m
+in the last 16 ms tick. Reusing the exact previous camera with that
+shorter body step predicts a median displacement of **162.34 px**;
+holding the current camera fixed gives **300.06 px**. Interpolating the
+recorded camera position and axes at the prior CLI distance gives
+**3.97 px**, compared with **5.81 px** for the measured original pair.
+The predicted Swig offset then differs from the decoded motion PNG by
+0.97 px at the median. Interpolating screen positions between the two
+preceding real ticks at the original distance reduces that estimate to
+0.43 px. This latter calculation is a sampling diagnostic only: there
+is no rendered frame at fractional tick 4354.262. Neither calculation
+replaces the game's actual velocity texture or the wheel measurements.
+
+At this speed c231–233 list the four sets of rim, tyre and disc joints.
+Their c234–236 scalars range from −0.439812 to −0.439804 across 24
+submissions. Applying the opposite sign as a local X rotation in the
+row-vector current-to-previous transform, with the previous body and
+camera and integer D3D9 raster centres, gives the following results.
+The offset error is measured against the inverse-sRGB decoded **PNG**
+of the FP16 vector target. The last two columns compare predicted
+Swig output with its PNG, using the same source colour and gain.
+
+| Region | Sites | Median offset error (px) | Swig MAE using successive colour poses (RGB8) | Swig MAE using the uploaded scalar (RGB8) |
+|---|---:|---:|---:|---:|
+| Rim | 6,911 | 0.067 | 17.83 | 0.44 |
+| Sidewall | 2,545 | 0.072 | 5.77 | 0.30 |
+| Tread | 1,856 | 0.074 | 0.42 | 0.26 |
+| Disc | 117 | 0.164 | 6.91 | 0.53 |
+
+21 rim sites exceed 1 px of offset error. The geometry test selects
+the nearest projected triangle of the same role. All 21 switch triangles
+for at least one of eight neighbouring samples within ±0.125 px per
+axis. At (649,778) the nearer caliper explains the vector and the rim
+colour is replaced before the sidewall draw. At the other 20 the rim
+colour survives through pre-Type2. Neither the colour evidence nor the
+subpixel sensitivity identifies the exact motion primitive.
+
+At 15 nearly stationary intervals the four coefficients were zero.
+At a previous-model speed of 10.826 km/h, the magnitudes were
+0.15520, 0.18505, 0.36249 and 0.36382 (BL, BR, FL, FR). At the 17
+sampled intervals from 95.78 to 260.96 km/h they were all between
+0.439804 and 0.439820. These observations do not measure physical
+wheel speed. A separate [multi-LOD check](CAR_LOD.md#checking-wheel-motion-across-levels)
+found zeros in the two Jarama call windows and much smaller, nonzero
+values for the 58-entry Shibuya group. Over that adjacent Shibuya pair
+the model moved 37.96 mm; the four rim phases changed by 0.11726–0.11728 rad
+relative to the calipers. The later coefficient divided by the phase
+change was −0.42029 to −0.42028.
+
+**Angular history during acceleration.** The continuous Lacetti sample
+has 57 consecutive submissions, 56 adjacent model joins and 49 intervals
+whose endpoints each map to a unique, consecutive telemetry sample within
+12 mm. The first plateau is at frame 4518 for both front wheels, 4531 for
+rear left and 4534 for rear right. The corresponding previous-model
+speeds are 12.86, 26.65 and 29.77 km/h. A single vehicle-speed switch
+cannot describe this launch.
+
+Let `a` and `b` be the positive magnitudes of consecutive negative
+wheel coefficients. For 65 wheel intervals with both endpoints below
+the plateau, regressing the change of angle relative to the caliper
+divided by twice the recorded world step gives `45.0941 a + 14.9088 b`
+per second. The simpler `60 (0.75 a + 0.25 b)` predicts phase to a
+mean absolute error of **0.00104 rad**, versus 0.03769 using only `b`
+and 0.01259 with equal weights. One explanation is a 1/60 s angular
+offset and two physics steps using the initial spin and an intermediate
+spin near the midpoint. The weights reconstruct a phase interval;
+they are **not** shader weights or a measurement of the wheel's spin.
+
+The Shibuya control uses neither a fitted exposure nor Lacetti timing.
+The [ripple update](STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion)
+on the same pair of Presents implies `(3.897045 − 3.503590) /
+(4 + 10 × 0.5963253) = 0.03949062 s`. With this duration, the
+rounded 60 Hz relation above predicts all four Supra phase changes to
+within **0.00000173 rad**. This is a second car but only one interval
+with an inferred clock.
+
+On the small-increment Lacetti launch the phase can be unwrapped from
+rest. Subtracting `0.43981` from that phase in float32 and taking the
+difference from the original float32 phase reproduces **127/127**
+plateau uploads within 5×10⁻⁸ rad; adding instead matches 126, and
+substituting `0.14π` matches none. Seven neighbouring float32 constants
+fit (0.439809829–0.439810008 rad). At speed the wrapped phases no longer
+identify the absolute turn, so this test does not infer a turn count,
+reverse behaviour or the exact constant used by the original.
+
+The 1×1 exposure PNG
+clips green at 255. A search over half-float gains with the port's
+threshold transfer favours 1.009765625 on 25,236 flat footprints
+outside the masks, with 31 sites off by one RGB8 code. The retained
+D3D9 replay subsequently returned `[0, 1.009765625, 0, 0]` at event
+50482340, confirming the estimate for this replay. The aligned static
+port binds `swig_live` with gain 0.990234375,
+but the median rim displacement there is only 0.012 px. Replacing just
+those vectors by zero changes the reconstructed rim by 0.046 RGB8 MAE.
+
+The apitrace 14.0 stdout stream contains two `PX` records, four
+little-endian binary32 values per pixel, and four `P6` RGB8 records.
+Every component in the 1280×1024 motion record and the exposure record
+round-trips through binary16 bit-exactly. Top-down sRGB conversion of
+motion RGB matches the previous PNG at every pixel. This check cannot
+recover or validate an unclipped value from a saturated PNG component.
+The other replay's RGB8 stores differ at one scene pixel `(944,822)`,
+five blur pixels and two merge pixels. The final images agree exactly.
+Keep the intermediate differences even when the displayed result agrees.
+
+**Replay dependency.** Replaying the player's `drive_input` rows alone
+does not identify the original port trajectory. With the same player
+inputs, two earlier CLI binaries first report the second car following
+and braking at tick 767 in the local window; three later controls and
+the current CLI do so at 763. In the current CLI, changing the other
+car's pedals at 763 changes its velocity immediately, its published
+position at 764, and the player's air density and velocity at 765.
+Replaying the earlier pedal sequence through 770, recomputing steering
+from each preceding state, extends the player velocity match with
+governor02 through 772. This isolates an inter-car effect. Governor02
+did not log its opponent's inputs, and the experiment does not identify
+the exact code change or reproduce the remainder of that drive.
+
+The trace joins 18 motion and colour draws by the bound position and
 index buffers, including byte-identical slices in both passes. Native
 rim, sidewall and tread triangles each have 100% edge-length triplet
 membership in the installed Lacetti LOD1 stream at 20 µm tolerance.
@@ -586,12 +1144,16 @@ A matched GPU capture reproduced the ordinary port PNG byte for byte
 and retained its actual Day RGBA8, pre-Type2 RGB10, Type2 merge
 RGBA16F and screenshot-transfer stores. The pre-Type2 comparison
 measures **28.21 RGB8** on the rim, **17.82** on the sidewall, **0.97**
-on tread, **17.64** on the disc and **2.88** on the road. Day visibility
-red differs by **29.14 / 10.83 / 92.18 / 142.79 / 1.85** codes in those
-same regions. The differences are already present in Day and pre-Type2,
-but their size does not establish a Day sampler bug: this port
-fixture registers the colour palette, while the original Day pass
-draws its own shadow geometry and uses its own light state.
+on tread, **17.64** on the disc and **2.88** on the road. For this
+1280×1024 reference, compare native Day red at `(x, 1023-y)` with
+port red at `(x, y)`. Both RGB10 scenes stay top-down. This corrects
+the saved-order Day comparison in F1277. Of four orientations, reversing
+only the native Day rows gives the least error outside the 11 masks
+for all three static controls. On aligned LOD1 the outside error drops
+from 42.20 to 6.66 codes across 1,184,597 sites. The corresponding
+spatial Day errors on rim, sidewall, tread, disc and road are **20.96 /
+9.73 / 11.35 / 13.14 / 0.00**. These are direct texels, not the filtered
+visibility received by a material. No input or rendered image changed.
 The next step is to register shadow ownership, then trace the
 wheel fragment's inputs on both engines. Evidence and limits:
 [matching run](../log/F1277.md).
