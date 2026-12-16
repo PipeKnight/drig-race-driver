@@ -897,6 +897,15 @@ pub(crate) fn install_driving(
         cap_catch_up(app);
         // Captures step whole ticks and draw the last one as before.
         app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
+        // A/B on the same binary. Only Metal on macOS has been measured.
+        if crate::dev::var("GRID_PRESENT_SMOOTHING").map_or(cfg!(target_os = "macos"), |v| v != "0") {
+            app.add_systems(
+                RunFixedMainLoop,
+                frame_pacing::smooth_presentation
+                    .after(shown_alpha)
+                    .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
+            );
+        }
         frame_pacing::install(app);
     }
     app.insert_resource(driving)

@@ -815,6 +815,8 @@ fn trace_path(
     driving: Option<Res<crate::Driving>>,
     camera: Query<&GlobalTransform, With<crate::ViewerCamera>>,
     frame: Res<bevy::diagnostic::FrameCount>,
+    drawn: Option<Res<crate::frame_pacing::Drawn>>,
+    fixed: Res<Time<Fixed>>,
     time: Res<Time<Real>>,
 ) {
     use std::fmt::Write;
@@ -829,6 +831,9 @@ fn trace_path(
         driving.shown.alpha,
         time.delta_secs_f64() * 1e3
     );
+    if let Some(drawn) = drawn {
+        let _ = write!(line, " present={} raw_alpha={:.4}", drawn.frame, fixed.overstep_fraction());
+    }
     if let Ok(camera) = camera.single() {
         let c = camera.translation();
         let _ = write!(line, " cam={:.4},{:.4},{:.4}", c.x, c.y, c.z);
