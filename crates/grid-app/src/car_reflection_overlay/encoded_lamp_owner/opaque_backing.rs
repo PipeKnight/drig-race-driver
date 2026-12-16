@@ -67,15 +67,10 @@ impl Pipelines {
                 shader: SHADER,
                 entry_point: Some("seed_opaque_backing".into()),
                 shader_defs: vec!["GRID_LAMP_SEED_SAMPLES".into(), "GRID_LAMP_OPAQUE_BACKING".into()],
-                targets: vec![Some(ColorTargetState {
-                    format: super::CODE, blend: None, write_mask: ColorWrites::ALL,
-                })],
+                targets: super::seed_targets(),
             }),
             multisample: MultisampleState { count: 2, ..default() },
-            depth_stencil: Some(DepthStencilState {
-                format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::Always),
-                stencil: default(), bias: default(),
-            }),
+            depth_stencil: Some(super::seed_depth(true)),
             ..default()
         });
         let writes = BlendComponent {
