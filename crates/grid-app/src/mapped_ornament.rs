@@ -39,6 +39,8 @@ pub(crate) type MappedMaterial = ExtendedMaterial<StandardMaterial, MappedExtens
 /// clock no longer re-prepares each material every frame.
 pub(crate) const TIMELINE_LIGHT: Handle<ShaderBuffer> = uuid_handle!("8d0b6b1e-4f0c-4a52-9c39-6c1f6c3b2a71");
 pub(crate) const TIMELINE_BINDING: u32 = 113;
+const NORMAL_SAMPLER_BINDING: u32 = 102;
+const ENVIRONMENT_SAMPLER_BINDING: u32 = 108;
 
 #[derive(Default)]
 pub(crate) struct Maps {
@@ -506,9 +508,22 @@ impl AsBindGroup for MappedExtension {
         force_no_bindless: bool,
     ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
         let mut bindings = self.light.unprepared_bind_group(layout, device, param, force_no_bindless)?;
-        if !timeline_layout_supported(device) {
-            bindings.bindings.0.retain(|(slot, _)| *slot != TIMELINE_BINDING);
-        }
+        // Normal-mapped ornaments do not use environment reflections (read_maps).
+        // Keep the sampler from the texture this material actually uses, in one
+        // fragment slot. The two separate slots exceeded Metal's 16-sampler limit.
+        let reflective = self.light.cube.is_some();
+        debug_assert!(!reflective || self.light.normal.is_none());
+        let timeline = timeline_layout_supported(device);
+        bindings.bindings.0.retain_mut(|(slot, _)| match *slot {
+            NORMAL_SAMPLER_BINDING => !reflective,
+            ENVIRONMENT_SAMPLER_BINDING if reflective => {
+                *slot = NORMAL_SAMPLER_BINDING;
+                true
+            }
+            ENVIRONMENT_SAMPLER_BINDING => false,
+            TIMELINE_BINDING => timeline,
+            _ => true,
+        });
         Ok(bindings)
     }
 
@@ -517,9 +532,11 @@ impl AsBindGroup for MappedExtension {
         force_no_bindless: bool,
     ) -> Vec<BindGroupLayoutEntry> {
         let mut entries = MappedLight::bind_group_layout_entries(device, force_no_bindless);
-        if !timeline_layout_supported(device) {
-            entries.retain(|entry| entry.binding != TIMELINE_BINDING);
-        }
+        let timeline = timeline_layout_supported(device);
+        entries.retain(|entry| {
+            entry.binding != ENVIRONMENT_SAMPLER_BINDING
+                && (entry.binding != TIMELINE_BINDING || timeline)
+        });
         entries
     }
 }

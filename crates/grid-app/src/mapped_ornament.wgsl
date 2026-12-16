@@ -108,13 +108,12 @@ fn timeline_terms() -> Terms {
     return terms;
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normal_map: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var normal_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var normal_or_environment_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var ao_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var ao_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var specular_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var environment_map: texture_cube<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(108) var environment_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var emission_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var emission_sampler: sampler;
 
@@ -142,7 +141,7 @@ fn compose_colour(input: VertexOutput, foreground: vec4<f32>, opacity: f32) -> v
 // Reproduce interpolation of stored display codes on taps within one cube face.
 // The same LOD0 hardware cube remains in use; the seam keeps native hardware filtering.
 fn source_cube_rgb(direction: vec3f) -> vec3f {
-    let ordinary = to_display(textureSampleLevel(environment_map, environment_sampler, direction, 0.).rgb);
+    let ordinary = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, direction, 0.).rgb);
 #ifndef GRID_MAIN_PASS_ENCODED_ENV_FILTER
     return ordinary;
 #else
@@ -173,10 +172,10 @@ fn source_cube_rgb(direction: vec3f) -> vec3f {
     }
     let uv0 = (low + 0.5) * (2. / size) - 1.;
     let uv1 = uv0 + 2. / size;
-    let a = to_display(textureSampleLevel(environment_map, environment_sampler, face + u * uv0.x + v * uv0.y, 0.).rgb);
-    let b = to_display(textureSampleLevel(environment_map, environment_sampler, face + u * uv1.x + v * uv0.y, 0.).rgb);
-    let c = to_display(textureSampleLevel(environment_map, environment_sampler, face + u * uv0.x + v * uv1.y, 0.).rgb);
-    let d = to_display(textureSampleLevel(environment_map, environment_sampler, face + u * uv1.x + v * uv1.y, 0.).rgb);
+    let a = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv0.x + v * uv0.y, 0.).rgb);
+    let b = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv1.x + v * uv0.y, 0.).rgb);
+    let c = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv0.x + v * uv1.y, 0.).rgb);
+    let d = to_display(textureSampleLevel(environment_map, normal_or_environment_sampler, face + u * uv1.x + v * uv1.y, 0.).rgb);
     let t = fract(position);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 #endif
@@ -298,7 +297,7 @@ fn fragment(
     }
 #endif
 #ifdef GRID_MAPPED_ORNAMENT_BASIS
-    let xy = textureSample(normal_map, normal_sampler, input.uv).ag * 2. - 1.;
+    let xy = textureSample(normal_map, normal_or_environment_sampler, input.uv).ag * 2. - 1.;
     let z = sqrt(max(1. - dot(xy, xy), 0.));
     let transform = get_world_from_local(input.instance_index);
     let local_basis = xy.x * tangent + xy.y * binormal;
