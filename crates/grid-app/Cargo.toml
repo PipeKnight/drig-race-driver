@@ -87,3 +87,6 @@ sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
 # Vulkan backend and WGSL shaders already enable.
 [dev-dependencies]
 naga = { version = "29.0.4", features = ["wgsl-in", "spv-out"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

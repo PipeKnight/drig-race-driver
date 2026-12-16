@@ -396,8 +396,7 @@ impl Track {
     /// The continuous stage (grid_world::continuous) for one mesh swept from
     /// `start` to `end` against every packed road chunk its swept bounds
     /// reach, in archive order, at most `capacity` hits. The boundary sheet
-    /// (kind 10, swept callback AE95B0) is not swept; the route props are
-    /// [`Self::sweep_props`].
+    /// is [`Self::sweep_boundary`], the route props [`Self::sweep_props`].
     pub fn sweep_road<'m>(
         &self,
         mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
@@ -442,6 +441,54 @@ impl Track {
             )?);
         }
         Ok(hits)
+    }
+    /// AE3F20, the boundary sheet's swept callback (B18E70 entry (0, 10);
+    /// AE95B0 is the sheet's ordinary contact generator, as in
+    /// [`Self::body_contacts`]): one mesh swept from `start` to `end` against
+    /// the attached boundary when its swept bounds reach it, at most
+    /// `capacity` hits ([`grid_world::continuous::sweep_sheet`]). The sheet
+    /// shape's margin is none, as in its contacts.
+    pub fn sweep_boundary<'m>(
+        &self,
+        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
+        start: grid_world::physical_pose::Matrix,
+        end: grid_world::physical_pose::Matrix,
+        query: &grid_world::convex_distance::ContactSettings,
+        capacity: usize,
+        mut sheet: impl FnMut([u8; 4]) -> Result<bool, grid_world::Error>,
+    ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
+        let Some(boundary) = &self.boundary else {
+            return Ok(Vec::new());
+        };
+        if capacity == 0 {
+            return Ok(Vec::new());
+        }
+        let mesh = mesh.into();
+        let [a0, a1] = mesh.world_bounds(start, query.margin)?;
+        let [b0, b1] = mesh.world_bounds(end, query.margin)?;
+        if (0..3).any(|j| {
+            a0[j].min(b0[j]) > boundary.bounds[j + 3] || a1[j].max(b1[j]) < boundary.bounds[j]
+        }) {
+            return Ok(Vec::new());
+        }
+        // Only bits 0..15 are read (material index & 0xf).
+        let mut sheet_mask = 0;
+        for (j, &key) in boundary.material_keys.iter().enumerate().take(16) {
+            sheet_mask |= u32::from(sheet(key)?) << j;
+        }
+        let checked = self.boundary_checked.unwrap_or_else(|| boundary.checked());
+        grid_world::continuous::sweep_sheet(
+            mesh,
+            start,
+            end,
+            &boundary.mesh(),
+            &boundary.material_indices,
+            sheet_mask,
+            0.,
+            query,
+            capacity,
+            Some(&checked),
+        )
     }
     /// AE34B0: [`Self::sweep_road`] against the route props (entity boxes
     /// and round primitives), [`crate::entity_geometry::Props::sweep`].

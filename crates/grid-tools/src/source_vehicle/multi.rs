@@ -1002,30 +1002,53 @@ impl MultiRuntime {
             // continuous stage ran in the first.
             provider_calls += 1;
             // World phase 2 (continuous) before the contacts of phase 3: the
-            // moving car bodies (bodies 0..n, in order), then the prop pieces.
+            // moving car bodies (bodies 0..n, in order), then the prop pieces
+            // against the static shapes, then the pairs between bodies; the
+            // bodies move once every sweep is done (B10680/B14550).
             if provider_calls == 1 {
                 let _continuous_timer = crate::perf::Timer::start(crate::perf::Stage::Continuous);
                 let swept: Vec<(usize, &crate::body_geometry::BodyGeometry)> = (0..n)
                     .filter(|&i| moving[i])
                     .map(|i| (i, geometry[i]))
                     .collect();
-                let taken = crate::body_geometry::continuous_cars(
+                let mut responses = grid_world::continuous::Responses::default();
+                let mut records = crate::body_geometry::continuous_cars(
                     &cars[0].track,
                     &cars[0].surfaces,
                     &swept,
                     bodies,
                     parallel,
+                    &mut responses,
                 )?;
-                if let Some(props) = props.filter(|p| p.has_bodies()) {
-                    props.continuous(
+                let props = props.filter(|p| p.has_bodies());
+                if let Some(props) = props {
+                    records = props.continuous(
                         &cars[0].track,
                         &cars[0].surfaces,
                         bodies,
                         geometry[0].query(),
                         parallel,
-                        taken,
+                        records,
+                        &mut responses,
                     )?;
                 }
+                let pair_cars: Vec<_> = (0..n)
+                    .map(|i| crate::dynamic_props::PairCar {
+                        geometry: geometry[i],
+                        body: i,
+                        moving: moving[i],
+                        ghost: ghost[i],
+                    })
+                    .collect();
+                crate::dynamic_props::continuous_pairs(
+                    props,
+                    &pair_cars,
+                    bodies,
+                    geometry[0].query(),
+                    records,
+                    &mut responses,
+                )?;
+                responses.apply(bodies)?;
             }
             let bodies: &[contact_groups::Body] = bodies;
             let body_timer = crate::perf::Timer::start(crate::perf::Stage::BodyContacts);
@@ -2515,8 +2538,10 @@ mod tests {
 
     /// Only a car breaks a prop (0x7C46A0 pairs a car shape's byte 0x17 with
     /// the prop's 0x18; F557): the car driven through the Nürburgring
-    /// tyrestack_white 2276 the owner's phone hit, then braked to a stop in
-    /// the pile, leaves the broken set unchanged while it stands. Before,
+    /// tyrestack_white 2276 the owner's phone hit, then braked to a stop,
+    /// leaves the broken set unchanged while it stands. Since row 10 the car
+    /// stops dead at the stack and the held brake reverses it into another
+    /// one, so the test waits until it is at rest. Before,
     /// pieces resting against the neighbouring stacks broke them at the
     /// 50 N threshold, 83 pieces became 207 with the car at rest.
     #[test]
@@ -2557,10 +2582,19 @@ mod tests {
                 for tick in 0..600 {
                     multi.tick(if tick < 300 { &go } else { &stop }).unwrap();
                 }
-                let speed: f32 = (0..3)
-                    .map(|k| f32::from_bits(multi.bodies()[0][0x220 / 4 + k]).powi(2))
-                    .sum::<f32>()
-                    .sqrt();
+                let speed = |multi: &MultiRuntime| {
+                    (0..3)
+                        .map(|k| f32::from_bits(multi.bodies()[0][0x220 / 4 + k]).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                };
+                for _ in 0..600 {
+                    if speed(&multi) < 0.5 {
+                        break;
+                    }
+                    multi.tick(&stop).unwrap();
+                }
+                let speed = speed(&multi);
                 let stopped = broken(&multi);
                 let count = stopped.iter().filter(|b| **b).count();
                 eprintln!("car speed {speed:.3} broken {count}");

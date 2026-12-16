@@ -325,6 +325,12 @@ fn draw(
     mut ctx: RenderContext,
 ) {
     let view_entity = view.entity();
+    // MetalFX views already have a complete centre sample. Keep the
+    // ordinary spectators and avoid two more full opaque/cutout passes.
+    #[cfg(target_os = "macos")]
+    if crate::spatial::uses_scene_sample(world, view_entity) {
+        return;
+    }
     let (view, camera, target, depth, msaa) = view.into_inner();
     let extent = target.main_texture().size();
     if SKIP.load(Ordering::Relaxed)

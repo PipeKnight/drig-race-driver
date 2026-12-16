@@ -301,6 +301,10 @@ pub fn install(app: &mut App) {
                 shadow_proxies
                     .run_if(resource_exists::<Lods>)
                     .after(select)
+                    // Read the same phase as select and the range update. Advancing
+                    // first moves the shadow hand-off a frame early, into bloom history.
+                    // Keep the new proxies deferred until both queries have run.
+                    .before_ignore_deferred(crate::pipeline_warmup::AdvanceWarmup)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
     }

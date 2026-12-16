@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1494](F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
+| [F1493](F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
+| [F1492](F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
+| [F1491](F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
 | [F1490](F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
 | [F1489](F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
 | [F1488](F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
@@ -1389,6 +1393,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G456](G0456.md) | 2026-12-16 | Mac Retina MetalFX and bounded optical transfers |
 | [G455](G0455.md) | 2026-12-12 | Connect fixed DLSS Super Resolution presets |
 | [G454](G0454.md) | 2026-12-13 | Add 1440p anti-aliasing benchmarks to README |
 | [G453](G0453.md) | 2026-12-10 | Keep screen-space transmission inside the active render viewport |

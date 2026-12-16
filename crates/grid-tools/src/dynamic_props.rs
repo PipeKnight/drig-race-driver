@@ -1773,6 +1773,265 @@ struct Make<'a> {
     disabled: &'a mut Vec<usize>,
 }
 
+/// One car body for [`continuous_pairs`]: its geometry and body index,
+/// whether it moved this step (a held or retired car keeps still) and
+/// whether it is a ghost (no pairs with other cars).
+pub struct PairCar<'a> {
+    pub geometry: &'a BodyGeometry,
+    pub body: usize,
+    pub moving: bool,
+    pub ghost: bool,
+}
+
+/// One shape of a body in [`continuous_pairs`].
+#[derive(Clone, Copy)]
+enum PairShape<'a> {
+    Car(&'a BodyGeometry),
+    Piece(&'a PieceShape),
+}
+
+impl<'a> PairShape<'a> {
+    fn collider(self) -> convex_distance::Hull<'a> {
+        match self {
+            PairShape::Car(g) => convex_distance::Hull::Mesh(g.mesh()),
+            PairShape::Piece(s) => s.collider(),
+        }
+    }
+    fn shell(self) -> f32 {
+        match self {
+            PairShape::Car(g) => g.query().margin,
+            PairShape::Piece(s) => s.shell,
+        }
+    }
+    /// The shape's pose for its body at `pose` (a car's hull pose, a
+    /// piece's body pose).
+    fn pose(self, pose: &Matrix) -> Matrix {
+        match self {
+            PairShape::Car(_) => *pose,
+            PairShape::Piece(s) => s.pose(pose),
+        }
+    }
+}
+
+/// The fixed side of a body pair: the shape as the ordinary pair test sees it
+/// (a piece's box or round primitive, otherwise its hull; a car's hull).
+enum PairFixed {
+    Box(BoxShape),
+    Round(RoundShape),
+    Hull(grid_world::continuous::HullShape),
+}
+
+impl PairFixed {
+    fn new(shape: PairShape<'_>, pose: Matrix) -> Self {
+        match shape {
+            PairShape::Car(g) => Self::Hull(grid_world::continuous::HullShape::new(g.mesh(), pose, g.query().margin)),
+            PairShape::Piece(s) => match (s.round_shape(&pose), s.round, s.primitive) {
+                (Some(round), ..) => Self::Round(round),
+                (None, false, Primitive::Box(d)) => Self::Box(BoxShape {
+                    matrix: pose,
+                    half: d.map(|v| v * 0.5),
+                    margin: s.shell,
+                }),
+                _ => Self::Hull(grid_world::continuous::HullShape::new(&s.hull, pose, s.shell)),
+            },
+        }
+    }
+    fn fixed(&self) -> grid_world::continuous::Fixed<'_> {
+        match self {
+            Self::Box(b) => grid_world::continuous::Fixed::Box(b),
+            Self::Round(r) => grid_world::continuous::Fixed::Round(r),
+            Self::Hull(h) => grid_world::continuous::Fixed::Hull(h),
+        }
+    }
+}
+
+/// One body in [`continuous_pairs`].
+struct PairBody<'a> {
+    body: usize,
+    shapes: Vec<PairShape<'a>>,
+    side: grid_world::continuous::PairSide,
+    /// The pose at the step's start: a car's hull pose, a piece's body pose.
+    start: Matrix,
+    fast: bool,
+    piece: bool,
+}
+
+/// The continuous stage between bodies, after the static sweeps
+/// ([`body_geometry::continuous_cars`](crate::body_geometry::continuous_cars),
+/// [`PropWorld::continuous`]) took `records` of the step's records: B15B70
+/// pairs every fast body (one of its shapes moved more than 0.75 of its
+/// radius) with every other body its broadphase meets, slow or fast, each
+/// pair once, and B3A700 sweeps the pair through the B18E70 matrix (AE34B0
+/// for two hulls): the first body moves by the pair's relative displacement
+/// against the second at its start pose, and the hit moves both bodies back
+/// along the normal by their inverse masses (the two-body response). A body
+/// in no island (+0x400 = -1) or a car held still sweeps with no
+/// displacement from where it stands. Every sweep reads the poses before any
+/// body moves; the positions go to `responses` with the static ones. Ghost
+/// cars make no pairs with other cars; jointed pieces that do not collide
+/// make none either. Returns the records taken.
+///
+/// [I]: the broadphase is the bodies' swept bounds (start and end, with
+/// their shells); the first body of a pair is the lower body index (the
+/// B18E70 swap flag is clear for two hulls); the sweep starts from a cold
+/// direction.
+pub fn continuous_pairs(
+    props: Option<&PropWorld>,
+    cars: &[PairCar<'_>],
+    bodies: &[contact_groups::Body],
+    directions: &convex_distance::ContactSettings,
+    mut records: usize,
+    responses: &mut grid_world::continuous::Responses,
+) -> Result<usize, Error> {
+    use grid_world::continuous as cont;
+    if records >= cont::MAX_RECORDS {
+        return Ok(records);
+    }
+    let still = |body: &contact_groups::Body, moving: bool| {
+        let (displacement, previous, ..) = cont::step(body);
+        let asleep = body[0x400 / 4] == contact_groups::ASLEEP;
+        let inverse_mass = f32::from_bits(body[0x3f4 / 4]);
+        if moving && !asleep {
+            cont::PairSide { inverse_mass, displacement, previous }
+        } else {
+            let mut at: [f32; 4] = std::array::from_fn(|j| previous[j] + displacement[j]);
+            at[3] = previous[3];
+            cont::PairSide { inverse_mass, displacement: [0.; 4], previous: at }
+        }
+    };
+    let back = |end: Matrix, side: &cont::PairSide| {
+        let mut start = end;
+        for (v, d) in start[3].iter_mut().zip(side.displacement).take(3) {
+            *v -= d;
+        }
+        start
+    };
+    let fast = |shapes: &[PairShape<'_>], side: &cont::PairSide| {
+        side.displacement != [0.; 4]
+            && (shapes.iter()).any(|s| cont::is_fast(cont::radius(s.collider()), side.displacement))
+    };
+    let mut all: Vec<PairBody<'_>> = Vec::new();
+    for car in cars {
+        let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
+        let side = still(body, car.moving);
+        let shapes = vec![PairShape::Car(car.geometry)];
+        all.push(PairBody {
+            body: car.body,
+            fast: fast(&shapes, &side),
+            start: back(car.geometry.pose(body)?, &side),
+            shapes,
+            side,
+            piece: false,
+        });
+    }
+    let (parts, exclusion) = match props {
+        Some(props) => {
+            let (parts, exclusion) = props.pair_parts();
+            (parts, Some(exclusion))
+        }
+        None => (Vec::new(), None),
+    };
+    for (spec, index) in parts {
+        let body = bodies.get(index).ok_or(Error("missing prop piece body"))?;
+        let side = still(body, true);
+        let shapes: Vec<_> = spec.shapes.iter().map(PairShape::Piece).collect();
+        all.push(PairBody {
+            body: index,
+            fast: fast(&shapes, &side),
+            start: back(body_pose(body), &side),
+            shapes,
+            side,
+            piece: true,
+        });
+    }
+    if !all.iter().any(|b| b.fast) {
+        return Ok(records);
+    }
+    all.sort_by_key(|b| b.body);
+    let fast: Vec<usize> = (0..all.len()).filter(|&k| all[k].fast).collect();
+    let ghost = |body: usize| cars.iter().any(|c| c.body == body && c.ghost);
+    // Swept bounds on first use.
+    let bounds: Vec<std::cell::OnceCell<Result<[[f32; 4]; 2], Error>>> =
+        (0..all.len()).map(|_| std::cell::OnceCell::new()).collect();
+    let bound = |k: usize| -> Result<[[f32; 4]; 2], Error> {
+        bounds[k]
+            .get_or_init(|| {
+                let b = &all[k];
+                let mut out = [[f32::MAX; 4], [f32::MIN; 4]];
+                for shape in &b.shapes {
+                    let start = shape.pose(&b.start);
+                    let mut end = start;
+                    for (v, d) in end[3].iter_mut().zip(b.side.displacement).take(3) {
+                        *v += d;
+                    }
+                    for pose in [start, end] {
+                        let w = shape.collider().world_bounds(pose, shape.shell())?;
+                        for j in 0..3 {
+                            out[0][j] = out[0][j].min(w[0][j]);
+                            out[1][j] = out[1][j].max(w[1][j]);
+                        }
+                    }
+                }
+                Ok(out)
+            })
+            .clone()
+    };
+    for a in 0..all.len() {
+        let others: Vec<usize> = if all[a].fast {
+            (a + 1..all.len()).collect()
+        } else {
+            fast.iter().copied().filter(|&b| b > a).collect()
+        };
+        for b in others {
+            let (first, second) = (&all[a], &all[b]);
+            if first.body == second.body
+                || (!first.piece && !second.piece && (ghost(first.body) || ghost(second.body)))
+                || (first.piece
+                    && second.piece
+                    && exclusion.as_ref().is_some_and(|e| e.excluded(first.body, second.body)))
+            {
+                continue;
+            }
+            let (x, y) = (bound(a)?, bound(b)?);
+            if (0..3).any(|j| x[1][j] < y[0][j] || y[1][j] < x[0][j]) {
+                continue;
+            }
+            for &shape in &first.shapes {
+                let query = convex_distance::ContactSettings {
+                    margin: shape.shell(),
+                    directions: directions.directions,
+                };
+                let start = shape.pose(&first.start);
+                for &other in &second.shapes {
+                    if records >= cont::MAX_RECORDS {
+                        return Ok(records);
+                    }
+                    let fixed = PairFixed::new(other, other.pose(&second.start));
+                    let mut direction = [0.; 4];
+                    let Some(hit) = cont::sweep_pair(
+                        shape.collider(),
+                        start,
+                        first.side.displacement,
+                        fixed.fixed(),
+                        second.side.displacement,
+                        &query,
+                        &mut direction,
+                    )?
+                    else {
+                        continue;
+                    };
+                    records += 1;
+                    if let Some([p, q]) = cont::response_pair(&hit, first.side, second.side) {
+                        responses.add(first.body, p);
+                        responses.add(second.body, q);
+                    }
+                }
+            }
+        }
+    }
+    Ok(records)
+}
+
 /// A car hull taking part in piece contacts.
 pub struct CarHull<'a> {
     pub geometry: &'a BodyGeometry,
@@ -2397,11 +2656,13 @@ impl PropWorld {
     /// The original's continuous stage for the pieces and lost wheels
     /// (world phase 2, before the contacts; grid_world::continuous): a body
     /// that moved more than 0.75 of its hull radius this step is swept
-    /// against the road chunks, and the time-of-impact responses (B3A700)
-    /// move it back (B14550). Returns the number of bodies moved. The car
-    /// bodies are swept before (body_geometry::continuous_cars), which took
-    /// `taken` of the step's records; the boundary sheet and piece pairs are
-    /// not swept (docs/ROBUSTNESS_RESEARCH.md).
+    /// against the static shapes (road chunks, route props, boundary sheet),
+    /// and the time-of-impact positions (B3A700) go to `responses`, which
+    /// moves the bodies after every sweep (B10680/B14550). Returns the records
+    /// taken so far. The car bodies are swept before
+    /// (body_geometry::continuous_cars), which took `taken` of the step's
+    /// records; the pairs between bodies follow ([`continuous_pairs`];
+    /// docs/ROBUSTNESS_RESEARCH.md).
     ///
     /// With `parallel` (and more than one pool thread), the bodies' sweeps run at once first (a sweep reads
     /// only its own body and the static track, and no body is moved before
@@ -2411,14 +2672,16 @@ impl PropWorld {
     /// the hits found before, so with fewer hits than the room left it is the
     /// same sweep. Otherwise, and on an error, it sweeps again here, so the
     /// result is the sequential one.
+    #[allow(clippy::too_many_arguments)]
     pub fn continuous(
         &self,
         track: &Track,
         surfaces: &Surfaces,
-        bodies: &mut [contact_groups::Body],
+        bodies: &[contact_groups::Body],
         directions: &convex_distance::ContactSettings,
         parallel: bool,
         taken: usize,
+        responses: &mut grid_world::continuous::Responses,
     ) -> Result<usize, Error> {
         type Swept = Option<(Vec<grid_world::continuous::Hit>, [f32; 4], [f32; 4])>;
         // Whether a body is swept at all: B15B70 sweeps against the road
@@ -2456,6 +2719,11 @@ impl PropWorld {
                 // pairs a fast body with static shapes when +0x416 is set).
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
                 hits.extend(track.sweep_props(shape.collider(), start, end, &query, room)?);
+                // AE3F20: the boundary sheet.
+                let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
+                hits.extend(track.sweep_boundary(shape.collider(), start, end, &query, room, |code| {
+                    surfaces.sheet(code)
+                })?);
             }
             Ok(Some((hits, displacement, previous)))
         };
@@ -2489,9 +2757,8 @@ impl PropWorld {
         let mut early = early.into_iter();
         let mut records = taken;
         if records >= grid_world::continuous::MAX_RECORDS {
-            return Ok(0);
+            return Ok(records);
         }
-        let mut moved = 0;
         for &(spec, index, _) in &parts {
             let body = bodies.get(index).ok_or(Error("missing prop piece body"))?;
             let swept = match early.next().flatten() {
@@ -2509,22 +2776,25 @@ impl PropWorld {
             };
             records += hits.len();
             let inverse_mass = f32::from_bits(body[0x3f4 / 4]);
-            let positions: Vec<_> = hits
-                .iter()
-                .filter_map(|h| {
-                    grid_world::continuous::response(h, inverse_mass, displacement, previous)
-                })
-                .collect();
-            if !positions.is_empty() {
-                let position = grid_world::continuous::mean(&positions)?;
-                grid_world::continuous::apply(&mut bodies[index], position)?;
-                moved += 1;
+            for hit in &hits {
+                if let Some(position) =
+                    grid_world::continuous::response(hit, inverse_mass, displacement, previous)
+                {
+                    responses.add(index, position);
+                }
             }
             if records == grid_world::continuous::MAX_RECORDS {
                 break;
             }
         }
-        Ok(moved)
+        Ok(records)
+    }
+
+    /// The collision shapes of the live collidable pieces and lost wheels
+    /// with their body indices, and whether two bodies never collide.
+    fn pair_parts(&self) -> (Vec<(&PieceSpec, usize)>, Exclusion) {
+        let parts = self.parts().into_iter().map(|p| (p.0, p.1)).collect();
+        (parts, self.exclusion())
     }
 
     /// Queue breaks from solved prop contacts: `recorded` holds the pool
