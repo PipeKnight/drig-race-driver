@@ -216,6 +216,8 @@ mod race_hud;
 mod race_osd;
 mod drift_osd;
 mod render_scale;
+#[cfg(target_os = "macos")]
+mod spatial;
 mod refresh_pace;
 mod replay;
 mod replay_effects;
@@ -658,6 +660,7 @@ pub(crate) fn hosted_garage_app(
     scene_profile.present_mode = profile.present_mode;
     scene_profile.frame_latency = profile.frame_latency;
     scene_profile.render_height = profile.render_height;
+    scene_profile.metalfx = profile.metalfx;
     scene_profile.render_height_version = profile.render_height_version;
     scene_profile.refresh_pacing = profile.refresh_pacing;
     scene_profile.fps_limit = profile.fps_limit;

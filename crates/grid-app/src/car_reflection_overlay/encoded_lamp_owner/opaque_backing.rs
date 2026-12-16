@@ -350,6 +350,6 @@ impl Prepared<'_> {
 
     pub(super) fn record_lens_writes(&self, ctx: &mut RenderContext, bindings: &BindGroup) {
         transfer(ctx, "lamp record paired lens writes", self.record_writes, bindings,
-                 attachment(&self.targets.writes, false));
+                 attachment(&self.targets.writes, false), None);
     }
 }

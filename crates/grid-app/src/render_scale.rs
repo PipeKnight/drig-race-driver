@@ -4,9 +4,8 @@
 //! always renders at the window size. On a phone, above Full HD costs GPU
 //! time without a visible gain (owner, 2026-10-18); the mobile preset (Android
 //! default, `mobile.rs`) renders 720 rows (owner, 2026-10-22: a PS3-era
-//! picture on the phone is fine for a steady 60 FPS). The HUD, pause menu and touch zones are UI on the 3D camera, so
-//! they are drawn into the same image and scaled with it (retargeting every
-//! HUD module to the window camera was not a small change).
+//! picture on the phone is fine for a steady 60 FPS). The window
+//! camera draws the HUD at display resolution.
 use bevy::asset::uuid_handle;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
@@ -42,8 +41,8 @@ impl RenderHeight {
     }
 
     /// The mobile preset (Android) and macOS: auto; other desktops: native.
-    /// A Mac's built-in display is high-DPI, where native is 4K-class and
-    /// `Auto` starts at [`HIDPI_CEILING_ROWS`] (owner, 2026-10-29, F642).
+    /// A Mac's built-in display is high-DPI, where `Auto` starts
+    /// at half the physical height, subject to the 945-row minimum.
     pub fn platform_default() -> Self {
         if crate::mobile::enabled() || cfg!(target_os = "macos") {
             Self::Auto
@@ -210,6 +209,7 @@ pub const UP_ROWS: u32 = 24;
 /// 1440 rows (2K) upscaled instead of a 4K-class native height (owner,
 /// 2026-10-29, F642: a Retina MacBook rendered 3024x1890).
 pub const HIDPI_CEILING_ROWS: u32 = 1440;
+const RETINA_FLOOR_ROWS: u32 = 945;
 pub const DOWN_SECONDS: f32 = 0.5;
 pub const UP_SECONDS: f32 = 3.;
 pub const BLOCK_SECONDS: f32 = 15.;
@@ -299,6 +299,15 @@ impl Dynamic {
             ..Self::new(floor, ceiling)
         };
         true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_window(&mut self, height: u32, factor: f32) {
+        let (floor, ceiling) = auto_range(height, factor);
+        *self = Self::new(floor, ceiling);
+        if factor > 1. {
+            self.rows = height.div_ceil(2).clamp(floor, ceiling);
+        }
     }
 
     /// The window's frame time without isolated hitches and its busy-time
@@ -471,6 +480,8 @@ pub struct RenderScale {
     /// The thermal governor's `scale` step (thermal.rs, F935): the dynamic
     /// height's ceiling as a share of its normal value (never below the floor).
     pub thermal_share: Option<f32>,
+    #[cfg(target_os = "macos")]
+    metalfx: Option<crate::settings::MetalFx>,
     image: Option<Handle<Image>>,
     display: Option<Entity>,
 }
@@ -511,7 +522,14 @@ pub fn auto_range(rows: u32, scale_factor: f32) -> (u32, u32) {
         (crate::mobile::DYNAMIC_FLOOR_ROWS, crate::mobile::RENDER_ROWS)
     } else {
         let ceiling = if scale_factor > 1. { rows.min(HIDPI_CEILING_ROWS) } else { rows };
-        ((ceiling / 2).div_ceil(UP_ROWS) * UP_ROWS, ceiling)
+        let floor = (ceiling / 2).div_ceil(UP_ROWS) * UP_ROWS;
+        if cfg!(target_os = "macos") && scale_factor > 1. {
+            // Keep at least 1512x945 on a 16:10 Retina display. Small
+            // windows stay native. Very tall displays can still start at 2:1.
+            (RETINA_FLOOR_ROWS.min(rows), ceiling.max(rows.div_ceil(2)))
+        } else {
+            (floor, ceiling)
+        }
     }
 }
 
@@ -539,17 +557,28 @@ const DISPLAY_SHADER: Handle<Shader> = uuid_handle!("5b0f7e2c-8d4a-4c61-9a3e-71f
 /// presents its back buffer without blending, so an alpha-blended display
 /// let the window clear colour through those pixels, also through smoke.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(bool)]
 pub struct SceneDisplay {
     #[texture(0)]
     #[sampler(1)]
     image: Handle<Image>,
+    sharpen: bool,
+}
+
+impl From<&SceneDisplay> for bool {
+    fn from(display: &SceneDisplay) -> Self {
+        display.sharpen
+    }
 }
 
 impl UiMaterial for SceneDisplay {
     fn fragment_shader() -> ShaderRef {
         DISPLAY_SHADER.into()
     }
-    fn specialize(descriptor: &mut RenderPipelineDescriptor, _: UiMaterialKey<Self>) {
+    fn specialize(descriptor: &mut RenderPipelineDescriptor, key: UiMaterialKey<Self>) {
+        if key.bind_group_data && let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push("DRIG_TEMPORAL_SHARPEN".into());
+        }
         for target in descriptor.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
             target.blend = None;
         }
@@ -567,16 +596,27 @@ fn apply(
     mut displays: ResMut<Assets<SceneDisplay>>,
     touch: Option<Res<crate::touch_controls::Mobile>>,
     mut ui_scale: ResMut<UiScale>,
+    #[cfg(target_os = "macos")] previous: Query<(Option<&crate::spatial::Spatial>, Has<bevy::anti_alias::taa::TemporalAntiAliasing>)>,
 ) {
     let (Some(w), Some(camera)) = (window.iter().next(), viewer.iter().next()) else {
         return;
     };
     let screen = UVec2::new(w.physical_width(), w.physical_height());
-    if scale.scale_factor != w.scale_factor() {
+    let factor_changed = scale.scale_factor != w.scale_factor();
+    if factor_changed {
         scale.scale_factor = w.scale_factor();
     }
+    // Set the initial extent before the first target allocation. Waiting for
+    // Last would render one native frame and then start at the HiDPI ceiling.
+    #[cfg(target_os = "macos")]
+    if screen.y != 0 && !scale.hold && !crate::mobile::enabled()
+        && (screen != scale.screen || factor_changed)
+        && let Some(dynamic) = &mut scale.dynamic
+    {
+        dynamic.start_window(screen.y, w.scale_factor());
+    }
     let wanted = scaled_size(screen, scale.effective());
-    if screen == scale.screen && wanted.unwrap_or(screen) == scale.render {
+    if !factor_changed && screen == scale.screen && wanted.unwrap_or(screen) == scale.render {
         return;
     }
     scale.screen = screen;
@@ -584,6 +624,8 @@ fn apply(
         // Native: the 3D camera draws to the window as before.
         if scale.image.take().is_some() {
             commands.entity(camera).insert(RenderTarget::default());
+            #[cfg(target_os = "macos")]
+            commands.entity(camera).remove::<crate::spatial::Spatial>();
             if let Some(display) = scale.display.take() {
                 commands.entity(display).despawn();
             }
@@ -607,11 +649,25 @@ fn apply(
     commands
         .entity(camera)
         .insert(RenderTarget::Image(image.clone().into()));
+    #[cfg(target_os = "macos")]
+    if scale.metalfx.map_or(w.scale_factor() > 1., |mode| mode != crate::settings::MetalFx::Off) {
+        let (old, taa) = previous.get(camera).unwrap_or_default();
+        let temporal = scale.metalfx == Some(crate::settings::MetalFx::Temporal);
+        if temporal && taa {
+            println!("metalfx temporal=disabled reason=existing_taa using=spatial");
+        }
+        commands.entity(camera).insert(crate::spatial::Spatial::new(
+            image.clone(), screen, &mut images, old, temporal && !taa,
+        ));
+    } else {
+        commands.entity(camera).remove::<crate::spatial::Spatial>();
+    }
     match scale.display {
         Some(_) => {
             for node in &shown {
                 if let Some(mut display) = displays.get_mut(&node.0) {
                     display.image = image.clone();
+                    display.sharpen = false;
                 }
             }
         }
@@ -637,7 +693,7 @@ fn apply(
                     height: percent(100.),
                     ..default()
                 },
-                MaterialNode(displays.add(SceneDisplay { image: image.clone() })),
+                MaterialNode(displays.add(SceneDisplay { image: image.clone(), sharpen: false })),
                 GlobalZIndex(i32::MIN),
                 UiTargetCamera(display),
             ));
@@ -742,8 +798,33 @@ fn adjust_height(mut scale: ResMut<RenderScale>, mut work: ResMut<Work>, time: R
     }
 }
 
+#[cfg(target_os = "macos")]
+fn present_spatial(
+    viewer: Query<&crate::spatial::Spatial, With<crate::ViewerCamera>>,
+    shown: Query<&MaterialNode<SceneDisplay>, With<DisplayImage>>,
+    mut displays: ResMut<Assets<SceneDisplay>>,
+) {
+    let Ok(spatial) = viewer.single() else { return };
+    let (image, sharpen) = spatial.presentation();
+    for node in &shown {
+        if displays.get(&node.0).is_some_and(|d| &d.image != image || d.sharpen != sharpen)
+            && let Some(mut display) = displays.get_mut(&node.0)
+        {
+            display.image = image.clone();
+            display.sharpen = sharpen;
+        }
+    }
+}
+
 /// Windowed runs only (offscreen captures keep their own image target).
-pub fn install(app: &mut App, height: RenderHeight) {
+pub fn install(app: &mut App, profile: &crate::settings::Settings) {
+    let height = profile.video_render_height();
+    #[cfg(target_os = "macos")]
+    {
+        crate::spatial::install(app);
+        app.add_systems(PostUpdate, (crate::spatial::prepare_camera, present_spatial)
+            .after(apply).before(bevy::ui::UiSystems::Prepare));
+    }
     let dynamic = auto_dynamic(height);
     if let Some(d) = &dynamic {
         println!(
@@ -762,6 +843,8 @@ pub fn install(app: &mut App, height: RenderHeight) {
         dynamic,
         hold: false,
         thermal_share: None,
+        #[cfg(target_os = "macos")]
+        metalfx: profile.metalfx,
         image: None,
         display: None,
     })
@@ -944,13 +1027,47 @@ mod tests {
         assert_eq!(d.rows, 1080);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn retina_starts_at_half_and_respects_the_floor() {
+        let mut d = Dynamic::new(0, 0);
+        d.start_window(1890, 2.);
+        assert_eq!(
+            scaled_size(UVec2::new(3024, 1890), RenderHeight::Rows(d.rows)),
+            Some(UVec2::new(1512, 945))
+        );
+        assert_eq!(d.floor, d.rows);
+        assert!(!d.set_range(945, 1440));
+        run_with_ceiling(&mut d, 8., |_| 12., 1., 1440);
+        assert!(d.rows > 945);
+        d.start_window(1890, 2.);
+        run_with_ceiling(&mut d, 8., pixel_bound(25.), 1., 1440);
+        assert_eq!(d.rows, 945);
+        d.start_window(2160, 2.);
+        assert_eq!(d.rows, 1080);
+        run_with_ceiling(&mut d, 8., pixel_bound(35.), 1., 1440);
+        assert_eq!(d.rows, 945);
+        d.start_window(1080, 2.);
+        assert_eq!(d.rows, 945);
+        d.start_window(800, 2.);
+        assert_eq!((d.rows, d.floor, d.ceiling), (800, 800, 800));
+        d.start_window(1080, 1.);
+        assert_eq!(d.rows, 1080);
+    }
+
     /// F642: a Retina MacBook (3024 × 1890, scale factor 2) rendered 1890
     /// rows under Auto; a high-DPI window now tops out at 1440.
     #[test]
     fn dynamic_height_hidpi_range() {
-        assert_eq!(auto_range(1890, 2.), (720, 1440));
         assert_eq!(auto_range(1890, 1.), (960, 1890));
-        assert_eq!(auto_range(1080, 1.5), (552, 1080));
+        if cfg!(target_os = "macos") {
+            assert_eq!(auto_range(1890, 2.), (945, 1440));
+            assert_eq!(auto_range(1080, 1.5), (945, 1080));
+            assert_eq!(auto_range(3384, 2.), (945, 1692));
+        } else {
+            assert_eq!(auto_range(1890, 2.), (720, 1440));
+            assert_eq!(auto_range(1080, 1.5), (552, 1080));
+        }
         assert_eq!(
             scaled_size(UVec2::new(3024, 1890), RenderHeight::Rows(1440)),
             Some(UVec2::new(2304, 1440))
