@@ -8,6 +8,40 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1528](F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
+| [F1527](F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
+| [F1526](F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
+| [F1525](F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
+| [F1524](F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
+| [F1523](F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
+| [F1522](F1522.md) | 2026-12-15 | Separate lamp exposure from marking and body error |
+| [F1521](F1521.md) | 2026-12-10 | Restore source lighting on ordinary emissive scenery |
+| [F1520](F1520.md) | 2026-12-10 | Qualify live planar reflection inputs and recover vehicle screen AO fading |
+| [F1519](F1519.md) | 2026-12-16 | Pair road markings and restore planar mip levels |
+| [F1518](F1518.md) | 2026-12-16 | Measure two sample city lighting and isolate disc bloom |
+| [F1517](F1517.md) | 2026-12-14 | Measure signed vehicle AO sampling and isolate road marking attenuation |
+| [F1516](F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
+| [F1515](F1515.md) | 2026-12-16 | Measure registration precision and masked material sampling |
+| [F1514](F1514.md) | 2026-12-16 | Measure reflected road detail before and after the Swig filter |
+| [F1513](F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
+| [F1512](F1512.md) | 2026-12-15 | Measure per-draw wet marking coverage and reflected vehicle finish |
+| [F1511](F1511.md) | 2026-12-16 | Measure native marking colour and check typed pose transfer |
+| [F1510](F1510.md) | 2026-12-16 | Measure material coordinates and isolate wheel and marking depth errors |
+| [F1509](F1509.md) | 2026-12-16 | Join reflected vehicle frames and separate late Shibuya overlays |
+| [F1508](F1508.md) | 2026-12-14 | Isolate reflected face orientation and wheel raster coverage |
+| [F1507](F1507.md) | 2026-12-16 | Isolate live receiver colour and wheel bloom history |
+| [F1506](F1506.md) | 2026-12-15 | Identify the wet-view barrier and isolate road self-shadowing |
+| [F1505](F1505.md) | 2026-12-16 | Distinguish fixed scenery from shared lighting storage |
+| [F1504](F1504.md) | 2026-12-14 | Correct Day mask orientation and isolate near shadow sampling |
+| [F1503](F1503.md) | 2026-12-16 | Check visible lighting differences and isolate the shared release path |
+| [F1502](F1502.md) | 2026-12-15 | Check road shadow winding and camera registration |
+| [F1501](F1501.md) | 2026-12-15 | Check previous Day binding and requested planar mip chains |
+| [F1500](F1500.md) | 2026-12-15 | Check post-device scenery views and pit-wall shadow retention |
+| [F1499](F1499.md) | 2026-12-14 | Check loaded window transitions and device-selected sign lighting |
+| [F1498](F1498.md) | 2026-12-14 | Check loaded window timing and animated facade sampling |
+| [F1497](F1497.md) | 2026-12-16 | Check lit atlas registration and wet camera vectors |
+| [F1496](F1496.md) | 2026-12-16 | Check hidden exterior geometry and batch update ownership |
+| [F1495](F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
 | [F1494](F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 | [F1493](F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
 | [F1492](F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |

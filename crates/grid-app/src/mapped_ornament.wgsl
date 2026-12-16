@@ -1,3 +1,6 @@
+#ifdef GRID_PROJECTED_RECEIVER
+#import grid::night_lights_vehicle::projected_rgb
+#endif
 #ifdef GRID_STATIC_SCENERY_CHEAP
 #import grid::static_scenery_cheap::{LoadingLight, cheap_diffuse, cheap_irradiance, cheap_output}
 #endif
@@ -46,7 +49,12 @@ struct Terms {
     night: vec4<f32>,
 }
 
+#ifdef GRID_ANIMATED_ATLAS
+// Binding 100 is the animated vertex program's frame controls.
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> light: Terms;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> light: Terms;
+#endif
 
 #ifdef GRID_SHARED_TIMELINE
 // Timeline lighting shared by every mapped material (mapped_ornament.rs
@@ -107,15 +115,19 @@ fn timeline_terms() -> Terms {
 #endif
     return terms;
 }
+#ifndef GRID_ANIMATED_ATLAS
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var normal_or_environment_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var ao_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var ao_sampler: sampler;
+#endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var specular_sampler: sampler;
+#ifndef GRID_ANIMATED_ATLAS
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var environment_map: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var emission_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var emission_sampler: sampler;
+#endif
 
 fn to_display(rgb: vec3<f32>) -> vec3<f32> {
     let c = max(rgb, vec3(0.));
@@ -138,6 +150,7 @@ fn compose_colour(input: VertexOutput, foreground: vec4<f32>, opacity: f32) -> v
 }
 
 #ifdef GRID_SOURCE_ORNAMENT_LIGHT
+#ifndef GRID_ANIMATED_ATLAS
 // Reproduce interpolation of stored display codes on taps within one cube face.
 // The same LOD0 hardware cube remains in use; the seam keeps native hardware filtering.
 fn source_cube_rgb(direction: vec3f) -> vec3f {
@@ -181,6 +194,7 @@ fn source_cube_rgb(direction: vec3f) -> vec3f {
 #endif
 }
 
+#endif
 fn sun_visibility(receiver: PbrInput) -> f32 {
     if lights.n_directional_lights > 0u
         && (receiver.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
@@ -192,7 +206,13 @@ fn sun_visibility(receiver: PbrInput) -> f32 {
     return 1.;
 }
 
-fn barrier_screen_light(receiver: PbrInput) -> vec4f {
+fn source_screen_light(receiver: PbrInput) -> vec4f {
+#ifdef GRID_PROJECTED_RECEIVER
+    if lights.projected_light_unit > 0.0 {
+        return vec4f(1.0, projected_rgb(receiver.frag_coord.xy, receiver.world_position,
+            normalize(receiver.world_normal), lights.projected_light_unit));
+    }
+#endif
 #ifdef GRID_DAY_SHADOW_MASK
     let extent = textureDimensions(day_shadow_mask);
     if all(extent > vec2u(1)) && all(vec2u(receiver.frag_coord.xy) < extent) {
@@ -288,10 +308,16 @@ fn fragment(
         output.color = compose_colour(input, output.color, opacity);
         return mapped_output(output);
     }
+#ifdef GRID_ANIMATED_ATLAS
+    let normal = receiver.world_normal;
+    let screen_light = source_screen_light(receiver);
+#else
     let barrier = terms.controls.w < 0.;
-    var normal = select(receiver.N, receiver.world_normal, barrier);
+    let fixed_reflector = terms.night.z < -1.5;
+    let static_emissive = terms.night.w < 0.;
+    var normal = select(receiver.N, receiver.world_normal, barrier || static_emissive || fixed_reflector);
 #ifdef GRID_MAIN_PASS_ENCODED_ENV_FILTER
-    // Opaque reflective AO uses the interpolated vertex normal directly.
+    // Both reflective simple programs use the interpolated normal.
     if terms.night.z < 0. {
         normal = receiver.world_normal;
     }
@@ -304,13 +330,14 @@ fn fragment(
     let mapped = (transform * vec4(local_basis, 0.)).xyz + z * input.world_normal;
     normal = select(receiver.N, normalize(mapped), dot(mapped, mapped) > 1e-12);
 #endif
-    let angle = dot(normal, terms.direction.xyz);
     var screen_light = vec4f(0.);
-    if barrier {
-        screen_light = barrier_screen_light(receiver);
+    if barrier || static_emissive || fixed_reflector {
+        screen_light = source_screen_light(receiver);
     } else {
         screen_light.r = sun_visibility(receiver);
     }
+#endif
+    let angle = dot(normal, terms.direction.xyz);
     var visibility = screen_light.r;
 #ifdef DEPTH_PREPASS
     if terms.night.z > 0.5 {
@@ -325,31 +352,57 @@ fn fragment(
 #endif
     let direct = terms.sun.rgb * saturate(angle) * mix(1., visibility, terms.sun.w);
     let fill = terms.ambient.rgb + terms.back.rgb * (0.5 * (1. - angle));
+#ifdef GRID_ANIMATED_ATLAS
+    // StandardMaterial has already sampled the two UNORM views, using
+    // UV0 for diffuse and the vertex-animated UV1 for coloured emission.
+    let emission = receiver.material.emissive.rgb;
+    let diffuse = receiver.material.base_color.rgb;
+    let irradiance = direct + fill * terms.controls.z;
+    let projected = screen_light.gba;
+#else
     var ao = 1.;
 #ifdef VERTEX_UVS_B
     ao = textureSample(ao_map, ao_sampler, input.uv_b).g;
 #endif
-    let irradiance = select(direct + fill * terms.controls.z,
-        (direct + fill) * mix(1., ao, terms.controls.y), terms.controls.w > 0.5);
+    var emission = vec3(0.);
+    if static_emissive {
+        emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb;
+    } else if terms.night.w > 0.5 && terms.night.y > 0.0 {
+        emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb
+                   * (terms.night.x * terms.night.y / 3.0);
+    }
+    let has_ao = terms.controls.w > 0.5;
+    let ao_weight = mix(1., ao, terms.controls.y);
+    var irradiance = select(direct + fill * terms.controls.z,
+        (direct + fill) * ao_weight, has_ao);
+    var projected = screen_light.gba;
+    if static_emissive && has_ao {
+        // The near AO emitter weights the entire diffuse lobe, including
+        // projected RGB, with AO plus the red lane of the emissive map.
+        irradiance = (direct + fill) * (ao_weight + emission.r);
+        projected *= ao_weight + emission.r;
+    }
+    let diffuse = select(to_display(receiver.material.base_color.rgb), receiver.material.base_color.rgb, barrier || fixed_reflector);
+#endif
     let mask = textureSample(specular_map, specular_sampler, input.uv).g * terms.lobe.w;
     let reflected = reflect(-receiver.V, normal);
     let highlight = terms.specular.rgb * terms.lobe.z * mask * visibility
         * pow(saturate(dot(reflected, terms.specular_direction.xyz)), mix(terms.lobe.x, terms.lobe.y, mask));
-    var emission = vec3(0.);
-    if terms.night.w > 0.5 && terms.night.y > 0.0 {
-        emission = textureSampleBias(emission_map, emission_sampler, input.uv, view.mip_bias).rgb
-                   * (terms.night.x * terms.night.y / 3.0);
-    }
     var environment = vec3(0.);
+#ifndef GRID_ANIMATED_ATLAS
     if terms.environment.w > 0.5 {
         let grazing = saturate(1. - dot(receiver.V, normal));
         let reflectivity = (0.4 + 0.5 * grazing) * saturate(mask - 0.5);
-        let ao_weight = select(1., mix(1., ao, terms.controls.y), terms.controls.w > 0.5);
+        let reflection_weight = select(1., ao_weight, has_ao);
         let sample = source_cube_rgb(vec3(reflected.xy, -reflected.z));
-        environment = terms.environment.rgb * sample * reflectivity * ao_weight * (1. + emission.r);
+        // These programs add emissive red to the probe weight. The older
+        // night-emissive path retains its existing multiplicative response.
+        let probe_weight = select(reflection_weight * (1. + emission.r),
+            reflection_weight + emission.r, static_emissive);
+        environment = terms.environment.rgb * sample * reflectivity * probe_weight;
     }
-    let diffuse = select(to_display(receiver.material.base_color.rgb), receiver.material.base_color.rgb, barrier);
-    let colour = diffuse * (irradiance + screen_light.gba) + highlight + environment + emission;
+#endif
+    let colour = diffuse * (irradiance + projected) + highlight + environment + emission;
     let range = length(receiver.world_position.xyz - view.world_position.xyz);
     let fog = saturate((range - 30.) * terms.controls.x) * terms.fog.w;
     let source = vec4(to_linear(mix(colour, terms.fog.rgb, fog)), receiver.material.base_color.a);

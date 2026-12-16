@@ -186,6 +186,7 @@ pub(crate) struct VehicleFit {
 #[derive(Default)]
 pub(crate) struct ExteriorBounds {
     pub(crate) union: Option<AuthoredBounds>,
+    pub(crate) ao: Option<AuthoredBounds>,
     /// Exact saved IDs and endpoints from the high package, for the linked cockpit.
     pub(crate) named: BTreeMap<Vec<u8>, AuthoredBounds>,
 }
@@ -201,7 +202,7 @@ impl ExteriorBounds {
             }
         });
         match union {
-            Ok(union) => Self { union, named },
+            Ok(union) => Self { union, named, ao: None },
             Err(error) => {
                 eprintln!("car_shadow_bounds package={package} unavailable: {error}");
                 Self::default()

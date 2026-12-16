@@ -11,6 +11,80 @@ How the original renders its sun shadows (cascade count, map size, caster select
 
 ## 2. Original
 
+### Track switch and clear-only visibility
+
+The map-size option and the track's permission to cast sun shadows are
+separate inputs. The track manager reads `Systems shadows` from the
+track-level [LOD overrides](TRACK_LOD.md#21-tracksregiontracklod_overridesxml-binary-xml-o)
+and publishes the flag to `ShadowMapPlugin`. In the CSM path, the early
+branch of `0x005CD5F0` clears the shared screen target to `(1,0,0,0)`
+when either the hardware enable byte (`+0x62C`) or `enableShadowSystem`
+(`+0xDE8`, registered by `0x005CC6D0`) is zero. `0x005E1890` sets the
+four clear values, binds the target and runs the clear stage without a
+geometry draw. The track write to `ShadowMapPlugin +0x89` has not been
+traced through to those two CSM bytes. The earlier NightLights selection
+in `0x0062E0F0` is independent.
+
+**Observed on two consecutive frames, G428.** The installed track says
+`shadows="false" reflections="true"`. Texture `0xfb71560`, level zero
+`0x14275640` (1280×1024 A8R8G8B8), is cleared at calls **93796390** and
+**93814544** to `0x00ff0000`. No draw writes that target before either
+subsequent switch. Four detailed planar draws read the preceding clear.
+The main car binds the second clear at S5 (`93815274`), including draws
+`93815293/316/339`. Red is one, GBA zero: direct light is fully visible,
+and no projected light is added. The separate vehicle contact mask has
+four volume draws. An unshadowed sun must not erase that mask. See
+`local/lighting-integration01/combined05/paint02/native-mask.json`
+(`023e2741…`); this is a call ledger, not a readback of the entire mask.
+
+**Port isolation.** The G428 diagnostic build ignored the track veto.
+Four HDR pixel histories identify events 13251 and 13282. Constant
+black/white controls isolate the pixels affected by that finish shader;
+they do not label a material. With Day, geometry and the actual transfer
+held fixed, RGB8 MAE before Type2 was:
+
+| Finish support | Pixels | Untouched | Fully lit | Full shadow | Black reflection |
+|---|---:|---:|---:|---:|---:|
+| Whole program | 281,895 | 4.120 | 1.608 | 5.881 | 4.097 |
+| Red band | 3,179 | 9.237 | 0.377 | 9.237 | 9.347 |
+| Rear deck | 4,025 | 7.951 | 0.731 | 7.951 | 8.214 |
+
+`paint02/{verification,scores}.json` (`cf4911c7…/61d659ee…`): original,
+identity and restore agree exactly; alpha and the control facade are
+unchanged. This explains the missing red diffuse light without altering
+the finish equation, exposure, reflection strength or authored lamps.
+
+The static user-setting control selects a **different compiled finish**.
+At (640,781) the normal shader `e44fe307…` (draw 13251) reads a
+1280×1024 Day image at Vulkan binding 21. Its light flags are 5, with
+three cascades and 757 earlier depth-target draws. Both settings-off
+captures (draws 10215 and 10205) have flags 4, zero cascades and zero
+such draws. Neither program nor resource layout contains `day_shadow_mask`.
+The 1024² depth resource still in the descriptor table is not a Day
+mask. This differs from a projected night frame with a 1×1 fallback:
+the projector unit here is zero throughout. These settings controls
+do not test loading the track XML.
+
+The later `loaded02` G428 run selected the track automatically. In
+`registered/live/stdout.log`, `track_shadows source=lod_overrides.xml
+enabled=false` precedes `shadow_layout quality=Off map_size=0 maps=0`.
+The same view still attached 45 marking draws to both planar reflection
+and contact AO. The AO image (`828f1407…`) matches the earlier shadowed
+control byte for byte. The comparison uses a fixed camera and time;
+the earlier settings test isolates the effect of shadows, whereas this
+run also changes the scenery lighting.
+
+`loaded02/shadow-controls01/verification.json` checked the track gate
+against the player's `[video] shadows=off` and `GRID_SHADOW_LAYOUT=bevy`
+in six additional renders. On the dry track, switching shadows off
+changed 1,178,149 pixels with the authored layout and 1,205,009 with
+Bevy's layout. Both Off images were identical. The dry scene retained
+41 contact receivers with no planar camera. Under the wet track's veto,
+the Bevy and user-Off controls retained all 45 marking receivers and
+byte-identical raw, filtered and AO maps. All 4,756 / 4,910 final-image
+differences were in the upper 100 rows, where this build's scrolling
+card still used wall time. These are startup settings, not live changes.
+
 ### 2.1 Plugin init 0x5CC6D0 [O]
 
 - Called once from `hardware_settings_read_graphics` (0x601B30). Sets the enable byte (plugin +0x62C) from `<shadows enabled>`; CSM +0x664/+0x668 (map width, height) = 0x400.

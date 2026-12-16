@@ -59,14 +59,15 @@ fn normals_enabled(kind: Kind) -> bool {
 }
 
 /// Keep the independently authored axes in joint space for the typed optics
-/// receiver. Stock shading still uses its own (possibly deformed) mesh normal.
+/// receiver and mapped reflections. Stock shading still uses its own (possibly deformed) mesh normal.
 pub(crate) fn retain_lamp_basis(
     mesh: &mut Mesh,
     source: &grid_formats::mesh::Mesh<'_>,
     vertices: Range<usize>,
     material: &[u8],
+    staged: bool,
 ) {
-    if !crate::lamp_association::optical_material(material).is_some_and(normals_enabled) {
+    if !staged && !crate::lamp_association::optical_material(material).is_some_and(normals_enabled) {
         return;
     }
     let (Some(uv), Some(normal)) = (
@@ -138,8 +139,8 @@ pub(crate) struct Source {
     specular: Vec4,
 }
 
-pub(crate) fn discard_unused_pod_basis(mesh: &mut Mesh, source: Option<&Source>) {
-    if source.is_none_or(|source| source.normal.is_none())
+pub(crate) fn discard_unused_pod_basis(mesh: &mut Mesh, source: Option<&Source>, mapped: bool) {
+    if !mapped && source.is_none_or(|source| source.normal.is_none())
         && mesh.remove_attribute(SAVED_NORMAL).is_some()
         && !super::paint_normal::AXES.iter().any(|axis| mesh.contains_attribute(*axis))
     {

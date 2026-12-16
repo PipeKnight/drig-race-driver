@@ -205,6 +205,14 @@ impl ReplayedWords {
         }
         put(v, 0x1974, e.shift_time);
         put(v, 0x185c, e.drive_throttle);
+        // Never leak the live car's punctures or detachments into a replay.
+        for (bank, offset) in [0x22e0, 0x22e4].into_iter().enumerate() {
+            if let Some(word) = v.get_mut(offset / 4) {
+                *word = u32::from_le_bytes(std::array::from_fn(|i| {
+                    (e.wheel_exclusions >> (4 * bank + i)) & 1
+                }));
+            }
+        }
         for i in 0..4 {
             let o = 0x1990 + i * 0x150;
             for (j, x) in car.geometry[i].anchor.into_iter().enumerate() {
@@ -257,6 +265,9 @@ pub struct Replay {
     /// Player lap starts, ticks.
     laps: Vec<u64>,
     pub director: Option<director::Director>,
+    /// Camera index last applied to the viewer by `frame_camera`, only for an
+    /// authored Static shot. An active director zone alone does not set it.
+    pub(crate) static_track_camera: Option<usize>,
     /// Director zone entries of the player's car: (tick, zone).
     entries: Vec<(u64, usize)>,
     last_target: Option<Vec3>,
@@ -310,6 +321,7 @@ impl Replay {
             flag_tick: None,
             laps: Vec::new(),
             director,
+            static_track_camera: None,
             entries: Vec::new(),
             last_target: None,
             session: None,
@@ -908,6 +920,7 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
             let (nodes, active) = field.current();
             Deformation {
                 active,
+                wheel_fade: crate::ground_ao::fade::wheel_rows(&runtime.state.car.owner.vehicle),
                 nodes: nodes.to_vec(),
             }
         });
@@ -957,6 +970,9 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
         rpm: engine.normalized_rpm,
         throttle: engine.throttle,
         gear: u8::try_from(engine.gear.min(15)).unwrap_or(0),
+        wheel_exclusions: (0..8).fold(0, |mask, i| {
+            mask | (u8::from(byte(0x22e0 + i) != 0) << i)
+        }),
         shift_time: f(0x1974),
         drive_throttle: f(0x185c),
         wheels: std::array::from_fn(|i| {
@@ -1334,6 +1350,7 @@ pub fn frame_camera(
     mut camera: Single<(&mut Transform, Option<&mut Projection>), With<crate::ViewerCamera>>,
 ) {
     let replay = &mut *replay;
+    replay.static_track_camera = None;
     // Director: its trackside camera at the replay time.
     let track = replay.session.as_ref().and_then(|s| {
         match (s.cameras.get(s.camera), &s.activation) {
@@ -1365,10 +1382,10 @@ pub fn frame_camera(
     let views = cameras.as_ref().map(|c| &c.views);
     let view = |ident: &str| views.and_then(|v| v.0.iter().position(|x| x.ident == ident));
     let activation = session.activation.as_ref().map(|(a, _)| a);
-    let (eye, rotation, fov, near) = match (shot, director) {
+    let (eye, rotation, fov, near, static_track_camera) = match (shot, director) {
         (Some((c, (shot, fresh))), Some(d)) => {
+            let camera = &d.cameras[c];
             if fresh {
-                let camera = &d.cameras[c];
                 log_line!(
                     "drive_race_replay version=1 event=camera ident={} kind={:?} source_path={} target_path={} tick={} distance={:.2} fov={:.2}",
                     camera.ident,
@@ -1382,7 +1399,8 @@ pub fn frame_camera(
             }
             // [I] the original's director shots are trackside view objects (class 2).
             session.audio_camera = Some(grid_tools::audio_mix::Camera::DetachedMultiCar);
-            (shot.eye, shot.rotation, shot.fov, None)
+            let static_track_camera = (camera.kind == grid_formats::replay_cameras::Kind::Static).then_some(c);
+            (shot.eye, shot.rotation, shot.fov, None, static_track_camera)
         }
         _ => {
             let current = cameras.as_ref().map(|c| c.current);
@@ -1404,7 +1422,7 @@ pub fn frame_camera(
             let sample = crate::camera::Sample::moving(car.pose.to_mat4(), car.velocity, shown.tick, 0);
             let shot = crate::camera::shot(&views.0[index].rig, &mut session.history, &sample, dt, crate::camera::Look::default(), |o| o);
             let fov = cameras.as_ref().map_or(shot.fov, |c| c.fov.apply(views.fov_group(index), shot.fov));
-            (shot.eye, shot.rotation, fov, shot.near)
+            (shot.eye, shot.rotation, fov, shot.near, None)
         }
     };
     let (transform, projection) = &mut *camera;
@@ -1412,6 +1430,7 @@ pub fn frame_camera(
     if let Some(Projection::Perspective(p)) = projection.as_deref_mut() {
         p.fov = fov;
         p.near = near.unwrap_or(PerspectiveProjection::default().near);
+        replay.static_track_camera = static_track_camera;
     }
 }
 

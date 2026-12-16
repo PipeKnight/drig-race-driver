@@ -85,6 +85,8 @@ struct Lights {
     ambient_light_affects_lightmapped_meshes: u32,
     n_rect_lights: u32,
     rect_lights: array<RectLight, #{MAX_RECT_LIGHTS}u>,
+    projected_light_unit: f32,
+    road_screen_owner: u32,
 };
 
 struct Fog {

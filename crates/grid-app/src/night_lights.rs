@@ -15,13 +15,16 @@ use crate::headlight_frame::Prepared;
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
-    pbr::decal::clustered::{self, RenderClusteredDecals},
+    pbr::{
+        ProjectedLightView,
+        decal::clustered::{self, RenderClusteredDecals},
+    },
     prelude::*,
     render::{
         Extract, ExtractSchedule, RenderApp,
         render_asset::RenderAssets,
         renderer::{RenderAdapter, RenderDevice},
-        sync_world::RenderEntity,
+        sync_world::{MainEntity, RenderEntity},
         texture::GpuImage,
     },
     shader::{ShaderImport, Source as ShaderSource},
@@ -87,11 +90,8 @@ pub(crate) struct Admission {
     decals: bool,
     /// Nonzero while the projector replaces the daytime mask; also removes
     /// the PBR working-light scale from the projector's encoded RGB.
-    pub(crate) vehicle_mask_unit: f32,
+    mask_unit: f32,
 }
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Present;
 
 pub(crate) fn shader_extensions_ready(world: &World) -> bool {
     world.get_resource::<Admission>().is_none_or(|state| state.shader || state.refused)
@@ -204,9 +204,11 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
     .init_resource::<Admission>()
     .add_systems(Startup, check_device)
     .add_systems(Update, patch_loaded_shader)
-    .add_systems(PostUpdate, present.in_set(Present).before(TransformSystems::Propagate));
+    .add_systems(PostUpdate, present.before(TransformSystems::Propagate));
     app.get_sub_app_mut(RenderApp)
         .ok_or("night lights need the render app")?
+        .init_resource::<ProjectedLightView>()
+        .add_systems(ExtractSchedule, extract_shadow_bypass)
         .add_systems(ExtractSchedule, extract_cookies.after(clustered::extract_decals));
     Ok(())
 }
@@ -214,6 +216,9 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
 pub(crate) fn install_vehicle_receiver(
     app: &mut App,
 ) -> Result<(), bevy::asset::InvalidGenerationError> {
+    if app.world().resource::<Assets<Shader>>().contains(VEHICLE_RECEIVER.id()) {
+        return Ok(());
+    }
     let receiver = format!(
         "{}\n{}",
         include_str!("night_lights_vehicle.wgsl"),
@@ -222,6 +227,21 @@ pub(crate) fn install_vehicle_receiver(
     app.world_mut()
         .resource_mut::<Assets<Shader>>()
         .insert(VEHICLE_RECEIVER.id(), Shader::from_wgsl(receiver, "grid_night_lights_vehicle.wgsl"))
+}
+
+/// ShaderCache resolves imports even under a disabled define. Register the
+/// common projector once, but only compile its cluster loop on night routes.
+pub(crate) fn receiver_shader(
+    app: &mut App,
+    source: &'static str,
+    path: &'static str,
+) -> Result<Shader, bevy::asset::InvalidGenerationError> {
+    install_vehicle_receiver(app)?;
+    let mut defs = Vec::new();
+    if app.world().contains_resource::<Admission>() {
+        defs.push("GRID_PROJECTED_RECEIVER".into());
+    }
+    Ok(Shader::from_wgsl_with_defs(source, path, defs))
 }
 
 fn carrier(range: f32, marker: f32) -> SpotLight {
@@ -297,15 +317,18 @@ fn present(
             event.as_ref().map_or(0., |e| e.time_of_day),
         ),
         (None, Some(still)) => (&still.fade, still.timeline.as_ref(), still.time),
-        (None, None) => return,
+        (None, None) => {
+            admission.mask_unit = 0.;
+            return;
+        }
     };
     let (colour, directional) = shared_values(timeline, time);
     let colour = colour * night.unit;
     // The original selects its alternative mask as soon as the global
     // fade is positive, even before an individual beam's delay elapses.
     let mask_unit = if admission.shader && fade.intensity() > 0. { night.unit } else { 0. };
-    if admission.vehicle_mask_unit != mask_unit {
-        admission.vehicle_mask_unit = mask_unit;
+    if admission.mask_unit != mask_unit {
+        admission.mask_unit = mask_unit;
     }
     let eye = camera.iter().next().map(GlobalTransform::translation);
     let (mut street_shown, mut beams_shown) = (0, 0);
@@ -377,6 +400,18 @@ type Carriers<'w, 's> = Query<
     (RenderEntity, &'static GlobalTransform, &'static ViewVisibility, &'static SpotLight),
     With<Source>,
 >;
+
+/// Night replaces the main view's daylight visibility on the first frame
+/// with positive fade, even if every beam is still delayed or off screen.
+/// Resolve the viewer on every extraction, including camera cuts and dawn.
+fn extract_shadow_bypass(
+    admission: Extract<Res<Admission>>,
+    viewer: Extract<Query<Entity, With<crate::ViewerCamera>>>,
+    mut bypass: ResMut<ProjectedLightView>,
+) {
+    let unit = admission.mask_unit;
+    bypass.0 = viewer.single().ok().filter(|_| unit > 0.).map(|e| (MainEntity::from(e), unit));
+}
 
 /// Each drawn night light carries the cookie atlas as a clustered decal of
 /// its own (render world only, so no surface draws it as a decal).
@@ -478,7 +513,8 @@ fn patch_pair(lighting: &str, functions: &str) -> Result<(String, String), Strin
         &f[start..end],
         "        var shadow: f32 = 1.0;",
         r#"        if lighting::grid_night_light(light_id) {
-            if enable_diffuse {
+            // A carrier never becomes an ordinary spot in another view.
+            if enable_diffuse && view_bindings::lights.projected_light_unit > 0.0 {
                 grid_night_sum += lighting::grid_night_term(light_id, in.world_position.xyz, in.N);
                 grid_night_colour = view_bindings::clustered_lights.data[light_id].color_inverse_square_range.rgb;
             }
@@ -639,7 +675,7 @@ mod tests {
             .spawn((carrier(FOCUS_RANGE, HEADLIGHT_MARKER), Transform::IDENTITY, Visibility::Hidden, Source::Headlight { slot: 0 }))
             .id();
         w.run_system_once(present).unwrap();
-        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 2.);
+        assert_eq!(w.resource::<Admission>().mask_unit, 2.);
         let get = |w: &World, e| (*w.get::<Visibility>(e).unwrap(), *w.get::<SpotLight>(e).unwrap(), *w.get::<Transform>(e).unwrap());
         let (v, l, _) = get(&w, near);
         assert_eq!(v, Visibility::Inherited);
@@ -657,14 +693,44 @@ mod tests {
         // Lamps off: everything hidden.
         w.resource_mut::<Night>().still.as_mut().unwrap().fade = still_headlights(Mode::Timeline, 1);
         w.run_system_once(present).unwrap();
-        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 0.);
+        assert_eq!(w.resource::<Admission>().mask_unit, 0.);
         assert_eq!(get(&w, near).0, Visibility::Hidden);
         assert_eq!(get(&w, beam).0, Visibility::Hidden);
         // The global selector precedes the independently delayed beam.
         w.resource_mut::<Night>().still.as_mut().unwrap().fade.step(true, 1., 0.1);
         w.run_system_once(present).unwrap();
-        assert_eq!(w.resource::<Admission>().vehicle_mask_unit, 2.);
+        assert_eq!(w.resource::<Admission>().mask_unit, 2.);
         assert_eq!(get(&w, beam).0, Visibility::Hidden);
+    }
+
+    #[test]
+    fn shadow_bypass_tracks_viewer_replacement_and_dawn() {
+        use bevy::{ecs::system::RunSystemOnce, render::MainWorld};
+        let mut main = MainWorld::default();
+        let viewer = main.spawn(crate::ViewerCamera).id();
+        let other = main.spawn_empty().id();
+        main.init_resource::<Admission>();
+        let mut render = World::new();
+        render.init_resource::<ProjectedLightView>();
+        render.insert_resource(main);
+        let extract = |world: &mut World| {
+            world.run_system_once(extract_shadow_bypass).unwrap();
+            let mask = world.resource::<ProjectedLightView>();
+            assert_eq!(mask.unit_for(viewer.into(), 1), 0.);
+            assert_eq!(mask.unit_for(other.into(), 1), 0.);
+            [mask.unit_for(viewer.into(), 0), mask.unit_for(other.into(), 0)]
+        };
+        assert_eq!(extract(&mut render), [0., 0.]);
+        let mut main = render.resource_mut::<MainWorld>();
+        main.resource_mut::<Admission>().mask_unit = 2.;
+        assert_eq!(extract(&mut render), [2., 0.]);
+        // A cut with two possible owners must not keep the old override.
+        render.resource_mut::<MainWorld>().entity_mut(other).insert(crate::ViewerCamera);
+        assert_eq!(extract(&mut render), [0., 0.]);
+        render.resource_mut::<MainWorld>().despawn(viewer);
+        assert_eq!(extract(&mut render), [0., 2.]);
+        render.resource_mut::<MainWorld>().resource_mut::<Admission>().mask_unit = 0.;
+        assert_eq!(extract(&mut render), [0., 0.]);
     }
 
     #[test]
@@ -705,6 +771,7 @@ mod tests {
         let (pl, pf) = patch_pair(&l, &f).unwrap();
         assert!(pl.contains("fn grid_night_term(") && pl.contains("fn spot_light("));
         assert_eq!(pf.matches(MARKER).count(), 1);
+        assert!(pf.contains("if enable_diffuse && view_bindings::lights.projected_light_unit > 0.0 {"));
         assert!(pf.contains("continue;\n        }\n        var shadow: f32 = 1.0;"));
         assert!(pf.contains("grid_night_colour * diffuse_color * diffuse_occlusion"));
         assert!(patch_pair(&pl, &pf).is_err());

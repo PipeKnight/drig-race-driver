@@ -41,6 +41,7 @@ pub(crate) struct PaintMaskResources<'w> {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct RouteMeshes<'w> {
+    planar: Option<ResMut<'w, track_surface::PlanarInputs>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     cloth: Option<ResMut<'w, route_cloth_cache::Prepared>>,
     cloth_colour: Res<'w, route_cloth_cache::ColourMaterials>,
@@ -50,6 +51,7 @@ pub(crate) struct RouteMeshes<'w> {
     windscreens: Option<ResMut<'w, Assets<cockpit::windscreen::Material>>>,
     laser_materials: Option<ResMut<'w, Assets<object_materials::laser::LaserMaterial>>>,
     animated_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::AnimatedMaterial>>>,
+    lit_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::LitMaterial>>>,
 }
 
 // Bevy system parameters are separate ECS borrows, not a public call interface.
@@ -78,6 +80,7 @@ pub(crate) fn setup(
 ) {
     let _memory_tag = crate::mem_report::enter(crate::mem_report::Tag::Scene);
     let RouteMeshes {
+        planar,
         mut meshes,
         mut cloth,
         cloth_colour,
@@ -87,6 +90,7 @@ pub(crate) fn setup(
         mut windscreens,
         mut laser_materials,
         mut animated_atlases,
+        mut lit_atlases,
     } = geometry;
     let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
     let cockpit_surfaces = match (cockpit.as_deref(), cockpit_light.as_deref(), cockpit_surfaces) {
@@ -119,7 +123,7 @@ pub(crate) fn setup(
     #[cfg(feature = "dlaa")]
     let native_glazing = paint_masks.glazing.is_some();
     // One grouped SystemParam preserves setup's existing argument count.
-    let foundation_backing::SourceAssets { standard: mut materials, raw: mut source_materials, mesh_light, decals } = material_assets;
+    let foundation_backing::SourceAssets { standard: mut materials, raw: mut source_materials, mut mesh_light, decals } = material_assets;
     let mut source_handles = std::collections::HashMap::new();
     let mut source_cutout_sampler = None;
     let mut source_coverage_parts = 0usize;
@@ -144,9 +148,23 @@ pub(crate) fn setup(
         }
         texture_handles.insert(name.clone(), images.add(image));
     }
+    let mut encoded_views = mapped_ornament::Views::default();
+    if let Some(bindings) = mesh_light.as_deref_mut()
+        && graphics.enhanced() && graphics.track_grade
+        && device.limits().max_bindings_per_bind_group > 112
+        && track_surface::normal_layout_supported(&device)
+        && track_surface::fragment_maps_supported(&device, 5, 5)
+    {
+        bindings.bind_banks(&car.mapped_ornaments, &texture_handles, &mut encoded_views, &mut images);
+    }
     let mut material_handles = BTreeMap::new();
     let mut laser_handles = BTreeMap::new();
     let mut atlas_handles = BTreeMap::new();
+    let mut lit_handles: BTreeMap<String, Handle<object_materials::animated_atlas::LitMaterial>> = BTreeMap::new();
+    let fixed_atlas = mesh_light.as_deref().and_then(|b| b.fixed_atlas.as_ref())
+        .filter(|_| graphics.enhanced() && graphics.track_grade
+            && device.limits().max_bindings_per_bind_group > 106
+            && track_surface::fragment_maps_supported(&device, 1, 1));
     let mut windscreen_handles = BTreeMap::new();
     let tread_normals = upload_tread_normals(&car, &field, &graphics, &mut images);
     let lamp_normal = lamp_materials::upload_normal(&car, graphics.lamp_reflectors, graphics.lamp_lenses, &mut images, graphics.sampler(false));
@@ -198,6 +216,12 @@ pub(crate) fn setup(
         std::collections::HashMap::new();
     let mut piece_parts = 0;
     let ornament_levels = std::mem::take(&mut car.ornament_lods);
+    let frames = if let Some(mut planar) = planar {
+        planar.bind(&texture_handles, overrides.as_deref());
+        planar.vehicle_frames.resolve(&mut car.low_lods)
+    } else {
+        Default::default()
+    };
     let piece_skins = std::mem::take(&mut car.piece_skins);
     let ornament_shadows = !ornament_levels.parts.is_empty();
     let route_ornaments = paint_masks.scenery_environment.is_some() && water_probe::authored_scenery_ornaments();
@@ -217,7 +241,7 @@ pub(crate) fn setup(
         .zip(admitted_lamp_sections).zip(admitted_lamp_optics)
     {
         car_reflection_overlay::lamp_linear_trial::discard_unused_pod_basis(
-            &mut part.mesh, optics.as_ref(),
+            &mut part.mesh, optics.as_ref(), frames.high.contains(&part.material),
         );
         if graphics.enhanced()
             && graphics.smooth_tyres
@@ -357,16 +381,43 @@ pub(crate) fn setup(
                     lasers.add(controls.material(texture.clone()))
                 }).clone())
             });
-        let atlas_material = object_emissive_materials.get(&part.material)
+        let animated = object_emissive_materials.get(&part.material)
+            .filter(|e| e.atlas.is_some() && part.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1));
+        let atlas_dds = animated.and_then(|e| e.atlas_dds.as_ref().filter(|_| {
+            !overrides.as_ref().is_some_and(|o| o.0.contains(&e.texture))
+        }));
+        let lit_atlas = animated.zip(fixed_atlas).zip(lit_atlases.as_deref_mut())
+            .filter(|_| part.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
+                && part.mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL))
+            .and_then(|((emitter, light), atlases)| {
+                if let Some(handle) = lit_handles.get(&part.material) {
+                    return Some(handle.clone());
+                }
+                let base = materials.get(&material)?;
+                base.emissive_texture.as_ref()?;
+                let mask = texture_handles.get(emitter.atlas_specular.as_ref()?)?;
+                let lit = emitter.atlas?.lit(base, &mut images, &mut encoded_views, mask, emitter, atlas_dds, light)?;
+                println!("object_emissive_atlas material={:?} light=fixed", part.material);
+                let handle = atlases.add(lit);
+                lit_handles.insert(part.material.clone(), handle.clone());
+                Some(handle)
+            });
+        // The separate route-probe copy keeps its ordinary animated material.
+        let atlas_material = animated
             .and_then(|e| e.atlas)
-            .filter(|_| part.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1))
+            .filter(|_| lit_atlas.is_none() || route_ornaments)
             .zip(animated_atlases.as_deref_mut())
             .and_then(|(atlas, atlases)| {
                 let base = materials.get(&material)?;
                 base.emissive_texture.as_ref()?;
                 Some(atlas_handles.entry(part.material.clone()).or_insert_with(|| {
                     println!("object_emissive_atlas material={:?} {atlas:?}", part.material);
-                    atlases.add(atlas.material(base.clone()))
+                    let mut base = base.clone();
+                    if lit_atlas.is_none() && graphics.enhanced() && graphics.track_grade {
+                        // Additional levels regressed the ordinary sRGB branch.
+                        atlas.apply_filters(&mut base, &mut images);
+                    }
+                    atlases.add(atlas.material(base))
                 }).clone())
             });
         let source_material = if laser.is_none() && object_two_sided_materials.contains(&part.material) {
@@ -518,6 +569,8 @@ pub(crate) fn setup(
                     entity.insert(MeshMaterial3d(source_material.clone()));
                 } else if let Some(laser) = &laser {
                     entity.insert(MeshMaterial3d(laser.clone()));
+                } else if let Some(lit) = &lit_atlas {
+                    entity.insert(MeshMaterial3d(lit.clone()));
                 } else if let Some(atlas) = &atlas_material {
                     entity.insert(MeshMaterial3d(atlas.clone()));
                 } else {
@@ -825,7 +878,7 @@ pub(crate) fn setup(
                     &mut lamp_optics_banks,
                 ));
                 car_reflection_overlay::lamp_linear_trial::discard_unused_pod_basis(
-                    &mut part.mesh, optics.as_ref(),
+                    &mut part.mesh, optics.as_ref(), frames.low.contains(&part.material),
                 );
                 let lamp_receipt=if graphics.lamp_signals==lamp_signals::Mode::Off {None} else {lamp_signals::low_receipt(low.lamp_association.as_ref(),&part).expect("preflight low source lamp receipt")};
                 let bounds = part.mesh.compute_aabb().unwrap_or_default();
@@ -1022,7 +1075,7 @@ pub(crate) fn setup(
             DirectionalLight {
                 illuminance: graphics.sun_illuminance() * graphics.sun_level,
                 color: graphics.sun_colour(),
-                shadow_maps_enabled: !authored_layout || shadow_size.is_some(),
+                shadow_maps_enabled: shadow_size.is_some(),
                 ..default()
             },
             graphics.sun_transform(),

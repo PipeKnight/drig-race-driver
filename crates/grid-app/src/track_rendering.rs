@@ -47,22 +47,32 @@ pub(crate) fn install_track_rendering(
             && ground_ao::enabled()
             && let Some(anchor) = anchor
         {
-            ground_ao::install(app, root, route, field, anchor)?;
+            ground_ao::install(app, root, route, field, &car.low_lods, anchor)?;
         }
         let land = graphics.source_land;
         track_surface::install(app, root, route, graphics, land, surface_rgb_override.as_deref())?;
     }
     if track && !headless && !collision && graphics.enhanced() && graphics.track_grade
         && let Err(error) = track_decals::source_light::install(
-            app, root, route, graphics.sampler(true), graphics.source_land,
+            app, root, route, graphics, graphics.source_land,
         )
     {
         eprintln!("source decal lighting unavailable: {error}");
+    }
+    // A non-reflective marking can be the only user of the contact mask.
+    // Install the resize listener once, after both families have requested their targets.
+    if app.world().contains_resource::<track_surface::PlanarReflection>()
+        || app.world().contains_resource::<ground_ao::ScreenMask>()
+    {
+        track_surface::wet_targets::install(app);
     }
     // land.pssg's water.fx draws, which load_package leaves out (row 108).
     if track && !collision && graphics.source_land {
         water::install(app, root, route)?;
     }
+    // Either family can request a live map. Only that producer needs
+    // a second set of materials and the coarse startup prop sections.
+    track_surface::prepare_writers(app, root, route, car)?;
     let stage_a = crate::dev::var("GRID_DIAGNOSTIC_TYPE2_STAGE_A").as_deref() == Ok("1");
     let ornament_owner = crate::dev::var("GRID_DIAGNOSTIC_ORNAMENT_OWNER").is_ok();
     if stage_a
@@ -100,11 +110,12 @@ pub(crate) fn install_track_rendering(
     // objects.pssg's god-ray cards (row 107).
     if track {
         light_shafts::install(app, root, route)?;
+        let seconds = object_materials::animated_atlas::reference_seconds(parity_pose.is_some())?;
         if !car.object_laser_materials.is_empty() {
-            object_materials::laser::install(app)?;
+            object_materials::laser::install(app, seconds)?;
         }
         if car.object_emissive_materials.values().any(|e| e.atlas.is_some()) {
-            object_materials::animated_atlas::install(app)?;
+            object_materials::animated_atlas::install(app, seconds)?;
         }
     }
     if graphics.reflection_mode == 3 {

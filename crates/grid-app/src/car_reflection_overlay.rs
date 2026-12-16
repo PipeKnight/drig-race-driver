@@ -136,11 +136,12 @@ pub(crate) enum GeneralMap {
     GlassDust,
     LowTreadDiffuse,
     LowDiscDiffuse,
+    LowSuspensionDiffuse,
 }
 
-const GENERAL_MAPS: [&str; 10] = [
+const GENERAL_MAPS: [&str; 11] = [
     "wheel_tm_m1", "tread_tm_m1", "tread_tm_nm", "lights_m1", "lights_nm", "main_sc",
-    "lights_on", "glass_m1", "tread_tm", "lights",
+    "lights_on", "glass_m1", "tread_tm", "lights", "susp",
 ];
 pub(crate) type GeneralBanks<T> = Vec<[[Option<T>; 2]; GENERAL_MAPS.len()]>;
 
@@ -697,6 +698,7 @@ impl Masks {
         car: &crate::Car,
         field: &crate::Field,
         livery_origins: &[Option<crate::car_load::LiveryOrigin>],
+        planar: bool,
     ) -> Self {
         let raw = |dds: &[u8]| crate::body_occlusion::derive_with(dds, |p| p);
         let packed = match crate::body_occlusion::prepare_with(car, field, raw) {
@@ -709,8 +711,8 @@ impl Masks {
         Self {
             body: packed,
             normals: paint_normal::Banks::prepare(root, field),
-            general: Self::prepare_general(root, car, field),
-            low_liveries: crate::car_load::low_livery_banks(root, car, field, livery_origins, false),
+            general: Self::prepare_general(root, car, field, planar),
+            low_liveries: crate::car_load::low_livery_banks(root, car, field, livery_origins, planar),
         }
     }
 
@@ -722,6 +724,7 @@ impl Masks {
         root: &std::path::Path,
         car: &crate::Car,
         field: &crate::Field,
+        planar: bool,
     ) -> GeneralBanks<Vec<u8>> {
         use grid_formats::{pssg, texture};
 
@@ -733,7 +736,8 @@ impl Masks {
             let low = low.as_deref().and_then(|bytes| pssg::read_tree(bytes).ok())
                 .and_then(|tree| {
                     let names = ids.each_ref().map(|id| id.as_bytes());
-                    let textures = texture::read_named(&tree, &names).ok()?;
+                    let requested = if planar { &names[..] } else { &names[..GeneralMap::LowSuspensionDiffuse as usize] };
+                    let textures = texture::read_named(&tree, requested).ok()?;
                     Some(ids.each_ref().map(|id| {
                         let mut matches = textures.iter().filter(|texture| texture.id == id.as_bytes());
                         let map = matches.next()?;
@@ -782,10 +786,10 @@ impl Masks {
         mut body_sampler: bevy::image::ImageSampler,
     ) -> Vec<std::collections::BTreeMap<String, Handle<Image>>> {
         limit_body_diffuse_sampler(&mut body_sampler);
-        let wheel_sampler = repeat_trilinear_sampler();
+        let repeat = repeat_trilinear_sampler();
         std::mem::take(&mut self.low_liveries).into_iter().enumerate().map(|(i, bank)| {
             bank.into_iter().filter_map(|(key, dds)| {
-                let sampler = if key.ends_with("_wheel_tm.tga") { &wheel_sampler } else { &body_sampler };
+                let sampler = if key.ends_with("_main.tga") { &body_sampler } else { &repeat };
                 let image = crate::texture_upload::image_linear(
                     &dds, sampler.clone(), bevy::asset::RenderAssetUsages::RENDER_WORLD,
                 ).ok()?;
@@ -1061,12 +1065,10 @@ pub(crate) fn finish_light_at(timeline: &crate::timeline_lighting::TimelineLight
     Some(SourceFinishLight::new(rgb, direction, shadow, true))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn update_finish_light(
     timeline: Res<crate::timeline_lighting::TimelineLighting>,
     event: Option<Res<crate::le_mans_event::LeMansEvent>>,
     mut current: ResMut<SourceFinishLight>,
-    night: Option<Res<crate::night_lights::Admission>>,
     mut images: ResMut<Assets<Image>>,
     mut clock: Local<Option<f64>>,
     mut driver: Option<ResMut<crate::exterior_driver::body::Scene>>,
@@ -1081,21 +1083,6 @@ fn update_finish_light(
     }
     if *current == light { return }
     *current = light;
-    if night.is_none() {
-        write_finish_light(&mut images, &light);
-    }
-}
-
-fn publish_night_finish_light(
-    light: Option<Res<SourceFinishLight>>,
-    night: Res<crate::night_lights::Admission>,
-    mut images: ResMut<Assets<Image>>,
-    mut previous: Local<SourceFinishLight>,
-) {
-    let mut light = light.as_deref().copied().unwrap_or_default();
-    light.ambient.w = night.vehicle_mask_unit;
-    if *previous == light { return }
-    *previous = light;
     write_finish_light(&mut images, &light);
 }
 
@@ -1193,10 +1180,6 @@ pub fn install(
             "grid_car_reflection_overlay.wgsl",
         ),
     )?;
-    // Keep the daytime schedule unchanged on routes without the night pass.
-    if app.world().contains_resource::<crate::night_lights::Admission>() {
-        app.add_systems(PostUpdate, publish_night_finish_light.after(crate::night_lights::Present));
-    }
     app.add_plugins(MaterialPlugin::<Overlay>::default())
         .init_resource::<Reflective>()
         .add_systems(

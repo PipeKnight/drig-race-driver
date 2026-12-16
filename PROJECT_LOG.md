@@ -99,11 +99,12 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
 - [Current graphics completion criteria](docs/GRAPHICS_ROADMAP_RU.md) cover DLAA detail, crowd, surface marks, delivery, original postprocessing and night lighting.
 - G444 integrates nearest-pane motion, background coverage recovery and current aerial coverage with Full and Reduced smoke in native DLAA. Matched motion and fallback checks and the remaining contrast and performance questions are recorded in [Native DLAA](docs/NATIVE_DLAA.md).
 - The [ordinary graphics reference acceptance](docs/ORDINARY_GRAPHICS_PARITY.md) records the owner's acceptance of F1164, its **56/59** numeric result, and the remaining Istanbul fence-background saturation, Jarama left-grandstand contrast and Jarama yellow-flag luma differences.
+- [Wet roads](docs/ROAD_MATERIAL_RESPONSE.md#matched-receivers-and-marker-lights): asphalt and [translated markings](docs/ROAD_MATERIAL_RESPONSE.md#marking-coverage-without-moving-the-camera) read one live map. The joint marking and reflection mip changes lower edge MAE 13.71 → 1.63. [Fixed reflectors](docs/STATIC_OBJECT_MATERIALS.md#fixed-reflectors-in-the-main-view) lower sign error 67.16 → 5.23, preserving 56/59. The global UV change fails Le Mans and is excluded. [Separate ground depth](docs/ROAD_MATERIAL_RESPONSE.md#sunlit-asphalt-and-the-near-shadow-map) remains a replay experiment.
 - The [racing material census](docs/GRAPHICS_AUDIT.md#coverage-of-the-enhanced--type2-default) spans all 92 installed racing routes: 42 shader groups and 6,635 named static vehicle placements. New native coverage priorities are water probe publication, moving and emissive scenery, architecture/glass LOD, foliage and shafts, and night road reflectors.
 - The [cockpit-driver material change](log/F1182.md) restores the original body-lighting path in ordinary gameplay. Matched Lacetti/Le Mans and Supra/Jarama views retain the skinned driver and remove the pale sleeve and glove fill; the acceptance gate still passes the same **56/59** regions. Wheel-arch colour still needs material-owned image comparisons.
 - The [combined vehicle finish change](log/F1198.md) restores authored tyre, rim, cold-disc, matte and metallic lighting in ordinary launcher graphics with the matching wheel and body-map sampler policies and low opponent diffuse banks. The rebased release verifies both window modes and the same **56/59** passing masks, including four recovered smoothed tread meshes at each registered venue. The initial integrated release also verifies the mixed BMW/Lacetti field.
-- Six [vehicle finish programs](docs/TREAD_NORMAL_DETAIL.md#screen-space-mask-input-by-lighting-mode) consume projected-light RGB from the original's alternative NightLights mask. The vehicle overlay still needs the night term. [Matched wide head-cam replays](docs/COCKPIT.md#rear-body-in-the-wide-head-cam) trace the front strip to exterior Cabin overlap and the rear strip to bright direct light on both the retained shell and an authored interior surface. Both strips remain open; the large rear opening was fixed by F1240.
-- [Placed shaft phase and fade](log/F1297.md) and [reflective road normal maps](log/F1299.md) pass the same **56/59** reference regions. The shared dynamic road reflection map and reflective marking receivers are still open. [Wheel dirt measurements](log/F1300.md) isolate a sidewall error reduction and an independent rim residual; the [authored windscreen dust bindings](log/F1302.md) are traced across the installed variants.
+- Six [vehicle finish programs](docs/TREAD_NORMAL_DETAIL.md#screen-space-mask-input-by-lighting-mode) consume projected-light RGB. [F1336](log/F1336.md) added the night term to authored finishes. The two LOD checks establish port-side response; a matched original night render is still open. [Wheel coverage and motion](docs/TREAD_NORMAL_DETAIL.md#wheel-coverage-and-motion-at-260957-kmh) separate the moving reference from the stationary render. [Matched wide head-cam replays](docs/COCKPIT.md#rear-body-in-the-wide-head-cam) trace the front strip to exterior Cabin overlap and the rear strip to bright direct light on both the retained shell and an authored interior surface. Both strips remain open; the large rear opening was fixed by F1240.
+- [Placed shaft phase and fade](log/F1297.md) and [reflective road normal maps](log/F1299.md) pass the same **56/59** reference regions. The [planar visibility query](docs/ROAD_MATERIAL_RESPONSE.md#planar-visibility-query) accounts for 51/51 joined rigid draws and 16/16 static instances on the CPU. [Wheel dirt measurements](log/F1300.md) isolate a sidewall error reduction and an independent rim residual; the [authored windscreen dust bindings](log/F1302.md) are traced across the installed variants.
 - Per-wheel brake heat drives positive disc emission. The owner selected a cap of **0.50** at 500 °C, recorded under [intentional differences](docs/FIDELITY_BACKLOG.md#intentional-differences-from-the-original). The matched Lacetti LOD1 replay verifies the stronger glow with Enhanced + Type2 and the same **56/59** registered masks. Exact native Lacetti chase coverage remains open.
 - The installed Windows prototype and portable copy (`431ef74b`, EXE `3e2d606b5012`) default to Enhanced rendering with [source Type2 postprocessing](docs/ORIGINAL_POSTPROCESS.md), including track/camera/time-specific tint, bloom and vignette. Hosted normal and native DLAA windows and direct Supra/Jarama and Lacetti/Le Mans runs verify the default on the installed EXE. The original 59-region gate stays at **56/59**. Explicit Baseline comparisons and the mobile performance preset remain available.
 - G412 connects live exterior lamp emission to each source physical damage cluster. Real asymmetric damage and ordinary intact controls pass. See [night lamps](docs/NIGHT_LIGHTS.md).
@@ -201,6 +202,40 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
+| [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
+| [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
+| [F1525](log/F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
+| [F1524](log/F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
+| [F1523](log/F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
+| [F1522](log/F1522.md) | 2026-12-15 | Separate lamp exposure from marking and body error |
+| [F1521](log/F1521.md) | 2026-12-10 | Restore source lighting on ordinary emissive scenery |
+| [F1520](log/F1520.md) | 2026-12-10 | Qualify live planar reflection inputs and recover vehicle screen AO fading |
+| [F1519](log/F1519.md) | 2026-12-16 | Pair road markings and restore planar mip levels |
+| [F1518](log/F1518.md) | 2026-12-16 | Measure two sample city lighting and isolate disc bloom |
+| [F1517](log/F1517.md) | 2026-12-14 | Measure signed vehicle AO sampling and isolate road marking attenuation |
+| [F1516](log/F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
+| [F1515](log/F1515.md) | 2026-12-16 | Measure registration precision and masked material sampling |
+| [F1514](log/F1514.md) | 2026-12-16 | Measure reflected road detail before and after the Swig filter |
+| [F1513](log/F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
+| [F1512](log/F1512.md) | 2026-12-15 | Measure per-draw wet marking coverage and reflected vehicle finish |
+| [F1511](log/F1511.md) | 2026-12-16 | Measure native marking colour and check typed pose transfer |
+| [F1510](log/F1510.md) | 2026-12-16 | Measure material coordinates and isolate wheel and marking depth errors |
+| [F1509](log/F1509.md) | 2026-12-16 | Join reflected vehicle frames and separate late Shibuya overlays |
+| [F1508](log/F1508.md) | 2026-12-14 | Isolate reflected face orientation and wheel raster coverage |
+| [F1507](log/F1507.md) | 2026-12-16 | Isolate live receiver colour and wheel bloom history |
+| [F1506](log/F1506.md) | 2026-12-15 | Identify the wet-view barrier and isolate road self-shadowing |
+| [F1505](log/F1505.md) | 2026-12-16 | Distinguish fixed scenery from shared lighting storage |
+| [F1504](log/F1504.md) | 2026-12-14 | Correct Day mask orientation and isolate near shadow sampling |
+| [F1503](log/F1503.md) | 2026-12-16 | Check visible lighting differences and isolate the shared release path |
+| [F1502](log/F1502.md) | 2026-12-15 | Check road shadow winding and camera registration |
+| [F1501](log/F1501.md) | 2026-12-15 | Check previous Day binding and requested planar mip chains |
+| [F1500](log/F1500.md) | 2026-12-15 | Check post-device scenery views and pit-wall shadow retention |
+| [F1499](log/F1499.md) | 2026-12-14 | Check loaded window transitions and device-selected sign lighting |
+| [F1498](log/F1498.md) | 2026-12-14 | Check loaded window timing and animated facade sampling |
+| [F1497](log/F1497.md) | 2026-12-16 | Check lit atlas registration and wet camera vectors |
+| [F1496](log/F1496.md) | 2026-12-16 | Check hidden exterior geometry and batch update ownership |
+| [F1495](log/F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
 | [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 | [F1493](log/F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
 | [F1492](log/F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
@@ -227,40 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1471](log/F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
 | [F1470](log/F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
 | [F1469](log/F1469.md) | 2026-12-15 | Prepare DRIG v0.1.3: version, player change notes, backlog rows 421 and 422 |
-| [F1468](log/F1468.md) | 2026-12-15 | Releases build the profile APK, not the drift play APK |
-| [F1467](log/F1467.md) | 2026-12-15 | Reclaim C drive space from Codex and OpenCode artifacts |
-| [F1466](log/F1466.md) | 2026-12-15 | Release APK lock hold raised to 120 minutes |
-| [F1465](log/F1465.md) | 2026-12-15 | Drift bundle carries the whole Drift Battle car pool |
-| [F1464](log/F1464.md) | 2026-12-15 | Review the retained Codex graphics worktrees |
-| [F1463](log/F1463.md) | 2026-12-14 | Flashback jump-in test: frame bound from the ticks to run, not a fixed 200 |
-| [F1462](log/F1462.md) | 2026-12-14 | Clippy moved from push_main to CI; Android Clippy CI job |
-| [F1461](log/F1461.md) | 2026-12-14 | Linux CI fix: cfg(windows) DX12_LOSS, Linux Clippy in prepush, red-main banner |
-| [F1460](log/F1460.md) | 2026-12-12 | Lamp replay cut 1: fewer cover passes |
-| [F1459](log/F1459.md) | 2026-12-14 | Move five cold local folders to the HSE cloud, private data included |
-| [F1458](log/F1458.md) | 2026-12-14 | Backlog rows 419 and 420: DLSS preset plateau and SMAA cost |
-| [F1457](log/F1457.md) | 2026-12-13 | Row 215: the race intro is heard in the Intro mix, a scripted intro in Normal |
-| [F1456](log/F1456.md) | 2026-12-13 | Row 209: the part sound tables are filled by 410350; the glass slot is the tumble loop, the headlight slots are never read |
-| [F1455](log/F1455.md) | 2026-12-13 | Part separation sounds |
-| [F1454](log/F1454.md) | 2026-12-14 | Airborne tumble loop and inverted collision curves |
-| [F1453](log/F1453.md) | 2026-12-13 | Speech open cockpit and terminal damage count |
-| [F1452](log/F1452.md) | 2026-12-13 | Row 211: a replay is heard through the audio camera of its shot |
-| [F1451](log/F1451.md) | 2026-12-14 | Owner queue: in-game settings (Q54) and release without a command (Q55) |
-| [F1450](log/F1450.md) | 2026-12-13 | Row 198: device-lost diagnostics, report and safer next start |
-| [F1449](log/F1449.md) | 2026-12-13 | Row 184 attached caliper steers and travels |
-| [F1448](log/F1448.md) | 2026-12-14 | Owner queue: scope of the 2026-12-14 release |
-| [F1447](log/F1447.md) | 2026-12-14 | Port the recovered race achievement rules |
-| [F1446](log/F1446.md) | 2026-12-11 | Race start waits for a cold warm-up; Le Mans 24 reflection slicing; owner freeze report |
-| [F1445](log/F1445.md) | 2026-12-13 | Row 332: engine onset branch at a standstill |
-| [F1444](log/F1444.md) | 2026-12-13 | Opponent twitch: smooth position-only corrections |
-| [F1443](log/F1443.md) | 2026-12-14 | Flashback formats and track prop sounds |
-| [F1442](log/F1442.md) | 2026-12-14 | Race intro shots, results rows and loading pages RE (rows 223, 224, 226) |
-| [F1441](log/F1441.md) | 2026-12-14 | Camera transitions, replay views and View Tweak RE (row 250) |
-| [F1440](log/F1440.md) | 2026-12-13 | Night lights RE: sun-shadow night switch and light limits |
-| [F1439](log/F1439.md) | 2026-12-13 | Row 350: render-smoke warm-up no longer runs to its frame cap; capture budget leaves the capped warm-up out |
-| [F1438](log/F1438.md) | 2026-12-13 | Row 359: owner keeps full physics for every car |
-| [F1437](log/F1437.md) | 2026-12-13 | Race-side achievement rules recovered from the binary (rows 221, 236) |
-| [F1436](log/F1436.md) | 2026-12-13 | Distant ornament pass 0x979590 and the template check 0x7C0F20 (rows 254, 235) |
-| [F1435](log/F1435.md) | 2026-12-13 | AI rules from the binary: choreographer place, reduced mechanics, retire side, drift |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

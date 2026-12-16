@@ -1,4 +1,11 @@
 //! Authored vehicle AO volumes sampled by the source road material.
+pub(crate) mod fade;
+#[path = "screen_ao_pass.rs"]
+mod screen;
+use bevy::{
+    camera::MainPassResolutionOverride, core_pipeline::prepass::DepthPrepass, image::ImageSampler,
+};
+
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -16,7 +23,7 @@ use std::{error::Error, path::Path};
 
 const ATLAS_SIZE: u32 = 128;
 const MAX_CARS: usize = 20;
-pub(crate) const BUFFER_BYTES: usize = MAX_CARS * 64;
+pub(crate) const BUFFER_BYTES: usize = MAX_CARS * 96;
 const HALF_HEIGHT: f32 = 0.7;
 
 pub(crate) fn enabled() -> bool {
@@ -29,6 +36,7 @@ struct Shape {
     min: Vec3,
     max: Vec3,
     layer: u32,
+    fade_ts: Option<Vec4>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -38,6 +46,8 @@ struct Volume {
     height: Vec4,
     // Texture layer and strength. A zero strength skips absent volumes.
     controls: Vec4,
+    fade_ts: Vec4,
+    fade_bytes: UVec4,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, ShaderType)]
@@ -46,13 +56,26 @@ struct Volumes {
 }
 
 impl Shape {
-    fn for_pose(self, pose: Mat4, strength: f32) -> Volume {
+    fn fade_transform(self, bounds: scene::AuthoredBounds) -> Option<Vec4> {
+        let corners = bounds.corners();
+        let inverse = self.placement.inverse();
+        let uv = |p: [f32; 3]| {
+            let local = inverse.transform_point3(Vec3::from_array(p));
+            ((self.max.xz() - local.xz()) / (self.max.xz() - self.min.xz())).to_array()
+        };
+        fade::transform(uv(corners[0]), uv(corners[7])).map(Vec4::from_array)
+    }
+
+    fn for_pose(self, pose: Mat4, strength: f32, wheel_fade: u32) -> Volume {
         let inverse = (pose * self.placement).inverse();
         Volume {
-            u: (inverse.row(0) - Vec4::W * self.min.x) / (self.max.x - self.min.x),
+            // Both atlas axes run from the positive model edge to the negative.
+            u: (Vec4::W * self.max.x - inverse.row(0)) / (self.max.x - self.min.x),
             v: (Vec4::W * self.max.z - inverse.row(2)) / (self.max.z - self.min.z),
             height: Vec4::W * 0.5 - inverse.row(1) / (2.0 * HALF_HEIGHT),
             controls: Vec4::new(self.layer as f32, strength, 0.0, 0.0),
+            fade_ts: self.fade_ts.unwrap_or_default(),
+            fade_bytes: UVec4::new(self.fade_ts.map_or(u32::MAX, |_| wheel_fade), 0, 0, 0),
         }
     }
 }
@@ -64,6 +87,95 @@ pub(crate) struct GroundAo {
     shapes: Vec<Option<Shape>>,
     strength: f32,
     last: Volumes,
+}
+
+#[derive(Resource)]
+pub(crate) struct ScreenMask {
+    pub(crate) image: Handle<Image>,
+    pub(crate) road: bool,
+    pub(crate) marking: bool,
+}
+
+/// Half-size vehicle contact shared by authored roads, infields and markings.
+pub(crate) fn install_mask(app: &mut App) -> Result<(), Box<dyn Error>> {
+    if !app.world().contains_resource::<GroundAo>() || app.world().contains_resource::<ScreenMask>()
+    {
+        return Ok(());
+    }
+    let (road, marking) = match crate::dev::var("GRID_DIAGNOSTIC_SOURCE_SCREEN_AO").as_deref() {
+        Ok("neutral") => (false, false),
+        Ok("asphalt") => (true, false),
+        Ok("marking") => (false, true),
+        Ok("both") | Err(_) => (true, true),
+        Ok("off") => return Ok(()),
+        Ok(_) => return Err("unsupported screen AO receiver selection".into()),
+    };
+    let image = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .add(screen::white_mask(UVec2::ONE));
+    app.insert_resource(ScreenMask {
+        image,
+        road,
+        marking,
+    })
+    .add_systems(PostUpdate, attach_screen_view.before(resize_screen_mask))
+    .add_systems(
+        PostUpdate,
+        resize_screen_mask
+            .in_set(crate::track_surface::wet_targets::Resize)
+            .after(bevy::camera::CameraUpdateSystems),
+    );
+    screen::install(app);
+    Ok(())
+}
+
+fn attach_screen_view(
+    mut commands: Commands,
+    viewers: Query<Entity, With<crate::ViewerCamera>>,
+    attached: Query<Entity, With<screen::ScreenAoView>>,
+    mask: Res<ScreenMask>,
+    ao: Res<GroundAo>,
+) {
+    let viewer = viewers.single().ok();
+    for previous in &attached {
+        if Some(previous) != viewer {
+            commands.entity(previous).remove::<screen::ScreenAoView>();
+        }
+    }
+    if let Some(viewer) = viewer.filter(|&v| !attached.contains(v)) {
+        commands.entity(viewer).insert((
+            DepthPrepass,
+            screen::ScreenAoView {
+                mask: mask.image.clone(),
+                atlas: ao.atlas.clone(),
+                volumes: ao.buffer.clone(),
+            },
+        ));
+    }
+}
+
+fn resize_screen_mask(
+    viewers: Query<(&Camera, Option<&MainPassResolutionOverride>), With<crate::ViewerCamera>>,
+    mask: Res<ScreenMask>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Ok((camera, resolution)) = viewers.single() else {
+        return;
+    };
+    let Some(extent) = resolution
+        .map(|size| size.0)
+        .or_else(|| camera.physical_viewport_size())
+    else {
+        return;
+    };
+    if images
+        .get(&mask.image)
+        .is_some_and(|image| image.size() != (extent / 2).max(UVec2::ONE))
+        && let Some(mut image) = images.get_mut(&mask.image)
+    {
+        *image = screen::white_mask(extent);
+    }
 }
 
 fn read_shape(path: &Path, layer: u32) -> Result<(Shape, Vec<u8>), Box<dyn Error>> {
@@ -119,6 +231,7 @@ fn read_shape(path: &Path, layer: u32) -> Result<(Shape, Vec<u8>), Box<dyn Error
             min,
             max,
             layer,
+            fade_ts: None,
         },
         red,
     ))
@@ -129,6 +242,7 @@ pub(crate) fn install(
     game_root: &Path,
     route: &Route,
     field: &super::Field,
+    lods: &[super::LowLod],
     player: Mat4,
 ) -> Result<(), Box<dyn Error>> {
     let environment = Environment::for_route(game_root, route)?;
@@ -156,11 +270,28 @@ pub(crate) fn install(
     if layers == 0 {
         return Ok(());
     }
+    let low_bank = super::car_batch::enabled() && super::car_lod::setting().is_some();
     let shapes: Vec<_> = field
         .car_model
         .iter()
         .take(MAX_CARS)
-        .map(|&index| models[index])
+        .enumerate()
+        .map(|(slot, &index)| {
+            let mut shape = models[index]?;
+            // Match scene_setup's geometry bank. Never change the box as
+            // distance selects a coarser level within that bank.
+            shape.fade_ts = lods
+                .get(index)
+                .and_then(|lod| {
+                    if slot != 0 && low_bank && !lod.parts.is_empty() {
+                        lod.low_ao_bounds
+                    } else {
+                        lod.high_ao_bounds
+                    }
+                })
+                .and_then(|bounds| shape.fade_transform(bounds));
+            Some(shape)
+        })
         .collect();
     let mut image = Image::new(
         Extent3d {
@@ -173,6 +304,7 @@ pub(crate) fn install(
         TextureFormat::R8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    image.sampler = ImageSampler::linear();
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
@@ -186,12 +318,16 @@ pub(crate) fn install(
         });
     let mut last = Volumes::default();
     if let Some(Some(shape)) = shapes.first() {
-        last.entries[0] = shape.for_pose(player, strength);
+        last.entries[0] = shape.for_pose(player, strength, u32::MAX);
     }
+    // One fixed array of vec4 rows, shared by the direct road storage
+    // binding and the mask's uniform binding on smaller fragment layouts.
+    let mut buffer = ShaderBuffer::from(last.clone());
+    buffer.buffer_description.usage |= bevy::render::render_resource::BufferUsages::UNIFORM;
     let buffer = app
         .world_mut()
         .resource_mut::<Assets<ShaderBuffer>>()
-        .add(ShaderBuffer::from(last.clone()));
+        .add(buffer);
     println!(
         "source_vehicle_ao models={layers} cars={} strength={strength}",
         shapes.len()
@@ -205,6 +341,14 @@ pub(crate) fn install(
     })
     .add_systems(PostUpdate, update);
     Ok(())
+}
+
+pub(crate) fn wheel_fade(runtime: &grid_tools::source_vehicle::Runtime) -> u32 {
+    if runtime.deformation_enabled {
+        fade::wheel_rows(&runtime.state.car.owner.vehicle)
+    } else {
+        u32::MAX
+    }
 }
 
 fn update(
@@ -236,16 +380,25 @@ fn update(
         let Some(runtime) = runtime else {
             continue;
         };
-        let pose = replay_frame
-            .and_then(|frame| frame.cars.get(slot))
-            .map(|car| car.pose.to_mat4())
-            .or_else(|| driving.shown_pose(slot))
-            .unwrap_or_else(|| Mat4::from_cols_array(&runtime.pose()));
+        let (pose, rows) = if let Some(frame) = replay_frame {
+            let Some(car) = frame.cars.get(slot) else {
+                continue;
+            };
+            (
+                car.pose.to_mat4(),
+                car.deformation.as_ref().map_or(u32::MAX, |d| d.wheel_fade),
+            )
+        } else {
+            let Some(sample) = driving.shown_sample(slot, wheel_fade(runtime)) else {
+                continue;
+            };
+            sample
+        };
         // The atlas is authored in the exterior model's frame. Runtime poses
         // are in the physical frame, whose origin can lie above the AO box.
         let model_pose = pose * super::model_offset(runtime);
         if model_pose.is_finite() {
-            current.entries[slot] = shape.for_pose(model_pose, ao.strength);
+            current.entries[slot] = shape.for_pose(model_pose, ao.strength, rows);
         }
     }
     if current != ao.last
@@ -253,5 +406,62 @@ fn update(
     {
         buffer.set_data(current.clone());
         ao.last = current;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheel_rows_follow_the_shown_interval_and_snap_on_a_cut() {
+        let mut shown = crate::driving_state::ShownPoses {
+            previous: vec![Mat4::IDENTITY.to_cols_array(); 2],
+            previous_wheel_fade: vec![u32::MAX, 0x1234_5678],
+            alpha: 0.5,
+            ..default()
+        };
+        let now = Mat4::from_translation(Vec3::X);
+        let (pose, rows) = shown.sample(1, now, 0);
+        assert_eq!(pose.w_axis.x, 0.5);
+        assert_eq!(rows, 0x1234_5678);
+        let cut = Mat4::from_translation(Vec3::X * 100.);
+        assert_eq!(shown.sample(1, cut, 0), (cut, 0));
+        shown.corrections.resize(2, default());
+        shown.corrections[1].previous = -Vec3::X * 0.25;
+        let (pose, rows) = shown.sample(1, now, 0);
+        assert_eq!(pose.w_axis.x, 0.375);
+        assert_eq!(rows, 0x1234_5678);
+        shown.alpha = 1.;
+        assert_eq!(shown.sample(1, now, 0), (now, 0));
+    }
+
+    #[test]
+    fn atlas_follows_the_car_and_missing_bounds_disable_only_the_fade() {
+        let shape = Shape {
+            placement: Mat4::from_translation(Vec3::new(0.35, 0.1, -0.5)),
+            min: Vec3::new(-1.0, 0.0, -2.0),
+            max: Vec3::new(1.0, 0.0, 2.0),
+            layer: 3,
+            fade_ts: None,
+        };
+        let pose =
+            Mat4::from_rotation_translation(Quat::from_rotation_y(0.75), Vec3::new(9., 3., 1.));
+        let volume = shape.for_pose(pose, 0.763, 0);
+        for (corner, expected) in [(shape.min, 1.), (shape.max, 0.)] {
+            let world = pose * shape.placement * corner.extend(1.);
+            assert!((volume.u.dot(world) - expected).abs() < 1e-5);
+            assert!((volume.v.dot(world) - expected).abs() < 1e-5);
+        }
+        assert_eq!(volume.controls.y, 0.763);
+        assert_eq!(volume.fade_bytes.x, u32::MAX);
+        assert_eq!(Volumes::min_size().get() as usize, BUFFER_BYTES);
+        let mut volumes = Volumes::default();
+        volumes.entries[0] = volume;
+        volumes.entries[MAX_CARS - 1].fade_bytes.x = 0xD1934717;
+        let uniform = crate::timeline_lighting::shared_uniform::uniform_bytes(&volumes);
+        let storage = ShaderBuffer::from(volumes).data.unwrap();
+        assert_eq!(uniform.len(), BUFFER_BYTES);
+        assert_eq!(uniform, storage);
     }
 }

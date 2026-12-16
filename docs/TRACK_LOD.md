@@ -53,8 +53,49 @@ the track). The names say "no LOD". `route_0/routesplit.pssg`: 24 cells, NONLOD 
 `nonlod_distant_wall` 172 tris, `sea_mesh` 229 tris. No `LOD%d_` groups in any of these. (The
 `LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 
-[I] What the batch twins are for is not traced (a merged draw for shadow/reflection passes, or a
-far-cell draw). `grid-app` loads the non-batch draws by default (`--include-batches` adds them).
+`grid-app` loads the non-batch draws by default (`--include-batches` adds them).
+Across 98 installed track, route and land packages, an oriented multiset
+comparison used the exact world-space float bits and allowed cyclic rotation
+of each triangle. It matched 1,520,497 track and 1,280,335 route triangles
+in the **same** order, with zero reverse matches. The 1,120 and 508
+unmatched surface counts equal the repeated-vertex counts in each split
+set. `NONLODBATCH` contains 2,800,832 triangles and `DECALBATCH` a separate
+307,128. None of the 16 non-empty land packages has a batch twin. See
+`local/lighting-integration03/road-caster01/{verification.json,draws.tsv}`.
+
+The shader pack offers mask 4 on `batched_track` (opaque depth, CCW cull),
+but only masks 1 and 16 on the surface colour groups. Availability is not
+submission. In the retained Le Mans frame, all 87 track batches have a
+12-byte position stream and unique vertex/triangle count pairs. Three
+early draws match by stride and counts (50476872/879/886); none of the
+85 far and 77 near world shadow draws has either that stride or matching
+counts. Both ledgers agree on all 547 indexed draw IDs. This is a
+single-frame negative control, not a byte join or a rule for every track.
+See `local/lighting-integration03/road-passes01/verification.json` and the
+[depth comparison](ROAD_MATERIAL_RESPONSE.md#sunlit-asphalt-and-the-near-shadow-map).
+
+The longer check used 24 consecutive Le Mans frames (including the one
+above) and two Jarama cockpit frames. The 12-byte stream test covered all
+18 installed track splits. Across the two Jarama frames, 10 and 13 distinct
+draw shapes matched Jarama cells; the next best track matched one each.
+Both frames include `NONLODBATCH_6_4` before the world shadow passes.
+
+| Frames | Early batch matches | Colour ground matches (unique shape) | Far / near world draws |
+|---|---:|---:|---:|
+| Le Mans, 24 | 91 | 1,188 (1,074) | 2,213 / 1,885 |
+| Jarama, Present 47273402 | 10 | 126 (121) | 153 / 115 |
+| Jarama, Present 58501878 | 13 | 141 (136) | 151 / 103 |
+
+None of the 4,620 indexed world draws used stride 12, matched a batch
+count pair, matched a ground colour draw's position stride and counts, or
+reused its matched colour VB or IB in that frame. The two Jarama colour
+passes include the shape of `!aK` at 47268509 and 58497336. The separate
+vehicle target has eight coincident batch count pairs per Jarama frame
+but no matching stride. Counts alone would give a false positive there.
+These are submission checks, not byte joins. The moving ledger has only
+indexed draws; the cockpit frames are different cameras from the port
+depth witness. See `local/lighting-integration03/road-history01/`
+(`verification.json`, `colour.json`).
 
 ### 1.2 Ornament prototypes (`objects.pssg`) [O]
 
@@ -151,7 +192,14 @@ into the route-track plugin object (`this`, vtable 0xCE8D40):
 
 A child `Systems` element may hold `shadows` / `reflections` booleans (+0x5A8 default 1, +0x5A9
 default 0), forwarded to the OrnamentsPlugin (0x9521E0: system +0xD0/+0xD1) and to the main scene
-task. Neither track file has it. The crowd values go to the OrganismPlugin (0x64C7E0).
+task. Neither Washington nor Donington has it. The crowd values go to the
+OrganismPlugin (0x64C7E0). This function also writes the shadows byte to
+`ShadowMapPlugin +0x89` when that plugin is present. `0x64C310` iterates
+`Systems` children; the boolean accessor `0x00A67B90` leaves the output
+alone on missing or unrecognised values. Shibuya explicitly switches
+shadows off and reflections on. See the [clear-only G428 lighting
+mask](SUN_SHADOWS.md#track-switch-and-clear-only-visibility). A missing
+file, a `LOD` child alone and `crowd_max_shadow` are not sun-shadow vetoes.
 
 ### 2.2 `route_N/route_overrides.xml` (binary XML) [O]
 

@@ -252,6 +252,9 @@ pub(crate) struct Emissive {
     pub texture: String,
     pub colour: [f32; 3],
     pub atlas: Option<animated_atlas::Atlas>,
+    /// Full-block mip prefix for the animated colour pass only.
+    pub atlas_dds: Option<std::sync::Arc<[u8]>>,
+    pub atlas_specular: Option<String>,
     /// `object_simple_night_emissive*`: `colour` is further scaled by the
     /// lighting manager's `EmissiveTime` (emissive_time).
     pub night: bool,
@@ -305,6 +308,18 @@ pub(crate) fn emissive_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<
             [1.; 3]
         };
         let atlas = if animated { animated_atlas::Atlas::read(&s.values) } else { None };
+        // Only the fixed-fill program has been verified. A separate AO
+        // texture is not interchangeable with the animated UV1 channel.
+        let atlas_specular = atlas.and_then(|_| {
+            let mut maps = bindings.iter().filter(|b| b.shader == s.shader);
+            if group != b"object_animated_emissive" || maps.clone().any(|b| b.sampler == b"TOcclusionMap") {
+                return None;
+            }
+            let spec = maps.find(|b| b.sampler == b"TSpecularMap")?;
+            Some(format!("{}#{}",
+                std::str::from_utf8(spec.container.unwrap_or(b"objectstextures.pssg")).ok()?,
+                std::str::from_utf8(spec.texture).ok()?))
+        });
         result.insert(
             format!("objects/{}", String::from_utf8_lossy(s.shader)),
             Emissive {
@@ -315,6 +330,8 @@ pub(crate) fn emissive_materials(tree: &pssg::Tree<'_>) -> grid_formats::Result<
                 ),
                 colour,
                 atlas,
+                atlas_dds: None,
+                atlas_specular,
                 night,
             },
         );
@@ -437,7 +454,7 @@ mod tests {
     #[test]
     fn emissive_scales_the_colour_by_the_light_unit() {
         let mut material = StandardMaterial::default();
-        let e = Emissive { texture: "t".into(), colour: [1., 0.5, -1.], atlas: None, night: false };
+        let e = Emissive { texture: "t".into(), colour: [1., 0.5, -1.], atlas: None, atlas_dds: None, atlas_specular: None, night: false };
         configure_emissive(&e, Handle::default(), 4., 0., &mut material);
         assert_eq!(material.emissive, LinearRgba::rgb(4., 2., 0.));
         // Night materials follow EmissiveTime: off by day, on at night.
@@ -452,7 +469,7 @@ mod tests {
     /// the CPU wrote into the material, bit for bit.
     #[test]
     fn shared_night_scale_rebuilds_the_written_colour() {
-        let n = Emissive { texture: "t".into(), colour: [0.7, 0.123_456_7, -2.], atlas: None, night: true };
+        let n = Emissive { texture: "t".into(), colour: [0.7, 0.123_456_7, -2.], atlas: None, atlas_dds: None, atlas_specular: None, night: true };
         for (unit, time) in [(13_800.4, 0.4567), (13_800.4, 3.), (3.1, 1e-3), (7.7, -0.5), (1., 0.)] {
             let colour = night_colour(&n);
             let scale = night_scale(unit, time);

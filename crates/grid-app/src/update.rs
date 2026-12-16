@@ -890,10 +890,16 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         let new = with_suffix(&target, ".download");
         assert!(program(&dir, "drig.exe.download").is_some());
         let health = dir.join("health");
-        // The new program reports healthy at once. Separate words on Windows: Rust quotes an
-        // argument with spaces as "…\"…\"…", which cmd does not read; the temp path has no spaces.
+        // The new program reports healthy at once. On Windows cmd's `echo >health`
+        // exposes the file before closing its non-delete-shared handle. Publish
+        // a closed file by rename so swap can consume it as soon as it appears.
         let args: Vec<String> = if cfg!(windows) {
-            vec!["/c".into(), "echo".into(), format!("ok>{}", health.display())]
+            let ready = dir.join("ready");
+            std::fs::write(&ready, b"ok").unwrap();
+            vec![
+                "/d".into(), "/c".into(), "move".into(), "/y".into(),
+                ready.display().to_string(), health.display().to_string(),
+            ]
         } else {
             vec!["-c".into(), format!("echo ok > '{}'", health.display())]
         };

@@ -189,6 +189,14 @@ pub struct Type {
     pub reflection_group: bool,
 }
 
+impl Type {
+    /// Pass 0x404 replaces the non-key range before the box-distance
+    /// metric (0x96FBC0). Pass 0x402 instead drops non-key types entirely.
+    pub(crate) fn planar_range(&self) -> f32 {
+        if self.route_probe_key == Some(false) { 70. } else { self.distances[2] }
+    }
+}
+
 /// One placed instance: its type and world box.
 #[derive(Clone, Debug)]
 pub struct Instance {
@@ -197,6 +205,95 @@ pub struct Instance {
     pub max: Vec3,
     /// Slot-2 ID from the route's `ornaments.bin`; trees have their own namespace.
     pub authored_id: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ExternalPlacement {
+    pub transform: Mat4,
+    pub breakable: Option<usize>,
+    pub min: Vec3,
+    pub max: Vec3,
+    pub range: f32,
+}
+
+pub(crate) fn placed_bounds(bounds: [f32; 6], m: Mat4) -> (Vec3, Vec3) {
+    let [x0, y0, z0, x1, y1, z1] = bounds;
+    let (a, b) = (Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
+    let (lo, hi) = (a.min(b), a.max(b));
+    let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for c in 0..8 {
+        let corner = Vec3::select(BVec3::new(c & 1 != 0, c & 2 != 0, c & 4 != 0), hi, lo);
+        let w = m.transform_point3(corner);
+        min = min.min(w);
+        max = max.max(w);
+    }
+    (min, max)
+}
+
+impl Levels {
+    pub(crate) fn collect_external(
+        &mut self,
+        objects: &grid_formats::pssg::Tree<'_>,
+        entities: &[grid_formats::entities::Entity<'_>],
+        breakables: &std::collections::BTreeMap<usize, usize>,
+        library: &grid_formats::ornaments::Ornaments<'_>,
+    ) {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        if self.types.is_empty() {
+            return;
+        }
+        let mut roots = BTreeMap::new();
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for (index, entity) in entities.iter().enumerate() {
+            let mut placed = BTreeSet::new();
+            for renderable in &entity.renderables {
+                if renderable.container != b"objects.pssg" {
+                    continue;
+                }
+                let root = *roots.entry(renderable.node).or_insert_with(|| {
+                    grid_formats::scene::enclosing_root(objects, renderable.node)
+                });
+                if let Some(prototype) = root
+                    && placed.insert(prototype)
+                {
+                    groups
+                        .entry(prototype)
+                        .or_default()
+                        .push((entity.transform, breakables.get(&index).copied()));
+                }
+            }
+        }
+        for (prototype, placements) in groups {
+            let Some((p, kind)) = library
+                .prototypes
+                .iter()
+                .zip(&self.types)
+                .find(|(p, _)| Some(p.name) == prototype.strip_suffix(b" Root"))
+            else {
+                continue;
+            };
+            let range = kind.planar_range();
+            let instances = placements
+                .into_iter()
+                .map(|(matrix, breakable)| {
+                    let transform = Mat4::from_cols_array(&matrix);
+                    let (min, max) = placed_bounds(p.bounds, transform);
+                    ExternalPlacement {
+                        transform,
+                        breakable,
+                        min,
+                        max,
+                        range,
+                    }
+                })
+                .collect();
+            self.external.insert(
+                prototype.to_vec(),
+                (kind.levels.saturating_sub(1), instances),
+            );
+        }
+    }
 }
 
 /// What the loader found; the spawn turns it into [`Lods`] and
@@ -208,6 +305,9 @@ pub struct Levels {
     pub authored_count: u32,
     /// Part name -> its level and the instance of each matrix.
     pub parts: HashMap<String, (u8, Vec<u32>)>,
+    /// Startup placements with no usable slot-2 box. Multiple startup
+    /// renderables of one entity can refer to the same enclosing root.
+    pub(crate) external: HashMap<Vec<u8>, (u8, Vec<ExternalPlacement>)>,
 }
 
 #[derive(Resource)]
@@ -238,22 +338,32 @@ pub(crate) struct ReflectionPlacement {
     pub(crate) min: Vec3,
     pub(crate) max: Vec3,
     pub(crate) range: f32,
-    pub(crate) group: bool,
+    /// Distant types are visited outside the ordinary visibility tree.
+    /// Keep their authored far extent separate from the pass-specific range.
+    pub(crate) distant: Option<f32>,
 }
 
 impl Lods {
+    /// Select the coarse reflection section independently of ordinary colour
+    /// LOD and car-cube key-feature membership.
+    pub(crate) fn planar_placement(&self, part: &OrnamentLevel) -> Option<ReflectionPlacement> {
+        let instance = self.instances.get(part.instance as usize)?;
+        let kind = self.types.get(instance.kind as usize)?;
+        kind.route_probe_key?;
+        let id = instance.authored_id?;
+        (part.level == kind.levels.saturating_sub(1)).then_some(ReflectionPlacement {
+            id,
+            min: instance.min,
+            max: instance.max,
+            range: kind.planar_range(),
+            distant: kind.reflection_group.then_some(kind.distances[2]),
+        })
+    }
+
     pub(crate) fn reflection_placement(&self, part: &OrnamentLevel) -> Option<ReflectionPlacement> {
         let instance = self.instances.get(part.instance as usize)?;
         let kind = self.types.get(instance.kind as usize)?;
-        let id = instance.authored_id?;
-        (kind.route_probe_key == Some(true) && part.level == kind.levels.saturating_sub(1))
-            .then_some(ReflectionPlacement {
-                id,
-                min: instance.min,
-                max: instance.max,
-                range: kind.distances[2],
-                group: kind.reflection_group,
-            })
+        self.planar_placement(part).filter(|_| kind.route_probe_key == Some(true))
     }
 
     pub(crate) fn is_route_ornament(&self, instance: u32) -> bool {
@@ -696,6 +806,42 @@ mod tests {
     }
 
     #[test]
+    fn planar_range_replaces_only_the_non_key_ornament_distance() {
+        let part = OrnamentLevel { instance: 0, level: 2 };
+        let mut lods = Lods::new(Levels {
+            types: vec![building()],
+            instances: vec![Instance {
+                kind: 0,
+                // At the boundary the centre is exactly 128 m from the eye;
+                // normalizing the axis does not round the near depth down.
+                min: Vec3::new(-1., -1., -185.),
+                max: Vec3::new(1., 1., -69.),
+                authored_id: Some(12),
+            }],
+            authored_count: 13,
+            ..Default::default()
+        });
+        for authored in [40., 450.] {
+            lods.types[0].distances[2] = authored;
+            lods.types[0].reflection_group = true;
+            lods.types[0].route_probe_key = Some(false);
+            let p = lods.planar_placement(&part).unwrap();
+            assert_eq!(p.range, 70.);
+            assert_eq!(p.distant, Some(authored));
+            assert!(metric(p.min, p.max, Vec3::ZERO, 1., p.range) > 0.);
+            assert_eq!(metric(p.min, p.max, Vec3::Z * 2., 1., p.range), 0.);
+            assert_eq!(metric(p.min, p.max, Vec3::Z, 1., p.range), 0.);
+            assert!(lods.reflection_placement(&part).is_none());
+            lods.types[0].route_probe_key = Some(true);
+            assert_eq!(lods.planar_placement(&part).unwrap().range, authored);
+            assert_eq!(lods.reflection_placement(&part).unwrap().range, authored);
+            lods.types[0].route_probe_key = None;
+            assert!(lods.planar_placement(&part).is_none());
+            assert!(lods.reflection_placement(&part).is_none());
+        }
+    }
+
+    #[test]
     fn a_level_change_fades_over_the_fade_time() {
         let mut fade = Fade::NONE;
         fade.advance(2, 0.25, true);
@@ -843,8 +989,7 @@ mod tests {
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
             instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
-            parts: HashMap::new(),
-            authored_count: 0,
+            ..Default::default()
         }));
         app.world_mut().run_schedule(PostUpdate);
         assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
@@ -891,8 +1036,7 @@ mod tests {
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
             instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
-            parts: HashMap::new(),
-            authored_count: 0,
+            ..Default::default()
         }));
         let frame = |app: &mut App| {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(100));
@@ -955,8 +1099,7 @@ mod tests {
         app.insert_resource(Lods::new(Levels {
             types: vec![building()],
             instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
-            parts: HashMap::new(),
-            authored_count: 0,
+            ..Default::default()
         }));
         let frame = |app: &mut App, ms: u64| {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(ms));

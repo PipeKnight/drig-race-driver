@@ -91,8 +91,10 @@ submits group contents through `0x00979590`. Recovering PVS membership
 does not supply the missing emissive material writers.
 
 With the corrected split, the live 256² GPU probe changes seven layers
-in the matched 18-layer capture, including two raw near faces. Whole-car
-RGB8 MAE versus native moves from 26.13 to 25.75 with the marker lights
+in the matched 18-layer capture: one far layer, two copied near
+backgrounds, and four final near faces. Layers 6–11 are background
+inputs before near geometry. Layers 12–17 are the final sampled cube.
+Whole-car RGB8 MAE versus native moves from 26.13 to 25.75 with the marker lights
 held on; median luma moves from 10.49 to 12.64 versus native 31.04.
 Both interactive AA modes produce swapchain screenshots and choose near
 geometry. The registered F1164 scenes retain their 56/59 result with the
@@ -103,6 +105,29 @@ Joining placement transforms to their installed prototypes resolves all
 **11** LOD emissive, **8** AO emissive and **8** ripple. Far: **17**, **3**,
 **5** and **7**, respectively. The LOD emissive pixel bytecode also has a
 catseye alias; none of those 14 matched calls is a catseye placement.
+
+On the signed-PVS baseline, a separate fixed-preset trial enables the
+AO emissive, fixed-fill emissive, and ripple writers only in the packed
+cube pass. The upper face has no RGB residual from near writes in the
+baseline. With the new writers, **19,259** pixels differ from the
+candidate's own copied background, and **17,453** final pixels change
+even where the copied background RGB is identical between arms. Across the
+scene's car crop, MAE goes from **25.75 to 25.27 RGB8**, and median luma
+from **12.64 to 13.33** against GRID's **31.04**. This verifies a direct
+upper-face writer contribution while leaving a substantial visible
+vehicle residual. The trial does not qualify dynamic clock or forced-night
+routes.
+
+On the same executable, the upper-face writer-ID capture identifies four
+visible LOD2 placements with the same authored IDs and materials as GRID.
+The port's instance ordinal was translated through the installed
+`ornaments.bin` table. All eight matched native upper-face emissive draws
+have a corresponding port candidate prepared, but two more LOD2
+submissions and the two ripple sections are absent from the winning
+pixel IDs. An offline replay admits all eight through signed PVS, the
+upper-face frustum/size gate and the conservative LOD range. Per-draw
+GPU evidence is still needed to distinguish later rejection from
+occlusion or alpha coverage.
 
 ### 1.2 Settings
 
@@ -407,6 +432,39 @@ The port (F-entry of this change) applies the first three to `carpaint_metallic`
   - dg comes from m1.r·`DIRT_LEVEL`, and `DIRT_LEVEL` is 0: the accumulation is not traced, and a car starts clean.
   - AUTHORED: the scratch map (`_main_sc`) is not bound and counts as alpha 1, so scratches show wherever a vertex sets y. No saved paint vertex does.
   - The original overlay tested here had no `DustColour` albedo tint.
+
+### Rear paint and running lights on a wet track
+
+The registered G428 exterior is a static reference scene. Unlike a race,
+it does not automatically request the track's marker lights. Separate
+the marker state from the sun-shadow switch and from projected beams.
+In this diagnostic, projection was off throughout. The following are
+**final** RGB8 mean absolute errors against the same 1280×1024 reference;
+the column headings describe the port. The unshadowed cases used a
+private `settings.ini` to test the [track switch](SUN_SHADOWS.md#track-switch-and-clear-only-visibility).
+
+| Region | Shadows | Shadows + markers | No shadows | No shadows + markers |
+|---|---:|---:|---:|---:|
+| Vehicle rectangle | 17.518 | 13.330 | 6.428 | 2.760 |
+| Left lamps | 84.808 | 17.955 | 66.435 | 5.765 |
+| Right lamps | 85.039 | 19.307 | 66.574 | 6.519 |
+| Red paint strip | 42.397 | 42.397 | 1.004 | 1.646 |
+| Inner livery | 35.505 | 35.505 | 4.084 | 4.480 |
+
+`local/lighting-integration01/combined05/{lamp01,systems01}/verification.json`
+(`4aabba9a…`, `3e342204…`) checks both planar maps, the contact mask and
+18 cube layers byte for byte. The brake control with shadows gives 13.436
+on the vehicle and 38.510 on the inner livery. These controls distinguish
+the rear lights from the diffuse-light deficit. The six-row adaptation
+record covers **startup** during pipeline warm-up. It is not the gain
+bound in the captured frame.
+
+On independent captures with exact per-run transfers, before Type2 the
+vehicle rectangle scores **6.444 / 2.617 / 1.642** with shadows, without
+shadows, and without shadows plus markers. The deck scores **8.310 /
+1.476 / 1.476**. These rectangles include other materials. See the
+[receiver controls](ROAD_MATERIAL_RESPONSE.md#integrated-receiver-controls)
+for the effect on the road.
 
 ### Dirt on the authored vehicle finish
 

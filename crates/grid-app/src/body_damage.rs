@@ -323,7 +323,7 @@ mod tests {
         source.insert_attribute(SOURCE_TANGENT, vec![[1., 0., 0.]; count]);
         source.insert_attribute(SOURCE_BINORMAL, vec![[0., 0., 1.]; count]);
         let mut unused = source.clone();
-        discard_unused_pod_basis(&mut unused, None);
+        discard_unused_pod_basis(&mut unused, None, false);
         assert_eq!(packed(&unused), packed(&sheet()));
 
         let dent = field(&[[0.01, -0.01, 0.02]; 36], true);
@@ -332,7 +332,7 @@ mod tests {
             let mut source = source.clone();
             source.insert_attribute(axis, vec![[0., 1., 0., 1.]; count]);
             let mut paint_only = source.clone();
-            discard_unused_pod_basis(&mut paint_only, None);
+            discard_unused_pod_basis(&mut paint_only, None, false);
             assert!(!paint_only.contains_attribute(SAVED_NORMAL));
             for shared in [SOURCE_TANGENT, SOURCE_BINORMAL, axis] {
                 assert_eq!(paint_only.attribute(shared), source.attribute(shared));

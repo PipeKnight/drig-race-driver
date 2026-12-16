@@ -371,7 +371,8 @@ fn fragment(
     let has_glass_dust = window && sun_program.z > 0.0;
     let standard_surface = program >= 3.0;
 #ifdef GRID_NIGHT_VEHICLE_RECEIVER
-    let night_unit = finish_light_row(light_index, 2).w;
+    // The same material can also be drawn by a reflection camera.
+    let night_unit = lights.projected_light_unit;
 #endif
     // The car and optional disc wheel are instance data: two cars with the
     // same material/LOD do not share dirt or temperatures.

@@ -121,13 +121,21 @@ fn down_x4(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn luminance(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    // The 1x1 meter reads sixteen 2x2 blocks of an 8x8 UNORM8 image.
+    // Reproduce the centred filter's UNORM16 rounding (ties up) before
+    // averaging. Even a single tap can change the whole view's exposure.
     var sum = vec3<f32>(0.0);
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
-            sum += sample_src((vec2<f32>(f32(x), f32(y)) + 0.5) * 0.25);
+            let uv = (vec2<f32>(f32(x), f32(y)) + 0.5) * 0.25;
+            let d = 0.5 / 8.0;
+            let texels = sample_src(uv + vec2(-d, -d)) + sample_src(uv + vec2(d, -d))
+                       + sample_src(uv + vec2(-d,  d)) + sample_src(uv + vec2(d,  d));
+            let codes = vec3<u32>(round(texels * 255.0));
+            sum += vec3<f32>((codes * 257u + 2u) / 4u) / 65535.0;
         }
     }
-    return vec4(vec3(dot(sum / 16.0, LUMA)), 1.0);
+    return source_rgb8_target(vec3(dot(sum / 16.0, LUMA)));
 }
 
 @fragment

@@ -155,7 +155,7 @@ pub(crate) fn append_car(
     livery: Option<&str>,
 ) -> Result<shadow_layout::ExteriorBounds, Box<dyn std::error::Error>> {
     let prefix = model_prefix(m);
-    let (mut source, mut authored) = scene_load::load_field_car(root, model, lod, livery)?;
+    let (mut source, metadata) = scene_load::load_field_car(root, model, lod, livery)?;
     for part in &mut source.parts {
         part.material = format!("{prefix}{}", part.material);
         for matrix in &mut part.matrices {
@@ -181,7 +181,10 @@ pub(crate) fn append_car(
     while car.low_lods.len() <= m {
         car.low_lods.push(LowLod::default());
     }
-    let low = low_lod(root, model, anchor, &prefix, &car.bindings);
+    let mut low = low_lod(root, model, anchor, &prefix, &car.bindings);
+    low.high_frames = metadata.frames;
+    let mut authored = metadata.bounds;
+    low.high_ao_bounds = authored.ao;
     if let Some(association) = &low.lamp_association { association.report(); }
     println!(
         "car_lod model={m} low_file={} shadow_triangles={} parts={}",
@@ -226,6 +229,7 @@ pub(crate) fn low_lod(
     let Ok(tree) = pssg::read_tree(&bytes) else {
         return low;
     };
+    low.low_frames = planar_frames::Candidates::read(&tree);
     low.shadow_bounds = shadow_layout::read_bounds(&tree, &path);
     low.lamp_association = Some(
         lamp_association::Package::read(
@@ -308,7 +312,7 @@ pub(crate) fn low_lod(
                 mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, controls);
             }
             crate::car_reflection_overlay::lamp_linear_trial::retain_lamp_basis(
-                &mut mesh, source, draw.vertices.clone(), draw.material,
+                &mut mesh, source, draw.vertices.clone(), draw.material, low.low_frames.stage(draw.material),
             );
             if paint_normal_materials.contains(draw.material) {
                 car_reflection_overlay::paint_normal::retain(
@@ -343,6 +347,9 @@ pub(crate) fn low_lod(
             mesh.compute_smooth_normals();
             low.shadow = Some(mesh);
         }
+    }
+    if let Some((level, _)) = low.parts.first() {
+        low.low_ao_bounds = ground_ao::fade::render_bounds(&tree, format!("LOD{level}_").as_bytes());
     }
     if let Some(package) = low.lamp_association.take() {
         let sections = if section_errors.is_empty() { Ok(section_metadata) } else { Err(section_errors.join("; ")) };

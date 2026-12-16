@@ -59,6 +59,14 @@ pub(crate) struct Sources {
     pub(crate) light: LoadingLight,
     pub(crate) ao_by_material: BTreeMap<String, (GeometryKind, Handle<Image>)>,
     pub(crate) ambient_by_material: BTreeMap<String, Vec3>,
+    pub(crate) emissive_by_material: BTreeMap<String, CubeEmission>,
+}
+
+pub(crate) struct CubeEmission {
+    pub(crate) image: Handle<Image>,
+    pub(crate) ao: Option<Handle<Image>>,
+    pub(crate) gain: f32,
+    pub(crate) fixed_fill: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,9 +74,14 @@ pub(crate) enum GeometryKind {
     Plain,
     Mapped,
     Ambient,
+    Emissive,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PackedProgram(bool);
+
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(PackedProgram)]
 struct PackedAo {
     #[texture(0)]
     #[sampler(1)]
@@ -82,6 +95,17 @@ struct PackedAo {
     writer_marker: Vec4,
     #[uniform(6)]
     ambient_addend: Vec4,
+    #[texture(7)]
+    #[sampler(8)]
+    emission: Handle<Image>,
+    #[uniform(9)]
+    emission_controls: Vec4,
+}
+
+impl From<&PackedAo> for PackedProgram {
+    fn from(material: &PackedAo) -> Self {
+        Self(material.emission_controls.w != 0.)
+    }
 }
 
 impl Material for PackedAo {
@@ -107,9 +131,12 @@ impl Material for PackedAo {
         _: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _: &MeshVertexBufferLayoutRef,
-        _: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         specialize_writer(descriptor);
+        if key.bind_group_data.0 && let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push("GRID_PACKED_EMISSIVE_WRITER".into());
+        }
         Ok(())
     }
 }
@@ -186,6 +213,10 @@ struct DrawCandidate {
 }
 
 fn packed_image(source: &Image, near: bool) -> Option<Image> {
+    packed_image_with_anisotropy(source, near, 1)
+}
+
+fn packed_image_with_anisotropy(source: &Image, near: bool, anisotropy: u16) -> Option<Image> {
     let descriptor = &source.texture_descriptor;
     let format = descriptor.format.remove_srgb_suffix();
     if source.data.is_none()
@@ -219,6 +250,7 @@ fn packed_image(source: &Image, near: bool) -> Option<Image> {
         } else {
             ImageFilterMode::Linear
         },
+        anisotropy_clamp: anisotropy,
         ..default()
     });
     Some(image)
@@ -273,11 +305,12 @@ fn attach(
     if admission.require_ordinary_inputs && !namespace_matches {
         return;
     }
-    let mut textures = HashMap::<(AssetId<Image>, bool), Handle<Image>>::new();
+    let mut textures = HashMap::<(AssetId<Image>, bool, u16), Handle<Image>>::new();
     let mut handles = HashMap::new();
     let mut count = 0;
     let mut plain_count = 0;
     let mut ambient_count = 0;
+    let mut emissive_count = 0;
     let mapped_only = crate::dev::var("GRID_VEHICLE_PACKED_AO_FAMILY").as_deref() == Ok("mapped");
     let ambient_enabled = !mapped_only
         && crate::dev::var("GRID_VEHICLE_PACKED_AMBIENT").as_deref() != Ok("off");
@@ -291,10 +324,13 @@ fn attach(
         if visibility.is_some() && placement.is_none() {
             continue;
         }
+        let emissive = sources.emissive_by_material.get(&source.0);
         let (kind, ao, ambient) = if let Some((kind, ao)) = sources.ao_by_material.get(&source.0) {
             (*kind, Some(ao), None)
         } else if ambient_enabled && let Some(addend) = sources.ambient_by_material.get(&source.0) {
             (GeometryKind::Ambient, None, Some(*addend))
+        } else if let Some(emissive) = emissive {
+            (GeometryKind::Emissive, emissive.ao.as_ref(), None)
         } else {
             continue;
         };
@@ -315,6 +351,7 @@ fn attach(
         let uv0 = mesh_data.attribute(Mesh::ATTRIBUTE_UV_0);
         let uv1 = mesh_data.attribute(Mesh::ATTRIBUTE_UV_1);
         if uv0.is_none() || transform.scale.min_element() <= 0.
+            || (emissive.is_some() && mesh_data.attribute(Mesh::ATTRIBUTE_NORMAL).is_none())
             || (ao.is_some() && (uv1.is_none()
                 || mesh_data.attribute(Mesh::ATTRIBUTE_NORMAL).is_none()
                 || (kind == GeometryKind::Mapped && uv0 == uv1)))
@@ -322,7 +359,7 @@ fn attach(
             continue;
         }
         let writer = if identify {
-            if placement.is_none_or(|part| !part.group && visibility.is_none()) {
+            if placement.is_none_or(|part| part.distant.is_none() && visibility.is_none()) {
                 continue;
             }
             let writer = u16::try_from(next_writer).expect("packed writer ID exceeds its diagnostic codebook");
@@ -333,24 +370,38 @@ fn attach(
         };
         let [lo, hi] = writer.to_le_bytes();
         let ao = ao.unwrap_or(diffuse);
+        let emission = emissive.map_or(diffuse, |emissive| &emissive.image);
+        let emission_controls = emissive.map_or(Vec4::ZERO, |emissive| {
+            Vec4::new(emissive.gain, f32::from(emissive.ao.is_some()),
+                      f32::from(emissive.fixed_fill), 1.)
+        });
+        let emission_key = emission_controls.to_array().map(f32::to_bits);
         let ambient_key = ambient.map(|addend| addend.to_array().map(f32::to_bits));
         let before = count;
         for (layer, near) in [(FAR_LAYER, false), (NEAR_LAYER, true)] {
+            let [diffuse_anisotropy, ao_anisotropy, emission_anisotropy] = match (near, emissive) {
+                (false, Some(emissive)) if emissive.fixed_fill => [2, 1, 2],
+                (false, Some(emissive)) => [4, if emissive.ao.is_some() { 2 } else { 1 }, 2],
+                _ => [1; 3],
+            };
             let handle = handles
-                .entry((diffuse.id(), ao.id(), near, writer, ambient_key))
+                .entry((diffuse.id(), ao.id(), near, writer, ambient_key, emission.id(), emission_key))
                 .or_insert_with(|| {
-                    let mut bind = |source: &Handle<Image>| {
-                        if let Some(handle) = textures.get(&(source.id(), near)) {
+                    let mut bind = |source: &Handle<Image>, anisotropy| {
+                        let key = (source.id(), near, anisotropy);
+                        if let Some(handle) = textures.get(&key) {
                             return Some(handle.clone());
                         }
-                        let image = packed_image(images.get(source)?, near)?;
+                        let image = packed_image_with_anisotropy(images.get(source)?, near, anisotropy)?;
                         let handle = images.add(image);
-                        textures.insert((source.id(), near), handle.clone());
+                        textures.insert(key, handle.clone());
                         Some(handle)
                     };
                     Some(materials.add(PackedAo {
-                        diffuse: bind(diffuse)?,
-                        ao: bind(ao)?,
+                        diffuse: bind(diffuse, diffuse_anisotropy)?,
+                        ao: bind(ao, ao_anisotropy)?,
+                        emission: bind(emission, emission_anisotropy)?,
+                        emission_controls,
                         light: sources.light,
                         writer_marker: if mark {
                             Vec4::new(f32::from(lo), f32::from(hi), if near { 234. } else { 17. }, 255.) / 255.
@@ -381,6 +432,7 @@ fn attach(
             count += 1;
             plain_count += usize::from(kind == GeometryKind::Plain);
             ambient_count += usize::from(kind == GeometryKind::Ambient);
+            emissive_count += usize::from(kind == GeometryKind::Emissive);
         }
         if identify && count != before && let Some(level) = level {
             println!("vehicle_packed_writer\t{writer}\t{}\t{}\t{}\t{}\t{kind:?}",
@@ -389,7 +441,7 @@ fn attach(
         }
     }
     println!(
-        "vehicle_packed_geometry family=ao candidate_draws={count} plain_draws={plain_count} ambient_draws={ambient_count}"
+        "vehicle_packed_geometry family=ao candidate_draws={count} plain_draws={plain_count} ambient_draws={ambient_count} emissive_draws={emissive_count}"
     );
     if admission.require_ordinary_inputs && count > 0 {
         commands.insert_resource(OrdinaryReady);
@@ -466,10 +518,10 @@ fn select_combined(
             for (face, cull) in faces[offset..offset + 6].iter().enumerate() {
                 let Some(cull) = *cull else { continue };
                 let slot = offset + face;
-                let visible = if part.group {
+                let visible = if let Some(far) = part.distant {
                     // This traversal uses the transformed prototype box, ignores
                     // the PVS and size gate, and can extend its own far plane.
-                    cull.extended_to(part.range).intersects(part.min, part.max)
+                    cull.extended_to(far).intersects(part.min, part.max)
                 } else {
                     ordinary_faces
                         .get(part.id as usize)
@@ -477,7 +529,7 @@ fn select_combined(
                 };
                 if visible && in_placement_range(part, cull.eye) {
                     admitted = admitted.with(face_layer(near, face));
-                    if part.group {
+                    if part.distant.is_some() {
                         counts.groups[slot] += 1;
                     } else {
                         counts.ordinary[slot] += 1;
@@ -542,7 +594,7 @@ fn select(
         let source_visible = sources.get(draw.source).is_ok_and(|visible| visible.get());
         visible_counts[near] += usize::from(in_bounds && source_visible);
         let in_group_range = selection.centre.zip(draw.placement)
-            .is_some_and(|(centre, part)| part.group && in_placement_range(part, centre));
+            .is_some_and(|(centre, part)| part.distant.is_some() && in_placement_range(part, centre));
         group_counts[near] += usize::from(in_group_range);
         let admitted = match admission.control {
             SelectionControl::Off | SelectionControl::Combined => false,

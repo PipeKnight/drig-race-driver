@@ -363,6 +363,116 @@ pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> V
     texture.validated_dds().0
 }
 
+/// A rectangular BC animation can have allocated slots at the end of
+/// its chain. Only complete blocks, down to a four-texel short axis,
+/// belong to the colour sampler. Never feed the padded slots to Bevy.
+pub(crate) fn animated_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option<Vec<u8>> {
+    allocation_prefix(texture, true)
+}
+
+/// Planar scenery uploads stop at the last full block on the short axis.
+/// The unused allocation can contain nonzero bytes. Require its exact
+/// extent, and never expose that tail to the sampler or the decoder.
+pub(crate) fn planar_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option<Vec<u8>> {
+    use grid_formats::texture::Format::{Bc1, Bc3};
+    if !matches!(texture.format, Bc1 | Bc3) {
+        return None;
+    }
+    allocation_prefix(texture, false)
+}
+
+fn allocation_prefix(texture: &grid_formats::texture::Texture<'_>, check_padding: bool) -> Option<Vec<u8>> {
+    use grid_formats::texture::Format::{Bc1, Bc2, Bc3, Bgra8};
+    let block = match texture.format {
+        Bc1 => 8,
+        Bc2 | Bc3 => 16,
+        Bgra8 => return None,
+    };
+    let short = texture.width.min(texture.height);
+    let long = texture.width.max(texture.height);
+    if short < 8 || short == long || !short.is_power_of_two() || !long.is_power_of_two()
+        || texture.declared_mip_levels != long.ilog2()
+    {
+        return None;
+    }
+
+    // Validate the entire allocation, even though no texel in the last
+    // slots is sampled. Distinguish it from a truncated or unrecognised tail.
+    let mut tail = texture.remaining_data;
+    let stride = short as usize / 4 * block;
+    for level in 1..=texture.declared_mip_levels {
+        let w = texture.width >> level;
+        let h = texture.height >> level;
+        let size = texture.format.level_size(w.max(1), h.max(1));
+        let occupied = if w == 0 || h == 0 { stride } else { size };
+        if occupied < size {
+            return None;
+        }
+        let (slot, rest) = tail.split_at_checked(occupied)?;
+        if check_padding && slot.get(size..)?.iter().any(|&v| v != 0) {
+            return None;
+        }
+        tail = rest;
+    }
+    if !tail.is_empty() {
+        return None;
+    }
+    rectangular_bc_prefix(texture)
+}
+
+#[test]
+fn animated_atlas_rejects_bad_slots_and_stops_at_complete_blocks() {
+    use grid_formats::texture::{Format, Texture};
+    for (width, height, format, block) in [
+        (64, 16, Format::Bc1, 8),
+        (16, 64, Format::Bc3, 16),
+    ] {
+        // 64×16 → 32×8 → 16×4, two more short levels and two
+        // separately allocated four-block slots. The last slot is nonzero.
+        let base = vec![3; 64 * block];
+        let mut tail = vec![0; (16 + 4 + 2 + 1 + 4 + 4) * block];
+        tail[..16 * block].fill(5);
+        tail[16 * block..20 * block].fill(7);
+        tail[27 * block] = 9;
+        let source = |bytes: &[u8], declared| {
+            let texture = Texture {
+                id: b"atlas", width, height, format, declared_mip_levels: declared,
+                base_blocks: &base, remaining_data: bytes,
+            };
+            assert_eq!(texture.validated_dds().1, 1);
+            animated_bc_prefix(&texture)
+        };
+        let dds = source(&tail, 6).unwrap();
+        assert_eq!(u32::from_le_bytes(dds[28..32].try_into().unwrap()), 3);
+        assert_eq!(&dds[128..128 + base.len()], &base);
+        assert_eq!(&dds[128 + base.len()..], &tail[..20 * block]);
+        assert!(source(&tail, 5).is_none());
+        assert!(source(&tail[..tail.len() - 1], 6).is_none());
+        tail[24 * block] = 1;
+        assert!(source(&tail, 6).is_none());
+    }
+}
+
+#[test]
+fn planar_stops_before_nonzero_allocation_slots() {
+    use grid_formats::texture::{Format, Texture};
+    for (width, height) in [(32, 16), (16, 32)] {
+        let base = [1; 32 * 8];
+        let mut tail = [2; (8 + 2 + 1 + 1 + 4) * 8];
+        let prefix = |bytes: &[u8], declared| planar_bc_prefix(&Texture {
+            id: b"test", width, height, format: Format::Bc1, declared_mip_levels: declared,
+            base_blocks: &base, remaining_data: bytes,
+        });
+        let dds = prefix(&tail, 5).unwrap();
+        assert_eq!(u32::from_le_bytes(dds[28..32].try_into().unwrap()), 3);
+        assert_eq!(&dds[128 + base.len()..], &tail[..80]);
+        tail[80..].fill(97);
+        assert_eq!(prefix(&tail, 5).unwrap(), dds);
+        assert!(prefix(&tail[..tail.len()-1], 5).is_none());
+        assert!(prefix(&tail, 4).is_none());
+    }
+}
+
 fn rectangular_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option<Vec<u8>> {
     let mut width = texture.width / 2;
     let mut height = texture.height / 2;

@@ -86,6 +86,8 @@ pub struct WheelGeometry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deformation {
     pub active: bool,
+    /// Outer two rows of the wheel fade map, sampled with this deformation.
+    pub wheel_fade: u32,
     pub nodes: Vec<[f32; 4]>,
 }
 
@@ -125,6 +127,9 @@ pub struct Effects {
     /// Handbrake byte (`+1640`) and open-wheel car (`+EDA8 != 0`).
     pub handbrake: bool,
     pub open_wheel: bool,
+    /// Low four bits: deflated wheels. High four: detached wheels.
+    /// These contact exclusions also select the reflection plane in replay.
+    pub wheel_exclusions: u8,
     pub wheels: [WheelEffects; 4],
     /// The engine sound's inputs (`grid_tools::engine_audio::Control`):
     /// normalised engine speed (`+1894 / +17A4`), applied throttle (`+E1C`,
@@ -286,7 +291,7 @@ pub struct FrameProps {
 /// coefficient, flag bits, and per wheel surface token, radius, width, load,
 /// excess, rear term, omega and steer pair (36), then the engine speed and
 /// throttle (2), the whine's gear change timer and drivetrain throttle (2).
-/// The flag bits carry the gear in bits 6..10.
+/// The flag bits carry the gear in bits 6..10 and wheel exclusions in 10..18.
 const CONTACT_NORMAL_WORD: usize = 82;
 const WORDS: usize = CONTACT_NORMAL_WORD + 4 * 3;
 type Words = [u32; WORDS];
@@ -321,6 +326,7 @@ fn words(car: &Car) -> Words {
         bits |= u32::from(w.handbraked) << (2 + k);
     }
     bits |= u32::from(e.gear.min(15)) << 6;
+    bits |= u32::from(e.wheel_exclusions) << 10;
     let floats = car
         .pose
         .0
@@ -374,6 +380,7 @@ fn from_words(w: &Words) -> (Pose, Vec3, [Wheel; 4], Effects) {
         shift_time: f(80),
         drive_throttle: f(81),
         gear: ((bits >> 6) & 15) as u8,
+        wheel_exclusions: (bits >> 10) as u8,
         wheels: std::array::from_fn(|k| {
             let b = 42 + 9 * k;
             WheelEffects {
@@ -661,7 +668,12 @@ impl Encoder {
                 match deformation_at {
                     Some(at) => w.u32(at),
                     None => {
-                        w.u8(u8::from(d.active));
+                        // Old records use only bit 0 and have white wheel rows.
+                        let has_fade = d.wheel_fade != u32::MAX;
+                        w.u8(u8::from(d.active) | (u8::from(has_fade) << 1));
+                        if has_fade {
+                            w.u32(d.wheel_fade);
+                        }
                         w.u16(u16::try_from(d.nodes.len()).expect("bounded lattice"));
                         for node in &d.nodes {
                             w.f32s(node);
@@ -782,13 +794,18 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
         } else if flags & 4 == 0 {
             Some(Shared::At(r.u32()?))
         } else {
-            let active = r.u8()? != 0;
+            let state = r.u8()?;
+            if state & !3 != 0 {
+                return None;
+            }
+            let active = state & 1 != 0;
+            let wheel_fade = if state & 2 != 0 { r.u32()? } else { u32::MAX };
             let n = r.u16()?;
             let mut nodes = Vec::with_capacity(n.into());
             for _ in 0..n {
                 nodes.push(r.f32s()?);
             }
-            Some(Shared::Inline(Deformation { active, nodes }))
+            Some(Shared::Inline(Deformation { active, wheel_fade, nodes }))
         };
         let mut lost = [None; 4];
         for (k, l) in lost.iter_mut().enumerate() {
@@ -1249,6 +1266,7 @@ pub(crate) mod tests {
                 rpm: 0.3 + 0.01 * x,
                 throttle: 0.75,
                 gear: 3,
+                wheel_exclusions: 0,
                 shift_time: 0.5 + x,
                 drive_throttle: 0.6,
                 wheels: std::array::from_fn(|k| WheelEffects {
@@ -1298,7 +1316,7 @@ pub(crate) mod tests {
 
     /// Frame `n` of an uneven drive: smooth motion with noise, a sanitised
     /// spin, a negative zero, a deformation and a lost wheel from frame 3,
-    /// a broken prop from frame 4.
+    /// a broken prop from frame 4 and changed wheel contact and fade from frame 6.
     fn uneven(n: u64) -> Snapshot {
         let mut s = snapshot(n * 2);
         let wobble = (n as f32 * 1.7).sin() * 0.37;
@@ -1319,8 +1337,10 @@ pub(crate) mod tests {
             s.cars[1].velocity.x = -0.;
         }
         if n >= 3 {
+            s.cars[1].effects.wheel_exclusions = if n < 6 { 0 } else { 0x81 };
             s.cars[1].deformation = Some(Deformation {
                 active: true,
+                wheel_fade: if n < 6 { u32::MAX } else { u32::from_le_bytes([23, 71, 147, 209]) },
                 nodes: vec![[1., 2., 3., f32::from_bits(0x7f7f_ffff)]; 8],
             });
             s.cars[0].lost[2] = Some(s.cars[0].pose);
@@ -1342,6 +1362,22 @@ pub(crate) mod tests {
     /// Snapshot bits, so NaN words compare equal.
     fn bits(s: &Snapshot) -> String {
         format!("{s:?}")
+    }
+
+    #[test]
+    fn wheel_fade_changes_without_moving_nodes_and_holds_until_the_next_sample() {
+        let mut encoder = Encoder::default();
+        let frames: Vec<_> = (5..=7).map(|n| encoder.encode(&uneven(n), n as u32 - 5)).collect();
+        let mut decoder = Decoder::default();
+        let after = decoder.snapshot(2, read(&frames)).unwrap();
+        let before = decoder.snapshot(0, read(&frames)).unwrap();
+        let fade = |s: &Snapshot| s.cars[1].deformation.as_ref().unwrap().wheel_fade.to_le_bytes();
+        assert_eq!(fade(&after), [23, 71, 147, 209]);
+        assert_eq!(fade(&before), [255; 4]);
+        let held = interpolate(&before, &after, 0.75, 0.016);
+        assert_eq!(fade(&held), [255; 4]);
+        assert_eq!(held.cars[1].effects.wheel_exclusions, 0);
+        assert_eq!(after.cars[1].effects.wheel_exclusions, 0x81);
     }
 
     #[test]
@@ -1426,14 +1462,19 @@ pub(crate) mod tests {
             longer[n].push(0);
             assert!(Decoder::default().snapshot(n, read(&longer)).is_none(), "frame {n}");
         }
-        // A delta frame without the frames before it is not readable; one
-        // after the next key frame is (its references are kept, frames 0..4).
+        // A key resets prediction, but still needs the shared geometry,
+        // broken flags and the deformation holding the latest wheel fade.
+        let target = KEY_INTERVAL + 6;
+        assert!(matches!(parsed[target].cars[1].deformation, Some(Shared::At(6))));
         let mut dropped = frames.clone();
         for f in &mut dropped[5..KEY_INTERVAL] {
             f.clear();
         }
+        assert!(Decoder::default().snapshot(target, read(&dropped)).is_none());
+        dropped[6].clone_from(&frames[6]);
         assert!(Decoder::default().snapshot(KEY_INTERVAL - 1, read(&dropped)).is_none());
-        assert!(Decoder::default().snapshot(KEY_INTERVAL + 6, read(&dropped)).is_some());
+        let restored = Decoder::default().snapshot(target, read(&dropped)).unwrap();
+        assert_eq!(bits(&restored), bits(&recorded[target]));
         dropped[0].clear();
         assert!(Decoder::default().snapshot(4, read(&dropped)).is_none());
     }

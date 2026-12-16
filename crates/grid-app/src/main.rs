@@ -306,6 +306,7 @@ use std::{
 };
 
 // Areas split out of main.rs (FIDELITY_BACKLOG row 143).
+mod planar_frames;
 mod scene_load;
 use scene_load::*;
 mod mem_report;
@@ -1588,6 +1589,12 @@ fn scene_app(
     // research projector pilots replace the beams, so they exclude the pass.
     // GRID_NIGHT_LIGHTS=off leaves the pass out for matched before/after renders.
     let night_off = crate::dev::var("GRID_NIGHT_LIGHTS").is_ok_and(|v| v == "off");
+    // Resolve the track switch before registering the shadow passes or
+    // spawning the sun. Contact AO and planar reflections are independent.
+    if track && !collision && !headless && !track_sun_shadows(&root, &route) {
+        println!("track_shadows source=lod_overrides.xml enabled=false");
+        graphics.shadow_quality = shadow_layout::Quality::Off;
+    }
     let track_light_mode = (track && !collision)
         .then(|| grid_tools::time_of_day::Mode::for_route(&root, &route).ok())
         .flatten();
@@ -1895,11 +1902,6 @@ fn scene_app(
         None => car_reflections::Level::automatic(),
         Some(car_reflections::Level::Static) if !track_cube => car_reflections::Level::Off,
         Some(level) => level,
-    };
-    let reflection_masks = if car_reflections_level != car_reflections::Level::Off {
-        car_reflection_overlay::Masks::prepare(&root, &car, &field, &livery_origins)
-    } else {
-        car_reflection_overlay::Masks::default()
     };
     let mut orbit = if track {
         Orbit {
@@ -2359,6 +2361,14 @@ fn scene_app(
         native_smoke_route_admitted,
         reflection_calibration,
     )?;
+    // Either road or marking materials can install the live planar producer.
+    // Only then are the player's low tier and reflected cabin inputs needed.
+    let planar = app.world().contains_resource::<track_surface::PlanarInputs>();
+    let reflection_masks = if car_reflections_level != car_reflections::Level::Off || planar {
+        car_reflection_overlay::Masks::prepare(&root, &car, &field, &livery_origins, planar)
+    } else {
+        car_reflection_overlay::Masks::default()
+    };
     // The phone prints it too, for the mip skip's bytes (F956).
     if graphics.enhanced() || mobile::enabled() {
         app.add_systems(Last, graphics_texture_state);

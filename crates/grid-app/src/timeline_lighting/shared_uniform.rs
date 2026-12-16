@@ -39,6 +39,12 @@ use bevy::{
 pub(crate) trait SharedSlot {
     /// Binding of the shared uniform in the extension's bind group.
     const SLOT: u32;
+
+    /// Extensions may omit a tail of optional bindings on smaller devices.
+    /// Both the layout and the actual bind group must make the same choice.
+    fn last_binding(_device: &RenderDevice) -> u32 {
+        u32::MAX
+    }
 }
 
 /// Material extension `E` with its uniform at `E::SLOT` taken from `buffer`.
@@ -125,7 +131,8 @@ where
         let mut group = self.inner.unprepared_bind_group(layout, device, param, force_no_bindless)?;
         let shared = buffers.get(&self.buffer).ok_or(AsBindGroupError::RetryNextUpdate)?;
         let resource = OwnedBindingResource::Buffer(shared.buffer.clone());
-        group.bindings.0.retain(|(binding, _)| *binding != E::SLOT);
+        let last = E::last_binding(device);
+        group.bindings.0.retain(|(binding, _)| *binding != E::SLOT && *binding <= last);
         group.bindings.0.push((E::SLOT, resource));
         Ok(group)
     }
@@ -134,7 +141,11 @@ where
         device: &RenderDevice,
         force_no_bindless: bool,
     ) -> Vec<BindGroupLayoutEntry> {
-        let entries = E::bind_group_layout_entries(device, force_no_bindless);
+        let mut entries = E::bind_group_layout_entries(device, force_no_bindless);
+        let last = E::last_binding(device);
+        if last != u32::MAX {
+            entries.retain(|entry| entry.binding <= last);
+        }
         debug_assert!(entries.iter().any(is_uniform_slot::<E>), "{} has no uniform at {}", E::label(), E::SLOT);
         entries
     }

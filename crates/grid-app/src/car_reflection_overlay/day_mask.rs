@@ -206,6 +206,15 @@ fn record(
     if owners.viewer != Some(retained.main_entity) || retained.subview_index != 0 {
         return;
     }
+    if world.get_resource::<bevy::pbr::ProjectedLightView>()
+        .is_some_and(|mask| mask.unit_for(retained.main_entity, retained.subview_index) > 0.)
+    {
+        // Do not publish a Day texture while NightLights supplies visibility.
+        // The ordinary view group has the 1x1 fallback and the same camera's
+        // directional shadow flag is clear. Keep the targets for dawn.
+        commands.entity(entity).remove::<DayShadowMaskFrame>();
+        return;
+    }
     if state.epoch != epoch.0 {
         *state = State { epoch: epoch.0, ..default() };
     }

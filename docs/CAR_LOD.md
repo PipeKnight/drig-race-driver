@@ -110,12 +110,289 @@ Notes:
 
 ## Shadows (0x9CB5B0, pass 0x401)
 
-0x9CB5B0 submits the vehicles for every pass. Its last argument is the pass code: 0x400 colour pass at the current level, 0x401 shadow, 0x403 coarsest level within 200 m of the reference car (reflection pass [I]).
+0x9CB5B0 submits the vehicles for every pass. Its last argument is the pass code: 0x400 colour pass at the current level, 0x401 shadow, 0x403 rear-view mirror (coarsest within 200 m of the mirror camera), 0x404 road reflection.
 
 - [O] The CSM plugin (`CMR6PluginCSMShadows`, init 0x5CC6D0) creates "Shadow Cascade" passes 1 and 2. Their callback 0x5C02D0 (`cascade > 0`, and skipped when `+0xDD8 == 3`) submits that cascade's caster list from the VehicleManager with code 0x401 and only the non-focus targets. 0x5CCDC0 (`car_layer1`, `car_layer2`) submits two lists with code 0x401 and only the focus-car targets.
 - [O] Per car in pass 0x401: skipped when hidden (current > coarsest), when `+0x3A34 != 0` (ghost or fade [I]) or when the car sits in the 3-slot table at manager `+0x3180` with `+0x3914 != 0`. Shadow mesh = the model's coarsest level (`+0x130`, LOD5 `main_body`, 495 tris on lac). Exception: the focus car (`+0x1EA8`) uses its current level when its coarsest level is above 2. A car with the cockpit shown (`interior.+0x42`) draws the coarsest slot + 1 plus the interior node.
 - [I] So every visible opponent in a cascade's caster list casts a shadow with its coarsest body. The player car casts at its drawn level into its own car layers. The engine has no separate count cap and no blob shadow. Not traced: how each cascade's caster list is culled (cascade ranges `shadowRange0..2`, 0x5C04C0). The track `shadow_dist`/`shadow_obj_size` values (0x62E680, `route_overrides.xml`, e.g. Donington 150 m) belong to track-object culling and have no link to cars.
 - [O] The option `shadows enabled` (off on low presets) toggles the whole system (`+0x18B`, 0x5CC6D0).
+
+## Vehicle levels in wet-road reflections
+
+The road collector `0x005EC880` passes the reflected query's own list
+and count (result +0xD4/+0xD0) to `0x009CB5B0`. The 200 m test in the
+**rear-view mirror** branch is not the road's vehicle selector.
+
+For an exterior model in pass 0x404, a current level beyond the last
+slot hides the car. Otherwise take the coarsest slot, **except** for the
+focus car when the last slot is greater than two: then use the current
+slot. The selected slot still has to exist within the loaded range.
+This is the same level choice as the shadow branch, without its two
+0x401-only rejection tests. With the interior active the function takes
+a separate path (slot after the last exterior slot and the interior
+node); the exterior rule alone cannot qualify cockpit reflections.
+
+The retained G428 frame tests the distinction. Compare the road draws
+to the main colour target resolved at 93824232. Match the root rotation
+and location, then intersect the possible levels **independently** for
+each set of draws using the installed vertex count, stride and triangle
+count. The last column also requires the same three stream bindings,
+index buffer and draw geometry; the full c12 palettes match on the same
+17 pairs.
+
+| Model, reflected X (m) | Main level / draws / matrices | Road level / draws / matrices | Same buffers |
+|---|---:|---:|---:|
+| Supra 152.2903 | 1 / 16 / 58 | 1 / 13 / 58 | 13/13 |
+| NSX 126.8172 | 4 / 8 / 32 | 5 / 2 / 1 | 0/2 |
+| NSX 107.4487 | 5 / 3 / 1 | 5 / 2 / 1 | 2/2 |
+| Skyline 23.08689 | 5 / 3 / 1 | 5 / 2 / 1 | 2/2 |
+
+For the nearer NSX, even the first matrix differs: main minus road
+translation in the reflected model frame is approximately
+**(+0.021, −25.041, +0.010) mm**. The identical rotation and close
+translation support the pairing; they do not justify a constant offset.
+An inactive low-detail mesh may have a stale transform in the port.
+Use its own bind transform and the displayed car pose rather than the
+active main-view mesh or a previous pose. See
+`local/lighting-integration03/vehicle-planar01/levels.json` and the
+[material evidence](ROAD_MATERIAL_RESPONSE.md#vehicle-inputs-to-the-planar-pass).
+
+The independent section collector read 264 levels from 88 geometry
+packages and 176 general/livery packages across 44 models. For all 19
+reflected draws the selected material, finish, alpha-test flag and
+summed vertex and triangle counts agree. For example, the Supra wheel
+draw has four parts (4,008 vertices / 2,664 triangles); the nearer
+NSX wheel draw has one (120 / 64). This checks 83 sections in the
+fixture, not a runtime render.
+
+At native integer pixel centres, projecting the 83 sections with only
+the reflected body and each section's bind transform changes 150
+draw IDs relative to the measured palettes. Using the main body root
+instead changes 157. Using the reflected body and just the four hub
+motions reduces 150 to 20; adding spin alone gives 143. Applying one
+measured spinning wheel transform per corner to the rim, tyre and
+disc, with separate non-spinning calipers, leaves 11 differences
+(reverse spin: 26). Giving each wheel-related joint its own measured
+transform leaves seven. The original palette covers 9,795 pixels.
+This CPU projection omits alpha testing and scenery occlusion. It
+supports using the presented suspension and wheel pose rather than
+reconstructing wheels from vehicle speed. It does not recover the
+running car's pose from the saved body matrix alone.
+
+Evidence: `local/lighting-integration03/vehicle-planar-sections01/verification.json`
+and `local/lighting-integration03/vehicle-planar-fit02/verification.json`.
+
+The remaining 11 draw-ID differences with shared per-wheel motion
+are sensitive to **translation**. Replacing the bases alone with the
+recorded ones changed no draw ID. Substituting individual translations
+fixed four samples on the rear-left tyre, five on the rear-left exhaust,
+one on the front-left bumper and one on the front-centre bumper. The
+four changes together reproduced every draw ID. The 14.503 mm rear-left
+bumper displacement, the largest rigid displacement, changed none.
+This is a CPU projection without alpha testing or scenery occlusion;
+the substitutions are measurements, not offsets for the renderer.
+Preserve the individual posed joints when available. See
+`local/lighting-integration03/vehicle-planar-joints01/verification.json`.
+
+### Textures in the reflected vehicle draws
+
+The G428 frame's 19 reflected car draws refer to 26 non-null managed
+textures apart from the cube and Day. Matching the destination address,
+byte count and per-level lock interval identifies 235 copies, of which
+205 supply the last level sets. Several levels can be locked at once,
+and the focused body was written four times. For 22 textures all 168
+last levels match the installed data. The focused wheel diffuse and
+packed map match the high bank, both NSX wheel colours and the Skyline
+sidewall match low. Opponent scratch maps on body draws match low.
+Identical high and low packed body maps cannot distinguish the tier.
+The detailed lamp and disc draws all read the same four high-bank inputs:
+lights, normal, packed response and lights-on. Do not assign scratch
+ownership from slot presence alone: two NSX wheel draws still have the
+Supra scratch texture bound.
+
+In the intact installed data the green byte is 255 throughout the
+13 associated packed/metallic source blocks (16,024 input vertices).
+The port's `1 - green` control therefore gives zero scratch weight,
+including on the 4,008 Supra and 2 × 120 NSX wheel inputs. The same
+holds across 1,361 non-empty stream instances for seven material roles
+in both banks of 44 models (2,103,686 input vertices, counting repeated
+blocks). This does not measure live damage, interpolated shader values
+or the original vertex shader output. Evidence:
+`local/lighting-integration03/planar-scratch01/verification.json`.
+
+The **live** G428 inputs differ. Declaration 10912976 reads `D3DCOLOR`
+from stream 0 at offset 12 of 16 bytes. All 13 associated vertex paths
+export `1 - green` and pixel programs 366 and 790 multiply that component
+by the S1 alpha before mixing. The last stream-0 uploads contain 347
+zero-green vertices: 5 and 5 on the two NSX wheels, 95 and 158 on their
+bodies, 79 on the Skyline body and 5 on its wall. The seven focused
+draws still have zero scratch weight. With the installed index lists,
+all 347 vertices participate. Using the uploaded positions and recorded
+joint matrices in the isolated car projection changes one winning pixel.
+It predicts 13 nonzero weights on the first NSX body and one on its
+wheel at (138, 111). This projection ignores scenery and texture alpha.
+The 13 live indexed streams match the installed triangle order and
+primary UVs (11 distinct index buffers and 11 UV buffers). All 347
+weighted vertices are referenced, on **292** triangles: 5, 7, 79, 128,
+66 and 7 respectively. The six draws change RGB at 4, 2, 25, 0, 8 and
+2 pixels. Only 2 and 25 on the first NSX still have the same RGB at
+the end of the raw pass. These include all 14 predicted pixels. This
+does not exclude a later write of the same colour.
+
+Visible geometry alone does not establish a scratch contribution. At
+the wheel pixel, the projected weight is 0.28165 but both levels around
+the estimated LOD of 4.62 have zero sampled alpha. The estimated RGB
+rounds to the observed (22,19,14). On the 13 body pixels, the CPU
+estimate of weight times trilinear alpha spans 0.25–85.85 in byte units.
+The wheel and body sample different atlases. Do not infer the binding
+policy from the intact bank or equate the CPU estimates with GPU deltas.
+See `planar-colour01`, `planar-colour-geometry01`, `planar-index01`,
+`planar-opponent01` and `planar-footprint01` in `local/lighting-integration03/`.
+
+#### Texture ownership and mapped joints in the road reflection
+
+The cabin follows the **individual livery**, even though its basic
+reflection program does not sample a packed map. The original Supra
+draw at 93810202 reads `sup_cabin.tga` at `0x54475100`. Its contents
+match three of the inspected high liveries; this cannot identify a
+unique livery. Suspension at 93810159 instead reads `sup_susp.tga`
+at `0x544746a0` from the high general package.
+
+Across 44 installed models, the following package membership holds
+independently for 316 high and 316 low liveries, including hero and
+user packages. This is a test of the physical packages, before mods,
+number composition or substitutions.
+
+| Diffuse suffix | Owner | Reflected input |
+|---|---|---|
+| `main`, `wheel_tm`, `cabin` | Selected car and livery | Selected tier, subject to edited high art |
+| `lights`, `tread_tm`, `susp` | Model | That model's selected general tier |
+
+The first experimental resolver incorrectly requested the cabin from
+the general bank. The earlier low livery list contained body and wheel
+only, and its body clamp sampler was wrong for the cabin. The general
+low diffuse list also lacked suspension. A reflected reader must use the
+car's own cabin with repeat addressing and 1× filtering. Keep model
+indices separate from car indices when two opponents share a model.
+
+The initial geometry inventory included 33 aerial streams. The shader
+pack gives `aerial` only masks 1 and 2. Removing those streams and
+excluding the two blended glass programs matches the independent
+opaque mask-32 inventory on all 264 levels: 2,481 streams, 2,573,633
+vertices and 2,190,553 triangles.
+
+The 725 `car_light_pod` streams use the mapped reflection program.
+Split them by the actual vertex and index ranges of the palette joints:
+
+| Role | Joint draws | Finite saved basis |
+|---|---:|---:|
+| Head lights pod | 492 | 483 |
+| Rear lights pod | 646 | 642 |
+| Lights pod matt | 742 | 741 |
+| Discs | 724 | 724 |
+| Grills | 170 | 170 |
+
+The optics name filter alone misses 894 eligible draws. Conversely,
+18 other `Grills` draws use the ordinary `car` group. Decide from the
+selected pass, not the role name. Preserve the axes for a second
+reader even when the main optics do not use them. A zero tangent or
+binormal is a finite authored value. The 41 nonfinite normals are in
+10 streams and touch 43 triangles. Falling back per joint rather than
+per stream limits the affected scope to 14 draws (811 vertices).
+The inventory establishes input availability, not pipeline execution.
+
+Evidence: `local/lighting-integration03/planar-inventory02/{inventory,verified}.json`
+and `planar-joint-basis01/verified.json`. The latter checks that each
+joint's indices stay in its vertex range and that the mapped ranges
+cover their index streams exactly.
+
+For a deformed joint, keep the same vertex layout but clear the
+saved normal **and both shared axes**. A nonzero tangent alone can
+still perturb the lighting after the normal has been cleared. When
+discarding unused optical data, remove the shared axes only if no
+paint normal uses them. The `saved_frames_follow_dents_and_reset_in_the_same_vertex_layout`
+test compares full and cached projection and checks packed rest bytes
+after reset. This addresses deformation of existing streams; admitting
+the additional reflected readers is a separate step.
+
+The combined Bevy host in `local/lighting-integration03/planar-joined02`
+now resolves Cabin from each livery, low suspension from the general
+bank and low diffuse slots by car index including player zero. The
+four-car fixture binds 51 texture slots across 19 draws and 12 materials
+both at full size and with `mipskip2_1024+1`. The all-tier stock-00
+check materializes 14,606 of 14,606 selected joint sections (2,160
+plain, 3,971 packed, 5,701 metallic and 2,774 mapped), including 833
+Cabin sections. It rejects 32,600 missing-input controls. The 19
+recorded draws also match the texture names, bank tiers, colour sampler
+states, alpha thresholds and 168 checked constant components. See
+`verification.json`. This checks the resolver with real Bevy assets;
+scene ownership, GPU submission, damage and custom art remain separate.
+
+#### Exterior geometry and main-view ownership
+
+The high-detail display bindings do not enumerate all low-detail sections.
+`local/planar_exterior_coverage.py` checked the rigid joint draws of 44 models
+at six exterior levels (`local/lighting-integration03/planar-exterior-coverage01/verification.json`).
+The level counts were 4,499 / 4,144 / 3,728 / 2,885 / 1,668 / 124. Within
+each model and level there were no duplicate draw IDs or joint/role pairs.
+Of 8,405 low draws, the LOD0 material filter loses eight (six light pods,
+two glass); the LOD1 filter loses 32 (five light pods, two glass and 25 tyre
+walls). One of those walls belongs to the coarsest level's main body joint.
+These counts precede pass selection; they are not counts of visible omissions.
+
+The reflected pass needs the low tier's original draw order and its own material
+selection even when the main view has no binding. For a shared mesh, batch
+invalidation and GPU residency are separate requirements. `car_batch::refresh`
+reads `AssetEvent::Modified`; a layout-compatible `mesh_stream::replace` can
+write through `get_mut_untracked` without this event. Simply treating a hidden
+member as directly visible can therefore leave a stale batch after damage.
+Check both consumers on repeated dents, reset and removal of the last reader.
+
+#### Numbers in the reflected body textures
+
+The four remaining BC1 body inputs differ only on blocks intersecting
+the number placements from each car's `decals.xml` (3,269 of 611,668
+blocks over 37 levels). Compare equal dimensions, including the first
+reduced mip of every high package for the opponents:
+
+| Geometry | Closest body | Changed base blocks | Best high at same size |
+|---|---|---:|---:|
+| Supra LOD1 | high 00 | 1,653 | 1,653 |
+| NSX LOD5 | low 03 | 231 | 25,051 |
+| NSX LOD5 | low 01 | 231 | 24,902 |
+| Skyline LOD5 | low 01 | 190 | 24,246 |
+
+Using unflipped V misses every changed base block. Separately, comparing
+each digit position with all ten installed glyphs at equal width selects
+**24, 23, 16, 05**, respectively, on both sides of each car. All 16
+choices agree with the corresponding database text. The smallest margin
+over the next digit is 8.56 RGB8 MAE. In particular, two opponents with
+the same model need distinct numbers and `05` needs its leading zero.
+
+Glyph identity does not establish the exact compositor. On these eight
+unrotated panels, interpolating straight encoded glyph channels between
+authored mip levels using the larger texel footprint reduces mean error
+from 25.26 to 19.05 on the first sides and 25.54 to 19.60 on the other
+sides. This CPU comparison uses decoded base images without recompression;
+it does not test rotated slots, more digit counts or the whole mip chain.
+See `local/lighting-integration03/vehicle-planar-numbers01/{scores.json,numbers-ru.png}`
+and `vehicle-number-filter01/scores.json` alongside it.
+
+For a known source number use the same car's chosen low
+package and reapply the number there. A generated team design or changed
+atlas cannot safely be replaced with stock art. See the [number
+compositor](CAR_LIVERY_DECALS.md) and private evidence under
+`local/lighting-integration03/vehicle-planar-uploads01/{joined,blocks01}.json`.
+
+The shared bank candidate retains a slot per car including the player.
+Only a live road producer requests the player's low tier, cabin and low
+suspension. The database key comes from the chosen installed design,
+not the car's position in the field. A manual number can still be applied
+to custom high art. A low body gets a fresh number composition only when
+both the original high body and the resulting numbered bytes have known
+provenance. Overridden maps and later edits fall back independently.
+These are inputs for a reflected draw; loading them does not establish
+that a vehicle was submitted to the road map.
 
 ## Port
 

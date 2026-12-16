@@ -123,7 +123,48 @@ collision views, headless runs or the research projector pilots).
   scene snaps the lamps on at its start time (`sky::static_start`) when the route wants them.
 - Lights outside ±500 x/z of the camera, with zero weight, or before the shader patch are hidden.
 
-Open:
+### Which scenery path receives the light?
+
+The shared-lighting candidate publishes the projector's colour unit per
+view, only for the current main viewer, subview zero, and positive fade.
+The renderer prepares the cascades before clearing the directional
+shadow sampling flag in that view's uniform. It also withholds the Day
+frame marker for that view. These are separate decisions: leaving the
+marker active would still let a paint shader see an old Day image.
+The other cameras need their normal shadow flags. A cut with no unique
+viewer clears the override. Runtime validation is pending.
+
+The standard PBR spot loop and the authored material shaders are distinct
+consumers. In particular, adding projected RGB only to `source_screen_light`
+cannot fix most night scenery:
+
+- The forced-night path skips mapped ornaments. In the retained Haruna
+  route 1 window the log records this skip, zero prepared source decals,
+  one street light and one headlight. This is a PBR test, not a test of
+  an authored decal or facade.
+- Timeline materials switch to PBR at zero source weight. The weight
+  is `smoothstep(0.1, 0.6, shadow_strength)`. Sampling the installed
+  Le Mans curves at all 86,400 integer seconds gives **zero** static
+  samples with both headlights requested and positive source weight.
+  At midnight the ordinary PBR loop therefore owns mapped scenery.
+  The earlier 15:00 registered run attached 126 static-emission draws,
+  1,243 night-emission draws and 39 decal draws. Attachment does not
+  establish final pixel ownership.
+- During a race the nine-second switch-off can outlast the requested
+  interval. A one-update-per-16-ms-tick calculation from 15:00 over
+  720 seconds gives 216 overlapping ticks (3.456 seconds), all at
+  dawn, with source weight at most 0.02903. At 1,440, 3,600 and 86,400
+  seconds it gives none. This is a clock calculation, not a measured
+  frame schedule. The decal shader has no such day-weight cutoff.
+
+The separate PBR candidate gates the contribution of a marked carrier
+on the view unit, while still skipping ordinary spot lighting for that
+carrier. Otherwise PBR can light a reflection view even when its authored
+materials receive no projector. Check the main view and a second view in
+the same frame before accepting that change. See the
+[clock and view checks](../log/F1504.md).
+
+### Open
 - night sun shadow (rows 237, 372) [D] (F1440). The mask selector 0x62E0F0 takes the NightLights
   branch when pass +0x53 is set, the pass holds the NightLights plugin (+0xA4) and NightLights
   +0x10BC4 = `sat(F)` > 0. Only the main scene pass sets +0x53 (0x5C8080 "vis:main scene"; the base
@@ -133,7 +174,7 @@ Open:
   (docs/SUN_SHADOWS.md). The switch is abrupt: the first frame with F > 0 loses all sun shadow. Forced
   night routes (fade fixed at 9) never show it; on Le Mans it goes when `enableHeadlights` turns on and
   returns once F has fallen to the off value. Day routes keep F ≤ 0 and always use the CSM mask. The
-  port still draws sun shadows at night. A patch for forced night routes (spawn the sun without shadow
+  released port still draws sun shadows at night. A patch for forced night routes (spawn the sun without shadow
   maps) is kept outside the repository; timeline routes need a run-time switch (row 372), since
   toggling `shadow_maps_enabled` at run time panics in Bevy 0.19.1;
 - 0x73B890 also calls OrganismPlugin 0x750950 and TreesPlugin 0x954A80 whenever `sat(F) > 0` changes.

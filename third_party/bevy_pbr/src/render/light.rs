@@ -137,6 +137,31 @@ impl ExtractedDirectionalLight {
     }
 }
 
+/// Only the owning main camera may project its road maps onto world geometry.
+/// A reflection face may be drawing the same materials with a different view.
+#[derive(Resource, Default)]
+pub struct RoadScreenView(pub Option<MainEntity>);
+
+impl RoadScreenView {
+    pub fn owns(&self, camera: MainEntity, subview_index: u32) -> bool {
+        self.0 == Some(camera) && subview_index == 0
+    }
+}
+
+/// A main view whose projected light replaces directional shadow visibility.
+/// The unit converts the working light colour to the receiver's colour space.
+#[derive(Resource, Default)]
+pub struct ProjectedLightView(pub Option<(MainEntity, f32)>);
+
+impl ProjectedLightView {
+    pub fn unit_for(&self, camera: MainEntity, subview_index: u32) -> f32 {
+        match self.0 {
+            Some((owner, unit)) if owner == camera && subview_index == 0 => unit,
+            _ => 0.,
+        }
+    }
+}
+
 /// Depth-only clip remap for the first directional cascade. Its original clip
 /// matrix still controls culling and receiver admission.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -252,6 +277,8 @@ pub struct GpuLights {
     ambient_light_affects_lightmapped_meshes: u32,
     n_rect_lights: u32,
     rect_lights: [GpuRectLight; MAX_RECT_LIGHTS],
+    projected_light_unit: f32,
+    road_screen_owner: u32,
 }
 
 // NOTE: When running bevy on Adreno GPU chipsets in WebGL, any value above 1 will result in a crash
@@ -1148,9 +1175,11 @@ pub fn prepare_lights(
         Query<&mut DirectionalLightViewEntities>,
     ),
     sorted_cameras: Res<SortedCameras>,
-    (gpu_preprocessing_support, decals): (
+    (gpu_preprocessing_support, decals, shadow_bypass, road_screen): (
         Res<GpuPreprocessingSupport>,
         Option<Res<RenderClusteredDecals>>,
+        Option<Res<ProjectedLightView>>,
+        Option<Res<RoadScreenView>>,
     ),
     (existing_shadow_views, mut light_key_cache, mut specialized_shadow_material_pipeline_cache): (
         Query<&ShadowView>,
@@ -1849,6 +1878,14 @@ pub fn prepare_lights(
                 as u32,
             n_rect_lights: 0,
             rect_lights: [GpuRectLight::default(); MAX_RECT_LIGHTS],
+            road_screen_owner: u32::from(road_screen.as_ref().is_some_and(|owner| {
+                let view = extracted_view.retained_view_entity;
+                owner.owns(view.main_entity, view.subview_index)
+            })),
+            projected_light_unit: shadow_bypass.as_ref().map_or(0., |mask| {
+                let view = extracted_view.retained_view_entity;
+                mask.unit_for(view.main_entity, view.subview_index)
+            }),
         };
 
         // directional lights
@@ -2099,6 +2136,15 @@ pub fn prepare_lights(
                 range: rect_light.range,
             };
             gpu_lights.n_rect_lights += 1;
+        }
+
+        // Change only the receiver flags in the uniform being sent to this
+        // camera. Earlier decisions about cascade allocation and render
+        // phases must stay identical when the override switches on or off.
+        if gpu_lights.projected_light_unit > 0. {
+            for light in &mut gpu_lights.directional_lights {
+                light.flags &= !DirectionalLightFlags::SHADOW_MAPS_ENABLED.bits();
+            }
         }
 
         commands.entity(entity).insert((

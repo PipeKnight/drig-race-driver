@@ -39,8 +39,14 @@ pub(crate) struct Car {
 /// A model's `_lowLOD.pssg` for its opponents.
 #[derive(Default)]
 pub(crate) struct LowLod {
+    /// Bounds of the first loaded render bundle in each geometry bank.
+    pub(crate) high_ao_bounds: Option<scene::AuthoredBounds>,
+    pub(crate) low_ao_bounds: Option<scene::AuthoredBounds>,
     /// Bounds of every authored node in this package, in model coordinates.
     pub(crate) shadow_bounds: Option<scene::AuthoredBounds>,
+    /// Material IDs are local to the model *and* geometry bank.
+    pub(crate) high_frames: planar_frames::Candidates,
+    pub(crate) low_frames: planar_frames::Candidates,
     /// Own low geometry/general-bank provenance; never substituted from high.
     pub(crate) lamp_association: Option<lamp_association::Package>,
     /// The shadow mesh: the coarsest level merged in the parts' rest frame
@@ -159,6 +165,12 @@ pub(crate) fn load_package(
     read_package(root, (model, &model.livery(livery)), lod, track, include_batches, mesh_path, None)
 }
 
+#[derive(Default)]
+pub(crate) struct FieldMetadata {
+    pub(crate) bounds: shadow_layout::ExteriorBounds,
+    pub(crate) frames: planar_frames::Candidates,
+}
+
 /// A model joining the reference field retains its high-package metadata
 /// from the same parsed tree as the render geometry.
 pub(crate) fn load_field_car(
@@ -166,13 +178,13 @@ pub(crate) fn load_field_car(
     model: &CarModel,
     lod: &str,
     livery: Option<&str>,
-) -> Result<(Car, shadow_layout::ExteriorBounds), Box<dyn std::error::Error>> {
-    let mut bounds = shadow_layout::ExteriorBounds::default();
+) -> Result<(Car, FieldMetadata), Box<dyn std::error::Error>> {
+    let mut metadata = FieldMetadata::default();
     let normal = model.livery(0);
     let car = read_package(
-        root, (model, livery.unwrap_or(&normal)), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut bounds),
+        root, (model, livery.unwrap_or(&normal)), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut metadata),
     )?;
-    Ok((car, bounds))
+    Ok((car, metadata))
 }
 
 fn read_package(
@@ -182,7 +194,7 @@ fn read_package(
     track: bool,
     include_batches: bool,
     mesh_path: &str,
-    shadow_bounds: Option<&mut shadow_layout::ExteriorBounds>,
+    field: Option<&mut FieldMetadata>,
 ) -> Result<Car, Box<dyn std::error::Error>> {
     let bytes = read(&root.join(mesh_path))?;
     let tree = pssg::read_tree(&bytes)?;
@@ -191,6 +203,11 @@ fn read_package(
         scene::read_static_draws(&tree, &sources)?
     } else {
         scene::read_draws(&tree, &sources, lod.as_bytes())?
+    };
+    let frames = if field.is_some() {
+        planar_frames::Candidates::read(&tree)
+    } else {
+        Default::default()
     };
     let lamp_sections = if track { Ok(Vec::new()) } else {
         lamp_sections::read(&tree, &sources, &draws, lod.as_bytes())
@@ -323,7 +340,7 @@ fn read_package(
         }
         if !track {
             crate::car_reflection_overlay::lamp_linear_trial::retain_lamp_basis(
-                &mut mesh, source, draw.vertices.clone(), draw.material,
+                &mut mesh, source, draw.vertices.clone(), draw.material, frames.stage(draw.material),
             );
         }
         if paint_normal_materials.contains(draw.material) {
@@ -461,8 +478,10 @@ fn read_package(
             }
         }
     }
-    if let Some(bounds) = shadow_bounds {
-        *bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
+    if let Some(field) = field {
+        field.frames = frames;
+        field.bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
+        field.bounds.ao = ground_ao::fade::render_bounds(&tree, lod.as_bytes());
     }
     Ok(car)
 }
@@ -621,18 +640,8 @@ pub(crate) fn ornament_types(
             route_probe_key: Some(keyed),
             reflection_group: p.opaque_words[1] != 0,
         });
-        let [x0, y0, z0, x1, y1, z1] = p.bounds;
-        let (a, b) = (Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1));
-        let (lo, hi) = (a.min(b), a.max(b));
         for (ordinal, placement) in p.transforms.iter().enumerate() {
-            let m = Mat4::from_cols_array(placement);
-            let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-            for c in 0..8 {
-                let corner = Vec3::select(BVec3::new(c & 1 != 0, c & 2 != 0, c & 4 != 0), hi, lo);
-                let w = m.transform_point3(corner);
-                min = min.min(w);
-                max = max.max(w);
-            }
+            let (min, max) = ornament_lod::placed_bounds(p.bounds, Mat4::from_cols_array(placement));
             result.instances.push(ornament_lod::Instance {
                 kind,
                 min,
@@ -657,6 +666,24 @@ pub(crate) fn ornament_types(
 pub(crate) fn mod_supplied(root: &Path, files: &[impl AsRef<Path>]) -> bool {
     grid_formats::game_fs::overlay()
         .is_some_and(|o| files.iter().any(|file| o.lookup(&root.join(file)).is_some()))
+}
+
+pub(crate) fn object_packages(route: &Route) -> [(&'static str, String); 4] {
+    [
+        ("objectstextures.pssg", route.track_file("patchup_ot.pssg")),
+        (
+            "lemans_sponsors.pssg",
+            route.track_file("lemans_sponsors.pssg"),
+        ),
+        (
+            "sponsor_minor.pssg",
+            "track_sponsors/tag_heuer/sponsor_minor.pssg".into(),
+        ),
+        (
+            "sponsor_event.pssg",
+            "track_sponsors/bridgestone/sponsor_event.pssg".into(),
+        ),
+    ]
 }
 
 pub(crate) fn append_objects(
@@ -855,21 +882,7 @@ pub(crate) fn append_objects(
             return Err(format!("static prototype has no selected geometry {name}").into());
         }
     }
-    for (container, path) in [
-        ("objectstextures.pssg", route.track_file("patchup_ot.pssg")),
-        (
-            "lemans_sponsors.pssg",
-            route.track_file("lemans_sponsors.pssg"),
-        ),
-        (
-            "sponsor_minor.pssg",
-            "track_sponsors/tag_heuer/sponsor_minor.pssg".into(),
-        ),
-        (
-            "sponsor_event.pssg",
-            "track_sponsors/bridgestone/sponsor_event.pssg".into(),
-        ),
-    ] {
+    for (container, path) in object_packages(route) {
         // Not every track ships the Le Mans sponsor package (Long Beach has
         // none); a binding that needs it still fails as unresolved below.
         if container == "lemans_sponsors.pssg" && !grid_formats::game_fs::is_file(root.join(&path)) {
@@ -877,9 +890,31 @@ pub(crate) fn append_objects(
         }
         let bytes = read(&root.join(path))?;
         let tree = pssg::read_tree(&bytes)?;
+        let pairs = car.mapped_ornaments.values().any(mapped_ornament::Maps::scene_pair);
+        if pairs || car.object_emissive_materials.values().any(|e| e.atlas.is_some()) {
+            let filters = crate::track_surface::TrackFilter::read(&tree)?;
+            if pairs {
+                for maps in car.mapped_ornaments.values_mut().filter(|m| m.scene_pair()) {
+                    maps.resolve_bank(container, &filters);
+                }
+            }
+            for (name, emissive) in &mut car.object_emissive_materials {
+                if let Some(atlas) = &mut emissive.atlas {
+                    let diffuse = car.bindings.get(name).map(String::as_str);
+                    atlas.resolve(container, [diffuse, Some(&emissive.texture), emissive.atlas_specular.as_deref()], &filters);
+                }
+            }
+        }
         for texture in texture::read_textures(&tree)? {
             let name = format!("{container}#{}", String::from_utf8(texture.id.to_vec())?);
-            let (dds, _) = texture.validated_dds();
+            let (dds, levels) = texture.validated_dds();
+            if levels == 1 {
+                for emitter in car.object_emissive_materials.values_mut()
+                    .filter(|e| e.atlas.is_some() && e.texture == name)
+                {
+                    emitter.atlas_dds = crate::texture_upload::animated_bc_prefix(&texture).map(Into::into);
+                }
+            }
             if let Some(existing) = car.textures.get(&name) {
                 if existing != &dds {
                     return Err(format!("conflicting shared texture {name}").into());
@@ -912,7 +947,7 @@ pub(crate) fn append_objects(
         car.textures.len()
     );
     println!("unplaced library prototypes={unplaced:?}");
-    append_entities(root, route, car, &tree, &sources)
+    append_entities(root, route, car, &tree, &sources, &placements)
 }
 
 pub(crate) fn append_entities(
@@ -921,6 +956,7 @@ pub(crate) fn append_entities(
     car: &mut Car,
     objects: &pssg::Tree<'_>,
     sources: &[mesh::Mesh<'_>],
+    library: &ornaments::Ornaments<'_>,
 ) -> Result<route_cloth_cache::Loaded, Box<dyn std::error::Error>> {
     let placement_bytes = read(&root.join(route.file("objects.ens")))?;
     let placement_tree = pssg::read_tree(&placement_bytes)?;
@@ -1107,6 +1143,7 @@ pub(crate) fn append_entities(
     if let Some(catalog) = &catalog {
         dynamic_props::append_pieces(car, catalog, objects, sources)?;
     }
+    car.ornament_lods.collect_external(objects, &entities, &breakables, library);
     Ok(route_cloth)
 }
 

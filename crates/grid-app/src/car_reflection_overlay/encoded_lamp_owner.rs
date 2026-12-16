@@ -482,10 +482,15 @@ fn encoded_descriptor(
     }));
     fragment.shader_defs.push(definition.into());
     if samples == 2 {
-        assert!(kind == Kind::Optics);
-        descriptor.vertex.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
-        fragment.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
-        fragment.shader_defs.push("GRID_LAMP_PAIR_WRITE_MASK".into());
+        match kind {
+            Kind::Optics => {
+                descriptor.vertex.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
+                fragment.shader_defs.push("GRID_LAMP_NATIVE_COVER_RASTER".into());
+                fragment.shader_defs.push("GRID_LAMP_PAIR_WRITE_MASK".into());
+            }
+            Kind::Decal => fragment.shader_defs.push("GRID_TRANSLATED_DECAL".into()),
+            Kind::Windscreen => return None,
+        }
         descriptor.multisample.count = 2;
     }
     descriptor.label = Some(label.into());
@@ -501,6 +506,9 @@ enum Span {
         rects: Vec<IRect>,
     },
     Cover {
+        // Markings translate the viewport and never write centre depth.
+        // Keep them separate from lenses even if both use two samples.
+        decal: bool,
         centre: SortedRenderPhase<Transparent3d>,
         lanes: Option<SortedRenderPhase<Transparent3d>>,
         rects: Vec<IRect>,
@@ -512,6 +520,23 @@ impl Span {
     fn apart(&self, rect: IRect) -> bool {
         let (Span::Stock { rects, .. } | Span::Cover { rects, .. }) = self;
         rects.iter().all(|r| apart(*r, rect))
+    }
+
+    /// Only consecutive compatible covers can overlap. A hoisted batch must
+    /// also miss the destination, since it would otherwise blend before resolve.
+    fn cover_target(spans: &[Self], rect: IRect, merge: bool, decal: bool, paired: bool) -> Option<usize> {
+        for (index, span) in spans.iter().enumerate().rev() {
+            if matches!(span, Self::Cover { lanes, decal: previous, .. }
+                if lanes.is_some() == paired && *previous == decal)
+                && (index + 1 == spans.len() || span.apart(rect))
+            {
+                return Some(index);
+            }
+            if !merge || !span.apart(rect) {
+                break;
+            }
+        }
+        None
     }
 }
 
@@ -825,41 +850,29 @@ fn plan(
         }
         if let Some(kind) = kind {
             let id = get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 1)?;
-            let can_pair = allow_samples
-                && kind == Kind::Optics
+            let decal = kind == Kind::Decal;
+            let lens = kind == Kind::Optics
                 && batch.iter().all(|(_, item)| active(item).is_some_and(|cover| !cover.window))
                 && pipelines.get_render_pipeline_descriptor(leader.pipeline)
                     .vertex.shader_defs.iter().any(|def|
                         matches!(def, ShaderDefVal::Bool(name, true) if name == "GRID_LAMP_SAVED_BASIS"));
-            let pair = if can_pair {
+            let pair = if allow_samples && (decal || lens) {
                 get_encoded_pipeline(pipelines, variants, leader.pipeline, kind, 2).ok()
             } else {
                 None
             };
-            let compatible =
-                |span: &Span| matches!(span, Span::Cover { lanes, .. } if lanes.is_some() == pair.is_some());
-            let mut target = None;
-            for (index, span) in spans.iter().enumerate().rev() {
-                // Covers of one span blend together in encoded space; hoist only past
-                // and next to covers it cannot touch, as consecutive covers did before.
-                if compatible(span) && (index + 1 == spans.len() || span.apart(rect)) {
-                    target = Some(index);
-                    break;
-                }
-                if !bounds.merge || !span.apart(rect) {
-                    break;
-                }
-            }
+            let target = Span::cover_target(&spans, rect, bounds.merge, decal, pair.is_some());
             hoisted += usize::from(target.is_some_and(|index| index + 1 != spans.len()));
             let index = target.unwrap_or_else(|| {
                 spans.push(Span::Cover {
+                    decal,
                     centre: SortedRenderPhase::default(),
                     lanes: pair.map(|_| SortedRenderPhase::default()),
                     rects: Vec::new(),
                 });
                 spans.len() - 1
             });
-            let Some(Span::Cover { centre, lanes, rects }) = spans.get_mut(index) else {
+            let Some(Span::Cover { centre, lanes, rects, .. }) = spans.get_mut(index) else {
                 unreachable!()
             };
             rects.push(rect);
@@ -1227,6 +1240,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     #[cfg(not(target_os = "macos"))]
     let clip = false;
     // Commit point for the main attachments; the backing only writes scratch.
+    let mut paired_decals = 0;
     for span in spans {
         let result = match span {
             Span::Stock { ranges, .. } => {
@@ -1248,13 +1262,16 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 }
                 result
             }
-            Span::Cover { centre, lanes, rects } => {
+            Span::Cover { centre, lanes, rects, decal } => {
                 let rect = if clip { transfer_rect(&rects, bounds.full) } else { None };
                 if rect.is_some() {
                     static FIRST: std::sync::Once = std::sync::Once::new();
                     FIRST.call_once(|| println!("lamp_scissor active=true"));
                 }
-                let sampled = lanes.as_ref().zip(sample_bindings.as_ref());
+                // Recheck at the span boundary: a previous paint replay may
+                // have invalidated the independent opaque depth samples.
+                let sampled = lanes.as_ref().zip(sample_bindings.as_ref())
+                    .filter(|_| !decal || backing.is_some());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
                     let mut source = input.depth.texture.as_image_copy();
                     source.aspect = TextureAspect::DepthOnly;
@@ -1285,13 +1302,23 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         pass.set_bind_group(0, bindings, &[]);
                     }
                     draw_seed(&mut pass, rect, extent);
+                    // Seed the entire backing at its native coordinates.
+                    // Only the marking geometry uses the translated viewport.
+                    if decal {
+                        paired_decals += phase.items.len();
+                        pass.set_viewport(0.5, 0.5, extent.width as f32, extent.height as f32, 0.0, 1.0);
+                    }
                     if let Err(error) = phase.render(&mut pass, input.world, input.view_entity) {
                         gpu.failed.store(true, Ordering::Relaxed);
                         error!("lamp sample lane replay failed: {error:?}");
                         return true;
                     }
                 }
-                let result = {
+                let result = if decal && sampled.is_some() {
+                    // The descriptor guarantees zero depth writes. Resolve
+                    // the sampled colour once, without a second decal blend.
+                    Ok(())
+                } else {
                     // With sample lanes the resolve reads their colour and mask.
                     // The centre pass contributes only depth in that case.
                     let mut code = attachment(&scratch.code, true);
@@ -1317,7 +1344,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 if result.is_ok() {
                     let (label, pipeline, bindings) =
                         if let Some((_, (_, _, pipeline, _, bindings))) = sampled {
-                            if !gpu.samples_reported.swap(true, Ordering::Relaxed) {
+                            if !decal && !gpu.samples_reported.swap(true, Ordering::Relaxed) {
                                 println!("lamp_cover_samples main_view=true samples=2 packed_resolve=true");
                             }
                             ("lamp resolve cover lanes", *pipeline, bindings)
@@ -1328,6 +1355,8 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                     if let Some(prepared) = &backing
                         && sampled.is_some()
                     {
+                        // This history covers all earlier sampled writes, including
+                        // decals which happen to match the centre colour.
                         prepared.record_lens_writes(ctx, bindings);
                     }
                 }
@@ -1355,11 +1384,11 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         && crate::dev::var("GRID_DIAGNOSTIC_TYPE2_STAGE_A").as_deref() == Ok("1")
         && let Some(frame) = input.world.get_resource::<bevy::diagnostic::FrameCount>()
     {
-        println!("decal_encoded_frame frame={} depth_writes=false draws={}", frame.0, counts.decals);
+        println!("decal_encoded_frame frame={} depth_writes=false draws={} paired_items={paired_decals}", frame.0, counts.decals);
     }
     if counts.decals != 0 && !gpu.decals_reported.swap(true, Ordering::Relaxed) {
         println!(
-            "decal_encoded_replay main_view=true samples=1 rgb10a2=true depth_writes=false draws={}",
+            "decal_encoded_replay main_view=true rgb10a2=true depth_writes=false draws={} paired_items={paired_decals}",
             counts.decals
         );
     }
@@ -1431,5 +1460,82 @@ mod seed_tests {
         assert_eq!(seed_depth(false).depth_write_enabled, Some(false));
         assert_eq!(seed_depth(true).depth_write_enabled, Some(true));
         assert_eq!(seed_depth(true).depth_compare, Some(CompareFunction::Always));
+    }
+}
+
+#[test]
+fn decal_spans_keep_their_own_viewport_and_depth_policy_when_hoisted() {
+    let left = IRect::new(0, 0, 32, 32);
+    let middle = IRect::new(48, 0, 64, 32);
+    let right = IRect::new(96, 0, 128, 32);
+    let cover = |decal, rect| Span::Cover {
+        decal,
+        centre: default(),
+        lanes: Some(default()),
+        rects: vec![rect],
+    };
+    let spans = [cover(true, left), cover(false, middle)];
+    // Both spans have two lanes. Only the marking span translates the viewport.
+    assert_eq!(Span::cover_target(&spans, right, true, true, true), Some(0));
+    assert_eq!(Span::cover_target(&spans, right, true, false, true), Some(1));
+    assert_eq!(Span::cover_target(&spans, right, true, true, false), None);
+    assert_eq!(Span::cover_target(&spans, right, false, true, true), None);
+    // Neither crossing a lens nor blending into an earlier unresolved decal is safe.
+    assert_eq!(Span::cover_target(&spans, middle, true, true, true), None);
+    assert_eq!(Span::cover_target(&spans, left, true, true, true), None);
+    assert_eq!(Span::cover_target(&spans[..1], left, false, true, true), Some(0));
+}
+
+#[test]
+fn decal_pair_keeps_straight_opacity_and_read_only_depth() {
+    let blend = BlendState {
+        color: BlendState::ALPHA_BLENDING.color,
+        alpha: BlendComponent {
+            src_factor: BlendFactor::Zero,
+            dst_factor: BlendFactor::Zero,
+            operation: BlendOperation::Add,
+        },
+    };
+    let stock = RenderPipelineDescriptor {
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH,
+            depth_compare: Some(CompareFunction::GreaterEqual),
+            depth_write_enabled: Some(false),
+            stencil: default(),
+            bias: default(),
+        }),
+        fragment: Some(FragmentState {
+            shader: DECAL_SHADER,
+            shader_defs: vec!["GRID_DECAL_SOURCE_BASIS".into()],
+            targets: vec![Some(ColorTargetState {
+                format: MAIN,
+                blend: Some(blend),
+                write_mask: ColorWrites::ALL,
+            })],
+            ..default()
+        }),
+        ..default()
+    };
+    for samples in [1, 2] {
+        let desc = encoded_descriptor(stock.clone(), Kind::Decal, samples).unwrap();
+        let frag = desc.fragment.unwrap();
+        assert_eq!(desc.multisample.count, samples);
+        assert_eq!(desc.depth_stencil.unwrap().depth_write_enabled, Some(false));
+        let colour = frag.targets[0].as_ref().unwrap();
+        assert_eq!((colour.format, colour.blend), (CODE, Some(blend)));
+        assert_eq!(frag.targets[1].as_ref().unwrap().format, MASK);
+        assert_eq!(frag.shader_defs.contains(&"GRID_TRANSLATED_DECAL".into()), samples == 2);
+        assert!(!desc.vertex.shader_defs.contains(&"GRID_LAMP_NATIVE_COVER_RASTER".into()));
+
+        // A depth-writing decal would require a centre replay. Neither
+        // the paired path nor its single-sample fallback can own that draw.
+        let mut writer = stock.clone();
+        writer.depth_stencil.as_mut().unwrap().depth_write_enabled = Some(true);
+        assert!(encoded_descriptor(writer, Kind::Decal, samples).is_none());
+        for flag in ["OIT_ENABLED", "DEFERRED_PREPASS", "MULTISAMPLED", "ALPHA_TO_COVERAGE"] {
+            let mut other = stock.clone();
+            other.fragment.as_mut().unwrap().shader_defs.push(flag.into());
+            assert!(encoded_descriptor(other, Kind::Decal, samples).is_none());
+        }
     }
 }

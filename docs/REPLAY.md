@@ -243,7 +243,16 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   - velocity;
   - each wheel's displacement, steering, angle and spin;
   - the wheel geometry (pivot, axis, wheel deformation frame);
-  - the body deformation lattice (`body_deformation::Field::current`);
+  - the body deformation lattice (`body_deformation::Field::current`) and the
+    four wheel fade bytes used for ground contact shading. Bit 0 of the inline
+    deformation state is the active flag. Bit 1 adds a packed wheel word before
+    the node count; old samples and intact wheels omit it and decode as white.
+    A wheel-only change breaks the shared reference. Interpolation holds the
+    earlier sample's rows with the lattice, including on a backward seek;
+  - deflated and detached wheel flags, in bits 10–13 and 14–17 of the
+    effects word. The replay restores both masks before selecting wheels
+    for the reflected road plane. Older recordings decode as intact rather
+    than inheriting the live car's punctures or missing wheels;
   - lost wheels' world frames.
 
   For the dynamic props it holds the broken flags and every live piece's body pose.

@@ -1,7 +1,7 @@
 //! Authored circular interpolation of tyre surfaces, exclusively for rendering.
 //! Physics radii, wheel anchors, motion and deformation kernels are unchanged.
 use crate::{
-    car_reflection_overlay::paint_normal::AXES,
+    car_reflection_overlay::{lamp_linear_trial::SAVED_NORMAL, paint_normal::AXES},
     track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT},
 };
 use bevy::{
@@ -11,8 +11,8 @@ use bevy::{
 };
 use std::collections::BTreeMap;
 
-const SAVED_BASIS_ATTRIBUTES: [MeshVertexAttribute; 4] =
-    [SOURCE_TANGENT, SOURCE_BINORMAL, AXES[0], AXES[1]];
+const SAVED_BASIS_ATTRIBUTES: [MeshVertexAttribute; 5] =
+    [SOURCE_TANGENT, SOURCE_BINORMAL, AXES[0], AXES[1], SAVED_NORMAL];
 
 pub fn refine(mesh: &mut Mesh) -> Result<(usize, usize), &'static str> {
     let supported = [
@@ -412,6 +412,7 @@ mod tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, source_controls.clone());
         let saved_tangents = (0..18).map(|i| [i as f32, 2., 4.]).collect::<Vec<_>>();
         let saved_normals = (0..18).map(|i| [0., i as f32, 3., 1.]).collect::<Vec<_>>();
+        mesh.insert_attribute(SAVED_NORMAL, saved_tangents.clone());
         mesh.insert_attribute(SOURCE_TANGENT, saved_tangents.clone());
         mesh.insert_attribute(AXES[0], saved_normals.clone());
         mesh.insert_indices(Indices::U32(ix));
@@ -445,6 +446,7 @@ mod tests {
         assert_eq!(saved.len(), p.len());
         assert_eq!(&saved[..saved_tangents.len()], &saved_tangents);
         assert_eq!(saved[saved_tangents.len()], [0.5, 2., 4.]);
+        assert_eq!(mesh.attribute(SAVED_NORMAL), mesh.attribute(SOURCE_TANGENT));
         let Some(VertexAttributeValues::Float32x4(saved)) = mesh.attribute(AXES[0]) else {
             panic!("refined tyre omitted saved normals")
         };

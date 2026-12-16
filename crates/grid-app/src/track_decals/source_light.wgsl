@@ -1,3 +1,6 @@
+#ifdef GRID_PROJECTED_RECEIVER
+#import grid::night_lights_vehicle::projected_rgb
+#endif
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
@@ -25,6 +28,13 @@ struct Light {
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var specular_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> material_fresnel: vec4<f32>;
+#ifdef GRID_DECAL_WET
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var planar_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var planar_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> planar_terms: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var screen_ao: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var screen_ao_sampler: sampler;
+#endif
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
@@ -54,8 +64,10 @@ fn fragment(
         discard;
     }
     var normal = normalize(in.world_normal);
+    var planar_normal_offset = vec2(0.0);
 #ifdef GRID_DECAL_SOURCE_BASIS
     let sampled = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+    planar_normal_offset = sampled.xy;
     let mapped = sampled.x * tangent + sampled.y * binormal + sampled.z * in.world_normal;
     if dot(mapped, mapped) > 1.0e-12 {
         normal = normalize(mapped);
@@ -73,14 +85,43 @@ fn fragment(
         && (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
         && (lights.directional_lights[0].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
         let z = (view.view_from_world * pbr.world_position).z;
-        visibility = fetch_directional_shadow(0u, pbr.world_position, pbr.world_normal, z, pbr.frag_coord.xy);
+        visibility = road_sun_visibility(0u, pbr.world_position, pbr.world_normal, z, pbr.frag_coord.xy);
     }
     let sun_dot = dot(normal, light.direction.xyz);
     let direct = light.sun.rgb * saturate(sun_dot) * mix(1.0, visibility, light.sun.w);
     let back = light.back.rgb * (1.0 - sun_dot) * 0.5;
     let occlusion = mix(1.0, in.uv_b.x, light.ambient.w);
     let specular = light.specular.rgb * (lobe_squared * lobe_squared * 4.0 * fresnel * map_specular * visibility);
-    let source = (diffuse.rgb * (direct + back + light.ambient.rgb) + specular) * occlusion;
+    var source = (diffuse.rgb * (direct + back + light.ambient.rgb) + specular) * occlusion;
+#ifdef GRID_PROJECTED_RECEIVER
+    // Both marking families multiply the projector by albedo and vertex AO.
+    // The projected term is independent of the specular and reflection lobes.
+    if lights.projected_light_unit > 0.0 {
+        let projected = projected_rgb(in.position.xy, in.world_position,
+            normalize(in.world_normal), lights.projected_light_unit);
+        source += diffuse.rgb * projected * occlusion;
+    }
+#endif
+#ifdef GRID_DECAL_WET
+    if lights.road_screen_owner != 0u && planar_terms.y > 0.0 {
+        let clip = view.clip_from_world * vec4(in.world_position.xyz, 1.0);
+        // A translated viewport puts integer centres in the interpolants.
+        // The fragment coordinates used for screen AO remain half-integers.
+#ifdef GRID_TRANSLATED_DECAL
+        let screen_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
+#else
+        let screen_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 - 0.5 / view.viewport.zw;
+#endif
+        let reflected = textureSampleLevel(planar_map, planar_sampler,
+            screen_uv + planar_normal_offset * planar_terms.x, 0.0).rgb;
+        source += reflected * map_specular * fresnel;
+    }
+    if lights.road_screen_owner != 0u && planar_terms.z > 0.0 {
+        let ao_uv = (in.position.xy - view.viewport.xy - 0.5) / view.viewport.zw
+            + 0.5 / vec2f(textureDimensions(screen_ao));
+        source *= textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
+    }
+#endif
     let range = distance(pbr.world_position.xyz, view.world_position);
     let fog = select(0.0, saturate((range - 30.0) / max(light.fog_scale.w, 0.001)) * light.direction.w, light.fog_scale.w > 0.0);
     let coded = saturate(mix(source, light.fog_scale.rgb, fog));

@@ -317,6 +317,1325 @@ part of the sidewall error; it does not close the rim residual. This is
 a fixed material stimulus with the trace's phase and pose, separate from
 the production per-car accumulator or replay transport.
 
+#### Which wheel pixels reach the display-code ceiling?
+
+Four offline replays of the two daytime dirt pairs isolated diffuse,
+cube, metallic tint, highlight and emission in the **port**. The probe
+publishes the unbounded sum in the existing FP16 target, once intact
+and once without each term. Zero and one controls identify its coverage
+and measure the affine post-lighting transform. Original and restored
+pre-Type2 stores match the saved RGB10 bytes in all four cases. For the
+rim, the maximum difference between the sum of recovered terms and the
+intact output is 0.00155 in code space. The alternate shader covers all
+rim and sidewall samples and none of the road controls. The tread and
+brake disc use other variants and are excluded from this measurement.
+
+The table requires at least one full-scale RGB10 channel and a recovered
+unbounded maximum above 1.002. A knockout counts as recovery only below
+0.998. The uncertainty band avoids classifying values near the FP16
+rounding boundary.
+
+| Rim | Covered | Above ceiling | Diffuse alone above ceiling | Recovered without cube |
+|---|---:|---:|---:|---:|
+| LOD1 clean | 6,911 | 2,727 | 2,615 | 98 |
+| LOD1 dirt | 6,911 | 2,606 | 2,522 | 71 |
+| LOD0 clean | 6,945 | 2,465 | 2,357 | 87 |
+| LOD0 dirt | 6,945 | 2,345 | 2,255 | 82 |
+
+This is not a count of errors. On the F1311 same-triangle LOD1 cohort
+with the recorded dirt level, the reference reaches full scale on
+**2,492/6,669** rim samples, the port on **2,501**, both on **2,233**.
+Only **16/268** port-only full-scale samples drop below 0.998 when the
+cube term is removed. There are also **259** reference-only samples.
+The difference is spatial; the counts do not support dimming the rim.
+
+On the sidewall the counts are **121/2,530** reference, **251** port,
+**107** both. Removing the highlight brings **115/144** port-only
+full-scale samples below 0.998. The cube contributes to none of these
+pixels. The two dirty same-triangle MAEs are **13.366/19.937 RGB8**
+(rim/sidewall). All retained sample separations exceed **0.52 px**.
+The next comparison should align the raster centres and check normal,
+packed mask and shadow inputs before changing a material coefficient.
+
+Restricting the estimate to four reference neighbours that all share the
+same reconstructed triangle and have confirmed final draw ownership leaves
+2,062 rim and 1,241 sidewall samples. With the recorded dirt, interpolation
+within that face changes MAE from 10.252 to 8.981 and 20.876 to 17.578
+respectively. On the smooth subset (four-tap span at most ten display
+codes in each channel), the corresponding estimates are 2.938 and 2.959.
+Neither smooth subset has a port ceiling hit with all four reference
+samples below 254.5. These are interpolated estimates, not new draws.
+
+An independent replay then shifted perspective-correct UVs, normal and
+view vector in the saved port fragment, leaving coverage, depth and Day
+untouched. The following comparisons use the actual equal-coordinate
+RGB10 stores, without interpolating the reference. The same-face columns
+also require matching reconstructed triangle and reference draw ownership.
+
+| Sampling offset, both axes | Rim (6,911) | Same face (4,252) | Sidewall (2,545) | Same face (1,938) |
+|---|---:|---:|---:|---:|
+| Zero | 28.877 | 12.359 | 15.568 | 16.273 |
+| −0.5 px | 25.463 | 9.595 | 15.158 | 16.086 |
+| −0.25 px | 27.184 | 10.798 | 14.559 | 15.460 |
+| +0.5 px | 33.373 | 17.051 | 20.438 | 20.659 |
+
+Shifting only UVs by −0.5 px gives rim MAE 26.666; only the normal
+gives 27.884; only the view vector gives 28.878. The combined half-pixel
+shift reduces the rim's port-only ceiling count from 532 to 419 but
+increases the sidewall's from 122 to 131. This rejects a blanket fragment
+offset as a complete fix. The trial does not align the raster coverage
+of thin spokes or correct the remaining camera roll.
+
+The geometry-only control keeps the actual pose and derives a 0.030646°
+roll from the recorded image-up vector. Counts below require the same
+frontmost triangle and a verified reference writer at that pixel.
+
+| CPU projection | Rim (of 6,910 verified) | Sidewall (of 2,545) | Median sample distance, rim / sidewall (px) |
+|---|---:|---:|---:|
+| Current | 4,252 | 1,938 | 0.811 / 0.798 |
+| Roll only | 4,589 | 2,040 | 0.701 / 0.701 |
+| Integer centre only | 6,335 | 2,418 | 0.147 / 0.151 |
+| Both | 6,883 | 2,538 | 0.007 / 0.008 |
+
+The 2,647 rim pixels newly matched by both corrections account for
+73.3% of the *existing* dirty rim absolute RGB error. On the sidewall,
+79.4% of error is in the 1,932 pixels that keep the same face across
+both projections. These are error partitions, not predicted reductions.
+A GPU test must change coverage and depth together: moving only the
+transparent finish would test it against a different opaque surface.
+
+The first GPU coverage experiment on the same saved LOD1 frame matched
+the wheel section by index offset, base vertex and depth target. It
+updated the depth prepass, opaque draw and finish together. The latter
+two use byte-identical vertex code but separate shader resources.
+Identity and restore reproduced Day, HDR and RGB10 exactly. Before
+Type2 the rim MAE was **28.877 / 14.002 / 24.738 / 13.418** for the
+unaltered / integer-centred / rolled / combined versions. On the 4,020
+rim pixels where Day was identical across every arm, the combined
+change still reduced MAE from 29.67 to 12.48. The sidewall's combined
+error was **15.382** against **15.568** originally.
+
+The shader resources also serve other geometry. The combined experiment
+changed 12,942 Day pixels and 12,436 body-paint pixels, increasing paint
+MAE from 6.40 to 10.40. The disc, tread and road control did not change.
+This rejects a general replacement of these vertex programs; it does not
+isolate a wheel-only correction.
+
+The follow-up separates the three vertex shader resources by ID, and
+selects the instance index for each of the two rims and two sidewalls
+in **12** draws. The opaque and finish shaders have different indices
+even where their bytes are identical. On this stream the combined
+change moves **5,825/6,911** rim and **2,381/2,545** sidewall samples,
+with **zero** changes on body paint, tread, disc, all three exhaust
+surfaces, both arch controls and the road. Day changes on **4,858**
+pixels. Rim RGB8 MAE falls from **28.877 to 13.419** and extra
+full-scale samples from **532 to 302**. Sidewall MAE falls only from
+**15.568 to 15.382**, with **122 to 124** extra full-scale samples.
+On the 2,183 sidewall pixels with identical Day in all projection arms
+the change is **16.417 to 16.389**. This is a fixed-pose diagnostic,
+not a per-wheel camera adjustment in the renderer.
+
+#### Separating sidewall shape from lighting
+
+Ten fragment probes in `local/lighting-integration02/vertex-terms01`
+measure the inputs after the same section-scoped alignment. The earlier
+all-white reference result used the wrong vertical orientation for Day.
+In image space the four-neighbour footprint is fully white at **5,185 of
+6,911** rim and **1,298 of 2,545** sidewall samples. These are footprint
+counts, not the exact number of white shader reads. The port reads below
+one at 4,863 and 1,456 samples.
+Forcing white lowers rim MAE to 11.255 but increases excess full-scale
+pixels from 302 to 384 and increases sidewall error to 15.479. This
+rejects overriding Day. It does not explain the separate shadow mismatch.
+
+The rim's median normal/UV distances to the original triangles are
+0.000420/0.000273. On the sidewall they are 0.049903/0.004330. Repeating
+the two rounds of circular refinement in the CPU projection brings the
+sidewall residual against the measured GPU values to **0.000493/0.000239**.
+Moving the positions alone explains the UV change, but leaves 0.013089
+median normal error. The parent triangle changes at 560 of 2,545 samples.
+The earlier same-face counts describe the unrefined mesh only.
+
+For a controlled alternative, keep the full rounded tread and subdivide
+only wall edges shared with its boundary. Two rounds split a triangle
+on that edge into four instead of sixteen, leaving all other wall facets
+intact. Match both endpoints in either order on the same model, wheel and
+joint. In 44 high-detail packages 330 of 338 paired sections have a match
+within one micrometre, **20,400** edges in total. No triangle matches
+twice. The eight unmatched pairs and 15 single sections need the existing
+fallback. A percentage of the maximum radius is not a seam test.
+
+Repeating the census with **open tread edges only** gives the same
+20,400 high-detail matches. All eight disjoint pairs belong to `390`;
+the 15 unpaired sections are distinct cases. Reconstructing the two
+rounds in float32 preserves the orientation of every split face. On
+the 330 matching walls this gives **137,888** triangles instead of
+1,227,008 under full subdivision, retaining 56,288 original interior
+facets. The largest distance between corresponding tread and wall
+quarter points is **0.395 µm**. The low-detail packages contain 190
+matches in 194 pairs (6,768 edges, maximum gap 0.560 µm) and 342
+single sections. The separately loaded LOD2–5 meshes do not currently
+undergo circular subdivision. This check is geometric; it cannot
+establish that a moving, lit wheel is visually free of seams.
+
+Both LOD1 wall vertex buffers agree with all 120 source positions. The
+saved index buffers match both rounds of subdivision exactly. In replay,
+collapse redundant triangles in depth, opaque and finish together; verify
+the exact list of 305 surviving oriented triangles per wheel. The table
+compares pre-Type2 RGB8 MAE against the same saved frame.
+
+| Sample | Count | Full refinement | Rounded seam |
+|---|---:|---:|---:|
+| Unadjusted, both walls | 2,545 | 15.568 | 11.691 |
+| Unadjusted, smaller wheel | 357 | 15.617 | 18.161 |
+| Unadjusted, larger wheel | 2,188 | 15.560 | 10.635 |
+| Unadjusted, Day identical | 2,459 | 15.717 | 11.791 |
+| Aligned, both walls | 2,545 | 15.382 | 2.208 |
+| Aligned, smaller wheel | 357 | 11.399 | 0.826 |
+| Aligned, larger wheel | 2,188 | 16.032 | 2.434 |
+
+Unadjusted extra/missing full-scale samples change **122/7 → 26/25**;
+aligned **124/5 → 8/3**. The smaller wheel's unadjusted regression is
+real at those screen coordinates. In a separate comparison against four
+neighbouring reference taps with the same original face and draw owner,
+error falls from 10.069 to 3.675 on 134 smaller-wheel samples and
+18.487 to 4.624 on 1,107 larger-wheel samples. The registration is a
+diagnostic, not a way to discard the screen-space regression. See
+`vertex-ab07-shoulder-sections/{scores.json,registered.png}`. This
+experiment neither changes projection defaults nor tests moving tyres.
+
+On the LOD0 rest-pose control, two 2,680-vertex sidewalls give 540
+surviving triangles each instead of 4,800. Both wheels change
+(210/212 and 1,409/1,450 samples); 1,619/1,662 in total, between-arm
+MAE 4.277, full-scale samples 124 → 92. None of the other ten masks
+changes. This is a second topology check, not a second reference pose.
+See `vertex-ab09-shoulder-lod0-sections`.
+
+#### Spatial Day registration and narrow occluders
+
+The saved Day target at 50478933 is vertically reversed relative to the
+colour frame at 50482131. Compare **Day red at [1023−y,x]** (BGRA byte
+2) with the port at [y,x]. Keep the RGB10, merge and final stores in
+their original row order. For the unmodified port the full-image Day
+MAE in 8-bit codes is 41.397 raw, 42.477 flipped in X, **7.051 flipped
+in Y**, 38.699 flipped on both axes. Outside the eleven masks alone the
+corresponding errors are 42.204, 43.794, **6.660**, 39.171. This
+establishes orientation, not a subpixel sampler offset. The six old
+individual wheel witnesses are white under either orientation. Use
+`day-spatial01/scores.json` and the `scores-spatial.json` files in
+`vertex-terms01` and `vertex-day-controls{01,-caster02}` instead of
+their earlier raw-row Day comparisons. RGB10 colour errors are unaffected.
+
+The shadow at the larger wheel comes from a near-world depth submission,
+not the rim material. At event 7575, indexed positions and all ten
+texture levels match the same LOD1 facade section. The reference near
+draw 50478405 has the same 324 vertices / 162 triangles and shares its
+vertex and index buffers with far draw 50477570. The near transform maps
+the section within 0.006 fine texel per axis of the port; the expected
+0.4 m receiver bias accounts for the depth offset to within 0.5 mm.
+This is a projection check, not a byte comparison of the reference buffers.
+Of 3,383 depth writes by the port draw, omitting it changes 2,915 final
+near texels and none on the car or far layers. Removing the opaque bypass
+changes none. Omitting the caster raises paint Day error from 10.300 to
+16.496 and paint RGB8 error from 6.405 to 7.03. Do not remove the caster.
+
+The continuous light-space fit has the same centre at 1024 and 2048.
+With integer raster centres the 1024 grid therefore uses every second
+texel from zero on each axis, without rounding the world origin. In a
+CPU projection of this single section, potential occluded rim taps drop
+from 2,156 to 62 on the coarser grid. This does not predict final colour
+on its own. The separate GPU test below changes the comparison lattice
+on the stored 2048 map; it does not rerasterize the atlas at 1024.
+
+| Mask | Reference dim / total | Day MAE 2048 | Day MAE nested | Before Type2, 2048 → nested |
+|---|---:|---:|---:|---:|
+| Sidewall | 1,103 / 2,545 | 9.726 | 3.139 | 15.568 → 15.112 |
+| Rim | 1,319 / 6,911 | 20.960 | 4.117 | 28.877 → 26.450 |
+| Tread | 1,693 / 1,856 | 11.351 | 11.125 | 0.962 → 0.941 |
+| Brake disc | 117 / 117 | 13.137 | 13.017 | 17.966 → 17.975 |
+| Paint | 57,060 / 111,729 | 10.300 | 6.816 | 6.405 → 6.110 |
+
+`vertex-grid01` crosses four mesh/projection controls, two lattices
+and point vs four-tap linear Day reads. All 16 combinations have actual
+Day, RGB10, linear FP16 merge and final screenshot transfer bytes, plus
+exact baseline and restore controls. The linear arm uses the projected
+scenery footprint as a diagnostic. At the original projection it raises
+nested rim error to 26.558 and excess full-scale pixels from 587 to 597.
+The point-read nested grid reduces missing rim clips from 531 to 339,
+but raises excess clips from 532 to 587. Paint excess clips fall from
+2,142 to 1,733. The road control gains 0.86 Day error on the nested
+grid while its final RGB8 error stays 1.671.
+
+Keeping point reads and combining the nested grid with the rounded
+seam reduces sidewall pre-Type2/merge/final MAE from
+**15.568/14.384/14.389 to 11.306/9.807/9.807**. The smaller sidewall
+still regresses at fixed coordinates (final 9.687 → 10.357). The
+separate section-aligned diagnostic gives 1.568 before Type2 for
+both walls and 0.826 for the smaller. Do not bake that alignment into
+the camera. These are stationary port replays; wheel blur and the
+time history of the moving reference remain independent variables.
+See `vertex-grid01/{registered.png,aligned.png,scores.json}`. The rows
+of each panel are Day, scene, merge and final. No global shader, mesh
+or shadow-quality default is justified by this frame alone.
+
+#### Sampling the wheel shadow at gradients
+
+The six earlier samples were white. The expanded check adds 256
+nonuniform points per role, alternating fitting and validation indices.
+At every point the selected draw changes the stored colour and that
+colour survives to the pre-Type2 store. The duplicate draw **failed**
+the RGB10 check at 48 rim and 19 wall points (maximum deviations 922
+and 53 codes). The six old witnesses repeat exactly. The final image
+also differs by one code at 11 pixels outside all eleven masks.
+Consequently this is a sampling diagnostic, not a verified colour replay.
+
+After flipping the reference Day rows as above, the measured red
+samples are consistent with bilinear reads at **(x + 0.4, y − 1.4)**.
+For both roles the unconstrained fits on all 128 training points give
+(0.3984375, −1.3984375) on a 1/256 grid. On the disjoint RGB-valid
+validation points the following are absolute errors in Day codes:
+
+| Read on the flipped reference | Rim (105), mean / max | Wall (119), mean / max |
+|---|---:|---:|
+| Integer centre | 18.341 / 121.257 | 5.066 / 18.907 |
+| (+0.4, +0.4) | 18.879 / 136.457 | 4.890 / 25.600 |
+| (+0.4, −0.4) | 10.391 / 76.697 | 3.324 / 12.935 |
+| (+0.4, −1.4) | **0.033 / 0.197** | **0.012 / 0.045** |
+
+This offset is relative to the **stored reference**, not the port's
+depth raster. In `vertex-grid-phase01` the same 105/119 points on the
+port's section-aligned nested grid with the rounded seam have Day MAE
+9.820/3.308 at integer centres, **4.009/0.689** at (+0.4, −0.4), and
+11.479/3.651 at (+0.4, −1.4). Without section alignment, moving from
+integer to (+0.4, −0.4) changes nested rim error from 26.450 to 26.466
+before Type2 and from 22.612 to 22.706 at final. Copying the reference
+offset directly gives 26.534 and 22.720. Reject a global offset. The
+producer and receiver need separate registration.
+
+`phase-comparison.png` uses pairs of pre-Type2 and final rows. From top
+to bottom: nested grid, nested grid with seam, and the same with
+section-only alignment. `day-gradient01/diagnostic-phase.json` records
+the failed controls and the independent sample split. The port replay's
+26 arms include original and restore. All point arms reproduce their
+four earlier stores exactly; changing only sampling leaves Day intact.
+
+#### Wheel coverage and motion at 260.957 km/h
+
+The original colour and depth targets are **2× MSAA**, quality 0
+(calls 1554/1556). The diagnostic duplicate draw uses a private,
+single-sample depth buffer. The non-MSAA staging description applies
+after resolve. A single-sample shader value need not equal the resolved
+colour at a spoke or at the boundary between two tyre triangles.
+
+With the same colour pose and palette, compare triangle ownership at
+the centre and at ±(0.25, 0.25) pixels. This predicts split coverage at
+46 of the 48 rim failures and 18 of the 19 sidewall failures. Reversing
+one diagonal gives 27 and 15. The remaining nominal outliers are rim
+(660,744), (650,736) and wall (696,747). The unmodified replay still
+fails its original test.
+
+Requiring the same triangle for all three positions and their corner
+perturbations through 1/16 pixel leaves 3,927 rim and 1,833 sidewall
+pixels. This is a geometric sensitivity check, not a measured hardware
+error bound. It uses no RGB threshold for inclusion. Of the gradient
+probes retained this way, **none** differs by more than one RGB10 code.
+On the 83/97 held-out interior rim/wall probes, the reference Day phase
+above has mean errors 0.029/0.012 and maxima 0.197/0.045 codes.
+With registration, the nested shadow grid and linear sampling, rim
+MAE before Type2 is **0.544** in the interior but **27.148** at split
+pixels; 331 excess ceiling hits are split, six are in the interior.
+The rest of the footprint is neither class. Lowering the whole lobe
+would darken correctly shaded spokes.
+
+Swig is a second, independent source of error. Port draw 14660 actually
+uses `swig_live`, but the registered pose is stationary. Maximum motion
+is 0.0456 pixels in the frame and 0.0133/0.0136 on the rim/wall.
+The source and port alpha partitions agree at all 126,123 mask samples.
+Replaying the port's own RGB10 input, signed RG16F vectors and gain
+0.990234375 reproduces its Swig store within one code except for two
+samples (at most two codes). The port merge reconstruction has MAE
+0.0324 RGB8 over the measured masks and wheel crops.
+
+Stock offline replay reproduces the saved scene, merge and final PNGs
+exactly, including the small region where the duplicate-draw run
+differs. The FP16 velocity and exposure **PNG exports are lossy**.
+For a sensitivity test, invert the sRGB transfer on the exported RG
+channels and map them from [0,1] to [−1,1]. Fit just one effective gain
+on 6,000 non-mask samples. At 1.010, predicted Swig MAE on 6,000
+different non-mask samples is 0.271 RGB8 (seven pixels above two codes).
+On the original scene, zero versus estimated motion gives 26.731 versus
+0.329 on the rim, 11.924 versus 0.311 on the sidewall. Inverting Y
+alone gives 14.567 and 11.962. The gain is an estimate, not the value
+of the FP16 exposure texel.
+
+The following comparisons hold the **port** gain, bloom history, pose
+and material inputs fixed. They change only the indicated inputs to
+a CPU reconstruction, measuring merge MAE against the moving reference
+in RGB8. The two wheels are separated at x=530.
+
+| Port inputs | Small wall | Large wall | Small rim | Large rim |
+|---|---:|---:|---:|---:|
+| Zero vectors | 9.707 | 15.160 | 25.625 | 23.490 |
+| Estimated vectors | 7.256 | 12.810 | 15.044 | 12.284 |
+| + shoulder seam | 9.115 | 5.818 | 15.045 | 12.294 |
+| + nested shadow | 9.115 | 5.242 | 15.045 | 10.191 |
+| + wheel-only registration control | 0.755 | 4.350 | 5.197 | 3.870 |
+
+Motion alone reduces aggregate rim merge error from 24.014 to 12.962.
+It does **not** eliminate the small-sidewall regression from the seam
+change. The last row is a registration control, not a camera fix.
+`post-frame01/split.png` shows the actual reference and stationary port
+merge first, then the four estimated-motion cases. A moving port render
+with verified camera and wheel history is still required.
+
+#### Camera, rigid motion and joint rotation
+
+The saved pose at 260.957 km/h gives a separate way to predict vectors
+without using the motion PNG as input. Unproject the retained port depth,
+assign wheel samples to the nearest corresponding world-space joint, and
+transform to the previous model and camera. For each rotating joint apply
+the candidate local X rotation before changing the body transform. The
+opposite-sign control keeps both cameras and the body motion unchanged.
+The other seven masks have identical predictions in both spin cases.
+
+These are **CPU Swig errors on the reference scene**, in RGB8, with the
+same estimated gain 1.010. The selected spin is a hypothesis from the
+recorded joint values, not a change to physics or a common wheel speed.
+
+| Surface | Pixels | No motion | Camera + body | With local spin | Reverse spin |
+|---|---:|---:|---:|---:|---:|
+| Sidewall | 2,545 | 11.924 | 6.311 | 0.495 | 5.618 |
+| Tread | 1,856 | 0.496 | 0.381 | 0.258 | 0.422 |
+| Rim | 6,911 | 26.731 | 20.473 | 1.429 | 17.425 |
+| Brake disc | 117 | 12.987 | 5.696 | 0.919 | 7.345 |
+| Paint | 111,729 | 2.800 | 0.246 | 0.246 | 0.246 |
+
+With the original port depth, **364** rim predictions miss the decoded
+vector by over one pixel. Of these, 362 are where the original port view
+and reference would sample different triangles, one where they agree,
+and one outside verified reference coverage. The split-sample estimate
+accounts for only 191. On the 6,910 verified points, holding the motion
+model fixed and changing only the positions from which it is evaluated:
+
+| Position source | Over 1 px | Median / p95 vector error, px | Swig MAE |
+|---|---:|---:|---:|
+| Captured port depth | 363 | 0.186 / 1.153 | 1.423 |
+| Projected rim, original port camera | 361 | 0.186 / 1.139 | 1.418 |
+| Measured camera up only | 299 | 0.166 / 0.706 | 1.247 |
+| Measured up and integer pixel centres | 21 | 0.051 / 0.102 | 0.347 |
+| Reference view-projection matrix | 20 | 0.051 / 0.101 | 0.346 |
+
+This projects the rim alone. It does not account for occlusion by other
+parts or establish exact hardware sample locations. Even the last row
+has a 14.94 px worst case. Verify a matched pair through the renderer's
+actual previous-view and previous-mesh paths before drawing conclusions
+about the brightness of moving spokes.
+
+#### Separate the door number from the paint response
+
+The reference Lacetti at 260.957 km/h carries `01`; the earlier stationary
+comparison left the door blank. The reference diffuse texture shares
+257,542 of 262,144 BC1 blocks with the high-detail `livery_00`. The
+decoded RGB8 MAE is 2.03, versus 37.61 for the next closest livery.
+This identifies the base livery, not the exact number composition.
+
+In the retained stationary render, the door rectangle (x 425–477,
+y 630–710) contributes 4,293 of the 111,729 paint pixels. Its pre-Type2
+and merge errors are 37.289 and 30.128 RGB8, versus 5.171 and 4.274 on
+the 107,436 other pixels. Keep the full-mask errors (6.405 and 5.267)
+alongside the split. These differences do not measure the effect of
+adding the number. For that, use the same registered view with and
+without `--race-number 01`, and keep the number fixed when changing
+camera and wheel history. The scorer reproduced the legacy Swig and
+merge with MAE 0.022828 RGB10 and 0.032003 RGB8, respectively, and no
+errors above two codes. See `local/lighting-integration03/paired-scorer02/`.
+
+#### Moving Lacetti: wheel history, paint and tyre geometry
+
+The 260.957 km/h comparison now uses two consecutive renderer frames.
+Both frames publish 85 car sections, four per wheel. Four sampled rim
+and sidewall draws agree with the requested current and previous joint
+matrices within 0.000063 per component. The number control changes door
+pre-Type2 MAE from 39.159 to 6.318; outside the door it changes from
+6.324 to 6.277. Keep `01` on for all motion comparisons.
+
+The original whole-frame gate **failed**. Even with the same current
+pose and identical three shadow atlas layers, changing the previous
+camera changes 7,489 Day and 105,538 pre-Type2 pixels in the background.
+None intersects the 21 supports expanded by seven pixels. The following
+four cases share the **same moving camera history**, identical Day,
+pre-Type2 and gain, and distinct motion and bloom history. These are
+measured merge MAEs in RGB8 units, not a reconstruction:
+
+| Region | Camera only | Rigid car | With spin | Reverse spin |
+|---|---:|---:|---:|---:|
+| Near rim | 21.103 | 15.228 | 7.021 | 16.046 |
+| Far rim | 20.799 | 15.328 | 5.282 | 8.082 |
+| Sidewall | 13.729 | 12.937 | 12.280 | 12.817 |
+| Tread | 2.917 | 1.433 | 1.436 | 1.407 |
+| Disc | 9.568 | 5.678 | 5.098 | 6.558 |
+
+The tree-facing compute pass (event 396) and grass draws (9396, 9500)
+both received the **previous** camera in the camera-only capture. Their
+right and up vectors agree with that pose, and the eye is 2.035 m behind
+the current eye. In the stationary capture both use the current view.
+Of 138,232 changed depth pixels, 99,920 also change scene colour.
+The capture publishes two poses in Update. Its ordering relative to
+these two readers needs a separate check from driving and replay.
+
+Stock d3dretrace 14.0 produced `PX` floats at calls 50477194 and
+50482340. Every value round-trips through FP16 and reproduces the
+preview PNG after the display transfer. The reference gain is **1.009765625**,
+versus **0.990234375** in the port. The colour stages came back as
+`P6` RGB8, so these readbacks cannot establish single RGB10 codes.
+Against the float vectors, spin's median shutter errors in pixels are
+0.0250 rim, 0.0266 sidewall, 0.0209 tread and 0.1465 disc. There are
+27 rim errors over one pixel and none in the other three regions.
+All 27 fall on split geometry in the isolated rim projection. For all
+20 that the CPU centre model also misses, one of the two diagonal
+owners gives error at most 0.060 px. Choosing the positive lane alone
+still misses one and introduces 131 new errors. This is a geometric
+control, not a measurement of hardware sample ownership. For the other
+seven errors, the negative diagonal owner predicts the measured **port**
+vector within 0.053 px. The input for a hardware check is the post-vertex
+geometry and depth of draws 3228 and 3239, not a global wheel offset.
+
+Two independent replays of the **spin** capture restore the baseline
+byte for byte and preserve the bound gain:
+
+* With the registered camera already shifted, bypassing the five extra
+  paint interpolant shifts reduces pre-Type2 error on the door
+  6.318 → 1.610, the rest of the paint 6.277 → 2.697 and the painted arch
+  6.050 → 1.030. Exhaust outer/lip/liner go from 10.811/10.857/6.751 to
+  11.079/8.030/4.176. All four wheel regions are unchanged before Type2.
+* Retain the rounded tread boundary but restore the original inner wall
+  facets in motion, base and finish. Near/far sidewall error falls from
+  16.133/11.599 to 2.881/1.032 before Type2 and from 12.866/8.689 to
+  3.632/1.344 at merge. Wall Day is slightly worse (9.717 → 9.774),
+  as are rim and disc at merge (6.594 → 6.663 and 5.098 → 5.213).
+  Unlike the earlier stationary case, the far wheel improves. This
+  qualifies the replay on this pose, not a general mesh default.
+
+Evidence: `local/lighting-integration01/paired-display01/paired/scores.json`
+and `local/lighting-integration03/` under `paired-groups01`, `paired-native01`,
+`paired-lanes01`, `paired-vector01`, `paired-facing01`, `paired-paint01`
+and `paired-seam01`.
+
+#### Separating visible rim edges from lighting in motion
+
+The moving **spin** frame has 6,911 rim pixels. Compare the centre
+triangle with both predicted diagonal owners after 1/256-pixel snapping.
+For a different triangle, require at least two matching world-space
+vertices to call it an adjoining face. Test continuity at those vertices
+with the saved normals and UV0. These classes do not use the RGB error.
+
+| Class | Pixels | Pre-Type2 MAE (RGB8 scale) | Share of total absolute error |
+|---|---:|---:|---:|
+| Same triangle | 4,542 | 5.660 | 27.54% |
+| Continuous edge | 1,145 | 4.479 | 5.49% |
+| Position edge, discontinuous normal or UV | 505 | 52.450 | 28.38% |
+| At least one non-adjoining face | 718 | 50.009 | 38.47% |
+| Unconfirmed centre | 1 | 115.244 | 0.12% |
+
+The 1,223 discontinuous or non-adjoining pixels account for 272 of
+311 extra peak pixels (at least one channel at full scale) but only 28
+of 217 missing peaks. The same-triangle group accounts for 168 missing
+peaks, 166 of them on the near wheel. Its far/near pre-Type2 MAE is
+0.891/6.935. Across both wheels the same-triangle error is 1.153 on
+1,076 pixels with both Day values fully lit, versus 7.060 elsewhere.
+Here the comparison uses the port point read and the earlier fitted
+native (+0.4, −1.4) diagnostic footprint. This association does not by
+itself establish which shadow producer or lookup is responsible.
+
+To check how errors survive motion blur, partition the input into same
+triangle, continuous edge, other edge and the rest of the image. Substitute
+reference RGB on each of the 16 subsets in a CPU replay, holding alpha,
+motion, gain and bloom history fixed. Average the marginal reduction in
+absolute error over all substitution orders. The CPU control reproduces
+the GPU on the four merge inputs to 0.116 RGB10 codes on average, and
+merge itself to 0.068 RGB8. The projected regions describe input pixels;
+the measurement is over the entire output rim of each wheel.
+
+| Merge MAE | Baseline | All RGB replaced | Same triangle reduction | Continuous | Other edge | Rest |
+|---|---:|---:|---:|---:|---:|---:|
+| Far | 5.276 | 1.377 | 0.109 | 0.077 | 3.570 | 0.142 |
+| Near | 7.002 | 2.419 | 2.568 | 0.407 | 1.483 | 0.125 |
+
+This is a sensitivity test, not a rendered improvement. Reference alpha
+alone moves the combined merge result only from 6.578 to 6.566.
+Use independent opaque depths and an explicit finish-write mask to
+test coverage; test the Day footprint separately. Keep the primary
+depth and velocity, and reject pixels covered by a later layer. The
+registered camera already supplies the half-pixel translation.
+
+Evidence: `local/lighting-integration03/paired-rim-budget01/{scores.json,rim-ru.png}`.
+
+#### Day sampling on the rotating wheels
+
+The original Day store needs a vertical flip relative to colour. Its
+fitted read is (+0.4, −1.4) **after** that flip. Reusing the offset on
+the port assumes that the two shadow passes produce the same rows.
+Test that assumption against the original observer's odd-numbered
+samples after removing the three anchors and samples with RGB errors
+over two codes. The fitted reference agrees with these observed reads
+within 0.2 of a code. The port results below are CPU reads of the
+captured Day channel, in 0–255 visibility codes, not colour errors.
+
+| Support | Point | (+0.4, −1.4) | (+0.4, −0.4) |
+|---|---:|---:|---:|
+| Rim, 105 held samples | 17.584 | 19.394 | 14.566 |
+| Sidewall, 119 held samples | 9.752 | 10.429 | 9.054 |
+| Sidewall, same samples after shoulder change | 9.887 | 10.469 | 9.161 |
+
+Over 3,584 near rim pixels predicted to have a single face, the error
+against the fitted reference is 26.914, 27.136 and 25.748 respectively.
+For 158 of the 166 missing highlights in this group the point read
+is more than 16 codes darker than the reference. The small change in
+mean error motivates varying the near shadow grid separately from
+the receiver. It does not justify changing the shared Day filter.
+
+`local/lighting-integration03/paired-day-samples01/{scores.json,day-ru.png}`
+uses 29 fixed supports in both the spin and shoulder captures. The
+snapped topology has 524 split and 2,021 same-face sidewall pixels;
+the unsnapped prediction has one fewer split. The unconfirmed rim
+pixel is in neither class.
+
+The recorded moving frame also permits an independent GPU test of
+the rim/sidewall material's Day read. The four inputs below share Day,
+velocity and exposure. Point and identity reproduce the captured frame.
+The last row forces full visibility to test sensitivity, not as a fix.
+
+| Read | Near same-face rim pre | All rim pre / final | Sidewall pre / final | Recovered / newly lost near highlights |
+|---|---:|---:|---:|---:|
+| Point | 6.935 | 13.507 / 6.579 | 15.497 / 12.289 | 0 / 0 |
+| (+0.4, −0.4) | 6.651 | 13.294 / 6.525 | 15.479 / 12.295 | 20 / 19 |
+| (+0.4, −1.4) | 7.034 | 13.531 / 6.699 | 15.482 / 12.257 | 40 / 47 |
+| Full visibility | 3.080 | 11.431 / 4.335 | 15.623 / 12.466 | 166 / 0 |
+
+Full visibility also introduces 20 extra near same-face highlights,
+61 on the split rim and nine on the sidewall. The smaller offset
+recovers only one net near highlight. Neither result supports removing
+shadows or tuning global brightness. Tread, disc, paint, three exhaust
+surfaces, both arches and road controls show no change before Type2.
+`local/lighting-integration03/paired-day-response01/{scores.json,receiver-ru.png}`
+uses the retained receiver arms of `paired-day-grid01`. Its interrupted
+producer comparison does not establish restoration or a better shadow grid.
+
+#### Joint moving wheel and shadow comparison
+
+On the same spinning view, compare shoulder geometry and a single
+paint offset with and without the nested 1024 near-world comparison
+grid in the existing 2048 map. The final column also changes the
+rim/sidewall Day read to (+0.4, −0.4). These are GPU replays of the
+same capture, with matching baseline and restore, constant gain
+0.990234375 and identical velocity across all shoulder variants.
+The paint change removes a second shift on the already registered
+view. It does not justify removing the shift on ordinary views.
+
+| RGB MAE, pre-Type2 / final | Before | Shoulder + paint | Add grid | Also change read |
+|---|---:|---:|---:|---:|
+| Small sidewall | 11.599 / 8.701 | 1.032 / 1.328 | 1.032 / 1.328 | 1.032 / 1.343 |
+| Large sidewall | 16.133 / 12.875 | 2.881 / 3.627 | 2.293 / 2.796 | 2.247 / 2.771 |
+| Rim | 13.507 / 6.579 | 13.507 / 6.648 | 10.628 / 3.980 | 10.402 / 3.961 |
+| Tread | 0.892 / 1.434 | 0.892 / 1.357 | 0.882 / 1.360 | 0.882 / 1.360 |
+| Brake disc | 17.480 / 5.100 | 17.480 / 5.214 | 17.427 / 5.199 | 17.427 / 5.222 |
+| Body paint | 6.279 / 8.767 | 2.655 / 6.802 | 2.310 / 6.597 | 2.310 / 6.597 |
+| Road control | 0.757 / 1.127 | 0.757 / 1.127 | 0.880 / 1.363 | 0.880 / 1.363 |
+
+With the grid alone added to shoulder and paint, 155 of 166 missing
+same-face near highlights return with no new losses. With the new
+read as well, 165 return and two other highlights disappear. Both
+cases add 13 false maxima there. Of the 339 extra maxima on split
+rim pixels in the final variant, 313 have a predicted visibility
+error under one code. Normal/UV seams and disjoint faces alone
+account for 86.9% of remaining pre-Type2 rim error. They require a
+coverage test, not another gain adjustment.
+
+On the 2,288-pixel road control the baseline and reference Day are
+uniformly 255; the grid darkens 309 pixels. On the separate 19,326
+marking pixels, merge MAE improves from 2.322 to 1.397. Treat the
+road regression and brake disc as open. In the full pre-Type2 image
+the independent paint and shoulder changes overlap at seven pixels;
+28 other pixels differ from a simple splice. None of those pixels
+intersect the 29 measurement masks. Evidence:
+`local/lighting-integration03/paired-joint01/{verification.json,scores.json,budget.json,combined-ru.png}`.
+
+#### Separating grid, geometry and road receiver effects
+
+`paired-day-grid02` finishes the producer check with the original rotating
+geometry. Baseline, point, identity and restore agree across all seven
+outputs. Only the producer controls change Day; nested point and both
+nested reads have the same Day. Velocity is identical throughout. Among
+the 29 masks the held rim/sidewall visibility errors are 17.584/9.752
+initially, 9.806/2.821 on the nested grid, 4.053/0.124 with the registered
+read and 11.509/3.257 with the flipped read. Rim final MAE falls from
+6.579 to 3.933 without mesh changes, but sidewall MAE only falls from
+12.289 to 11.512. Removing car shadows raises brake-disc final MAE
+from 5.100 to 21.342. The grid alone reproduces the road regression.
+
+`paired-receiver-plane01` predicts the road result using just the
+camera-only D32 and the projection parameters. The 102 × 37 depth
+neighbourhood matches the stationary control exactly. For local slopes
+computed over one, two or four pixels, the largest projected rise along
+the light is 0.3825 m on the fine grid and 0.4282 m on the nested grid,
+against the existing 0.4 m offset. The latter blocks 38 taps at 37
+texels and predicts **all 309 dark pixels** and every Day byte in
+the 88 × 26 control. Changing only the X phase is indistinguishable
+here. Changing Y yields 582 wrong bytes; zero filter radius misses all
+309. This patch cannot establish the horizontal phase.
+
+`paired-receiver-geometry01` checks the same prediction against the
+independently indexed Le Mans ground triangles. Three surfaces lie on
+each receiver ray, but only `!se:track1!6` is within 0.5 mm of the
+receiver (absolute residual 0.030–0.056 mm). The next two lie at
+least 0.210 and 1.986 m behind. All 38 predicted blockers lie on the
+receiver's own triangle, with no second **ground** blocker. Shifting
+both atlas axes by +0.5 predicts 111 additional failures; −0.5 misses
+all 38.
+
+`paired-road-taps02/{verification,fit,join}.json` checks the same
+38 comparisons on the moving capture, with the original receiver
+depth and a 2,048² near layer. Of the four history events at each of
+37 texels, only 2432 and 2441 target layer 1. Event 2441 wins all 37,
+and its stored depth matches the history exactly. The ordered positions
+of its 2,058 indices identify one stream among 498, `!se:track1!6`,
+primitive 260. The independently projected source triangle agrees to
+0.023–0.089 mm. The coarser samples exceed receiver depth by 1.70–28.18 mm;
+the effect reaches 309 Day pixels after filtering. This verifies the
+caster, not what it conceals. Check the surviving depth after omitting
+only that instance, with the earlier draw as a negative control.
+
+`paired-rim-depth02` matches the indexed post-vertex triangle to the
+last motion writer at all 27 outliers, with maximum D32 error
+1.214e-7. The centre of the original CPU reconstruction predicts 20
+of those triangles. For the other seven the negative diagonal predicts
+five exact triangles and all seven velocities within 0.053 px. A close
+velocity is not proof of primitive identity.
+
+`paired-rim-register01/registration.json` instead uses the captured
+post-vertex XY at the **centre**, keeping reconstructed W. This matches
+all seven additional winners. Replacing only W matches none. Six
+previous triangles lose coverage; at (645, 798) the old face stays
+inside but another one enters in front. Maximum coordinate differences
+are 0.0612 px rear and 0.0336 px front. Over 6,910 valid rim pixels
+the centre triangle changes on 93 rear and 15 front samples, none
+classified as stable. A constant mean shift misses 28 triangles.
+The predicted reverse depth agrees to 1e-5 on 6,909 samples; one rear
+sample differs by 1.132e-5. This isolates a projection/pose residual
+without inferring a different sampling pattern from seven velocities.
+
+#### Exact constants and the remaining rim error
+
+The decimal dump loses up to 0.489 mm in the world palette. Parsing it
+back to f32 changes 403/708 palette entries and 9/16 view-projection
+entries. `paired-native-constants01/constants.json` recovers the binary
+float values of 122 uploads for the same 260.957 km/h frame. All 30 full
+motion and colour draws share one VP. Joints 0–57 agree bit for bit
+between passes; joint 58 is the steering wheel. Three shorter uploads
+are excluded from the palette comparison.
+
+On the rear rim the number of reconstructed centre velocities more than
+one pixel from the native store falls from 20 to 3; the other diagonal
+samples explain those three. The front has none. This is a host raster
+using double arithmetic on exact float inputs, not native post-VS.
+The existing application fixture still uses the rounded pose. Against
+the **measured port** motion post-VS, the predicted centre disagreements
+actually rise from 93 to 267 rear and 15 to 19 front. Reprojecting with
+the port's own matrix inputs leaves 21 and 6 respectively. Do not
+retune a wheel sampling offset around the old fixture.
+
+Reclassifying the same colour stores with the exact native inputs gives
+4,538 stable and 2,372 split samples among 6,910 valid centres. In
+`surface_grid_read`, split samples account for 93.32% of the pre-Type2
+rim error. Normal/UV seams contribute 39.87% and disjoint faces 51.37%.
+Even restricting the split set to the 1,796 samples whose **centre and
+both lanes** agree in triangle identity between the two reconstructions
+leaves 70.09% of the error. Of 354 excess bright split samples, 327
+already agree in Day to within one code. Test lane colour and resolve
+independently of Day. Actual application colour lane ownership remains
+unmeasured here. Evidence under `local/lighting-integration03/`:
+`paired-rim-precision01/precision.json`, `paired-typed-budget01/budget.json`.
+
+**Projection control.** The 59 reconstructed relative joint transforms
+from the old text inputs match the existing numerical overlay byte for
+byte. Rebuilding the transforms from the typed colour palette and
+round-tripping through the body transform gives a maximum matrix error
+of 1.11e-7. Five tested FP32 evaluation orders reproduce both recorded
+port rim draws. Each fits 141 unique vertices per wheel and reproduces
+all 422 withheld vertices per wheel (all 5,286 indexed `xyzw` results,
+including repeats). This does not identify a unique instruction order.
+The recorded world eye differs by about 0.25 mm from the position
+inferred from the uploaded projection. At this scale replacing the
+camera by a look direction and FOV is not lossless. With the typed
+palette and VP, one matched arithmetic order predicts 18 rear and 10
+front centre changes against the double-precision reference, versus
+267 and 19 for the old measured port projection. This is a forecast,
+not a new capture. See `paired-pose-arithmetic01/verification.json`.
+
+The stored and solved eye fixtures predict 98/22 and 40/12 changed
+rear/front centre owners respectively. Both use the same previous eye,
+body motion and wheel phase. In a private in-memory model copy, checking
+each original transform offset and payload before replacing it changes
+1,381 bytes within the 59 matrices. The preflight rechecks the old
+capture's 5,286 indexed outputs and 27 motion winners. For each new
+capture compare against its own measured view and joint matrices;
+reusing the forecast as the view would only test the host arithmetic.
+
+**Colour across a rim edge.** At 1,653 sites the centre and both
+predicted lane IDs agree between reconstructions but only one lane
+belongs to the centre triangle. At 1,282 sites two independent
+checkerboard halves each have a centre on the other triangle within
+three pixels. Use the closest such centre in each half, without looking
+at the reference colours. The mean estimates the second lane for a
+diagnostic comparison only. Pre-Type2 RGB8-equivalent errors:
+
+| Port input | Centre only | Average linear light | Average RGB10 codes |
+|---|---:|---:|---:|
+| Recorded spin | 28.227 | 13.665 | 7.169 |
+| Joint shoulder, paint and Day replay | 26.923 | 13.218 | 5.395 |
+
+Using either neighbour alone for the second contribution gives 6.131
+and 5.135 in the last column. At the 34 sites where both diagonal
+directions admit two donors but give different face pairs, the
+proposed diagonal gives 6.215 versus 28.988 for the opposite one.
+There is a separate bound without looking up neighbours: hold the
+centre colour fixed and allow any other RGB in [0,1]. At 219 of
+1,653 sites linear averaging cannot get within one mean RGB8 code
+of the reference, versus 20 for code-space averaging. This supports
+measuring the actual two GPU samples, not reconstructing them from
+nearby pixels in the renderer. The joint replay's road regression
+still excludes it as a default. Evidence: `paired-rim-resolve01/{scores.json,resolve-ru.png}`.
+
+The shoulder-only Rust
+suite in `paired-surface-tests02` passed four tests including both
+tiers, the disjoint fallback and three models. These do not replace
+the matched moving application or ordinary-window tests.
+
+#### Two measured finish samples on the rotating Lacetti
+
+The LOD1 spinning fixture at 260.957 km/h uses the same point-sampled
+Day, paint and refined shoulder on both sides. The experimental finish
+replay requires both samples to have received a vehicle finish draw,
+both backing depths, matching centre colour and depth, unchanged binary
+alpha and no intervening lens write. It averages two separately encoded
+RGB10 colours. The centre, two FP16 samples and final write were read
+back separately. The printed 28 ranges contain 53 GPU draws. The rim
+draws are 8992 → 9296 (rear) and 8954 → 9258 (front), with equal mesh
+records in each pair. The backing viewport starts at X=0 here because
+the camera already supplies the registration shift.
+
+The same capture was replayed with the resolve coverage threshold set
+above the maximum possible value. This gave zero accepted writes and
+restored the input HDR surface byte for byte. Original, identity and
+restore match at all recorded stages. Day, motion and gain (0.990234375)
+match with the veto too. Of 17,698 accepted pixels, 17,544 change in
+pre-Type2 RGB10, none outside the accepted mask. Swig changes 45,469
+pixels and the display changes 42,430, including 31,287 outside the
+mask. The columns below are measured before → after RGB8-equivalent MAE
+against the original. Each column uses its own original stage.
+
+| Region | Pixels | Pre-Type2 | Swig | Merge | Display |
+|---|---:|---:|---:|---:|---:|
+| Smaller rim | 1,697 | 14.344 → 1.684 | 8.894 → 3.151 | 5.334 → 1.978 | 5.325 → 1.956 |
+| Larger rim | 5,214 | 13.235 → 8.409 | 10.282 → 9.239 | 7.131 → 6.786 | 7.113 → 6.764 |
+| Both rims | 6,911 | 13.507 → 6.758 | 9.941 → 7.744 | 6.690 → 5.606 | 6.674 → 5.584 |
+| Sidewall | 2,545 | 2.621 → 2.588 | 1.845 → 1.845 | 2.802 → 2.817 | 2.804 → 2.820 |
+| Tread | 1,856 | 0.891 → 0.892 | 0.463 → 0.467 | 1.332 → 1.311 | 1.329 → 1.308 |
+| Brake disc | 117 | 17.480 → 17.479 | 9.393 → 9.278 | 5.217 → 5.462 | 5.211 → 5.453 |
+| Body paint | 111,729 | 2.655 → 2.325 | 2.816 → 2.664 | 2.255 → 2.183 | 6.770 → 6.698 |
+| Exhaust outer | 191 | 11.079 → 11.016 | 12.178 → 12.319 | 8.997 → 9.168 | 12.946 → 12.761 |
+| Exhaust lip | 51 | 8.030 → 4.650 | 3.056 → 2.455 | 2.570 → 1.762 | 13.863 → 13.000 |
+| Exhaust liner | 208 | 4.176 → 4.146 | 4.339 → 4.165 | 2.720 → 2.635 | 7.697 → 7.663 |
+| Inner arch | 48 | 0.012 → 0.012 | 0.120 → 0.070 | 0.510 → 0.516 | 0.507 → 0.514 |
+| Painted arch edge | 179 | 0.622 → 0.650 | 1.331 → 1.311 | 0.933 → 0.910 | 0.926 → 0.903 |
+| Road control | 2,288 | 0.757 → 0.757 | 1.446 → 1.446 | 1.140 → 1.140 | 1.127 → 1.127 |
+
+The original 1,282 donor sites now have actual samples. Their pre-Type2
+MAE is 28.227 → 4.907; simulated linear averaging of those same sample
+colours gives 10.420. On the 1,796 split sites where all three predicted
+triangle IDs agree, pre-Type2 MAE is 29.136 → 4.634. The 4,538 sites
+classified as stable from the typed projection regress 5.191 → 5.960
+before Type2. All 157 accepted stable sites have a disagreement between
+the typed and previously measured port projections; zero of the 4,323
+fully matching stable sites were rewritten. These are geometric
+classifications, not GPU primitive observations. Requiring one sample
+to equal the centre RGB would raise the overall immediate rim error
+from 6.756 to 7.597. Neither that filter nor this experimental path
+is a qualified default.
+
+Private evidence under `local/lighting-integration03/`:
+`paired-finish01/both/{scores.json,spin/stores/resolve.json}`,
+`paired-both-compare01/scores.json`, `paired-both-regions01/scores.json`
+and `paired-finish-off01/{verification.json,scores.json,wheels-ru.png}`.
+
+#### Separating the wheel finish from bloom
+
+Both indexed rim draws have identical clip coordinates in the single-
+and two-sample passes and in the previous motion capture (2,643 vertices
+per rim, including repeated indices). At 16 selected points, all 32
+sample histories end with the predicted rim writer and the recorded
+FP16 colour. Hardware samples 0 and 1 map to the **positive then
+negative** diagonal offsets in the host coordinates. That order matches
+32/32 primitive IDs, the other order only 2/32. This checks the port's
+lane order, not original hardware ownership.
+
+The finish changes 374 RGB texels in the 160×128 bloom history. Cross
+the finish with each measured history at `bloom_merge` event 9889:
+write the other arm's values only at those 374 positions, then require
+the entire map to match its recorded hash. No original-game colour is
+injected. Both same-arm controls match the prior GPU outputs exactly.
+Day, motion, gain and the selected arm's pre-Type2 and Swig stores are
+unchanged. No display differences from the history substitution fall
+outside the possible bilinear footprint.
+
+| Display RGB MAE | Centre | History change only | Finish change only | Both |
+|---|---:|---:|---:|---:|
+| Brake disc | 5.21083 | 5.45869 | 5.15954 | 5.45299 |
+| Sidewall | 2.80419 | 2.76136 | 2.86431 | 2.81952 |
+| Tread | 1.32866 | 1.30945 | 1.32705 | 1.30783 |
+| Rims | 6.67390 | 6.67549 | 5.54768 | 5.58351 |
+| Paint | 6.76956 | 6.76597 | 6.70118 | 6.69773 |
+| Road control | 1.12719 | 1.12719 | 1.12719 | 1.12719 |
+
+With the earlier history the disc improves. The increase comes from
+the bloom contribution, whereas the sidewall follows the opposite
+pattern. This does not identify a fault in the bloom shader. Retaining
+a stale history is not a fix.
+Evidence: `local/lighting-integration03/paired-finish-history03/` and
+`paired-finish-bloom01/`, each with `verification.json` and `scores.json`.
+
+#### Which bloom input changes the disc?
+
+The two port arms have the same previous texture and meter. The
+current 160×128 bloom output differs at 374 texels. On both arms and
+the saved reference, recomputing each stage **from its own measured
+inputs** reproduces all bright and bloom-merge bytes. The blur stages
+are within one byte. The original viewer's green PNG at call 50482300
+is not a scalar exposure measurement; use the separately recorded
+floating-point exposure for Swig.
+
+On the 32 bloom texels touched by the 117 disc samples, finish reduces
+MainDS MAE from 12.894 to 9.361 and bright error from 8.188 to 6.198.
+Medium error rises from 1.104 to 2.219, but the resulting bloom map
+error falls from 2.667 to 2.271. Lower map error does not guarantee
+lower display error when the scene contribution also differs.
+
+In the host merge with finish on and Swig fixed, the measured bloom
+gives disc error 5.436. Substituting just reference medium and large
+gives 5.162; substituting just reference previous gives 6.843. For
+sidewall the corresponding errors are 2.818, 2.751 and 1.457, and for
+tread 1.308, 1.317 and 0.261. The diagnostic camera primes one previous
+pose after a static warmup; that does not reproduce an extended moving
+history. Do not interpret these substitutions as GPU display captures.
+
+Recompute the complete bloom path from the two recorded pre-Type2
+images using disjoint image masks. At fixed finish-on Swig and fixed
+previous texture the modeled disc merge changes from 5.157 to 5.436.
+Changing only the three scene pixels in the disc mask has zero effect.
+The 4,659 changed pixels outside the measured paint, tyre, rim and disc
+masks alone take the error to 5.407; omitting those pixels gives 5.080.
+These marginal effects are not additive. The disc support is 115 rear
+and only two front pixels. Image masks do not identify the writers.
+Evidence under `local/lighting-integration03/`: `paired-native-bloom01/`,
+`paired-port-bloom01/{verification.json,chain.json}` and
+`paired-bloom-budget01/budget.json`.
+
+To find writers beyond the masks, select eight brightening and eight
+darkening changes near the rear disc, one per bright texel per sign.
+Restoring each odd-coordinate scene pixel individually in the host model
+changes exactly the predicted bright texel in the two reductions.
+PixelHistory of the actual two-sample backing confirms all 32 final FP16
+values. Of the 16 darkening lanes, 13 come from the rear rim (9296)
+and three from draw 9310. Of the 16 brightening lanes, 14 come from
+the rim, one from the sidewall (9299) and one from 9310. Draw 9310
+has 30 indices and the same current transform; the transform alone
+cannot identify its material. These are selected witnesses, not a
+population estimate. See `paired-bloom-owners01/verification.json`.
+
+#### Visible colour and velocity history at the rear wheel
+
+For each of 53 draws, compare FP16 colour, depth and coverage with the
+preceding draw in both samples. This identifies the last observable
+change; a subsequent identical write is indistinguishable. Of 4,320
+changed odd-coordinate scene pixels, 1,015 can feed the 32 bloom texels
+sampled at the measured disc. The set includes changes which cancel during
+reduction. All 32 independent PixelHistory witnesses agree on primitive,
+event and colour. Ordered positions and UVs, the joint transform and the
+30 indices identify draw 9310 as `x1_disc_bl`, paired with 9006.
+
+| Samples at one site | Sites | Centre pre-Type2 MAE | Two-sample pre-Type2 MAE | Modeled disc merge without these changes |
+|---|---:|---:|---:|---:|
+| Rim / rim | 509 | 33.319 | 10.111 | 5.325 |
+| Rim / disc | 54 | 43.937 | 14.264 | 5.208 |
+| Rim / wall | 47 | 26.035 | 8.537 | 5.487 |
+| Disc / disc | 3 | 1.966 | 1.994 | 5.436 |
+| Other | 402 | 4.436 | 2.540 | 5.436 |
+
+The last column keeps measured finish-on Swig and previous bloom fixed.
+The host model gives 5.436 with all changes. The marginal effects depend
+on order. Excluding mixed edges would lose a real improvement: for the
+44 mixed sites where the isolated rim projection agrees at centre and
+both samples, pre-Type2 MAE falls from 50.080 to 8.118. For the other ten
+it rises from 16.909 to 41.304. Check the projection before changing
+resolve rules. See `paired-disc-writers01` and `paired-disc-budget01`
+under `local/lighting-integration03/`.
+
+The nine consecutive source presents 6534–6542 separate the previous
+visible poses from the motion inputs. On all eight links, previous VP
+and c226 equal the preceding VP and colour body exactly. Within each
+wheel the rim, tyre and disc have identical transforms. At the final
+link the best local-X rotations mapping the current pose back to the
+previous visible pose are −0.27505, −0.30091, −0.32354 and −0.32720 rad
+(rear left/right, front left/right). The capture's motion convention
+uses the negated c234–236 values, about +0.43981 rad. These are distinct
+measurements, not interchangeable clocks. The local-X fit also misses
+steering and suspension movement. Use the complete visible palettes for
+colour history and the separate motion inputs for the vector pass.
+`paired-prior-pose01/poses.json` records typed values; the diagnostic
+`paired-chronology01` prepares eight held poses, seven held plus one
+previous, or eight measured poses, then a velocity-only pose whose
+Type2 result must not advance the history slot. Source preparation alone
+does not establish the rendered result.
+
+The selective GPU replay `paired-disc-stage01` replaced only MainDS
+texels reconstructed from the independent writer masks. With pre-Type2,
+velocity, Swig, previous bloom and exposure fixed, resetting 43 MainDS
+texels from the mixed rim/disc sites changed 25 of the 32 relevant bloom
+texels. Disc final MAE moved from 5.4530 to 5.2051. Resetting the
+registered subset alone gives 5.2393, the shifted subset alone 5.3504,
+rim/rim 5.3390, all rim contributions 5.1396, and disc/disc 5.4530.
+The tyre wall gets worse with the mixed reset (2.8195 → 2.8661). This
+isolates a nonlocal contribution, not a justification for discarding edges.
+
+`paired-prior-frames01` read six actual 160×128 surfaces per frame across
+the nine stored frames. All eight links match exactly: the previous input
+is the preceding bloom output. Reconstructing the nine bloom outputs from
+their own medium, large and previous images misses just three texels by at
+most one code. Starting from the same port history and applying eight
+measured prior medium/large pairs on the host leaves previous-image MAE
+0.0543 on wall taps and 0.0152 on tread taps. Holding current lighting
+and Swig fixed, the predicted **merge** MAE changes as follows:
+
+| Prior layers | Disc | Wall | Tread | Rim |
+|---:|---:|---:|---:|---:|
+| 0 | 5.4359 | 2.8181 | 1.3084 | 5.5838 |
+| 1 | 5.0370 | 2.3145 | 1.1124 | 5.4989 |
+| 2 | 5.3219 | 1.8012 | 0.8014 | 5.5298 |
+| 4 | 6.3276 | 1.4754 | 0.3585 | 5.6141 |
+| 8 | 6.7977 | 1.4566 | 0.2658 | 5.6812 |
+
+The disc improves for a single prior layer but loses that gain with
+longer history. This sensitivity calculation uses no reference images
+in the renderer. It cannot certify a moving port capture or final colour.
+
+#### Day sampling and the instrument overlay
+
+These are GPU replays of the same 260.957 km/h Lacetti capture, with
+point Day sampling or a (+0.4, −0.4) pixel bilinear read. The separate
+(+0.4, −1.4) control is **not** the registered read. Geometry, the Day
+producer, vectors and exposure stay fixed. All numbers below use two
+finish samples. In `paired-finish-phase01` the two modified programs
+include the rim and sidewall, but not the disc. `paired-all-phase01`
+checks all five programs (nine shader handles, 161 draws), crossing
+those two groups independently with centre-only and sampled finish.
+The original, point and restored stores match; reapplying just the first
+group reproduces the first experiment. These groups are not material
+isolation masks.
+
+| Region | Point → registered pre-Type2 | Point → registered merge | Point → registered final | Reference RGB changes after merge |
+|---|---:|---:|---:|---:|
+| Rim | 6.758 → 6.484 | 5.606 → 5.530 | 5.584 → 5.507 | 0/6,911 |
+| Disc | 17.479 → 17.256 | 5.462 → 5.063 | 5.453 → 5.054 | 0/117 |
+| Wall | 2.588 → 2.593 | 2.817 → 2.838 | 2.820 → 2.841 | 0/2,545 |
+| Tread | 0.892 → 0.879 | 1.311 → 1.312 | 1.308 → 1.309 | 0/1,856 |
+| Paint | 2.325 → 2.327 | 2.183 → 2.206 | 6.698 → 6.722 | 15,894/111,729 |
+| Exhaust outer | 11.016 → 9.541 | 9.169 → 8.254 | 12.761 → 13.689 | 176/191 |
+| Exhaust lip | 4.650 → 5.487 | 1.762 → 2.034 | 13.000 → 11.680 | 31/51 |
+| Exhaust liner | 4.146 → 3.866 | 2.635 → 2.563 | 7.663 → 7.365 | 153/208 |
+
+Rim group alone gives disc final 5.444, the other group alone 5.066.
+The two arches and road have zero changes across all ten arms. With
+eight preceding medium/large layers inserted on the host, disc merge
+improves from point 6.798 to registered 6.268, but the registered centre
+alone scores 5.738. The wall also still loses. Do not select a global
+offset or qualify two samples on the basis of the single-frame disc win.
+
+The raw reference and independent replay agree on both endpoints.
+Between merge 50482733 and Present 50484004 there are 151 indexed draws.
+The speedometer is visibly superimposed on the rear bumper. Reference
+RGB changes at 167,176 sites across the frame. The offscreen port has no
+such instruments; the maximum merge-to-screen error in all ten arms is
+under 0.1 RGB8 code. Compare full material masks at **merge** for lighting,
+and report final separately. Comparing the same port final to the
+reference merge gives 9.152 → 8.237 on the outer exhaust. Restricting
+final to unchanged reference sites leaves just 15 outer samples, which
+get worse (10.356 → 11.156). Identical endpoints cannot exclude a draw
+which wrote identical bytes. Do not discard the covered sites at merge.
+
+Evidence under `local/lighting-integration03/`: `paired-all-phase01/phase-ru.png`,
+`paired-all-history01/scores.json`, `paired-overlay-split01/{scores.json,overlay-ru.png}`.
+
+#### Midnight comparison
+
+In the separate midnight port comparison no wheel mask reaches full
+scale in RGB10. With lights on, 486 rim pixels reach the ceiling at
+merge and final. Daytime saturation and nighttime postprocessing are
+therefore separate measurements.
+
+The retained F1336 build 08 also ran the same midnight road, eye,
+body pose and light switch on **LOD0 at rest joints**. Its two Day
+stores match exactly. Before Type2, sidewall, tread, rim and disc change
+on all 1,662 / 3,286 / 6,945 / 103 measured pixels (MAE 19.311 / 12.346 /
+65.229 / 19.659 RGB8). Body paint changes on 90,709/112,126 pixels at
+28.121 MAE. No wheel pixel clips in RGB10; 218 rim pixels reach full
+scale after merge and at final. This is a second port receiver check,
+not a recorded midnight reference or a spinning LOD0 palette.
+
+The later `combined05` capture uses the projected-light selector, so
+the illuminated frame has no Day pass. With the same midnight fixture,
+the illuminated rim reaches full scale at **0 / 218 / 218** pixels
+on LOD0 and **0 / 422 / 422** on LOD1 (scene RGB10 / FP16 merge /
+final). Only the red channel reaches the ceiling. Of those pixels,
+186 and 368 have the whole 3×3 neighbourhood inside the respective rim
+mask. Their median peak input codes before Type2 are 160.53 and 162.27
+on a 0–255 scale. Neither rim has a final pixel with all three channels
+at least 250. The paint also reaches the merge ceiling in red only
+(3511 / 3440 pixels), but 392 / 362 paint pixels already reach a
+channel ceiling before Type2. The masks measure the port's response;
+the daytime reference cannot determine whether these midnight colours
+are correct. See `local/lighting-integration01/combined05/night-clipping01/clipping.json`.
+
+The intermediate exposed RGB10 buffer explains why a change to the rim
+material would be premature. Replaying the same two lit captures gave
+the following counts. “Any tap” means one of the four Swig texels used
+by the bilinear merge sample reached full scale, restricted to pixels that
+also reach full scale at merge.
+
+| Rim pixels | LOD0 | LOD1 |
+|---|---:|---:|
+| Before exposure | 0 | 0 |
+| Exposed Swig, gain 2.0000 / 1.9502 | 443 | 567 |
+| FP16 merge | 218 | 422 |
+| Both Swig and merge, same array index | 145 | 239 |
+| Any tap / all four taps | 197 / 86 | 350 / 136 |
+
+The measured merge weights were 0.8312 for Swig, 1 for bloom and 0
+for softening. Reconstructing the passes on 127082 / 126123 role samples
+gave Swig MAE 0.0168 / 0.0169 RGB10 codes and merge MAE 0.0254 / 0.0257
+RGB8 codes. The CPU merge predicts 218 / 421 clipped rim pixels. Setting
+only the Swig gain to one while retaining the actual bloom history, or
+omitting just that history, reduces both predicted counts to zero. A
+neutral tint instead raises them to 866 / 1156. These are sensitivities
+of this one grade, not recommendations to remove bloom, alter exposure
+or tune wheel brightness. `night-clipping01/attribution.json` records
+the same controls for the other ten roles.
+
+Repeating both midnight pairs on `loaded02` gave identical lit RGB10
+inside all 11 masks on both LODs. The four velocity taps per tested rim
+and body pixel also matched. On LOD0 the bound gain stayed at 2.0 and
+the GPU merge still clipped 218 rim and 3,511 body pixels. On LOD1 the
+gain rose from 1.9501953125 to 2.0, with 422 → 488 rim and 3,440 → 3,660
+body pixels clipped in red. The following **CPU merge** controls cross
+the two measured histories on LOD1:
+
+| Swig | Bloom | Rim | Body |
+|---|---|---:|---:|
+| Earlier | Earlier | 421 | 3,437 |
+| Earlier | Later | 421 | 3,437 |
+| Later | Earlier | 488 | 3,660 |
+| Later | Later | 488 | 3,660 |
+| Earlier scene, later gain | Earlier | 488 | 3,659 |
+| Later scene, earlier gain | Later | 420 | 3,438 |
+
+Bloom contributes to clipping in each frame, but exchanging the two
+bloom maps alone does not explain the increase. The gain change does,
+within the reconstruction error. This comparison is between two port captures, not a match
+to an original midnight car. See `local/lighting-integration01/loaded02/`
+`night-crossbuild01.json` and `night-clipping01/{attribution,cross}.json`.
+
+The four recorded reduction chains explain why only LOD1 crossed a
+meter boundary. The last 8×8 inputs gave luminance 32.626 → 32.541
+on LOD1, and 32.507 → 32.434 on LOD0, in 8-bit units. The **actual**
+1×1 codes were 33 → 32 and 32 → 32. Replacing just the MainDS band
+corresponding to rows 768–895 swapped both predicted LOD1 codes. Its
+linear contribution was −0.0751, out of −0.0849 including quantization.
+This identifies a region, not its material.
+
+The previous and current FP16 gains already agree in each capture.
+Exchanging only the meter for one frame predicts 1.953125 instead
+of 1.950195 and 1.999023 instead of 2.0. With a *constant* meter
+and the renderer's 0.5 seed, truncation to FP16 reaches the observed
+fixed points after 135 and 124 steps; nearest rounding reaches
+1.965820 and 2.013672 instead. This is not a recorded startup history:
+even the fixed point depends on the initial state. Starting the 33
+sequence from 2.0 stops at 1.990234. Do not compensate with a wheel
+colour multiplier. See `night-meter02/{cross,equilibrium}.json`.
+
+**Which ground input crossed the boundary?** In the same two `loaded02`
+night frames, keep the AO image and replace only the sampled contact
+factor with white. Identity and restore reproduce the scene, meter and
+adaptation. The 441 surface and 14 decal draws were identified by their
+bound screen texture and material inputs. All changes were confined to
+the AO footprint. No pixel in any of the eleven vehicle/road masks changed
+before Type2. The road mask samples a different part of the track.
+
+| White reader | LOD0 changed pixels / GPU code | LOD1 changed pixels / GPU code |
+|---|---:|---:|
+| Neither | 0 / 32 | 0 / 32 |
+| Surface | 104,378 / 34 | 104,922 / 34 |
+| Marking | 7,470 / 32 | 7,465 / 33 |
+| Both | 104,403 / 34 | 104,945 / 34 |
+
+The marking factor alone lowers the LOD1 linear MainDS estimate by
+0.10001; the other changes relative to `combined05` together add 0.02136.
+Surface contact has a larger absolute effect but the preceding build
+already darkened the ground. In a separate CPU test, exchanging only
+the 3,935 marking-responsive pixels in rows 768–895 between builds
+changed the predicted codes in both directions (32.534 → code 32 in
+the old frame with new pixels; 32.629 → 33 for the reverse). This is
+an overlapping response set, not exclusive material coverage. On GPU,
+whitening only the marking in LOD1 moved gain from 2 to 1.999023 for
+one frame. The experiment identifies a sufficient cause for the meter
+step, not the preceding adaptation sequence or a native midnight match.
+See `night-contact01/{scores.json,cross.json,night-contact-ru.png}`.
+
+**Measured adaptation during startup.** A separate run recorded frames
+1–176 in each case. Each record contains the meter and both FP16 states.
+The first input was (0.5, 0.5); every later input matched the preceding
+output. All four meters changed briefly at frame 31, then held their
+last code from frame 32. The table gives the first frame from which
+both adaptation channels matched the earlier Swig observation through
+frame 176.
+
+| Port build | LOD | Code from frame 32 | Gain | First stable frame |
+|---|---:|---:|---:|---:|
+| `combined05` | 1 | 33 | 1.9501953125 | 132 |
+| `loaded02` | 1 | 32 | 2 | 122 |
+| `combined05` | 0 | 32 | 2 | 122 |
+| `loaded02` | 0 | 32 | 2 | 122 |
+
+Starting from the seed and feeding only the recorded meter codes into
+the CPU recurrence reproduced both channels in all 704 records with
+FP16 truncation. Round-to-nearest missed at least one channel in every
+record. Exchanging the first 31 codes between the LOD1 runs moved the
+stable frame by two without changing either final gain. Exchanging
+frames 32–176 instead exchanged the two gains. This distinguishes the
+sustained metering change from a warm-up transient. Each later PNG
+matched its earlier capture exactly; frames between record 176 and the
+screenshot were not recorded. Evidence: `night-startup01/{startup,chain}.json`
+under `local/lighting-integration01/loaded02/`.
+
+**Midnight, `loaded03`.** The four port captures (LOD0/1 × projectors
+off/on) match `loaded02` byte for byte in all 14 stored targets:
+two Day masks and four sets of pre-Type2, merge and final. The on
+cases use the projected-light path, without a Day store. Each pair
+keeps its own joint pose; LOD0 has rest joints and LOD1 uses the
+registered moving pose.
+
+| Projectors on | Pixels at a channel maximum in final | Already at maximum before Type2 | Below maximum before Type2 |
+|---|---:|---:|---:|
+| LOD0 rim | 218 / 6,945 | 0 | 218 |
+| LOD1 rim | 488 / 6,911 | 0 | 488 |
+| LOD0 paint | 3,511 / 112,126 | 333 | 3,178 |
+| LOD1 paint | 3,660 / 111,729 | 323 | 3,337 |
+
+The last two columns partition only final saturated pixels. Another
+59/39 paint pixels reach a channel maximum before Type2 but leave it
+later. None of the four rows contains a pure white final pixel. The
+rim difference is already present at the merge output, so reducing the
+wheel light coefficient to remove it would change an unclipped earlier
+stage. This measures the port, not a midnight reference. See
+`local/lighting-integration01/loaded03/night-stages01/{verification.json,night-ru.png}`.
+
+The two endpoints do not identify the first clipping pass. On `loaded02`
+the stored Swig RGB10 between them has 443/733 rim pixels at a channel
+maximum. Only 145/336 of those screen locations also reach a maximum at
+merge. In the final rim and paint masks **only red** reaches 255. Checking
+that same channel across the four actual Swig inputs gives a different
+partition:
+
+| Final red maximum | Red full at same texel | Red full only at a neighbour | No full red in footprint |
+|---|---:|---:|---:|
+| LOD0 rim | 20 | 9 | 189 |
+| LOD1 rim | 69 | 83 | 336 |
+| LOD0 paint | 1,976 | 150 | 1,385 |
+| LOD1 paint | 1,995 | 150 | 1,515 |
+
+For 37 of the 488 LOD1 rim pixels **no** channel is full at any input.
+The 336 same-position overlaps and the 336 without full red in the
+footprint are different sets. These counts use the earlier capture's
+actual Swig attachment; `loaded03` has matching endpoints but no separate
+Swig readback here. See `night-stages01/{swig.json,swig-ru.png}`.
+
+**Why a red maximum does not identify a bright red input.** For these two
+midnight captures the recorded saturation mixes channels before tint.
+The red row of the mix is `(0.537886, 0.419805, 0.042309)`. Even if all
+three Swig inputs were white everywhere and the vignette had zero weight,
+the red output without bloom would be at most
+`0.8312 × 0.996308 × 1.081290 + 0.0636 = 0.95905`. Softening is zero.
+The first bucket mapping to code 255 starts at 4088/4096 = 0.998046875.
+The no-bloom bound applies to this grade only.
+
+Using the four stored taps at each resolution and the measured bloom,
+the CPU calculation predicts all 218 and 488 observed rim maxima. In
+two 136 × 136 wheel crops the predicted and observed maxima coincide
+exactly; the maximum RGB error is one code. On all 127,082 / 126,123
+mask-union samples red MAE is 0.0177 / 0.0175, with 3 / 4 disagreements
+on reaching 255. This is a reconstruction of the port.
+
+With the actual luminance gate held fixed, subtracting either the red
+or the green-plus-blue part of bloom drops every predicted and observed
+rim maximum below threshold. Subtracting the green-plus-blue Swig part
+does too, but **recomputing** the gate after zeroing those channels
+retains 158 / 354 maxima: darker Swig lets more bloom through. Neither
+the number of saturated pixels nor the final tint measures the rim's
+direct illumination in isolation. Keep the two receiver contributions
+and temporal bloom separate. See `local/lighting-integration03/`
+`night-red-budget01/{budget.json,panel.json,merge-ru.png}`.
+
+#### Midnight receiver controls and visible differences
+
+The four combinations of projected diffuse RGB and the late authored
+reflection multiplier were replayed on one port frame at each LOD.
+Both texture stores and the separate linear decode remain active. For
+each column below, remove just that contribution from the complete
+frame. Values are mean absolute RGB differences in 8-bit units **before**
+Type2, in the existing projected masks. They measure sensitivity, not
+error against the original.
+
+| Mask | Projected LOD0 / LOD1 | Reflection LOD0 / LOD1 |
+|---|---:|---:|
+| Sidewall | 19.31 / 17.62 | 0 / 0 |
+| Tread | 12.32 / 9.98 | 0 / 0 |
+| Rim | 64.91 / 67.26 | 1.06 / 0.89 |
+| Brake disc | 18.48 / 24.79 | 0.90 / 0.97 |
+| Paint | 27.88 / 28.02 | 1.28 / 1.29 |
+| Exhaust outer | 38.05 / 48.36 | 0.52 / 0.04 |
+| Exhaust lip | 83.93 / 53.40 | 0.68 / 0.04 |
+| Exhaust liner | 54.00 / 21.28 | 0 / 0.03 |
+| Arch interior | 1.33 / 0 | 0.01 / 0 |
+| Painted arch edge | 65.26 / 18.01 | 0.74 / 1.52 |
+| Road control | 0 / 0 | 0 / 0 |
+
+Baseline, unchanged replacement and restoration match byte for byte
+at both levels. The original three projector layers, velocity and
+pre-Type2 alpha survived all interventions. The gain varied from 2 to
+2.0078125. Of the 218 / 488 final red maxima in the rim, removing the
+projected term eliminates all; removing only the reflection multiplier
+eliminates 59 / 65. This includes the response of bloom and adaptation.
+See `local/lighting-integration03/night-finish-terms04/{scores,maxima}.json`.
+
+The independent original comparison is at **15:00**, at 260.957 km/h.
+Compare the saved spinning-wheel port image with the original scene
+before the instrument overlay. On 48 inner-arch pixels the reference
+and port 90th-minus-10th percentile spans are 1.715 and 2.072:
++20.8% but only 0.56 RGB8 mean absolute error. On 179 painted-edge
+pixels, median saturation is 9.52% versus 13.04%, with 5.39 RGB8 error.
+The sidewall is a larger discrepancy: contrast 100.24 versus 131.04,
+12.29 RGB8 error. The separate registered GPU experiment reaches
+101.46 and 2.84. It is not the shipping path. Neither view establishes
+original midnight agreement. See `wet-closeout01/{summary.json,car-ru.png}`.
+
 The six matched-Day witnesses also have exact port writer histories.
 In every case the stock PBR draw is overwritten by the authored finish
 on the same primitive, before the RGB10 encoder. Red Day is 1.0 in both
@@ -558,9 +1877,12 @@ daylight reference does not supply a matched midnight measurement.
 
 The [F1269 frame](../log/F1269.md) supplies the original 1280×1024
 presented image and its Day, pre-Type2 RGB10 and Type2 merge stores.
-For comparing a vehicle in the colour scene, use its current skin
-palette. The matrix previously called the “shadow” pose is the previous
-model in the motion pass. Its origin differs by **2.0126 m** on this frame.
+Use the current colour palette (c12) for the vehicle. The earlier label
+“shadow” in the registration data was incorrect: the 18 early draws write
+the FP16 **motion** surface consumed by Swig, and c226 is the previous
+model. The two origins differ by **2.0126 m** on this frame. Camera history
+also matters: the eye moved **2.0347 m**. The first of those draws is
+50476617, after previous camera/model uploads 50476605 and 50476611.
 The corrected pose and the same **52°** vertical projection line up the
 car and the background. The port's upright camera omits **0.0306°** of
 source roll. The camera's world transform is unchanged; its eye bearing
@@ -1103,6 +2425,8 @@ from each preceding state, extends the player velocity match with
 governor02 through 772. This isolates an inter-car effect. Governor02
 did not log its opponent's inputs, and the experiment does not identify
 the exact code change or reproduce the remainder of that drive.
+
+#### Le Mans daylight: matching the visible surfaces
 
 The trace joins 18 motion and colour draws by the bound position and
 index buffers, including byte-identical slices in both passes. Native

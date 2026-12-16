@@ -17,6 +17,14 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var macro_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var skids: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var skid_sampler: sampler;
+#ifdef GRID_TRACK_SAVED_REFLECTION
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var saved_reflection: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var saved_reflection_sampler: sampler;
+#endif
+#ifdef GRID_TRACK_SCREEN_AO
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var screen_ao: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(117) var screen_ao_sampler: sampler;
+#endif
 struct SurfaceUniforms {
     scales: vec4<f32>,
     controls: vec4<f32>,
@@ -35,6 +43,7 @@ struct SurfaceUniforms {
     infield_specular: vec4<f32>,
     infield_specular_direction: vec4<f32>,
     infield_fog: vec4<f32>,
+    reflection_scales: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> surface: SurfaceUniforms;
 // The infield lighting terms after the shared timeline sample is applied
@@ -74,7 +83,8 @@ fn infield_terms() -> InfieldTerms {
         terms.sun = shared_infield.sun;
         terms.back = shared_infield.back;
         terms.ambient = shared_infield.ambient;
-        terms.direction = shared_infield.direction;
+        terms.direction = vec4(shared_infield.direction.xyz,
+            select(shared_infield.direction.w, 1.0, surface.rgb_filter.z > 0.0));
         terms.specular = vec4(shared_infield.specular.rgb, surface.infield_specular.w);
         terms.specular_direction = shared_infield.specular_direction;
         terms.fog = shared_infield.fog;
@@ -103,6 +113,9 @@ fn phong_direction() -> vec3<f32> {
 }
 #ifdef GRID_TRACK_SOURCE_NORMAL
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var source_normal: texture_2d<f32>;
+#ifdef GRID_TRACK_NORMAL_SAMPLER
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var normal_sampler: sampler;
+#endif
 #endif
 
 fn to_display(c: vec3<f32>) -> vec3<f32> {
@@ -120,9 +133,23 @@ struct VehicleAoVolume {
     v: vec4<f32>,
     height: vec4<f32>,
     controls: vec4<f32>,
+    fade_ts: vec4<f32>,
+    fade_bytes: vec4<u32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var dynamic_ao_atlas: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var<storage, read> dynamic_ao_volumes: array<VehicleAoVolume, 20>;
+
+// Bilinear clamp on a 2x4 texture. Only the two outer rows can darken;
+// both interior rows stay white even when a wheel is displaced.
+fn vehicle_fade(uv: vec2<f32>, bytes: u32) -> f32 {
+    if bytes == 0xffffffffu {
+        return 1.0;
+    }
+    let outer = unpack4x8unorm(bytes);
+    let p = clamp(uv * vec2f(2.0, 4.0) - 0.5, vec2f(0.0), vec2f(1.0, 3.0));
+    return 1.0 + (mix(outer.x, outer.y, p.x) - 1.0) * saturate(1.0 - p.y)
+               + (mix(outer.z, outer.w, p.x) - 1.0) * saturate(p.y - 2.0);
+}
 
 fn vehicle_ao(world_position: vec4<f32>) -> f32 {
     var result = 1.0;
@@ -138,7 +165,8 @@ fn vehicle_ao(world_position: vec4<f32>) -> f32 {
                     i32(volume.controls.x), 0.0).r;
                 let falloff = smoothstep(0.0, 1.0, abs(uvh.z * 2.0 - 1.0));
                 let shaped = mix(pow(atlas, 1.0 + 5.0 * falloff), 1.0, falloff * falloff);
-                result *= mix(1.0, shaped, volume.controls.y);
+                let fade = vehicle_fade(uvh.xy * volume.fade_ts.xy + volume.fade_ts.zw, volume.fade_bytes.x);
+                result *= mix(1.0, shaped, volume.controls.y * fade);
             }
         }
     }
@@ -173,7 +201,7 @@ fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3
             if dot(light.direction_to_light, direction) > 0.999
                 && (light.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
                 let z = (view.view_from_world * pbr.world_position).z;
-                shadow = fetch_directional_shadow(i, pbr.world_position, pbr.world_normal, z, pbr.frag_coord.xy);
+                shadow = road_sun_visibility(i, pbr.world_position, pbr.world_normal, z, pbr.frag_coord.xy);
                 break;
             }
         }
@@ -238,12 +266,23 @@ fn fragment(
 ) -> FragmentOutput {
     infield = infield_terms();
     var pbr = pbr_input_from_standard_material(in, is_front);
+    let reflective_base = surface.rgb_filter.z > 0.0 && infield.direction.w > 0.0;
     let mip_bias = select(0.0, view.mip_bias, surface.sampling.x > 0.5);
+    var normal_offset = vec2(0.0);
 #ifdef GRID_TRACK_SOURCE_NORMAL
     // The nonreflective source samples UV0 independently of road blend/skids.
     // DXT5nm uses A/G, with positive reconstructed Z. Both vectors are
     // authored; they can legitimately be parallel or vary independently.
-    let xy = textureSampleBias(source_normal, first_sampler, in.uv, mip_bias).ag * 2.0 - 1.0;
+#ifdef GRID_TRACK_NORMAL_SAMPLER
+    let xy = textureSampleBias(source_normal, normal_sampler, in.uv, mip_bias).ag * 2.0 - 1.0;
+#else
+    // Both samples occur before selection to keep implicit derivatives uniform.
+    // Reflective normal and macro use the same repeat/trilinear/2× sampling.
+    let ordinary_xy = textureSampleBias(source_normal, first_sampler, in.uv, mip_bias).ag;
+    let reflective_xy = textureSampleBias(source_normal, macro_sampler, in.uv, mip_bias).ag;
+    let xy = select(ordinary_xy, reflective_xy, reflective_base) * 2.0 - 1.0;
+#endif
+    normal_offset = xy;
     let nz = sqrt(max(1.0 - dot(xy, xy), 0.0));
     let mapped = source_tangent * xy.x + source_binormal * xy.y + in.world_normal * nz;
     if dot(source_tangent, source_tangent) + dot(source_binormal, source_binormal) > 1.0e-12
@@ -290,7 +329,8 @@ fn fragment(
     // Green was limited at each vertex before interpolation, as in the source VS.
     // controls.z < 0: the material saves no macro map (no blend, no AO).
     let macro_weight = select(in.color.g, 0.0, surface.controls.z < 0.0);
-    var albedo = mix(layer.rgb, macro_sample.rgb, macro_weight);
+    let authored_albedo = mix(layer.rgb, macro_sample.rgb, macro_weight);
+    var albedo = authored_albedo;
     let infield_weight = infield.direction.w;
     if infield_weight > 0.0 {
         // The infield colour maps contain display values so their filtering and
@@ -301,8 +341,59 @@ fn fragment(
     }
     let skid_a_uv = vec2(in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.x) + surface.scales.w;
     let skid_b_uv = vec2(-in.uv_b.x * surface.scales.z, in.uv_b.y * surface.scales.y) + surface.controls.x;
-    let skid_a = textureSampleBias(skids, skid_sampler, skid_a_uv, mip_bias).r * in.color.a * 2.0 * surface.controls.y;
+    let skid_a = textureSampleBias(skids, skid_sampler, skid_a_uv, mip_bias).r
+        * in.color.a * select(2.0, 1.0, reflective_base) * surface.controls.y;
     let skid_b = textureSampleBias(skids, skid_sampler, skid_b_uv, mip_bias).r * in.color.a * surface.controls.y;
+#ifndef PREPASS_PIPELINE
+    var contact = 1.0;
+#ifdef GRID_TRACK_SCREEN_AO
+    if lights.road_screen_owner != 0u {
+        // Sample at the undistorted scene pixel, independent of reflection UVs.
+        let ao_uv = (in.position.xy - view.viewport.xy - 0.5) / view.viewport.zw
+            + 0.5 / vec2f(textureDimensions(screen_ao));
+        contact = textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
+    }
+#else
+#ifdef GRID_TRACK_DYNAMIC_AO
+    if !reflective_base {
+        contact = vehicle_ao(pbr.world_position);
+    }
+#endif
+#endif
+    if reflective_base {
+        // Unlike the nonreflective road, this program has no Day lookup.
+        let road = mix(mix(authored_albedo, surface.skid_colour.rgb, skid_a),
+                        surface.skid_colour2.rgb, skid_b);
+        let cosine = dot(pbr.N, infield.direction.xyz);
+        let lighting = saturate(cosine) * infield.sun.rgb
+            + (0.5 * (1.0 - cosine)) * infield.back.rgb + infield.ambient.rgb;
+        let macro_ao = mix(1.0, macro_sample.a, max(surface.controls.z, 0.0));
+        // The separate screen AO target modulates the light sum before fog.
+        // The older direct volume approximation has a different sampling domain.
+        let range = distance(pbr.world_position.xyz, view.world_position.xyz);
+        let haze = saturate((range - 30.0) * infield.fog.w) * infield.ambient.w;
+        var source = road * lighting * macro_ao;
+#ifdef GRID_TRACK_SAVED_REFLECTION
+        if lights.road_screen_owner != 0u {
+            // Read the native display codes before exposure, with its integer
+            // raster-center phase and tangent-space A/G normal displacement.
+            let clip = view.clip_from_world * vec4(in.world_position.xyz, 1.0);
+            let uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 - 0.5 / view.viewport.zw;
+            let distorted_uv = uv + normal_offset * surface.reflection_scales.y;
+            let reflected = textureSampleLevel(saved_reflection, saved_reflection_sampler, distorted_uv, 0.0).rgb;
+            let angle = max(1.0 - dot(pbr.V, pbr.N), 0.0);
+            let fresnel = mix(surface.phong.y, surface.phong.z, saturate(pow(angle, surface.phong.w)));
+            source += reflected * (surface.reflection_scales.x * layer.a * fresnel);
+        }
+#endif
+        source *= contact;
+        let code = mix(source, infield.fog.rgb, haze);
+        pbr.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(pbr, vec4(to_linear(saturate(code)), 1.0));
+        return out;
+    }
+#endif
     if surface.controls.y > 0.0 {
         // The saved skid colours are display codes. Blend in their colour
         // space, then return linear albedo to the lighting path.
@@ -351,10 +442,6 @@ fn fragment(
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     out.color = vec4(out.color.rgb + specular, out.color.a);
-    var contact = 1.0;
-#ifdef GRID_TRACK_DYNAMIC_AO
-    contact = vehicle_ao(pbr.world_position);
-#endif
     if infield_weight > 0.0 {
         let road = mix(layer.rgb, macro_sample.rgb, macro_weight);
         let marked = mix(road, surface.skid_colour.rgb, skid_a);
@@ -379,10 +466,10 @@ fn fragment(
         }
         out.color = vec4(mix(out.color.rgb, day, infield_weight), out.color.a);
     }
-#ifdef GRID_TRACK_DYNAMIC_AO
-    // Apply the authored contact mask in display space before distance fog.
-    out.color = vec4(to_linear(to_display(out.color.rgb) * contact), out.color.a);
-#endif
+    // Keep the unoccluded PBR output exact outside the footprint.
+    if contact < 1.0 {
+        out.color = vec4(to_linear(to_display(out.color.rgb) * contact), out.color.a);
+    }
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;
 #endif

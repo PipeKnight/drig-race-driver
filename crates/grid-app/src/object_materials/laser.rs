@@ -136,12 +136,20 @@ impl MaterialExtension for Laser {
     }
 }
 
-pub(crate) fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+fn vertex_source(seconds: Option<f32>) -> Result<String, &'static str> {
     if STOCK_VERTEX.matches(UV0).count() != 1 {
-        return Err("scenery laser: Bevy forward UV0 interface changed".into());
+        return Err("scenery laser: Bevy forward UV0 interface changed");
     }
-    let vertex = STOCK_VERTEX.replacen(UV0,
-        "    out.uv = vertex.uv + laser_uv_offset(mesh_world_from_local[3].xz, laser_view::globals.time);", 1);
+    let time = seconds.map_or_else(|| "laser_view::globals.time".to_owned(), |t| format!("{t:?}"));
+    Ok(STOCK_VERTEX.replacen(
+        UV0,
+        &format!("    out.uv = vertex.uv + laser_uv_offset(mesh_world_from_local[3].xz, {time});"),
+        1,
+    ))
+}
+
+pub(crate) fn install(app: &mut App, seconds: Option<f32>) -> Result<(), Box<dyn std::error::Error>> {
+    let vertex = vertex_source(seconds)?;
     let source = format!(
         "#import bevy_pbr::mesh_view_bindings as laser_view\n{}\n{vertex}",
         include_str!("laser.wgsl")
@@ -154,4 +162,21 @@ pub(crate) fn install(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // or depth/motion writer for this mesh.
     app.add_plugins(MaterialPlugin::<LaserMaterial>::default());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matched_card_keeps_the_placed_phase_and_live_clock_elsewhere() {
+        let live = vertex_source(None).unwrap();
+        let matched = vertex_source(Some(214.4888)).unwrap();
+        let call = "laser_uv_offset(mesh_world_from_local[3].xz, 214.4888)";
+        assert_eq!(matched.matches(call).count(), 1);
+        assert_eq!(
+            matched.replace(call, "laser_uv_offset(mesh_world_from_local[3].xz, laser_view::globals.time)"),
+            live
+        );
+    }
 }

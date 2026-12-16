@@ -502,7 +502,7 @@ pub(crate) fn apply_timeline(
 pub(crate) struct SourceAssets<'w, 's> {
     pub standard: ResMut<'w, Assets<StandardMaterial>>,
     pub raw: ResMut<'w, Assets<RawMaterial>>,
-    pub mesh_light: Option<Res<'w, crate::mapped_ornament::Bindings>>,
+    pub mesh_light: Option<ResMut<'w, crate::mapped_ornament::Bindings>>,
     pub decals: Query<'w, 's, (), With<ClusteredDecal>>,
 }
 

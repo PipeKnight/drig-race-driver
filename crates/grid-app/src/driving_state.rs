@@ -14,6 +14,8 @@ use super::*;
 pub(crate) struct ShownPoses {
     /// Per car (0 the player), the pose before its latest tick.
     pub(crate) previous: Vec<[f32; 16]>,
+    /// Stepwise contact state held over the same interval as `previous`.
+    pub(crate) previous_wheel_fade: Vec<u32>,
     /// The frame's position between the last two ticks, 0..=1.
     pub(crate) alpha: f32,
     /// Fixed steps run, a tick or not (a step that does not advance stops the
@@ -98,6 +100,7 @@ impl Default for ShownPoses {
     fn default() -> Self {
         Self {
             previous: Vec::new(),
+            previous_wheel_fade: Vec::new(),
             alpha: 1.,
             steps: 0,
             stage: None,
@@ -113,12 +116,36 @@ impl Default for ShownPoses {
 /// Translation lerped, rotation slerped; a move of more than
 /// `ornament_lod::CUT_METRES` (a reset, a teleport) is drawn at once.
 pub(crate) fn between_poses(previous: Mat4, now: Mat4, alpha: f32) -> Mat4 {
+    interpolated_pose(previous, now, alpha).unwrap_or(now)
+}
+
+/// `None` selects the latest tick for both the pose and its stepwise inputs.
+fn interpolated_pose(previous: Mat4, now: Mat4, alpha: f32) -> Option<Mat4> {
     let (scale, r0, t0) = previous.to_scale_rotation_translation();
     let (_, r1, t1) = now.to_scale_rotation_translation();
     if alpha >= 1. || t0.distance(t1) > ornament_lod::CUT_METRES || !t0.is_finite() || !r0.is_finite() {
-        return now;
+        return None;
     }
-    Mat4::from_scale_rotation_translation(scale, r0.slerp(r1, alpha), t0.lerp(t1, alpha))
+    Some(Mat4::from_scale_rotation_translation(scale, r0.slerp(r1, alpha), t0.lerp(t1, alpha)))
+}
+
+impl ShownPoses {
+    /// Apply presentation offsets before deciding whether a cut skips the
+    /// previous pose. Continuous and stepwise state must use the same interval.
+    pub(crate) fn sample(&self, slot: usize, current: Mat4, rows: u32) -> (Mat4, u32) {
+        let correction = self.corrections.get(slot).copied().unwrap_or_default();
+        let moved = |mut pose: Mat4, by: Vec3| {
+            pose.w_axis += by.extend(0.);
+            pose
+        };
+        let now = moved(current, correction.now);
+        let Some(previous) = self.previous.get(slot) else { return (now, rows) };
+        let previous = moved(Mat4::from_cols_array(previous), correction.previous);
+        match interpolated_pose(previous, now, self.alpha) {
+            Some(pose) => (pose, self.previous_wheel_fade.get(slot).copied().unwrap_or(rows)),
+            None => (now, rows),
+        }
+    }
 }
 
 /// `GRID_CORRECTION_SMOOTHING=0` draws position-only corrections as they are
@@ -253,25 +280,19 @@ impl Driving {
     /// Drawn on the car's model frame ([`camera::drawn_frame`]): the physics
     /// pose turned by the chassis matrix of the latest tick.
     pub(crate) fn shown_pose(&self, car: usize) -> Option<Mat4> {
+        self.shown_sample(car, u32::MAX).map(|(pose, _)| pose)
+    }
+
+    pub(crate) fn shown_sample(&self, car: usize, rows: u32) -> Option<(Mat4, u32)> {
         if car == 0 && let Some(stage) = self.shown.stage {
-            return Some(stage);
+            return Some((stage, rows));
         }
-        let offset = self.shown.corrections.get(car).copied().unwrap_or_default();
-        let moved = |pose: &[f32; 16], by: Vec3| {
-            let mut m = Mat4::from_cols_array(pose);
-            m.w_axis += by.extend(0.);
-            m
-        };
-        let now = moved(&self.pose_of(car)?, offset.now);
-        let pose = match self.shown.previous.get(car) {
-            Some(previous) => between_poses(moved(previous, offset.previous), now, self.shown.alpha),
-            None => now,
-        };
+        let (pose, rows) = self.shown.sample(car, Mat4::from_cols_array(&self.pose_of(car)?), rows);
         let runtime = match car {
             0 => Some(&self.runtime),
             k => self.opponents.as_ref().and_then(|o| o.multi.cars.get(k)),
         };
-        Some(runtime.map_or(pose, |r| camera::drawn_frame(pose, camera::chassis(r))))
+        Some((runtime.map_or(pose, |r| camera::drawn_frame(pose, camera::chassis(r))), rows))
     }
 
     /// The drawn offset of car `car` at the latest tick ([`Correction`]);
@@ -286,6 +307,12 @@ impl Driving {
         self.settle_corrections();
         let cars = self.opponents.as_ref().map_or(1, |o| o.multi.cars.len().max(1));
         self.shown.previous = (0..cars).filter_map(|car| self.pose_of(car)).collect();
+        self.shown.previous_wheel_fade.clear();
+        self.shown.previous_wheel_fade.extend(
+            std::iter::once(&self.runtime)
+                .chain(self.opponents.iter().flat_map(|o| o.multi.cars.iter().skip(1)))
+                .map(ground_ao::wheel_fade),
+        );
         self.shown.steps += 1;
     }
 

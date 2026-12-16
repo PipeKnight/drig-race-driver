@@ -5,7 +5,11 @@ use std::{error::Error, path::Path};
 pub(crate) struct Fixture {
     pub vehicle: Mat4,
     fov: f32,
+    road_plane: Option<f32>,
 }
+
+#[derive(Resource)]
+pub(crate) struct ReferencePlane(pub f32);
 
 impl Fixture {
     pub(crate) fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
@@ -51,10 +55,14 @@ impl Fixture {
         Ok(Self {
             vehicle,
             fov: fov_degrees.to_radians(),
+            road_plane,
         })
     }
 
     pub(crate) fn set_projection(&self, app: &mut App) {
+        if let Some(height) = self.road_plane {
+            app.insert_resource(ReferencePlane(height));
+        }
         let fov = self.fov;
         app.add_systems(
             PostStartup,

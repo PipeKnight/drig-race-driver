@@ -2,10 +2,16 @@
 //! route's track (docs/SKY.md "Road surface"). The six road/infield shader
 //! groups share the examined albedo arithmetic. The nonreflective
 //! track_surface program also uses its independently authored normal basis.
+#[path = "road_planar.rs"]
+mod road_planar;
+pub(crate) use road_planar::{Inputs as PlanarInputs, prepare_writers};
+#[path = "wet_targets.rs"]
+pub(crate) mod wet_targets;
+
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     ecs::system::SystemParamItem,
-    image::ImageSampler,
+    image::{CompressedImageFormats, ImageSampler, ImageType},
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey,
@@ -87,6 +93,7 @@ const GROUPS: [(&[u8], bool); 6] = [
 const SHADER: Handle<Shader> = uuid_handle!("ef412ff6-5acc-4977-bdb9-d5f314970b66");
 const BASIS_SHADER: Handle<Shader> = uuid_handle!("81c59e94-1394-4d97-9544-e05baf815837");
 const NORMAL_BINDING: u32 = 109;
+const NORMAL_SAMPLER: u32 = 110;
 const AO_TEXTURE_BINDING: u32 = 111;
 const AO_BUFFER_BINDING: u32 = 112;
 const AO_DEF: &str = "GRID_TRACK_DYNAMIC_AO";
@@ -95,37 +102,104 @@ const INFIELD_DEF: &str = "GRID_SHARED_INFIELD";
 /// Timeline infield lighting shared by every infield surface material.
 const INFIELD_LIGHT: Handle<ShaderBuffer> = uuid_handle!("3f6a2c1e-9b7d-4e58-a1c4-5d2e8f0b7c93");
 const NORMAL_DEF: &str = "GRID_TRACK_SOURCE_NORMAL";
+const REFLECTION_TEXTURE_BINDING: u32 = 114;
+const REFLECTION_SAMPLER_BINDING: u32 = 115;
+const SAVED_REFLECTION_DEF: &str = "GRID_TRACK_SAVED_REFLECTION";
+const SCREEN_AO_TEXTURE_BINDING: u32 = 116;
+const SCREEN_AO_SAMPLER_BINDING: u32 = 117;
+const SCREEN_AO_DEF: &str = "GRID_TRACK_SCREEN_AO";
 
-fn fragment_textures_supported(device: &RenderDevice, optional: u32) -> bool {
+pub(crate) fn fragment_maps_supported(device: &RenderDevice, textures: u32, samplers: u32) -> bool {
     let limits = device.limits();
-    let standard_textures: u32 = StandardMaterial::bind_group_layout_entries(device, true)
-        .iter()
-        .filter(|entry| {
-            entry.visibility.contains(ShaderStages::FRAGMENT)
-                && matches!(entry.ty, BindingType::Texture { .. })
-        })
-        .map(|entry| entry.count.map_or(1, std::num::NonZeroU32::get))
-        .sum();
-    // The four material textures and Bevy's view textures are bound even
-    // when the optional source normal or vehicle AO are disabled.
-    const VIEW_TEXTURE_BUDGET: u32 = 10;
-    limits.max_sampled_textures_per_shader_stage >= standard_textures + VIEW_TEXTURE_BUDGET + 4 + optional
+    let mut standard = [0, 0];
+    for entry in StandardMaterial::bind_group_layout_entries(device, true) {
+        if !entry.visibility.contains(ShaderStages::FRAGMENT) {
+            continue;
+        }
+        let slot = match entry.ty {
+            BindingType::Texture { .. } => 0,
+            BindingType::Sampler(_) => 1,
+            _ => continue,
+        };
+        standard[slot] += entry.count.map_or(1, std::num::NonZeroU32::get);
+    }
+    fragment_maps_fit(&limits, standard, [textures, samplers])
+}
+
+fn fragment_maps_fit(
+    limits: &bevy::render::settings::WgpuLimits, standard: [u32; 2], extension: [u32; 2],
+) -> bool {
+    // Account for view bindings as well as StandardMaterial, even when
+    // a particular draw doesn't sample all of them.
+    const VIEW_TEXTURES: u32 = 10;
+    const VIEW_SAMPLERS: u32 = 6;
+    limits.max_sampled_textures_per_shader_stage >= standard[0] + VIEW_TEXTURES + extension[0]
+        && limits.max_samplers_per_shader_stage >= standard[1] + VIEW_SAMPLERS + extension[1]
 }
 
 pub(crate) fn normal_layout_supported(device: &RenderDevice) -> bool {
     let limits = device.limits();
     limits.max_bindings_per_bind_group > NORMAL_BINDING
-        && fragment_textures_supported(device, 1)
+        && fragment_maps_supported(device, 5, 4)
         && limits.max_vertex_attributes >= 10
         && limits.max_inter_stage_shader_variables >= 12
         && limits.max_vertex_buffer_array_stride >= 80
+}
+
+// Preserve the normal and both wet inputs on constrained devices. Only
+// the extra sampler is optional; the texture still uses the shared taps.
+fn normal_sampler_supported(device: &RenderDevice) -> bool {
+    let reflection = u32::from(saved_reflection_layout_supported(device));
+    let screen = u32::from(screen_ao_layout_supported(device));
+    normal_layout_supported(device)
+        && device.limits().max_bindings_per_bind_group > NORMAL_SAMPLER
+        && fragment_maps_supported(device, 5, 5 + reflection + screen)
 }
 
 fn dynamic_ao_layout_supported(device: &RenderDevice) -> bool {
     let limits = device.limits();
     limits.max_bindings_per_bind_group > AO_BUFFER_BINDING
         && limits.max_storage_buffers_per_shader_stage >= 8
-        && fragment_textures_supported(device, 2)
+        && fragment_maps_supported(device, 6, 4)
+}
+
+fn saved_reflection_layout_supported(device: &RenderDevice) -> bool {
+    let limits = device.limits();
+    limits.max_bindings_per_bind_group > REFLECTION_SAMPLER_BINDING
+        && fragment_maps_supported(device, 7, 5)
+}
+
+fn screen_ao_layout_supported(device: &RenderDevice) -> bool {
+    let limits = device.limits();
+    limits.max_bindings_per_bind_group > SCREEN_AO_SAMPLER_BINDING
+        && fragment_maps_supported(device, 8, 6)
+}
+
+#[derive(Resource)]
+pub(crate) struct PlanarReflection {
+    pub(crate) image: Handle<Image>,
+    pub(crate) scales: Vec2,
+    road: bool,
+    pub(crate) marking: bool,
+}
+
+fn load_saved_reflection(app: &mut App, path: &Path) -> Result<Handle<Image>, Box<dyn std::error::Error>> {
+    let image = Image::from_buffer(
+        &std::fs::read(path)?,
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        false,
+        ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    )?;
+    if image.width() < 2 || image.height() < 2 {
+        return Err("invalid saved reflection extent".into());
+    }
+    println!(
+        "track_surface saved_reflection input={}x{}",
+        image.width(), image.height()
+    );
+    Ok(app.world_mut().resource_mut::<Assets<Image>>().add(image))
 }
 
 fn shared_infield_limits_supported(limits: &bevy::render::settings::WgpuLimits, dynamic_ao: bool) -> bool {
@@ -153,6 +227,7 @@ pub struct SourcePart(pub String);
 
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct Surface {
+    normal_sampler: bool,
     bindings: SurfaceBindings,
     alternate_colour: Option<[Handle<Image>; 3]>,
     /// Binds the shared INFIELD_LIGHT buffer (GRID_SHARED_INFIELD): the
@@ -176,6 +251,7 @@ pub(crate) struct SurfaceBindings {
     #[sampler(107)]
     skids: Handle<Image>,
     #[texture(109, visibility(fragment))]
+    #[sampler(110, visibility(fragment))]
     normal: Option<Handle<Image>>,
     #[texture(111, dimension = "2d_array", visibility(fragment))]
     dynamic_ao_atlas: Option<Handle<Image>>,
@@ -183,6 +259,12 @@ pub(crate) struct SurfaceBindings {
     dynamic_ao_volumes: Handle<ShaderBuffer>,
     #[storage(113, read_only, visibility(fragment))]
     infield_light: Handle<ShaderBuffer>,
+    #[texture(114, visibility(fragment))]
+    #[sampler(115, visibility(fragment))]
+    saved_reflection: Option<Handle<Image>>,
+    #[texture(116, visibility(fragment))]
+    #[sampler(117, visibility(fragment))]
+    screen_ao: Option<Handle<Image>>,
     // AsBindGroup packs fields at binding 108 in declaration order. Keep
     // SurfaceUniforms in track_surface.wgsl in sync. Separate buffers here can
     // exhaust the Metal vertex-stage slots, even though only the fragment
@@ -232,6 +314,8 @@ pub(crate) struct SurfaceBindings {
     infield_specular_direction: Vec4,
     #[uniform(108)]
     infield_fog: Vec4,
+    #[uniform(108)]
+    reflection_scales: Vec4,
 }
 
 /// Lighting for the UV-mapped source terrain programs in display colour space.
@@ -320,10 +404,19 @@ pub(crate) struct SharedInfield {
 }
 
 impl Surface {
+    fn encoded_weight(&self, light: InfieldLight) -> f32 {
+        if self.bindings.rgb_filter.z > 0. {
+            1.
+        } else {
+            light.weight
+        }
+    }
+
     fn set_infield_light(&mut self, light: InfieldLight) {
+        let weight = self.encoded_weight(light);
         let Some([first, second, macro_map]) = &mut self.alternate_colour else { return };
         let bindings = &mut self.bindings;
-        if (bindings.infield_direction.w > 0.) != (light.weight > 0.) {
+        if (bindings.infield_direction.w > 0.) != (weight > 0.) {
             std::mem::swap(&mut bindings.first, first);
             std::mem::swap(&mut bindings.second, second);
             std::mem::swap(&mut bindings.macro_map, macro_map);
@@ -333,7 +426,7 @@ impl Surface {
         bindings.infield_back = terms.back;
         bindings.infield_ambient = terms.ambient;
         bindings.infield_fog = terms.fog;
-        bindings.infield_direction = terms.direction;
+        bindings.infield_direction = terms.direction.truncate().extend(weight);
         bindings.infield_specular = terms.specular.truncate().extend(bindings.infield_specular.w);
         bindings.infield_specular_direction = terms.specular_direction;
     }
@@ -354,10 +447,11 @@ pub(crate) fn set_infield_light(
         .filter(|(_, material)| material.extension.alternate_colour.is_some())
         .filter(|(_, material)| {
             let active = material.extension.bindings.infield_direction.w > 0.;
+            let weight = material.extension.encoded_weight(light);
             if crossing_only && material.extension.shared {
-                active != (light.weight > 0.)
+                active != (weight > 0.)
             } else {
-                light.weight > 0. || active
+                weight > 0. || active
             }
         })
         .map(|(id, _)| id)
@@ -383,13 +477,14 @@ pub(crate) fn set_infield_light(
 }
 
 impl AsBindGroup for Surface {
-    type Data = (bool, bool, bool);
+    type Data = (bool, bool, bool, bool, bool, bool);
     type Param = <SurfaceBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "Surface" }
 
     fn bind_group_data(&self) -> Self::Data {
-        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(), self.shared)
+        (self.bindings.normal.is_some(), self.bindings.dynamic_ao_atlas.is_some(),
+         self.shared, self.bindings.saved_reflection.is_some(), self.bindings.screen_ao.is_some(), self.normal_sampler)
     }
 
     fn unprepared_bind_group(
@@ -405,11 +500,24 @@ impl AsBindGroup for Surface {
         if !normal_layout_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| *slot != NORMAL_BINDING);
         }
+        if !normal_sampler_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| *slot != NORMAL_SAMPLER);
+        }
         if !dynamic_ao_layout_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| !matches!(*slot, AO_TEXTURE_BINDING | AO_BUFFER_BINDING));
         }
         if !shared_infield_supported(device) {
             bindings.bindings.0.retain(|(slot, _)| *slot != INFIELD_BINDING);
+        }
+        if !saved_reflection_layout_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| {
+                !matches!(*slot, REFLECTION_TEXTURE_BINDING | REFLECTION_SAMPLER_BINDING)
+            });
+        }
+        if !screen_ao_layout_supported(device) {
+            bindings.bindings.0.retain(|(slot, _)| {
+                !matches!(*slot, SCREEN_AO_TEXTURE_BINDING | SCREEN_AO_SAMPLER_BINDING)
+            });
         }
         Ok(bindings)
     }
@@ -422,11 +530,24 @@ impl AsBindGroup for Surface {
         if !normal_layout_supported(device) {
             entries.retain(|entry| entry.binding != NORMAL_BINDING);
         }
+        if !normal_sampler_supported(device) {
+            entries.retain(|entry| entry.binding != NORMAL_SAMPLER);
+        }
         if !dynamic_ao_layout_supported(device) {
             entries.retain(|entry| !matches!(entry.binding, AO_TEXTURE_BINDING | AO_BUFFER_BINDING));
         }
         if !shared_infield_supported(device) {
             entries.retain(|entry| entry.binding != INFIELD_BINDING);
+        }
+        if !saved_reflection_layout_supported(device) {
+            entries.retain(|entry| {
+                !matches!(entry.binding, REFLECTION_TEXTURE_BINDING | REFLECTION_SAMPLER_BINDING)
+            });
+        }
+        if !screen_ao_layout_supported(device) {
+            entries.retain(|entry| {
+                !matches!(entry.binding, SCREEN_AO_TEXTURE_BINDING | SCREEN_AO_SAMPLER_BINDING)
+            });
         }
         entries
     }
@@ -501,15 +622,16 @@ pub(crate) fn trial_fixture() -> SurfaceMaterial {
 
 #[cfg(test)]
 pub(crate) fn trial_fixture_with_strength(strength: f32) -> SurfaceMaterial {
-    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { alternate_colour: None, shared: false, bindings: SurfaceBindings {
+    SurfaceMaterial {base: StandardMaterial::default(),extension: Surface { normal_sampler: false, alternate_colour: None, shared: false, bindings: SurfaceBindings {
         first: default(),second: default(),macro_map: default(),skids:default(),normal:None,
-        dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),
+        dynamic_ao_atlas:None,dynamic_ao_volumes:default(),infield_light:default(),saved_reflection:None,
+        screen_ao:None,
         scales:Vec4::ZERO,controls:Vec4::ZERO,skid_colour:Vec4::ZERO,skid_colour2:Vec4::ZERO,
         dry_ground:Vec4::ZERO,sampling:Vec4::ZERO,rgb_filter:Vec4::ZERO,phong:Vec4::ZERO,
         phong_light:Vec4::new(3.,2.,1.,strength),phong_direction:Vec4::new(0.2,0.8,0.1,0.),
         infield_sun: Vec4::ZERO, infield_back: Vec4::ZERO, infield_ambient: Vec4::ZERO,
         infield_direction: Vec4::ZERO, infield_specular: Vec4::ZERO, infield_specular_direction: Vec4::ZERO,
-        infield_fog: Vec4::ZERO,
+        infield_fog: Vec4::ZERO, reflection_scales: Vec4::ZERO,
     }}}
 }
 #[cfg(test)]
@@ -571,6 +693,12 @@ impl MaterialExtension for Surface {
         if fragment.shader == SHADER && key.bind_group_data.2 {
             fragment.shader_defs.push(INFIELD_DEF.into());
         }
+        if fragment.shader == SHADER && key.bind_group_data.3 && !def("PREPASS_PIPELINE") {
+            fragment.shader_defs.push(SAVED_REFLECTION_DEF.into());
+        }
+        if fragment.shader == SHADER && key.bind_group_data.4 && !def("PREPASS_PIPELINE") {
+            fragment.shader_defs.push(SCREEN_AO_DEF.into());
+        }
         // Default depth, shadow, normal and motion prepasses use their stock
         // fragment handle. The deferred color pass keeps its prepass IO.
         if !key.bind_group_data.0
@@ -590,6 +718,9 @@ impl MaterialExtension for Surface {
         }
         if specialize_basis(&mut descriptor.vertex, layout)? {
             fragment.shader_defs.push(NORMAL_DEF.into());
+            if key.bind_group_data.5 {
+                fragment.shader_defs.push("GRID_TRACK_NORMAL_SAMPLER".into());
+            }
         }
         Ok(())
     }
@@ -631,6 +762,7 @@ pub(crate) fn register_basis(app: &mut App) -> Result<(), Box<dyn std::error::Er
 enum EncodedLighting {
     Infield,
     Road,
+    ReflectiveRoad,
 }
 
 struct Definition {
@@ -687,12 +819,54 @@ impl NormalBasis {
         mesh.insert_attribute(SOURCE_BINORMAL, self.binormal);
     }
 }
+/// Filtering belongs to the source texture in its owning package. The
+/// optional anisotropy field stores a big-endian float, not an integer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TrackFilter {
+    pub(crate) anisotropy: u16,
+    pub(crate) wrap: [texture::Wrap; 2],
+}
+
+impl TrackFilter {
+    pub(crate) fn read<'a>(tree: &pssg::Tree<'a>) -> grid_formats::Result<BTreeMap<&'a [u8], Self>> {
+        let mut filters = BTreeMap::new();
+        for i in 0..tree.nodes.len() {
+            if tree.name(i) == b"TEXTURE" {
+                let anisotropy = tree.integer(i, b"maxAnisotropy").ok()
+                    .map(f32::from_bits)
+                    .filter(|v| (1.0..=16.0).contains(v) && v.fract() == 0.)
+                    .unwrap_or(1.) as u16;
+                filters.insert(tree.string(i, b"id")?, Self {
+                    anisotropy,
+                    wrap: texture::wrap_at(tree, i),
+                });
+            }
+        }
+        Ok(filters)
+    }
+
+    pub(crate) fn sampler(self) -> ImageSampler {
+        use bevy::image::{ImageAddressMode, ImageSamplerDescriptor};
+        let [address_mode_u, address_mode_v] = self.wrap.map(|mode| match mode {
+            texture::Wrap::Clamp => ImageAddressMode::ClampToEdge,
+            texture::Wrap::Repeat => ImageAddressMode::Repeat,
+        });
+        ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u,
+            address_mode_v,
+            anisotropy_clamp: self.anisotropy,
+            ..ImageSamplerDescriptor::linear()
+        })
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct Source {
     definitions: BTreeMap<String, Definition>,
     draws: BTreeMap<String, Draw>,
     textures: BTreeMap<String, Vec<u8>>,
     normal_maps: BTreeMap<String, Vec<u8>>,
+    filters: BTreeMap<String, TrackFilter>,
 }
 
 /// The track's tracksplit plus the route's routesplit (main.rs
@@ -748,6 +922,9 @@ fn merge(source: &mut Source, other: Source, namespace: &str, own_textures: bool
     for (name, dds) in other.textures {
         source.textures.insert(texture(name), dds);
     }
+    for (name, filter) in other.filters {
+        source.filters.insert(texture(name), filter);
+    }
     for (name, dds) in other.normal_maps {
         source.normal_maps.insert(texture(name), dds);
     }
@@ -761,6 +938,7 @@ fn read_optional_bytes(bytes: &[u8]) -> Result<Source, Box<dyn std::error::Error
             draws: BTreeMap::new(),
             textures: BTreeMap::new(),
             normal_maps: BTreeMap::new(),
+            filters: BTreeMap::new(),
         });
     }
     read_surfaces(&tree, &tree)
@@ -860,10 +1038,10 @@ fn read_surfaces(
         // The pixel programs' direct specular: pow(sat(dot(reflect(I, N),
         // specularDirection)), PhongPower) * lerp(FresnelMin, FresnelMax,
         // pow_sat(1 + dot(I, N), FresnelPower)). track_infield_wsm.cg.fp
-        // takes FresnelMax alone; track_surface_reflective.cg.fp has no lobe
-        // (its ReflectionMap is not ported).
+        // takes FresnelMax alone; the reflective variant uses the Fresnel
+        // parameters to weight the planar sample rather than a Phong lobe.
         let phong = if reflective {
-            Vec4::ZERO
+            Vec4::new(0., scalar(b"FresnelMin")?, scalar(b"FresnelMax")?, scalar(b"FresnelPower")?)
         } else if world_mapped {
             let max = scalar(b"FresnelMax")?;
             Vec4::new(scalar(b"PhongPower")?, max, max, 1.)
@@ -880,6 +1058,7 @@ fn read_surfaces(
                 b"#track_infield.fx" => Some(EncodedLighting::Infield),
                 b"#track_surface_simple.fx" | b"#track_surface.fx"
                     if crate::dev::var("GRID_SOURCE_ROAD_LIGHT").as_deref() != Ok("off") => Some(EncodedLighting::Road),
+                b"#track_surface_reflective.fx" => Some(EncodedLighting::ReflectiveRoad),
                 _ => None,
             },
             phong,
@@ -974,14 +1153,18 @@ fn read_surfaces(
     }
     let mut textures = BTreeMap::new();
     let mut normal_maps = BTreeMap::new();
+    let table = TrackFilter::read(textures_from)?;
+    let mut filters = BTreeMap::new();
     for t in texture::read_textures(textures_from)? {
         let name = String::from_utf8(t.id.to_vec())?;
         if definitions.values().any(|d| d.textures.contains(&name)) {
+            filters.insert(name.clone(), table[t.id]);
             textures.insert(name.clone(), t.validated_dds().0);
         }
         if t.format == texture::Format::Bc3
             && definitions.values().any(|d| d.normal_map.as_ref() == Some(&name))
         {
+            filters.insert(name.clone(), table[t.id]);
             normal_maps.insert(name, t.validated_dds().0);
         }
     }
@@ -1001,7 +1184,51 @@ fn read_surfaces(
         draws,
         textures,
         normal_maps,
+        filters,
     })
+}
+
+pub(crate) fn reflective_enabled(settings: &super::graphics::Settings) -> bool {
+    settings.enhanced() && settings.track_grade && !matches!(settings.reflection_mode, 1 | 2)
+        && crate::dev::var("GRID_DIAGNOSTIC_REFLECTIVE_ROAD_BASE").as_deref() != Ok("legacy")
+}
+
+/// Both families can occur in track and route packages. Whichever is found
+/// first creates the one camera and mask shared by all their materials.
+pub(crate) fn install_reflection(
+    app: &mut App, root: &Path, route: &Route, settings: &super::graphics::Settings,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // A simulation-only run can still load the layered surfaces. Neither
+    // the screen mask nor the reflection filter exists without a render app.
+    if !reflective_enabled(settings) || app.get_sub_app(bevy::render::RenderApp).is_none()
+        || app.world().contains_resource::<PlanarReflection>()
+    {
+        return Ok(());
+    }
+    super::ground_ao::install_mask(app)?;
+    let saved = crate::dev::var("GRID_DIAGNOSTIC_SAVED_ROAD_REFLECTION").ok();
+    let mode = crate::dev::var("GRID_DIAGNOSTIC_ROAD_PLANAR");
+    if matches!(mode.as_deref(), Ok("black" | "off")) {
+        return Ok(());
+    }
+    let environment = Environment::for_route(root, route)?;
+    let scale = |name| environment.lighting.scalar(name)
+        .filter(|value| value.is_finite() && *value >= 0.)
+        .ok_or("missing or invalid source road reflection scale");
+    let scales = Vec2::new(scale("track_reflection_scale")?, scale("track_reflection_normal_scale")?);
+    let (road, marking) = match crate::dev::var("GRID_DIAGNOSTIC_ROAD_PLANAR_RECEIVER").as_deref() {
+        Ok("asphalt") => (true, false),
+        Ok("marking") => (false, true),
+        Ok("both") | Err(_) => (true, true),
+        Ok(_) => return Err("planar receiver control must be asphalt, marking or both".into()),
+    };
+    let image = if let Some(path) = saved {
+        load_saved_reflection(app, Path::new(&path))?
+    } else {
+        road_planar::install(app, root, route, &environment, UVec2::new(settings.width, settings.height))?
+    };
+    app.insert_resource(PlanarReflection { image, scales, road, marking });
+    Ok(())
 }
 
 pub fn install(
@@ -1030,11 +1257,33 @@ pub fn install(
         super::surface_rgb::apply(manifest, &mut source.textures, &used)?;
     }
     let forward = !matches!(settings.reflection_mode, 1 | 2);
+    if !reflective_enabled(settings) {
+        for definition in source.definitions.values_mut() {
+            if definition.encoded_lighting == Some(EncodedLighting::ReflectiveRoad) {
+                definition.encoded_lighting = None;
+                definition.phong = Vec4::ZERO;
+            }
+        }
+    }
     let encoded_road_definitions = source.definitions.values()
         .filter(|definition| definition.encoded_lighting == Some(EncodedLighting::Road)).count();
+    let reflective_base_definitions = source.definitions.values()
+        .filter(|definition| definition.encoded_lighting == Some(EncodedLighting::ReflectiveRoad)).count();
     println!("track_surface source_road enabled={} definitions={encoded_road_definitions}",
         forward && encoded_road_definitions != 0);
+    if reflective_base_definitions != 0 {
+        install_reflection(app, root, route, settings)?;
+        let reflection_mode = if !app.world().contains_resource::<PlanarReflection>() { "black" }
+            else if crate::dev::var("GRID_DIAGNOSTIC_SAVED_ROAD_REFLECTION").is_ok() { "saved" }
+            else { "live" };
+        println!("track_surface reflective_base_control enabled={forward} definitions={reflective_base_definitions} reflection={reflection_mode}");
+    }
     if forward && source.definitions.values().any(|definition| definition.encoded_lighting.is_some()) {
+        // The ordinary road and infield use the same contact target as
+        // reflective roads. A dry route does not need a mirror camera.
+        if reflective_enabled(settings) && app.get_sub_app(bevy::render::RenderApp).is_some() {
+            super::ground_ao::install_mask(app)?;
+        }
         if app.world().contains_resource::<super::timeline_lighting::TimelineLighting>() {
             app.insert_resource(InfieldLighting::Timeline);
         } else if let Ok(environment) = Environment::for_route(root, route)
@@ -1046,7 +1295,7 @@ pub fn install(
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
         Shader::from_wgsl(
-            include_str!("track_surface.wgsl"),
+            concat!(include_str!("track_surface.wgsl"), "\n", include_str!("road_day.wgsl")),
             "grid_track_surface.wgsl",
         ),
     )?;
@@ -1170,6 +1419,8 @@ pub(crate) fn attach(
     mut materials: ResMut<Assets<SurfaceMaterial>>,
     infield_lighting: Option<Res<InfieldLighting>>,
     mut shared_infield: Option<ResMut<SharedInfield>>,
+    saved_reflection: Option<Res<PlanarReflection>>,
+    screen_ao: Option<Res<super::ground_ao::ScreenMask>>,
 ) {
     let shared_supported = render_device.as_deref().is_some_and(shared_infield_supported)
         && matches!(infield_lighting.as_deref(), Some(InfieldLighting::Timeline));
@@ -1177,6 +1428,7 @@ pub(crate) fn attach(
         shared.supported = shared_supported;
     }
     let shared_supported = shared_infield.as_deref().is_some_and(|shared| shared.supported);
+    let screen_ao = screen_ao.filter(|_| render_device.as_deref().is_some_and(screen_ao_layout_supported));
     // Refuse a no-target comparison before mutating meshes, images or materials.
     if settings.asphalt_roughness.is_some() || settings.asphalt_grazing_gain.is_some() {
         let eligible = query.iter().any(|(_, name, identity, mesh, _)| {
@@ -1202,46 +1454,50 @@ pub(crate) fn attach(
         .collect();
     let mut encoded_infield = BTreeMap::new();
     if infield_lighting.is_some() {
-        let mut sampler = settings.sampler(true);
-        if let ImageSampler::Descriptor(descriptor) = &mut sampler {
-            descriptor.anisotropy_clamp = 8;
-        }
         let names: BTreeSet<_> = source.definitions.values()
             .filter(|definition| definition.encoded_lighting.is_some())
-            .flat_map(|definition| &definition.textures[..3])
+            .flat_map(|definition| definition.textures[..3].iter().map(String::as_str))
             .collect();
         for name in names {
             let image = super::texture_upload::image_linear(
-                &source.textures[name], sampler.clone(), RenderAssetUsages::default(),
+                &source.textures[name], source.filters[name].sampler(), RenderAssetUsages::default(),
             ).expect("validated encoded infield DDS");
-            encoded_infield.insert(name.as_str(), images.add(image));
+            encoded_infield.insert(name, images.add(image));
         }
-        println!("track_surface infield_source_light textures={} anisotropy=8 shared_infield={shared_supported}", encoded_infield.len());
+        println!("track_surface infield_source_light textures={} shared_infield={shared_supported}", encoded_infield.len());
     }
     // Skid red is a weight, not a color. Alpha in the macro map stays linear
     // even though its RGB color is decoded from sRGB by the GPU.
+    let reflective_base_enabled = |kind| kind == Some(EncodedLighting::ReflectiveRoad)
+        && infield_lighting.is_some();
+    let authored = |kind: Option<EncodedLighting>| kind.is_some() && infield_lighting.is_some();
     let skid_textures: BTreeMap<_, _> = source
         .definitions
         .values()
-        .map(|d| &d.textures[3])
-        .collect::<std::collections::BTreeSet<_>>()
+        .map(|d| (d.textures[3].as_str(), authored(d.encoded_lighting)))
+        .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|name| {
+        .map(|(name, use_source)| {
+            let sampler = if use_source { source.filters[name].sampler() } else { settings.sampler(true) };
             let image = super::texture_upload::image_linear(
                 &source.textures[name],
-                settings.sampler(true),
+                sampler,
                 RenderAssetUsages::default(),
             )
             .expect("validated linear skid DDS");
-            (name.clone(), images.add(image))
+            ((name, use_source), images.add(image))
         })
         .collect();
     let normal_supported = render_device.as_deref().is_some_and(normal_layout_supported);
+    let saved_reflection = saved_reflection.filter(|_| {
+        normal_supported && render_device.as_deref().is_some_and(saved_reflection_layout_supported)
+    });
+    let separate_sampler = render_device.as_deref().is_some_and(normal_sampler_supported);
     let mut normal_maps = BTreeMap::new();
     if normal_supported {
         for (name, dds) in &source.normal_maps {
             match super::texture_upload::image_linear(
-                dds, settings.sampler(true), RenderAssetUsages::default(),
+                dds, source.filters[name].sampler(), RenderAssetUsages::default(),
             ) {
                 Ok(image) => { normal_maps.insert(name.as_str(), images.add(image)); }
                 Err(error) => { warn!("track surface normal {name} unavailable: {error}"); }
@@ -1307,7 +1563,9 @@ pub(crate) fn attach(
                     .clone();
                 // The extension composes albedo explicitly; never tint by mask colors.
                 base.base_color_texture = None;
-                if dynamic_ao.is_some() {
+                let reflective_base = reflective_base_enabled(d.encoded_lighting);
+                let reflection = saved_reflection.as_deref().filter(|map| reflective_base && map.road);
+                if dynamic_ao.is_some() || reflective_base {
                     base.opaque_render_method = bevy::material::OpaqueRendererMethod::Forward;
                 }
                 if let Some(roughness) = roughness {
@@ -1315,17 +1573,23 @@ pub(crate) fn attach(
                     roughness_materials += 1;
                 }
                 if grazing_gain.is_some() { grazing_materials += 1; }
-                let alternate_colour = (d.encoded_lighting.is_some() && infield_lighting.is_some())
-                    .then(|| std::array::from_fn(|index| encoded_infield[d.textures[index].as_str()].clone()));
-                let mut extension = Surface { alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
+                let alternate_colour = authored(d.encoded_lighting)
+                    .then(|| std::array::from_fn(|i| encoded_infield[d.textures[i].as_str()].clone()));
+                // Prefer screen-space contact for authored passes. Keep the
+                // direct volume fallback only if this receiver has no mask.
+                let contact = screen_ao.as_deref().filter(|_| alternate_colour.is_some());
+                let normal_sampler = separate_sampler && normal_map.is_some() && authored(d.encoded_lighting);
+                let mut extension = Surface { normal_sampler, alternate_colour, shared: shared_supported, bindings: SurfaceBindings {
                         normal: normal_map.cloned(),
-                        dynamic_ao_atlas: dynamic_ao.map(|ao| ao.atlas.clone()),
+                        dynamic_ao_atlas: dynamic_ao.filter(|_| contact.is_none()).map(|ao| ao.atlas.clone()),
                         dynamic_ao_volumes: ao_buffer.clone(),
                         infield_light: INFIELD_LIGHT,
+                        saved_reflection: reflection.map(|reflection| reflection.image.clone()),
+                        screen_ao: contact.filter(|mask| mask.road).map(|mask| mask.image.clone()),
                         first: textures[&d.textures[0]].clone(),
                         second: textures[&d.textures[1]].clone(),
                         macro_map: textures[&d.textures[2]].clone(),
-                        skids: skid_textures[&d.textures[3]].clone(),
+                        skids: skid_textures[&(d.textures[3].as_str(), authored(d.encoded_lighting))].clone(),
                         scales: d.scales,
                         sampling: Vec4::new(
                             if settings.surface_view_mip_bias { 1. } else { 0. },
@@ -1336,7 +1600,7 @@ pub(crate) fn attach(
                                     + 2. * f32::from(asphalt_layer(&d.textures[1]))
                             } else { 0. },
                         ),
-                        rgb_filter: Vec4::new(settings.asphalt_filter_strength, grazing_gain.unwrap_or(0.), 0., 0.),
+                        rgb_filter: Vec4::new(settings.asphalt_filter_strength, grazing_gain.unwrap_or(0.), f32::from(reflective_base), 0.),
                         phong: d.phong,
                         phong_light: settings.baseline_specular.map_or(Vec4::ZERO, |p| {
                             Vec4::new(p.colour[0], p.colour[1], p.colour[2], 1.)
@@ -1374,6 +1638,7 @@ pub(crate) fn attach(
                         infield_specular: Vec4::W * d.encoded_lighting.map_or(0., |_| 4.),
                         infield_specular_direction: Vec4::ZERO,
                         infield_fog: Vec4::ZERO,
+                        reflection_scales: reflection.map_or(Vec4::ZERO, |reflection| reflection.scales.extend(0.).extend(0.)),
                 }};
                 if let Some(InfieldLighting::Fixed(light)) = infield_lighting.as_deref() {
                     extension.set_infield_light(*light);
@@ -1421,6 +1686,38 @@ pub(crate) fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wet_bindings_fit_both_fragment_limits() {
+        let mut limits = bevy::render::settings::WgpuLimits {
+            max_samplers_per_shader_stage: 16,
+            max_sampled_textures_per_shader_stage: 24,
+            ..default()
+        };
+        let standard = [5, 5];
+        assert!(fragment_maps_fit(&limits, standard, [7, 5]));
+        assert!(!fragment_maps_fit(&limits, standard, [8, 6]));
+        limits.max_samplers_per_shader_stage = 17;
+        assert!(fragment_maps_fit(&limits, standard, [8, 6]));
+        limits.max_sampled_textures_per_shader_stage = 19;
+        assert!(!fragment_maps_fit(&limits, standard, [5, 5]));
+        assert!(fragment_maps_fit(&limits, standard, [3, 3]));
+    }
+
+    #[test]
+    fn headless_reflective_surfaces_do_not_install_gpu_passes() {
+        let mut app = App::new();
+        let settings = crate::graphics::Settings {
+            preset: crate::graphics::Preset::Enhanced,
+            track_grade: true,
+            reflection_mode: 0,
+            ..default()
+        };
+        let route = Route::new("tracks/example/test/route_0").unwrap();
+        install_reflection(&mut app, Path::new("no-assets-required"), &route, &settings).unwrap();
+        assert!(!app.world().contains_resource::<PlanarReflection>());
+        assert!(!app.world().contains_resource::<crate::ground_ao::ScreenMask>());
+    }
+
     #[test]
     fn specular_diagnostic_eligibility_preserves_off_and_requires_source_track() {
         for layered in [false, true] {
@@ -1552,6 +1849,50 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn purchased_road_filters_follow_track_route_and_land_owners() {
+        use bevy::image::{ImageAddressMode, ImageSampler};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        // Entries are diffuse 1, diffuse 2, macro, skid, then optional normal.
+        // An absent skid uses the macro; an absent macro uses the first layer.
+        for (track, material, anisotropy, clamp_u) in [
+            ("japan/shibuya", "track4/5_varb!0", [4, 4, 2, 6, 2], 0),
+            ("europe/milan", "route/old_tc1", [6, 6, 4, 6, 8], 0),
+            ("usa/detroit", "track4/5_varb!0", [6, 6, 8, 8, 4], 0),
+            ("europe/donington", "land/sideroads", [6, 6, 4, 4, 0], 0),
+            ("europe/donington", "ID8 to 1", [6, 6, 6, 1, 0], 2),
+            ("europe/jarama", "ID5 to 1", [6, 6, 6, 6, 0], 4),
+        ] {
+            let route = Route::new(&format!("tracks/{track}/route_0")).unwrap();
+            let mut source = read_source(&root, &route).unwrap();
+            let land = material.starts_with("land/");
+            if land {
+                let part = read_optional_package(&root, &route, "land.pssg").unwrap();
+                merge(&mut source, part, "land", true);
+            }
+            let d = &source.definitions[material];
+            assert!(d.encoded_lighting.is_some(), "{track} {material}");
+            assert_eq!(d.normal_map.is_some(), anisotropy[4] != 0);
+            for (slot, name) in d.textures.iter().chain(&d.normal_map).enumerate() {
+                assert_eq!(name.starts_with("land/"), land);
+                assert!(!name.starts_with("route/"));
+                let ImageSampler::Descriptor(s) = source.filters[name].sampler() else {
+                    panic!("{track} {name} has no explicit sampler");
+                };
+                assert_eq!(s.anisotropy_clamp, anisotropy[slot], "{track} {name}");
+                let u = if slot < clamp_u {
+                    ImageAddressMode::ClampToEdge
+                } else {
+                    ImageAddressMode::Repeat
+                };
+                assert_eq!(s.address_mode_u, u, "{track} {name}");
+                assert_eq!(s.address_mode_v, ImageAddressMode::Repeat, "{track} {name}");
+            }
+        }
+    }
+
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn purchased_surface_normals_resolve_route_and_track_bases() {
         let root = std::path::PathBuf::from(
             std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"),
@@ -1676,6 +2017,20 @@ mod shared_infield_tests {
         let b = &material.bindings;
         [b.infield_sun, b.infield_back, b.infield_ambient, b.infield_direction,
          b.infield_specular, b.infield_specular_direction, b.infield_fog]
+    }
+
+    #[test]
+    fn reflective_surface_keeps_encoded_maps_at_zero_day_weight() {
+        let mut wet = trial_fixture().extension;
+        wet.alternate_colour = Some(Default::default());
+        let mut dry = wet.clone();
+        wet.bindings.rgb_filter.z = 1.;
+        for weight in [0., 0.5, 1., 0.] {
+            wet.set_infield_light(sample(1., weight));
+            dry.set_infield_light(sample(1., weight));
+            assert_eq!(wet.bindings.infield_direction.w, 1.);
+            assert_eq!(dry.bindings.infield_direction.w, weight);
+        }
     }
 
     #[test]

@@ -1,13 +1,23 @@
-//! Saved decal.fx compositing: texture alpha times vertex alpha, no opaque shadows.
+//! Saved road-marking compositing: texture alpha times vertex alpha, no opaque shadows.
 pub(crate) mod source_light;
 use bevy::prelude::*;
 use grid_formats::pssg::Tree;
 use std::{collections::BTreeSet, error::Error};
 
+pub(crate) fn has_colour_pass(group: &[u8]) -> bool {
+    group == b"decal.fx"
+        || (group == b"decal_reflective.fx"
+            && crate::dev::var("GRID_DIAGNOSTIC_REFLECTIVE_DECALS").as_deref() != Ok("legacy"))
+}
+
 pub(crate) fn materials(tree: &Tree<'_>) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut names = BTreeSet::new();
     for i in 0..tree.nodes.len() {
-        if tree.name(i) == b"SHADERINSTANCE" && tree.string(i, b"shaderGroup")? == b"#decal.fx" {
+        if tree.name(i) != b"SHADERINSTANCE" {
+            continue;
+        }
+        let group = tree.string(i, b"shaderGroup")?;
+        if group.strip_prefix(b"#").is_some_and(has_colour_pass) {
             names.insert(String::from_utf8(tree.string(i, b"id")?.to_vec())?);
         }
     }

@@ -336,8 +336,9 @@ hold state 2 for that long before 3.
 Each record's anchor is the mean of its present nodes' centres (`0x9A5DF0`).
 
 `0x9D1A90` samples each anchor through the deformation grid. A record is smashed (state 2) when the
-anchor moved more than `m_smashLightCluster`, otherwise intact (1). `0x9D1820` then derives per-light
-beam intensities.
+anchor moved more than `m_smashLightCluster`, otherwise intact (1). The separate `0x9D1820`
+computes four wheel-displacement values consumed by the
+[vehicle screen AO fade texture](ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture).
 
 For the Lacetti, four clusters are populated: FL, FR, BL, BR.
 
@@ -425,7 +426,7 @@ Renders and logs are private, under `local/visual-damage/` in the main checkout.
 - The 9AA960 hinge semantics and the original loose-part dynamics. Whether the original's detached
   panels also rock on the road and how its thin shell keeps them off their edges (F565 settles
   them with an AUTHORED rule).
-- `_Cracked` values; light beam/emissive changes (9D1820); mirror-swing path; wiper detachment with the windscreen
+- `_Cracked` values; light beam/emissive changes; mirror-swing path; wiper detachment with the windscreen
   (rule found in F339, not ported); the loose-part detach timer (F339); light pods attached to bumpers
   (`m_attach_light_pod_*`, zero for the Lacetti).
 - The car +1554 exhaust swing gate, read here as zero.

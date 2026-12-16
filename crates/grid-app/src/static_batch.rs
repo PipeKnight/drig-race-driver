@@ -113,6 +113,8 @@ struct Key {
     intact: bool,
     cell: (i32, i32),
     mesh_tag: Option<u32>,
+    // The directional pass specializes by entity, not by colour material.
+    reverse_directional: bool,
 }
 
 pub(crate) struct Part<M: Asset> {
@@ -127,7 +129,10 @@ pub(crate) struct Part<M: Asset> {
 #[allow(clippy::type_complexity)]
 fn merge<M: Material>(
     mut commands: Commands,
-    parts: Query<(Entity, &Name, &Mesh3d, &MeshMaterial3d<M>, &Transform, &Visibility, Option<&MeshTag>), Plain>,
+    parts: Query<(
+        Entity, &Name, &Mesh3d, &MeshMaterial3d<M>, &Transform, &Visibility, Option<&MeshTag>,
+        Has<bevy::pbr::ReverseDirectionalShadowCulling>,
+    ), Plain>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Option<Res<Assets<M>>>,
 ) {
@@ -138,7 +143,7 @@ fn merge<M: Material>(
     let mapped_ornament = std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::MappedMaterial>();
     let mut groups: HashMap<Key, Vec<Part<M>>> = HashMap::new();
     let (mut blended, mut unsupported) = (0, 0);
-    for (entity, name, mesh, material, transform, visibility, tag) in &parts {
+    for (entity, name, mesh, material, transform, visibility, tag, reverse_directional) in &parts {
         let name = name.as_str();
         if name.starts_with(PIECE) || *visibility != Visibility::Inherited {
             continue;
@@ -188,6 +193,7 @@ fn merge<M: Material>(
                 intact,
                 cell,
                 mesh_tag: tag.map(|tag| tag.0),
+                reverse_directional,
             })
             .or_default()
             .push(Part {
@@ -234,6 +240,7 @@ fn merge<M: Material>(
                                 layout: key.layout.clone(),
                                 intact: false,
                                 mesh_tag: key.mesh_tag,
+                                reverse_directional: key.reverse_directional,
                                 cell: (key.cell.0.div_euclid(COARSE), key.cell.1.div_euclid(COARSE)),
                             })
                             .or_default()
@@ -273,6 +280,9 @@ fn merge<M: Material>(
                     bounds,
                     NoAutoAabb,
                 ));
+                if key.reverse_directional {
+                    batch.insert(bevy::pbr::ReverseDirectionalShadowCulling);
+                }
                 if let Some(tag) = key.mesh_tag {
                     batch.insert(MeshTag(tag));
                 }
@@ -492,6 +502,75 @@ mod tests {
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
             .with_inserted_indices(Indices::U16(vec![0, 2, 1]))
+    }
+
+    #[test]
+    fn directional_winding_survives_fine_coarse_and_intact_batches() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        // Mirror the requirement normally installed by VisibilityPlugin.
+        world.register_required_components::<Mesh3d, Visibility>();
+        let mut sources = Vec::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = meshes.add(triangle());
+        let mut materials = Assets::<StandardMaterial>::default();
+        let material = materials.add(StandardMaterial::default());
+        world.insert_resource(meshes);
+        world.insert_resource(materials);
+        // Same colour material, but the sun sees opposite faces. The second
+        // pair is split across fine cells and only joins in the coarse pass.
+        let size = cell_metres();
+        for (tag, cells, name) in [(1, [0., 0.], "wall"), (2, [1., 2.], "wall"), (3, [0., 0.], INTACT)] {
+            for reverse in [false, true] {
+                for x in cells {
+                    let mut e = world.spawn((
+                        Name::new(name), SourcePart("wall".into()), Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material.clone()), MeshTag(tag),
+                        Transform::from_xyz((x + 0.25) * size, 0., 0.),
+                    ));
+                    if reverse {
+                        e.insert(bevy::pbr::ReverseDirectionalShadowCulling);
+                        if tag == 3 {
+                            sources.push(e.id());
+                        }
+                    }
+                }
+            }
+        }
+        world.run_system_once(merge::<StandardMaterial>).unwrap();
+        let mut groups = world.query::<(&Batch, &MeshTag, Has<bevy::pbr::ReverseDirectionalShadowCulling>)>()
+            .iter(&world)
+            .map(|(batch, tag, reverse)| (tag.0, reverse, batch.indices.len()))
+            .collect::<Vec<_>>();
+        groups.sort_unstable();
+        assert_eq!(groups, [
+            (1, false, 6), (1, true, 6), (2, false, 6), (2, true, 6), (3, false, 6), (3, true, 6),
+        ]);
+        // Break one prop, then the second, and restart both. Neither the
+        // draw ranges nor the visibility of the other winding should change.
+        for hidden in [1, 2, 0] {
+            for (i, &e) in sources.iter().enumerate() {
+                world.entity_mut(e).insert(if i < hidden { Visibility::Hidden } else { Visibility::Inherited });
+            }
+            world.run_system_once(refresh).unwrap();
+            let mut query = world.query_filtered::<
+                (&MeshTag, &Mesh3d, &Visibility, Has<bevy::pbr::ReverseDirectionalShadowCulling>), With<Batch>,
+            >();
+            let mut checked = 0;
+            for (tag, mesh, visibility, reverse) in query.iter(&world) {
+                if tag.0 != 3 {
+                    continue;
+                }
+                checked += 1;
+                let expected = if reverse { 6 - hidden * 3 } else { 6 };
+                assert_eq!(*visibility == Visibility::Hidden, expected == 0);
+                if expected > 0 {
+                    let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+                    assert_eq!(mesh.indices().unwrap().len(), expected);
+                }
+            }
+            assert_eq!(checked, 2);
+        }
     }
 
     #[test]
