@@ -202,6 +202,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
+| [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 | [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
 | [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 | [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
@@ -260,8 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1495](log/F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
 | [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 | [F1493](log/F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
-| [F1492](log/F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
-| [F1491](log/F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

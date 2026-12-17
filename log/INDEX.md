@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1552](F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
+| [F1551](F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 | [F1550](F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
 | [F1549](F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 | [F1548](F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |

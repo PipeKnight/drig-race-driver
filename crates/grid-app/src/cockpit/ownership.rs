@@ -196,10 +196,10 @@ fn resize_mask(
     {
         *image = Image::new_target_texture(width, width, TextureFormat::Rgba8Unorm, None);
     }
-    if images.get(&MASK).is_some_and(|mask| mask.size() != size) {
-        if let Some(mut mask) = images.get_mut(&MASK) {
-            *mask = Image::new_target_texture(size.x, size.y, FORMAT, None);
-        }
+    if images.get(&MASK).is_some_and(|mask| mask.size() != size)
+        && let Some(mut mask) = images.get_mut(&MASK)
+    {
+        *mask = Image::new_target_texture(size.x, size.y, FORMAT, None);
     }
 }
 
@@ -228,14 +228,23 @@ struct Draw {
     skin: Option<MainEntity>,
 }
 
+type ViewerQuery = Query<'static, 'static, (Entity, &'static GlobalTransform, &'static VisibleEntities), With<crate::ViewerCamera>>;
+type OwnerQuery = Query<
+    'static,
+    'static,
+    (Entity, &'static Mesh3d, &'static GlobalTransform, &'static OpaqueOwner, Has<SkinnedMesh>),
+>;
+type ExteriorQuery =
+    Query<'static, 'static, (&'static Mesh3d, &'static GlobalTransform, Option<&'static Aabb>), With<ExteriorCaster>>;
+
 #[expect(clippy::too_many_arguments)] // The fit uses the same live mesh transforms as the depth draws.
 fn extract(
     cameras: Extract<Option<Res<crate::camera::Cameras>>>,
     replay: Extract<Option<Res<crate::replay::Replay>>>,
-    viewer: Extract<Query<(Entity, &GlobalTransform, &VisibleEntities), With<crate::ViewerCamera>>>,
-    owners: Extract<Query<(Entity, &Mesh3d, &GlobalTransform, &OpaqueOwner, Has<SkinnedMesh>)>>,
+    viewer: Extract<ViewerQuery>,
+    owners: Extract<OwnerQuery>,
     casters: Extract<Option<Res<crate::shadow_layout::CarCasters>>>,
-    exterior: Extract<Query<(&Mesh3d, &GlobalTransform, Option<&Aabb>), With<ExteriorCaster>>>,
+    exterior: Extract<ExteriorQuery>,
     suns: Extract<Query<&GlobalTransform, With<crate::source_light_trial::SourceSun>>>,
     mut coverage: ResMut<Coverage>,
 ) {
@@ -425,7 +434,6 @@ impl SpecializedMeshPipeline for Pipeline {
                         }).collect(),
                     },
                 ],
-                ..default()
             },
             depth_stencil: matches!(pass, Pass::Shell | Pass::Cabin).then_some(DepthStencilState {
                 format: TextureFormat::Depth32Float,
