@@ -1,6 +1,7 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
+mod thin_parts;
 
 use std::{io, path::Path};
 
@@ -141,6 +142,7 @@ struct EffectUniform {
     rotation: Vec4,
     tone_threshold: Vec4,
     motion: Vec4,
+    thin_parts: [Vec4; 3],
 }
 
 impl EffectUniform {
@@ -195,6 +197,7 @@ impl From<RaceEffect> for EffectUniform {
                 0.,
             ),
             motion: Vec4::new(effect.motion_partition, effect.motion_blur_length, 0., 0.),
+            thin_parts: thin_parts::EMPTY,
         }
     }
 }
@@ -288,6 +291,7 @@ pub(super) struct StaticTimeline {
 fn set_effect(
     mut commands: Commands,
     views: Query<(Entity, &TrackGrade, Option<&EffectUniform>)>,
+    parts: thin_parts::PlayerParts,
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
@@ -353,6 +357,11 @@ fn set_effect(
             effect.bloom_amount = 0.;
         }
         let mut value = EffectUniform::from(effect);
+        if cameras.as_deref().is_some_and(crate::camera::Cameras::shows_rear_wing)
+            && !replay.as_ref().is_some_and(|r| r.session.is_some())
+        {
+            value.thin_parts = parts.bounds(view);
+        }
         value.rotation.w = scale;
         value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
         value.motion.z = effects.swig_motion_scale.unwrap_or(0.);

@@ -13,6 +13,7 @@ struct RaceEffect {
     rotation: vec4<f32>,     // cos, sin, transition, timeline luminance scale
     tone_threshold: vec4<f32>, // luminance threshold, prepared scale, enabled, no blur
     motion: vec4<f32>,       // alpha partition, extent in pixels, shutter, reserved
+    thin_parts: array<vec4<f32>, 3>, // rear wing and two mirrors in viewport UV
 }
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var extra: texture_2d<f32>;
@@ -273,6 +274,42 @@ fn merge_uv(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {
     return uv + 0.5 / vec2<f32>(size);
 }
 
+fn in_part(uv: vec2<f32>, bounds: vec4<f32>, pad: vec2<f32>) -> bool {
+    return all(uv >= bounds.xy - pad) && all(uv <= bounds.zw + pad);
+}
+
+// A one-sample step crawls as it crosses pixel centres. Share colour on
+// both sides of each high-contrast edge before SMAA. The same pair gets
+// the same weight from either side, retaining the energy of narrow glints.
+fn edge_weight(delta: vec3<f32>) -> f32 {
+    return 0.235 * smoothstep(0.004, 0.035, abs(dot(delta, LUMA)));
+}
+
+fn scene_texel(pixel_uv: vec2<f32>) -> vec4<f32> {
+    let size = textureDimensions(src);
+    let uv = merge_uv(pixel_uv, size);
+    let c = textureSampleLevel(src, linear_sampler, uv, 0.0);
+    let step = 1.0 / vec2<f32>(size);
+    let pad = 1.5 * step;
+    if !(in_part(uv, fx.thin_parts[0], pad) || in_part(uv, fx.thin_parts[1], pad) ||
+         in_part(uv, fx.thin_parts[2], pad)) {
+        return c;
+    }
+    let dx = vec2(step.x, 0.0);
+    let dy = vec2(0.0, step.y);
+    let l = textureSampleLevel(src, linear_sampler, uv - dx, 0.0).rgb;
+    let r = textureSampleLevel(src, linear_sampler, uv + dx, 0.0).rgb;
+    let t = textureSampleLevel(src, linear_sampler, uv - dy, 0.0).rgb;
+    let b = textureSampleLevel(src, linear_sampler, uv + dy, 0.0).rgb;
+    let dl = l - c.rgb;
+    let dr = r - c.rgb;
+    let dt = t - c.rgb;
+    let db = b - c.rgb;
+    let change = dl * edge_weight(dl) + dr * edge_weight(dr)
+               + dt * edge_weight(dt) + db * edge_weight(db);
+    return vec4(c.rgb + change, c.a);
+}
+
 // Keep the verified G620 NoBlur fragment intact. Sharing the grade with
 // CheapFinalMerge changed the final RGB8 values.
 @fragment
@@ -280,7 +317,7 @@ fn final_merge(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // The source quad supplies (pixel + 0.4) / output size. Each input
     // then adds half a texel measured in its own texture dimensions.
     let pixel_uv = input.uv - 0.1 * fwidth(input.uv);
-    let texel = textureSampleLevel(src, linear_sampler, merge_uv(pixel_uv, textureDimensions(src)), 0.0);
+    let texel = scene_texel(pixel_uv);
     let soft = textureSampleLevel(extra, linear_sampler, merge_uv(pixel_uv, textureDimensions(extra)), 0.0).rgb;
     let bloom = textureSampleLevel(history, linear_sampler, merge_uv(pixel_uv, textureDimensions(history)), 0.0).rgb;
     let scene_rgb = to_display(texel.rgb);
@@ -320,7 +357,7 @@ fn final_merge(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 fn cheap_final_merge(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let pixel_uv = input.uv - 0.1 * fwidth(input.uv);
     // Swig has already exposed and stored these display codes.
-    let texel = textureSampleLevel(src, linear_sampler, merge_uv(pixel_uv, textureDimensions(src)), 0.0);
+    let texel = scene_texel(pixel_uv);
     return grade_merge(pixel_uv, texel.rgb * fx.mix_amounts.x, texel.a, false);
 }
 

@@ -572,7 +572,7 @@ The part's own material then has no specular (reflectance 0, metallic 0, no clea
 - The cube faces (dump) have the sky up and the ground down, and match the scene.
 - Not checked yet: cracked and smashed glass in a frame, opponents' cars, the cockpit mirror, replays, the phone.
 
-### 4.4 The static map, the default (F801)
+### 4.4 Static car reflections (F801 and later)
 
 Backlog row 100's complaint (matte paint that reflects nothing) was the port's default `off`: the original always reflects something, the dynamic cube or, at its low setting, the track's static map.
 
@@ -582,13 +582,14 @@ Backlog row 100's complaint (matte paint that reflects nothing) was the port's d
 - `_TEnvironmentMap` (0x602FE0) then binds +0x3F20 when `faces` is 0, so every car samples the static map with the same car programs and constants as the dynamic cube.
 - Data [O]: every race track saves a `static_env_map` node, in both land.pssg and tracksplit.pssg at the same world position (all 15 track folders; the test below prints them). For example Donington (290, 0, 183) and Washington (−330, 46, −635); Spa's is at the world origin (0, 0, 0). The frontend garages save one too.
 
-**The port** (`car_reflections::Level::Static`, `car_reflections::static_origin`):
-- The default level. It reads the node from land.pssg, else tracksplit.pssg, and adds one cube at its translation to the water's probe capture (`water_probe::install` is additive): the same capture, the same 128 texels, grey clear, far 2000 m, water hidden, drawn once under the pipeline warm-up's cover. The car overlays (4.2) sample it through `car_reflection_overlay::Environment`, which the dynamic levels fill with their cube instead.
+**Current port policy** (`car_reflections::Level::Static`, AUTHORED)
+- macOS, Android and integrated GPUs default to a static map. A baked grandstand would follow a car into an open field. Capture only the scene sky dome with its cloud texture and lighting at load time. The material still evaluates its sun highlight separately. Time-of-day changes after loading are not reflected in this frozen sky.
+- The six 128×128 faces share the water capture schedule. Their cameras see only the vehicle sky layer at the dome origin. Only upward rays are copied. The lower hemisphere and a two-texel margin above the horizon keep the neutral fill so painted landscape at the bottom of the dome stays out. Cars, trees, water and circuit geometry stay out. Dynamic reflection levels retain their moving cameras.
+- Fixed scenery keeps its own map at the route's `static_env_map` node. The extra sky cube costs six sky views during warm-up and no new capture passes during the race. Shadow cascades are independent.
 - Used where the water's probes are: track scenes with the source land drawn, not collision views. The opt-in local probe (`--reflections probe`) and the paint pilot (`--paint-environment`) replace it; a dynamic level with the probe is still an error.
 - The test `every_track_saves_its_static_env_map` (ignored, needs `GRID_GAME_ROOT`) reads every track's node.
-- Cost: one cube drawn once at load (six more views for the warm-up's frames) and the overlay draws of the reflecting parts each frame.
 
-AUTHORED: the cars on the grid are in the static map (they are in the scene while the probes draw); the frontend garages keep no environment (the menu scenes are not track scenes).
+The frontend garages keep their existing environment policy.
 
 ### 4.5 Owner's rule: dynamic on a discrete GPU (7 December 2026), measured and held
 
