@@ -24,7 +24,7 @@
 //!
 //! [`LapEstimator`] is the same object's lap estimator of a circuit race
 //! (0x67FFB0; docs/RACE_RULES_RESEARCH.md section 1).
-use crate::ai_pacing::Mt;
+use crate::series::Mt;
 
 /// One `difficulty` row of `database.bin` [D].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,7 +337,8 @@ pub struct LapEstimator {
     pub period: u32,
     /// `performance_variance` of the difficulty row (+0x18).
     pub performance_variance: f32,
-    /// The generator (MT19937, 0xA683B0). AUTHORED: seeded per race by the
+    /// The generator (MT19937 with the Knuth seeder 0xA68440 at 0x67D621,
+    /// draws 0xA683B0). AUTHORED: seeded per race by the
     /// caller; the original seeds it from the clock × 1000.
     rng: Mt,
 }
@@ -374,12 +375,12 @@ impl LapEstimator {
         let half = self.performance_variance * 0.5;
         let upper = (1. - (skill - half)).clamp(0., 1.);
         let lower = (1. - (half + skill)).clamp(0., 1.);
-        self.rng.uniform(lower, upper)
+        self.rng.float(lower, upper)
     }
 
     /// A lap without a time to go by: base + base × U(0, variance).
     fn fresh_lap(&mut self) -> i64 {
-        let u = self.rng.uniform(0., self.performance_variance);
+        let u = self.rng.float(0., self.performance_variance);
         self.base.wrapping_add(scale(self.base, f64::from(u)))
     }
 
@@ -437,7 +438,7 @@ impl LapEstimator {
                     let twice = scale(self.sectors[i], 2.);
                     split = p.split(i);
                     if split > twice {
-                        let u = self.rng.uniform(0.5, 1.);
+                        let u = self.rng.float(0.5, 1.);
                         split = scale(twice, f64::from(u));
                     }
                 }

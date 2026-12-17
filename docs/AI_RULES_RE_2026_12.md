@@ -241,8 +241,23 @@ mapping and the re-choice timing stay open (row 266).
   constant.
 - Ported (row 356 a): `Line::next_corner_curvature` over the track view's 32-link window. A brake
   line outside the window gives 0. The link length at the offset is the exact length between the
-  two offset points [I: link+0x1C taken as its derivative]. The port always finds a next brake
-  line, so the null case does not arise.
+  two offset points [I: link+0x1C taken as its derivative].
+- The null case (row 367) [O]: next_brake_line 0x7923F0 clears +0x74/+0x78, then walks the window
+  links from the current index view+0x18 to the count view+0xC (the 0x7A4990 ring) and asks
+  ClassBrakeLines 0x78E820 for each link's line. +0x74 is the first non-null answer; with none it
+  stays null. 0x78E820 returns null unless the class's data for the line passes its validity
+  vfunc, so a line the class does not brake for is never the next line. The window slides through
+  link_neighbour 0x793DF0, which has no successor at an open route's end
+  (AI_AVOID_RECOVERY_RESEARCH.md §3.4.1), so the search never wraps from the finish to the start
+  of a point-to-point layout and never looks past the window's 32 links. With +0x74 null,
+  corner_speed_ratio 0x792C80 returns early (the request keeps the reset record: no brake line)
+  and 0x792580 gives 0.
+- Ported (row 367): `next_brake_line(line, brake_lines, segment, arc)` returns `None` when no
+  line with valid class data is a to-gate of the car's window (`Line::window_ahead`: from the car's
+  own link to the window's end, stopping at an open line's end). The speed path then writes no
+  brake line (no target, no braking, no drift record, mistake key -1) and the drift path takes
+  curvature 0 (+drift_position). The port's former fallback to the nearest invalid line is gone,
+  as 0x78E820 never returns one.
 
 ### 4.2 The test reads the previous tick's request [O]: the port matches
 
@@ -303,6 +318,19 @@ mapping and the re-choice timing stay open (row 266).
 - Ported (row 356 c): `AiDriver` draws from a `series::Mt` (`Mt::float`, 0xA683B0) seeded with
   `mix_seed(seed)`. The race start's end speed, merge and lane draws call `float(lo, hi)` directly.
   Which other port draws match the original's call arguments was not checked.
+- The choreographer's RNG (row 366) [O]: the choreographer ctor 0x407C90 reads the clock
+  (timer_now 0xA6BBF0) and builds its own RNG object at this+0x20 through rng_ctor_seeded
+  0x7785E0, which seeds the MT at object+4 with series_Mt 0xA68440 and sets vtable 0xD0BD54
+  (0x7785C0 is the same ctor with the fixed seed 0x12345678 and no direct callers). The conveyor
+  ctor 0x403FA0 keeps the pointer at +8. Every choreographer draw goes through that object: the
+  integer draw 0x778610 (twin 0x778640, `lo + genrand % (hi − lo + 1)`) for the conveyor
+  (0x403F2B, 0x403F43), blow_tyre (0x404287) and the events (0x405B34, also 0x40654D, 0x40799E,
+  0x4079BB), and float 0xA683B0 for the sleep distance (0x402815) and the event and trigger draws
+  (0x4020F7, 0x4021F8, 0x402AE8, 0x405388, 0x4053FB, 0x40569D, 0x405846, 0x405AFC, 0x4065D7). It
+  is not the game's global instance.
+- Ported (row 366): `ai_pacing::Field` draws from `series::Mt` (the 0xA68440 seeder) with the new
+  `Mt::int` (0x778610); the reference-init copy `ai_pacing::Mt` is gone. The seed stays the
+  caller's (the original's is clock-based, owner decision of 2026-12-12).
 
 ### 4.6 A drift car wedged against a wall (Q9)
 

@@ -334,6 +334,19 @@ impl Mt {
     pub fn range(&mut self, lo: u32, hi: u32) -> u32 {
         lo + self.next_u32() % (hi - lo)
     }
+
+    /// 0x778610 (and its twin 0x778640), the choreographer's integer draw:
+    /// `lo + genrand() % (hi - lo + 1)`, both bounds inclusive, in 32-bit
+    /// wrapping unsigned arithmetic; when the span wraps to 0 it returns `hi`
+    /// without drawing.
+    pub fn int(&mut self, lo: i64, hi: i64) -> i64 {
+        let (lo, hi) = (lo as u32, hi as u32);
+        let span = hi.wrapping_sub(lo).wrapping_add(1);
+        if span == 0 {
+            return i64::from(hi as i32);
+        }
+        i64::from(lo.wrapping_add(self.next_u32() % span) as i32)
+    }
 }
 
 /// One car of the field: model, `vehicle_livery.file_string` (e.g. `bmw_02`)

@@ -394,6 +394,21 @@ impl Line {
         }
     }
 
+    /// The position `k` of gate `j` as a to-gate in the window of `segment`
+    /// (`window_link(segment, k)` ends at `j`), counted from the car's own
+    /// link (`k` 1) to the window's end; `None` for gates behind the car,
+    /// past the window or past an open road's end. These are the links the
+    /// next-brake-line search 0x7923F0 walks: view +0x18 to the count +0xC.
+    fn window_ahead(&self, segment: usize, j: usize) -> Option<usize> {
+        let n = self.points.len();
+        let k = if self.open {
+            j.checked_sub(segment)?
+        } else {
+            (j % n + n - segment % n) % n
+        };
+        (1..VIEW_WINDOW.min(n)).contains(&k).then_some(k)
+    }
+
     /// Length of link `i` -> `j` at lateral offset `offset` from the racing
     /// line (the original's `link+0x18 + offset * link+0x1C` [I: taken as
     /// the exact length between the two offset points]).
@@ -416,8 +431,7 @@ impl Line {
     ///   summed link's to-gate, kappa = acos(a.b) / sum, negated when
     ///   (-a.z, 0, a.x).b > 0 (the line turns toward decreasing heading).
     fn next_corner_curvature(&self, segment: usize, brake: usize, offset: f32) -> f32 {
-        const WINDOW: usize = 32;
-        let links: Vec<(usize, usize)> = (0..WINDOW.min(self.points.len()))
+        let links: Vec<(usize, usize)> = (0..VIEW_WINDOW.min(self.points.len()))
             .filter_map(|k| self.window_link(segment, k))
             .collect();
         let Some(first) = links.iter().position(|&(_, j)| j == brake) else {
@@ -469,9 +483,8 @@ impl Line {
         p: [f32; 3],
         figure_of_eight: bool,
     ) -> Option<(f32, f32)> {
-        const WINDOW: usize = 32;
         let mut best: Option<(f32, usize, usize)> = None;
-        for k in 0..WINDOW.min(self.points.len()) {
+        for k in 0..VIEW_WINDOW.min(self.points.len()) {
             let Some((i, j)) = self.window_link(segment, k) else {
                 continue;
             };
@@ -2560,6 +2573,17 @@ const DRIFT_SCORES: [u8; 3] = [2, 12, 13];
 /// The next corner's curvature sums whole links from the brake line's until
 /// at least 20 m (0xCAFBD8, in 0x792580 `next_corner_curvature`).
 const NEXT_CORNER_DISTANCE: f32 = 20.;
+/// Links in the track view's window (view +4 capacity 32, 0x7A4990 ring).
+const VIEW_WINDOW: usize = 32;
+/// The request's line record after the per-tick reset (0x783490: speeds and
+/// distance 0), what the speed path reads when no brake line is in the view.
+const NO_BRAKE_LINE: ai::BrakeData = ai::BrakeData {
+    min_speed: 0.,
+    max_speed: 0.,
+    drift_speed: 0.,
+    distance_modifier: 0.,
+    hold_time: -1.,
+};
 
 /// Per-car inputs from the race manager (choreographer, ctx+0x38 =
 /// drv+0x3150): corner-speed scale A (+0x3154) and floor B (+0x3158), the
@@ -4518,9 +4542,16 @@ impl AiDriver {
         let heading_error = dot2(to_target, right).atan2(dot2(to_target, forward));
 
         // Next brake line ahead and its corner speed (0x792C80) with the
-        // race manager's scale A and floor B.
-        let (id, distance) = next_brake_line(data, arc);
-        let line = data.brake_lines[id].1;
+        // race manager's scale A and floor B. With no line in the view's
+        // window (view +0x74 null, past an open road's last line) 0x792C80
+        // returns early: the request keeps the per-tick reset record (key -1,
+        // speeds and distance 0), so nothing brakes for a line.
+        let next = next_brake_line(&data.line, &data.brake_lines, segment, arc);
+        let id = next.map(|(id, _)| id);
+        let (distance, line) = match next {
+            Some((id, distance)) => (distance, data.brake_lines[id].1),
+            None => (0., NO_BRAKE_LINE),
+        };
         // Off the optimal line the factor is tgNonOptimalSpeedFactor.
         let factor = if self.racing_line != RacingLine::Optimal {
             p.tg_non_optimal_speed_factor
@@ -4549,9 +4580,9 @@ impl AiDriver {
                 } else {
                     line.max_speed
                 },
-                distance - d.brake_line_advance > 0.,
+                next.is_some() && distance - d.brake_line_advance > 0.,
             ),
-            _ => (distance, line_target, true),
+            _ => (distance, line_target, next.is_some()),
         };
         // Request +0x1C/+0x28 as the next drift test reads them. The common
         // setup resets the record every tick (0x783490: key +0x34 = -1,
@@ -4561,14 +4592,15 @@ impl AiDriver {
         // positive brake data) and skips an invalid one.
         self.drift.line = drift_request_line(line_valid, distance, &line);
 
-        // Mistake slot update (0x787620), after the behaviour drive.
+        // Mistake slot update (0x787620), after the behaviour drive; it keys
+        // on the next line's id, -1 (`None`) with no line in the view.
         self.mistake_update(id, dt, &mut request.grip);
 
         // Brake-line state (0x7929D0 timer, 0x7886C0).
         if let Some(passed) = &mut self.lines.passed {
             passed.3 += dt;
         }
-        let request_line = line_valid.then_some(id);
+        let request_line = id.filter(|_| line_valid);
         if self.lines.request != request_line {
             if let Some(active) = self.lines.active {
                 self.lines.passed = Some((active, self.lines.target, self.lines.hold, 0.));
@@ -4608,12 +4640,12 @@ impl AiDriver {
                 _ => trigger,
             };
             if distance <= trigger {
-                if self.lines.active != Some(id) {
+                if self.lines.active != request_line {
                     self.activate_mistake(&[BRAKE_LATE, BRAKE_EARLY]);
                 }
-                self.lines.active = Some(id);
+                self.lines.active = request_line;
             }
-            if self.lines.active == Some(id) {
+            if self.lines.active == request_line {
                 // 0x7886C0 measures the ratio against the coasting distance
                 // (the cruise tables), not the braking distance b: with the
                 // coasting distance far beyond d the ratio sits just under 1
@@ -4641,7 +4673,7 @@ impl AiDriver {
             _ => line_brake,
         };
         // brake_spin activates while braking for a line with 8..12 m/s excess (0x77A110).
-        if self.lines.active == Some(id) {
+        if request_line.is_some() && self.lines.active == request_line {
             let excess = speed - line_target;
             if BRAKE_SPIN_EXCESS[0] < excess && excess < BRAKE_SPIN_EXCESS[1] {
                 self.activate_mistake(&[BRAKE_SPIN]);
@@ -4889,21 +4921,35 @@ impl AiDriver {
     }
 }
 
-/// The next brake line ahead of arc `arc`: (id, distance along the line).
-/// The track view's next line (0x7923F0) is the first link ahead whose line
-/// has valid data for the class (0x78E820), so lines a class does not brake
-/// for are passed over. A class with no valid line keeps the nearest one.
-fn next_brake_line(data: &AiData, arc: f32) -> (usize, f32) {
-    let ahead = |valid: bool| {
-        data.brake_lines
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, b))| !valid || brake_data_valid(b))
-            .map(|(i, &(s, _))| (i, (s - arc).rem_euclid(data.line.length)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+/// The next brake line ahead of the car on link `segment` at arc `arc`:
+/// (id, distance along the line), or `None` when the track view's window has
+/// none. The original's search (0x7923F0) walks only the view's link window
+/// from the car's own link to its end and leaves view +0x74 null when no
+/// link there has a line; the window slides with the link neighbour 0x793DF0,
+/// which has no successor at an open road's end, so on a point-to-point
+/// layout nothing past the finish is searched and nothing wraps to the start.
+/// A link's line counts only when its data is valid for the class (0x78E820
+/// returns null otherwise), so lines a class does not brake for are passed
+/// over. A null +0x74 gives no brake line in the request (0x792C80 returns
+/// early) and a next-corner curvature of 0 (0x792580).
+fn next_brake_line(
+    line: &Line,
+    brake_lines: &[(f32, ai::BrakeData)],
+    segment: usize,
+    arc: f32,
+) -> Option<(usize, f32)> {
+    let (_, id, s) = brake_lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, b))| brake_data_valid(b))
+        .filter_map(|(i, &(s, _))| Some((line.window_ahead(segment, line.index_at(s))?, i, s)))
+        .min_by_key(|&(k, _, _)| k)?;
+    let distance = if line.open {
+        s - arc
+    } else {
+        (s - arc).rem_euclid(line.length)
     };
-    // Not empty: `track_lines` refuses a track without brake lines.
-    ahead(true).or_else(|| ahead(false)).expect("brake lines")
+    Some((id, distance))
 }
 
 /// 0x7A3160: brake data is valid when its maximum and minimum speeds and its
@@ -5127,12 +5173,14 @@ impl AiDriver {
         match self.drift.state {
             1 => {
                 // Toward the side of the next corner (view +0x84, 0x792580),
-                // +drift_position when it is 0. The port always finds a next
-                // brake line (view +0x74 is never null here).
-                let (id, _) = next_brake_line(data, arc);
-                let brake = data.line.index_at(data.brake_lines[id].0);
+                // +drift_position when it is 0, as it is with no brake line in
+                // the view's window (view +0x74 null).
                 let segment = self.segment.unwrap_or(0);
-                let next_corner = data.line.next_corner_curvature(segment, brake, self.offset);
+                let next_corner = next_brake_line(&data.line, &data.brake_lines, segment, arc)
+                    .map_or(0., |(id, _)| {
+                        let brake = data.line.index_at(data.brake_lines[id].0);
+                        data.line.next_corner_curvature(segment, brake, self.offset)
+                    });
                 request.desired_offset = if next_corner < 0. {
                     -d.position
                 } else {
@@ -5360,16 +5408,17 @@ impl AiDriver {
     /// in shipped data); timers; then the grip overrides of the active type.
     /// A failed wheel keeps its grip outside lost_control: the 0.1 cut is
     /// only lost_control's (0x776AB0), retire drives on normal grips.
-    fn mistake_update(&mut self, line: usize, dt: f32, grip: &mut [f32; 4]) {
+    fn mistake_update(&mut self, line: Option<usize>, dt: f32, grip: &mut [f32; 4]) {
         let f = self.parameters.faults.clone();
-        if self.mistake.line != Some(line) {
-            self.mistake.line = Some(line);
+        if self.mistake.line != line {
+            self.mistake.line = line;
             if matches!(self.mistake.active, Some((k, _)) if k != BRAKE_SPIN && k != POWEROUT_SPIN)
             {
                 self.mistake.active = None;
             }
             // req+0xB4 = generateMistakes unless race_finished fired.
             if f.generate
+                && line.is_some()
                 && self.racing_state == RacingState::Racing
                 && self.mistake.pending.is_none()
             {
@@ -5468,6 +5517,71 @@ fn retire_left(heading_error: f32, speed: f32, offset: f32, [left, right]: [f32;
 
 #[cfg(test)]
 mod tests {
+    /// A straight line of `n` gates 10 m apart with brake lines on `gates`
+    /// (the last of them with data invalid for the class when `invalid`).
+    fn brake_line_fixture(
+        n: usize,
+        open: bool,
+        gates: &[usize],
+        invalid: Option<usize>,
+    ) -> (super::Line, Vec<(f32, super::ai::BrakeData)>) {
+        let points = (0..n).map(|i| [0., 0., 10. * i as f32]).collect();
+        let line = super::Line::test_polyline(points, open);
+        let valid = super::ai::BrakeData {
+            min_speed: 10.,
+            max_speed: 20.,
+            drift_speed: 0.,
+            distance_modifier: 1.,
+            hold_time: -1.,
+        };
+        let lines = gates
+            .iter()
+            .map(|&g| {
+                let data = if invalid == Some(g) {
+                    super::ai::BrakeData { min_speed: 0., max_speed: 0., ..valid }
+                } else {
+                    valid
+                };
+                (line.start[g], data)
+            })
+            .collect();
+        (line, lines)
+    }
+
+    #[test]
+    fn next_brake_line_does_not_wrap_past_an_open_road_end() {
+        // 0x7923F0 searches only the view's window, which stops at an open
+        // road's last gate: past the last line there is none (view +0x74
+        // null), not the first line again.
+        let (line, lines) = brake_line_fixture(20, true, &[3, 12], None);
+        assert_eq!(super::next_brake_line(&line, &lines, 5, 55.), Some((1, 65.)));
+        assert_eq!(super::next_brake_line(&line, &lines, 13, 135.), None);
+        // A closed lap wraps within the window (the straight fixture's
+        // closing link 19 -> 0 is 190 m long, so the lap is 380 m).
+        let (line, lines) = brake_line_fixture(20, false, &[3, 12], None);
+        assert_eq!(super::next_brake_line(&line, &lines, 13, 135.), Some((0, 30. - 135. + 380.)));
+    }
+
+    #[test]
+    fn next_brake_line_searches_only_the_view_window() {
+        // The window holds 32 links; the car's own link is the first, so a
+        // line 31 links ahead is the last one found.
+        let (line, lines) = brake_line_fixture(100, false, &[40], None);
+        assert_eq!(super::next_brake_line(&line, &lines, 9, 95.).map(|l| l.0), Some(0));
+        assert_eq!(super::next_brake_line(&line, &lines, 8, 85.), None);
+        // The gate just passed is behind the car.
+        assert_eq!(super::next_brake_line(&line, &lines, 40, 405.), None);
+    }
+
+    #[test]
+    fn next_brake_line_passes_over_lines_invalid_for_the_class() {
+        // 0x78E820 returns null for a line whose class data is invalid.
+        let (line, lines) = brake_line_fixture(40, false, &[5, 9], Some(5));
+        assert_eq!(super::next_brake_line(&line, &lines, 2, 25.), Some((1, 65.)));
+        let (line, lines) = brake_line_fixture(40, true, &[5], Some(5));
+        assert_eq!(super::next_brake_line(&line, &lines, 2, 25.), None);
+    }
+
     /// A closed polygon of `n` 10.5 m links whose heading turns by `turn`
     /// radians at every gate, with each gate's normal perpendicular to its
     /// outgoing link ((-d.z, 0, d.x), the left->right gate normal).
@@ -5876,7 +5990,7 @@ mod tests {
             (0.2, 0.4, 0.2)
         );
         let mut grip = [1.; 4];
-        d.mistake_update(0, 0.016, &mut grip);
+        d.mistake_update(Some(0), 0.016, &mut grip);
         // Only the armed type activates, and only at its own condition.
         d.arm_mistake(BRAKE_SPIN, 60.);
         d.activate_mistake(&[BRAKE_LOCK]);
@@ -5885,16 +5999,16 @@ mod tests {
         assert_eq!(d.mistake(), (None, Some(BRAKE_SPIN)));
         // Spins: 3 s, survive a new brake line, rear grip 0.2.
         let mut grip = [1.; 4];
-        d.mistake_update(1, 2.9, &mut grip);
+        d.mistake_update(Some(1), 2.9, &mut grip);
         assert_eq!(grip, [0.2, 0.2, 1., 1.]);
         assert_eq!(d.mistake().1, Some(BRAKE_SPIN));
-        d.mistake_update(1, 0.2, &mut grip);
+        d.mistake_update(Some(1), 0.2, &mut grip);
         assert_eq!(d.mistake().1, None);
         // powerout_spin: rear grip 0.4.
         d.arm_mistake(POWEROUT_SPIN, 60.);
         d.activate_mistake(&[POWEROUT_SPIN]);
         let mut grip = [1.; 4];
-        d.mistake_update(1, 0.016, &mut grip);
+        d.mistake_update(Some(1), 0.016, &mut grip);
         assert_eq!(grip, [0.4, 0.4, 1., 1.]);
         d.mistake.active = None;
         // brake_lock: one wheel at 0.2 for 5 s, cleared by the next brake line.
@@ -5904,32 +6018,32 @@ mod tests {
             d.arm_mistake(BRAKE_LOCK, 60.);
             d.activate_mistake(&[BRAKE_HEAVY, BRAKE_LIGHT, BRAKE_LOCK]);
             let mut grip = [1.; 4];
-            d.mistake_update(line, 0.016, &mut grip);
+            d.mistake_update(Some(line), 0.016, &mut grip);
             assert_eq!(grip.iter().filter(|&&g| g == 0.2).count(), 1);
             assert_eq!(grip[d.mistake.wheel], 0.2);
             wheels[d.mistake.wheel] += 1;
             line += 1;
-            d.mistake_update(line, 0.016, &mut grip);
+            d.mistake_update(Some(line), 0.016, &mut grip);
             assert_eq!(d.mistake().1, None);
         }
         assert!(wheels.iter().all(|&n| n > 0), "{wheels:?}");
         d.arm_mistake(BRAKE_LOCK, 60.);
         d.activate_mistake(&[BRAKE_LOCK]);
-        d.mistake_update(line, 4.9, &mut [1.; 4]);
+        d.mistake_update(Some(line), 4.9, &mut [1.; 4]);
         assert_eq!(d.mistake().1, Some(BRAKE_LOCK));
-        d.mistake_update(line, 0.2, &mut [1.; 4]);
+        d.mistake_update(Some(line), 0.2, &mut [1.; 4]);
         assert_eq!(d.mistake().1, None);
         // The arm timeout (60 s) disarms.
         d.arm_mistake(BRAKE_SPIN, 60.);
-        d.mistake_update(line, 59.9, &mut [1.; 4]);
+        d.mistake_update(Some(line), 59.9, &mut [1.; 4]);
         assert_eq!(d.mistake().0, Some(BRAKE_SPIN));
-        d.mistake_update(line, 0.2, &mut [1.; 4]);
+        d.mistake_update(Some(line), 0.2, &mut [1.; 4]);
         assert_eq!(d.mistake().0, None);
         // A failed wheel keeps its grip outside lost_control (the 0.1 cut is
         // lost_control's own); corner speed scale and floor.
         d.pace.failures[3] = true;
         let mut grip = [1.; 4];
-        d.mistake_update(line, 0.016, &mut grip);
+        d.mistake_update(Some(line), 0.016, &mut grip);
         assert_eq!(grip, [1.; 4]);
         assert_eq!(d.corner_speed_ratio(0.6454), 0.6454);
         d.pace.a = 1.1;

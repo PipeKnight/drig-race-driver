@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1558](F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
 | [F1556](F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
 | [F1555](F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
