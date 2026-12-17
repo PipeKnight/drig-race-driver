@@ -304,6 +304,36 @@ Compared fullscreen captures with the FPS overlay off at ticks 425, 660 and 895 
 
 The mean remaining gap to 45 FPS is 1.39 ms on Donington and 1.94 ms on Istanbul Park. Next isolate duplicate receiver filtering where the track material evaluates both the source specular lobe and Bevy lighting. Verify the light, receiver position, normal, bias and pixel coordinates agree before sharing a result. Test an extended race and native presentation tails before inferring sustained performance.
 
+#### Skip replaced road lighting on macOS
+
+[G465](../log/G0465.md) found two lighting evaluations in the forward track shader. With full infield weight and positive haze density, the authored branch replaces all of the ordinary RGB. The only surviving component is the opaque alpha, which Bevy copies from the base colour. Skip the ordinary specular lobe and PBR lighting in this case on macOS. Keep the authored sun, shadow, specular, contact, skid marks, haze and post-processing. Blended lighting, zero haze, the separate reflective path and the deferred prepass keep their original evaluation.
+
+**Screening.** On top of `ddf6a66a`, three pairs on each circuit saved 0.96 / 1.12 ms (Donington / Istanbul Park). Checked shadow reuse within a fragment, expanding the Day kernel, guarding tree shadow work, a dedicated daylight pipeline, a single-channel Day mask and separating window depth. Tried combinations with the road change. The best single combination with specialization, mask and depth gave 45.01 / 44.04 FPS versus 44.85 / 43.59 for road alone in that round. The extra changes did not clear the 0.5 ms gate. Excluded an unfocused mask test. Removed all these probes.
+
+**Release controls.** M4, arm64, macOS 15.7.7, main through `85899d17`, binary SHA-256 `90f620270dded3c38cacd7a44f85e98bc7ceabbe3f2cdb70dd650daa58963272`. Use the protocol below, Enhanced, SSAO, SMAA Ultra, 1512×945 to 3024×1890. Set `GRID_METAL_ROAD_LIGHT=0` in a developer build for the reference. The candidate uses the default. Keep fixed shadow taps on for both. The first Donington pair spanned a power source change (44.31 → 46.15 FPS), so we replaced it with a fourth pair. Each retained short pair ran on the same power source within the pair, two Donington pairs and three Istanbul pairs on battery and one Donington pair on AC. Median background CPU per run was 63.5–87.4% of one core. No thermal warning was reported. Each pair finished at the same player pose with focus and valid GPU markers.
+
+| Circuit | Pair 1 FPS | Pair 2 FPS | Pair 3 FPS | Mean FPS | Frame time saved per pair, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 42.81 → 45.18 | 43.47 → 45.57 | 43.19 → 44.77 | 43.16 → 45.17 | 1.23, 1.06, 0.82 |
+| Istanbul Park | 42.90 → 44.79 | 42.98 → 44.23 | 42.75 → 44.38 | 42.87 → 44.47 | 0.99, 0.66, 0.86 |
+
+Mean frame time fell by 1.03 / 0.835 ms. Mean run medians of one-second engine p99 moved from 33.78 to 33.36 ms and 33.87 to 34.09 ms. Main intervals ≥50 ms went from 0 to 1 and 1 to 0. The separate `GRID_PRESENT_TRACE=1` runs matched consecutive frame IDs with no gaps. For Donington, p95/p99 between `present_done` events went from 31.69/34.22 to 31.06/34.22 ms. Across two Istanbul pairs, p99 went from 34.71/34.74 to 34.34/34.38 ms and intervals over 33.333 ms from 80 of 1,513 to 55 of 1,573. The longest Istanbul interval rose from 36.02 to 37.83 ms. These are swap-chain handoffs. Actual display timestamps were unavailable.
+
+**Longer races.** In 5,400-tick pairs, using the 78 windows from tick 500 onward, Donington improved from 42.07 to 44.51 FPS and Istanbul from 42.88 to 44.18. Windows at or above 45 FPS went from 3 to 33 and from 3 to 23. Engine p99 medians moved from 34.05 to 33.63 ms and 33.81 to 34.27 ms. Main intervals ≥50 ms went from 2 to 3 and 0 to 1. Donington crossed from battery to AC. Istanbul used AC. Excluded two earlier Istanbul pairs, one with background indexing at roughly 295% versus 83% total other CPU, the other with 114 unfocused frames. These are throughput gains with occasional long frames remaining.
+
+**Interaction with G464.** One additional AC run per cell on the same executable. To restore dynamic indexing set `GRID_METAL_SHADOW_TAPS=0`. Run the table left to right on Donington and right to left on Istanbul. The combined improvement over both switches off was 10.7% / 10.2% in this screen. Use the paired results above to estimate the incremental road gain.
+
+| Circuit | Both off | Fixed taps only | Road only | Both on |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.59 | 43.11 | 43.34 | 44.91 |
+| Istanbul Park | 39.60 | 41.94 | 42.04 | 43.63 |
+
+**Image check.** Compared three fullscreen captures per circuit at ticks 425, 660 and 895 against both the candidate and a second reference run. Interpolation was pinned, the FPS overlay was off and the race HUD remained visible. Full-frame 8×8 luminance SSIM ranged from 0.99517 to 0.99999 for the change and 0.99504 to 0.99998 for the repeat. Moving flags differed in both comparisons. No visible loss on the sampled surface, shadows, smoke or vehicle edges. This check covers the sampled views on Metal only.
+
+**Next experiment.** Split each longer candidate run at 45 FPS. In slower windows, median queued transparent items (`d_transp`) rose from 251 to 337 and 232 to 300. After batching, median draw counts (`t_draws`) rose from 115 to 166 and 120 to 148. The corresponding GPU marker rose from 0.73 to 2.60 ms and 0.71 to 1.21 ms. Visibility and shadow work also rose, while median acquire fell on both circuits. These are correlated counters and the Metal marker scopes can overlap.
+
+Two separate `GRID_TRN_DUMP=1` runs after test relinking (binary `08c35003ff7a`, 11 blocks of 300 frames per circuit ending in the selected interval) averaged 102.9 of 144.0 and 99.3 of 133.3 draws for car reflection overlays. These are command shares. Measure their cost separately. Bevy already batches consecutive compatible mesh items. Check which pipeline variants, material groups and vertex buffer changes break those batches before trying a shared buffer or a common pipeline. Preserve depth and blend state and the order of glass, decals, smoke and headlights.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.

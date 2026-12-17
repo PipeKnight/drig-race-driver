@@ -431,17 +431,29 @@ fn fragment(
 #ifdef PREPASS_PIPELINE
     return deferred_output(in, pbr);
 #else
-    // The source lobe replaces Bevy's: F0 = 0 also zeroes its F90 and the
-    // ambient specular. track_surface_reflective has no lobe, only its
-    // unported ReflectionMap: Bevy's response stays in for it.
-    var specular = vec3(0.0);
-    if surface.phong_light.w > 0.0 && surface.phong.x > 0.0 {
-        pbr.material.reflectance = vec3(0.0);
-        specular = source_specular(pbr, clamp(layer.a, 0.0, 1.0), ao) * view.exposure;
-    }
+    // Full infield lighting with authored haze replaces the entire lit RGB
+    // below. Only the opaque base alpha survives. Blends and the no-haze
+    // path still need ordinary lighting, including the source specular lobe.
+    let full_source = infield_weight >= 1.0 && infield.fog.w > 0.0;
+#ifdef GRID_SKIP_REPLACED_ROAD_LIGHT
+    let needs_ordinary = !full_source;
+#else
+    let needs_ordinary = true;
+#endif
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr);
-    out.color = vec4(out.color.rgb + specular, out.color.a);
+    out.color = pbr.material.base_color;
+    if needs_ordinary {
+        // The source lobe replaces Bevy's: F0 = 0 also zeroes its F90 and the
+        // ambient specular. track_surface_reflective has no lobe, only its
+        // unported ReflectionMap: Bevy's response stays in for it.
+        var specular = vec3(0.0);
+        if surface.phong_light.w > 0.0 && surface.phong.x > 0.0 {
+            pbr.material.reflectance = vec3(0.0);
+            specular = source_specular(pbr, clamp(layer.a, 0.0, 1.0), ao) * view.exposure;
+        }
+        out.color = apply_pbr_lighting(pbr);
+        out.color = vec4(out.color.rgb + specular, out.color.a);
+    }
     if infield_weight > 0.0 {
         let road = mix(layer.rgb, macro_sample.rgb, macro_weight);
         let marked = mix(road, surface.skid_colour.rgb, skid_a);
@@ -455,7 +467,7 @@ fn fragment(
             var source = pbr;
             source.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
             let source_output = main_pass_post_lighting_processing(source, vec4(colour, out.color.a));
-            if infield_weight >= 1.0 {
+            if full_source {
                 out.color = source_output;
             } else {
                 let ordinary = vec4(to_linear(to_display(out.color.rgb) * contact), out.color.a);

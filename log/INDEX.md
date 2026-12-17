@@ -1466,6 +1466,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G465](G0465.md) | 2026-12-17 | Skip replaced road lighting on macOS |
 | [G464](G0464.md) | 2026-12-17 | Measure world bounds, cascade culling and fixed shadow taps on Metal |
 | [G463](G0463.md) | 2026-12-17 | Separate the Metal experiments and measure Enhanced effects and cloth streaming |
 | [G462](G0462.md) | 2026-12-17 | Measure Metal optical passes and isolate display and command costs |
