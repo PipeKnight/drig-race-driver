@@ -7,7 +7,11 @@ needed. Prints the hottest functions by self samples (leaf frame) and by
 inclusive samples (anywhere on the stack), plus the hottest call paths.
 
 usage: python -I tools/sample_profile.py [--interval-ms N] [--top N]
-           [--filter TEXT] [--busy] [--path-frames N] [--out REPORT.txt] -- EXE ARG...
+           [--filter TEXT] [--busy] [--path-frames N] [--out REPORT.txt]
+           [--skip S] [--duration S] -- EXE ARG...
+
+--skip leaves out the first S seconds (loading); --duration kills a program
+that does not exit by itself (the game window) after S seconds.
 
 Build the target with symbols, e.g.
     CARGO_PROFILE_RELEASE_DEBUG=limited cargo build --release --target-dir target/profile
@@ -298,6 +302,8 @@ def main():
         "--lines-in", action="append", default=[],
         help="also attribute samples to source lines of the innermost frame of this function",
     )
+    parser.add_argument("--skip", type=float, default=0.0, help="seconds after start before sampling (loading)")
+    parser.add_argument("--duration", type=float, default=0.0, help="stop the program after this many seconds (0: wait for exit)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -318,6 +324,12 @@ def main():
     last_refresh = 0
     while child.poll() is None:
         now = time.perf_counter()
+        if args.duration and now - started > args.duration:
+            child.kill()
+            break
+        if now - started < args.skip:
+            time.sleep(0.1)
+            continue
         if now - last_refresh > 1.0:
             sampler.refresh_threads()
             if symbols_ready:
