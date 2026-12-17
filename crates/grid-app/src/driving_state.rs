@@ -549,8 +549,10 @@ pub(crate) fn on_compute_pool<T: Sync, R: Send + 'static>(inputs: &[T], project:
 
 /// Writes a dented part's projection, for the player's car and the
 /// opponents alike. A batched part (`hidden`) is drawn by its batch: its own
-/// mesh stays in the main world until it leaves (car_batch::Demoted), and its
-/// change event makes the batch stream the moved vertices. Any other part
+/// mesh stays in the main world until it leaves (car_batch::Demoted), and the
+/// write, recorded there without a change event, makes the batch stream the
+/// moved vertices (`GRID_DENT_QUIET=0`: with the event, as before backlog row
+/// 458). The caller keeps the part's `Aabb` current. Any other part
 /// streams its moved vertices over its own GPU buffer (mesh_stream::replace)
 /// instead of being prepared and uploaded whole. `fast` false (comparisons)
 /// replaces every mesh as before.
@@ -569,6 +571,18 @@ pub(crate) fn write_dent(
     if fast && hidden && let Some(demoted) = demoted {
         mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
         demoted.0.insert(entity, handle.id());
+        if quiet_dents() {
+            // Nothing renders this asset (main world only): the event's only
+            // reader would be the batch, which reads Demoted instead.
+            demoted.1.insert(handle.id());
+            if let Some(stream) = stream {
+                stream.mesh_sort_centre(handle.id(), bounds.center.into());
+            }
+            if let Some(target) = meshes.get_mut_untracked(handle) {
+                *target = mesh;
+            }
+            return;
+        }
     } else if fast {
         mesh_stream::replace(meshes, handle, mesh, stream, bounds.center.into());
         return;
@@ -580,6 +594,13 @@ pub(crate) fn write_dent(
     if let Some(mut target) = meshes.get_mut(handle) {
         *target = mesh;
     }
+}
+
+/// Whether a batched part's dent is written without its change event
+/// (`GRID_DENT_QUIET=0` sends it, for timing comparisons).
+fn quiet_dents() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_DENT_QUIET").map_or(true, |v| v != "0"))
 }
 
 /// One opponent part's dents: its mesh and bounds, none when the field is
@@ -735,5 +756,48 @@ mod correction_tests {
         let held = c.now;
         c.tick(Vec3::ZERO, v, true);
         assert_eq!((c.previous, c.now), (held, held));
+    }
+}
+
+#[cfg(test)]
+mod dent_tests {
+    use super::*;
+    use bevy::asset::AssetPlugin;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    fn part(lift: f32) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0f32, 0., 0.], [1., lift, 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0f32, 0., 1.]; 3])
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+    }
+
+    /// A batched part's dent reaches its batch through Demoted, without the
+    /// change event that would make Bevy revisit every mesh entity (row 458).
+    #[test]
+    fn a_batched_parts_dent_is_recorded_without_a_change_event() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>();
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(part(0.));
+        app.update();
+        let entity = app.world_mut().spawn_empty().id();
+        let mut demoted = car_batch::Demoted::default();
+        let dented = part(0.5);
+        let bounds = dented.compute_aabb().unwrap();
+        let stream = mesh_stream::MeshStream::default();
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        write_dent(&mut meshes, &handle, dented, entity, true, Some(&mut demoted), Some(&stream), bounds, true);
+        assert_eq!(demoted.0.get(&entity), Some(&handle.id()));
+        assert!(demoted.1.contains(&handle.id()));
+        let written = meshes.get(&handle).unwrap();
+        assert_eq!(written.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        assert_eq!(
+            written.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().get_bytes(),
+            part(0.5).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().get_bytes()
+        );
+        assert_eq!(stream.queued_mesh_centre(handle.id()), Some(bounds.center.into()));
+        app.update();
+        let events = app.world().resource::<Messages<AssetEvent<Mesh>>>();
+        assert!(!events.iter_current_update_messages().any(|e| matches!(e, AssetEvent::Modified { .. })));
     }
 }

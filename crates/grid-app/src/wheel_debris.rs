@@ -127,7 +127,7 @@ pub(crate) struct WheelDebris {
     camera: Vec3,
     generation: u64,
     /// Mesh per texture slot, and whether it currently holds particles.
-    slots: Vec<(Handle<Mesh>, bool)>,
+    slots: Vec<Slot>,
     pub emitted: u64,
 }
 
@@ -431,6 +431,24 @@ pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::err
 #[derive(Resource)]
 struct PendingDebris(Option<Loaded>);
 
+/// One texture slot's mesh and the entity drawing it.
+struct Slot {
+    mesh: Handle<Mesh>,
+    entity: Entity,
+    /// Whether the mesh currently holds particles.
+    drawn: bool,
+    /// The padded asset its quads stream over (F854's QuadMesh).
+    quads: super::mesh_stream::QuadMesh,
+}
+
+/// Whether the quads stream over the slot's GPU buffer
+/// (`GRID_DEBRIS_STREAM=0`: every frame replaces the asset with its change
+/// event, as before backlog row 459, for timing comparisons).
+fn stream_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_DEBRIS_STREAM").map_or(true, |v| v != "0"))
+}
+
 fn start(
     mut commands: Commands,
     mut pending: ResMut<PendingDebris>,
@@ -461,14 +479,16 @@ fn start(
             cull_mode: None,
             ..default()
         });
-        commands.spawn((
-            Name::new(format!("wheel debris {name}")),
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material),
-            Transform::IDENTITY,
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
-        slots.push((mesh, false));
+        let entity = commands
+            .spawn((
+                Name::new(format!("wheel debris {name}")),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                bevy::camera::visibility::NoFrustumCulling,
+            ))
+            .id();
+        slots.push(Slot { mesh, entity, drawn: false, quads: default() });
     }
     commands.insert_resource(WheelDebris {
         surfaces: loaded.surfaces,
@@ -516,23 +536,40 @@ fn present(
     debris: Option<ResMut<WheelDebris>>,
     camera: Query<&GlobalTransform, With<super::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    stream: Option<Res<super::mesh_stream::MeshStream>>,
 ) {
     let Some(mut debris) = debris else { return };
     let Ok(camera) = camera.single() else { return };
+    let stream = stream.as_deref().filter(|_| stream_enabled());
     let start = std::time::Instant::now();
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
     let debris = &mut *debris;
-    for (i, (handle, drawn)) in debris.slots.iter_mut().enumerate() {
+    for (i, slot) in debris.slots.iter_mut().enumerate() {
         // Rebuild every frame while particles exist (the camera moves), and
         // once more to empty the mesh; an empty slot stays untouched (F392).
         let live = debris.store.particles.iter().any(|p| p.look.slot == i);
-        if !live && !*drawn {
+        if !live && !slot.drawn {
             continue;
         }
-        *drawn = live;
-        let mesh = debris.store.build(i, right, up);
-        if let Some(mut target) = meshes.get_mut(handle) {
-            *target = mesh;
+        slot.drawn = live;
+        match stream {
+            // Streamed over a padded asset: no AssetEvent::Modified, which
+            // would make Bevy visit every mesh entity that frame (row 459).
+            Some(stream) => {
+                let quads = debris.store.quads(i, right, up);
+                let centre = bevy::camera::primitives::Aabb::enclosing(
+                    quads.iter().flat_map(|q| q.positions.map(Vec3::from_array)),
+                )
+                .map_or(Vec3::ZERO, |aabb| aabb.center.into());
+                slot.quads.update(&quads, [0, 1, 2, 0, 2, 3], &slot.mesh, &mut meshes, stream);
+                stream.sort_centre(slot.entity, centre);
+            }
+            None => {
+                let mesh = debris.store.build(i, right, up);
+                if let Some(mut target) = meshes.get_mut(&slot.mesh) {
+                    *target = mesh;
+                }
+            }
         }
     }
     super::ground_effect_assets::charge(super::ground_effect_assets::DEBRIS, start);

@@ -6266,3 +6266,54 @@ Le Mans and Milan 5000 ticks, Haruna 3000, same settings as above (`local/mainsy
   particle mesh (backlog rows below). Haruna shows that the specialization checks cost about
   2.6–3.3 ms of thread time even with no mesh events at all (material-side `Changed`/
   `AssetChanged` filters; bevy_pbr, half A's crate).
+
+### Rows 457–459: the remaining event sources (F1563)
+
+- **Row 459, wheel debris [V].** `wheel_debris::present` streams each slot's particle quads
+  through `mesh_stream::QuadMesh` (as crowd cards and tyre smoke do) over a padded asset, with
+  the slot's quad bounds as sort centre, instead of replacing the mesh with `get_mut`. The quads
+  are `particles::Store::quads`, the same vertices in the same order as `Store::build` (test
+  `quads_are_the_built_meshs_vertices`). `GRID_DEBRIS_STREAM=0` restores the old write.
+- **Row 458, dented batched parts [V].** A dent on a part that car_batch draws in a batch (the
+  part itself is hidden and `MAIN_WORLD` only, so a change event re-extracts nothing) is now
+  written with `get_mut_untracked`; `driving_state::write_dent` records the part's mesh in
+  `car_batch::Demoted`'s second set, and `car_batch::refresh` takes that set with the `Modified`
+  events, so the batch streams the same member span as before. The dent data, the parts and the
+  batch patch path are unchanged: nothing is merged or dropped. A shown part (not batched) and
+  `restore` still send the event, which they need for extraction. `GRID_DENT_QUIET=0` restores
+  the event.
+- **Row 457, materials written every frame [O], no change.** Every material write met in a race
+  is either guarded by a value change (`foundation_backing` and `mapped_ornament`
+  `apply_timeline`, `track_surface`, `start_lights`, `sky`, `object_materials` night emissive,
+  `dash` backlight and indicators, `osd_scene`, `sidewall_filter`, `results_art`; `smoke_reduced`
+  only on resize) or carries values that change every frame on few entities
+  (`ground_detail::present` one CoverFacing material, `wheel_exposure` per wheel). The
+  per-instance specialization check costs about the same for material types that are never
+  written (`SkyMaterial`, `FlashMaterial`): 0.16–0.28 ms per instance on Le Mans, 0.11–0.22 on
+  Haruna in the F1562 runs. So the specialization cost is the checks' base per-instance overhead
+  (row 456, bevy_pbr), not material change events.
+
+A/B, one exe (e96d15eaa018), both variables 0 then 1, off, on, on, off per track, 5000 ticks,
+same settings as above, `GRID_AUDIO=off`, gpu lock with `-Exclusive` (no compiles;
+`local/mainsys/r-xoff-*`, `r-xon-*`, `cmp.py xoff xon`):
+
+| | Le Mans off | Le Mans on | Milan off | Milan on |
+|---|---|---|---|---|
+| `main_ms` | 10.56 / 10.53 | 10.26 / 10.42 | 9.17 / 9.08 | 9.03 / 9.10 |
+| PostUpdate | 4.76 / 4.72 | 4.53 / 4.61 | 4.06 / 4.04 | 3.98 / 4.03 |
+| mesh `Modified` per frame | 10.96 / 11.16 | 0.23 / 0.23 | 10.36 / 10.55 | 0.15 / 0.16 |
+| `mark_3d_meshes` | 0.11 | 0.00 | 0.01 | 0.00 |
+
+- Le Mans −0.21 ms (−2.0%), both on runs under both off runs; Milan −0.06 ms, within noise.
+  The events left are dents of shown parts (single events).
+- A first A/B with the gpu lock only (`r-qoff-*`, `r-qon-*`) ran while another session
+  compiled: the fixed step itself, which this change does not touch, took 0.1–0.25 ms more per
+  tick in the on runs and the render schedule 2 ms more. It was discarded; timing A/Bs of a few
+  tenths of a millisecond need `-Exclusive`.
+- Tick-matched Le Mans window shots (ticks 150, 400, 800, 1200, interpolation off;
+  `local/mainsys/shot-q*`): on vs off changes 0.02–0.26% of pixels, off vs off 0.03–0.18%, the
+  same run-to-run noise; the largest mean luma shift (−1.15 at tick 150) appears off vs off too
+  (−0.94).
+- The system names of these runs come from the F1562 name table (an older build), so the
+  `spec`/`mark3d` attributions of `cmp.py` are indicative; `main_ms`, schedules and events do not
+  depend on names.
