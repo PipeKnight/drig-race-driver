@@ -81,6 +81,10 @@ pub fn install(app: &mut App) {
             (refresh, restore, trace_drawn.run_if(|| crate::settings::diagnostics().present_trace))
                 .chain()
                 .after(AssetEventSystems)
+                // The finish copies RenderLayers from each batch. Flush the
+                // outgoing and incoming LOD changes before it reads them, or
+                // it can draw the old mesh at its last pose for one frame.
+                .before(crate::car_reflection_overlay::Systems)
                 .before(TransformSystems::Propagate)
                 .before(VisibilitySystems::VisibilityPropagate),
         );
@@ -1661,6 +1665,92 @@ mod tests {
         assert!(drawn_soon(&group(3, false), &[0], &[0], false));
     }
 
+    fn batch_fixture() -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
+        use bevy::{asset::RenderAssetUsages, mesh::Indices};
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<CarBatches>()
+            .add_message::<AssetEvent<Mesh>>();
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
+                .with_inserted_indices(Indices::U16(vec![0, 2, 1])),
+        );
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        (app, mesh, material)
+    }
+
+    #[test]
+    fn finish_sees_the_current_layers_on_cuts_and_when_a_fade_ends() {
+        let (mut app, mesh, material) = batch_fixture();
+        // Register the consumer first. It must see deferred layer changes
+        // during PostUpdate, before the next frame can overwrite them.
+        #[derive(Component)]
+        struct FinishHidden(bool);
+        fn sample(
+            mut commands: Commands,
+            batches: Query<(Entity, Option<&RenderLayers>), With<Batch>>,
+        ) {
+            for (entity, layers) in &batches {
+                commands.entity(entity).insert(FinishHidden(hidden(layers)));
+            }
+        }
+        app.add_systems(PostUpdate, sample.in_set(crate::car_reflection_overlay::Systems));
+        install(&mut app);
+        let mut spawn = |level| {
+            let mut part = app.world_mut().spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+                Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                crate::OpponentPart { car: 1, rest: Mat4::IDENTITY, wheel: None, lost_with_wheel: false },
+            ));
+            if level != 0 {
+                part.insert((LodPart { level }, hidden_layer(), NotShadowCaster));
+            }
+            part.id()
+        };
+        spawn(0);
+        spawn(2);
+        app.update();
+        app.update();
+        let batch = |level| {
+            app.world().resource::<CarBatches>().groups.iter()
+                .find(|g| g.level == level).unwrap().batches[0]
+        };
+        let (high, low) = (batch(0), batch(2));
+        let check = |app: &App, high_hidden, low_hidden| {
+            for (entity, expected) in [(high, high_hidden), (low, low_hidden)] {
+                assert_eq!(hidden(app.world().get::<RenderLayers>(entity)), expected);
+                assert_eq!(app.world().get::<FinishHidden>(entity).unwrap().0, expected);
+            }
+        };
+
+        // The first camera sample cuts straight to level 2. A non-perspective
+        // camera selects 0 next, so the return takes two frames.
+        app.world_mut().spawn((
+            crate::ViewerCamera,
+            Transform::IDENTITY,
+            Projection::Orthographic(OrthographicProjection::default_3d()),
+        ));
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(crate::ornament_lod::FADE_SECONDS * 0.6));
+        app.insert_resource(time);
+        app.world_mut().resource_mut::<CarBatches>().posed[0] = 2;
+        app.update();
+        check(&app, true, false);
+        app.update();
+        assert!(app.world().get::<VisibilityRange>(low).is_some());
+        check(&app, false, false);
+        app.update();
+        assert!(app.world().get::<VisibilityRange>(low).is_none());
+        check(&app, false, true);
+    }
+
     /// Parts posed the way `drive_present` poses them stay in place against
     /// the pose read back from the anchor at every distance from the origin
     /// a route reaches (Le Mans spans kilometres).
@@ -1672,21 +1762,8 @@ mod tests {
     /// still holds the batches where they were.
     #[test]
     fn a_held_car_follows_its_pose_unless_its_anchor_came_loose() {
-        use bevy::{asset::RenderAssetUsages, mesh::Indices};
-        let mut app = App::new();
-        app.init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<CarBatches>()
-            .add_message::<AssetEvent<Mesh>>()
-            .add_systems(PostUpdate, refresh);
-        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
-            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]])
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
-                .with_inserted_indices(Indices::U16(vec![0, 2, 1])),
-        );
-        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let (mut app, mesh, material) = batch_fixture();
+        app.add_systems(PostUpdate, refresh);
         let rests: Vec<Mat4> = (0..4).map(|k| Mat4::from_translation(Vec3::new(k as f32 * 2., 0., 0.))).collect();
         let parts: Vec<Entity> = rests
             .iter()

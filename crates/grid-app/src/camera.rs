@@ -1861,6 +1861,8 @@ pub struct Cameras {
     pub current: usize,
     /// The view on screen (the current view's reverse while looking back).
     shown: Option<usize>,
+    /// On a cut, the destination rig's sample from the previous frame.
+    pub(crate) cut_history: Option<Shot>,
     /// Every view's state and its last shot (the original's records).
     histories: Vec<History>,
     shots: Vec<Option<Shot>>,
@@ -1970,6 +1972,7 @@ impl Cameras {
             views,
             current,
             shown: None,
+            cut_history: None,
             histories: vec![History::default(); n],
             shots: vec![None; n],
             last: None,
@@ -2088,6 +2091,10 @@ impl Cameras {
         // The look messages go to every view (0x8348F0); the free look only
         // to the one on screen.
         let shown = self.on_screen(back);
+        // All rigs advance every frame. Save the destination before replacing
+        // its sample, so a cut can still interpolate in simulation time.
+        let destination = self.transition.filter(|tr| tr.duration == 0.).map_or(shown, |tr| tr.to);
+        let history = self.shots[destination];
         for (i, view) in self.views.0.iter().enumerate() {
             let history = &mut self.histories[i];
             let mut shot = match i == shown {
@@ -2126,6 +2133,11 @@ impl Cameras {
             }
         }
         let shown = self.on_screen(back);
+        self.cut_history = if blend.is_none() && shown == destination && self.shown != Some(shown) {
+            history
+        } else {
+            None
+        };
         self.shown = Some(shown);
         let shot = blend.unwrap_or_else(|| self.shots[shown].expect("every view framed"));
         if reset && cfg!(not(test)) {
@@ -2750,6 +2762,22 @@ mod tests {
         assert_eq!(own_car(Some(&cameras), None, false), OwnCar::Whole);
         assert_eq!(own_car(Some(&cameras), None, true), OwnCar::Interior);
     }
+    #[test]
+    fn look_back_keeps_the_destination_rigs_previous_sample() {
+        let at = |t: u64| sample(Mat4::from_translation(Vec3::Z * t as f32), Vec3::ZERO, t);
+        let mut views = Cameras::new(lacetti(), DEFAULT_VIEW, None);
+        views.frame(&at(0), false, Look::default(), |o| o);
+        assert!(views.cut_history.is_none());
+        let reverse = views.shots[views.on_screen(true)].unwrap();
+        views.frame(&at(1), true, Look::default(), |o| o);
+        assert_eq!(views.cut_history, Some(reverse));
+        views.frame(&at(2), true, Look::default(), |o| o);
+        assert!(views.cut_history.is_none());
+        let forward = views.shots[views.current].unwrap();
+        views.frame(&at(3), false, Look::default(), |o| o);
+        assert_eq!(views.cut_history, Some(forward));
+    }
+
     #[test]
     fn change_view_ends_look_back_until_it_is_pressed_again() {
         let at = |t: u64| sample(Mat4::IDENTITY, Vec3::ZERO, t);
