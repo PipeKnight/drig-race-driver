@@ -35,7 +35,24 @@ impl<T: Clone> ResourceMetadata<T> {
     }
 
     pub(super) fn clear(&mut self) {
-        self.resources.clear();
+        // DRIG patch (row 448): a pooled usage scope is cleared after every
+        // render or compute pass and then sized again to the device's highest
+        // resource index. Upstream drops and refills the whole `resources`
+        // vector, so each pass costs time in proportion to every buffer and
+        // texture the device ever made (about 40 % of command encoder finish
+        // on Milan). Only the members are dropped here and the length is kept,
+        // so the next `set_size` does nothing. `GRID_WGPU_FULL_SCOPE_CLEAR=1`
+        // restores the upstream clear.
+        if full_scope_clear() {
+            self.resources.clear();
+        } else {
+            let Self { owned, resources } = self;
+            for index in iterate_bitvec_indices(owned) {
+                if let Some(slot) = resources.get_mut(index) {
+                    *slot = None;
+                }
+            }
+        }
         self.owned.fill(false);
     }
 
@@ -168,6 +185,18 @@ impl<T: Clone> ResourceMetadataProvider<'_, T> {
             }
         }
     }
+}
+
+/// DRIG patch (row 448): whether usage scopes are cleared the upstream way,
+/// dropping and refilling their whole vectors (`GRID_WGPU_FULL_SCOPE_CLEAR=1`).
+pub(super) fn full_scope_clear() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GRID_WGPU_FULL_SCOPE_CLEAR").is_some_and(|v| v == "1"))
+    }
+    #[cfg(not(feature = "std"))]
+    false
 }
 
 /// Resizes the given bitvec to the given size. I'm not sure why this is hard to do but it is.

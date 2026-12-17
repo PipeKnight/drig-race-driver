@@ -96,7 +96,12 @@ impl BufferUsageScope {
         self.metadata.tracker_assert_in_bounds(index);
     }
     pub fn clear(&mut self) {
-        self.state.clear();
+        // DRIG patch (row 448): the states of non-members are never read (a
+        // buffer that is not a member is inserted, which overwrites its state),
+        // so the vector keeps its length and the next `set_size` does nothing.
+        if super::metadata::full_scope_clear() {
+            self.state.clear();
+        }
         self.metadata.clear();
     }
 

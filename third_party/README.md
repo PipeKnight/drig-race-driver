@@ -178,6 +178,18 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     on: a never-written buffer and a never-drawn texture must read as zeros (memory init), a copy
     chain across two command buffers and a render-pass clear read by the next command buffer must
     arrive (barriers). It needs a GPU and runs in prepush's full tier.
+- Usage scopes clear only their members (row 448, on by default, `GRID_WGPU_FULL_SCOPE_CLEAR=1`
+  restores upstream):
+  - `src/track/metadata.rs`: `ResourceMetadata::clear` sets only the `owned` slots of `resources` to
+    `None` and keeps the vector's length; `full_scope_clear()` reads the switch once.
+  - `src/track/buffer.rs`: `BufferUsageScope::clear` keeps its `state` vector; a non-member's state
+    is never read, because inserting the buffer overwrites it.
+  - Why: a pooled usage scope is cleared after every render and compute pass and then sized again to
+    the device's highest resource index. Upstream drops and refills the whole vectors, so every pass
+    costs time in proportion to all buffers and textures the device ever made: about 39 % of
+    `CommandEncoder::finish` on Milan. With the patch, render-thread submit drops 12.4 → 9.4 ms there
+    (37 → 42 FPS at 1080p); `insert` and `remove` keep `owned` and `resources` in step, so the
+    cleared scope is the same as upstream's.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
