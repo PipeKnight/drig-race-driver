@@ -19,7 +19,9 @@ GRID for Windows from Steam or GOG. On Android, copy that installation to your p
 2. Extract the whole Windows ZIP to a writable folder. Keep `nvngx_dlss.dll`
    beside the exe for DLAA and DLSS on compatible RTX cards. The standalone
    exe also runs without the DLL. DRIG-data is created on first start.
-3. Start the exe. Choose an anti-aliasing mode in Video. SMAA is the default.
+3. Start the exe. Video → Anti-aliasing defaults to Auto. Races use DLAA on
+   supported RTX cards with the runtime and SMAA otherwise. You can also
+   select SMAA, DLAA or a DLSS preset yourself.
 
 You can check the download against SHA256SUMS.txt, for example with
 `Get-FileHash DRIG-vVERSION-windows-x86_64.exe` in PowerShell.

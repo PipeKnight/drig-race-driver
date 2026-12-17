@@ -518,18 +518,15 @@ pub fn aa_code(name: &str) -> Option<u8> {
     }
 }
 
-/// The DLAA and DLSS codes this build and machine can offer: the optional
+/// Whether this build can request DLAA and DLSS: the optional
 /// `dlaa` build with its NGX runtime beside the executable. The graphics
 /// card is checked when a race starts; a card without support draws SMAA
 /// (native_dlaa.rs `resolve_aa`).
-pub fn native_aa_codes() -> Vec<u8> {
+pub fn native_aa_available() -> bool {
     #[cfg(feature = "dlaa")]
-    {
-        if crate::native_dlaa::runtime_available() {
-            return NativeAaMode::ALL.map(|mode| mode as u8).to_vec();
-        }
-    }
-    Vec::new()
+    { crate::native_dlaa::runtime_available() }
+    #[cfg(not(feature = "dlaa"))]
+    { false }
 }
 
 impl Settings {

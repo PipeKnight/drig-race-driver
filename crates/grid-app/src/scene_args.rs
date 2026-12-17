@@ -37,6 +37,7 @@ pub(crate) struct SceneArgs {
     pub(crate) drive: bool,
     pub(crate) audio_check: bool,
     pub(crate) graphics: graphics::Settings,
+    pub(crate) automatic_aa: bool,
     pub(crate) graphics_choice: Option<graphics::Preset>,
     pub(crate) grade_choice: Option<bool>,
     pub(crate) source_haze: bool,
@@ -171,6 +172,7 @@ pub(crate) fn parse(
         ..default()
     };
     options.apply(&mut graphics);
+    let mut automatic_aa = profile.anti_aliasing.is_none() && !options.anti_aliasing_off;
     if let Some(code) = profile_anti_aliasing(profile.anti_aliasing, &options) {
         graphics.anti_aliasing = code;
     }
@@ -568,7 +570,10 @@ pub(crate) fn parse(
                     graphics.grass_receive_shadows = enabled;
                 }
             }
-            "--aa" => graphics.anti_aliasing = parse_anti_aliasing(args.next().as_deref())?,
+            "--aa" => {
+                graphics.anti_aliasing = parse_anti_aliasing(args.next().as_deref())?;
+                automatic_aa = false;
+            }
             "--wheel-motion" => {
                 graphics.smooth_wheel_motion = match args.next().as_deref() {
                     Some("smooth") => true,
@@ -1059,7 +1064,7 @@ pub(crate) fn parse(
                 println!(
                     "--car STEM: purchased car folder cars/STEM for the player and the car scene (default lac; bmw is the other Touring_cars model). --opponent-cars STEM[,STEM...]: opponent models, cycled over the field (default: the player's car; bmw,lac alternates as in the euro_touring 6+6 roster)."
                 );
-                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|dlss-quality|dlss-balanced|dlss-performance|dlss-ultra-performance|off: SMAA default. DLAA and DLSS use the optional dlaa SDK build. DLSS falls back to SMAA without the native build, runtime or adapter support.");
+                println!("--thin-motion off|antenna: optional conservative antenna motion pass; native DLAA driving only.\n--aa taa|smaa|dlaa|dlss-quality|dlss-balanced|dlss-performance|dlss-ultra-performance|off: Desktop races default to DLAA when supported and SMAA otherwise. Controlled captures keep their SMAA default. DLAA and DLSS require the dlaa build and a compatible runtime and adapter.");
                 println!("--temporal-audit TICK: bounded raw main-view motion/depth plus frozen matrices; live enhanced offscreen --drive/--render-fps only; evidence under ignored local/.");
                 println!("{}", settings::HELP);
                 println!("{}", assists::HELP);
@@ -1111,6 +1116,7 @@ pub(crate) fn parse(
         drive,
         audio_check,
         graphics,
+        automatic_aa,
         graphics_choice,
         grade_choice,
         source_haze,
@@ -1199,6 +1205,25 @@ fn profile_anti_aliasing(
         );
         1
     }))
+}
+
+#[test]
+fn automatic_aa_respects_saved_choices_cli_and_multisampling() {
+    let mut profile = settings::Settings::default();
+    let scene = |s: &settings::Settings, args| parse(args, s).unwrap().unwrap();
+    assert!(scene(&profile, vec![]).automatic_aa);
+    for code in [1, 2, 3, 4] {
+        profile.anti_aliasing = Some(code);
+        assert!(!scene(&profile, vec![]).automatic_aa);
+    }
+    profile.anti_aliasing = None;
+    let cli = scene(&profile, vec!["--aa".into(), "smaa".into()]);
+    assert!(!cli.automatic_aa);
+    assert_eq!(cli.graphics.anti_aliasing, 1);
+    profile.graphics_options.set("multisampling", "off").unwrap();
+    let off = scene(&profile, vec![]);
+    assert!(!off.automatic_aa);
+    assert_eq!(off.graphics.anti_aliasing, 2);
 }
 
 #[test]

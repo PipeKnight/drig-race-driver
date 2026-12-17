@@ -125,9 +125,9 @@ These 12 screenshots show DRIG running with data from a purchased copy of GRID. 
 
 ## DLAA and DLSS in motion
 
-For DLAA and DLSS on Windows, use a ZIP containing `nvngx_dlss.dll` and keep it beside the EXE. Older packages may lack this file. SMAA is the default and is also the fallback if the runtime or GPU is unavailable.
+**Auto** selects **DLAA** for races on compatible GeForce RTX cards and **SMAA** otherwise. On Windows, extract the full ZIP and keep `nvngx_dlss.dll` beside the EXE. Older packages may lack this file.
 
-In **Video → Anti-aliasing**, choose **DLAA** or one of four DLSS presets (Quality, Balanced, Performance or Ultra Performance). Leave **Multisampling** enabled in Advanced Settings. The change takes effect at the next race.
+In **Video → Anti-aliasing**, you can override Auto with **SMAA**, **DLAA** or one of four DLSS presets (Quality, Balanced, Performance or Ultra Performance). Leave **Multisampling** enabled in Advanced Settings. The change takes effect at the next race.
 
 Watch the grandstand railings and the roof antenna as the Lacetti turns into Redgate at Donington Park. The lower strip shows the asphalt beside the car. Both clips show matching frames from the same drive, rendered at 3840×2160 in each mode. The crops play at half speed without resizing.
 
