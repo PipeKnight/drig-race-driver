@@ -27,18 +27,6 @@ pub fn upscaling(
     mut ctx: RenderContext,
 ) {
     let (target, upscaling_target, camera) = view.into_inner();
-    if target.direct_display() {
-        // The UI already wrote the drawable. If its pipelines or phase
-        // were missing on startup, issue the clear here instead.
-        if !target.needs_present() {
-            ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-                label: Some("empty direct display"),
-                color_attachments: &[Some(target.get_unsampled_color_attachment())],
-                ..Default::default()
-            });
-        }
-        return;
-    }
 
     let clear_color = if let Some(camera) = camera {
         match camera.output_mode {

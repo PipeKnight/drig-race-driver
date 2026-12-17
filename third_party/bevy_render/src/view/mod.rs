@@ -704,7 +704,6 @@ pub struct ViewUniformOffset {
 
 #[derive(Component, Clone)]
 pub struct ViewTarget {
-    direct_display: Option<LinearRgba>,
     main_textures: MainTargetTextures,
     main_texture_format: TextureFormat,
     /// 0 represents `main_textures.a`, 1 represents `main_textures.b`
@@ -827,11 +826,6 @@ impl From<ColorGrading> for ColorGradingUniform {
 pub struct NoIndirectDrawing;
 
 impl ViewTarget {
-    /// UI-only view drawing into its final output attachment.
-    pub fn direct_display(&self) -> bool {
-        self.direct_display.is_some()
-    }
-
     #[deprecated(
         note = "Use ExtractedView::target_format where possible. Bevy does not encourage a default HDR TextureFormat anymore. If you really need this, use TextureFormat::Rgba16Float"
     )]
@@ -839,11 +833,6 @@ impl ViewTarget {
 
     /// Retrieve this target's main texture's color attachment.
     pub fn get_color_attachment(&self) -> RenderPassColorAttachment<'_> {
-        if let Some(clear) = self.direct_display
-            && let Some(output) = self.out_texture_color_attachment(Some(clear))
-        {
-            return output;
-        }
         if self.main_texture.load(Ordering::SeqCst) == 0 {
             self.main_textures.a.get_attachment()
         } else {
@@ -853,11 +842,6 @@ impl ViewTarget {
 
     /// Retrieve this target's "unsampled" main texture's color attachment.
     pub fn get_unsampled_color_attachment(&self) -> RenderPassColorAttachment<'_> {
-        if let Some(clear) = self.direct_display
-            && let Some(output) = self.out_texture_color_attachment(Some(clear))
-        {
-            return output;
-        }
         if self.main_texture.load(Ordering::SeqCst) == 0 {
             self.main_textures.a.get_unsampled_attachment()
         } else {
@@ -1239,7 +1223,6 @@ pub fn prepare_view_targets(
         &ExtractedView,
         &CameraMainTextureUsages,
         &Msaa,
-        Has<crate::camera::DirectDisplay>,
     )>,
     view_target_attachments: Res<ViewTargetAttachments>,
     mut main_texture_atomics: Local<HashMap<MainTextureKey, Weak<AtomicUsize>>>,
@@ -1247,7 +1230,7 @@ pub fn prepare_view_targets(
     main_texture_atomics.retain(|_, weak| weak.strong_count() > 0);
 
     let mut textures = <HashMap<_, _>>::default();
-    for (entity, camera, view, texture_usage, msaa, direct) in cameras.iter() {
+    for (entity, camera, view, texture_usage, msaa) in cameras.iter() {
         let Some(target_size) = camera.physical_target_size else {
             // If we don't have a target size, we can't create the main texture and have to bail
             commands.entity(entity).try_remove::<ViewTarget>();
@@ -1358,30 +1341,7 @@ pub fn prepare_view_targets(
             main_texture: main_texture.clone(),
         };
 
-        // A later camera would have to blend with the existing output.
-        // Fall back to the intermediate and ordinary blit for that case,
-        // incompatible formats, HDR, MSAA, subviews or custom compositing.
-        let direct_display = if direct
-            && clear_color.is_some()
-            && matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
-            && matches!(camera.output_mode, bevy_camera::CameraOutputMode::Write { blend_state: None, .. })
-            && camera.sorted_camera_index_for_target == 0
-            && camera.viewport.is_none()
-            && !camera.hdr
-            && *msaa == Msaa::Off
-            && !texture_usage.0.contains(TextureUsages::STORAGE_BINDING)
-            && matches!(camera.compositing_space, None | Some(CompositingSpace::Linear))
-            && matches!(main_texture_format, TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb)
-            && out_attachment.is_some_and(|a| a.view_format == main_texture_format)
-        {
-            static FIRST: std::sync::Once = std::sync::Once::new();
-            FIRST.call_once(|| println!("metal_display direct=true format={main_texture_format:?}"));
-            clear_color.map(LinearRgba::from)
-        } else {
-            None
-        };
         commands.entity(entity).insert(ViewTarget {
-            direct_display,
             main_texture: main_textures.main_texture.clone(),
             main_textures,
             main_texture_format,

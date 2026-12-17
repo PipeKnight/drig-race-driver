@@ -148,13 +148,13 @@ pub(crate) struct Spatial {
 }
 
 impl Spatial {
-    /// Keep the native, unsupported and temporal paths unchanged. On the
-    /// spatial path one shared encoder dominated the compute pool join.
+    /// Developer experiment for Spatial. Finishing commands earlier also
+    /// increased drawable waits, so leave normal frame scheduling alone.
     pub(crate) fn split_commands(&self) -> bool {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         !self.temporal
             && !self.unsupported.load(Ordering::Acquire)
-            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() != Ok("0"))
+            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() == Ok("1"))
     }
 
     pub(crate) fn new(

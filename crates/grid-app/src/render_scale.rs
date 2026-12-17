@@ -700,18 +700,6 @@ fn apply(
             scale.display = Some(display);
         }
     }
-    // Only the dedicated UI camera may skip its final full-screen copy.
-    // Re-evaluate the opt-in on resize, including moves between monitors.
-    #[cfg(target_os = "macos")]
-    if let Some(display) = scale.display {
-        if spatial_display(scale.metalfx, w.scale_factor())
-            && crate::dev::var("GRID_METAL_DIRECT_DISPLAY").as_deref() != Ok("0")
-        {
-            commands.entity(display).insert(bevy::render::camera::DirectDisplay);
-        } else {
-            commands.entity(display).remove::<bevy::render::camera::DirectDisplay>();
-        }
-    }
     scale.image = Some(image);
     scale.render = size;
     // The UI is on the window camera, as when native.
@@ -811,11 +799,6 @@ fn adjust_height(mut scale: ResMut<RenderScale>, mut work: ResMut<Work>, time: R
 }
 
 #[cfg(target_os = "macos")]
-fn spatial_display(mode: Option<crate::settings::MetalFx>, scale: f32) -> bool {
-    mode.map_or(scale > 1., |mode| mode == crate::settings::MetalFx::Spatial)
-}
-
-#[cfg(target_os = "macos")]
 fn present_spatial(
     viewer: Query<&crate::spatial::Spatial, With<crate::ViewerCamera>>,
     shown: Query<&MaterialNode<SceneDisplay>, With<DisplayImage>>,
@@ -838,9 +821,6 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let height = profile.video_render_height();
     #[cfg(target_os = "macos")]
     {
-        app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
-            bevy::render::camera::DirectDisplay,
-        >::default());
         crate::spatial::install(app);
         app.add_systems(PostUpdate, (crate::spatial::prepare_camera, present_spatial)
             .after(apply).before(bevy::ui::UiSystems::Prepare));
@@ -888,17 +868,6 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn direct_display_follows_the_spatial_policy() {
-        use crate::settings::MetalFx;
-        assert!(!spatial_display(None, 1.));
-        assert!(spatial_display(None, 2.));
-        assert!(spatial_display(Some(MetalFx::Spatial), 1.));
-        assert!(!spatial_display(Some(MetalFx::Temporal), 2.));
-        assert!(!spatial_display(Some(MetalFx::Off), 2.));
-    }
 
     #[test]
     fn parse_native_and_rows() {

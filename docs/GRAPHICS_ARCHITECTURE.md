@@ -104,6 +104,18 @@ Use a resource lifetime that matches what changes. Track or material changes cre
 
 **Flags.** A separate offscreen `GRID_MESH_UPLOADS=1` run attributed the top 20 Istanbul mesh asset groups in its final window to flag fronts and backs. Crowd cells led the separate vertex stream on both tracks. Use those runs for attribution only. [Cloth publication](../crates/grid-app/src/route_cloth_cache/prepared.rs) checks both bindings and updates normals and batch bounds. First measure how many poses and spans change. Then try one dynamic position range and distinct side normals, immutable UVs and index lists. Preserve mirrored winding, static members of mixed batches, shadow draws and restore semantics. Coalesce only contiguous dirty spans in the same live allocation. Clear cached offsets on relocation or asset replacement. [F1494](../log/F1494.md) reduced preparation time by streaming flags with flat FPS. A new experiment must also measure actual presentation.
 
+#### Streaming flag poses after F1562
+
+[Main change F1562](../log/F1562.md) streams the edited vertex span and avoids a mesh asset event. Compare `GRID_CLOTH_STREAM=0` with the normal path. Use the same executable for both. Rounds 22 and 23 use a different main revision from the scheduling studies below (`2e9793af` with the G463 selection, arm64 SHA-256 `11ecb2a382e4359e32546bee6d6a80bdc77848aba2d3356d117dc7d6ed057cc1`). That revision also changes AI and paint. Both final pose hashes changed across revisions and matched within each circuit in this series. Compare only within the new series.
+
+| Circuit | Round 22, old → streamed FPS | Round 23, old → streamed FPS | Full mesh updates/s, medians | Streamed + split FPS, round 23 |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 39.33 → 39.42 | 39.51 → 39.69 | 0 → 0 in both | 39.66 |
+| Istanbul Park | 39.69 → 39.35 | 38.94 → 38.37 | 779 → 0 and 768 → 0 | 38.75 |
+
+On Istanbul the two runs with streaming reduced main time from 7.51 to 7.08 ms and 7.51 to 7.30 ms. Full mesh traffic fell from about 41,000 KiB/s to zero at the median. Dynamic vertex traffic continued at about 66,000 KiB/s, up from 63,500. Stream writes rose from about 184 to 214–218 per main frame. Drawable waits increased from 8.95 to 10.88 ms and 9.21 to 10.95 ms. The two FPS deltas were negative. On Donington, which had no comparable full-mesh load, one legacy run had a main median of 11.01 ms vs 6.84 ms in the other. Avoid inferring a general slowdown from two pairs. Keep main's cloth behavior. Before changing it on Metal, compare write counts, bytes, GPU copy time and display intervals when coalescing adjacent dirty spans in the same allocation. Do not copy untouched vertices across overlapping updates or merge across a draw boundary.
+
+
 #### Crowd experiment on 17 December 2026
 
 Compared `c752b3e0` with only the crowd change before integrating `main` at `1ff73909`. The two release executables used the same locked toolchain. Two fullscreen pairs per track, A/B/B/A on Donington and B/A/A/B on Istanbul Park. All eight runs completed with 18 accepted windows, the same player pose per track and no reported focus or GPU sample errors. Startup and the separate image captures are excluded. The main work column averages each run's median `main_ms`. This counter includes other update work.
@@ -179,6 +191,8 @@ In the earlier FIFO study [PendingCommandBuffers::take](../third_party/bevy_rend
 
 #### Splitting the view and presenting the UI on Metal
 
+**Current status.** The split is opt-in in developer builds with `GRID_METAL_SPLIT=1`. The UI uses the ordinary Bevy path. The following description and historical switches refer to the experiment in [56c95720](https://github.com/PipeKnight/drig-race-driver/commit/56c95720d8e93136cbcee5512016dc3992bcb330). See [the isolation results](#isolating-the-changes-and-the-enhanced-effects) for the decision.
+
 The main view is one unusually large unit of work. In a Donington control, the median finish durations of eight deferred encoders in submission order were 0.18, 0.14, 0.09, 0.04, 0.15, **4.34**, 0.18 and 0.02 ms. The median time to finish all of them was 4.37 ms. Extra workers alone cannot divide the sixth encoder.
 
 1. On a supported Spatial view, [frame markers](../crates/grid-app/src/frame_split.rs) split the shared encoder before opaque draws, before transparency and after the main pass. These schedule edges exist even with the FPS counter hidden. [ViewEncoder](../third_party/bevy_render/src/renderer/render_context.rs) moves only the open prefix into the ordered list. Bevy finishes those prefixes concurrently and submits in the same order. No new render passes, early submits or GPU waits. Native and temporal views keep the old schedule. Serial finishing and inactive view encoders ignore a split.
@@ -209,7 +223,7 @@ Parallel work shortened the CPU dependency by about 2 ms, but total worker time 
 
 #### Release controls with the wgpu usage-scope change
 
-The same arm64 release executable (SHA-256 `a8a062ee43858b77817183712c19783775050ac284531674cdf40a4e7d9a3ac0`) includes [F1557](../log/F1557.md) from `4bfdc687` in both arms. With both switches off the median encoder count was 9. With both changes active it was 12 and the log confirmed direct sRGB output. These runs use ordinary frame statistics, without the local native presentation hooks. Three AC pairs per track (11, 12 and 14) used the same build and opposite orders. Each completed run had 18 selected windows, matching final poses within each circuit, focus and valid GPU samples. An interrupted Donington run was discarded before analysis.
+All pairs include [F1557](../log/F1557.md) from `4bfdc687` in both arms. Rounds 11–13 used arm64 release SHA-256 `a8a062ee43858b77817183712c19783775050ac284531674cdf40a4e7d9a3ac0`. Cargo relinked the application during the integration test build with different Bevy and wgpu dependency fingerprints. Rounds 14–20 used SHA-256 `19712d9fde14ce071f5f26bb682c971d500890128d6d4e1fec1dc84a3c2641e6`. Each pair used a single binary. With both switches off the median encoder count was 9. With both changes active it was 12 and the log confirmed direct sRGB output. These runs use ordinary frame statistics, without the local native presentation hooks. Three AC pairs per track (11, 12 and 14) included both run orders. Each completed run had 18 selected windows, matching final poses within each circuit, focus and valid GPU samples. An interrupted Donington run was discarded before analysis.
 
 | Circuit | AC pair 1, FPS | AC pair 2, FPS | AC pair 3, FPS | Main intervals ≥50 ms across AC pairs |
 | --- | ---: | ---: | ---: | ---: |
@@ -220,7 +234,34 @@ Unweighted means of per-run medians for finish plus submit fell from 4.36 to 2.9
 
 Pair 13 started on battery with Low Power Mode off. Donington reached 41.41 → 42.41 FPS (one long main interval → zero). Istanbul reached 41.18 → 40.80 (zero → one). macOS recorded AC power four seconds before the end of the last run, so the pair is separate from the AC series. The earlier controls on `441a2324` (40.59 → 41.18 and 39.30 → 40.20 FPS) also stay separate.
 
-**Next budget checks.** First isolate Enhanced SSAO, SMAA Ultra and their combination with the same Spatial control. These are diagnostic subtractions only. Keep both effects enabled in release. If occlusion accounts for a material part of the gap, check the normal prepass, empty sky tiles, depth filtering and view reconstruction before changing any sample count. If edge antialiasing dominates, measure active edge pixels, full-resolution clears and the lifetime of the edge and blend textures. Validate thin fences, liveries and specular highlights in motion. Keep queueing and visibility work below in the plan even if a single effect is expensive.
+#### Isolating the changes and the Enhanced effects
+
+[Experiment G463](../log/G0463.md) used the second executable above, on AC power. Both experimental paths were switchable in `56c95720`. Same input, timing window and quality settings as the previous tests. In round 15 the four conditions ran in opposite order on the two circuits. Each cell below is one run.
+
+| Circuit | Original | Split only | Direct only | Both |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 39.70 | 40.45 | 40.64 | 40.27 |
+| Istanbul Park | 39.19 | 40.41 | 39.45 | 39.10 |
+
+Direct output alone showed some promise in this one comparison. Both changes together had one long main interval on Donington and two on Istanbul. None of the other variants in round 15 logged one. This sample cannot identify the cause. The direct path also changes the final image slightly and needs special handling for window formats, clears and multiple views. Remove it pending stronger evidence.
+
+| Split only vs original | Paired FPS deltas, rounds 15–17 | Mean FPS | Finish + submit, ms | Acquisition, ms | Main intervals ≥50 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Donington | +0.75, +0.04, +0.14 | 40.42 → 40.73 | 4.40 → 2.84 | 12.00 → 13.36 | 0 → 0 |
+| Istanbul Park | +1.22, +0.18, −0.33 | 39.61 → 39.96 | 4.80 → 2.93 | 8.49 → 10.65 | 3 → 2 |
+
+The reduction in finish time was repeatable. Throughput only improved by about 0.19 and 0.22 ms per frame respectively, below the 0.5 ms target. Retain the split as a developer experiment (`GRID_METAL_SPLIT=1`) for future work with heavier command streams. Normal Spatial keeps the shared encoder and the standard UI path.
+
+**Effect costs.** Round 20 disabled each effect in turn with both scheduling experiments off. Run order was reversed on Istanbul. The launcher settings and installed app were untouched. These one-run diagnostics change the picture. They bound the opportunity only approximately because switching an effect can also change the prepass, bindings, scheduling and bandwidth.
+
+| Circuit | Enhanced | `--ao off` | `--aa off` | Both off |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.92 | 42.72 | 41.10 | 43.43 |
+| Istanbul Park | 40.04 | 41.75 | 40.06 | 42.05 |
+
+Disabling SSAO saved approximately 1.03 and 1.02 ms per frame. Removing SMAA Ultra alone saved 0.11 and 0.01 ms. Even with both disabled these runs did not reach 45 FPS. Keep both enabled. Investigate geometry and cascades alongside pixel costs.
+
+**SSAO prototype.** In round 21 the same local build (`95d8144984a4`) selected a shorter inverse-projection multiplication only for a non-jittered view with the exact sparse matrix pattern and wrote full visibility at zero depth after generating the denoiser edge mask. Kept all 18 depth samples on geometry. One pair per circuit gave 40.75 → 41.07 FPS on Donington and 39.75 → 40.05 FPS on Istanbul. Both differences were about 0.19 ms/frame. The gain was below the threshold even before checking sky edges or denoiser artifacts. The shader change stays out of the PR.
 
 ### 4. Queue visible world batches once per view
 
