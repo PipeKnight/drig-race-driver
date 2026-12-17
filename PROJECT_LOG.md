@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
 | [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](log/F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
 | [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1502](log/F1502.md) | 2026-12-15 | Check road shadow winding and camera registration |
 | [F1501](log/F1501.md) | 2026-12-15 | Check previous Day binding and requested planar mip chains |
 | [F1500](log/F1500.md) | 2026-12-15 | Check post-device scenery views and pit-wall shadow retention |
-| [F1499](log/F1499.md) | 2026-12-14 | Check loaded window transitions and device-selected sign lighting |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
