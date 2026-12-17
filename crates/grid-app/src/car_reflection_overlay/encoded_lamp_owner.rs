@@ -88,6 +88,7 @@ struct Transfer {
     merge_layout: BindGroupLayoutDescriptor,
     seed: CachedRenderPipelineId,
     merge: CachedRenderPipelineId,
+    fused: Option<CachedRenderPipelineId>,
     samples: Option<SampleTransfer>,
     state: Mutex<Cache>,
     failed: AtomicBool,
@@ -104,6 +105,7 @@ struct SampleTransfer {
     merge_layout: BindGroupLayoutDescriptor,
     seed: CachedRenderPipelineId,
     merge: CachedRenderPipelineId,
+    fused: Option<CachedRenderPipelineId>,
     backing: Option<opaque_backing::Pipelines>,
 }
 
@@ -299,6 +301,7 @@ fn initialize(
             ..default()
         })
     };
+    let fuse = metal_optical_batch();
     let samples = if device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
         && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES)
         && [CODE, MASK, DEPTH].into_iter().all(|format| {
@@ -344,7 +347,11 @@ fn initialize(
             None,
         );
         let backing = opaque_backing::Pipelines::new(&cache, &adapter, &device, &merge_layout);
-        Some(SampleTransfer { seed_layout, merge_layout, seed, merge, backing })
+        let fused = fuse.then(|| pipeline(
+            "merge_samples", resolve_targets(), &merge_layout, 1,
+            vec!["GRID_LAMP_RESOLVE_SAMPLES".into()], Some(seed_depth(false)),
+        ));
+        Some(SampleTransfer { seed_layout, merge_layout, seed, merge, fused, backing })
     } else {
         None
     };
@@ -352,6 +359,9 @@ fn initialize(
     commands.insert_resource(Transfer {
         seed: pipeline("seed", seed_targets(), &seed_layout, 1, vec![], Some(seed_depth(false))),
         merge: pipeline("merge", resolve_targets(), &merge_layout, 1, vec![], None),
+        fused: fuse.then(|| pipeline(
+            "merge", resolve_targets(), &merge_layout, 1, vec![], Some(seed_depth(false)),
+        )),
         samples,
         seed_layout,
         merge_layout,
@@ -951,22 +961,74 @@ fn transfer_rect(rects: &[IRect], full: IRect) -> Option<IRect> {
     (!area.is_empty() && area != full).then_some(area)
 }
 
-fn draw_transfer(pass: &mut bevy::render::render_phase::TrackedRenderPass, rect: Option<IRect>) {
-    if let Some(r) = rect {
-        pass.set_scissor_rect(r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32);
+fn metal_optical_batch() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_OPTICAL_BATCH").as_deref() != Ok("0"))
     }
-    pass.draw(0..3, 0..1);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TransferArea {
+    Full,
+    One(IRect),
+    Pair(IRect, IRect),
+}
+
+// A single union can include a wide gap between two cars. Use two
+// non-overlapping scissors only if they save at least a 128x128 block.
+// The seed and resolve must cover exactly the same pixels.
+fn transfer_area(rects: &[IRect], full: IRect, split: bool) -> TransferArea {
+    let Some(area) = transfer_rect(rects, full) else { return TransferArea::Full };
+    if !split || rects.len() < 2 {
+        return TransferArea::One(area);
+    }
+    let mut left = IRect::EMPTY;
+    let mut right = IRect::EMPTY;
+    for r in rects {
+        let r = r.intersect(full);
+        if !r.is_empty() {
+            let group = if r.center().x < area.center().x { &mut left } else { &mut right };
+            *group = join(*group, r);
+        }
+    }
+    let pixels = |r: IRect| i64::from(r.width()) * i64::from(r.height());
+    if !left.is_empty() && !right.is_empty() && left.max.x <= right.min.x
+        && pixels(left) + pixels(right) + 16_384 < pixels(area)
+    {
+        TransferArea::Pair(left, right)
+    } else {
+        TransferArea::One(area)
+    }
+}
+
+fn draw_transfer(pass: &mut bevy::render::render_phase::TrackedRenderPass, rect: TransferArea) {
+    let mut draw = |r: IRect| {
+        pass.set_scissor_rect(r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32);
+        pass.draw(0..3, 0..1);
+    };
+    match rect {
+        TransferArea::Full => pass.draw(0..3, 0..1),
+        TransferArea::One(r) => draw(r),
+        TransferArea::Pair(left, right) => {
+            draw(left);
+            draw(right);
+        }
+    }
 }
 
 // A fused seed shares the pass with ordered draws. Only the transfer
 // uses the projected rectangle. Restore the full target for the geometry.
 fn draw_seed(
     pass: &mut bevy::render::render_phase::TrackedRenderPass,
-    rect: Option<IRect>,
+    rect: TransferArea,
     extent: Extent3d,
 ) {
     draw_transfer(pass, rect);
-    if rect.is_some() {
+    if rect != TransferArea::Full {
         pass.set_scissor_rect(0, 0, extent.width, extent.height);
     }
 }
@@ -977,7 +1039,7 @@ fn transfer(
     pipeline: &RenderPipeline,
     bind_group: &BindGroup,
     target: RenderPassColorAttachment<'_>,
-    rect: Option<IRect>,
+    rect: TransferArea,
 ) {
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some(label),
@@ -1190,13 +1252,24 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         &pipelines.get_bind_group_layout(&gpu.merge_layout),
         &BindGroupEntries::sequential((&scratch.code, &scratch.mask)),
     );
+    #[cfg(target_os = "macos")]
+    let direct = {
+        // The lane pass uses its own depth attachment. On scaled Metal
+        // views the scene depth is read-only here, with no opaque backing.
+        metal_optical_batch()
+            && crate::spatial::uses_scene_sample(input.world, input.view_entity)
+            && input.depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let direct = false;
     let sample_bindings = if has_lanes {
         let (sample, seed, merge) = sample_passes.expect("prepared lane pipelines");
         let target = scratch.samples.as_ref().expect("prepared lane targets");
+        let depth_source = if direct { input.depth.view() } else { &target.depth_source };
         let seed_group = ctx.render_device().create_bind_group(
             "lamp sample seed",
             &pipelines.get_bind_group_layout(&sample.seed_layout),
-            &BindGroupEntries::sequential((input.target.main_texture_view(), &target.depth_source)),
+            &BindGroupEntries::sequential((input.target.main_texture_view(), depth_source)),
         );
         let merge_group = ctx.render_device().create_bind_group(
             "lamp sample resolve",
@@ -1241,7 +1314,8 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     let clip = false;
     // Commit point for the main attachments; the backing only writes scratch.
     let mut paired_decals = 0;
-    for span in spans {
+    let mut pending = spans.into_iter().peekable();
+    while let Some(span) = pending.next() {
         let result = match span {
             Span::Stock { ranges, .. } => {
                 let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -1263,8 +1337,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 result
             }
             Span::Cover { centre, lanes, rects, decal } => {
-                let rect = if clip { transfer_rect(&rects, bounds.full) } else { None };
-                if rect.is_some() {
+                let rect = if clip {
+                    transfer_area(&rects, bounds.full, metal_optical_batch())
+                } else {
+                    TransferArea::Full
+                };
+                if rect != TransferArea::Full {
                     static FIRST: std::sync::Once = std::sync::Once::new();
                     FIRST.call_once(|| println!("lamp_scissor active=true"));
                 }
@@ -1273,11 +1351,13 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 let sampled = lanes.as_ref().zip(sample_bindings.as_ref())
                     .filter(|_| !decal || backing.is_some());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
-                    let mut source = input.depth.texture.as_image_copy();
-                    source.aspect = TextureAspect::DepthOnly;
-                    let mut destination = targets.depth_copy.as_image_copy();
-                    destination.aspect = TextureAspect::DepthOnly;
-                    ctx.command_encoder().copy_texture_to_texture(source, destination, extent);
+                    if !direct {
+                        let mut source = input.depth.texture.as_image_copy();
+                        source.aspect = TextureAspect::DepthOnly;
+                        let mut destination = targets.depth_copy.as_image_copy();
+                        destination.aspect = TextureAspect::DepthOnly;
+                        ctx.command_encoder().copy_texture_to_texture(source, destination, extent);
+                    }
                     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                         label: Some("lamp ordered cover lanes"),
                         color_attachments: &[
@@ -1351,7 +1431,40 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         } else {
                             ("lamp merge decoded", merge, &merge_group)
                         };
-                    transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment(), rect);
+                    // Resolve only writes colour. With no backing replay between the
+                    // two draws, keep the target open for the adjacent stock range.
+                    let fused = if sampled.is_some() {
+                        gpu.samples.as_ref().and_then(|sample| sample.fused)
+                    } else {
+                        gpu.fused
+                    };
+                    if clip && backing.is_none()
+                        && let Some(Span::Stock { ranges, .. }) = pending.peek()
+                        && let Some(combined) = fused.and_then(|id| pipelines.get_render_pipeline(id))
+                    {
+                        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                            label: Some("lamp resolve and adjacent transparent draws"),
+                            color_attachments: &[Some(input.target.get_color_attachment())],
+                            depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
+                            ..default()
+                        });
+                        pass.set_render_pipeline(combined);
+                        pass.set_bind_group(0, bindings, &[]);
+                        draw_seed(&mut pass, rect, extent);
+                        for range in ranges {
+                            if let Err(error) = input.phase.render_range(
+                                &mut pass, input.world, input.view_entity, range.clone(),
+                            ) {
+                                gpu.failed.store(true, Ordering::Relaxed);
+                                error!("combined lamp resolve and stock replay failed: {error:?}");
+                                return true;
+                            }
+                        }
+                        drop(pass);
+                        pending.next();
+                    } else {
+                        transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment(), rect);
+                    }
                     if let Some(prepared) = &backing
                         && sampled.is_some()
                     {
@@ -1404,6 +1517,28 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
 #[cfg(test)]
 mod scissor_tests {
     use super::*;
+
+    #[test]
+    fn separated_transfers_keep_their_bounds_and_skip_the_gap() {
+        let full = IRect::new(0, 0, 1512, 945);
+        let a = IRect::new(-8, 201, 60, 350);
+        let b = IRect::new(850, 300, 1031, 960);
+        let rects = [b, IRect::EMPTY, a];
+        assert_eq!(transfer_area(&rects, full, true),
+                   TransferArea::Pair(a.intersect(full), b.intersect(full)));
+        assert_eq!(transfer_area(&rects, full, false), TransferArea::One(join(a, b).intersect(full)));
+        assert_eq!(transfer_area(&[a, full], full, true), TransferArea::Full);
+        assert_eq!(transfer_area(&[], full, true), TransferArea::Full);
+    }
+
+    #[test]
+    fn overlapping_or_nearby_transfers_stay_single() {
+        let full = IRect::new(0, 0, 1512, 945);
+        let a = IRect::new(30, 30, 500, 300);
+        for b in [IRect::new(100, 100, 900, 600), IRect::new(520, 30, 720, 300)] {
+            assert_eq!(transfer_area(&[a, b], full, true), TransferArea::One(join(a, b)));
+        }
+    }
 
     #[test]
     fn union_includes_separated_batches_and_clamps_to_odd_targets() {

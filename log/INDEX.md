@@ -1427,6 +1427,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G459](G0459.md) | 2026-12-17 | Reduce Metal pre-pass buffers and batch scaled optical transfers |
 | [G456](G0456.md) | 2026-12-16 | Mac Retina MetalFX and bounded optical transfers |
 | [G455](G0455.md) | 2026-12-12 | Connect fixed DLSS Super Resolution presets |
 | [G454](G0454.md) | 2026-12-13 | Add 1440p anti-aliasing benchmarks to README |
