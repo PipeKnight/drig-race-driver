@@ -465,6 +465,20 @@ Switches:
   `present_done` (`frame_pacing.rs`). Both keys work on a phone through its settings file.
   It also prints `present_cars` (`car_batch.rs`): where each opponent's batches are drawn against
   its shown pose; `tools/present_cars_check.py` gives the verdict.
+  For opponent motion in chase view, run
+  `python3 -I tools/present_jerk.py STDOUT.log --from-tick 500 --ahead`.
+  This compares camera-relative positions within 40 m against the simulation clock
+  (`eye`) and swap-chain hand-offs (`delivery`). The latter includes uneven delivery
+  and stalls. It does not measure panel scan-out. The forward cone approximates the
+  field of view. A missing three-tick sample at low FPS gives `tick: none`.
+- On macOS, interactive driving filters small fluctuations in the interpolation
+  fraction at low frame rates. All cars and the chase camera share the fraction.
+  The change is bounded by the last two poses and 6 ms. The fixed-step accumulator,
+  collision response and four-tick catch-up cap are unchanged. In a developer build
+  set `GRID_PRESENT_SMOOTHING=0` for the previous path or `1` to test on another OS.
+  The trace records both fractions and the corresponding `present_done` ID. Compare
+  the raw and drawn p99 timing error on identical intervals. The analyser reports
+  64 ms stalls separately. Neither interpolation nor smoothing can fill a missed frame.
 - `[diagnostics] frame_stall = MS,EVERY` (`GRID_FRAME_STALL`) sleeps MS ms at the end of every
   EVERY-th frame in a window: long frames on demand, to check that the drawn motion survives them.
 - `GRID_AUDIO=off` opens no audio device in a window, for silent research runs.
