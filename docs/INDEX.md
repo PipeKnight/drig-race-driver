@@ -913,6 +913,8 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [ASPHALT_TEMPORAL_DETAIL.md](ASPHALT_TEMPORAL_DETAIL.md) Moving-asphalt detail discontinuity with DLAA — 19 October2026.
 - [assets/banner.svg](assets/banner.svg) banner.svg — data file
 - [assets/screenshots/detroit-derby.jpg](assets/screenshots/detroit-derby.jpg) detroit-derby.jpg — data file
+- [assets/screenshots/donington-dlaa.webp](assets/screenshots/donington-dlaa.webp) donington-dlaa.webp — data file
+- [assets/screenshots/donington-dlss-quality.webp](assets/screenshots/donington-dlss-quality.webp) donington-dlss-quality.webp — data file
 - [assets/screenshots/donington.jpg](assets/screenshots/donington.jpg) donington.jpg — data file
 - [assets/screenshots/haruna.jpg](assets/screenshots/haruna.jpg) haruna.jpg — data file
 - [assets/screenshots/istanbul.jpg](assets/screenshots/istanbul.jpg) istanbul.jpg — data file
@@ -920,9 +922,11 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [assets/screenshots/long-beach.jpg](assets/screenshots/long-beach.jpg) long-beach.jpg — data file
 - [assets/screenshots/menu.jpg](assets/screenshots/menu.jpg) menu.jpg — data file
 - [assets/screenshots/milan.jpg](assets/screenshots/milan.jpg) milan.jpg — data file
+- [assets/screenshots/redgate.jpg](assets/screenshots/redgate.jpg) redgate.jpg — data file
 - [assets/screenshots/san-francisco.jpg](assets/screenshots/san-francisco.jpg) san-francisco.jpg — data file
 - [assets/screenshots/shibuya.jpg](assets/screenshots/shibuya.jpg) shibuya.jpg — data file
 - [assets/screenshots/spa.jpg](assets/screenshots/spa.jpg) spa.jpg — data file
+- [assets/screenshots/washington-viper.webp](assets/screenshots/washington-viper.webp) washington-viper.webp — data file
 - [assets/screenshots/yokohama.jpg](assets/screenshots/yokohama.jpg) yokohama.jpg — data file
 - [CAR_LOD.md](CAR_LOD.md) Car LOD selection and car shadow casters — How the original picks a level of detail for each car and which cars draw into the shadow maps.
 - [CAR_REFLECTION_COMPARISON.md](CAR_REFLECTION_COMPARISON.md) Car reflection comparison — owner report, 19 October 2026 — Owner supplied a stationary damaged Lacetti near tyres/gravel and reports flat pink paint, no recognizable …

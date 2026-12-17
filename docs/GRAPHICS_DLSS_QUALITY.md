@@ -24,7 +24,7 @@ The first Windows/Vulkan build on RTX 4070 requested NGX MaxQuality and dispatch
 
 ## Additional Super Resolution presets
 
-The candidate adds command-line selections for the three additional fixed presets. The SDK
+DRIG supports four fixed Super Resolution presets. The SDK
 chooses the optimal input extent for the requested output and preset.
 
 | Preset | Command-line value for --aa |
@@ -60,32 +60,61 @@ ghosting or transparency ordering errors in turns, smoke and camera cuts. Keep t
 missing-runtime raster control for each preset. Record the actual window output
 extent before attributing an FPS result to 4K.
 
+### 4K motion comparison at Redgate
+
+The [README clips](../README.md#dlaa-and-dlss-in-motion) use the Enhanced renderer
+from `d829d01c1662`. The Chevrolet Lacetti follows the same recorded inputs on
+Donington route 0 in chase_close with one opponent. The 730 logged player poses
+match across SMAA, DLAA and DLSS Quality. Each run saved 111 frames at 3840×2160.
+NGX reported 3840×2160 input for DLAA and 2560×1440 for Quality. Both runs
+recorded GPU time in the Super Resolution pass.
+
+The cinematic capture uses `GRID_CINE` with the game camera, a speed of 1 and
+a window of ticks 465–695 at 30 fps. The loops show frames 45–88 at 15 fps.
+The top crop starts at (1640, 774) and measures 418×380 pixels. The road crop
+starts at (2570, 1570) and measures 418×180 pixels. The crops are at source
+resolution before WebP encoding. Both loops use the same SMAA frames on the left.
+A thin trail sometimes follows the antenna with Quality. The native DLAA path
+has a separate correction for thin geometry. The fixed capture clock provides
+no information about real-time performance.
+
 ### RTX 4070 at 2560×1440
 
-The 2026-12-13 re-run used release `feda4c95f66f`, Vulkan driver 621.47 and
-SDK 310.5.3. All 48 windowed runs presented at 2560×1440 with VSync and frame
-pacing off. The output sizes and final simulated poses matched within each
-scenario. FPS is total frames divided by time across two mirrored repeats,
-after removing the first two driving intervals and pairing the remaining
-focused one-second intervals by simulation tick. The largest repeat spread
-for any mode on any scenario was 1.77%.
+On 17 December 2026 we tested release build `d829d01c1662` on an Intel Core
+i7-12700 and GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build
+26320, Vulkan driver 621.47 and DLSS SDK 310.5.3. The app presented at
+2560×1440 with the Enhanced profile, VSync and frame pacing off, and no
+frame capture. Each scenario ran once in table order and once in reverse
+order. We excluded runs affected by competing GPU workloads and repeated
+them. The final pose and velocity matched across all 12 runs of each scenario.
 
 | Scenario | SMAA | DLAA | Quality | Balanced | Performance | Ultra Performance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington, two turns | 58.49 | 77.65 | 97.75 | 98.56 | 98.26 | 98.54 |
-| Detroit, fence and smoke | 74.64 | 105.66 | 127.78 | 128.98 | 128.20 | 129.74 |
-| Shibuya, damaged BMW and smoke | 34.76 | 75.12 | 88.54 | 88.24 | 89.01 | 88.66 |
-| Shibuya, Type2 and smoke | 36.61 | 74.60 | 87.98 | 88.64 | 89.00 | 88.62 |
+| Donington Park, two turns | 70.06 | 76.50 | 95.90 | 98.50 | 97.98 | 99.58 |
+| Detroit, fence and smoke | 63.40 | 105.12 | 125.05 | 124.76 | 122.97 | 123.33 |
+| Shibuya, BMW and smoke | 62.40 | 77.99 | 90.00 | 90.14 | 89.68 | 90.02 |
+| Shibuya, same run with shutter 0.05 | 62.44 | 77.94 | 90.45 | 89.96 | 89.77 | 89.94 |
 
-NGX reported 1707×960 for Quality, 1485×835 for Balanced, 1280×720 for
-Performance and 853×480 for Ultra Performance. SMAA and DLAA rendered at
-2560×1440. Quality improved FPS by 17.87–25.89% over DLAA and 67.12–154.70%
-over the actual Enhanced SMAA path. The other presets were within 1.53% of
-Quality on all four scenarios. These measurements establish the measured
-throughput on this build and machine. Isolating the limiting stage requires a
-separate per-pass timing run. The same run stores per-window P99 values and
-worst frame time, with 26, 9, 12 and 12 paired intervals in table order.
-Raw window logs and the timing receipt are indexed in the preset log.
+SMAA and DLAA rendered at 2560×1440. NGX reported 1707×960 for Quality,
+1485×835 for Balanced, 1280×720 for Performance and 853×480 for Ultra
+Performance. Both Shibuya scenarios used the damaged BMW, smoke and Type2.
+The first used the default blur settings. The second explicitly requested
+`--grade track --motion-shutter 0.05`.
+
+We discarded the first two driving intervals, excluded windows without
+focus and paired the remaining one-second samples by simulation tick. The
+four scenarios retained 26, 9, 12 and 12 intervals per run in table order,
+or 64,343 frames in total. Each cell divides the combined frame count by
+the combined duration of both runs, using each interval's reported FPS.
+
+The largest spread between repeats (higher FPS divided by lower FPS,
+minus one) was 5.29% for Quality at Donington. All other pairs were within
+2.90%. The largest gain over Quality was 3.68 FPS for Ultra Performance at
+Donington, smaller than the difference between the two Quality runs there.
+These measurements show no consistent speed advantage for the lower
+input resolutions on this PC. See [the capture and timing log](../log/new-refresh-the-readme-gallery-dlaa-0f08.md)
+for the run records. The [previous benchmark](../log/G0455.md) used build
+`feda4c95f66f`.
 
 ## Initial diagnostic results
 
