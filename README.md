@@ -55,8 +55,8 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 
 | System | File |
 | --- | --- |
-| Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
-| RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ([docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md)) |
+| Windows and RecompLauncher | `DRIG-vX-windows-x86_64.zip` built from this branch includes the program, the NVIDIA runtime for DLAA and DLSS, licence notices and [RecompLauncher](docs/RECOMPLAUNCHER.md) metadata. Extract the entire archive. |
+| Windows, single file | `DRIG-vX-windows-x86_64.exe` runs on its own with SMAA. |
 | Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
 | Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](https://github.com/PipeKnight/drig-race-driver#android) |
@@ -125,7 +125,7 @@ These 12 screenshots show DRIG running with data from a purchased copy of GRID. 
 
 ## DLAA and DLSS in motion
 
-On Windows, use a build with the `dlaa` feature and `nvngx_dlss.dll` beside the executable. The standard single-file download omits this feature. DRIG falls back to SMAA if the GPU cannot run DLSS.
+For DLAA and DLSS on Windows, use a ZIP containing `nvngx_dlss.dll` and keep it beside the EXE. Older packages may lack this file. SMAA is the default and is also the fallback if the runtime or GPU is unavailable.
 
 In **Video → Anti-aliasing**, choose **DLAA** or one of four DLSS presets (Quality, Balanced, Performance or Ultra Performance). Leave **Multisampling** enabled in Advanced Settings. The change takes effect at the next race.
 
@@ -135,24 +135,26 @@ Watch the grandstand railings and the roof antenna as the Lacetti turns into Red
 
 ![SMAA on the left and DLAA on the right, with matching views of the grandstand, roof antenna and road](docs/assets/screenshots/donington-dlaa.webp)
 
-**DLSS Quality** reconstructs 4K from 2560×1440. Watch the fine rails under the grandstand and the asphalt moving past the roof. DRIG draws the antenna at 4K after reconstruction so earlier positions no longer trail it through the turn.
+**DLSS Quality** reconstructs 4K from 2560×1440. Follow the REMUS lettering on the rear window. DLSS now tracks the motion of the glass as the car turns. DRIG draws the antenna at 4K after reconstruction so earlier positions no longer trail it through the turn.
 
-![SMAA on the left and DLSS Quality on the right through the same turn at Donington Park](docs/assets/screenshots/donington-dlss-quality.webp)
+![SMAA on the left and DLSS Quality on the right showing the antenna, REMUS lettering and asphalt at Donington Park](docs/assets/screenshots/donington-dlss-quality.webp)
 
 ## Anti-aliasing and DLSS performance at 1440p
 
-On this RTX 4070, **DLSS Quality delivered 15–25% more FPS than DLAA** and 37–97% more than SMAA. The other DLSS presets finished within 4 FPS of Quality in all four tests.
+With the antenna correction enabled, **DLSS Quality averaged 5–10% more FPS than DLAA** and 16–82% more than SMAA on this RTX 4070. At Donington, Ultra Performance gained another 5.13 FPS over Quality. In the other three tests the gain was under 2 FPS.
+
+Each cell shows **average FPS** and **1% low** in parentheses. A higher 1% low means the slowest frames took less time to render.
 
 | Scenario | SMAA | DLAA | DLSS Quality | DLSS Balanced | DLSS Performance | DLSS Ultra Performance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 70.06 | 76.50 | 95.90 | 98.50 | 97.98 | 99.58 |
-| Detroit, fence and smoke | 63.40 | 105.12 | 125.05 | 124.76 | 122.97 | 123.33 |
-| Shibuya, BMW and smoke | 62.40 | 77.99 | 90.00 | 90.14 | 89.68 | 90.02 |
-| Shibuya, same run with shutter 0.05 | 62.44 | 77.94 | 90.45 | 89.96 | 89.77 | 89.94 |
+| Donington Park, two turns | 68.45<br>(44.41 1% low) | 75.40<br>(55.83 1% low) | 79.33<br>(57.80 1% low) | 82.78<br>(59.57 1% low) | 83.44<br>(60.66 1% low) | 84.46<br>(63.00 1% low) |
+| Detroit, fence and smoke | 64.20<br>(50.24 1% low) | 106.89<br>(64.93 1% low) | 117.12<br>(83.21 1% low) | 117.47<br>(77.73 1% low) | 118.56<br>(68.68 1% low) | 118.77<br>(80.90 1% low) |
+| Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
+| Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
 
-Each cell shows average FPS over matching driving intervals from two runs per mode. All 48 runs used the Enhanced profile, a 2560×1440 window and Vulkan with VSync and frame pacing off. Both Shibuya runs used Type2 post-processing. The second specified a motion blur shutter of 0.05.
+We ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. We calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
 
-Tested on 17 December 2026 with build `d829d01c1662`, an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
+Tested on 17 December 2026 before the REMUS glazing fix, using an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
 ## What you need
 

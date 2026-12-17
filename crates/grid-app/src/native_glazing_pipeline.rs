@@ -1,7 +1,7 @@
-//! Exact alternate PBR pipeline certification for an ordinary rigid native-DLAA pane.
+//! Exact alternate PBR pipeline certification for an ordinary rigid DLAA or DLSS pane.
 //! Call after PrepareAssets and current view keys, before native mesh collection.
 use bevy::{
-    anti_alias::dlss::{Dlss, DlssPerfQualityMode},
+    anti_alias::dlss::Dlss,
     asset::{AssetId, UntypedAssetId},
     camera::MainPassResolutionOverride,
     core_pipeline::prepass::ViewPrepassTextures,
@@ -25,7 +25,7 @@ use bevy::{
     },
 };
 
-use crate::{native_dlaa::DlaaView, window_response::Window};
+use crate::window_response::Window;
 
 /// Source fields come from the current ExtractSchedule row for this Pane.
 /// Lightmapped panes are excluded at that source boundary since Bevy keeps
@@ -81,20 +81,24 @@ fn matching_native_view(world: &World, pane: PanePipeline) -> bool {
     let Some(camera) = view.get::<ExtractedView>() else {
         return false;
     };
-    view.contains::<DlaaView>()
-        && view
-            .get::<Dlss>()
-            .is_some_and(|feature| feature.perf_quality_mode == DlssPerfQualityMode::Dlaa)
-        && view
-            .get::<MainPassResolutionOverride>()
-            .is_some_and(|input| input.0 == pane.resolution)
-        && view
-            .get::<ViewPrepassTextures>()
-            .is_some_and(|p| p.depth.is_some() && p.motion_vectors.is_some())
+    let (Some(dlss), Some(input), Some(prepass)) = (
+        view.get::<Dlss>(),
+        view.get::<MainPassResolutionOverride>(),
+        view.get::<ViewPrepassTextures>(),
+    ) else {
+        return false;
+    };
+    input.0 == pane.resolution
+        && super::valid_glazing_rect(
+            dlss.perf_quality_mode,
+            input.0,
+            camera.viewport,
+            prepass.size,
+        )
+        && prepass.depth.is_some()
+        && prepass.motion_vectors.is_some()
         && camera.retained_view_entity == pane.retained_view
         && pane.retained_view == RetainedViewEntity::new(pane.retained_view.main_entity, None, 0)
-        && pane.resolution == UVec2::new(camera.viewport.z, camera.viewport.w)
-        && pane.resolution.min_element() != 0
 }
 
 fn has_animation(world: &World, pane: PanePipeline) -> Option<bool> {

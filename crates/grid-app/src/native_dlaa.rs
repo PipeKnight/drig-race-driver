@@ -205,7 +205,7 @@ fn activate(
             ..default()
         });
         if mode == NativeAaMode::Dlaa {
-            // Background and glazing still require 1:1 coverage.
+            // Only the background correction still requires 1:1 coverage.
             view.insert(DlaaView);
             if background_enabled() {
                 view.insert(bevy::core_pipeline::prepass::DepthPrepassDoubleBuffer);
