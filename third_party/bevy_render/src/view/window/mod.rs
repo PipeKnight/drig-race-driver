@@ -242,11 +242,13 @@ impl WindowSurfaces {
 ///   [`Backends::GL`](crate::settings::Backends::GL) with the `gles` feature enabled if your
 ///   GPU/drivers support `OpenGL 4.3` / `OpenGL ES 3.0` or later.
 pub fn prepare_windows(
-    // DRIG: in Bevy 0.19 the exclusive system runs on the render schedule's
-    // own thread. Otherwise a nested compute scope (e.g. per-car physics)
-    // can pick up this system and block in Metal's nextDrawable. Keep
-    // create_surfaces on the main thread and the rest of Render parallel.
-    #[cfg(target_os = "macos")] _render_thread: bevy_ecs::system::ExclusiveMarker,
+    // DRIG: Bevy 0.19 runs exclusive systems on the schedule's own thread.
+    // Keep nextDrawable out of nested compute scopes such as per-car physics.
+    // Match both flags of an exclusive fn(&mut World). The executor sets
+    // local_thread_running for every exclusive system, but only clears it
+    // when a non-Send system completes. create_surfaces stays on the main thread.
+    #[cfg(target_os = "macos")] _exclusive: bevy_ecs::system::ExclusiveMarker,
+    #[cfg(target_os = "macos")] _local: bevy_ecs::system::NonSendMarker,
     mut windows: ResMut<ExtractedWindows>,
     mut window_surfaces: ResMut<WindowSurfaces>,
     render_device: Res<RenderDevice>,

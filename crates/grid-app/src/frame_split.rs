@@ -2116,6 +2116,9 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
+            // An exclusive Send system leaves the Bevy 0.19 executor's
+            // local_thread_running bit set, skipping later non-Send systems.
+            assert!(!acquire.is_send());
             // Moving surface creation to the render thread would access NSView off-main.
             let mut create = IntoSystem::into_system(bevy::render::view::window::create_surfaces);
             create.initialize(&mut world);
