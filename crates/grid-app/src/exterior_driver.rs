@@ -405,6 +405,10 @@ fn spawn(
             .collect();
         seats.push(Seat { car: *car, rest: *rest, root, meshes: parts });
     }
+    // Every level fades in and out.
+    for &(_, entity) in seats.iter().flat_map(|s| &s.meshes) {
+        commands.entity(entity).insert(crate::pipeline_warmup::Fades);
+    }
     println!(
         "exterior_drivers event=spawn seats={} player={} slots={slots:?}",
         seats.len(),
