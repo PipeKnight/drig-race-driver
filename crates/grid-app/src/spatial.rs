@@ -336,6 +336,18 @@ impl OriginalView {
     }
 }
 
+type CameraInputs = (
+    Entity,
+    Option<&'static mut Spatial>,
+    Option<&'static OriginalView>,
+    &'static Msaa,
+    Has<DepthPrepass>,
+    Has<MotionVectorPrepass>,
+    Has<TemporalJitter>,
+    Option<&'static Smaa>,
+    Option<&'static MipBias>,
+);
+
 // Only change the race camera. Keep existing prepasses and restore MSAA
 // when the player switches back to native resolution.
 pub(crate) fn prepare_camera(
@@ -343,20 +355,7 @@ pub(crate) fn prepare_camera(
     driving: Option<Res<crate::Driving>>,
     views: Option<Res<crate::camera::Cameras>>,
     mut last: Local<(String, u64)>,
-    mut cameras: Query<
-        (
-            Entity,
-            Option<&mut Spatial>,
-            Option<&OriginalView>,
-            &Msaa,
-            Has<DepthPrepass>,
-            Has<MotionVectorPrepass>,
-            Has<TemporalJitter>,
-            Option<&Smaa>,
-            Option<&MipBias>,
-        ),
-        With<crate::ViewerCamera>,
-    >,
+    mut cameras: Query<CameraInputs, With<crate::ViewerCamera>>,
     mut frame: Local<u32>,
 ) {
     for (entity, fx, original, msaa, depth, motion, jitter, smaa, mip_bias) in &mut cameras {

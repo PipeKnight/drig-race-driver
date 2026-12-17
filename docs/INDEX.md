@@ -678,6 +678,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [CSP_GRAPHICS_RESEARCH_RU.md](CSP_GRAPHICS_RESEARCH_RU.md) Russian-language edition
 - [DYNAMIC_PROPS_RESEARCH.md](DYNAMIC_PROPS_RESEARCH.md) Dynamic and breakable trackside props (research) — Static research only: purchased Donington data (`route_0/objects.ens`, `objecttypes.pssg`, …
 - [GRAPHICS_ADVANCED_RENDERING.md](GRAPHICS_ADVANCED_RENDERING.md) DLSS, ray tracing and path tracing roadmap — Implementation stages for temporal upscaling, hybrid ray-traced reflections and a path-traced reference renderer.
+- [GRAPHICS_ARCHITECTURE.md](GRAPHICS_ARCHITECTURE.md) Rendering architecture and frame pacing — Keep scene data resident for as long as it stays valid, and measure each change through to the display.
 - [GRAPHICS_AUDIT.md](GRAPHICS_AUDIT.md) Graphics audit: black textures, voids and wrong materials on every route — Owner's request (2026-11-09): check that no track has black textures and that water, shadows and the rest are drawn …
 - [GRAPHICS_DEFECTS.md](GRAPHICS_DEFECTS.md) Graphics defects and acceptance checks — Owner observations are evidence of defects, not proof of their cause.
 - [GRAPHICS_DLSS_QUALITY.md](GRAPHICS_DLSS_QUALITY.md) Fixed DLSS Quality on the ordinary renderer — Initial source audit at cb6651c8.

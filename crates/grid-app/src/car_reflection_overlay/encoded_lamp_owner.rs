@@ -981,6 +981,39 @@ enum TransferArea {
     Pair(IRect, IRect),
 }
 
+// Count the two-sample scratch footprint once per sampled cover span.
+// These are geometric pixel counts before MSAA, never measured traffic.
+#[derive(Default)]
+struct LaneAreas {
+    groups: u64,
+    full: u64,
+    pairs: u64,
+    target_px: i64,
+    bounds_px: i64,
+    transfer_px: i64,
+}
+
+impl LaneAreas {
+    fn record(&mut self, area: TransferArea, target: IRect) {
+        let pixels = |r: IRect| i64::from(r.width()) * i64::from(r.height());
+        let (bounds, transfer) = match area {
+            TransferArea::Full => {
+                self.full += 1;
+                (target, pixels(target))
+            }
+            TransferArea::One(r) => (r, pixels(r)),
+            TransferArea::Pair(a, b) => {
+                self.pairs += 1;
+                (join(a, b), pixels(a) + pixels(b))
+            }
+        };
+        self.groups += 1;
+        self.target_px += pixels(target);
+        self.bounds_px += pixels(bounds);
+        self.transfer_px += transfer;
+    }
+}
+
 // A single union can include a wide gap between two cars. Use two
 // non-overlapping scissors only if they save at least a 128x128 block.
 // The seed and resolve must cover exactly the same pixels.
@@ -1328,6 +1361,10 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     let batch_scaled = false;
     // Commit point for the main attachments; the backing only writes scratch.
     let mut paired_decals = 0;
+    static TRACE_AREAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let mut areas = TRACE_AREAS
+        .get_or_init(|| crate::dev::var("GRID_LAMP_AREAS").as_deref() == Ok("1"))
+        .then(LaneAreas::default);
     // Keep the original span number when a cover consumes the following stock
     // span. Its GPU measurement then includes both draws in the same pass.
     let mut pending = spans.into_iter().enumerate().peekable();
@@ -1371,6 +1408,9 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 let sampled = lanes.as_ref().zip(sample_bindings.as_ref())
                     .filter(|_| !decal || backing.is_some());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
+                    if let Some(stats) = &mut areas {
+                        stats.record(rect, bounds.full);
+                    }
                     if !direct {
                         let mut source = input.depth.texture.as_image_copy();
                         source.aspect = TextureAspect::DepthOnly;
@@ -1507,6 +1547,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             return true;
         }
     }
+    if let Some(a) = areas {
+        println!(
+            "lamp_lane_areas variant={variant} groups={} full={} pairs={} target_px={} bounds_px={} transfer_px={}",
+            a.groups, a.full, a.pairs, a.target_px, a.bounds_px, a.transfer_px
+        );
+    }
     if counts.optics != 0 && !gpu.reported.swap(true, Ordering::Relaxed) {
         println!("lamp_encoded_replay main_view=true samples=1 exact_rgb10a2=true");
     }
@@ -1540,6 +1586,21 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
 #[cfg(test)]
 mod scissor_tests {
     use super::*;
+
+    #[test]
+    fn sampled_lane_areas_distinguish_scratch_bounds_from_disjoint_scissors() {
+        let target = IRect::new(0, 0, 100, 50);
+        let a = IRect::new(10, 5, 20, 15);
+        let b = IRect::new(60, 10, 80, 20);
+        let mut stats = LaneAreas::default();
+        stats.record(TransferArea::Full, target);
+        stats.record(TransferArea::One(a), target);
+        stats.record(TransferArea::Pair(a, b), target);
+        assert_eq!((stats.groups, stats.full, stats.pairs), (3, 1, 1));
+        assert_eq!(stats.target_px, 3 * 5000);
+        assert_eq!(stats.bounds_px, 5000 + 100 + 70 * 15);
+        assert_eq!(stats.transfer_px, 5000 + 100 + 100 + 200);
+    }
 
     #[test]
     fn separated_transfers_keep_their_bounds_and_skip_the_gap() {
