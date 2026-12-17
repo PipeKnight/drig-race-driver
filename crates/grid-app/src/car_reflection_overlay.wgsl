@@ -184,10 +184,10 @@ fn paint_mapped_normal(
     return t * unit_local.x + b * unit_local.y + n * unit_local.z;
 }
 #ifdef GRID_PAINT_INTEGER_PHASE
-fn paint_integer_phase(value: vec4f, reciprocal_w: f32, shifted_w: f32, enabled: bool) -> vec4f {
+fn paint_integer_phase(value: vec4f, reciprocal_w: f32, shifted_w: f32, weight: f32) -> vec4f {
     let numerator = value * reciprocal_w;
     let shifted = numerator - 0.5 * (dpdxFine(numerator) + dpdyFine(numerator));
-    return select(value, shifted / max(shifted_w, 1e-10), enabled && shifted_w > 1e-10);
+    return select(value, mix(value, shifted / max(shifted_w, 1e-10), weight), weight > 0.0 && shifted_w > 1e-10);
 }
 #endif
 #endif
@@ -319,13 +319,46 @@ fn fragment(
     let reciprocal_w = in.position.w;
     let shifted_w = reciprocal_w - 0.5 * (dpdxFine(reciprocal_w) + dpdyFine(reciprocal_w));
     let source_paint = authored && paint.x > 0.0 && sun_program.y < 1.5 && saved_normal.w > 0.5;
-    let material = paint_integer_phase(vec4f(uv, controls), reciprocal_w, shifted_w, source_paint);
+    var phase = select(0.0, 1.0, source_paint);
+#ifdef GRID_PAINT_PHASE_GATE
+    // Row 451: the shift moves the attribute sample up to 0.7 px outside the
+    // raster sample, which lies outside the triangle for most edge pixels.
+    // On a wide panel that changes the attributes by a fraction of a texel;
+    // on a sub-pixel strip such as a rear wing's upturned lip the normal and
+    // uv run across the whole strip within one pixel, so the extrapolated
+    // sample left the strip and lit or missed it at random as the car moved
+    // (dashes of changing length along the wing). Where the saved normal or
+    // the livery uv changes faster than the thresholds, the sample stays at
+    // the raster position, fading over a factor of two.
+    let normal_rate = max(length(dpdxFine(basis_n)), length(dpdyFine(basis_n)));
+#ifdef BINDLESS
+    let livery_size = vec2f(textureDimensions(bindless_textures_2d[ix.base]));
+#else
+    let livery_size = vec2f(textureDimensions(base));
+#endif
+    let texel_rate = max(length(dpdxFine(uv) * livery_size), length(dpdyFine(uv) * livery_size));
+    let normal_limit = f32(#{GRID_PAINT_PHASE_NORMAL_MILLI}) * 1e-3;
+    let texel_limit = f32(#{GRID_PAINT_PHASE_TEXEL_DECI}) * 0.1;
+    phase *= (1.0 - smoothstep(normal_limit, 2.0 * normal_limit, normal_rate))
+        * (1.0 - smoothstep(texel_limit, 2.0 * texel_limit, texel_rate));
+#endif
+#ifdef GRID_PAINT_PHASE_BASIS_ONLY
+    let material_phase = 0.0;
+#else
+    let material_phase = phase;
+#endif
+#ifdef GRID_PAINT_PHASE_UV_ONLY
+    let basis_phase = 0.0;
+#else
+    let basis_phase = phase;
+#endif
+    let material = paint_integer_phase(vec4f(uv, controls), reciprocal_w, shifted_w, material_phase);
     uv = material.xy;
     controls = material.zw;
-    basis_t = paint_integer_phase(vec4f(basis_t, 0.0), reciprocal_w, shifted_w, source_paint).xyz;
-    basis_b = paint_integer_phase(vec4f(basis_b, 0.0), reciprocal_w, shifted_w, source_paint).xyz;
-    basis_n = paint_integer_phase(vec4f(basis_n, 0.0), reciprocal_w, shifted_w, source_paint).xyz;
-    view_delta = paint_integer_phase(vec4f(view_delta, 0.0), reciprocal_w, shifted_w, source_paint).xyz;
+    basis_t = paint_integer_phase(vec4f(basis_t, 0.0), reciprocal_w, shifted_w, basis_phase).xyz;
+    basis_b = paint_integer_phase(vec4f(basis_b, 0.0), reciprocal_w, shifted_w, basis_phase).xyz;
+    basis_n = paint_integer_phase(vec4f(basis_n, 0.0), reciprocal_w, shifted_w, basis_phase).xyz;
+    view_delta = paint_integer_phase(vec4f(view_delta, 0.0), reciprocal_w, shifted_w, basis_phase).xyz;
 #endif
     // Sample S1 with implicit UV derivatives before the per-fragment
     // facing and dent checks. Bank selection is a pipeline specialization.

@@ -53,7 +53,7 @@ use bevy::{
         AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
         RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     },
-    shader::ShaderRef,
+    shader::{ShaderDefVal, ShaderRef},
 };
 
 #[path = "car_reflection_overlay/lamp_linear_trial.rs"]
@@ -965,6 +965,38 @@ impl From<&Overlay> for u8 {
     }
 }
 
+/// The paint overlay's D3D9 integer-centre attribute shift (single-sample
+/// targets only) and its gate (row 451). Diagnostics:
+/// `GRID_PAINT_INTEGER_PHASE=0|uv|basis` (off, or shift only one group);
+/// `GRID_PAINT_PHASE_GATE=off` or `NORMAL_MILLI,TEXEL_DECI` thresholds.
+fn integer_phase_defs(defs: &mut Vec<ShaderDefVal>) {
+    let mode = crate::dev::var("GRID_PAINT_INTEGER_PHASE").unwrap_or_default();
+    if mode == "0" {
+        return;
+    }
+    defs.push("GRID_PAINT_INTEGER_PHASE".into());
+    match mode.as_str() {
+        "uv" => defs.push("GRID_PAINT_PHASE_UV_ONLY".into()),
+        "basis" => defs.push("GRID_PAINT_PHASE_BASIS_ONLY".into()),
+        _ => {}
+    }
+    let gate = crate::dev::var("GRID_PAINT_PHASE_GATE").unwrap_or_default();
+    if gate == "off" {
+        return;
+    }
+    let mut limits = gate.split(',').map(|v| v.trim().parse::<u32>().ok());
+    let normal_milli = limits.next().flatten().unwrap_or(PHASE_NORMAL_MILLI);
+    let texel_deci = limits.next().flatten().unwrap_or(PHASE_TEXEL_DECI);
+    defs.push("GRID_PAINT_PHASE_GATE".into());
+    defs.push(ShaderDefVal::UInt("GRID_PAINT_PHASE_NORMAL_MILLI".into(), normal_milli));
+    defs.push(ShaderDefVal::UInt("GRID_PAINT_PHASE_TEXEL_DECI".into(), texel_deci));
+}
+
+/// Saved-normal change per pixel above which the shift starts to fade out.
+const PHASE_NORMAL_MILLI: u32 = 100;
+/// Livery texels per pixel above which the shift starts to fade out.
+const PHASE_TEXEL_DECI: u32 = 40;
+
 impl Material for Overlay {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
@@ -991,7 +1023,7 @@ impl Material for Overlay {
             if let Some(low) = paint_normal::specialize_basis(&mut d.vertex, layout, key.bind_group_data & 3)? {
                 fragment.shader_defs.push(paint_normal::BASIS_DEF.into());
                 if d.multisample.count == 1 {
-                    fragment.shader_defs.push("GRID_PAINT_INTEGER_PHASE".into());
+                    integer_phase_defs(&mut fragment.shader_defs);
                 }
                 if low {
                     fragment.shader_defs.push(paint_normal::LOW_DEF.into());

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1561](F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
 | [F1560](F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
 | [F1559](F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
 | [F1558](F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
