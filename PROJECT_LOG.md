@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 | [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1496](log/F1496.md) | 2026-12-16 | Check hidden exterior geometry and batch update ownership |
 | [F1495](log/F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
 | [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
-| [F1493](log/F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
