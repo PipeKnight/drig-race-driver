@@ -515,8 +515,42 @@ Plain every ornament level is drawn as a caster, so the variants differ from tho
 needs), the Dither phase still took 4.5 s, and Done got later: 26.4/25.6 s cold, 14.0/14.1 s
 with a cache (`fl-*`, `fls-*`; patch `local/perf-sim/flash_dither_rejected_full.patch`).
 
+[X] Rejected: a sharded shader cache (row 450, F1566). Each compile thread picks one of N
+`ShaderCache`s, each with its own naga_oil composer, by the hash of its fragment (else vertex or
+compute) shader and defines; `set_shader` and removals go to every shard, and the layout cache is
+locked only around its lookup. Runs `local/row450/runs/r3` and `r4`, Le Mans 24, 8 compile threads,
+gpu lock, RTX 4070, Vulkan; lock times summed over the compile threads:
+
+| case | arm | Done | lock wait | lock hold |
+|---|---|---|---|---|
+| previous run's cache | before (two runs) | 20.5 / 23.4 s | 19.8 s | 5.1 s |
+| previous run's cache | 1 shard (two runs) | 22.3 / 28.6 s | 15.9 s | 4.9 s |
+| previous run's cache | 4 shards | 20.0 s | 5.5 s | 6.6 s |
+| previous run's cache | 8 shards (two runs) | 21.6 / 25.5 s | 4.6 / 3.8 s | 8.8 s |
+| cold, order alternated | before | 44.2 s | 5.6 s | 7.5 s |
+| cold, order alternated | 1 shard | 37.7 s | 4.8 s | 6.6 s |
+| cold, order alternated | 8 shards (two runs) | 36.1 / 31.5 s | 1.8 / 1.6 s | 9.6 / 9.2 s |
+
+- The lock wait goes, Done does not move beyond the noise between equal runs (up to 6 s here,
+  with other sessions compiling beside the gpu lock). The compile threads wait for the driver,
+  not for each other (rows 460, 461). Each composer composes the imported modules again, so the
+  summed hold grows with the shard count.
+- An earlier 8-shard cold run reached Done in 7.2 s and saved an 18 MB cache file instead of
+  34 MB. The order-alternated rerun did not repeat it: that run met the driver's own per-path
+  cache (row 461), not a shard effect.
+- Composing or creating shader modules outside the lock instead was rejected first: module
+  creation took 0.24 s of a 5.0 s hold.
+- [V] wgpu 29 without its `std` feature (Bevy enables it with default features off) keys error
+  scopes by a stub thread id, so all threads share one scope stack. Shader modules created on
+  several threads at once then pop each other's scopes: "Mismatched pop_error_scope call", then a
+  poisoned shader cache lock. Today every `push_error_scope` runs under the shader cache lock or
+  once at start, so nothing breaks. A change that creates modules or pipelines with scopes on
+  several threads needs the `std` feature of wgpu in `third_party/bevy_render/Cargo.toml`
+  (in the patch above).
+- One of the 13 runs of that build lost its Vulkan device during the warm-up (row 463).
+
 Open: about 24 s of cover on a first start and 13 s after an update on this PC, bounded by the
-driver's compile time (rows 450, 460 and 461); the phone's 2 → 4 threads are not measured
+driver's compile time (rows 460 and 461; row 450's lock is not the limit); the phone's 2 → 4 threads are not measured
 (row 444).
 
 ## 3. Evidence
