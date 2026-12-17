@@ -111,16 +111,19 @@ fn prepare(mut commands: Commands, triangle: Res<FullscreenShader>, cache: Res<P
     commands.insert_resource(Pipeline { layout, id });
 }
 
+/// The view components `render` reads.
+type ViewInputs = (
+    &'static ScreenAoView,
+    &'static ExtractedView,
+    Option<&'static ViewPrepassTextures>,
+    &'static Msaa,
+    Option<&'static MainPassResolutionOverride>,
+    Option<&'static TemporalJitter>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn render(
-    query: ViewQuery<(
-        &ScreenAoView,
-        &ExtractedView,
-        Option<&ViewPrepassTextures>,
-        &Msaa,
-        Option<&MainPassResolutionOverride>,
-        Option<&TemporalJitter>,
-    )>,
+    query: ViewQuery<ViewInputs>,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
     images: Res<RenderAssets<GpuImage>>,

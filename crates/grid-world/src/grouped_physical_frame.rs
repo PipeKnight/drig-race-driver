@@ -43,6 +43,8 @@ pub struct Output {
     /// what stayed.
     pub frozen_islands: usize,
 }
+/// Contact word +0x4: the first body id (`4 / 4` would trip Clippy `eq_op`).
+const FIRST_BODY: usize = 0x4 >> 2;
 fn f(row: &[u32], offset: usize) -> f32 {
     f32::from_bits(row[offset / 4])
 }
@@ -354,7 +356,7 @@ fn freeze_farthest(
         for (k, &c) in contact_ids.iter().enumerate() {
             let raw = &mut groups.contacts[c];
             if !dropped_contacts[k]
-                && (is_frozen(&frozen, raw[4 / 4])
+                && (is_frozen(&frozen, raw[FIRST_BODY])
                     || (!flag(raw, 0xc) && is_frozen(&frozen, raw[8 / 4])))
             {
                 dropped_contacts[k] = true;
@@ -393,7 +395,7 @@ fn freeze_farthest(
     let index = |groups: &contact_groups::Output, id: u32| groups.bodies[id as usize - 1][0x404 / 4];
     for &c in contact_ids.iter() {
         let raw = groups.contacts[c];
-        let a = index(groups, raw[4 / 4]);
+        let a = index(groups, raw[FIRST_BODY]);
         let b = if !flag(&raw, 0xc) && raw[8 / 4] != 0 {
             index(groups, raw[8 / 4])
         } else {
@@ -1441,7 +1443,7 @@ mod tests {
         input.contacts = (0..n - 1)
             .map(|i| {
                 let mut c = contact_groups::EMPTY_CONTACT;
-                c[4 / 4] = i as u32 + 1;
+                c[FIRST_BODY] = i as u32 + 1;
                 c[8 / 4] = i as u32 + 2;
                 c[0x3c / 4] = 1f32.to_bits();
                 // Direction +0x60: +y.
@@ -1518,7 +1520,7 @@ mod tests {
         input.contacts = (0..contacts)
             .map(|_| {
                 let mut c = contact_groups::EMPTY_CONTACT;
-                c[4 / 4] = 1;
+                c[FIRST_BODY] = 1;
                 c
             })
             .collect();
