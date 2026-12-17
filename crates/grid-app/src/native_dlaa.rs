@@ -108,15 +108,15 @@ impl State {
         self.failed.load(Ordering::Acquire)
     }
 }
-pub fn install(app: &mut App, rendered: bool, native_requested: bool) {
+pub fn install(app: &mut App, rendered: bool, requested: Option<NativeAaMode>) {
     if rendered {
         app.add_systems(PreStartup, resolve_aa);
     }
-    if rendered && native_requested && background_enabled() {
+    if rendered && requested == Some(NativeAaMode::Dlaa) && background_enabled() {
         background::install(app);
     }
     if rendered
-        && native_requested
+        && requested.is_some()
         && runtime_available()
         && crate::dev::var("GRID_NATIVE_THIN_COMPANIONS").as_deref() != Ok("0")
     {
@@ -205,7 +205,7 @@ fn activate(
             ..default()
         });
         if mode == NativeAaMode::Dlaa {
-            // The late DLAA passes still require 1:1 coverage.
+            // Background and glazing still require 1:1 coverage.
             view.insert(DlaaView);
             if background_enabled() {
                 view.insert(bevy::core_pipeline::prepass::DepthPrepassDoubleBuffer);
@@ -237,10 +237,7 @@ fn report_prepared(
     for (view, resolution, prepass, dlss, mip_bias, target) in &views {
         let output = UVec2::new(view.viewport.z, view.viewport.w);
         let input = resolution.0;
-        let Some(mode) = NativeAaMode::ALL
-            .into_iter()
-            .find(|mode| mode.ngx_mode() == dlss.perf_quality_mode)
-        else {
+        let Some(mode) = from_ngx(dlss.perf_quality_mode) else {
             continue;
         };
         let label = mode.log_label();
@@ -283,7 +280,11 @@ impl NativeAaMode {
     }
 }
 
-fn valid_extents(mode: NativeAaMode, input: UVec2, output: UVec2) -> bool {
+pub(super) fn from_ngx(quality: DlssPerfQualityMode) -> Option<NativeAaMode> {
+    NativeAaMode::ALL.into_iter().find(|mode| mode.ngx_mode() == quality)
+}
+
+pub(super) fn valid_extents(mode: NativeAaMode, input: UVec2, output: UVec2) -> bool {
     input.min_element() > 0
         && if mode == NativeAaMode::Dlaa {
             input == output
@@ -307,6 +308,7 @@ fn super_resolution_modes_use_reduced_extents_and_dlaa_keeps_native_size() {
     ];
     for (mode, sdk_mode) in modes {
         assert_eq!(mode.ngx_mode(), sdk_mode);
+        assert_eq!(from_ngx(sdk_mode), Some(mode));
         assert!(valid_extents(mode, input, output));
         assert!(!valid_extents(mode, output, output));
         assert!(!valid_extents(mode, UVec2::new(input.x, output.y), output));

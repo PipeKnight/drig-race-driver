@@ -335,7 +335,8 @@ pub(crate) fn drive_tick(
         drop(ai_timer);
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
         let multi_lap = frame_split::Lap::new(frame_split::lap::MULTI);
-        let mut result = opponents.multi.tick(&all);
+        let staged = cine.as_ref().map_or(Ok(()), |c| c.stage(&mut opponents.multi, &mut all));
+        let mut result = staged.and_then(|()| opponents.multi.tick(&all));
         drop(multi_lap);
         if result.is_ok()
             && let Some(wheel) = forced_wheel_loss(opponents.multi.cars[0].ticks)

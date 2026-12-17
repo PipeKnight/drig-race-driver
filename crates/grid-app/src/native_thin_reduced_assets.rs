@@ -66,7 +66,7 @@ fn maintain(
         &Camera,
         (
             With<crate::ViewerCamera>,
-            With<crate::native_dlaa::DlaaView>,
+            With<bevy::anti_alias::dlss::Dlss>,
         ),
     >,
     smoke: Query<&MeshMaterial3d<SmokeMaterial>>,

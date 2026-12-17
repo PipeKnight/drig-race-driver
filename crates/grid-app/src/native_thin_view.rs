@@ -13,7 +13,8 @@ use bevy::{
     },
 };
 
-use crate::{ViewerCamera, native_dlaa::DlaaView};
+use bevy::anti_alias::dlss::Dlss;
+use crate::ViewerCamera;
 
 #[derive(Clone, Copy, Component, ExtractComponent)]
 pub(super) struct Enrollment {
@@ -49,7 +50,7 @@ type MainCamera<'w, 's> = Query<
         &'static Exposure,
         Option<&'static RenderLayers>,
     ),
-    (With<ViewerCamera>, With<DlaaView>),
+    (With<ViewerCamera>, With<Dlss>),
 >;
 
 fn maintain_camera(
@@ -151,7 +152,7 @@ type MainOptics<'w, 's> = Query<
         Option<Ref<'static, ColorGrading>>,
         Option<Ref<'static, DistanceFog>>,
     ),
-    (With<ViewerCamera>, With<DlaaView>),
+    (With<ViewerCamera>, With<Dlss>),
 >;
 
 type OwnedOptics<'w, 's> = Query<

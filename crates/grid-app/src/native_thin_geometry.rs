@@ -1,4 +1,4 @@
-//! Draw thin opaque source geometry at current coverage outside native DLAA history.
+//! Draw thin opaque source geometry at current coverage outside DLAA and DLSS history.
 
 #[path = "native_thin_bins.rs"]
 mod bins;
@@ -12,7 +12,7 @@ mod view;
 use std::{collections::HashMap, sync::Mutex};
 
 use bevy::{
-    anti_alias::dlss::{Dlss, DlssPerfQualityMode},
+    anti_alias::dlss::Dlss,
     asset::AssetId,
     camera::MainPassResolutionOverride,
     core_pipeline::{
@@ -42,7 +42,7 @@ use bevy::{
     },
 };
 
-use crate::{native_dlaa::DlaaView, track_surface::SourcePart};
+use crate::{native_dlaa, track_surface::SourcePart};
 use bins::{Held, NativeHeld, Owner, Plan, Prepared, Stamp};
 use view::{Enrollment, OpaqueCompanionGraph};
 
@@ -162,7 +162,7 @@ fn prepare_reduced(world: &mut World) {
 
 fn nominate(
     mut commands: Commands,
-    native_camera: Query<(), With<DlaaView>>,
+    native_camera: Query<(), With<Dlss>>,
     parts: Query<
         (
             Entity,
@@ -253,7 +253,7 @@ fn prepare(
             &MainPassResolutionOverride,
             &ViewPrepassTextures,
         ),
-        With<DlaaView>,
+        With<Dlss>,
     >,
     candidates: Query<(&MainEntity, &Candidate)>,
     meshes: Res<RenderMeshInstances>,
@@ -273,8 +273,10 @@ fn prepare(
         let (main_entity, dlss, resolution, inputs) = native.single().ok()?;
         let (_, main, main_target, main_depth, _, _) = views.get(main_entity).ok()?;
         let size = UVec2::new(main.viewport.z, main.viewport.w);
-        if dlss.perf_quality_mode != DlssPerfQualityMode::Dlaa
-            || resolution.0 != size
+        // The prepass uses the active input rect. Scratch and composition
+        // both use the physical output, including when DLSS scales that rect.
+        let mode = native_dlaa::from_ngx(dlss.perf_quality_mode)?;
+        if !native_dlaa::valid_extents(mode, resolution.0, size)
             || inputs.depth.is_none()
             || inputs.motion_vectors.is_none()
             || !attachments(main_target, main_depth, size, 1)
@@ -470,7 +472,7 @@ fn close_scratch(journal: Res<Journal>, mut phases: ResMut<ViewBinnedRenderPhase
 }
 
 fn open_native(
-    view: ViewQuery<(&ExtractedView, &mut Dlss), With<DlaaView>>,
+    view: ViewQuery<(&ExtractedView, &mut Dlss), With<Dlss>>,
     frame: Res<FrameCount>,
     journal: Res<Journal>,
     mut opaque: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
@@ -518,7 +520,7 @@ fn restore_native(
 }
 
 fn compose(
-    view: ViewQuery<&ViewTarget, With<DlaaView>>,
+    view: ViewQuery<&ViewTarget, With<Dlss>>,
     frame: Res<FrameCount>,
     journal: Res<Journal>,
     cache: Res<PipelineCache>,

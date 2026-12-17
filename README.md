@@ -45,9 +45,9 @@ DRIG supports **NVIDIA DLAA** and **DLSS Super Resolution** on GeForce RTX cards
 
 Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
-DRIG simulates vehicle physics and damage. In this replay a Dodge Viper scatters tyres and hits the barrier in Washington, D.C. Replaying the controls from the [original drive](log/F0736.md) with the current physics produces a different crash earlier in the lap.
+Four Dodge Vipers collide on a Washington, D.C. straight. Watch the orange car lose both front wheels, roll over and land on its rear wheels. We set the cars' starting positions and velocities for this shot. DRIG simulates the collisions, body damage and loose wheels.
 
-![A Dodge Viper scatters tyres and hits a barrier in Washington, D.C., shown from multiple camera angles](docs/assets/screenshots/washington-viper.webp)
+![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
 
 ## Download and play
 
@@ -135,7 +135,7 @@ Watch the grandstand railings and the roof antenna as the Lacetti turns into Red
 
 ![SMAA on the left and DLAA on the right, with matching views of the grandstand, roof antenna and road](docs/assets/screenshots/donington-dlaa.webp)
 
-**DLSS Quality** reconstructs 4K from 2560×1440. The fence is steadier than with SMAA, though the antenna can leave a faint trail as the camera turns.
+**DLSS Quality** reconstructs 4K from 2560×1440. Watch the fine rails under the grandstand and the asphalt moving past the roof. DRIG draws the antenna at 4K after reconstruction so earlier positions no longer trail it through the turn.
 
 ![SMAA on the left and DLSS Quality on the right through the same turn at Donington Park](docs/assets/screenshots/donington-dlss-quality.webp)
 

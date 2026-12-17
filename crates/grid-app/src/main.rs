@@ -2089,7 +2089,7 @@ fn scene_app(
     )?;
     sky_motion_projected::install(&app);
     #[cfg(feature = "dlaa")]
-    native_dlaa::install(&mut app, !headless, graphics.anti_aliasing == 3);
+    native_dlaa::install(&mut app, !headless, graphics.native_aa_mode());
     #[cfg(feature = "dlaa")]
     if opaque_conservative_requested {
         opaque_conservative_motion::install(&mut app)?;

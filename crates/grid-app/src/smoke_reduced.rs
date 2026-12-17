@@ -97,8 +97,6 @@ pub(crate) struct Frame {
     reduce_group: BindGroup,
     compose_group: BindGroup,
     viewport: UVec2,
-    #[cfg(feature = "dlaa")]
-    viewport_uniform: Buffer,
 }
 
 /// Makes the viewer's scene depth sampleable, sizes the reduced depth image
@@ -374,6 +372,16 @@ fn reduced_smoke(source: &RenderPipelineDescriptor) -> Option<RenderPipelineDesc
     Some(descriptor)
 }
 
+fn viewport_uniform(device: &RenderDevice, size: UVec2) -> Buffer {
+    let bytes = [
+        size.x.to_le_bytes(), size.y.to_le_bytes(),
+        0u32.to_le_bytes(), 0u32.to_le_bytes(),
+    ].concat();
+    device.create_buffer_with_data(
+        &BufferInitDescriptor { label: Some("tyre smoke active viewport"), contents: &bytes, usage: BufferUsages::UNIFORM }
+    )
+}
+
 /// Readies this frame's reduced targets for the owned smoke draws whose
 /// pipelines are `sources`, or None to keep the full-size replay.
 #[allow(clippy::too_many_arguments)]
@@ -424,13 +432,7 @@ pub(crate) fn prepare(
         },
     );
     if pipelines.viewport_buffer.as_ref().is_none_or(|(size, _)| *size != capability.viewport) {
-        let bytes = [
-            capability.viewport.x.to_le_bytes(), capability.viewport.y.to_le_bytes(),
-            0u32.to_le_bytes(), 0u32.to_le_bytes(),
-        ].concat();
-        pipelines.viewport_buffer = Some((capability.viewport, device.create_buffer_with_data(
-            &BufferInitDescriptor { label: Some("tyre smoke active viewport"), contents: &bytes, usage: BufferUsages::UNIFORM }
-        )));
+        pipelines.viewport_buffer = Some((capability.viewport, viewport_uniform(device, capability.viewport)));
     }
     let (_, viewport) = pipelines.viewport_buffer.as_ref()?;
     let reduce_group = device.create_bind_group(
@@ -457,8 +459,6 @@ pub(crate) fn prepare(
         reduce_group,
         compose_group,
         viewport: capability.viewport,
-        #[cfg(feature = "dlaa")]
-        viewport_uniform: viewport.clone(),
     })
 }
 
