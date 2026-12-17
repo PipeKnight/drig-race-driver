@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1564](F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 | [F1563](F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
 | [F1562](F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
 | [F1561](F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |

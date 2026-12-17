@@ -457,6 +457,43 @@ although about 150 dither variants compiled again. A second run of the same exec
 application `VkPipelineCache` passed through wgpu does not; why is open (row 449, in
 bevy_render/wgpu). The lock limit of the cached plain phase is row 450.
 
+[V] Row 449 diagnosis (F1564; probes as local patches to wgpu-hal and bevy_render, reverted;
+runs `local/row449/runs/r1`–`r6`, Le Mans 24, 8 threads unless noted, gpu lock, RTX 4070, Vulkan):
+
+| run | Done |
+|---|---|
+| cold (no file, never-run executable path) | 30.6 / 24.8 s |
+| previous run's file, never-run path | 15.5 / 14.7 / 13.7 s |
+| previous run's file, 1 compile thread | 41.1 s |
+| driver's own cache warm (same path again) | 7.0 s |
+| new build written over a warm path | 8.6 s |
+| the same new build at a never-run path | 21.2 s |
+
+- The key does not change between runs. Every stage's SPIR-V hashes the same as in the cold run,
+  naga takes about 0.5 s summed, and 63 of the 64 pipelines that take over 200 ms with the file
+  have the same SPIR-V and the same non-shader state (vertex buffers, primitive, depth, targets,
+  layout) as a pipeline of the cold run.
+- Which pipelines stay slow depends on when the cold run created them, not on their size. By the
+  cold run's completion order in tenths, the share slow with the file is 0.00–0.04 for the first
+  seven tenths and 0.17–0.32, 0.35–0.46 and 0.63–0.74 for the last three; large early pipelines
+  (30–40 k words) take 0.1 ms, large late ones up to 1.3 s. A single compile thread keeps the
+  same pattern (0.30 / 0.35 / 0.63), so concurrent creation is not the cause.
+- The file does not miss them because of when it is saved: saving again every 10 s through a
+  6000-tick run, cold and seeded, gives the same size (34137 → 34189 KB after two late
+  pipelines, then flat), and a seeded run saves a file byte-identical to the one it loaded.
+- Eight `VkPipelineCache` objects instead of one (keyed by label, shader defs and entry points)
+  saved 49 MB in total against 34 MB, and a loaded shard grows when another track adds pipelines
+  (Long Beach after Le Mans: 73 MB), but the seeded run was no faster (16.8 s) and the late
+  tenths stayed slow (0.47 / 0.46 / 0.74). Not kept.
+- [I] NVIDIA's driver (621.47) serves the early pipelines of an application `VkPipelineCache` and
+  only part of the late ones, while its own internal cache, keyed by the executable's path, serves
+  all of them: a build written over a path that has run before starts in 8.6 s. Nothing found in
+  wgpu or bevy_render decides which pipelines the driver serves. The next probe is
+  `VK_EXT_pipeline_creation_feedback`, which reports the per-pipeline cache hit (row 460).
+- The in-game updater renames the new executable onto the running one's path
+  (`grid-app/src/update.rs`), so an update through it keeps the driver's cache. A release
+  downloaded by hand carries the version in its file name and starts at a new path (row 461).
+
 [V] Dither variants only for meshes that can fade (`pipeline_warmup::Fades`, step 3 of this
 section's list): of the 218 dither variants a Le Mans 24 start compiled, 128 remain.
 Done, 8 threads, same conditions as above:
@@ -479,7 +516,7 @@ needs), the Dither phase still took 4.5 s, and Done got later: 26.4/25.6 s cold,
 with a cache (`fl-*`, `fls-*`; patch `local/perf-sim/flash_dither_rejected_full.patch`).
 
 Open: about 24 s of cover on a first start and 13 s after an update on this PC, bounded by the
-driver's compile time (rows 449 and 450); the phone's 2 → 4 threads are not measured
+driver's compile time (rows 450, 460 and 461); the phone's 2 → 4 threads are not measured
 (row 444).
 
 ## 3. Evidence
