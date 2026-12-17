@@ -1152,6 +1152,278 @@ and the adjacent +0x10 and +0x30 vectors at the actual solver entry and
 return. The ordinary marshal dispatch and effective runtime timing still
 await reference capture.
 
+#### Jarama: normal timing across two buffer pairs
+
+The retained graphics trace for PID 30836 contains three successive
+uploads on pairs A, B and A. Each has 336 vertices at stride 32 and
+480 triangles. The actual INDEX16 data partitions the draw into eight
+disjoint 42-vertex groups with the same local triangle order. Compare
+the second float3 of each vertex with normals computed from those
+triangles. For each face use the unit cross product in reverse render
+winding, then normalize the sum of incident unit faces at each vertex.
+
+| Frame | Next successful Present | Changed XYZ | Changed normals | Peak error, previous free vertices + current pins | Peak error, current XYZ |
+|---|---:|---:|---:|---:|---:|
+| 5934 (rest) | 47295550 | — | — | 3.77e−7 | 3.77e−7 |
+| 5935 | 47317377 | 336 | 96 | 3.77e−7 | 0.698 |
+| 5936 | 47339206 | 312 | 336 | 7.44e−7 | 0.978 |
+
+Errors are maximum absolute component differences, rounded up. At
+rest both inputs use the first upload. On 5935 the 24 pin positions
+change. Exactly the 12 vertices per group belonging to a triangle
+incident on a pin change their normal bytes. Keeping the old pins
+raises the peak error to 0.01369. On 5936 all 24 pins stay fixed and
+all 312 free vertices move. Area-weighted face sums give errors above
+0.56 on all three frames. The last eight bytes of each vertex remain
+unchanged.
+
+This independently checks the **pre-integration** normal timing used
+in `route_cloth_motion.rs`. A first-move vertex buffer carries new
+positions but its normals still describe the input pose with the pins
+updated. Use both fields when checking the first solve. The positions
+of the pins here come from the output buffer; these frames alone do
+not identify the CPU attachment writer, job, or publication epoch.
+
+**First gate versus first worker.** The retained poll summary agrees
+with the distance and cone tests on all nine listed samples. Using
+the previous poll's view instead disagrees at Jarama epochs 2, 30 and
+63 and Le Mans epoch 2. A poll is not a publication clock. A single
+run must identify the first observed gate even if it is held, then
+the first admitted job and its own gate. For a publication with no
+new view, the consumed view comes from the most recent completed view
+store while the wind comes from the latest completed publication.
+Synthetic range and cone holds check these cases; neither supplies
+the missing native worker record.
+
+**Velocity consistency.** The draw join can succeed even for an impossible
+velocity history. In the synthetic capture the 39 free particles move while
+every output velocity is zero at a 50 ms kernel step. Check each whole XYZ
+triple against `pos_in + kernel_dt * vel_out` in binary32. After extension
+limiting the port recomputes velocity for corrected particles only when
+`kernel_dt > 0.01`, so also check the reverse quotient on those long steps.
+Treat a match to either relation as consistency, not identification of which
+particles were corrected. Check zero pin velocities separately: the pins can
+move to new attachment positions. At or below the threshold the two poses
+alone do not establish the velocity after limiting.
+
+**Jarama marker control (16 December, case 40).** The BMW 320si
+reached the race HUD on the Grand Prix circuit with a script that sent
+only its process ID. The attachment was still live at HUD time 00:32.69.
+The 12 menu commands matched case 29. The final confirmation lasted
+172 ms, with 5.371107 s from the menu receipt to key release, 6.107 ms
+early. Both the pre-run copy and the restored profile matched all 19
+files. No matching application failure was recorded. This separates
+executing a script from the device discovery used in case 37. It does
+not isolate the cause of that crash or observe a cloth step.
+
+**Case 41 stopped at the title screen.** A first reservation expired
+before launch because the wrapper basename did not match the starter.
+With the registered basename and identical wrapper bytes, PID 50320
+received two 172 ms confirmations. The expected main-menu capture and
+subsequent previews still showed the title. Review stopped there. No
+race-ready receipt, device observation or solver sample was produced.
+After the 330 s menu deadline one generated hardware-information file
+differed from its snapshot. The differing copy was retained and the
+original restored after process exit. The independent recheck matched
+19/19 files at 165 Hz, with no matching application failure. This was
+a menu failure, not evidence about the cloth solver.
+
+**Cases 42 and 43 (16 December).** The first launch (PID 35388)
+missed the 65 s input-idle check. No command was sent and no observer
+was attached. The next launch (PID 24428) reached the reviewed BMW
+320si / Jarama Grand Prix confirmation, received all 12 commands and
+reported the existing menu device. Both restored profiles matched
+19/19 files at 165 Hz.
+
+On thread 11820 the first site was the device load before `Present`
+at `0x00A9DE1C`. The observer checked the display wrapper's vtable
+`0x00D34B78` and read device `0x0EE732C0` from the wrapper at +0x1DC.
+This identifies the device, not a successful race `Present`. The same
+thread then reported a null read at `0x0072ADCE`, the second dispatch
+site from [F1340](../log/F1340.md). Windows Application Error 49482
+agrees on the module offset. It was recorded 0.629 s after the arm
+receipt was written, 0.145 s after the final key-up log was written.
+These are file and event times, not instruction timings. The full
+observer sent no actor, target gate or ledger. All six completion
+counters were zero. Case 43 is not a matched timing control: the
+key-up log was written 2.349 s after the menu observation, outside
+the 5.377 ± 0.150 s control interval.
+
+The same fault in the device-only control and its absence with the
+PID-only marker motivate changing how the graphics device is observed.
+Neither establishes which callback failed. A useful comparison is the
+public API creation and first successful presentation used in
+[F1335](../log/F1335.md), with the later gate observer. The startup
+device and both race buffer pairs still have to join within one process.
+
+Case 44 (PID 44168) reached that public API boundary. Message 2
+created the parent API object, 3 reported device creation and 5
+reported a successful boot `Present` on the same device. The
+separate launcher rejected its process check before registering the
+window. All saved session fields pass when checked offline against
+the expected process path, but the live path at that instant was
+not recorded. The session file precedes process resume; an early
+path lookup is one possible explanation. No input was sent. The
+330 s menu deadline expired without a race.
+
+Case 45 (PID 24048) checked the PID and creation time first and
+required a fresh process path and executable hash after input idle.
+Neither input idle nor a successful boot presentation arrived within
+135 s. Only the first API creation was recorded. No input was sent.
+The profile snapshot was retained because the game was still exiting.
+After exit, the only changed file was the generated hardware report;
+restoring it from the verified snapshot returned all 19 files to
+their original hashes. Both runs ended at 165 Hz without a Windows
+Application Error for the game. Neither measured a cloth update.
+
+Case 46 (PID 37956) reached the race loading path. The six reviewed
+screens selected Touring Cars, BMW 320si, Jarama Grand Prix. The
+successful boot `Present` (message 5, device `0x0FB4E5E0`) preceded
+arming on that device. The final key-up was 5.3746111 s after the
+menu observation, 2.603 ms early within the allowed interval. The
+pulse itself measured **171 ms** instead of the required 172 ms,
+so the independent timing check rejected the run.
+
+The macro requested 165 ms for each of the 48 commands in cases
+34, 36, 40 and 46. It measures the interval with `A_TickCount`
+from before key-down until after key release. All four runs included
+171 ms readings; the three controls each ended at 172 ms. The
+observed 171, 172 and 187 ms values are compatible with rounding a
+coarse clock. The logs do not establish its resolution or show
+that a one-millisecond difference caused a crash.
+
+The scene and view publication numbers both read 1884, followed
+by the actor's first observation at 1890 and the gate at 1892 on
+thread 41152. This gate was **frozen**, with the branch taken.
+The last message, on a different thread (11628), reported a null
+instruction pointer. Windows Application Error 49521 also reported
+an access violation at offset zero in an unknown module. The
+message counters were three publications, two returned steps, one
+identified vertex write and zero matched index writers, retained
+draws or tracked presentations. The active
+step at 1910 still reported zero workers. These counts do not
+identify the cause of the crash or prove a completed solver call.
+There was no final ledger or buffer hash. The archive's PID 30836
+cannot supply the missing part of this run.
+
+The last first-site message was at `0x00AB7DA2` in the world
+step, on thread 41152. The recorder emits that message **before**
+checking the job mode and membership of the target solver. A hit
+there is not a dispatch receipt. It appends a step only at group
+return, after the gate check. Ordinal 3 would be the next entry
+after two completed returns. The fault message has no active ordinal
+and does not include either returned step's worker list.
+
+The graphics counters advance at different points. The first
+identified vertex write requires a full pin-matching upload and
+successful `Unlock`. An index `Unlock` caches a writer locally;
+the recorder adds it to `indexUploads` only when a matching
+indexed draw consumes it. It adds pending draws to `draws` at
+`Present` return. A zero index counter thus leaves open whether
+an index upload had already succeeded. Record successful buffer
+unlocks separately from consumption, plus the active ordinal and
+the target job match, before using a partial trace to localize a
+failure.
+
+In cases 18–22, 25 and 43, the fault thread had already appeared
+in at least one first-site message within that same process. In
+46 the ten first-site messages were split between threads 26876
+and 41152. None was on 11628. The six boot messages did not record
+thread IDs, so they cannot identify 11628 as a graphics or worker
+thread. First-site records are sparse; absence is not evidence that
+the thread never entered a particular subsystem.
+
+Compare the sparse stream orders by assigning each thread a local
+number on its first appearance. Cases 22 and 46 agree for the first
+ten messages: five matching sites on the first thread, three on the
+second, actor discovery, then the same ninth site on the second
+thread. Case 22 next reports a fault on the second thread. Case 46
+instead reports the frozen gate, another site and a fault on a third
+thread. Its first gate (1892) differs from the active gate reported
+at the fault (1910). Neither record links the lone vertex write to
+one of those gates. This bounds the observed divergence, not the
+execution order of unobserved work or the cause of the crash.
+
+The archived Windows Error Reporting records agree with the
+application events on both PID and process creation FILETIME for
+cases 37, 43 and 46. Cases 37 and 43 have the same report bucket
+and executable offset. Case 46 has a different bucket and a stack
+hash, with no application module at the reported null address.
+The Windows reporting thread is not a witness for the game thread.
+The case 46 report time is 9.713 s after the final command log write;
+the observer reports process termination 17.946 s after that write.
+Neither timestamp is a solver event.
+
+All three reports list 114 loaded images. Ignoring list order and
+case, 113 paths match exactly. The remaining entry is the same
+observer DLL basename in a different directory in each run. None
+of these three archives includes a companion dump. The inventories
+therefore do not identify a module unique to the new failure, and
+matching filenames do not establish matching loaded bytes or code
+paths.
+
+Across the 48 pinned command logs, the eight 171 ms readings have
+file creation-to-last-write intervals of 163.481–177.875 ms.
+The 37 readings of 172 ms span 165.683–568.285 ms. These intervals
+include logging and scheduling. They overlap and cannot recover the
+duration of key contact. Case 46 still fails the 172 ms check.
+
+**Checking the counters with recorded uploads (17 December).**
+The three archived frames from PID 30836 each unlock the index
+buffer before locking the vertex buffer. Replay the six recorded
+payloads through the existing JavaScript callbacks in an isolated
+interpreter. The harness supplies mock devices, buffer creation,
+thread IDs and method returns. It uses the two recorded buffer
+pairs in A/B/A order, four draws per frame and one presentation
+after each group. This exercises the recorder without launching
+the game or observing the native scheduler.
+
+Immediately before the first draw the original counters read one
+vertex write, zero index writers, zero draws and zero presentations.
+Two successful unlocks have already happened. This reproduces the
+four graphics counts from case 46, but other histories can also
+produce them. In particular it cannot establish that case 46
+completed its index upload.
+
+The diagnostic draft records the latest successful pin-matched VB
+and complete in-range IB unlock independently of consumption. It
+also records the active step ordinal, target job match, worker
+entry and worker return separately, and labels a thread only by
+events actually observed on it. It adds no sequence numbers. The
+old and diagnostic ledgers match on this replay and six negative
+controls. A synthetic worker exercise separates the job match
+from kernel entry and rejects a different return thread or job.
+
+**Graphics-only control, case 48 (17 December).** The boot device
+`0x0B649F00` in PID 28520 also presented the two race uploads.
+The graphics observer ran without the scheduler observer. The
+confirmation ended at 172 ms, 5.358251 s after readiness. All 19
+profile files matched after exit, at 165 Hz, with no matching
+application failure. The following event numbers belong to the
+race recorder, separate from the boot messages:
+
+| Pair | IB unlock | VB unlock | Indexed draws | Successful Present | VB SHA-256 prefix |
+|---|---:|---:|---|---:|---|
+| A | 5 | 7 | 8–11 | 12 | `50295621` |
+| B | 14 | 16 | 17–20 | 21 | `1eb0d680` |
+
+Both distinct 2,880-byte index buffers contained the same 1,440
+indices (`93b5ce2c…`). In seven groups all 42 positions moved,
+including the three pins. In each of those groups exactly the
+12 normals on triangles touching the pins changed. The eighth
+group stayed still. Reconstructing the second upload from the
+first one's free vertices and the second one's pins matches all
+336 normals within 3.77e−7 per component. Using only the first
+positions gives a peak error of 0.01318, only the second 0.33607.
+The trailing eight bytes of each vertex stayed unchanged.
+
+The first VB matches the archived PID 30836 byte for byte. The
+second differs in 315 positions and 12 normals. The calculation
+above uses only PID 28520. It confirms the normal timing and both
+graphics paths, but gives no CPU publication, job or solver event.
+A successful run with this observer alone cannot identify the
+cause of the case 46 crash. The next comparison needs the same
+graphics records with individually attributable CPU events.
 
 ## Ordinary spectator motion and lifecycle on current main
 

@@ -202,6 +202,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1535](log/F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
+| [F1534](log/F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
+| [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
+| [F1532](log/F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
+| [F1531](log/F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
 | [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](log/F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
@@ -257,11 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1478](log/F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
 | [F1477](log/F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
 | [F1476](log/F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
-| [F1475](log/F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
-| [F1474](log/F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |
-| [F1473](log/F1473.md) | 2026-12-15 | Compaction only before waits over a day |
-| [F1472](log/F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
-| [F1471](log/F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

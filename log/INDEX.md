@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1535](F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
+| [F1534](F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
+| [F1533](F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
+| [F1532](F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
+| [F1531](F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
 | [F1530](F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
