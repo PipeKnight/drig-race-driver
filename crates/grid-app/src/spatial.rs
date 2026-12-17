@@ -357,6 +357,27 @@ type CameraInputs = (
     Option<&'static MipBias>,
 );
 
+// wgpu 29 on Metal loops over every draw in a multi-draw indirect
+// command. For Spatial races keep Bevy's GPU instance preparation, but
+// submit the batches directly. Choose once per viewer, before extraction.
+// Shadow views live with this camera, even across render target changes.
+pub(crate) fn select_draw_path(
+    mut commands: Commands,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    viewers: Query<(Entity, &Spatial), Added<crate::ViewerCamera>>,
+) {
+    for (entity, fx) in &viewers {
+        if fx.temporal || adapter.as_ref().is_none_or(|info| info.backend != wgpu::Backend::Metal) {
+            continue;
+        }
+        let direct = crate::dev::var("GRID_METAL_DIRECT_DRAWS").as_deref() != Ok("0");
+        if direct {
+            commands.entity(entity).insert(bevy::render::view::NoIndirectDrawing);
+        }
+        println!("metalfx spatial_direct_draws={direct}");
+    }
+}
+
 // Only change the race camera. Keep existing prepasses and restore MSAA
 // when the player switches back to native resolution.
 pub(crate) fn prepare_camera(

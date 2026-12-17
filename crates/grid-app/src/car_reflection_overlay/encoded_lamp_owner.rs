@@ -776,6 +776,23 @@ fn get_encoded_pipeline(
     Ok(id)
 }
 
+// Only advance over whole draw commands. Followers can have a nonempty
+// range of their own, and an empty or incompatible leader ends the set.
+#[cfg(any(target_os = "macos", test))]
+fn cover_set_end<K: PartialEq>(
+    mut end: usize,
+    key: K,
+    mut next: impl FnMut(usize) -> Option<(K, usize)>,
+) -> usize {
+    while let Some((candidate, count)) = next(end) {
+        if candidate != key || count == 0 {
+            break;
+        }
+        end += count;
+    }
+    end
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan(
     input: &MainTransparentPassInput,
@@ -822,6 +839,37 @@ fn plan(
             }
         }
     }
+    // A direct draw ends at every mesh change. Keep the indirect batch set
+    // as the unit for size, ordering and lane selection. A small lens inside
+    // a large assembly must not fall through to linear blending on its own.
+    #[cfg(target_os = "macos")]
+    let replay_key = {
+        use bevy::render::{
+            mesh::allocator::MeshAllocator, render_phase::PhaseItemExtraIndex, view::NoIndirectDrawing,
+        };
+        let meshes = input.world.get_resource::<bevy::pbr::RenderMeshInstances>();
+        let allocator = input.world.get_resource::<MeshAllocator>();
+        let direct = input.world.get::<NoIndirectDrawing>(input.view_entity).is_some();
+        move |item: &Transparent3d| {
+            if !direct || !matches!(item.extra_index, PhaseItemExtraIndex::None) {
+                return None;
+            }
+            let mesh = meshes?.render_mesh_queue_data(item.main_entity())?;
+            if !mesh.should_batch() {
+                return None;
+            }
+            let slabs = allocator?.mesh_slabs(&mesh.mesh_asset_id())?;
+            // Match Bevy 0.19's BatchSetMeta and MeshBatchSetCompareData.
+            // Within one set only the mesh ID can split a direct draw.
+            Some((
+                item.pipeline,
+                item.draw_function,
+                mesh.material_bindings_index().group,
+                mesh.lightmap_slab_index(),
+                slabs,
+            ))
+        }
+    };
     let mut spans = Vec::new();
     let mut start = 0;
     let mut counts = Counts::default();
@@ -831,6 +879,18 @@ fn plan(
         let count = leader.batch_range.len();
         let end = start + count.max(1);
         let mut kind = active(leader).map(|cover| cover.kind);
+        #[cfg(target_os = "macos")]
+        let end = if kind.is_some() && count > 0 && let Some(key) = replay_key(leader) {
+            cover_set_end(end, key, |index| {
+                let (_, next) = items.get_index(index)?;
+                if active(next).map(|cover| cover.kind) != kind {
+                    return None;
+                }
+                Some((replay_key(next)?, next.batch_range.len()))
+            })
+        } else {
+            end
+        };
         if end > items.len() || (kind.is_some() && count == 0) {
             return Err("invalid stock batch length");
         }
@@ -1586,6 +1646,20 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
 #[cfg(test)]
 mod scissor_tests {
     use super::*;
+
+    #[test]
+    fn direct_draws_keep_small_lens_sections_with_their_neighbours() {
+        // Two separate draws, the second with two instances. Treating
+        // either draw alone as a small cover would change its blending.
+        let draws = [(1, 1), (1, 2), (9, 1), (2, 1), (1, 1)];
+        let end = cover_set_end(1, 1, |i| draws.get(i).copied());
+        assert_eq!(end, 3);
+        let boxes = [IRect::new(0, 0, 30, 25), IRect::new(40, 0, 68, 23), IRect::new(68, 0, 80, 24)];
+        assert!(boxes.iter().all(|r| r.width() < 64));
+        assert_eq!(boxes[..end].iter().copied().fold(IRect::EMPTY, join).width(), 80);
+        assert_eq!(cover_set_end(1, 1, |_| Some((1, 0))), 1);
+        assert_eq!(cover_set_end(1, 1, |_| None), 1);
+    }
 
     #[test]
     fn sampled_lane_areas_distinguish_scratch_bounds_from_disjoint_scissors() {
