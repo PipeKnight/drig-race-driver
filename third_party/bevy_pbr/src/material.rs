@@ -896,6 +896,13 @@ pub struct SpecializedMaterialViewPipelineCache {
     map: MainEntityHashMap<CachedRenderPipelineId>,
 }
 
+/// DRIG patch (row 456): `GRID_SPEC_CHECK_PAR=1`, read once, walks the
+/// specialization checks with upstream's `par_iter`.
+fn drig_spec_check_par() -> bool {
+    static PAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PAR.get_or_init(|| std::env::var("GRID_SPEC_CHECK_PAR").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// Finds 3D entities that have changed in such a way as to potentially require
 /// specialization and adds them to the [`EntitiesNeedingSpecialization`] list.
 pub fn check_entities_needing_specialization<M>(
@@ -922,10 +929,21 @@ pub fn check_entities_needing_specialization<M>(
     entities_needing_specialization.removed.clear();
 
     // Gather all entities that need their specializations regenerated.
-    needs_specialization
-        .par_iter()
-        .for_each(|entity| par_local.borrow_local_mut().push(entity));
-    par_local.drain_into(&mut entities_needing_specialization.changed);
+    // DRIG patch (row 456): iterate on the system's own thread. The filter is a
+    // few tick and handle checks per entity and usually matches nothing, so
+    // upstream's `par_iter` task scope cost more than the walk, ~20 material
+    // types a frame, and its wait ran unrelated pool tasks inside this system.
+    // `GRID_SPEC_CHECK_PAR=1` restores the parallel walk.
+    if drig_spec_check_par() {
+        needs_specialization
+            .par_iter()
+            .for_each(|entity| par_local.borrow_local_mut().push(entity));
+        par_local.drain_into(&mut entities_needing_specialization.changed);
+    } else {
+        entities_needing_specialization
+            .changed
+            .extend(needs_specialization.iter());
+    }
 
     // All entities that removed their `Mesh3d` or `MeshMaterial3d` components
     // need to have their specializations removed as well.

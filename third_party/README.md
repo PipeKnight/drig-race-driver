@@ -239,6 +239,14 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     overrides the choice. The decision is made once and logged (`skin_path uniform=...`); all
     callers choose their path through this function. `drig_skin_uniform_choice` holds the rule;
     test `skin_path_is_uniform_on_adreno_unless_switched` in `crates/grid-app/src/mobile.rs`.
+  - `src/material.rs` (row 456, F1567): `check_entities_needing_specialization`
+    walks its change query on the system's own thread instead of upstream's `par_iter`. The filter
+    is a few tick and handle checks per entity and usually matches nothing, so the task scope cost
+    more than the walk, once per material type (29 types) a frame, and its wait ran unrelated
+    compute-pool tasks inside the system. The same entities come out (only their order in
+    `changed` may differ, which nothing reads). Summed thread time 1.3-1.8 ms to 0.04-0.20 ms a
+    frame, PostUpdate 0.17-0.29 ms shorter (docs/PERFORMANCE.md). `GRID_SPEC_CHECK_PAR=1`
+    restores the parallel walk for A/B timing and image checks.
 - Why: Bevy recreated about 160-260 of these bind groups per frame (F873). Each creation and drop
   goes through wgpu's device and hub locks, the Vulkan descriptor-allocator mutex and the
   pending-writes path, which other render systems take at the same time (F886 profile: create_bind_group

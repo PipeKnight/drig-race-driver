@@ -6318,6 +6318,51 @@ same settings as above, `GRID_AUDIO=off`, gpu lock with `-Exclusive` (no compile
   `spec`/`mark3d` attributions of `cmp.py` are indicative; `main_ms`, schedules and events do not
   depend on names.
 
+### Row 456: specialization checks walk serially (F1567) [V]
+
+- **Cause [I].** `check_entities_needing_specialization<M>` (bevy_pbr `material.rs`, 29 material
+  types, 32 instances with the three 2D ones) gathers its changed entities with `par_iter`. The
+  `Or<(Changed, AssetChanged, ...)>` filter is not archetypal, so every instance visits every
+  entity of its material type, a few tick and handle checks each, and nearly always finds none.
+  `par_iter` opens a compute-pool scope for that: it spawns batch tasks, and while it waits the
+  system's thread runs whatever else the pool holds. With no mesh change events (Haruna) the
+  instances still cost 1.2–1.3 ms a frame of summed system time: scope overhead and borrowed
+  waiting, not the filter.
+- **Fix [V].** The DRIG patch walks the query on the system's own thread (`iter`, then
+  `extend`), which gives the same entity set; only its order inside `changed` may differ, and
+  nothing reads that order. The 29 instances still run in parallel with each other under the
+  multithreaded executor. `GRID_SPEC_CHECK_PAR=1` restores upstream's walk.
+  third_party/README.md lists the patch.
+
+A/B, one exe (5a0d87f11e80), `GRID_SPEC_CHECK_PAR` 1 (par) then 0 (ser), par, ser, ser, par per
+track, 1080p windowed, Enhanced, no vsync, seed 1001, `GRID_AUDIO=off`, gpu lock with
+`-Exclusive`; means of the 300-frame windows, the first two and the last left out; `spec` is the
+summed system time of all 32 instances, named with the current table
+(`local/row456/r-a*`, `cmp.py a`):
+
+| | Le Mans par | Le Mans ser | Milan par | Milan ser | Haruna par | Haruna ser |
+|---|---|---|---|---|---|---|
+| `spec` | 1.79 / 1.72 | 0.20 / 0.18 | 1.72 / 1.63 | 0.12 / 0.13 | 1.30 / 1.24 | 0.04 / 0.04 |
+| PostUpdate | 5.25 / 4.75 | 5.07 / 4.46 | 4.15 / 4.19 | 4.01 / 3.99 | 2.96 / 2.93 | 2.74 / 2.76 |
+| `main_ms` | 11.96 / 10.59 | 12.09 / 10.29 | 9.19 / 9.52 | 9.35 / 9.29 | 5.34 / 5.30 | 5.09 / 5.13 |
+| fps | 49.2 / 55.6 | 49.6 / 55.5 | 48.7 / 48.4 | 48.8 / 48.4 | 87.9 / 88.6 | 89.0 / 89.1 |
+
+- Saved: 1.5–1.6 ms a frame of summed thread time on Le Mans and Milan, 1.2 ms on Haruna; the
+  PostUpdate wall 0.17–0.29 ms on every track (both ser runs under both par runs).
+- Haruna, where the main thread sets the pace part of the time: `main_ms` −0.21 ms, fps
+  88.3 → 89.0. Le Mans and Milan are render-thread limited (see below), so their `main_ms` and fps
+  stay within the run-to-run spread (the first Le Mans run of each arm ran slower throughout,
+  render 19.3 and 19.1 ms against 17.1). The cut lands by the owner rule of 17 December 2026: measured CPU time
+  saved counts where the frame rate on this PC does not move.
+- The F1562 figures of 5.30 / 3.94 / 2.55 ms used an older name table and ran with mesh change
+  events every frame; the par arm here is the current baseline.
+- Tick-matched window shots, Le Mans 24 and Haruna, ticks 150, 400, 800 and 1200,
+  interpolation off, par, ser, par (`local/row456/shot-*`, `shotcmp.py`): ser vs par changes
+  0.12–0.49% of pixels by more than 8/255 on Le Mans and 0.02–0.09% on Haruna, par vs par
+  0.12–0.47% and 0.04–0.10%. The two ticks a little over the noise (Le Mans 800, Haruna 1200)
+  differ most in the FPS overlay text and the waving flag cloth; no object is missing or
+  differently shaded, so every material kept its pipelines.
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
