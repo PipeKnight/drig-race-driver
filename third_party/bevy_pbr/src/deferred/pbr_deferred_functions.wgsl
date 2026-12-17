@@ -8,7 +8,7 @@
     mesh_view_bindings::view,
     utils::{octahedral_encode, octahedral_decode},
     prepass_io::FragmentOutput,
-    view_transformations::{position_ndc_to_world, frag_coord_to_ndc},
+    view_transformations::{position_ndc_to_world, main_pass_frag_coord_to_ndc},
 }
 
 #ifdef MESHLET_MESH_MATERIAL_PASS
@@ -120,7 +120,7 @@ fn pbr_input_from_deferred_gbuffer(frag_coord: vec4<f32>, gbuffer: vec4<u32>) ->
     let octahedral_normal = deferred_types::unpack_24bit_normal(gbuffer.a);
     let N = octahedral_decode(octahedral_normal);
 
-    let world_position = vec4(position_ndc_to_world(frag_coord_to_ndc(frag_coord)), 1.0);
+    let world_position = vec4(position_ndc_to_world(main_pass_frag_coord_to_ndc(frag_coord)), 1.0);
     let is_orthographic = view.clip_from_view[3].w == 1.0;
     let V = pbr_functions::calculate_view(world_position, is_orthographic);
 

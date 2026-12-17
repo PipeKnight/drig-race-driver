@@ -349,8 +349,7 @@ fn fragment(
 #ifdef GRID_TRACK_SCREEN_AO
     if lights.road_screen_owner != 0u {
         // Sample at the undistorted scene pixel, independent of reflection UVs.
-        let ao_uv = (in.position.xy - view.viewport.xy - 0.5) / view.viewport.zw
-            + 0.5 / vec2f(textureDimensions(screen_ao));
+        let ao_uv = road_contact_uv(in.position.xy, textureDimensions(screen_ao));
         contact = textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
     }
 #else

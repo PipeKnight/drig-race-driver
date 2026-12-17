@@ -133,6 +133,48 @@ paths remain scoped to DLAA. Other GPUs and
 backends, 4K motion, manual resize/replay and direct model comparisons
 such as K versus M remain open.
 
+## Pre-upscale lighting and coverage checks
+
+The render world can choose a smaller viewport after the application has
+allocated its images and Bevy has prepared the light grid. A fragment's
+position belongs to `main_pass_viewport`. Reconstruct camera rays and
+select light tiles relative to that rectangle. For a texture read, map
+back into the actual allocation, clamping filtered taps to active texel
+centres. Post-upscale passes still use output coordinates.
+
+- **Cockpit.** Draw opaque interior ownership and pack any MSAA samples
+  at the same size as the jittered prepass. The image may be larger.
+  Read the integer pixel directly; scaling a completed mask would change
+  which side owns a silhouette. Missing draws still clear to unavailable.
+- **Forward lighting.** `prepare_lights` runs in `CreateViews`, before
+  DLSS sets the override in `PrepareViews`. The cluster grid covers the
+  entire frustum. Use its XY dimensions with the final raster viewport
+  in the shared lookup. The depth slices and the lists stay the same.
+- **Deferred lighting and SSR** (experimental `--reflections deferred`
+  and `--reflections ssr`). Reconstruct the receiver from the active
+  camera ray, measure ray lengths in rendered pixels, and sample depth
+  and reflected colour within the rendered part of each texture.
+- **Roads and markings.** See [vehicle contact before upscaling](ROAD_MATERIAL_RESPONSE.md#contact-shadows-before-upscaling).
+
+Window regression: Enhanced Vulkan, 1600×900, `--drive-ticks 900`,
+`GRID_SERIES_SEED=3875819323`, `GRID_AUTOPILOT=1`, `GRID_PRESENT_TRACE=1`,
+`GRID_TICK_INTERPOLATION=0`, `GRID_MAX_TICKS_PER_FRAME=1` and
+`GRID_WINDOW_SHOT_TICKS=60,265,366,460,565,700,822`.
+Use DLAA and SMAA controls and each DLSS preset. Check the prepared input
+size in the log to distinguish a real dispatch from fallback. Match the
+first presented camera pose at the selected tick for side-by-side review.
+
+1. Donington route 0, Lacetti, one opponent. In `head-cam` look right
+   (`GRID_FREE_LOOK=-1.48,0.0` with the original FOV, or `-1.1,0.0` at
+   +40°). At ticks 366 and 460 watch the roof edge and the lower rear
+   window as the fence goes by. Repeat with the Supra at +30°.
+2. Haruna route 1, Supra, one opponent. Check the right barrier and
+   rock face in chase at ticks 60 and 265, then at `-0.60,0.10`.
+   The beam should fall off across the rock without rectangular cuts.
+3. Donington chase, same reflection mode on both sides. At tick 265
+   look for the moving shadow to the right of the car and the long
+   shadow below the wall on the left. Compare against lit road nearby.
+
 ## Windowed performance on RTX 4070
 
 Measured on Windows/Vulkan with the same `ed3146ccb2f7` native release and

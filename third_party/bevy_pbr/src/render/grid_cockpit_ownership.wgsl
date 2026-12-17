@@ -44,7 +44,9 @@ fn head_cam_ownership(pixel: vec2u, instance: u32, sample: u32) -> u32 {
 #else
     let extent = textureDimensions(cabin_ownership);
 #endif
-    if any(extent <= vec2u(1)) || any(extent != vec2u(view.main_pass_viewport.zw)) || any(pixel >= extent) {
+    // DRIG: the active region starts at zero in the full-size ownership image.
+    let active_size = vec2u(view.main_pass_viewport.zw);
+    if any(extent <= vec2u(1)) || any(extent < active_size) || any(pixel >= active_size) {
         return 0u;
     }
 #ifdef BINDLESS

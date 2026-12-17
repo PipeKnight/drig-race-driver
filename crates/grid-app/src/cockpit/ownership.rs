@@ -514,7 +514,7 @@ fn emit_meshes<'a>(pass: &mut TrackedRenderPass<'a>, draws: Vec<DrawBuffers<'a>>
 
 #[expect(clippy::too_many_arguments)] // The pass shares Bevy's already prepared meshes and view uniform.
 fn rasterize(
-    view: ViewQuery<(&ExtractedView, &ViewDepthTexture, &ViewUniformOffset)>,
+    view: ViewQuery<(&ExtractedView, &ViewDepthTexture, &ViewUniformOffset, Option<&MainPassResolutionOverride>)>,
     mut context: RenderContext,
     coverage: Res<Coverage>,
     images: Res<RenderAssets<GpuImage>>,
@@ -529,7 +529,7 @@ fn rasterize(
     mut scratch: Local<Scratch>,
     skins: Res<SkinUniforms>,
 ) {
-    let (view, depth, offset) = view.into_inner();
+    let (view, depth, offset, resolution) = view.into_inner();
     if !coverage.is_viewer(view.retained_view_entity) {
         return;
     }
@@ -540,11 +540,17 @@ fn rasterize(
     }
     let count = coverage.draws.len();
     let extent = mask.texture.size();
+    // DLSS sets its viewport after resize_mask. Coverage must rasterize at
+    // the same pixel centres as the jittered prepass, even in a larger mask.
+    let active = resolution.map_or(UVec2::new(view.viewport.z, view.viewport.w), |r| r.0);
+    let allocation = UVec2::new(extent.width, extent.height);
     let samples = depth.texture.sample_count();
     let multisampled = samples > 1;
     let pack = if multisampled { cache.get_render_pipeline(pipeline.pack_pipeline) } else { None };
     let ready = count > 0
-        && depth.texture.size() == extent
+        && active.min_element() > 0
+        && active.cmple(allocation).all()
+        && active.cmple(UVec2::new(depth.texture.width(), depth.texture.height())).all()
         && (!multisampled || (samples <= 8 && pack.is_some()));
     // The rigid model describes a skinned part's bind pose, not its visible
     // silhouette. Use exactly the current palette prepared for the main pass.
@@ -622,6 +628,8 @@ fn rasterize(
     let mut pass = begin_mask_pass(&mut context, "wide head-cam opaque ownership",
         sample_view.unwrap_or(&mask.texture_view), buffers.is_some() && sample_view.is_none());
     let Some((model, view_group)) = buffers else { return };
+    let size = active.as_vec2();
+    pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
     pass.set_bind_group(0, view_group, &[offset.offset]);
     pass.set_vertex_buffer(1, model.slice(..));
     emit_meshes(&mut pass, draws);
@@ -632,6 +640,7 @@ fn rasterize(
             &BindGroupEntries::single(samples),
         );
         let mut pass = begin_mask_pass(&mut context, "pack wide head-cam sample occupancy", &mask.texture_view, false);
+        pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass.set_render_pipeline(pack);
         pass.set_bind_group(0, &bind, &[]);
         pass.draw(0..3, 0..1);

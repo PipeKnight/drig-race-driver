@@ -267,6 +267,18 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   release here and re-apply the marked changes (`grep -rn "DRIG patch" third_party/bevy_pbr`).
   After any change here, the coordinator refreshes the shared build seed (`tools/build_seed.ps1`).
 
+### Pre-upscale lighting and cockpit visibility
+
+In `bevy_pbr`, `render/clustered_forward.wgsl` selects light tiles using
+the final main-pass viewport. DLSS chooses its input size after light
+preparation. `render/grid_cockpit_ownership.wgsl` reads the part of the
+ownership mask rasterized at that size. `deferred/pbr_deferred_functions.wgsl`
+and `ssr/{ssr,raymarch}.wgsl` use the main-pass helpers in
+`render/view_transformations.wgsl` to reconstruct camera rays and address
+the rendered region of depth and colour textures. On upgrade, check the
+[scaled and native window cases](../docs/GRAPHICS_DLSS_QUALITY.md#pre-upscale-lighting-and-coverage-checks)
+before dropping any of these changes.
+
 ## wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 (Vulkan pre-rotation, F927)
 
 - Upstream: crates.io `wgpu-hal` 29.0.4, crate sha256

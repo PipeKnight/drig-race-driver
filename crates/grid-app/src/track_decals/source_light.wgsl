@@ -117,8 +117,7 @@ fn fragment(
         source += reflected * map_specular * fresnel;
     }
     if lights.road_screen_owner != 0u && planar_terms.z > 0.0 {
-        let ao_uv = (in.position.xy - view.viewport.xy - 0.5) / view.viewport.zw
-            + 0.5 / vec2f(textureDimensions(screen_ao));
+        let ao_uv = road_contact_uv(in.position.xy, textureDimensions(screen_ao));
         source *= textureSampleLevel(screen_ao, screen_ao_sampler, ao_uv, 0.0).r;
     }
 #endif
