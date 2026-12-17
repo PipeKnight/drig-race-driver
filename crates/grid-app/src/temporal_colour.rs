@@ -195,11 +195,14 @@ fn snapshot(
     driving: Option<Res<super::Driving>>,
     mut state: ResMut<Snapshot>,
 ) {
-    if let Some(driving) = driving {
+    // Both HDR stages must stamp the same drawn pose as the motion audit.
+    if let Some(driving) = driving
+        && let Some(body) = driving.shown_pose(0)
+    {
         *state = Snapshot {
             frame: frame.0,
             tick: driving.runtime.ticks,
-            body: Mat4::from_cols_array(&driving.runtime.pose()),
+            body,
         };
     }
 }

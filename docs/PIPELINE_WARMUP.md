@@ -45,9 +45,12 @@ process; Android relaunches the activity). From the first frame with a viewer ca
    F740, by `shadow_cull`), every
    hidden mesh and hidden parent (`Visibility::Hidden`, not UI) is shown, and
    `ornament_lod::select` draws every ornament level as a caster.
-3. When the cache has had no new or waiting pipeline for 8 frames: Dither. Every mesh also gets
-   the step-0 fade range (`fade_range(false, 0)`: drawn whole, dither variant) and every
-   shadow-level ornament part a step-0 shadow proxy (`shadow_proxies`).
+3. When the cache has had no new or waiting pipeline for 8 frames: Dither. Every mesh that a fade
+   can reach in play (`pipeline_warmup::Fades`: ornament levels, a car's level batches and loose
+   parts, drivers) also gets the step-0 fade range (`fade_range(false, 0)`: drawn whole, dither
+   variant) and every shadow-level ornament part a step-0 shadow proxy (`shadow_proxies`). Until
+   row 393 every mesh got the range, which compiled dither variants of track, crowd and sky
+   materials that never fade (section 2.10).
 4. Quiet again: everything is undone. Ranges the warm-up added are removed unless a fade replaced
    them. Each shown entity gets back the visibility its own system last set: a change by another
    system during the warm-up is recorded through change detection.
@@ -388,6 +391,96 @@ used. Removing one would drop a pass (dynamic reflections, the two-sample covera
 lamps) or change its look, so nothing is removed here. The remaining lead is sharing pipelines
 between views whose layouts differ only in bindings the shader does not read, for example
 the probe faces with the main view, which needs a Bevy view-key change (row 291).
+
+### 2.10 Cold warm-up: compile threads and the disk cache save (row 393)
+
+Bevy compiles each render pipeline as one task on its async compute pool, which gets a quarter
+of the cores, at most 4. `mobile::init_threads` now builds that pool first with
+`pipeline_threads(cores)`: half the cores, at least Bevy's count, at most 8 (8 on the 20-thread
+PC, 4 on an 8-core phone). `GRID_PIPELINE_THREADS=N` sets it for measurements; the run logs
+`pipeline_threads version=1 cores= async_compute=`.
+
+[V] Cold A/B (`local/perf-sim/cold_ab.ps1`, Le Mans 24, 300 ticks, `frame_split_smoke`): every arm
+runs a never-run copy of the release executable (the driver keeps its shader cache per
+executable) with an empty data folder, one after another under the exclusive gpu and build
+locks (no compiles beside them); one run per arm, RTX 4070, Vulkan:
+
+| arm | Dither starts | Restore | Done | pipelines at Done | start hold (steps) |
+|---|---|---|---|---|---|
+| 4 threads (Bevy's default) | 20.9 s | 33.4 s | 36.2 s | 670 | 2021 |
+| 8 threads (new default) | 17.3 s | 26.5 s | 28.5 s | 720 | 1481 |
+| 8 threads, `GRID_PIPELINE_CACHE=0` | 17.0 s | 25.9 s | 27.8 s | 707 | – |
+| 16 threads | 15.4 s | 23.4 s | 25.4 s | 707 | 1155 |
+
+Every arm reached `drive_script_complete`. The two 8-thread arms differ by 0.7 s, so the 4 → 8
+step (−21 %) is well above run-to-run spread; 16 threads gain another 3 s on one run each, which
+was not repeated. The pipeline counts at Done differ because the phases end on frame and
+quiet-time limits while compiles run in parallel.
+
+[V] The disk cache save does not contend with the compiles: the first save took 97–102 ms in
+the three cached arms, and switching the cache off changed Done by 0.7 s. The 19.3 s save of
+F1446 `hz-main` (and its 66 s warm-up) did not reproduce on a quiet machine; that run had other
+work beside it. [I] Its length came from that load, not from the save path.
+
+[V] After the cover lifts there is no frame of 50 ms or more (`frame_hitch`) in the whole
+12000-tick Le Mans 24 run or the 3000-tick Milan run (`local/perf-sim/smoke-lm24`,
+`smoke-milan`, executable with a warm driver cache); their 137 and 89 hitch lines all fall
+behind the cover (12.3 s and 7.4 s of the 13.7 s and 9.3 s warm-ups).
+
+[V] Repeat (F1550, tag `044556`, same conditions, two runs per arm): Done at 37.2/38.8 s
+with 4 threads, 28.6/27.5 s with 8 and 24.9/24.7 s with 16. No `frame_hitch` after Done except
+one 65 ms frame in one 16-thread run. 8 threads stay the default: 16 gain 3.5 s cold and about
+1 s with a cache, only on machines with more than 16 hardware threads, while every compile
+thread holds its own driver compile memory on a PC that is memory-bound during builds.
+
+[V] Where the time goes (diagnostic timers around the global shader and layout cache locks in
+`start_create_render_pipeline`, a local patch to bevy_render, reverted; `instr-t8a`, cold,
+8 threads, 726 pipelines): summed over the compile threads, 3.4 s waiting for the lock, 4.9 s
+holding it (naga_oil composition and the shader module) and 163 s in
+`device.create_render_pipeline`, about 0.21 s per plain pipeline and 0.38 s per dither variant.
+[I] Cold, the driver's compile is the limit, not the lock.
+
+[V] The disk cache after an update (the previous build's `pipeline-cache` file copied into the
+data folder, `status=loaded`, two runs per arm): Done at 15.4/15.1 s with 8 threads and
+14.6/14.1 s with 16. So 25–28 s is only the first start (no file yet); a player who updates
+waits about 15 s on Le Mans 24. With the file, plain pipelines take about 7 ms in
+`create_render_pipeline` and the lock becomes the serial limit (14 s of summed waiting at 8
+threads, 34 s at 16), but the `VISIBILITY_RANGE_DITHER` variants still take 0.30–0.36 s each:
+the Dither phase ran from 5.3 to 13.4 s of the 15.4 s.
+
+[V] The disk cache never gains the dither variants. A run seeded with the file of an earlier
+seeded run (`g2-t8g2-trace`) is as slow in Dither (5.5 → 13.4 s), and a seeded run saves the
+file at the size it loaded (36191 KB → 36191 KB in four runs, at most +0.4 MB in the others)
+although about 150 dither variants compiled again. A second run of the same executable copy
+(`w1-t8w-trace`, the driver's own per-executable cache now warm) took 7.8 s instead of
+15.6 s, Dither 4.8 → 7.0 s. [I] The driver's own cache keeps those pipelines and the
+application `VkPipelineCache` passed through wgpu does not; why is open (row 449, in
+bevy_render/wgpu). The lock limit of the cached plain phase is row 450.
+
+[V] Dither variants only for meshes that can fade (`pipeline_warmup::Fades`, step 3 of this
+section's list): of the 218 dither variants a Le Mans 24 start compiled, 128 remain.
+Done, 8 threads, same conditions as above:
+
+| case | before (two runs) | `Fades` only | pipelines at Done |
+|---|---|---|---|
+| cold, 8 threads | 28.6 / 27.5 s | 23.6 / 23.9 s | 726–739 → 643 |
+| cold, 16 threads | 24.9 / 24.7 s | 22.3 s | 739 → 630 |
+| previous build's cache, 8 threads | 15.4 / 15.1 s | 12.9 / 12.8 s | 726 → 643 |
+
+Both traced runs (`fd-t8b-trace`, `fds-t8s-trace`) create no new pipeline after Done through
+the three races and the wreck restart of `frame_split_smoke`, the same as before the change
+(`tr-t8s-trace`), and log no `frame_hitch` after Done; every run reached
+`drive_script_complete`.
+
+[X] Rejected: giving each fading mesh its step-0 range for one Plain frame so its dither
+variants compile beside the plain ones. It compiled 181 dither variants instead of 128 (during
+Plain every ornament level is drawn as a caster, so the variants differ from those Dither
+needs), the Dither phase still took 4.5 s, and Done got later: 26.4/25.6 s cold, 14.0/14.1 s
+with a cache (`fl-*`, `fls-*`; patch `local/perf-sim/flash_dither_rejected_full.patch`).
+
+Open: about 24 s of cover on a first start and 13 s after an update on this PC, bounded by the
+driver's compile time (rows 449 and 450); the phone's 2 → 4 threads are not measured
+(row 444).
 
 ## 3. Evidence
 

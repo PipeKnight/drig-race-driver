@@ -20,6 +20,10 @@
 #import bevy_pbr::pbr_bindings::material_indices
 #endif  // BINDLESS
 
+#ifdef GRID_COCKPIT_PRIORITY
+#import grid::cockpit_ownership::test_shell
+#endif
+
 #ifdef PREPASS_FRAGMENT
 @fragment
 fn fragment(
@@ -28,6 +32,9 @@ fn fragment(
 #else
     in: prepass_io::VertexOutput,
     @builtin(front_facing) is_front: bool,
+#endif
+#ifdef GRID_COCKPIT_MSAA
+    @builtin(sample_index) sample: u32,
 #endif
 ) -> prepass_io::FragmentOutput {
 #ifdef MESHLET_MESH_MATERIAL_PASS
@@ -148,6 +155,12 @@ fn fragment(
 #endif
 #endif
 
+#ifdef GRID_COCKPIT_PRIORITY
+#ifndef GRID_COCKPIT_MSAA
+    let sample = 0u;
+#endif
+    test_shell(in.position, in.instance_index, sample);
+#endif
     return out;
 }
 #else
@@ -159,8 +172,19 @@ fn fragment(in: prepass_io::VertexOutput) -> @location(0) vec2f {
 }
 #else
 @fragment
-fn fragment(in: prepass_io::VertexOutput) {
+fn fragment(
+    in: prepass_io::VertexOutput,
+#ifdef GRID_COCKPIT_MSAA
+    @builtin(sample_index) sample: u32,
+#endif
+) {
     pbr_prepass_functions::prepass_alpha_discard(in);
+#ifdef GRID_COCKPIT_PRIORITY
+#ifndef GRID_COCKPIT_MSAA
+    let sample = 0u;
+#endif
+    test_shell(in.position, in.instance_index, sample);
+#endif
 }
 #endif
 #endif // PREPASS_FRAGMENT

@@ -155,7 +155,7 @@ pub(crate) fn append_car(
     livery: Option<&str>,
 ) -> Result<shadow_layout::ExteriorBounds, Box<dyn std::error::Error>> {
     let prefix = model_prefix(m);
-    let (mut source, metadata) = scene_load::load_field_car(root, model, lod, livery)?;
+    let (mut source, metadata) = scene_load::load_field_car(root, model, lod, livery, m == 0)?;
     for part in &mut source.parts {
         part.material = format!("{prefix}{}", part.material);
         for matrix in &mut part.matrices {

@@ -35,10 +35,10 @@ use std::{
     path::Path,
 };
 
-const SHADER: Handle<Shader> = uuid_handle!("e61e650e-3724-45ee-a750-1f5f75bbe1c4");
+pub(crate) const SHADER: Handle<Shader> = uuid_handle!("e61e650e-3724-45ee-a750-1f5f75bbe1c4");
 /// One light uniform shared by every cockpit surface, so a time-of-day step
 /// rewrites one buffer instead of re-preparing every material (F1183).
-pub(super) const LIGHT: Handle<ShaderBuffer> = uuid_handle!("8c3d7a41-6e2b-4f95-a0d8-17b4c9e2f356");
+pub(crate) const LIGHT: Handle<ShaderBuffer> = uuid_handle!("8c3d7a41-6e2b-4f95-a0d8-17b4c9e2f356");
 
 #[derive(Clone, Copy, PartialEq, ShaderType)]
 struct Inputs {
@@ -48,7 +48,7 @@ struct Inputs {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, ShaderType)]
-pub(super) struct Light {
+pub(crate) struct Light {
     sun: Vec4,
     back: Vec4,
     ambient: Vec4,
@@ -192,8 +192,9 @@ impl Prepared {
 
 #[derive(Resource)]
 pub(crate) struct Scene {
-    current: Light,
+    pub(crate) current: Light,
     ambient_shadow: f32,
+    shadow_strength: f32,
 }
 
 impl Scene {
@@ -220,6 +221,7 @@ impl Scene {
             ])
         };
         let ambient_shadow = raw.rgb("interior_ambient_shadow").unwrap_or([0.; 3])[0];
+        let shadow_strength = raw.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
         Some(Self {
             current: Self::light(
                 effective,
@@ -227,8 +229,10 @@ impl Scene {
                 specular.rgb(packed.families[0]),
                 specular_sun,
                 ambient_shadow,
+                shadow_strength,
             ),
             ambient_shadow,
+            shadow_strength,
         })
     }
 
@@ -238,9 +242,10 @@ impl Scene {
         specular: [f32; 3],
         specular_sun: [f32; 3],
         ambient_shadow: f32,
+        shadow_strength: f32,
     ) -> Light {
         Light {
-            sun: Vec3::from_array(effective.sun).extend(0.),
+            sun: Vec3::from_array(effective.sun).extend(shadow_strength),
             back: Vec3::from_array(effective.back).extend(0.),
             ambient: Vec3::from_array(effective.ambient).extend(ambient_shadow),
             sun_direction: Vec3::from_array(sun).extend(0.),
@@ -265,6 +270,7 @@ impl Scene {
             lights.material_specular_colour,
             specular_sun,
             self.ambient_shadow,
+            clock.decal_shadow_strength(t, self.shadow_strength),
         );
     }
 }
@@ -287,6 +293,8 @@ pub(crate) struct SurfaceExtension {
     #[texture(107, dimension = "cube", visibility(fragment))]
     #[sampler(108, visibility(fragment))]
     cube: Handle<Image>,
+    #[texture(109, sample_type = "depth", visibility(fragment))]
+    shell_depth: Handle<Image>,
 }
 
 impl SharedSlot for SurfaceExtension {
@@ -322,6 +330,26 @@ impl MaterialExtension for SurfaceExtension {
         }
         Ok(())
     }
+}
+
+pub(crate) fn black_cube() -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        &[0; 4],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    image.sampler = ImageSampler::linear();
+    image
 }
 
 pub(crate) fn prepare(
@@ -372,25 +400,7 @@ pub(crate) fn prepare(
                     .clone()
             }
             None => unbound_cube
-                .get_or_insert_with(|| {
-                    let mut image = Image::new_fill(
-                        Extent3d {
-                            width: 1,
-                            height: 1,
-                            depth_or_array_layers: 6,
-                        },
-                        TextureDimension::D2,
-                        &[0; 4],
-                        TextureFormat::Rgba8Unorm,
-                        RenderAssetUsages::RENDER_WORLD,
-                    );
-                    image.texture_view_descriptor = Some(TextureViewDescriptor {
-                        dimension: Some(TextureViewDimension::Cube),
-                        ..default()
-                    });
-                    image.sampler = ImageSampler::linear();
-                    images.add(image)
-                })
+                .get_or_insert_with(|| images.add(black_cube()))
                 .clone(),
         };
         let handle = materials.add(Material {
@@ -414,6 +424,7 @@ pub(crate) fn prepare(
                 specular,
                 occlusion,
                 cube,
+                shell_depth: crate::cockpit::ownership::SHELL_DEPTH,
             }, LIGHT),
         });
         result.insert(name.clone(), handle);
@@ -486,6 +497,9 @@ pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), B
     app.world_mut()
         .resource_mut::<Assets<ShaderBuffer>>()
         .insert(LIGHT.id(), shared_uniform::buffer(&scene.current))?;
+    super::lining::install(app)?;
+    crate::dash::lcd::install(app)?;
+    crate::dash::meter::install(app);
     app.add_plugins(MaterialPlugin::<Material>::default())
         .insert_resource(scene);
     Ok(())

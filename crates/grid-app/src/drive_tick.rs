@@ -260,6 +260,13 @@ pub(crate) fn drive_tick(
                         && opponents.multi.retirement(i).is_none()
                 })
                 .collect();
+            let finishes: Vec<Option<f64>> = (0..opponents.standings.len())
+                .map(|i| {
+                    (opponents.standings.status(i) == Status::Finished)
+                        .then(|| opponents.standings.finished(i))
+                        .flatten()
+                })
+                .collect();
             opponents.pacing.tick_with_player(
                 &opponents.ai.line,
                 &mut driving.runtime,
@@ -267,6 +274,7 @@ pub(crate) fn drive_tick(
                 &mut opponents.multi,
                 &mut opponents.drivers,
                 &racing,
+                &finishes,
                 grid_tools::source_vehicle::DELTA,
             );
             let tick = driving.runtime.ticks + 1;

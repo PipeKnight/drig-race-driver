@@ -1447,6 +1447,11 @@ pub enum Pressed {
     /// lost (grid-soak's expected loss (i) on the path, coordinator's
     /// approval of 27 October 2026).
     NoGroundOnPath,
+    /// Its centre stood over no road chunk at a tick since its last support
+    /// or its spawn, without having been below the road before: it left the
+    /// collision ground over its edge, then drifted back under road while
+    /// falling (grid-soak's expected loss (i) at the edge, row 445).
+    NoGroundOffEdge,
     /// During the run, a downward route entity box contact in the same or
     /// the previous step as the body's first deep road contact: a body
     /// driven into the ground in one step (grid-soak's separate counter

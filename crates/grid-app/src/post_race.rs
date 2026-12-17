@@ -405,6 +405,9 @@ pub struct PostRace {
     wreck_rest: Option<f32>,
     /// The wreck screen just opened: [`update`] plays the crash replay first.
     crash_replay: bool,
+    /// Wreck screens a scripted run has left through Restart Race
+    /// (diagnostics `wreck_restart`); kept across the restarts.
+    wreck_restarts: u32,
     segment: u64,
     repeat: Repeat,
     /// The stats screen's page ([`PostRace::stat_kinds`]) and the seconds
@@ -437,6 +440,7 @@ impl PostRace {
             wreck_tick: None,
             wreck_rest: None,
             crash_replay: false,
+            wreck_restarts: 0,
             segment: 0,
             repeat: Repeat::default(),
             stat_page: 0,
@@ -585,6 +589,13 @@ impl PostRace {
         }
     }
 
+    /// The wreck screen's pill an unattended scripted run takes: Restart Race
+    /// while fewer than `allowed` restarts were taken (diagnostics
+    /// `wreck_restart`, row 414), else Retire.
+    pub(crate) fn scripted_wreck_pill(&self, allowed: u32) -> Pill {
+        if self.wreck_restarts < allowed { Pill::Restart } else { Pill::Retire }
+    }
+
     /// Real seconds into the wreck's `terminal_flash` and `terminal_fade`
     /// (the first [`WRECK_TRANSITIONS`] seconds of the terminal damage).
     pub fn wreck_transition(&self) -> Option<f32> {
@@ -613,10 +624,17 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let (repeat, drift, finish_replay, drift_scene, results_mode) =
-            (self.repeat, self.drift, self.finish_replay, self.drift_scene, self.results_mode);
+        let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
+            self.repeat,
+            self.drift,
+            self.finish_replay,
+            self.drift_scene,
+            self.results_mode,
+            self.wreck_restarts,
+        );
         *self = Self::new(self.variant);
         self.segment = segment;
+        self.wreck_restarts = wreck_restarts;
         self.repeat = repeat;
         self.drift = drift;
         self.finish_replay = finish_replay;
@@ -729,6 +747,26 @@ impl PostRace {
             }
         }
     }
+}
+
+/// A scripted run leaves the wreck screen through Restart Race (diagnostics
+/// `wreck_restart`, row 414): a pinned or overridden AI base would replay the
+/// same race into the same wreck, so the restart takes the next base of a
+/// fixed sequence ([`crate::ai_seed::RaceSeed::after_wreck`]); the run stays
+/// reproducible. AUTHORED bench mechanism: the original has no scripted runs.
+fn scripted_wreck_restart(post: &mut PostRace, driving: &mut crate::Driving) {
+    post.wreck_restarts += 1;
+    let restart = post.wreck_restarts;
+    let base = driving.opponents.as_mut().map(|opponents| {
+        opponents.ai_seed = opponents.ai_seed.after_wreck(restart);
+        opponents.ai_seed.base
+    });
+    log_line!(
+        "drive_wreck_restart version=1 segment={} tick={} restart={restart} ai_base={}",
+        driving.segment,
+        driving.runtime.ticks,
+        base.map_or_else(|| "none".to_owned(), |b| format!("{b:#x}"))
+    );
 }
 
 pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, results_mode: ResultsMode) {
@@ -901,9 +939,12 @@ pub fn update(
     // Diagnostics results_continue: a scripted run selects Continue on the
     // stats, drift scoreboard and results screens by itself (unattended checks); on the wreck
     // screen it retires and confirms, so an unattended career race still
-    // reports a result.
+    // reports a result. With diagnostics wreck_restart = N it takes Restart
+    // Race instead, up to N times, so a bench drive whose car is wrecked
+    // still reaches its tick count (row 414).
     let scripted_continue = crate::settings::diagnostics().results_continue
         .filter(|_| driving.scripted_ticks.is_some());
+    let wreck_restart = crate::settings::diagnostics().wreck_restart.unwrap_or(0);
     if let Some(after) = scripted_continue
         && matches!(
             post.stage,
@@ -911,14 +952,17 @@ pub fn update(
                 | Stage::Results
                 | Stage::Scoreboard
                 | Stage::Wreck
-                | Stage::Confirm(Confirm::RetireRace, Return::Wreck)
+                | Stage::Confirm(Confirm::RetireRace | Confirm::Restart, Return::Wreck)
         )
     {
         *waited += dt;
         if f64::from(*waited) >= after {
             *waited = 0.;
             post.cursor = match post.stage {
-                Stage::Wreck => post.wreck_pills().iter().position(|(p, _)| *p == Pill::Retire).unwrap_or(0),
+                Stage::Wreck => {
+                    let pill = post.scripted_wreck_pill(wreck_restart);
+                    post.wreck_pills().iter().position(|(p, _)| *p == pill).unwrap_or(0)
+                }
                 _ => 0,
             };
             nav.select = true;
@@ -929,6 +973,7 @@ pub fn update(
     // The car is held while the screens are up (no gear edges leak).
     *shifts = ShiftQueue::default();
     let leaving_stats = post.stage == Stage::Stats && !post.stats_to_results;
+    let wreck_confirm = post.stage == Stage::Confirm(Confirm::Restart, Return::Wreck);
     let command = if post.stats_to_results {
         if leave.overlay().is_some_and(|fade| !fade.is_black()) {
             return;
@@ -988,7 +1033,12 @@ pub fn update(
     );
     match command {
         Command::Finalize => finalize_standings(&mut driving, trial.as_deref()),
-        Command::Restart => crate::restart(&mut driving, trial.as_deref_mut()),
+        Command::Restart => {
+            if wreck_confirm && scripted_continue.is_some() && wreck_restart > 0 {
+                scripted_wreck_restart(&mut post, &mut driving);
+            }
+            crate::restart(&mut driving, trial.as_deref_mut())
+        }
         Command::Exit if post.shows_results() && matches!(post.results_mode, ResultsMode::Career { .. }) => {
             leave.career_save_exit();
         }
@@ -2099,6 +2149,28 @@ mod tests {
         post.step(press(|n| n.down = true));
         assert_eq!(post.step(press(|n| n.select = true)), Some(Command::TerminalReplay));
         assert_eq!(post.stage, Stage::Wreck);
+    }
+
+    #[test]
+    fn a_scripted_wreck_restarts_up_to_its_limit_then_retires() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        // Without wreck_restart a scripted run retires, as before.
+        assert_eq!(post.scripted_wreck_pill(0), Pill::Retire);
+        assert_eq!(post.scripted_wreck_pill(2), Pill::Restart);
+        post.on_wreck(true, true, 2.0);
+        post.on_wreck(true, true, 1.0);
+        assert_eq!(post.stage, Stage::Wreck);
+        // The pill the scripted run takes, then Yes: Restart Race.
+        post.cursor = post.wreck_pills().iter().position(|(p, _)| *p == Pill::Restart).unwrap();
+        post.step(press(|n| n.select = true));
+        assert_eq!(post.stage, Stage::Confirm(Confirm::Restart, Return::Wreck));
+        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Restart));
+        // The count survives the restart's reset; at the limit it retires.
+        post.wreck_restarts = 2;
+        post.reset(1);
+        assert_eq!(post.wreck_restarts, 2);
+        assert_eq!(post.stage, Stage::Hidden);
+        assert_eq!(post.scripted_wreck_pill(2), Pill::Retire);
     }
 
     #[test]

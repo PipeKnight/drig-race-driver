@@ -1,6 +1,7 @@
 //! Scene setup moved out of main.rs (FIDELITY_BACKLOG row 143): the Startup system that spawns the loaded scene, its paint-mask resources and the texture-state report.
 
 use super::*;
+use std::collections::HashMap;
 
 pub(crate) fn graphics_texture_state(images: Res<Assets<Image>>, mut emitted: Local<bool>) {
     if *emitted {
@@ -48,7 +49,9 @@ pub(crate) struct RouteMeshes<'w> {
     cockpit: Option<Res<'w, cockpit::Cockpit>>,
     cockpit_light: Option<Res<'w, cockpit::surface::Scene>>,
     cockpit_surfaces: Option<ResMut<'w, Assets<cockpit::surface::Material>>>,
+    linings: Option<ResMut<'w, Assets<cockpit::lining::Material>>>,
     windscreens: Option<ResMut<'w, Assets<cockpit::windscreen::Material>>>,
+    stock_cabins: Option<ResMut<'w, Assets<cockpit::ownership::StockMaterial>>>,
     laser_materials: Option<ResMut<'w, Assets<object_materials::laser::LaserMaterial>>>,
     animated_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::AnimatedMaterial>>>,
     lit_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::LitMaterial>>>,
@@ -87,12 +90,17 @@ pub(crate) fn setup(
         cockpit,
         cockpit_light,
         cockpit_surfaces,
+        linings,
         mut windscreens,
+        mut stock_cabins,
         mut laser_materials,
         mut animated_atlases,
         mut lit_atlases,
     } = geometry;
     let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
+    let mut shadow_parents = BTreeMap::new();
+    let has_cockpit = cockpit.is_some();
+    let mut stock_cabin_handles = HashMap::new();
     let cockpit_surfaces = match (cockpit.as_deref(), cockpit_light.as_deref(), cockpit_surfaces) {
         (Some(cockpit), Some(light), Some(mut materials)) =>
             cockpit::surface::prepare(cockpit, light, &mut images, &mut materials),
@@ -108,6 +116,8 @@ pub(crate) fn setup(
         )).id();
         (stage.rival_model, parent)
     });
+    let sample_shading = render_adapter.get_downlevel_capabilities().flags
+        .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
     let ordered_samples = graphics.type2_motion_scale().is_some()
         && matches!(graphics.anti_aliasing, 1 | 2)
         && !matches!(graphics.reflection_mode, 1 | 2)
@@ -176,6 +186,14 @@ pub(crate) fn setup(
     let mut livery_images: BTreeMap<(usize, String), Handle<Image>> = BTreeMap::new();
     let mut livery_materials: BTreeMap<(usize, String), Handle<StandardMaterial>> = BTreeMap::new();
     let bindings = car.bindings.clone();
+    let lining = if has_cockpit
+        && let (Some(light), Some(mut materials)) = (cockpit_light.as_deref(), linings)
+        && let Some(cabin) = bindings.get("car0/Cabin").and_then(|key| texture_handles.get(key))
+    {
+        Some(cockpit::lining::Panels::new(&mut materials, light, cabin, sample_shading))
+    } else {
+        None
+    };
     let track = car.track;
     let start = start.map(|s| s.clone()).unwrap_or_default();
     let start_light_images: Vec<Option<Handle<Image>>> = start
@@ -439,6 +457,18 @@ pub(crate) fn setup(
         let model = part_model(&part.material);
         let stage_parent = rival.filter(|&(index, _)| Some(index) == model).map(|(_, parent)| parent);
         let interior = part.material.starts_with("car0/interior/");
+        let stock_cabin = if has_cockpit && paint_masks.lamp_optics.is_none()
+            && cockpit::ownership::StockCabin::matches(&part.material)
+            && let Some(base) = materials.get(&material)
+            && base.alpha_mode == AlphaMode::Opaque
+            && let Some(cabins) = stock_cabins.as_mut()
+        {
+            Some(stock_cabin_handles.entry(material.id()).or_insert_with(|| {
+                cabins.add(cockpit::ownership::StockCabin::material(base.clone(), sample_shading))
+            }))
+        } else {
+            None
+        };
         let cockpit_surface = cockpit_surfaces.get(&part.material)
             .filter(|_| part.mesh.contains_attribute(track_surface::SOURCE_BINORMAL));
         let windscreen = if part.material.starts_with("car0/interior/glass/")
@@ -565,6 +595,8 @@ pub(crate) fn setup(
                     pane.attach(entity);
                 } else if let Some(surface) = cockpit_surface {
                     entity.insert(MeshMaterial3d(surface.clone()));
+                } else if let Some(cabin) = stock_cabin.as_deref() {
+                    entity.insert(MeshMaterial3d(cabin.clone()));
                 } else if let Some(source_material) = &source_material {
                     entity.insert(MeshMaterial3d(source_material.clone()));
                 } else if let Some(laser) = &laser {
@@ -693,16 +725,54 @@ pub(crate) fn setup(
                 }
                 car_reflection_overlay::DiscWheel::attach(entity, 0, &part.joint);
                 if interior {
+                    let glass = part.material.starts_with("car0/interior/glass/");
+                    let mirror = part.material.starts_with("car0/interior/mirror/");
                     entity.insert((
                         cockpit::InteriorPart,
                         Visibility::Hidden,
                         bevy::camera::visibility::RenderLayers::layer(cockpit::LAYER),
                     ));
-                    if part.material.starts_with("car0/interior/mirror/") {
+                    let role = part.material.strip_prefix("car0/interior/").expect("interior material key");
+                    if glass || mirror {
+                        // Neither casts in the source pass. The alternate
+                        // cascade layout has no focus-list filter.
+                        entity.insert(bevy::light::NotShadowCaster);
+                    } else if !role.starts_with("lcd/") && !role.starts_with("motec/")
+                    {
+                        entity.insert(cockpit::ownership::FocusCaster);
+                    }
+                    if windscreen.is_none()
+                        && !glass
+                        && !mirror
+                        && let Some(base) = materials.get(&material)
+                        && base.alpha_mode == AlphaMode::Opaque
+                    {
+                        let cull = if cockpit_surface.is_some() {
+                            StandardMaterial::default().cull_mode
+                        } else {
+                            base.cull_mode
+                        };
+                        entity.insert(cockpit::ownership::OpaqueOwner(cull));
+                    }
+                    if mirror {
                         entity.insert(cockpit::MirrorGlass);
                     }
                     if let Some(slots) = cockpit_slots.get(&part.joint) {
                         entity.insert(*slots);
+                    }
+                } else if let Some((_, joint)) = part.joint.split_once('_')
+                    && cockpit.as_ref().is_some_and(|c| joint == "main_body" || c.shadow_components.contains(joint))
+                {
+                    shadow_parents.entry(joint.to_owned()).or_insert((entity.id(), matrix, player_deforms));
+                }
+                let dent_bind = original.as_ref().filter(|_| player_deforms)
+                    .map(|_| model_offset(&driving.as_ref().unwrap().runtime).inverse() * matrix);
+                if !interior && part.wheel.is_none()
+                    && materials.get(&material).is_some_and(|base| base.alpha_mode == AlphaMode::Opaque)
+                {
+                    entity.insert(cockpit::ownership::ExteriorCaster);
+                    if let Some(panels) = &lining {
+                        panels.attach(entity, &mesh, &part.material, &mut meshes, dent_bind);
                     }
                 }
                 if part.material == "car0/Tyre Wall"
@@ -710,11 +780,10 @@ pub(crate) fn setup(
                 {
                     entity.insert(sidewall_filter::Sidewall { car: 0, wheel });
                 }
-                if let Some(source) = original.as_ref().filter(|_| player_deforms) {
-                    let model = model_offset(&driving.as_ref().unwrap().runtime);
+                if let (Some(source), Some(raw_bind)) = (&original, dent_bind) {
                     entity.insert(DeformingPart {
                         source: source.clone(),
-                        raw_bind: model.inverse() * matrix,
+                        raw_bind,
                         dents: Default::default(),
                     });
                 }
@@ -846,7 +915,9 @@ pub(crate) fn setup(
     // its low-detail levels as the original selects them; car_batch poses the
     // shadow body, merges the levels and shows one per car (docs/CAR_LOD.md).
     let low_lods = std::mem::take(&mut car.low_lods);
-    let mut shadow_bodies_spawned = false;
+    let mut shadow_bodies_spawned = cockpit.as_ref().is_some_and(|c| {
+        c.shadow_sections.spawn(&c.shadow_components, &shadow_parents, c.anchor, &mut commands, &mut meshes, &mut materials)
+    });
     if car_batch::enabled()
         && let Some(opponents) = driving.as_ref().and_then(|d| d.opponents.as_ref())
     {

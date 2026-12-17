@@ -134,15 +134,16 @@ The port since row 15:
 - `MAX_ISLAND_BODIES`/`MAX_ISLAND_CONTACTS`/`MAX_ISLAND_ROWS` = 200/1000/3000. An island without
   a car over the body or contact limit returns status 1 unsolved (`impact_frame::over_limit`)
   and sleeps; its row capacity is min(manager capacity, 3000), so a row overflow sleeps it too.
-- **AUTHORED:** an island with a car (a body with +0x3B4 = FLT_MAX) is solved over the limits.
-  The original sets +0x11C in every race, so it freezes the island's farthest bodies (cars
-  included, the player last) and never sleeps the island for capacity (BODY_SLEEPING.md
-  section 9); the port keeps solving such an island whole until row 286 is ported.
-  `MultiRuntime::pool` counts such islands; `grid-opponent-race` prints
-  `contact_pool peak=… ticks_grown=… islands_over_limit=…` (the largest pool, the ticks that grew it past the former budget, and the over-limit car islands).
+- Since [F1529](../log/F1529.md) (rows 286, 364, 365), parking is on in every race and an over-limit
+  island first loses its farthest bodies to the focus freeze (`freeze_farthest`, B24EF0) until it
+  fits, as in the original. The island item limit counts contacts and joints.
+- **AUTHORED (row 287):** only while parking is off (diagnostic clones), an island with a car (a
+  body with +0x3B4 = FLT_MAX) is still solved whole over the limits.
+- `MultiRuntime::pool` counts over-limit islands, frozen or solved whole. `grid-opponent-race`
+  prints `contact_pool peak=… ticks_grown=… islands_over_limit=…`: the largest pool, the ticks
+  that grew it past the former budget, and those islands.
 - Not ported: the per-pair capacity stays 16 for car hull pairs (original 20), the arena is not
-  divided among workers, external contacts have no 1000 limit (the port has 4 per car), the
-  B24EF0 freeze-farthest branch (row 286), and joints in the island item count (row 364).
+  divided among workers, and external contacts have no 1000 limit (the port has 4 per car).
 
 Measured (release, rustc 1.99.0, `grid-opponent-race`) [V]: the row 31 first-corner matrix (13
 routes x 10/11/12 cars x seeds 0-5, 2000 ticks, the last car excluded as reference; 234 runs)

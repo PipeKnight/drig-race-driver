@@ -8,6 +8,31 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1553](F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
+| [F1552](F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
+| [F1551](F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
+| [F1550](F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
+| [F1549](F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
+| [F1548](F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
+| [F1547](F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
+| [F1546](F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
+| [F1545](F1545.md) | 2026-12-16 | Reconcile cockpit geometry with the checkout build cap |
+| [F1544](F1544.md) | 2026-12-10 | Rasterize opaque interior ownership for the wide cockpit |
+| [F1543](F1543.md) | 2026-12-15 | Locate the first chase bloom divergence during covered warmup |
+| [F1542](F1542.md) | 2026-12-17 | Join Jarama group states to two presented uploads and retain the startup wind mismatch |
+| [F1541](F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
+| [F1540](F1540.md) | 2026-12-14 | Check cockpit 10 against six matched camera views |
+| [F1539](F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
+| [F1538](F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
+| [F1537](F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
+| [F1536](F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
+| [F1535](F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
+| [F1534](F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
+| [F1533](F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
+| [F1532](F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
+| [F1531](F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
+| [F1530](F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
+| [F1529](F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 | [F1527](F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
 | [F1526](F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |

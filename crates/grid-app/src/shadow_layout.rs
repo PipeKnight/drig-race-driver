@@ -170,9 +170,17 @@ fn update_track_world_far(
 
 /// The player car's caster entities this frame.
 #[derive(Resource, Default)]
-struct CarCasters {
+pub(crate) struct CarCasters {
+    // Preserve the sun's visible exterior candidates before the cockpit
+    // focus pass selects its independent, signed roster.
+    pub(crate) envelope: Vec<Entity>,
+    pub(crate) envelope_light: Option<Entity>,
+    // The cockpit cascade may cull complete rear sections, even when
+    // the head camera can see their inner faces.
+    pub(crate) exterior: Vec<Entity>,
     entities: HashSet<Entity>,
     active: bool,
+    cockpit_viewer: Option<Entity>,
 }
 
 /// Model-local bake retained from the high/low packages and the same model
@@ -185,6 +193,7 @@ pub(crate) struct VehicleFit {
 
 #[derive(Default)]
 pub(crate) struct ExteriorBounds {
+    pub(crate) shadow_sections: super::cockpit::focus_lod::Prepared,
     pub(crate) union: Option<AuthoredBounds>,
     pub(crate) ao: Option<AuthoredBounds>,
     /// Exact saved IDs and endpoints from the high package, for the linked cockpit.
@@ -202,7 +211,7 @@ impl ExteriorBounds {
             }
         });
         match union {
-            Ok(union) => Self { union, named, ao: None },
+            Ok(union) => Self { union, named, ..default() },
             Err(error) => {
                 eprintln!("car_shadow_bounds package={package} unavailable: {error}");
                 Self::default()
@@ -267,13 +276,17 @@ impl AuthoredCarBox {
 }
 
 impl CarFitInputs<'_> {
-    fn authored_box(&self) -> Option<(&'static str, AuthoredCarBox)> {
-        let vehicle = self.vehicle.as_deref()?;
-        let interior = super::camera::own_car(
+    fn shows_cockpit(&self) -> bool {
+        super::camera::own_car(
             self.cameras.as_deref(),
             self.replay.as_deref(),
             self.cockpit.is_some(),
-        ) == super::camera::OwnCar::Interior;
+        ) == super::camera::OwnCar::Interior
+    }
+
+    fn authored_box(&self) -> Option<(&'static str, AuthoredCarBox)> {
+        let vehicle = self.vehicle.as_deref()?;
+        let interior = self.shows_cockpit();
         let cockpit = self
             .cockpit
             .as_deref()
@@ -450,12 +463,12 @@ fn phase_near_world_raster(
 fn car_map(
     mut commands: Commands,
     shadow_map: Res<DirectionalLightShadowMap>,
-    camera: Query<&GlobalTransform, With<super::ViewerCamera>>,
+    camera: Query<(Entity, &GlobalTransform), With<super::ViewerCamera>>,
     parts: Query<(Entity, &super::track_surface::SourcePart), Without<super::OpponentPart>>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
     drivers: Query<Entity, With<super::exterior_driver::PlayerDriver>>,
     children: Query<&Children>,
-    bounds: Query<(&Aabb, &GlobalTransform)>,
+    bounds: Query<(&Aabb, &GlobalTransform), Without<super::cockpit::focus_lod::ComponentCaster>>,
     mut lights: Query<(Entity, &GlobalTransform, &mut Cascades, Option<&mut FirstCascadeRasterDepth>)>,
     mut casters: ResMut<CarCasters>,
     fit: CarFitInputs,
@@ -482,7 +495,8 @@ fn car_map(
         .filter_map(|e| bounds.get(*e).ok())
         .flat_map(|(aabb, transform)| box_corners(aabb, transform))
         .collect();
-    let near_camera = camera.single().ok().is_some_and(|camera| {
+    let viewer = camera.single().ok();
+    let near_camera = viewer.is_some_and(|(_, camera)| {
         let (min, max) = world_bounds(&corners);
         !corners.is_empty()
             && camera.translation_vec3a().distance(0.5 * (min + max)) <= CAR_MAP_CAMERA_LIMIT
@@ -491,6 +505,7 @@ fn car_map(
     // focus driver in the car map without expanding the authored car fit.
     set.extend(drivers.iter());
     casters.active = near_camera;
+    casters.cockpit_viewer = viewer.filter(|_| fit.shows_cockpit()).map(|(entity, _)| entity);
     let authored = if near_camera && *fit.mode == CarFit::Authored {
         fit.authored_box()
     } else {
@@ -547,15 +562,36 @@ fn car_map(
 /// car part whose material changes mid-race (a car-glass pane, row 284)
 /// would otherwise first meet it then (docs/PIPELINE_WARMUP.md).
 fn car_casters(
-    casters: Res<CarCasters>,
+    mut casters: ResMut<CarCasters>,
     specimens: Query<(), With<crate::pipeline_warmup::WarmSpecimen>>,
-    mut lights: Query<&mut CascadesVisibleEntities>,
+    envelope: Query<(Entity, &InheritedVisibility, Has<bevy::light::NotShadowCaster>), With<super::cockpit::ownership::ExteriorCaster>>,
+    focused: Query<(), With<super::cockpit::ownership::FocusCaster>>,
+    components: Query<(), With<super::cockpit::focus_lod::ComponentCaster>>,
+    mut lights: Query<(Entity, &mut CascadesVisibleEntities, Has<super::source_light_trial::SourceSun>)>,
 ) {
-    for mut visible in &mut lights {
-        for lists in visible.entities.values_mut() {
+    casters.envelope.clear();
+    casters.exterior.clear();
+    casters.envelope_light = None;
+    for (light, mut visible, sun) in &mut lights {
+        for (&viewer, lists) in &mut visible.entities {
             let Some((car, world)) = lists.split_first_mut() else { continue };
+            let cockpit = casters.cockpit_viewer == Some(viewer);
+            if sun && cockpit && casters.active {
+                casters.envelope_light = Some(light);
+                let casters = &mut *casters;
+                casters.envelope.extend(car.entities.iter().copied().filter(|e| {
+                    casters.entities.contains(e) && envelope.contains(*e)
+                }));
+                casters.exterior.extend(envelope.iter().filter_map(|(e, visible, excluded)| {
+                    (casters.entities.contains(&e) && visible.get() && !excluded).then_some(e)
+                }));
+            }
             car.entities.retain(|e| {
-                casters.active && (casters.entities.contains(e) || specimens.contains(*e))
+                casters.active && (specimens.contains(*e) || (casters.entities.contains(e) && if cockpit {
+                    focused.contains(*e) || components.contains(*e)
+                } else {
+                    !components.contains(*e)
+                }))
             });
             for layer in world {
                 layer.entities.retain(|e| !casters.entities.contains(e));
@@ -564,7 +600,7 @@ fn car_casters(
     }
 }
 
-fn box_corners(aabb: &Aabb, transform: &GlobalTransform) -> [Vec3A; 8] {
+pub(crate) fn box_corners(aabb: &Aabb, transform: &GlobalTransform) -> [Vec3A; 8] {
     let affine = transform.affine();
     let (c, h) = (aabb.center, aabb.half_extents);
     std::array::from_fn(|i| {
@@ -581,6 +617,23 @@ fn world_bounds(points: &[Vec3A]) -> (Vec3A, Vec3A) {
     points.iter().fold((Vec3A::splat(f32::MAX), Vec3A::splat(f32::MIN)), |(lo, hi), p| {
         (lo.min(*p), hi.max(*p))
     })
+}
+
+/// Fit both faces of the current exterior, independently of the signed
+/// cockpit cascade. All receivers are also casters, so no road reach is needed.
+pub(crate) fn exterior_projection(points: &[Vec3A], rotation: Quat, eye: Vec3A) -> Option<Mat4> {
+    if points.is_empty() || points.iter().any(|p| !p.is_finite()) {
+        return None;
+    }
+    let light = Mat4::from_quat(rotation).transpose();
+    let local: Vec<_> = points.iter().map(|p| light.transform_vector3a(*p - eye)).collect();
+    let (lo, hi) = world_bounds(&local);
+    let extent = hi - lo + 2. * Vec3A::splat(AUTHORED_PADDING);
+    let scale = Vec3A::new(2., 2., 1.) / extent;
+    let origin = 0.5 * (hi + lo);
+    let offset = Vec3A::Z * 0.5 - origin * scale;
+    let projection = Mat4::from_scale_rotation_translation(scale.into(), Quat::IDENTITY, offset.into()) * light;
+    projection.is_finite().then_some(projection)
 }
 
 /// An orthographic cascade around `points` (world space), built like Bevy's
@@ -766,11 +819,14 @@ fn grid_cascade(
     }
     let light = &view_bindings::lights.directional_lights[light_id];
     let cascade = &(*light).cascades[cascade_index];
+    let car = cascade_index == 0u;
+    let cockpit_car = car && (view_bindings::view.shader_flags & 2u) != 0u;
     var normal_offset = (*light).shadow_normal_bias * (*cascade).texel_size * surface_normal.xyz;
     var depth_offset = (*light).shadow_depth_bias * (*light).direction_to_light.xyz;
     if (GRID_BIAS == 1u) {
         normal_offset = vec3(0.0);
-        depth_offset = GRID_DEPTH_OFFSET[min(cascade_index, 2u)] * (*light).direction_to_light.xyz;
+        let metres = select(GRID_DEPTH_OFFSET[min(cascade_index, 2u)], 0.05125, cockpit_car);
+        depth_offset = metres * (*light).direction_to_light.xyz;
     }
     let offset_position = vec4<f32>(frag_position.xyz + normal_offset + depth_offset, frag_position.w);
     let light_local = world_to_directional_light_local(light_id, cascade_index, offset_position);
@@ -778,12 +834,11 @@ fn grid_cascade(
         return 1.0;
     }
     let array_index = i32((*light).depth_texture_base_index + cascade_index);
-    let car = cascade_index == 0u;
     if (!car && (GRID_FILTER == 2u || GRID_FILTER == 3u)) {
         // The smooth of nine equal taps leaves the tap.
         return sample_shadow_map_hardware(light_local.xy, light_local.z, array_index);
     }
-    var radius = GRID_CAR_RADIUS * GRID_CAR_SOFT;
+    var radius = select(GRID_CAR_RADIUS, 0.0016, cockpit_car) * GRID_CAR_SOFT;
     if (!car) {
         let map_size = f32(textureDimensions(view_bindings::directional_shadow_textures).x);
         radius = GRID_WORLD_RADIUS[min(cascade_index, 2u) - 1u] / ((*cascade).texel_size * map_size);
@@ -1132,30 +1187,72 @@ mod tests {
         let world = app.world_mut();
         let views = [world.spawn_empty().id(), world.spawn_empty().id()];
         let owned = [world.spawn_empty().id(), world.spawn_empty().id()];
+        let door = world.spawn(super::super::cockpit::focus_lod::ComponentCaster).id();
+        world.entity_mut(owned[1]).insert(super::super::cockpit::ownership::FocusCaster);
+        world.resource_mut::<CarCasters>().entities.insert(door);
         let other = [world.spawn_empty().id(), world.spawn_empty().id()];
-        let sun = world.spawn(CascadesVisibleEntities::default()).id();
+        let sun = world.spawn((CascadesVisibleEntities::default(), super::super::source_light_trial::SourceSun)).id();
+        use super::super::cockpit::ownership::ExteriorCaster;
+        world.entity_mut(owned[0]).insert((ExteriorCaster, InheritedVisibility::VISIBLE));
+        world.entity_mut(other[1]).insert((ExteriorCaster, InheritedVisibility::VISIBLE));
+        let rear = world.spawn((ExteriorCaster, InheritedVisibility::VISIBLE)).id();
+        let hidden = world.spawn((ExteriorCaster, InheritedVisibility::HIDDEN)).id();
+        let excluded = world.spawn((ExteriorCaster, InheritedVisibility::VISIBLE, bevy::light::NotShadowCaster)).id();
+        world.resource_mut::<CarCasters>().entities.extend([rear, hidden, excluded]);
         world.resource_mut::<CarCasters>().entities.extend(owned);
-        for active in [true, false, true] {
+        for (active, cockpit) in [(true, Some(views[0])), (false, Some(views[0])), (true, None), (true, Some(views[1]))] {
+            app.world_mut().resource_mut::<CarCasters>().cockpit_viewer = cockpit;
             let world = app.world_mut();
             world.resource_mut::<CarCasters>().active = active;
             let mut lists = world.get_mut::<CascadesVisibleEntities>(sun).unwrap();
             for view in views {
                 lists.entities.insert(view, (0..3).map(|_| VisibleMeshEntities {
-                    entities: [owned[0], other[0], owned[1], other[1]].to_vec(),
+                    entities: [owned[0], other[0], owned[1], door, other[1]].to_vec(),
                 }).collect());
             }
             app.update();
             let found = app.world().get::<CascadesVisibleEntities>(sun).unwrap();
+            let casters = app.world().resource::<CarCasters>();
+            let shell = active && cockpit.is_some();
+            assert_eq!(casters.envelope_light, shell.then_some(sun));
+            assert_eq!(casters.envelope.as_slice(), if shell { &owned[..1] } else { &[][..] });
+            let full = if shell { HashSet::from([owned[0], rear]) } else { HashSet::new() };
+            assert_eq!(casters.exterior.iter().copied().collect::<HashSet<_>>(), full);
             for view in views {
                 let [car, near, far] = found.entities[&view].as_slice() else {
                     panic!("expected exactly three cascades");
                 };
-                let expected_car = if active { owned.as_slice() } else { &[] };
+                let interior = [owned[1], door];
+                let expected_car = if !active { &[][..] } else if Some(view) == cockpit { &interior } else { &owned };
                 assert_eq!(car.entities.as_slice(), expected_car);
                 assert_eq!(near.entities, other);
                 assert_eq!(far.entities, other);
             }
         }
+    }
+
+    #[test]
+    fn exterior_projection_covers_rear_and_follows_the_eye_without_moving_the_shadow() {
+        let body = Vec3A::new(-120., 8., 530.);
+        let points = [
+            body + Vec3A::new(-0.9, 0.1, -2.2),
+            body + Vec3A::new(0.9, 1.4, 2.2),
+            body + Vec3A::new(1.7, 0.8, 1.5),
+        ];
+        let rotation = Quat::from_rotation_y(0.81) * Quat::from_rotation_x(-0.51);
+        let eye = body + Vec3A::new(0.2, 1.1, 0.);
+        let moved = eye + Vec3A::new(-0.3, 0.1, -0.5);
+        let a = exterior_projection(&points, rotation, eye).unwrap();
+        let b = exterior_projection(&points, rotation, moved).unwrap();
+        for p in points {
+            let clip = a.transform_point3a(p - eye);
+            assert!(clip.x.abs() < 1. && clip.y.abs() < 1. && (0.0..1.0).contains(&clip.z));
+            assert!(clip.abs_diff_eq(b.transform_point3a(p - moved), 2e-6));
+            let nearer = a.transform_point3a(p - eye + rotation * Vec3A::Z);
+            assert!(nearer.z > clip.z && (nearer - clip).truncate().length() < 2e-6);
+        }
+        assert!(exterior_projection(&[], rotation, eye).is_none());
+        assert!(exterior_projection(&[Vec3A::NAN], rotation, eye).is_none());
     }
 
     #[test]

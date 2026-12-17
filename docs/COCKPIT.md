@@ -2,11 +2,39 @@
 
 The head-cam draws the car's interior file `int_<stem>.pssg` (F618, [CAMERA_VIEWS.md](CAMERA_VIEWS.md) "Own car per view"). This document covers the parts that move or render on their own: the rear-view mirror, the steering wheel, the dash gauges and displays, and the driver with the hands. All of it is presentation only and never feeds the simulation.
 
-Evidence tags: [D] decompiled through the master Ghidra project (`tools/re/grid_re.py`, `grid-unpacked.exe` SHA-256 `aac46a64…4514`); [V] shipped data or a test; [I] interpretation; AUTHORED = port choice. The original was not launched for this work. Private notes, scripts and shader disassembly are in worktree camera-dynamics-11a55d `local/cam/cockpit/{mirror,gauges,driver}/`.
+Evidence tags: [D] decompiled through the master Ghidra project (`tools/re/grid_re.py`, `grid-unpacked.exe` SHA-256 `aac46a64…4514`); [V] shipped data or a test; [I] interpretation; AUTHORED = port choice. The October investigation did not launch the original. The later Lacetti comparisons use native client captures. Private October notes, scripts and shader disassembly are in worktree camera-dynamics-11a55d `local/cam/cockpit/{mirror,gauges,driver}/`.
 
 Code: `crates/grid-app/src/cockpit.rs`.
 
 ## Rear body in the wide head-cam
+
+### Current coverage and lighting
+
+The authored opaque cockpit takes priority where it covers the view.
+`cockpit/ownership.rs` uses the camera's current projection and the
+driver's current pose, so moving hands and arms do not leave a stationary
+hole in the lining. The same coverage decision applies to depth and
+colour. Sunlight can enter through the glass. The roof, pillars, frames
+and other opaque body panels can shadow the cockpit.
+
+Where the cockpit ends, `cockpit/lining.rs` draws the inward faces of
+the player's opaque body panels. Cabin trim uses its own texture
+coordinates. Paint, matte and metal sections use the coarsest Cabin
+colour because their UVs address the outside of the car. A folded edge
+can also supply a short connecting strip. It follows the same damage
+transform as its panel. These inward faces do not cast additional
+shadows or appear in the mirror or exterior cameras.
+
+The [wide-view tests](SUN_SHADOWS.md#wide-view-gaps-distinguish-a-missing-face-from-an-incorrect-owner)
+separate mesh coverage from final brightness. On the Charger the
+bright upper strip fell from 4,202 pixels to one at the same camera
+and pose. The remaining bright pixel has the expected metal depth.
+The installed-content survey covers 44 cars at two detail levels;
+matched side images cover Charger, Lacetti and Supra. The historical
+`sides`, `variants`, `transition` and `procedural_camera` checks still
+fail. Their original masks and thresholds are retained.
+
+### Earlier visibility and shadow experiments
 
 The original's `active_nodes` (for example Lacetti's bonnet, front doors, front wings, mirrors,
 engine and front underbody) were selected for the authored head-cam range. The port allows a wider
@@ -471,7 +499,7 @@ Digital readouts (0x9E9DE0, 0x99DAC0, 0x9D07F0):
 - The text is itoa(n), cut to the leftmost `num_chars` characters and right-aligned over leading zeros; '-' and any other character draw glyph 0.
 - The glyphs come from a simple font: `simplefonts/<font>_font.xml` and a 32 × 320 strip in `simple_fonts.pssg`. The strip is stored bottom-up; read upright, glyph 0 is at the top, and the gear fonts read N, 1–8, R.
 - The texture is double-buffered (`digital_display_update` (0x99DAE0) uploads the other one), so a readout shows the previous feed.
-- lcd_text.fx draws the readout's alpha in dark segments (EmissiveMapScale 0 by day). The gear uses an emissive interior.fx variant: TEmissiveMap × EmissiveMapScale 1.0 × EmissiveFactor.
+- The LCD fragment program takes alpha and emission from the same texture. Its other input is a specular map. It has no diffuse lighting term or cube sampler. The emission scale is not always zero by day. Some gears instead use an emissive interior.fx variant: TEmissiveMap × EmissiveMapScale 1.0 × EmissiveFactor.
 
 Motec bars (`motec_set_value` (0x99DDC0), motec.fx):
 - AlphaRef = (v − min_value) · ((max_alpha − min_alpha) / 255) / (max_value − min_value) · factor + min_alpha / 255.
@@ -502,23 +530,30 @@ EmissiveFactor is never set by the code. Its constant-table default is 2.7 [I: w
 - `pssg::read_tree` keeps `TEXTUREIMAGE` as raw data: `simple_fonts.pssg` uses that older layout. A sample of 120 shipped PSSG files had no other TEXTUREIMAGE node.
 - The cockpit now draws its lcd_text.fx and motec.fx draws. Lacetti: 49 parts, none skipped.
 - `dash::prepare` (at load) finds each display's parts, decodes the motec maps, the light's emissive map and the font strips.
-- `attach` gives each display a copy of its part's material (the car's material path, no new shading):
-  - lcd: black base with the readout as alpha-blended base texture;
+  - A display's scene subtree can contain other displays. Of 334 resolved display nodes, one bar subtree (`b06`) contains two `lcd_text.fx` draws for gear and speed before its own `motec.fx` draw. Select the bar shader's draws before reading the bindings or assigning parts. Selecting the first descendant lost one tachometer; assigning the whole subtree would replace both LCDs.
+  - All 19 tachometers have the same two emission chains through 1×1. Each 256×128 BC1 chain uses 21,864 of 22,112 bytes. Four allocations have nonzero bytes in the last 248 bytes; the corresponding mip data matches the zero-padded copies exactly. `packed_display_dds` bounds the chain using the packed 2:1 vehicle layout before validating the levels. The original lighting and glass bank path still stops at 8×4.
+- `attach` gives each display its own material:
+  - LCD: alpha-blended live glyphs with their own emission colour and scale. The surface highlight uses the green specular channel, Phong colour and power, maximum Fresnel weight and the scene's specular light. The standard material is the fallback when the lighting or panel inputs are unavailable. A backlight switch must keep the display's live image bound;
   - gear: black base with the readout as emissive texture × 2.7;
-  - motec: the bar composite as base texture;
+  - motec: the cockpit light and shadow receivers, with a threshold mask selecting between two face maps and two emission maps. The mask and each map use their own mip chains. When the light or a required input is unavailable, the CPU bar composite remains the base texture;
   - lights: their emissive map × 2.7.
 - `feed`, before `drive_present`, runs only while the cockpit is shown and the race runs:
-  - digital readouts one feed late; the motec composite redrawn when the lit mask level changes; ScrollU as `uv_transform`;
+  - digital readouts one feed late; a fractional threshold for the bar display (the fallback composite changes on integer mask levels); ScrollU as `uv_transform`;
   - needle and dummy parts rebuilt like the steering wheel.
 - Values:
   - speed and gear as the original;
   - tach from car +0x1894 [I], the engine speed the HUD also shows, because 0x414C70 (the audio's displayed speed) is not ported;
   - boost, drift_angle and drift_peak are fed 0 (not ported).
-- Backlight (`dash::backlight`): on a change of the rule above (`Mode::ForcedNight`, the Le Mans `Headlights::intensity` > 0, else `Environment::vehicle_lights`), each backlight shader's parts, the displays' copies included, get their TEmissiveMap × the scale × 2.7; unlit, the file value. Shaders without an emissive map stay dark.
+- Backlight (`dash::backlight`): on a change of the rule above (`Mode::ForcedNight`, the Le Mans `Headlights::intensity` > 0, else `Environment::vehicle_lights`), standard materials in the backlight list get their TEmissiveMap × the scale × 2.7; unlit, the file value. Shaders without an emissive map stay dark.
+  - The bar display uses its saved emission colour and the switched scale, with the same mask decision for colour and emission. Its threshold and backlight share a per-display buffer, separate from the cockpit light. Of the 19 tachometers and four boost displays, 22 are in the backlight list. The four boost displays also use the interior reflection cube. The [stationary window comparison](SUN_SHADOWS.md#display-material-and-the-direct-light-discrepancy) confirms the direct-light correction both in replay and in a new daytime render. The separate LCD speed digits in batch07 have lower contrast than in the native client. The night controls below cover the bar display only.
   - The file value is 0 in 33 cockpits, so by day nothing changes there; 10 cockpits (911, c6r, ccg, ccx, cre, df3, fmj, je4, spk, stk) save 1 on some backlight shaders and fmj also 10, so those glow by day and dim to 0.3 when lit, as 0x9FE6A0 sets them [D; a capture of the original is open].
   - The system starts once the race runs and skips the first state when it is off and every file value is 0 (the constructor's state, as drawn).
 
-Checks:
+Checks (the older F627 and F672 comparisons predate the bar material change):
+- An independent installed-asset check matched one indexed display mesh to its XML node in each of the 23 cars. The 19 tachometer masks have ten R8 levels each, the four boost masks eight each. All 222 levels fit their data blocks. Trailing allocation padding, when present, was 255 zero bytes. This checks the inputs, not GPU filtering or visibility.
+- The batch07 installed-asset test also passed through the application's loader: 19 tachometers and four boost gauges, each with a nonempty set of parts disjoint from the digital readouts. It checked the prepared image chains and independent uniform updates. This covers the nested speed and gear case that failed in batch06.
+- Of 81 resolved digital draws, 66 use the LCD material and 15 use `interior.fx`. Counting **readouts** rather than shader instances, the LCDs split 24/12 unswitched and 21/9 switched at saved scales 0/1 respectively. The two digital strips have zero RGB and varying alpha; the third strip has opaque alpha and 2,058 nonblack texels. All 66 LCD specular maps have eight levels (10,936 BC1 bytes). The batch12 application test verified the uploaded levels, linear formats, live image handle and glyph bytes, and the return to each saved scale after switching backlight.
+- On the Supra LOD1 frame, the same six indexed positions occurred once in ownership and once in the new bar material. The live threshold was 205/255 with zero emission. The seven 128×128 inputs included a six-face environment map. This tests the static boost display, not a changing boost signal.
 - `dash::tests::readouts_follow_0x9d07f0`: leading zeros, overflow and '-'.
 - `shipped_needles_sweep_to_their_max_nodes`: on 350, cam, gto, ply, rx7, s15 and sky, the turned Y axis reaches the `_max` node's within 2e-3.
 - `interior::tests::displays_backlight_and_fonts_are_read`.
@@ -530,6 +565,12 @@ Checks:
 
 - Backlight renders (`--hidden`, against F672): Lacetti by day: head-cam, chase_far and bumper 0 px, chase_close and bonnet 1 px each (the system leaves Lacetti untouched by day, so this is the single-pixel drift F672 also saw [I]); Lacetti on Haruna route 1 (night) head-cam: only the dash display changes (6004 px, lit cyan); fmj by day head-cam: 1112 px, only the small lower displays (file scale 10 against 0 before).
 - `dash::tests::every_cockpit_backlight` (ignored, needs GRID_GAME_ROOT): all 43 cockpits have at least one backlight shader with an emissive map and parts.
+- Batch07 rendered the 19 tachometers and four boost gauges in daylight, plus a moving Lacetti, three forced-night views and a full light switch on Le Mans. The latter needed 1,280 ticks: at tick 1,100 the accelerated clock had reached daytime but the real-time fade was still running. The light reached zero at the tick-1,255 observation and the backlight switched off. All 21 events in the shorter capture remained identical.
+- Seven matched GPU captures each contain one indexed bar draw on the scene colour target. The Lacetti threshold rises from 0.815306 at idle to 0.889589 at full throttle. At night the idle threshold stays at 0.815306 and the emission scale increases from zero to 0.3. The two boost controls share the same 205/255 threshold, but only the switched material lights up. These checks cover the bar shader; the separate LCD shader postdates batch07.
+- Batch12 rendered 35 daytime cockpits, a moving Lacetti, five forced-night views and the 1,280-tick Le Mans switch. All 42 runs reported the expected display counts (330 instances in total). The first 21 lighting events on Le Mans match the shorter batch07 capture exactly. The backlight switched off after headlight intensity reached zero at the tick-1,255 observation. The `b06` load reports all eight displays, including both digital readouts and the tachometer.
+- On the stationary Lacetti the four sampled face regions have a mean absolute error of 1.85 RGB8 against the native client, down from 60.01. All 588 comparisons within ±3 pixels improve; 13 of 6,348 at ±11 do not. This comparison concerns the face, not the glyphs. The separate speed draw uses `000` with emission scale zero by day and 0.3 at night. The moving control reads `057`.
+- The day/night LCD captures distinguish a switch from a saved scale. On `spk`, speed changes from 0 to 0.3 and gear from 1 to 0.3. On `fmj`, revs change from 1 to 0.3 but the unswitched gear stays at 1. Each of these four readouts uses identical glyph bytes in both views. The two RX-7 drift readouts have separate images even when both read `00`. These observations check rendering and switching, not the missing drift or boost feeds.
+- All 22 indexed LCD draws in 12 captures matched their mesh, glyph, specular mip and uniform inputs. The separate whole-frame PNG check matched **11/12** after repeating `b06`. Both daytime `fmj` captures differed from the fleet frame above the instruments, by one RGB8 level at 42 and 33 pixels respectively. The two captures agreed exactly before and after the LCD draws at all 12 rev and four gear pixels, and all three final images agreed at those pixels. The whole-frame check remains negative.
 
 Not verified: the digit orientation against the original's screen (font strip order [I]), EmissiveFactor and the backlight against a capture of the original.
 

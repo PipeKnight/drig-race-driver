@@ -48,19 +48,10 @@ impl ShownShots {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)] // Explicit Bevy resource/component ownership.
 pub(crate) fn drive_present(
     driving: Res<Driving>,
-    mut parts: Query<
-        (
-            &MovingPart,
-            &mut Transform,
-            Option<&DeformingPart>,
-            &Mesh3d,
-            &mut Aabb,
-            Entity,
-            Option<&bevy::camera::visibility::RenderLayers>,
-            Option<&crate::Caliper>,
-        ),
-        Without<ViewerCamera>,
-    >,
+    (mut parts, mut deforming): (
+        Query<(&MovingPart, &mut Transform, Option<&crate::Caliper>), (With<Mesh3d>, Without<ViewerCamera>)>,
+        PlayerDentMeshes,
+    ),
     mut opponent_parts: Query<
         (
             Entity,
@@ -150,13 +141,11 @@ pub(crate) fn drive_present(
             let start = Instant::now();
             let _lap = frame_split::Lap::new(frame_split::lap::OWN_DENTS);
             let mut sources: Vec<(&Handle<Mesh>, &DeformingPart)> = Vec::new();
-            for (_, _, source, handle, ..) in &parts {
-                if let Some(source) = source {
-                    if meshes.get(&handle.0).is_none() || sources.iter().any(|(h, _)| *h == &handle.0) {
-                        return Err("body damage mesh ownership differs");
-                    }
-                    sources.push((&handle.0, source));
+            for (source, handle, ..) in &deforming {
+                if meshes.get(&handle.0).is_none() || sources.iter().any(|(h, _)| *h == &handle.0) {
+                    return Err("body damage mesh ownership differs");
                 }
+                sources.push((&handle.0, source));
             }
             // The parts are projected on the compute pool, as the
             // opponents' are: the same bits as one by one, without holding
@@ -190,7 +179,7 @@ pub(crate) fn drive_present(
             }
             let count = staged.len();
             let mut owners = Vec::with_capacity(count);
-            for (_, _, _, handle, mut bounds, entity, layers, _) in &mut parts {
+            for (_, handle, mut bounds, entity, layers) in &mut deforming {
                 if let Some((_, _, next)) = staged.iter().find(|(h, _, _)| h == &handle.0) {
                     *bounds = *next;
                     owners.push((handle.0.id(), entity, car_batch::hidden(layers)));
@@ -244,7 +233,7 @@ pub(crate) fn drive_present(
     };
     let poses = wheel_presentation::wheels(&driving.runtime, remainder);
     let (wheels, calipers) = (poses.map(wheel_motion), poses.map(caliper_motion));
-    for (part, mut transform, .., caliper) in &mut parts {
+    for (part, mut transform, caliper) in &mut parts {
         let motion = part_motion(part.wheel, caliper, &wheels, &calipers);
         *transform = Transform::from_matrix(pose * motion * part.rest);
     }

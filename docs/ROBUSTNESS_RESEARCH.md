@@ -632,6 +632,27 @@ instrumentation, removed).
   620.7, −31.5); at 1948 it hits the boundary sheet at (628.9, −38.8), 42 m below the road, and
   fails at (625, −42, −44), where grass lies above it. Quick 1..56: it catches only that body;
   every other expected loss (seeds 18, 37, 47 ×2, 48 ×2, 53) stays `NoGround`.
+- **(i) at the edge** (row 445, F1536, coordinator's approval of 17 December 2026,
+  harness only): `Pressed::NoGroundOffEdge`, an expected loss, for a prop or detached piece
+  (never a car) whose centre stood over **no road chunk** (the vertical ±5000 m query finds
+  nothing) at a tick since its last support or since it appeared, **without having been below
+  the road surface over it before**. `PieceHistory::observe_ground` checks it every tick for
+  every unparked prop body (`road_top`, one track query; quick seed 15 replay 10.9 s against
+  10.4 s, same digest). A body that went below the road over road triangles first (spawned or
+  wedged under it, pushed through it) is never counted, wherever it drifts afterwards; a
+  support above the road starts the record again, a support below it does not.
+  Justification [V], quick seed 15 after the AI rules port (Istanbul Park route 0, 9 cars,
+  chaos mix; it passed on the merge base only because the trajectories differ): break piece
+  160 appears at tick 4675 at (721.89, 15.80, −173.74), about 1 m above the road (14.77); it
+  is held at spawn, flies, touches something at (722.04, −174.28) over road, which ends the
+  `NoGroundOnPath` flight segment, and crosses the mesh edge (near z −175.15; no triangle for
+  x 716–728 beyond it) at (722.37, −175.19) at y ≈ 15.2. It falls 34 m while its xz drifts
+  back to (722.32, −175.12), 2 cm inside the edge, so the vertical query at the failure point
+  hits road and `NoGround` missed it (failure `out-of-bounds` at tick 4866). With the rule it
+  is `NoGroundOffEdge`; piece 155 in the same hole stays `NoGround`. Tests:
+  `piece_history_counts_leaving_over_the_edge_not_going_through_the_road` (including a piece
+  that spawns with road beneath, goes below it and drifts off the edge: not counted) and the
+  ignored `road_top_sees_the_edge_piece_160_crossed` on the shipped track.
 
 ## 10. Sarthe: "invalid contact material inputs" (F458)
 

@@ -432,10 +432,10 @@ driftInitiateGrip 1.2, driftRacingGrip 1.1, driftBrakeLineAdvance 8, driftLookAh
   `grid-opponent-race --discipline drift_battle` (headless; applies the request grips itself without
   a race manager; `GRID_AI_CLASS` for class research, `GRID_TRACE_DRIFT_CONTACTS`; drift trace rows
   `#drift`); the normal race is unchanged (identity checks, §6).
-- AUTHORED: the draws use the driver's LCG; the original draws from the per-driver MT19937 at
-  driver+8 (row 356 c). The next-corner curvature is measured over a continuous 20 m instead of
-  whole links (row 356 a). The line-change shift moves all three offsets at the car; the original
-  re-projects only the planned offset at the look-ahead link (row 356 b). The test's request read
+- Ported in row 356: the draws use the per-driver MT19937 (driver+8) with an authored seed; the
+  next-corner curvature sums whole links from the brake line's link (0x792580); a line change
+  re-projects only the planned offset at the look-ahead (0x7878F0). AUTHORED: the old line's
+  fading point after a change is not ported (row 264). The test's request read
   and the state-2 brake gate match the original [O] (AI_RULES_RE_2026_12.md §4). drift_position_attempts has no reader in these paths (not searched
   elsewhere).
 

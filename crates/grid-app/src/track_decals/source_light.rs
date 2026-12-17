@@ -505,6 +505,15 @@ fn follow_clock(
     shared_uniform::set(&mut buffers, &LIGHT, &light);
 }
 
+/// The wet-road inputs of `attach`: the device decides whether the wet
+/// binding layout is live, then the planar reflection and screen AO mask.
+#[derive(bevy::ecs::system::SystemParam)]
+struct WetInputs<'w> {
+    device: Res<'w, RenderDevice>,
+    planar: Option<Res<'w, track_surface::PlanarReflection>>,
+    screen_ao: Option<Res<'w, crate::ground_ao::ScreenMask>>,
+}
+
 fn attach(
     mut commands: Commands,
     prepared: Res<Prepared>,
@@ -517,10 +526,9 @@ fn attach(
     meshes: Res<Assets<Mesh>>,
     standards: Res<Assets<StandardMaterial>>,
     mut output: ResMut<Assets<DecalMaterial>>,
-    device: Res<RenderDevice>,
-    planar: Option<Res<track_surface::PlanarReflection>>,
-    screen_ao: Option<Res<crate::ground_ao::ScreenMask>>,
+    wet_inputs: WetInputs,
 ) {
+    let WetInputs { device, planar, screen_ao } = wet_inputs;
     let wet = DecalLight::last_binding(&device) == 112;
     let planar = planar.filter(|_| wet);
     let screen_ao = screen_ao.filter(|_| wet);

@@ -126,6 +126,34 @@ fn wrap(a: f32) -> f32 {
 }
 
 impl Line {
+    /// A test line through `points` (lateral +z, racing limits ±5 m, track
+    /// limits ±8 m), closed unless `open`.
+    #[cfg(test)]
+    pub(crate) fn test_polyline(points: Vec<[f32; 3]>, open: bool) -> Self {
+        let n = points.len();
+        let distance = |a: [f32; 3], b: [f32; 3]| dot2(sub(b, a), sub(b, a)).sqrt();
+        let mut start = vec![0.; n];
+        for i in 1..n {
+            start[i] = start[i - 1] + distance(points[i - 1], points[i]);
+        }
+        let length = if open {
+            start[n - 1]
+        } else {
+            start[n - 1] + distance(points[n - 1], points[0])
+        };
+        Line {
+            open,
+            lateral: vec![[0., 0., 1.]; n],
+            limits: vec![[-5., 5.]; n],
+            track_limits: vec![[-8., 8.]; n],
+            edges: Vec::new(),
+            start,
+            length,
+            gate_index: (0..n).collect(),
+            points,
+        }
+    }
+
     fn new(track: &ai::Track) -> Result<Self, Box<dyn std::error::Error>> {
         let n = track.gates.len();
         let open = n >= 2 && track.links.len() == n - 1;
@@ -364,6 +392,62 @@ impl Line {
             let i = (segment + n - 1 + k) % n;
             Some((i, (i + 1) % n))
         }
+    }
+
+    /// Length of link `i` -> `j` at lateral offset `offset` from the racing
+    /// line (the original's `link+0x18 + offset * link+0x1C` [I: taken as
+    /// the exact length between the two offset points]).
+    fn link_length_at(&self, i: usize, j: usize, offset: f32) -> f32 {
+        let at = |g: usize| -> [f32; 3] {
+            std::array::from_fn(|c| self.points[g][c] + self.lateral[g][c] * offset)
+        };
+        let d = sub(at(j), at(i));
+        dot2(d, d).sqrt()
+    }
+
+    /// The next corner's signed curvature (0x792580 `next_corner_curvature`,
+    /// view +0x84) at planned offset `offset`, for the track view window of
+    /// `segment` and the next brake line at line index `brake`:
+    /// - L0 is the window link whose to-gate is the brake line's gate; with
+    ///   none in the window the value is 0;
+    /// - from L0 on, whole link lengths at the offset are summed until the
+    ///   sum reaches [`NEXT_CORNER_DISTANCE`] or the window ends;
+    /// - with a = the gate normal of L0's from-gate and b that of the last
+    ///   summed link's to-gate, kappa = acos(a.b) / sum, negated when
+    ///   (-a.z, 0, a.x).b > 0 (the line turns toward decreasing heading).
+    fn next_corner_curvature(&self, segment: usize, brake: usize, offset: f32) -> f32 {
+        const WINDOW: usize = 32;
+        let links: Vec<(usize, usize)> = (0..WINDOW.min(self.points.len()))
+            .filter_map(|k| self.window_link(segment, k))
+            .collect();
+        let Some(first) = links.iter().position(|&(_, j)| j == brake) else {
+            return 0.;
+        };
+        let (mut sum, mut last) = (0., links[first].1);
+        for &(i, j) in &links[first..] {
+            sum += self.link_length_at(i, j, offset);
+            last = j;
+            if sum >= NEXT_CORNER_DISTANCE {
+                break;
+            }
+        }
+        if sum <= 0. {
+            return 0.;
+        }
+        let (a, b) = (self.lateral[links[first].0], self.lateral[last]);
+        let kappa = (f64::from(dot2(a, b).clamp(-1., 1.)).acos() as f32) / sum;
+        if b[2] * a[0] - b[0] * a[2] > 0. {
+            -kappa
+        } else {
+            kappa
+        }
+    }
+
+    /// The line index of the gate at arc `s` (a gate's own arc maps to it).
+    fn index_at(&self, s: f32) -> usize {
+        self.start
+            .partition_point(|&x| x < s)
+            .min(self.points.len() - 1)
     }
 
     /// The avoid behaviour's lookup of a point `p` on the track view's link
@@ -2473,7 +2557,8 @@ const DRIFT_RETRY: f32 = 3.;
 /// drift entries 2, 12, 13).
 const DRIFT_INITIATE_SPEED: f32 = 50.;
 const DRIFT_SCORES: [u8; 3] = [2, 12, 13];
-/// The next corner's direction is measured 20 m past the brake line (0x792580).
+/// The next corner's curvature sums whole links from the brake line's until
+/// at least 20 m (0xCAFBD8, in 0x792580 `next_corner_curvature`).
 const NEXT_CORNER_DISTANCE: f32 = 20.;
 
 /// Per-car inputs from the race manager (choreographer, ctx+0x38 =
@@ -2818,7 +2903,10 @@ pub struct AiDriver {
     /// ([`crate::source_vehicle::Runtime::ai_table_grip`]).
     table_grip: f32,
     seed: u32,
-    random: u32,
+    /// The driver's MT19937 (driver +8, seeded at 0x79EA45 by the ctor
+    /// 0x79EA20), the generator of every driver draw including the race
+    /// start's (docs/START_FORMATION.md section 4).
+    rng: crate::series::Mt,
     segment: Option<usize>,
     /// The track view's gate link (0x793F60), which on_track reads; `None`
     /// until the first tick after a reset seeks it.
@@ -3041,11 +3129,12 @@ impl AiDriver {
             parameters,
             table_grip: RESET_TABLE_GRIP,
             seed,
-            // Callers seed drivers with consecutive numbers. Fed straight into
-            // the LCG, those give every car the same first draw and correlated
-            // later ones (one race-start end speed for the whole field, matching
-            // offset choices), so the seed is mixed first (murmur3 fmix32) [A].
-            random: mix_seed(seed),
+            // The original seeds from the clock (QPC x 10000); the port's seed
+            // is authored (owner, 2026-12-12). Callers seed drivers with
+            // consecutive numbers, and the seeding's `seed | 1` makes 2k and
+            // 2k + 1 the same stream, so the seed is mixed first (murmur3
+            // fmix32) [A].
+            rng: crate::series::Mt::new(mix_seed(seed)),
             segment: None,
             gate_link: None,
             track_view_timer: 0.,
@@ -3101,13 +3190,9 @@ impl AiDriver {
         *self = Self::new(self.parameters.clone(), self.seed);
     }
 
-    /// Authored uniform random in [-1, 1] (original RNG stream not identified).
+    /// A draw in [-1, 1] on the driver's generator (`float(-1, 1)`, 0xA683B0).
     fn uniform(&mut self) -> f32 {
-        self.random = self
-            .random
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
-        (self.random >> 8) as f32 / (1u32 << 24) as f32 * 2. - 1.
+        self.rng.float(-1., 1.)
     }
 
     /// Throttle while held on the grid by start state S (drv+0x3168, read by
@@ -3254,13 +3339,20 @@ impl AiDriver {
             kind
         };
         if kind != self.racing_line {
-            // Keep the planned path in place across the change [I]: shift
-            // the offsets by the two lines' lateral distance at the car.
-            let (_, _, from) = data.on(self.racing_line).line.project(position, self.segment);
-            let (_, _, to) = data.on(kind).line.project(position, self.segment);
-            self.offset += to - from;
-            self.offset_here += to - from;
-            self.desired_offset += to - from;
+            // 0x7878F0: only the planned offset is re-projected, at the
+            // look-ahead: the new offset is the old planned point's lateral
+            // distance from the new line. The car-link offset and the
+            // desired offset stay (0x798E90; req +0x98 is not shifted). The
+            // old line's fading point (+0x130/+0x140) is not ported: its
+            // reader is not traced (row 264).
+            self.offset = reprojected_offset(
+                &data.on(self.racing_line).line,
+                &data.on(kind).line,
+                position,
+                self.segment,
+                self.look_ahead,
+                self.offset,
+            );
             self.racing_line = kind;
         }
         let data = data.on(kind);
@@ -3686,7 +3778,7 @@ impl AiDriver {
                     None => self.offset - limits_ahead[0] > limits_ahead[1] - self.offset,
                 };
                 let [end_1, end_2, merge_1, merge_2, timeout] = p.rs;
-                let mut between = |a: f32, b: f32| a + (b - a) * (self.uniform() * 0.5 + 0.5);
+                let mut between = |a: f32, b: f32| self.rng.float(a, b);
                 let end_speed = between(end_1, end_2);
                 let merge = between(merge_1, merge_2);
                 self.race_start = RaceStart {
@@ -3934,8 +4026,7 @@ impl AiDriver {
                             } else {
                                 (self.offset - RACE_START_LANE, self.offset)
                             };
-                            let u = self.uniform() * 0.5 + 0.5;
-                            self.race_start.offset = a + (b - a) * u;
+                            self.race_start.offset = self.rng.float(a, b);
                         }
                     }
                     let rs = &mut self.race_start;
@@ -4884,9 +4975,9 @@ impl AiDriver {
         self.failure.removal
     }
 
-    /// Uniform in [0, 1) from the authored driver stream.
+    /// A draw in [0, 1] on the driver's generator (`float(0, 1)`, 0xA683B0).
     fn unit(&mut self) -> f32 {
-        self.uniform() * 0.5 + 0.5
+        self.rng.float(0., 1.)
     }
 
     /// `S = max(A · corner_speed_in_ratio, B)` (0x792C80).
@@ -5035,12 +5126,13 @@ impl AiDriver {
         request.merge = 0.;
         match self.drift.state {
             1 => {
-                // Toward the side of the next corner (view +0x84, 0x792580).
+                // Toward the side of the next corner (view +0x84, 0x792580),
+                // +drift_position when it is 0. The port always finds a next
+                // brake line (view +0x74 is never null here).
                 let (id, _) = next_brake_line(data, arc);
-                let at = data.brake_lines[id].0;
-                let (_, here, _, _) = data.line.at(at);
-                let (_, ahead, _, _) = data.line.at(at + NEXT_CORNER_DISTANCE);
-                let next_corner = wrap(heading(ahead) - heading(here)) / NEXT_CORNER_DISTANCE;
+                let brake = data.line.index_at(data.brake_lines[id].0);
+                let segment = self.segment.unwrap_or(0);
+                let next_corner = data.line.next_corner_curvature(segment, brake, self.offset);
                 request.desired_offset = if next_corner < 0. {
                     -d.position
                 } else {
@@ -5092,16 +5184,50 @@ impl AiDriver {
     /// The nearer track limit, re-chosen every second (0x797F00 [I]): the
     /// planned offset keeps the car's half width plus 0.5 m inside it.
     fn limit_side(&mut self, data: &AiData, arc: f32, half_width: f32, dt: f32) -> f32 {
+        self.side_toward(data, arc, half_width, dt, |offset, [left, right]| {
+            nearer_left(offset, left, right)
+        })
+    }
+
+    /// The retire side of 0x798090 for the retire failure branch (0x79A090),
+    /// re-chosen every second like [`Self::limit_side`] (AUTHORED period):
+    /// see [`retire_left`].
+    fn retire_side(
+        &mut self,
+        data: &AiData,
+        arc: f32,
+        speed: f32,
+        half_width: f32,
+        dt: f32,
+    ) -> f32 {
+        // The last update's heading error: the request +0x88 of the drive
+        // before this one [I: which tick 0x798090 reads is not traced].
+        let heading_error = self.telemetry.heading_error;
+        self.side_toward(data, arc, half_width, dt, |offset, limits| {
+            retire_left(heading_error, speed, offset, limits)
+        })
+    }
+
+    /// Every second (`DAMAGED_PERIOD`) re-chooses the left or right track
+    /// limit by `left`; the planned offset keeps the car's half width plus
+    /// 0.5 m inside it (0x798090: +-(halfW + 0.5)).
+    fn side_toward(
+        &mut self,
+        data: &AiData,
+        arc: f32,
+        half_width: f32,
+        dt: f32,
+        left: impl FnOnce(f32, [f32; 2]) -> bool,
+    ) -> f32 {
         self.failure.side_timer -= dt;
         if self.failure.side_timer <= 0. {
             self.failure.side_timer = DAMAGED_PERIOD;
-            let [left, right] = data.line.track_limits_at(arc);
+            let limits @ [l, r] = data.line.track_limits_at(arc);
             let margin = half_width + 0.5;
-            self.failure.side_offset = if (self.offset - left).abs() <= (right - self.offset).abs()
-            {
-                left + margin
+            self.failure.side_offset = if left(self.offset, limits) {
+                l + margin
             } else {
-                right - margin
+                r - margin
             };
         }
         self.failure.side_offset
@@ -5111,8 +5237,8 @@ impl AiDriver {
     /// race_damaged (0x799FB0) and the retire failure branch (0x79A090).
     /// AUTHORED where not recovered: the crash PID, spin/flip angles and
     /// inertia factor are not ported (normal steering, no flip), nor the
-    /// wobble's speed-scheduled PID gains; the retire point is the nearer
-    /// track limit, where the car stops.
+    /// wobble's speed-scheduled PID gains; the retire point is the track
+    /// limit [`retire_left`] picks, where the car stops.
     fn drive_failure(
         &mut self,
         data: &AiData,
@@ -5172,10 +5298,12 @@ impl AiDriver {
                 request.track_limits = true;
             }
             Behaviour::RetireFailure => {
-                // The retire point is the nearer track limit (AUTHORED), always
-                // found, so +0x60 holds from the first drive on [I].
+                // The retire point is the side 0x798090 picks (`retire_left`).
+                // Its zone and link rules need objects the port does not
+                // have, and both limits always exist, so the point is always
+                // found and +0x60 holds from the first drive on [I].
                 self.failure.point = true;
-                let side = self.limit_side(data, arc, half_width, dt);
+                let side = self.retire_side(data, arc, speed, half_width, dt);
                 request.desired_speed = f.retirement_speed;
                 request.brake_to_speed = true;
                 request.merge = self.parameters.ra_merge;
@@ -5278,8 +5406,185 @@ impl AiDriver {
     }
 }
 
+/// The planned offset on `new` after a racing-line change (0x7878F0): the
+/// old planned point, `offset` from `old` at the look-ahead `look_ahead` past
+/// the car at `position`, as a lateral distance from `new`.
+///
+/// `hint` is the car's segment on `old`. The planned point is projected near
+/// the look-ahead segment of `new`, not near the car's: `project` searches
+/// only a few segments around its hint, and the look-ahead can lie beyond
+/// them.
+fn reprojected_offset(
+    old: &Line,
+    new: &Line,
+    position: [f32; 3],
+    hint: Option<usize>,
+    look_ahead: f32,
+    offset: f32,
+) -> f32 {
+    let (_, arc, _) = old.project(position, hint);
+    let (point, _, lateral, _) = old.at(arc + look_ahead);
+    let planned: [f32; 3] = std::array::from_fn(|c| point[c] + lateral[c] * offset);
+    let (_, new_arc, _) = new.project(position, None);
+    let ahead = new_arc + look_ahead;
+    let ahead = if new.open {
+        ahead
+    } else {
+        ahead.rem_euclid(new.length)
+    };
+    new.project(planned, Some(new.index_at(ahead))).2
+}
+
+/// Whether `offset` is at least as near the left track limit as the right
+/// one (the nearer-limit rule, 0x797F00 [I] and rule 4 of 0x798090).
+fn nearer_left(offset: f32, left: f32, right: f32) -> bool {
+    (offset - left).abs() <= (right - offset).abs()
+}
+
+/// The retire side of 0x798090: `true` takes the left track limit (type 3
+/// [I: the port's left]), `false` the right one (type 4). Its rules, first
+/// match wins:
+/// 1. an active zone object `[[this+0x30]+4]`: side = (+0x14 == 0), or no
+///    retire point when both +0x14 and +0x18 are set;
+/// 2. the link `[this+0x18]+0x78`: side = (its byte +0x18 == 0);
+/// 3. at >= 30 m/s (0xE4D110) with abs(heading error) >= 0.05 (0xE4D10C):
+///    side = (request +0x88 > 0), the original's heading error, which is
+///    the port's negated (AI_DRIVER_PORT.md), so a negative port error
+///    takes the left limit;
+/// 4. with both limits: the nearer one;
+/// 5. else a random side.
+///
+/// The port has no objects for rules 1 and 2 (row 266) and always has both
+/// limits, so only rules 3 and 4 apply.
+fn retire_left(heading_error: f32, speed: f32, offset: f32, [left, right]: [f32; 2]) -> bool {
+    const RETIRE_SIDE_SPEED: f32 = 30.; // 0xE4D110
+    const RETIRE_SIDE_HEADING: f32 = 0.05; // 0xE4D10C
+    if speed >= RETIRE_SIDE_SPEED && heading_error.abs() >= RETIRE_SIDE_HEADING {
+        -heading_error > 0.
+    } else {
+        nearer_left(offset, left, right)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A closed polygon of `n` 10.5 m links whose heading turns by `turn`
+    /// radians at every gate, with each gate's normal perpendicular to its
+    /// outgoing link ((-d.z, 0, d.x), the left->right gate normal).
+    fn turning_line(n: usize, turn: f32) -> super::Line {
+        let mut points = vec![[0f32; 3]];
+        for i in 0..n - 1 {
+            let h = i as f32 * turn;
+            let p = points[i];
+            points.push([p[0] + 10.5 * h.sin(), 0., p[2] + 10.5 * h.cos()]);
+        }
+        let mut line = super::Line::test_polyline(points, false);
+        line.lateral = (0..n)
+            .map(|i| {
+                let h = i as f32 * turn;
+                [-h.cos(), 0., h.sin()]
+            })
+            .collect();
+        line
+    }
+
+    #[test]
+    fn next_corner_curvature_sums_whole_links_from_the_brake_line() {
+        let turn = 0.05;
+        let line = turning_line(60, turn);
+        // Brake line at gate 10, car at segment 4: L0 = 9 -> 10; two 10.5 m
+        // links reach 20 m, so a = normal 9, b = normal 11.
+        let k = line.next_corner_curvature(4, 10, 0.);
+        assert!((k - 2. * turn / 21.).abs() < 1e-4, "{k}");
+        // The mirrored line turns the other way: negative.
+        let mirror = turning_line(60, -turn);
+        let k = mirror.next_corner_curvature(4, 10, 0.);
+        assert!((k + 2. * turn / 21.).abs() < 1e-4, "{k}");
+        // On the inside (offset toward the centre) links are 9 m, so a
+        // third link is summed.
+        let inside = -30.;
+        let sum: f32 = (9..12).map(|i| line.link_length_at(i, i + 1, inside)).sum();
+        assert!(sum >= 20. && sum - line.link_length_at(11, 12, inside) < 20.);
+        let k = line.next_corner_curvature(4, 10, inside);
+        assert!((k - 3. * turn / sum).abs() < 1e-4, "{k} {sum}");
+        // A brake line outside the 32-link window gives 0.
+        assert_eq!(line.next_corner_curvature(4, 40, 0.), 0.);
+        // A straight line has no curvature.
+        let straight = turning_line(60, 0.);
+        assert_eq!(straight.next_corner_curvature(4, 10, 0.), 0.);
+    }
+
+    #[test]
+    fn line_change_reprojects_the_planned_offset_at_the_look_ahead() {
+        use super::{reprojected_offset, Line};
+        let old = Line::test_polyline((0..20).map(|i| [i as f32 * 10., 0., 0.]).collect(), true);
+        // The new line is 2 m along the lateral (+z) up to x = 50, then
+        // 3 m: the look-ahead point decides, not the car's position.
+        let new = Line::test_polyline(
+            (0..20)
+                .map(|i| [i as f32 * 10., 0., if i <= 5 { 2. } else { 3. }])
+                .collect(),
+            true,
+        );
+        let offset = reprojected_offset(&old, &new, [12., 0., 0.], None, 60., 1.);
+        assert!((offset - -2.).abs() < 1e-4, "{offset}");
+        let offset = reprojected_offset(&old, &new, [12., 0., 0.], None, 0., 1.);
+        assert!((offset - -1.).abs() < 1e-4, "{offset}");
+    }
+
+    #[test]
+    fn line_change_finds_a_look_ahead_beyond_the_car_segment_window() {
+        use super::{reprojected_offset, Line};
+        // 5 m segments: the look-ahead point (x = 72) is 12 segments past the
+        // car's segment hint, outside `project`'s search window around it.
+        let old = Line::test_polyline((0..40).map(|i| [i as f32 * 5., 0., 0.]).collect(), true);
+        let new = Line::test_polyline(
+            (0..40)
+                .map(|i| [i as f32 * 5., 0., if i <= 10 { 2. } else { 3. }])
+                .collect(),
+            true,
+        );
+        let offset = reprojected_offset(&old, &new, [12., 0., 0.], Some(2), 60., 1.);
+        assert!((offset - -2.).abs() < 1e-4, "{offset}");
+    }
+
+    #[test]
+    fn driver_draws_use_the_original_float() {
+        let mut a = crate::series::Mt::new(super::mix_seed(7));
+        let mut b = a.clone();
+        for _ in 0..1000 {
+            let (lo, hi) = (-3.5, 2.);
+            let x = a.float(lo, hi);
+            let u = b.next_u32();
+            assert_eq!(x, lo + u as f32 * (1. / 4_294_967_296.) * (hi - lo));
+            assert!((lo..=hi).contains(&x));
+        }
+        // Mixed consecutive seeds give different streams (the seeding's
+        // `seed | 1` alone would pair 2k with 2k + 1).
+        let first = |seed| crate::series::Mt::new(super::mix_seed(seed)).next_u32();
+        assert_ne!(first(2), first(3));
+        assert_eq!(
+            crate::series::Mt::new(2).next_u32(),
+            crate::series::Mt::new(3).next_u32()
+        );
+    }
+
+    #[test]
+    fn retire_side_follows_heading_error_at_speed() {
+        use super::retire_left;
+        let limits = [-6., 4.];
+        // Rule 3: at speed with a heading error its sign decides, whatever
+        // limit is nearer (the original's error is the port's negated).
+        assert!(retire_left(-0.2, 40., 3.5, limits));
+        assert!(!retire_left(0.2, 40., -5.5, limits));
+        assert!(retire_left(-0.05, 30., 3.5, limits));
+        // Rule 4 below 30 m/s or under 0.05 rad: the nearer limit.
+        assert!(!retire_left(-0.2, 29.9, 3.5, limits));
+        assert!(retire_left(0.2, 29.9, -5.5, limits));
+        assert!(!retire_left(-0.049, 40., 3.5, limits));
+        assert!(retire_left(0.049, 40., -1., limits));
+    }
+
     use super::*;
 
     #[test]

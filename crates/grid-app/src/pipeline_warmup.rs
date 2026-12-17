@@ -10,8 +10,9 @@
 //! object included. [`Warmup`] makes those pipelines at the start, behind a
 //! black cover: every mesh is drawn without frustum culling, every hidden
 //! mesh (and hidden parent) is shown and every ornament level is drawn
-//! (`ornament_lod::select`) until the pipeline cache is quiet; then every mesh also gets a step-0 fade range (drawn whole, but
-//! with the dither variant) and every shadow-level part a step-0 shadow proxy
+//! (`ornament_lod::select`) until the pipeline cache is quiet; then every
+//! mesh that can fade ([`Fades`]) also gets a step-0 fade range (drawn whole,
+//! but with the dither variant) and every shadow-level part a step-0 shadow proxy
 //! until it is quiet again; then all of that is undone and the cover lifts
 //! once the cache is quiet a third time. `GRID_PIPELINE_WARMUP=0` skips it.
 //! While the cover is up and pipelines compile, the render thread pauses
@@ -122,6 +123,14 @@ impl StartHold {
 /// total pipelines after the last rendered frame; [2] is 1 while the cover is up.
 #[derive(Resource, Clone, Default)]
 struct Counters(Arc<[AtomicUsize; 3]>);
+
+/// A mesh that a fade can give a [`VisibilityRange`] during play (ornament
+/// levels, a car's level batches and loose parts, drivers): the Dither phase
+/// makes its `VISIBILITY_RANGE_DITHER` variants. Other meshes never fade;
+/// their dither variants were 90 of a Le Mans 24 start's 730 compiles, each
+/// about 0.3 s of one compile thread (row 393).
+#[derive(Component, Default)]
+pub struct Fades;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
@@ -335,7 +344,7 @@ fn step(
     counters: Res<Counters>,
     probes: Option<Res<crate::water_probe::Capture>>,
     cameras: Query<Entity, With<crate::ViewerCamera>>,
-    meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>), With<Mesh3d>>,
+    meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>, Has<Fades>), With<Mesh3d>>,
     mut visibility: Query<(Entity, &mut Visibility), (Without<Node>, Or<(With<Mesh3d>, With<Children>)>)>,
     specimens: Option<ResMut<WarmSpecimens>>,
     mut commands: Commands,
@@ -412,12 +421,12 @@ fn step(
                 }
                 shown.set_if_neq(Visibility::Inherited);
             }
-            for (entity, unculled, range) in &meshes {
+            for (entity, unculled, range, fades) in &meshes {
                 if !unculled {
                     commands.entity(entity).try_insert(NoFrustumCulling);
                     warm.unculled.push(entity);
                 }
-                if dither && range.is_none() {
+                if dither && fades && range.is_none() {
                     commands.entity(entity).try_insert(crate::ornament_lod::fade_range(false, 0));
                     warm.ranged.push(entity);
                 }
@@ -427,7 +436,7 @@ fn step(
                     // A fade that began meanwhile keeps its own range.
                     let mine = crate::ornament_lod::fade_range(false, 0);
                     for entity in warm.ranged.drain(..) {
-                        if meshes.get(entity).is_ok_and(|(_, _, range)| range == Some(&mine)) {
+                        if meshes.get(entity).is_ok_and(|(_, _, range, _)| range == Some(&mine)) {
                             commands.entity(entity).try_remove::<VisibilityRange>();
                         }
                     }
@@ -916,7 +925,8 @@ mod tests {
             .spawn((WarmWhileCovered, Camera { is_active: false, ..default() }, Transform::default()))
             .id();
         let mirror_on = |app: &App| app.world().get::<Camera>(mirror).unwrap().is_active;
-        let mesh = app.world_mut().spawn(Mesh3d(Handle::default())).id();
+        let mesh = app.world_mut().spawn((Mesh3d(Handle::default()), Fades)).id();
+        let still = app.world_mut().spawn(Mesh3d(Handle::default())).id();
         frame(&mut app);
         assert_eq!(phase(&app), Phase::Plain);
         assert!(!mirror_on(&app), "the cover goes up first");
@@ -952,6 +962,8 @@ mod tests {
         frame(&mut app);
         assert!(mirror_on(&app));
         assert!(app.world().get::<VisibilityRange>(mesh) == Some(&crate::ornament_lod::fade_range(false, 0)));
+        assert!(app.world().get::<VisibilityRange>(still).is_none(), "a mesh that never fades needs no dither variant");
+        assert!(app.world().get::<NoFrustumCulling>(still).is_some());
 
         // A waiting pipeline also holds it.
         counters.0[0].store(1, Ordering::Relaxed);

@@ -17,7 +17,7 @@ Tags: [V] read in the code or measured, [I] inferred.
 | Longitudinal offset, standing start | car front on the slot's front edge (mode 1) | same, bit-exact (LIVE_SPAWN_CAPTURE.md) | unchanged |
 | Lateral offset | uniform in ±(slot half width − car half width) when positive, from the grid manager's Mt seeded `0x12345678` | always 0 | ported (`source_vehicle::Formation`) |
 | Rolling start | only test drive (game mode 4): 0.95 × route speed | not modelled | not modelled (section 5) |
-| AI start-reaction draws | per-driver Mt seeded from the performance counter | deterministic per-driver LCG | unchanged (section 4) |
+| AI start-reaction draws | per-driver Mt seeded from the performance counter | per-driver Mt with an authored seed | ported generator, authored seed (section 4) |
 
 The only difference in the shared start path was the random lateral offset. It is now in the
 one path every race uses (`Runtime::load` / `load_in_formation`, `Runtime::grid_pose`, the
@@ -88,8 +88,8 @@ from its third argument. The driver ctor `0x79EA20` passes driver `+8`, an Mt se
 reactions, including the race_start end speed uniform in rsEndSpeed1/2 that F1386 found
 with an "unidentified generator", therefore differ on every run and cannot be reproduced.
 
-The port keeps the authored per-driver stream (`ai_driver.rs`, `mix_seed`) with the same
-distributions. Owner decision (2026-12-12): the starts differ from race to race, as in the
+The port draws from a per-driver Mt with the original's seeding and `float(lo, hi)` (`ai_driver.rs`;
+row 356 c), seeded with `mix_seed` of an authored seed. Owner decision (2026-12-12): the starts differ from race to race, as in the
 original, but the timer seed is not ported (F320). `crates/grid-app/src/ai_seed.rs` draws a fresh base for every race and
 every Restart Race. Opponent i gets base + i + 1, and the game logs
 `ai_seed base=0x... source=race event=race|restart`. `[diagnostics] ai_seed` (`GRID_AI_SEED`, hex or

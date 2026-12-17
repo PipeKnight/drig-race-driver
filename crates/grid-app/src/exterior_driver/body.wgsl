@@ -1,3 +1,4 @@
+#import grid_app::cockpit_shell::shell_visibility
 #import bevy_pbr::{
     forward_io::Vertex,
     mesh_functions::get_world_from_local,
@@ -129,7 +130,10 @@ fn fragment(in: BodyVertex) -> @location(0) vec4f {
     let ray = in.world_position.xyz - view.world_position;
     let sun = body.light.direction.xyz;
     let n_dot_l = dot(normal, sun);
-    let visible = visibility(in, normal);
+    var visible = visibility(in, normal);
+#ifdef SKINNED
+    visible = min(visible, shell_visibility(in.world_position, in.position.xy));
+#endif
     let direct = body.light.sun.rgb * saturate(n_dot_l) * (1.0 + 0.8 * (visible - 1.0) * body.light.sun.w);
     let fill = (body.light.ambient.rgb + 0.5 * (1.0 - n_dot_l) * body.light.back.rgb) * body.specular_ao.w;
     let highlight = pow(saturate(dot(reflect(normalize(ray), normal), sun)), 13.0);

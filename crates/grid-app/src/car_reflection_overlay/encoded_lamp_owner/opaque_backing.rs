@@ -343,8 +343,8 @@ impl Prepared<'_> {
         Ok(())
     }
 
-    pub(super) fn record_lens_writes(&self, ctx: &mut RenderContext, bindings: &BindGroup) {
+    pub(super) fn record_lens_writes(&self, ctx: &mut RenderContext, bindings: &BindGroup, rect: super::TransferArea) {
         transfer(ctx, "lamp record paired lens writes", self.record_writes, bindings,
-                 attachment(&self.targets.writes, false), super::TransferArea::Full);
+                 attachment(&self.targets.writes, false), rect);
     }
 }

@@ -15,7 +15,7 @@ use bevy::{
         },
         renderer::{RenderContext, RenderDevice},
         sync_world::MainEntity,
-        view::ExtractedView,
+        view::{ExtractedView, ViewShaderFlags},
     },
 };
 use crate::shadow_layout::{NEAR_WORLD_DISC_UV, NearWorldRaster, near_world_raster_phase};
@@ -316,7 +316,7 @@ fn sun<'a>(
     })
 }
 
-fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4) -> Result<[u8; PARAM_BYTES], &'static str> {
+fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4, cockpit: bool) -> Result<[u8; PARAM_BYTES], &'static str> {
     let view_from_clip = projection.inverse();
     let world_from_view = view.world_from_view.to_matrix();
     let direction = *sun.light.transform.back();
@@ -338,7 +338,8 @@ fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4) -> Result<[u8; PAR
         Quat::IDENTITY,
         Vec3::new(0.5, 0.5, 0.0),
     );
-    let bias = [0.055, 0.4, 0.9].map(|distance| Mat4::from_translation(direction * distance));
+    let car_bias = if cockpit { 0.05125 } else { 0.055 };
+    let bias = [car_bias, 0.4, 0.9].map(|distance| Mat4::from_translation(direction * distance));
     let atlas_from_view = std::array::from_fn::<_, 3, _>(|i| {
         uv_from_clip * sun.admission_from_world[i] * bias[i] * world_from_view
     });
@@ -373,7 +374,7 @@ fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4) -> Result<[u8; PAR
         ])
         .chain([near_slope, near_offset, far_slope, far_offset])
         .chain([
-            0.0075,
+            if cockpit { 0.0016 } else { 0.0075 },
             if sun.authored_near.is_some() { NEAR_WORLD_DISC_UV } else { 0.5 / sun.world_map_width[0] },
             2.0 / sun.world_map_width[1],
             far_max * far_max,
@@ -437,7 +438,8 @@ pub(super) fn prepare<'a>(
         cache,
         atlas: sun.atlas,
         signed_casters: sun.signed_casters.unwrap_or(&pipelines.no_signed_casters),
-        params: uniform(view, &sun, projection)?,
+        params: uniform(view, &sun, projection, world.get::<ViewShaderFlags>(camera)
+            .is_some_and(|flags| flags.0 & crate::cockpit::ownership::FOCUSED_SHADOW != 0))?,
         authored_near: sun.authored_near,
     })
 }

@@ -1,3 +1,4 @@
+#import grid_app::cockpit_shell::shell_visibility
 #import bevy_pbr::{
     forward_io::Vertex,
     mesh_functions::{get_local_from_world, get_world_from_local},
@@ -8,11 +9,19 @@
 }
 #import bevy_render::color_operations::srgb_to_linear
 
+#ifdef GRID_BAR_DISPLAY
+struct Display {
+    environment: vec4f,
+    emission: vec4f,
+    threshold: f32,
+}
+#else
 struct Inputs {
     phong: vec4f,
     fresnel_ao: vec4f,
     environment: vec4f,
 }
+#endif
 
 struct Light {
     sun: vec4f,
@@ -23,13 +32,21 @@ struct Light {
     specular_direction: vec4f,
 }
 
+#ifdef GRID_BAR_DISPLAY
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> display: Display;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var bars: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var levels: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var glow: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var bar_glow: texture_2d<f32>;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> surface: Inputs;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var occlusion_map: texture_2d<f32>;
+#endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> light: Light;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var diffuse_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var surface_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var specular_map: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var occlusion_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var environment_map: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var environment_sampler: sampler;
 
@@ -42,22 +59,30 @@ struct SurfaceVertex {
     @location(0) world_position: vec4f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
+#ifndef GRID_BAR_DISPLAY
     @location(3) tangent: vec3f,
     @location(4) binormal: vec3f,
     @location(5) @interpolate(flat) instance: u32,
+#endif
 }
 
 @vertex
-fn vertex(input: Vertex, @location(8) tangent: vec3f, @location(9) binormal: vec3f) -> SurfaceVertex {
+fn vertex(input: Vertex,
+#ifndef GRID_BAR_DISPLAY
+          @location(8) tangent: vec3f, @location(9) binormal: vec3f,
+#endif
+) -> SurfaceVertex {
     let model = get_world_from_local(input.instance_index);
     var out: SurfaceVertex;
     out.world_position = model * vec4f(input.position, 1.0);
     out.position = position_world_to_clip(out.world_position.xyz);
     out.normal = (model * vec4f(input.normal, 0.0)).xyz;
+    out.uv = input.uv;
+#ifndef GRID_BAR_DISPLAY
     out.tangent = (model * vec4f(tangent, 0.0)).xyz;
     out.binormal = (model * vec4f(binormal, 0.0)).xyz;
-    out.uv = input.uv;
     out.instance = input.instance_index;
+#endif
     return out;
 }
 
@@ -91,25 +116,49 @@ fn visibility(in: SurfaceVertex, normal: vec3f) -> f32 {
 @fragment
 fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
     let diffuse = textureSample(diffuse_map, surface_sampler, in.uv);
+#ifdef GRID_BAR_DISPLAY
+    // Compare the filtered mask, then select both layers at the same UV.
+    // The light maps can be a different resolution from the face.
+    let active_bar = textureSample(levels, surface_sampler, in.uv).r <= display.threshold;
+    let face = select(diffuse.rgb, textureSample(bars, surface_sampler, in.uv).rgb, active_bar);
+    let emitted = select(textureSample(glow, surface_sampler, in.uv).rgb,
+                         textureSample(bar_glow, surface_sampler, in.uv).rgb, active_bar);
+    let normal = normalize(in.normal);
+    let ao = 1.0;
+#else
     let tangent_normal = 2.0 * textureSample(normal_map, surface_sampler, in.uv).xyz - 1.0;
     let normal = normalize(in.tangent * tangent_normal.x + in.binormal * tangent_normal.y
                            + normalize(in.normal) * tangent_normal.z);
-    let specular = textureSample(specular_map, surface_sampler, in.uv).g;
     let occlusion = textureSample(occlusion_map, surface_sampler, in.uv).g;
     let ao = 1.0 + surface.fresnel_ao.w * (occlusion - 1.0);
+#endif
+    let specular = textureSample(specular_map, surface_sampler, in.uv).g;
     let sun_cosine = dot(normal, light.sun_direction.xyz);
-    let visible = mix(light.ambient.w, 1.0, visibility(in, normal));
+    let direct = min(visibility(in, normal), shell_visibility(in.world_position, in.position.xy));
+#ifdef GRID_BAR_DISPLAY
+    // The instrument face attenuates only the sun term. Its shadow contrast
+    // comes from the track's sun, independently of the interior ambient floor.
+    let visible = 0.3 * (1.0 + light.sun.w * (direct - 1.0));
+#else
+    let visible = mix(light.ambient.w, 1.0, direct);
+#endif
     let lit = (light.sun.rgb * (saturate(sun_cosine) * visible)
                + light.back.rgb * (0.5 * (1.0 - sun_cosine)) + light.ambient.rgb) * ao;
     let eye_ray = normalize(in.world_position.xyz - view.world_position);
+    let reflected = reflect(eye_ray, normal);
+#ifdef GRID_BAR_DISPLAY
+    let env = textureSample(environment_map, environment_sampler, reflected * vec3f(1.0, 1.0, -1.0)).rgb;
+    let colour = face * lit + emitted * display.emission.rgb * display.emission.w
+                 + env * display.environment.rgb * (specular * display.environment.w);
+#else
     let grazing = saturate(pow(max(1.0 + dot(eye_ray, normal), 0.0), surface.fresnel_ao.z));
     let strength = specular * mix(surface.fresnel_ao.x, surface.fresnel_ao.y, grazing);
-    let reflected = reflect(eye_ray, normal);
     let highlight = pow(saturate(dot(reflected, light.specular_direction.xyz)), surface.phong.w);
     let glint = surface.phong.rgb * light.specular.rgb * (highlight * visible);
     let local_ray = (get_local_from_world(in.instance) * vec4f(reflected, 0.0)).xyz;
     let env_ray = select(vec3f(0.0, 0.0, 1.0), local_ray * vec3f(-1.0, 1.0, 1.0), surface.environment.w > 0.0);
     let env = textureSample(environment_map, environment_sampler, env_ray).rgb * surface.environment.rgb * surface.environment.w;
     let colour = diffuse.rgb * lit + (glint + env) * strength;
+#endif
     return vec4f(srgb_to_linear(saturate(colour)), diffuse.a);
 }

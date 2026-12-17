@@ -91,7 +91,7 @@ missing race-start factors. Milan with pacing: 14.0–17.1 m/s at 1 s (original 
 - ~~Stuck recovery (slow 2 s under throttle -> brake/reverse with opposite lock 1.5 s).~~
   Replaced in F301 by the recovered avoid, recovery, recover_tbone and retire-stuck paths
   (see "Avoid and recovery").
-- Random offsets use an authored LCG; characteristic values are 1.0 for every car
+- Random offsets draw from the per-driver MT19937 with an authored seed (row 356 c); characteristic values are 1.0 for every car
   (the live player-slot set); difficulty is the live Normal 0.606. The braking-table grip is the
   vehicle's 0x9AD500 every update since [F1433](../log/F1433.md) (it was a constant 2.0).
 - Not ported: alongside, overtake, block, avoidance (traction control and the AI ABS cap: F444),
@@ -662,7 +662,7 @@ authored versions listed here):
   mechanical-damage work owns that;
 - visibility_loss is not ported: no smoke value exists in the simulation;
 - block and draft stay off as in the data;
-- the brake_lock wheel and wobble draws use the driver's authored LCG; the choreographer
+- the brake_lock wheel and wobble draws use the driver's MT19937 (authored seed); the choreographer
   uses its own seeded MT19937.
 
 ### Settings

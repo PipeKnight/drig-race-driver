@@ -117,6 +117,7 @@ fn restore(mut demoted: ResMut<Demoted>, parts: Query<Option<&RenderLayers>>, mu
 
 /// A merged mesh of one car's parts of one material.
 #[derive(Component)]
+#[require(crate::pipeline_warmup::Fades)]
 pub struct Batch {
     /// The car, 0 the player's.
     pub car: usize,
@@ -356,7 +357,8 @@ fn refresh(
     }
     // New parts take their place from the next frame (their marker is
     // inserted by command).
-    if register(
+    let known = state.extras.len();
+    let stop = register(
         &mut commands,
         &added,
         &overlays,
@@ -366,8 +368,12 @@ fn refresh(
         &mut state.anchors,
         &state.shadow_cars,
         &mut state.extras,
-    ) || state.groups.is_empty()
-    {
+    );
+    // A part drawn on its own fades with its car's level.
+    for &(_, _, entity) in state.extras.get(known..).unwrap_or_default() {
+        commands.entity(entity).try_insert(crate::pipeline_warmup::Fades);
+    }
+    if stop || state.groups.is_empty() {
         return;
     }
     let modified: HashSet<AssetId<Mesh>> = events

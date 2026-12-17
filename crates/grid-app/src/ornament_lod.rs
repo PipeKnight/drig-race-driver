@@ -327,6 +327,7 @@ pub struct Lods {
 pub(crate) const NONE: u8 = u8::MAX;
 
 #[derive(Component)]
+#[require(crate::pipeline_warmup::Fades)]
 pub struct OrnamentLevel {
     pub instance: u32,
     pub level: u8,

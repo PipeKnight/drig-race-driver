@@ -340,6 +340,11 @@ pub struct Car<'a> {
     pub position: [f32; 3],
     pub velocity: [f32; 4],
     pub racing: bool,
+    /// Finish time (s) of a car classified as finished (entry status 1).
+    /// Finished cars rank ahead of the rest by it, as `order` 0x908CF0 does;
+    /// a time-limited race finishes nobody at the line, so its cars all rank
+    /// by progress, as the original does for race type 3.
+    pub finish: Option<f64>,
     /// The AI driver, `None` for the human player.
     pub driver: Option<&'a mut AiDriver>,
 }
@@ -457,16 +462,26 @@ pub struct Field {
 /// projections on the line. The finish gate keeps its file distance (0 to
 /// 72 m on the shipped circuits); race distances are differences, so that
 /// offset cancels.
+///
+/// On a point-to-point run the race distance is in progress metres too, and
+/// the lap length (route +0x70, progress_route_finalize 0x912E70) is the
+/// distance from the start split to the finish split: the run's
+/// `total_distance` as `lap_progress::load_route` prepares it, with the
+/// start gate at distance 0 and the gates in travel order. The map then
+/// starts at the start gate and continues straight past both end knots.
 #[derive(Clone, Debug)]
 struct Metric {
     line_length: f64,
-    /// Line arc of the finish gate's centre.
+    /// Line arc of the finish gate's centre (a run's start gate).
     origin: f64,
     /// (line arc after `origin`, progress distance), both increasing; the
     /// first knot is (0, finish distance) and the map closes at
-    /// (line_length, finish distance + total).
+    /// (line_length, finish distance + total). A run's knots end at its
+    /// last kept gate.
     knots: Vec<(f64, f64)>,
     total: f64,
+    /// A point-to-point run: no wrap at the line's ends.
+    open: bool,
 }
 
 fn gate_centre(g: &grid_formats::progress::Gate) -> [f32; 3] {
@@ -475,15 +490,22 @@ fn gate_centre(g: &grid_formats::progress::Gate) -> [f32; 3] {
 
 impl Metric {
     /// `None` unless `progress` is a circuit whose gates start at the
-    /// finish gate (as `lap_progress::load_route` prepares it) and at least
-    /// eight gates project on the line in order. A gate whose projection
-    /// moves less than half or more than twice the expected arc from the
-    /// previous kept gate is left out.
+    /// finish gate, or a run whose gates start at its start gate (distance
+    /// 0) and end at its finish gate (both as `lap_progress::load_route`
+    /// prepares them), the line is closed or open like the track, and at
+    /// least eight gates project on the line in order. A gate whose
+    /// projection moves less than half or more than twice the expected arc
+    /// from the previous kept gate is left out. The expected arc per
+    /// progress metre is the line length over the lap on a circuit, and on a
+    /// run the arc from its start gate to its finish gate over the run
+    /// length: one AI line can cover more of the track than the run (the
+    /// Haruna routes share one line for runs of 3 to 8.6 km).
     fn new(line: &Line, progress: &grid_formats::progress::Progress) -> Option<Self> {
-        use grid_formats::progress::TrackKind;
+        use grid_formats::progress::{SplitKind, TrackKind};
         let total = f64::from(progress.total_distance);
         let line_length = f64::from(line.length);
-        if progress.kind != TrackKind::Circuit || total <= 0. || line_length <= 0. {
+        let open = progress.kind == TrackKind::PointToPoint;
+        if open != line.is_open() || total <= 0. || line_length <= 0. {
             return None;
         }
         let first = progress.gates.first()?;
@@ -491,13 +513,42 @@ impl Metric {
         if !(0. ..total).contains(&d0) {
             return None;
         }
+        if open {
+            let split = |kind| {
+                progress.routes.first().and_then(|r| {
+                    r.splits.iter().find(|s| s.kind == kind).map(|s| s.gate)
+                })
+            };
+            let last = progress.gates.len() - 1;
+            let prepared = d0 == 0.
+                && split(SplitKind::Start) == Some(0)
+                && split(SplitKind::Finish) == Some(last)
+                && (f64::from(progress.gates[last].distance) - total).abs() < 1.;
+            if !prepared {
+                return None;
+            }
+        }
         let origin = f64::from(line.arc(gate_centre(first)));
-        let scale = line_length / total;
+        let scale = if open {
+            let span = f64::from(line.arc(gate_centre(progress.gates.last()?))) - origin;
+            if span <= 0. {
+                return None;
+            }
+            span / total
+        } else {
+            line_length / total
+        };
         let mut knots = vec![(0., d0)];
         for g in &progress.gates[1..] {
             let d = f64::from(g.distance);
-            let d = if d < d0 { d + total } else { d };
-            let a = (f64::from(line.arc(gate_centre(g))) - origin).rem_euclid(line_length);
+            let (d, a) = if open {
+                (d, f64::from(line.arc(gate_centre(g))) - origin)
+            } else {
+                (
+                    if d < d0 { d + total } else { d },
+                    (f64::from(line.arc(gate_centre(g))) - origin).rem_euclid(line_length),
+                )
+            };
             let (a0, d0) = *knots.last().unwrap();
             let (da, dd) = (a - a0, d - d0);
             if dd > 0. && d < d0 + total && da > 0.5 * dd * scale && da < 2. * dd * scale {
@@ -507,19 +558,28 @@ impl Metric {
         if knots.len() < 8 {
             return None;
         }
-        knots.push((line_length, d0 + total));
+        if !open {
+            knots.push((line_length, d0 + total));
+        }
         Some(Self {
             line_length,
             origin,
             knots,
             total,
+            open,
         })
     }
 
     /// Progress distance (finish distance .. finish distance + total) of
-    /// the line arc `arc`.
+    /// the line arc `arc`; on a run, the distance from the start gate,
+    /// negative behind it.
     fn map(&self, arc: f64) -> f64 {
-        let a = (arc - self.origin).rem_euclid(self.line_length);
+        let a = arc - self.origin;
+        let a = if self.open {
+            a
+        } else {
+            a.rem_euclid(self.line_length)
+        };
         let i = self
             .knots
             .partition_point(|k| k.0 <= a)
@@ -614,9 +674,11 @@ impl Field {
     /// The same field measuring race distance on the progress track, as the
     /// original does ([`Metric`]). `progress` is the route's circuit with
     /// the finish gate first (`lap_progress::load_route`), which must also be
-    /// the `start` given to [`Self::new`]. Point-to-point runs, progress
-    /// files that ignore race progress and gates that do not follow the
-    /// line keep the AI-line distance. Records are rebuilt as at race start.
+    /// the `start` given to [`Self::new`]; a point-to-point run's start
+    /// gate is first, and its length is the start-to-finish distance
+    /// (route +0x70). Progress files that ignore race progress and gates
+    /// that do not follow the line keep the AI-line distance. Records are
+    /// rebuilt as at race start.
     pub fn with_progress(
         mut self,
         line: &Line,
@@ -770,16 +832,17 @@ impl Field {
             }
         }
         let n = cars.len();
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by(|&a, &b| {
-            self.records[b]
-                .distance
-                .total_cmp(&self.records[a].distance)
-        });
+        let distances: Vec<f64> = self.records.iter().map(|r| r.distance).collect();
+        let finishes: Vec<Option<f64>> = cars.iter().map(|c| c.finish).collect();
+        let order = race_order(&distances, &finishes);
         let mut place = vec![0usize; n];
         for (p, &car) in order.iter().enumerate() {
             place[car] = p;
         }
+        // The conveyor reads the place within the car's class (entry vf
+        // +0x10, 0x90EED0); event selection the overall place (vf +8,
+        // 0x406CF0).
+        let class_place = class_places(&order, &self.classes);
         let reference = self.records[self.reference].distance as f32;
         if self.manager_on() && manager_ticks(cars.iter().map(|c| c.racing)) {
             // 0x404B50 reset; A persists.
@@ -791,7 +854,7 @@ impl Field {
                     r.backwards = false;
                 }
             }
-            self.conveyor(&place, n);
+            self.conveyor(&class_place, n);
             if self.settings.mistakes {
                 self.events(cars, &place, reference, dt);
             }
@@ -870,7 +933,8 @@ impl Field {
     /// outside `multi` (grid-app and grid-soak; opponent k-1 drives car k),
     /// writing the AI cars' vehicle inputs. `pilot` is the AI driver of the
     /// player's car when an autopilot drives it: the player's car then gets
-    /// the AI grips too.
+    /// the AI grips too. `finishes` holds the finish time of each finished
+    /// car ([`Car::finish`]; missing entries are unfinished).
     #[allow(clippy::too_many_arguments)]
     pub fn tick_with_player(
         &mut self,
@@ -880,6 +944,7 @@ impl Field {
         multi: &mut crate::source_vehicle::multi::MultiRuntime,
         drivers: &mut [AiDriver],
         racing: &[bool],
+        finishes: &[Option<f64>],
         dt: f32,
     ) {
         let at = |c: &crate::source_vehicle::Runtime| {
@@ -890,6 +955,7 @@ impl Field {
             position: at(player),
             velocity: player.velocity(),
             racing: racing[0],
+            finish: finishes.first().copied().flatten(),
             driver: pilot,
         }];
         for (k, driver) in drivers.iter_mut().enumerate() {
@@ -898,6 +964,7 @@ impl Field {
                 position: at(c),
                 velocity: c.velocity(),
                 racing: racing[k + 1],
+                finish: finishes.get(k + 1).copied().flatten(),
                 driver: Some(driver),
             });
         }
@@ -1258,6 +1325,37 @@ impl Field {
 /// 2026-12-12 the conveyor and lapping yield kept running after the parked player
 /// retired (docs/AI_LIVE_ROWS_2026_12.md section 3). The port has no separate
 /// race clock here, so it runs while any car races.
+/// Race order (`order` 0x908CF0 as class_positions 0x90B5B0 sorts with
+/// it): finished cars first by finish time, then every other car by race
+/// distance, larger first. A retired car has no rank of its own: it keeps
+/// its frozen distance.
+fn race_order(distances: &[f64], finishes: &[Option<f64>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..distances.len()).collect();
+    let finish = |c: usize| finishes.get(c).copied().flatten();
+    order.sort_by(|&a, &b| match (finish(a), finish(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => distances[b].total_cmp(&distances[a]),
+    });
+    order
+}
+
+/// 0-based place of each car within its class (entry +0x10, written by
+/// class_positions 0x90B5B0): the race order counted separately per class
+/// `clamp(class, 0, 5)`. Without class data every car is class 0, so the
+/// class place is the overall place.
+fn class_places(order: &[usize], classes: &[i32]) -> Vec<usize> {
+    let mut place = vec![0; order.len()];
+    let mut next = [0usize; 6];
+    for &car in order {
+        let class = classes.get(car).copied().unwrap_or(0).clamp(0, 5) as usize;
+        place[car] = next[class];
+        next[class] += 1;
+    }
+    place
+}
+
 fn manager_ticks(mut racing: impl Iterator<Item = bool>) -> bool {
     racing.any(|r| r)
 }
@@ -1355,6 +1453,86 @@ mod tests {
     }
 
     #[test]
+    fn race_order_puts_finished_cars_first_by_finish_time() {
+        // Cars 2 and 3 finished (3 first); 0 retired with a frozen distance
+        // ahead of the running car 1's: it ranks by that distance.
+        let distances = [900., 300., 200., 50.];
+        let finishes = [None, None, Some(90.), Some(80.)];
+        assert_eq!(race_order(&distances, &finishes), [3, 2, 0, 1]);
+        // Nobody finished (a time-limited race): progress alone.
+        assert_eq!(race_order(&distances, &[]), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn class_places_count_within_each_class() {
+        let order = [3, 2, 1, 0, 4];
+        // Unclassed: the overall place.
+        assert_eq!(class_places(&order, &[]), [3, 2, 1, 0, 4]);
+        // Classes 1 and 2 count apart; 7 clamps to 5 and -1 to 0.
+        assert_eq!(class_places(&order, &[1, 2, 1, 2, 7]), [1, 1, 0, 0, 0]);
+        assert_eq!(class_places(&order, &[-1, 0, 5, 7, 0]), [1, 0, 1, 0, 2]);
+    }
+
+    /// A point-to-point run measures race distance in progress metres from
+    /// its start gate, with the start-to-finish distance as its length
+    /// (route +0x70); cars behind the start gate are at negative distance.
+    #[test]
+    fn progress_metric_on_a_point_to_point_run() {
+        use grid_formats::progress::{Gate, Progress, Route, Split, SplitKind, TrackKind};
+        // AI line from x = -50 to 1050; gates every 50 m from 0 to 1000 whose
+        // progress distance runs 1.1 times the line.
+        let line = Line::test_polyline((0..=110).map(|i| [i as f32 * 10. - 50., 0., 0.]).collect(), true);
+        let gate = |x: f32| Gate {
+            distance: 1.1 * x,
+            left: [x, 0., -5.],
+            right: [x, 0., 5.],
+        };
+        let run = |kind, splits: Vec<Split>| Progress {
+            kind,
+            total_distance: 1100.,
+            gates: (0..=20).map(|i| gate(i as f32 * 50.)).collect(),
+            points: Vec::new(),
+            routes: vec![Route { splits, reverse: false }],
+        };
+        let splits = || {
+            vec![
+                Split { kind: SplitKind::Start, gate: 0 },
+                Split { kind: SplitKind::Finish, gate: 20 },
+            ]
+        };
+        let m = Metric::new(&line, &run(TrackKind::PointToPoint, splits())).unwrap();
+        assert_eq!(m.total, 1100.);
+        let at = |x: f64| m.map(x + 50.);
+        assert!(at(0.).abs() < 1e-3);
+        assert!((at(500.) - 550.).abs() < 1e-3);
+        assert!((at(1000.) - 1100.).abs() < 1e-3);
+        assert!((at(-20.) + 22.).abs() < 1e-3, "behind the start: {}", at(-20.));
+        // A run over the first 400 m of the same 1100 m line: the expected
+        // arc comes from the run, not the whole line.
+        let short = Progress {
+            total_distance: 440.,
+            gates: (0..=8).map(|i| gate(i as f32 * 50.)).collect(),
+            routes: vec![Route {
+                splits: vec![
+                    Split { kind: SplitKind::Start, gate: 0 },
+                    Split { kind: SplitKind::Finish, gate: 8 },
+                ],
+                reverse: false,
+            }],
+            ..run(TrackKind::PointToPoint, Vec::new())
+        };
+        let m = Metric::new(&line, &short).expect("short run");
+        assert_eq!(m.knots.len(), 9);
+        assert!((m.map(450.) - 440.).abs() < 1e-3);
+        // Not a run prepared by load_route (no start split at gate 0), a
+        // circuit on an open line, a run on a closed line: no metric.
+        assert!(Metric::new(&line, &run(TrackKind::PointToPoint, splits().into_iter().skip(1).collect())).is_none());
+        assert!(Metric::new(&line, &run(TrackKind::Circuit, splits())).is_none());
+        let closed = Line::test_polyline((0..=110).map(|i| [i as f32 * 10. - 50., 0., 0.]).collect(), false);
+        assert!(Metric::new(&closed, &run(TrackKind::PointToPoint, splits())).is_none());
+    }
+
+    #[test]
     fn manager_keeps_ticking_after_the_reference_retires() {
         // Reference (car 11) retired, the field still racing.
         let mut field = [true; 12];
@@ -1432,7 +1610,7 @@ mod tests {
         use grid_formats::progress::TrackKind;
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
-        let (mut circuits, mut mapped) = (0, 0);
+        let (mut circuits, mut mapped, mut runs, mut runs_mapped) = (0, 0, 0, 0);
         let dirs = |p: &Path| -> Vec<std::path::PathBuf> {
             let mut v: Vec<_> = std::fs::read_dir(p)
                 .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
@@ -1459,6 +1637,30 @@ mod tests {
                         continue;
                     };
                     let progress = prepared.progress;
+                    if progress.kind == TrackKind::PointToPoint {
+                        let Ok(line) = Line::load_route(root, &route) else {
+                            continue;
+                        };
+                        runs += 1;
+                        let Some(m) = Metric::new(&line, &progress) else {
+                            eprintln!("{path}: no run metric");
+                            continue;
+                        };
+                        runs_mapped += 1;
+                        assert!(m.knots.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1));
+                        let on = |g| m.map(f64::from(line.arc(gate_centre(g))));
+                        let finish = on(progress.gates.last().unwrap());
+                        assert!((on(&progress.gates[0])).abs() < 1e-6, "{path}");
+                        assert!((finish - m.total).abs() < 5., "{path}: finish at {finish:.1} of {:.1}", m.total);
+                        eprintln!(
+                            "{path}: run line {:.0} m, progress {:.0} m, {} knots of {} gates",
+                            m.line_length,
+                            m.total,
+                            m.knots.len(),
+                            progress.gates.len()
+                        );
+                        continue;
+                    }
                     if progress.kind != TrackKind::Circuit || progress.gates.len() < 20 {
                         continue;
                     }
@@ -1505,6 +1707,7 @@ mod tests {
             circuits > 20 && mapped == circuits,
             "{mapped} of {circuits} circuits mapped"
         );
+        assert!(runs > 0 && runs_mapped == runs, "{runs_mapped} of {runs} runs mapped");
     }
 
     #[test]

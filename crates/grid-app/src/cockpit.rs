@@ -25,6 +25,9 @@ use std::{
     path::Path,
 };
 
+pub(crate) mod focus_lod;
+pub(crate) mod lining;
+pub(crate) mod ownership;
 pub(crate) mod surface;
 pub(crate) mod windscreen;
 
@@ -40,6 +43,9 @@ pub const LAYER: usize = 28;
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Cockpit {
     pub active: Vec<String>,
+    /// Authored exterior components submitted with the cockpit root after the depth clear.
+    pub(crate) shadow_components: BTreeSet<String>,
+    pub(crate) shadow_sections: focus_lod::Prepared,
     /// Additional exterior joints for the wide main view. The mirror keeps
     /// the visibility it had with the source active-node list.
     pub(crate) surround: BTreeSet<String>,
@@ -705,6 +711,7 @@ pub(crate) fn append(
         .iter()
         .map(|name| name.strip_prefix("x0_").unwrap_or(name).to_owned())
         .collect();
+    let shadow_components = shadow_components(&active);
     let surround = rear_exterior_nodes(
         &active,
         car.parts.iter().filter(|p| p.material.starts_with("car0/")).map(|p| p.joint.as_str()),
@@ -759,7 +766,19 @@ pub(crate) fn append(
             r.lengths,
         );
     }
-    Ok(Cockpit { active, surround, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface, panes })
+    let shadow_sections = exterior.shadow_sections.clone();
+    Ok(Cockpit { active, shadow_components, shadow_sections, surround, anchor, shadow_bounds, interior: animated, dash, driver, reach, slots, surface, panes })
+}
+
+/// `interior_xml_parse` (0xA13AC0) partitions the authored active nodes by
+/// component IDs 0x18–0x1D, then publishes up to six at 0x8FDB50.
+fn shadow_components(active: &[String]) -> BTreeSet<String> {
+    let components: Vec<_> = active.iter()
+        .filter(|name| focus_lod::COMPONENTS.contains(&name.as_str())).collect();
+    if components.len() > 6 {
+        return BTreeSet::new();
+    }
+    components.into_iter().cloned().collect()
 }
 
 /// Extended head look can see behind the authored camera's coverage. Keep the

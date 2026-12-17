@@ -155,6 +155,20 @@ pub fn bevy_compute_threads(cores: usize) -> usize {
     remaining.max(1)
 }
 
+/// Threads of Bevy's async compute pool, which compiles the render pipelines
+/// (bevy_render `PipelineCache`: one task per pipeline). Bevy gives it a
+/// quarter of the cores, at most 4. Cold Le Mans 24 warm-up on a 20-thread
+/// PC (row 393, docs/PIPELINE_WARMUP.md 2.10): 4 threads 36.2 s, 8 threads
+/// 28.5 s, 16 threads 25.4 s. Half the cores, at least Bevy's count and at
+/// most [`MAX_PIPELINE_THREADS`]; the threads sleep when nothing compiles.
+pub fn pipeline_threads(cores: usize) -> usize {
+    let bevy = ((cores as f32 * 0.25).round() as usize).clamp(1, 4);
+    (cores / 2).clamp(bevy, MAX_PIPELINE_THREADS.max(bevy))
+}
+
+/// The most pipeline compile threads (row 393).
+pub const MAX_PIPELINE_THREADS: usize = 8;
+
 /// The most compute threads on any platform (F860). The main and render
 /// executors share this pool; on a 20-thread PC 8 threads gave +1.4 to
 /// +2.8 fps over Bevy's 12 in every clean paired run (lower main and
@@ -188,6 +202,20 @@ pub fn init_threads() {
     if split || forced.is_some() || threads != bevy_compute_threads(cores) {
         log_line!("mobile_threads version=1 cores={cores} compute={threads}");
     }
+    // `GRID_PIPELINE_THREADS=N` sets the pipeline compile threads outright
+    // (row 393 measurement).
+    let compile = crate::dev::var("GRID_PIPELINE_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or_else(|| pipeline_threads(cores));
+    bevy::tasks::AsyncComputeTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::new()
+            .num_threads(compile)
+            .thread_name("Async Compute Task Pool".into())
+            .build()
+    });
+    log_line!("pipeline_threads version=1 cores={cores} async_compute={compile}");
     // Every platform finishes the render systems' command encoders together
     // on the compute pool: phone pair 6 (F965: render thread 25.8 -> 21.6 ms,
     // FPS median 35 -> 40, docs/ANDROID_CPU.md 5) and the desktop
@@ -301,6 +329,17 @@ mod tests {
         assert_eq!(big.end_margin, 1080.0..1200.0);
         assert!(big.use_aabb);
         assert!(static_range(false, 100, None).is_none());
+    }
+
+    #[test]
+    fn pipeline_threads_take_half_the_cores_within_bevys_count_and_eight() {
+        // Bevy's async compute share: a quarter, rounded, 1..=4.
+        assert_eq!(pipeline_threads(1), 1);
+        assert_eq!(pipeline_threads(4), 2);
+        assert_eq!(pipeline_threads(6), 3);
+        assert_eq!(pipeline_threads(8), 4);
+        assert_eq!(pipeline_threads(20), 8);
+        assert_eq!(pipeline_threads(64), 8);
     }
 
     #[test]

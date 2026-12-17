@@ -202,6 +202,31 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
+| [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
+| [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
+| [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
+| [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
+| [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
+| [F1547](log/F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
+| [F1546](log/F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
+| [F1545](log/F1545.md) | 2026-12-16 | Reconcile cockpit geometry with the checkout build cap |
+| [F1544](log/F1544.md) | 2026-12-10 | Rasterize opaque interior ownership for the wide cockpit |
+| [F1543](log/F1543.md) | 2026-12-15 | Locate the first chase bloom divergence during covered warmup |
+| [F1542](log/F1542.md) | 2026-12-17 | Join Jarama group states to two presented uploads and retain the startup wind mismatch |
+| [F1541](log/F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
+| [F1540](log/F1540.md) | 2026-12-14 | Check cockpit 10 against six matched camera views |
+| [F1539](log/F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
+| [F1538](log/F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
+| [F1537](log/F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
+| [F1536](log/F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
+| [F1535](log/F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
+| [F1534](log/F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
+| [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
+| [F1532](log/F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
+| [F1531](log/F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
+| [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
+| [F1529](log/F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 | [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
 | [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
@@ -237,31 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1496](log/F1496.md) | 2026-12-16 | Check hidden exterior geometry and batch update ownership |
 | [F1495](log/F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
 | [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
-| [F1493](log/F1493.md) | 2026-12-16 | Merge PR 112: MetalFX and Retina scaling on macOS, Windows A/B |
-| [F1492](log/F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
-| [F1491](log/F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
-| [F1490](log/F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
-| [F1489](log/F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
-| [F1488](log/F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
-| [F1487](log/F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |
-| [F1486](log/F1486.md) | 2026-12-16 | Account for C drive use with a whole-volume survey |
-| [F1485](log/F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
-| [F1484](log/F1484.md) | 2026-12-15 | PC Settings hub with Display page |
-| [F1483](log/F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
-| [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
-| [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
-| [F1480](log/F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
-| [F1479](log/F1479.md) | 2026-12-13 | Career deformation snapshot carried between races (row 144) |
-| [F1478](log/F1478.md) | 2026-12-15 | Review new disk cleanup candidates after the December C drive pass |
-| [F1477](log/F1477.md) | 2026-12-15 | Wheel QA: poll loss gating, H-pattern and handbrake axis |
-| [F1476](log/F1476.md) | 2026-12-15 | Build lock: one queue entry per checkout, batch-builds rule |
-| [F1475](log/F1475.md) | 2026-12-15 | Original Options menus research for the PC Settings hub |
-| [F1474](log/F1474.md) | 2026-12-14 | In-game settings: FPS limit, refresh pacing, anti-aliasing and DLSS rows, Speakers and mono, main menu Options, mid-race Video, Picture screen, window rows, … |
-| [F1473](log/F1473.md) | 2026-12-15 | Compaction only before waits over a day |
-| [F1472](log/F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
-| [F1471](log/F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
-| [F1470](log/F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
-| [F1469](log/F1469.md) | 2026-12-15 | Prepare DRIG v0.1.3: version, player change notes, backlog rows 421 and 422 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

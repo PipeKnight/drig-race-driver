@@ -59,6 +59,24 @@ impl RaceSeed {
         }
     }
 
+    /// The base after the `n`-th scripted wreck restart (diagnostics
+    /// `wreck_restart`, row 414): a fixed base moves to the next of a fixed
+    /// sequence, so the restarted race differs from the wrecked one and the
+    /// run stays reproducible; a race base is drawn anew as on any restart.
+    pub(crate) fn after_wreck(self, n: u32) -> Self {
+        match self.source {
+            Source::Race => self,
+            Source::Pinned | Source::Override => {
+                // A 32-bit finaliser (MurmurHash3 fmix32) of the base and the
+                // restart number.
+                let mut x = self.base ^ n.wrapping_mul(0x9e37_79b9);
+                x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
+                x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
+                Self { base: x ^ (x >> 16), source: self.source }
+            }
+        }
+    }
+
     /// The seed of opponent `i` (0-based; the player's slot is not counted).
     pub(crate) fn driver(self, i: usize) -> u32 {
         self.base.wrapping_add(i as u32).wrapping_add(1)
@@ -124,6 +142,20 @@ mod tests {
         assert_eq!(o.restarted(never), o);
         let r = RaceSeed::choose(None, false, || 1).restarted(|| 2);
         assert_eq!((r.base, r.source), (2, Source::Race));
+    }
+
+    #[test]
+    fn a_wreck_restart_moves_a_fixed_base_reproducibly() {
+        let p = RaceSeed::pinned();
+        let (a, b) = (p.after_wreck(1), p.after_wreck(2));
+        assert_eq!(a, RaceSeed::pinned().after_wreck(1));
+        assert_ne!(a.base, p.base);
+        assert_ne!(a.base, b.base);
+        assert_eq!(a.source, Source::Pinned);
+        // The restart that follows keeps the moved base.
+        assert_eq!(a.restarted(|| panic!("no fresh draw expected")), a);
+        let r = RaceSeed { base: 5, source: Source::Race };
+        assert_eq!(r.after_wreck(1), r);
     }
 
     #[test]

@@ -884,7 +884,10 @@ impl MultiRuntime {
         // a failed tick the world has none and refuses to step again until
         // `reset` (every caller stops or restarts the event on an error).
         // The wheel contacts go straight into the copy's pool prefix.
-        self.world.manager.park = (self.props.is_some() && self.parking)
+        // The original enables parking (and with it the island focus
+        // freeze, row 286) every race frame around the player (row 365).
+        self.world.manager.park = self
+            .parking
             .then(|| crate::dynamic_props::park_reference(&self.world.groups.bodies[0]));
         let rows = std::mem::take(&mut self.world.manager.rows);
         let clone_timer = crate::perf::Timer::start(crate::perf::Stage::WorldClone);
@@ -1295,11 +1298,14 @@ impl MultiRuntime {
         }
         let _commit_timer = crate::perf::Timer::start(crate::perf::Stage::Commit);
         let mut world = world;
-        self.pool.islands_over_limit += world
-            .visits
-            .iter()
-            .filter(|v| v.1 > grid_world::MAX_ISLAND_BODIES || v.2 > grid_world::MAX_ISLAND_CONTACTS)
-            .count() as u64;
+        // Over-limit islands: frozen down to the limits (row 286), or solved
+        // whole while parking is off (row 287).
+        self.pool.islands_over_limit += (world.frozen_islands
+            + world
+                .visits
+                .iter()
+                .filter(|v| v.1 > grid_world::MAX_ISLAND_BODIES || v.2 > grid_world::MAX_ISLAND_CONTACTS)
+                .count()) as u64;
         let mut shapes = None;
         let mut props_next = None;
         if let Some(current) = &self.props {

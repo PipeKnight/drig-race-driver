@@ -325,6 +325,11 @@ impl Mt {
         y ^ (y >> 18)
     }
 
+    /// 0xA683B0: `lo + genrand() * 2^-32 * (hi - lo)`.
+    pub fn float(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + self.next_u32() as f32 * (1. / 4_294_967_296.) * (hi - lo)
+    }
+
     /// 0xA683E0: `lo + genrand() % (hi - lo)`, upper bound exclusive.
     pub fn range(&mut self, lo: u32, hi: u32) -> u32 {
         lo + self.next_u32() % (hi - lo)

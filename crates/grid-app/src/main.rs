@@ -1587,8 +1587,13 @@ fn scene_app(
     } else {None};
     // Night routes: street lights and car beams (docs/NIGHT_LIGHTS.md). The
     // research projector pilots replace the beams, so they exclude the pass.
-    // GRID_NIGHT_LIGHTS=off leaves the pass out for matched before/after renders.
-    let night_off = crate::dev::var("GRID_NIGHT_LIGHTS").is_ok_and(|v| v == "off");
+    // GRID_NIGHT_LIGHTS=off leaves the pass out for matched before/after renders;
+    // =force runs it as on a forced-night route on any track route without its
+    // own night mode, a diagnostic fixture for the night-only paths (the sun,
+    // sky and shadows keep the route's own lighting).
+    let night_switch = crate::dev::var("GRID_NIGHT_LIGHTS").ok();
+    let night_off = night_switch.as_deref() == Some("off");
+    let night_force = night_switch.as_deref() == Some("force");
     // Resolve the track switch before registering the shadow passes or
     // spawning the sun. Contact AO and planar reflections are independent.
     if track && !collision && !headless && !track_sun_shadows(&root, &route) {
@@ -1599,7 +1604,11 @@ fn scene_app(
         .then(|| grid_tools::time_of_day::Mode::for_route(&root, &route).ok())
         .flatten();
     let night_mode = if !headless && !night_off && source_projector_request.is_none() && headlight_lumens.is_none() {
-        track_light_mode.unwrap_or(grid_tools::time_of_day::Mode::None)
+        match track_light_mode {
+            Some(mode) if mode != grid_tools::time_of_day::Mode::None => mode,
+            Some(_) if night_force => grid_tools::time_of_day::Mode::ForcedNight,
+            _ => grid_tools::time_of_day::Mode::None,
+        }
     } else {
         grid_tools::time_of_day::Mode::None
     };
@@ -2272,6 +2281,9 @@ fn scene_app(
         &mut night_preparation,
         track_light_mode,
     )?;
+    if !headless {
+        cockpit::ownership::install(&mut app)?;
+    }
     if drive && !collision && !headless {
         if let Err(error) = cockpit::surface::install(&mut app, &root, &route) {
             eprintln!("cockpit_surface lighting unavailable: {error}");

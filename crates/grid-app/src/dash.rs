@@ -7,10 +7,13 @@ use bevy::{
     asset::RenderAssetUsages,
     math::Affine2,
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    render::{render_resource::{Extent3d, TextureDimension, TextureFormat}, storage::ShaderBuffer},
 };
 use grid_formats::{interior, material, pssg, scene, texture};
 use std::{collections::BTreeMap, error::Error, path::Path};
+
+pub(crate) mod lcd;
+pub(crate) mod meter;
 
 /// The emissive factor of the interior programs: never set by the code, the
 /// constant tables' default (docs/COCKPIT.md "Gauges") [I].
@@ -44,17 +47,22 @@ struct Display {
 
 #[derive(Clone, Debug)]
 enum Kind {
-    /// A readout of `chars` glyphs; `lcd` draws dark digits by their alpha
-    /// (lcd_text.fx), otherwise the glyphs are emissive (the gear).
-    Digital { font: Font, chars: usize, lcd: bool },
+    Digital { font: Font, chars: usize, ink: Ink },
     /// The two diffuse maps and the mask of motec.fx (RGBA8, RGBA8, R8).
-    Motec { size: UVec2, off: Vec<u8>, on: Vec<u8>, mask: Vec<u8> },
+    Motec { size: UVec2, off: Vec<u8>, on: Vec<u8>, mask: Box<Image>, face: Option<Box<meter::Prepared>> },
     /// The light's TEmissiveMap (RGBA8): the "on" glow sits in the half
     /// ScrollU moves to (EmissiveMapScale 1.0, not a backlight shader).
     Indicator { emissive: Option<(UVec2, Vec<u8>)> },
     /// Needle about its node's local Z: the node's scene world at rest,
     /// each part's frame relative to the node and the sweep (radians).
     Needle { rest: Mat4, frames: BTreeMap<String, Mat4>, sweep: f32, dummy: bool },
+}
+
+#[derive(Clone, Debug)]
+enum Ink {
+    Emissive,
+    // Missing surface inputs still permit a standard alpha-blended readout.
+    Lcd(Option<lcd::Prepared>),
 }
 
 /// A simple font: glyphs top to bottom, upright, RGBA8 rows.
@@ -124,6 +132,10 @@ pub fn prepare(root: &Path, xml: &str, tree: &pssg::Tree, draws: &[scene::Draw])
     let utf8 = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let mut displays = Vec::new();
     let bindings = material::read_texture_bindings(tree)?;
+    let constants = material::read_constants(tree).unwrap_or_else(|error| {
+        eprintln!("cockpit_backlight constants unreadable: {error}");
+        Vec::new()
+    });
     for source in interior::read_displays(xml)? {
         let Some(node) = crate::cockpit::named(tree, b"RENDERNODE", source.node.as_bytes())
             .or_else(|| crate::cockpit::named(tree, b"NODE", source.node.as_bytes()))
@@ -133,17 +145,25 @@ pub fn prepare(root: &Path, xml: &str, tree: &pssg::Tree, draws: &[scene::Draw])
         let under: Vec<&scene::Draw> = draws
             .iter()
             .filter(|d| crate::cockpit::named(tree, b"RENDERNODE", d.joint).is_some_and(|r| crate::cockpit::descends(tree, r, node)))
+            // Gear and speed LCDs can be children of the bar display and
+            // precede its own draw. Only the bar shader owns the mask.
+            .filter(|d| source.kind != "motec" || group(tree, d.material) == b"motec.fx")
             .collect();
         let parts: Vec<String> = under.iter().map(|d| format!("interior/{}", utf8(d.id))).collect();
         let first = under.first().map(|d| d.material);
         let kind = match source.kind.as_str() {
             "digital" => {
                 let Some(name) = &source.font else { continue };
-                let lcd = first.is_some_and(|m| group(tree, m) == b"lcd_text.fx");
+                let ink = match first {
+                    Some(m) if group(tree, m) == b"lcd_text.fx" => {
+                        Ink::Lcd(lcd::Prepared::read(tree, m, &bindings, &constants))
+                    }
+                    _ => Ink::Emissive,
+                };
                 Kind::Digital {
                     font: font(root, name)?,
                     chars: source.num_chars.unwrap_or(0.).max(0.) as usize,
-                    lcd,
+                    ink,
                 }
             }
             "motec" => {
@@ -157,12 +177,13 @@ pub fn prepare(root: &Path, xml: &str, tree: &pssg::Tree, draws: &[scene::Draw])
                     continue;
                 };
                 let (size, off) = rgba(tree, off)?;
-                let (_, on) = rgba(tree, on)?;
-                let (mask_size, mask) = r8(tree, mask)?;
-                if mask_size != size {
+                let (on_size, on) = rgba(tree, on)?;
+                let mask = r8(tree, mask)?;
+                if mask.size() != size || on_size != size {
                     continue;
                 }
-                Kind::Motec { size, off, on, mask }
+                let face = meter::Prepared::read(tree, shader, &bindings, &constants).map(Box::new);
+                Kind::Motec { size, off, on, mask: Box::new(mask), face }
             }
             "indicator_light" => {
                 let emissive = first
@@ -211,10 +232,6 @@ pub fn prepare(root: &Path, xml: &str, tree: &pssg::Tree, draws: &[scene::Draw])
     // The backlight (0xA13D99): only shaders with an emissive map can glow.
     let (shaders, backlight_scale) = interior::read_backlight(xml)?;
     // The saved constants only give the unlit scale: 0 without them.
-    let constants = material::read_constants(tree).unwrap_or_else(|error| {
-        eprintln!("cockpit_backlight constants unreadable: {error}");
-        Vec::new()
-    });
     let mut backlit = Vec::new();
     for name in &shaders {
         let shader = name.as_bytes();
@@ -247,9 +264,9 @@ fn rgba(tree: &pssg::Tree, id: &[u8]) -> Result<(UVec2, Vec<u8>), Box<dyn Error>
     Ok((UVec2::new(t.width, t.height), pixels))
 }
 
-/// A `u8` texture's base level (the motec mask; `texture::read_named`
-/// takes only the colour formats).
-fn r8(tree: &pssg::Tree, id: &[u8]) -> Result<(UVec2, Vec<u8>), Box<dyn Error>> {
+/// The mask is sampled before thresholding. Keep its authored mips when
+/// tightly packed, excluding zero allocation padding on rectangular maps.
+fn r8(tree: &pssg::Tree, id: &[u8]) -> Result<Image, Box<dyn Error>> {
     let i = (0..tree.nodes.len())
         .find(|&i| tree.name(i) == b"TEXTURE" && tree.string(i, b"id").ok() == Some(id))
         .ok_or("dash mask missing")?;
@@ -265,11 +282,27 @@ fn r8(tree: &pssg::Tree, id: &[u8]) -> Result<(UVec2, Vec<u8>), Box<dyn Error>> 
         .find(|&d| tree.name(d) == b"TEXTUREIMAGEBLOCKDATA")
         .and_then(|d| tree.nodes[d].data)
         .ok_or("dash mask data missing")?;
-    let n = (w * h) as usize;
-    if data.len() < n {
+    let size = UVec2::new(w, h);
+    let n = w.checked_mul(h).ok_or("dash mask too large")? as usize;
+    if n == 0 || data.len() < n {
         return Err("dash mask truncated".into());
     }
-    Ok((UVec2::new(w, h), data[..n].to_vec()))
+    let mut image = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2, data[..n].to_vec(), TextureFormat::R8Unorm, RenderAssetUsages::RENDER_WORLD,
+    );
+    if let Ok(last) = tree.integer(i, b"numberMipMapLevels")
+        && last > 0 && last <= size.max_element().ilog2()
+    {
+        let bytes = (0..=last).map(|level| {
+            ((w >> level).max(1) as usize) * ((h >> level).max(1) as usize)
+        }).sum::<usize>();
+        if bytes <= data.len() && data[bytes..].iter().all(|&b| b == 0) {
+            image.texture_descriptor.mip_level_count = last + 1;
+            image.data = Some(data[..bytes].to_vec());
+        }
+    }
+    Ok(image)
 }
 
 /// A simple-font strip: `ui8x4` texels in one `TEXTUREIMAGE` (the older
@@ -342,12 +375,14 @@ fn backlight_on(environment: Option<&crate::track_environment::TrackEnvironment>
 #[allow(clippy::too_many_arguments)] // Explicit Bevy resource ownership.
 fn backlight(
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
-    running: Option<Res<Running>>,
+    running: Option<ResMut<Running>>,
     environment: Option<Res<crate::track_environment::TrackEnvironment>>,
     lights: Option<Res<crate::vehicle_lights::State>>,
     parts: Query<(&Name, &MeshMaterial3d<StandardMaterial>), With<crate::cockpit::InteriorPart>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut lcds: Option<ResMut<Assets<lcd::Material>>>,
     mut images: ResMut<Assets<Image>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut state: Local<Option<bool>>,
     mut maps: Local<Vec<Handle<Image>>>,
 ) {
@@ -355,7 +390,8 @@ fn backlight(
         return;
     };
     // After `attach`: the displays have their own materials by then.
-    if running.is_none() || dash.backlit.is_empty() {
+    let Some(mut running) = running else { return };
+    if dash.backlit.is_empty() {
         return;
     }
     let on = backlight_on(environment.as_deref(), lights.as_deref());
@@ -370,6 +406,19 @@ fn backlight(
     }
     for (backlit, map) in dash.backlit.iter().zip(maps.iter()) {
         let scale = if on { dash.backlight_scale } else { backlit.file };
+        for live in &mut running.0 {
+            if !dash.displays[live.display].parts.iter().any(|name| backlit.parts.contains(name)) {
+                continue;
+            }
+            if let Some(face) = &mut live.face {
+                face.backlight(scale, &mut buffers);
+            }
+            if let Some(handle) = &live.lcd
+                && let Some(mut material) = lcds.as_deref_mut().and_then(|assets| assets.get_mut(handle))
+            {
+                lcd::backlight(&mut material, scale);
+            }
+        }
         let mut handles: Vec<AssetId<StandardMaterial>> = Vec::new();
         for (name, material) in &parts {
             if backlit.parts.iter().any(|p| p == name.as_str()) && !handles.contains(&material.0.id()) {
@@ -381,7 +430,10 @@ fn backlight(
             if scale > 0. {
                 let k = scale * EMISSIVE_FACTOR;
                 m.emissive = LinearRgba::rgb(k, k, k);
-                m.emissive_texture = Some(map.clone());
+                // A digital display replaces the file's texture with the live readout.
+                let readout = running.0.iter().find(|live| live.material.id() == id
+                    && matches!(dash.displays[live.display].kind, Kind::Digital { .. }));
+                m.emissive_texture = Some(readout.and_then(|live| live.image.as_ref()).unwrap_or(map).clone());
             } else {
                 m.emissive = LinearRgba::BLACK;
                 m.emissive_texture = None;
@@ -398,6 +450,8 @@ struct Live {
     /// Needles: each entity's frame relative to the node.
     frames: Vec<Mat4>,
     material: Handle<StandardMaterial>,
+    face: Option<meter::Live>,
+    lcd: Option<Handle<lcd::Material>>,
     image: Option<Handle<Image>>,
     /// Digital: the value drawn and the one fed last (drawn one feed late).
     drawn: Option<i32>,
@@ -422,9 +476,9 @@ fn image(size: UVec2, data: Vec<u8>) -> Image {
     )
 }
 
-/// Once the cockpit's parts exist: each display gets its own material (a
-/// copy of the part's, so the material path is the car's) and texture.
-#[allow(clippy::type_complexity)]
+/// Once the cockpit's parts exist, assign each display its own material.
+/// Bar displays share cockpit lighting and update a small uniform.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn attach(
     mut commands: Commands,
     cockpit: Option<Res<crate::cockpit::Cockpit>>,
@@ -432,6 +486,10 @@ fn attach(
     parts: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>), With<crate::cockpit::InteriorPart>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    scene: Option<Res<crate::cockpit::surface::Scene>>,
+    mut faces: Option<ResMut<Assets<meter::Material>>>,
+    mut lcds: Option<ResMut<Assets<lcd::Material>>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let Some(dash) = cockpit.as_ref().map(|c| &c.dash) else {
         return;
@@ -449,13 +507,23 @@ fn attach(
         let Some((_, original, _)) = found.first() else { continue };
         let mut m = materials.get(original).cloned().unwrap_or_default();
         let mut image_handle = None;
+        let mut instrument = None;
+        let mut panel = None;
         match &display.kind {
-            Kind::Digital { font, chars, lcd } => {
+            Kind::Digital { font, chars, ink } => {
                 let size = UVec2::new(font.size.x * *chars as u32, font.size.y);
                 let handle = images.add(image(size, font.readout(0, *chars)));
-                if *lcd {
-                    // lcd_text.fx: the readout's alpha over the dash, no
-                    // emissive by day (EmissiveMapScale 0).
+                if let Ink::Lcd(prepared) = ink {
+                    if let (Some(lcd), Some(scene), Some(lcds)) = (prepared, scene.as_deref(), lcds.as_deref_mut())
+                        && let Some(material) = lcd.upload(&handle, scene.current, &m, &mut images)
+                    {
+                        let ink = lcds.add(material);
+                        for (entity, _, _) in &found {
+                            commands.entity(*entity).remove::<MeshMaterial3d<StandardMaterial>>()
+                                .insert(MeshMaterial3d(ink.clone()));
+                        }
+                        panel = Some(ink);
+                    }
                     m.base_color = Color::BLACK;
                     m.base_color_texture = Some(handle.clone());
                     m.alpha_mode = AlphaMode::Blend;
@@ -468,10 +536,21 @@ fn attach(
                 }
                 image_handle = Some(handle);
             }
-            Kind::Motec { size, off, .. } => {
-                let handle = images.add(image(*size, off.clone()));
-                m.base_color_texture = Some(handle.clone());
-                image_handle = Some(handle);
+            Kind::Motec { size, off, mask, face, .. } => {
+                if let (Some(face), Some(scene), Some(faces)) = (face, scene.as_deref(), faces.as_deref_mut())
+                    && let Some((material, state)) = face.upload(mask, scene.current, &m, &mut images, &mut buffers)
+                {
+                    let handle = faces.add(material);
+                    for (entity, _, _) in &found {
+                        commands.entity(*entity).remove::<MeshMaterial3d<StandardMaterial>>()
+                            .insert(MeshMaterial3d(handle.clone()));
+                    }
+                    instrument = Some(state);
+                } else {
+                    let handle = images.add(image(*size, off.clone()));
+                    m.base_color_texture = Some(handle.clone());
+                    image_handle = Some(handle);
+                }
             }
             Kind::Indicator { emissive: Some((size, data)) } => {
                 m.emissive = LinearRgba::rgb(EMISSIVE_FACTOR, EMISSIVE_FACTOR, EMISSIVE_FACTOR);
@@ -479,9 +558,10 @@ fn attach(
             }
             Kind::Indicator { emissive: None } | Kind::Needle { .. } => {}
         }
-        let material = materials.add(m);
+        let specialized = instrument.is_some() || panel.is_some();
+        let material = if specialized { original.clone() } else { materials.add(m) };
         let needle = matches!(display.kind, Kind::Needle { .. });
-        if !needle {
+        if !needle && !specialized {
             for (entity, _, _) in &found {
                 commands.entity(*entity).insert(MeshMaterial3d(material.clone()));
             }
@@ -498,6 +578,8 @@ fn attach(
             entities: found.iter().map(|(e, _, _)| *e).collect(),
             frames,
             material,
+            face: instrument,
+            lcd: panel,
             image: image_handle,
             drawn: Some(0),
             fed: 0,
@@ -507,10 +589,11 @@ fn attach(
         });
     }
     println!(
-        "cockpit_dash displays={} attached={} kinds={}",
+        "cockpit_dash displays={} attached={} kinds={} lit_faces={}",
         dash.displays.len(),
         live.len(),
-        live.iter().map(|l| dash.displays[l.display].source.kind.as_str()).collect::<Vec<_>>().join(",")
+        live.iter().map(|l| dash.displays[l.display].source.kind.as_str()).collect::<Vec<_>>().join(","),
+        live.iter().filter(|l| l.face.is_some()).count()
     );
     commands.insert_resource(Running(live));
 }
@@ -527,6 +610,7 @@ fn feed(
     mut parts: Query<&mut crate::MovingPart>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let (Some(driving), Some(cockpit), Some(mut running)) = (driving, cockpit, running) else {
         return;
@@ -562,7 +646,7 @@ fn feed(
                     live.drawn = Some(show);
                 }
             }
-            Kind::Motec { size, off, on, mask } => {
+            Kind::Motec { size, off, on, mask, .. } => {
                 let Some(v) = value else { continue };
                 // AlphaRef = (v − min) · slope · factor + base; a texel is
                 // lit when its mask is at most AlphaRef.
@@ -570,6 +654,10 @@ fn feed(
                 let (min_v, max_v) = (s.min_value.unwrap_or(0.), s.max_value.unwrap_or(0.));
                 let slope = ((max_a - min_a) / 255.) / (max_v - min_v);
                 let alpha_ref = (v - min_v) * slope * s.factor.unwrap_or(0.) + min_a / 255.;
+                if let Some(face) = &mut live.face {
+                    face.threshold(alpha_ref, &mut buffers);
+                    continue;
+                }
                 let level = (alpha_ref * 255.).floor().clamp(-1., 255.);
                 let level = if level < 0. { None } else { Some(level as u8) };
                 if live.level == level && live.on.is_some() {
@@ -579,7 +667,8 @@ fn feed(
                 live.on = Some(true);
                 let mut data = off.clone();
                 if let Some(level) = level {
-                    for (i, &m) in mask.iter().enumerate() {
+                    let base = &mask.data.as_ref().expect("loaded mask")[..off.len() / 4];
+                    for (i, &m) in base.iter().enumerate() {
                         if m <= level {
                             data[i * 4..i * 4 + 4].copy_from_slice(&on[i * 4..i * 4 + 4]);
                         }
@@ -643,6 +732,8 @@ mod tests {
             .collect();
         stems.sort();
         let (mut cockpits, mut lit) = (0, 0);
+        let mut meters = [0; 2];
+        let mut readouts = [[0; 2]; 2];
         for stem in stems {
             let mut car = crate::Car {
                 parts: Vec::new(),
@@ -675,6 +766,33 @@ mod tests {
             // the constructor's 0.15.
             let has_xml = grid_tools::install::resolve_case(&root, &format!("interiors/{stem}/int_{stem}.xml")).is_file();
             assert_eq!(dash.backlight_scale, if has_xml { 0.3 } else { 0.15 }, "{stem}");
+            for display in &dash.displays {
+                if let Kind::Digital { font, chars, ink: Ink::Lcd(lcd) } = &display.kind {
+                    let lcd = lcd.as_ref().unwrap_or_else(|| panic!("{stem}: missing LCD inputs"));
+                    let switched = dash.backlit.iter()
+                        .find(|b| display.parts.iter().any(|name| b.parts.contains(name)))
+                        .map(|b| b.file);
+                    let size = UVec2::new(font.size.x * *chars as u32, font.size.y);
+                    let saved = lcd.check_upload(image(size, font.readout(7, *chars)), switched, &stem);
+                    assert!(saved == 0. || saved == 1.);
+                    readouts[usize::from(switched.is_some())][saved as usize] += 1;
+                }
+                if let Kind::Motec { mask, face, size, .. } = &display.kind {
+                    assert!(!display.parts.is_empty(), "{stem}: no bar geometry");
+                    for lcd in dash.displays.iter().filter(|d| matches!(d.kind, Kind::Digital { .. })) {
+                        assert!(
+                            lcd.parts.iter().all(|p| !display.parts.contains(p)),
+                            "{stem}: bar material claimed a digital readout"
+                        );
+                    }
+                    let face = face.as_ref().unwrap_or_else(|| panic!("{stem}: missing display inputs"));
+                    let levels = size.max_element().ilog2() + 1;
+                    assert_eq!(mask.texture_descriptor.mip_level_count, levels, "{stem}");
+                    let boost = display.source.value == "boost";
+                    meters[usize::from(boost)] += 1;
+                    face.check_upload(mask, boost, &stem);
+                }
+            }
             for b in &dash.backlit {
                 assert!(b.file >= 0., "{stem}");
                 if b.file != 0. {
@@ -686,6 +804,8 @@ mod tests {
         }
         println!("cockpits {cockpits} with a lit backlight {lit}");
         assert!(cockpits >= 40 && lit > 0);
+        assert_eq!(meters, [19, 4], "tachometers and boost gauges");
+        assert_eq!(readouts, [[24, 12], [21, 9]], "LCD readouts by switch and initial emission");
     }
 
     /// Leading zeros, the leftmost digits on overflow, '-' as glyph 0.

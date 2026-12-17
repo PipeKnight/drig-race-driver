@@ -737,6 +737,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         position: [p[12], p[13], p[14]],
                         velocity: c.velocity(),
                         racing: standings.status(i) == Status::Racing,
+                        finish: (standings.status(i) == Status::Finished)
+                            .then(|| standings.finished(i))
+                            .flatten(),
                         driver: match d {
                             Driver::Ai(ai) => Some(&mut **ai),
                             Driver::Pursuit(_) => None,
