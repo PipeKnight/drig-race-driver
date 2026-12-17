@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1566](log/F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 | [F1565](log/F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
 | [F1564](log/F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 | [F1563](log/F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1509](log/F1509.md) | 2026-12-16 | Join reflected vehicle frames and separate late Shibuya overlays |
 | [F1508](log/F1508.md) | 2026-12-14 | Isolate reflected face orientation and wheel raster coverage |
 | [F1507](log/F1507.md) | 2026-12-16 | Isolate live receiver colour and wheel bloom history |
-| [F1506](log/F1506.md) | 2026-12-15 | Identify the wet-view barrier and isolate road self-shadowing |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
