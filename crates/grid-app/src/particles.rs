@@ -121,12 +121,28 @@ impl Store {
         self.particles.retain(|p| p.age < p.life);
     }
 
-    /// Camera-facing quads for one texture slot.
+    /// Camera-facing quads for one texture slot, as a mesh.
     pub fn build(&self, slot: usize, right: Vec3, up: Vec3) -> Mesh {
-        let mut positions = Vec::new();
-        let mut uvs = Vec::new();
-        let mut colors = Vec::new();
-        let mut indices = Vec::new();
+        let quads = self.quads(slot, right, up);
+        let mut positions = Vec::with_capacity(quads.len() * 4);
+        let mut uvs = Vec::with_capacity(quads.len() * 4);
+        let mut colors = Vec::with_capacity(quads.len() * 4);
+        let mut indices = Vec::with_capacity(quads.len() * 6);
+        for q in &quads {
+            let base = positions.len() as u32;
+            positions.extend(q.positions);
+            uvs.extend(q.uvs);
+            colors.extend([q.colour; 4]);
+            indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        let normals = vec![[0., 1., 0.]; positions.len()];
+        super::ground_effect_assets::effect_mesh(positions, normals, uvs, colors, indices)
+    }
+
+    /// Camera-facing quads for one texture slot, in particle order
+    /// (wheel_debris streams them with `mesh_stream::QuadMesh`).
+    pub fn quads(&self, slot: usize, right: Vec3, up: Vec3) -> Vec<super::mesh_stream::Quad> {
+        let mut quads = Vec::new();
         for p in self.particles.iter().filter(|p| p.look.slot == slot) {
             // Corners at ±width, as in the original renderer (886BD0, 0x88B3DB):
             // the stored width is the half extent.
@@ -141,24 +157,17 @@ impl Store {
                 (p.frame / columns % rows) as f32 / rows as f32,
             );
             let (du, dv) = (1. / columns as f32, 1. / rows as f32);
-            let base = positions.len() as u32;
-            for (corner, uv) in [
-                (-x - y, [u0, v0 + dv]),
-                (x - y, [u0 + du, v0 + dv]),
-                (x + y, [u0 + du, v0]),
-                (-x + y, [u0, v0]),
-            ] {
-                positions.push((p.position + corner).to_array());
-                uvs.push(uv);
-                let t = (p.age / p.life).clamp(0., 1.);
-                let [a, b] = p.look.colour;
-                let c: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
-                colors.push([c[0], c[1], c[2], p.alpha()]);
-            }
-            indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            let t = (p.age / p.life).clamp(0., 1.);
+            let [a, b] = p.look.colour;
+            let c: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+            quads.push(super::mesh_stream::Quad {
+                positions: [-x - y, x - y, x + y, -x + y].map(|corner| (p.position + corner).to_array()),
+                normals: [[0., 1., 0.]; 4],
+                uvs: [[u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0], [u0, v0]],
+                colour: [c[0], c[1], c[2], p.alpha()],
+            });
         }
-        let normals = vec![[0., 1., 0.]; positions.len()];
-        super::ground_effect_assets::effect_mesh(positions, normals, uvs, colors, indices)
+        quads
     }
 }
 
@@ -254,5 +263,40 @@ mod tests {
         assert!((p.alpha() - 0.5).abs() < 1e-6);
         p.age = 0.675;
         assert!((p.alpha() - 0.5).abs() < 1e-6);
+    }
+
+    /// The streamed quads (wheel_debris, mesh_stream::QuadMesh) are the
+    /// built mesh's vertices in its order, one slot at a time.
+    #[test]
+    fn quads_are_the_built_meshs_vertices() {
+        let mut store = Store::new(4);
+        for k in 0..3 {
+            assert!(store.push(Particle {
+                look: Look { slot: k % 2, ..look() },
+                position: Vec3::new(k as f32, 0.5, -1.),
+                velocity: Vec3::ZERO,
+                ground: 0.,
+                age: 0.1 * k as f32,
+                life: 1.,
+                scale: 1.,
+                rotation: 0.4 * k as f32,
+                spin: 0.,
+                frame: k as u32,
+            }));
+        }
+        let (right, up) = (Vec3::new(0.8, 0., 0.6), Vec3::Y);
+        for slot in 0..2 {
+            let quads = store.quads(slot, right, up);
+            let mesh = store.build(slot, right, up);
+            let positions: Vec<[f32; 3]> = quads.iter().flat_map(|q| q.positions).collect();
+            let uvs: Vec<[f32; 2]> = quads.iter().flat_map(|q| q.uvs).collect();
+            let colours: Vec<[f32; 4]> = quads.iter().flat_map(|q| [q.colour; 4]).collect();
+            use bevy::mesh::VertexAttributeValues as V;
+            let Some(V::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { unreachable!() };
+            let Some(V::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { unreachable!() };
+            let Some(V::Float32x4(c)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { unreachable!() };
+            assert_eq!((p, uv, c), (&positions, &uvs, &colours));
+            assert_eq!(quads.len(), if slot == 0 { 2 } else { 1 });
+        }
     }
 }

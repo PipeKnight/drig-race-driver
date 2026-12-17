@@ -97,9 +97,16 @@ pub fn install(app: &mut App) {
 /// its batch, so a dent need not clone and upload its own mesh too.
 /// `drive_present` records each; [`restore`] gives the part its render copy
 /// back in the frame it leaves the hidden layer (a loose panel, a level
-/// shown on its own), before extraction.
+/// shown on its own), before extraction. The second field holds the part
+/// meshes dented since [`refresh`] last ran: such a write sends no change
+/// event (which would make Bevy revisit every mesh entity and re-check every
+/// material's entities that frame, backlog row 458), so the batch learns of
+/// it here, as from an `AssetEvent::Modified`.
 #[derive(Resource, Default)]
-pub struct Demoted(pub std::collections::HashMap<Entity, AssetId<Mesh>>);
+pub struct Demoted(
+    pub std::collections::HashMap<Entity, AssetId<Mesh>>,
+    pub HashSet<AssetId<Mesh>>,
+);
 
 /// Whether a part sits on the hidden layer of batched parts.
 pub fn hidden(layers: Option<&RenderLayers>) -> bool {
@@ -346,6 +353,7 @@ fn refresh(
     own: OwnCarView,
     time: Option<Res<Time>>,
     stream: Option<Res<crate::mesh_stream::MeshStream>>,
+    demoted: Option<ResMut<Demoted>>,
 ) {
     let state = &mut *state;
     // A view that hides some of the player car draws its parts on their own
@@ -380,13 +388,17 @@ fn refresh(
     if stop || state.groups.is_empty() {
         return;
     }
-    let modified: HashSet<AssetId<Mesh>> = events
+    let mut modified: HashSet<AssetId<Mesh>> = events
         .read()
         .filter_map(|e| match e {
             AssetEvent::Modified { id } => Some(*id),
             _ => None,
         })
         .collect();
+    // Dents written without their change event (driving_state::write_dent).
+    if let Some(mut demoted) = demoted {
+        modified.extend(demoted.1.drain());
+    }
     let hidden = RenderLayers::layer(HIDDEN_LAYER);
     // Each car's pose from its anchor part (its largest). When the anchor is
     // hidden, or most of the car's parts disagree with it (it came loose),
@@ -1579,11 +1591,14 @@ mod tests {
                 );
             }
         };
-        for streamed in [false, true] {
+        // `quiet`: the dent is recorded in Demoted without a change event
+        // (driving_state::write_dent), with the same result.
+        for (streamed, quiet) in [(false, false), (true, false), (true, true)] {
             let mut app = App::new();
             app.init_resource::<Assets<Mesh>>()
                 .init_resource::<Assets<StandardMaterial>>()
                 .init_resource::<CarBatches>()
+                .init_resource::<Demoted>()
                 .add_message::<AssetEvent<Mesh>>()
                 .add_systems(PostUpdate, refresh);
             if streamed {
@@ -1624,10 +1639,17 @@ mod tests {
             check(&app, 0, false);
             // A dent: only that member is rewritten.
             let dented = (anchor + 1) % 3;
-            *app.world_mut().resource_mut::<Assets<Mesh>>().get_mut(&members[dented].1).unwrap() = part_mesh(2.5);
-            app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: members[dented].1.id() });
+            if quiet {
+                *app.world_mut().resource_mut::<Assets<Mesh>>().get_mut_untracked(&members[dented].1).unwrap() =
+                    part_mesh(2.5);
+                app.world_mut().resource_mut::<Demoted>().1.insert(members[dented].1.id());
+            } else {
+                *app.world_mut().resource_mut::<Assets<Mesh>>().get_mut(&members[dented].1).unwrap() = part_mesh(2.5);
+                app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: members[dented].1.id() });
+            }
             app.update();
             assert_eq!(app.world().resource::<CarBatches>().patched, 1);
+            assert!(app.world().resource::<Demoted>().1.is_empty(), "read once");
             check(&app, dented, streamed);
             // A part comes loose: its vertices collapse; the bounds shrink.
             let loose = (anchor + 2) % 3;
