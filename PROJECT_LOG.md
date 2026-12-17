@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1560](log/F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
 | [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
 | [F1558](log/F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](log/F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1503](log/F1503.md) | 2026-12-16 | Check visible lighting differences and isolate the shared release path |
 | [F1502](log/F1502.md) | 2026-12-15 | Check road shadow winding and camera registration |
 | [F1501](log/F1501.md) | 2026-12-15 | Check previous Day binding and requested planar mip chains |
-| [F1500](log/F1500.md) | 2026-12-15 | Check post-device scenery views and pit-wall shadow retention |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

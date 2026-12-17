@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1560](F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
 | [F1559](F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
 | [F1558](F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
