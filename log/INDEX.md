@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1565](F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
 | [F1564](F1564.md) | 2026-12-17 | Row 449: the disk pipeline cache misses late pipelines in NVIDIA's driver |
 | [F1563](F1563.md) | 2026-12-17 | Quiet dents, streamed debris; material writes measured (rows 457-459) |
 | [F1562](F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |

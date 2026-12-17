@@ -6317,3 +6317,36 @@ same settings as above, `GRID_AUDIO=off`, gpu lock with `-Exclusive` (no compile
 - The system names of these runs come from the F1562 name table (an older build), so the
   `spec`/`mark3d` attributions of `cmp.py` are indicative; `main_ms`, schedules and events do not
   depend on names.
+
+### Half B after F1563: which thread limits the frame [O]
+
+The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
+`frame_stats` line a second, seconds after `pipeline_warmup phase=Done`), with the system names
+of the current build (`names-*.txt` regenerated at d7476643a):
+
+| | fps | `main_ms` | `render_ms` | `outside_ms` |
+|---|---|---|---|---|
+| Le Mans 24, run average (83 s) | 56.4 | 9.80 | 16.88 | 8.09 |
+| Milan, run average (82 s) | 48.8 | 8.67 | 19.96 | 12.34 |
+| Milan pile-up, worst second (22) | 39.2 | 10.64 | 24.38 | 14.85 |
+| Milan pile-up, main's worst second (21) | 41.8 | 12.72 | 22.82 | 11.18 |
+
+- The render thread limits every second of both tracks, the first-corner pile-up included. The
+  main thread waits for it (`outside_ms`) 7–15 ms a frame. A cut in main-thread time does not
+  make a frame faster until `render_ms` falls under `main_ms`.
+- Milan first-corner pile-up (run seconds 20–25, both xon runs): `main_ms` rises from 8.6 to
+  12.7. The multi tick (lap `mt`) rises from 2.2 to 4.7 ms a frame, and opponent dents (lap
+  `dpn`) reach 1.0 ms a frame on average and 5 ms at most. The render thread rises from 20 to
+  24 ms in the same seconds and sets the frame rate (48 → 39 fps). Row 462.
+- Largest main-thread costs in half B's area (Le Mans / Milan, ms a frame): `drive_tick`
+  2.6 / 2.8, on the FixedMain critical path; of it, `Continuous` 0.65 / 0.71 and
+  `VehicleStage` 0.53 / 0.55 (row 442). Then `crowd_billboards` `update_cards` + `update_actors`
+  0.53 / 1.18, and `ornament_lod` `select` + `shadow_proxies` 0.81 / 0.49. The last two run in
+  parallel with other systems.
+- Not half B's: the lamp `runtime::project` (0.77 ms, end of Update's critical path), the
+  material specialization checks (row 456), `car_reflections::assign_layers` and every render
+  stage.
+- Decision: no main-thread change in half B now. The saving would not show in the frame rate,
+  and the owner judges by what a player sees (16 December 2026). Revisit after the render
+  thread drops below about 10 ms on these tracks, starting with `drive_tick` and the pile-up's
+  multi tick.
