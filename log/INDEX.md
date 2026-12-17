@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1568](F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 | [F1567](F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
 | [F1566](F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 | [F1565](F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
