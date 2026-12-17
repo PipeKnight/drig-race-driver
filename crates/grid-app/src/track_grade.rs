@@ -1,7 +1,6 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
-mod thin_parts;
 
 use std::{io, path::Path};
 
@@ -23,7 +22,7 @@ use bevy::{
             UniformComponentPlugin,
         },
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
+            binding_types::{sampler, texture_2d, texture_2d_multisampled, uniform_buffer},
             *,
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
@@ -142,7 +141,6 @@ struct EffectUniform {
     rotation: Vec4,
     tone_threshold: Vec4,
     motion: Vec4,
-    thin_parts: [Vec4; 3],
 }
 
 impl EffectUniform {
@@ -197,7 +195,6 @@ impl From<RaceEffect> for EffectUniform {
                 0.,
             ),
             motion: Vec4::new(effect.motion_partition, effect.motion_blur_length, 0., 0.),
-            thin_parts: thin_parts::EMPTY,
         }
     }
 }
@@ -291,7 +288,6 @@ pub(super) struct StaticTimeline {
 fn set_effect(
     mut commands: Commands,
     views: Query<(Entity, &TrackGrade, Option<&EffectUniform>)>,
-    parts: thin_parts::PlayerParts,
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
@@ -357,11 +353,6 @@ fn set_effect(
             effect.bloom_amount = 0.;
         }
         let mut value = EffectUniform::from(effect);
-        if cameras.as_deref().is_some_and(crate::camera::Cameras::shows_rear_wing)
-            && !replay.as_ref().is_some_and(|r| r.session.is_some())
-        {
-            value.thin_parts = parts.bounds(view);
-        }
         value.rotation.w = scale;
         value.tone_threshold.w = f32::from(effects.swig_motion_scale.is_none());
         value.motion.z = effects.swig_motion_scale.unwrap_or(0.);
@@ -494,6 +485,7 @@ struct Pipeline {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     ids: [CachedRenderPipelineId; STAGES.len()],
+    motion_ms: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
 }
 
 fn initialize(
@@ -503,13 +495,17 @@ fn initialize(
     cache: Res<PipelineCache>,
 ) {
     let image = || texture_2d(TextureSampleType::Float { filterable: true });
-    let layout = BindGroupLayoutDescriptor::new(
+    let make_layout = |multisampled: bool| BindGroupLayoutDescriptor::new(
         "Type2 race postprocess",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
                 image(),
-                image(),
+                if multisampled {
+                    texture_2d_multisampled(TextureSampleType::Float { filterable: false })
+                } else {
+                    image()
+                },
                 image(),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<EffectUniform>(true),
@@ -518,7 +514,7 @@ fn initialize(
             ),
         ),
     );
-    let ids = STAGES.map(|stage| {
+    let queue = |stage: Stage, layout: &BindGroupLayoutDescriptor| {
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("Type2 {}", stage.name).into()),
             layout: vec![layout.clone()],
@@ -526,17 +522,25 @@ fn initialize(
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(stage.name.into()),
+                shader_defs: if stage.name == "swig_ms" { vec!["SWIG_MS".into()] } else { vec![] },
                 targets: vec![Some(ColorTargetState {
                     format: stage.format,
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
-                ..default()
             }),
             ..default()
         })
+    };
+    let layout = make_layout(false);
+    let ids = STAGES.map(|stage| queue(stage, &layout));
+    let motion_ms = cfg!(target_os = "macos").then(|| {
+        let layout = make_layout(true);
+        let id = queue(Stage { name: "swig_ms", format: SCENE_CODE_FORMAT }, &layout);
+        (layout, id)
     });
     commands.insert_resource(Pipeline {
+        motion_ms,
         layout,
         sampler: device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
@@ -710,6 +714,7 @@ type RenderView<'w> = (
     &'w DynamicUniformIndex<EffectUniform>,
 );
 
+#[derive(Clone)]
 struct StageBindings<'a> {
     layout: BindGroupLayout,
     sampler: &'a Sampler,
@@ -842,13 +847,20 @@ fn draw(
         return;
     };
     let no_blur = effect.tone_threshold.w > 0.;
+    let multisampled = *msaa == Msaa::Sample4 && pipeline.motion_ms.is_some() && effect.motion.z > 0.;
     let motion = prepass
-        .filter(|_| effect.swig_accepts_live_vectors(msaa))
+        .filter(|_| multisampled || effect.swig_accepts_live_vectors(msaa))
         .and_then(ViewPrepassTextures::motion_vectors_view);
     let swig = if no_blur {
         None
     } else {
-        let shader = if motion.is_some() { swig_live } else { swig_still };
+        let shader = if motion.is_none() {
+            swig_still
+        } else if multisampled {
+            pipeline.motion_ms.as_ref().and_then(|(_, id)| cache.get_render_pipeline(*id))
+        } else {
+            swig_live
+        };
         let (Some(encode), Some(main_ds), Some(shader)) = (encode, main_ds, shader) else {
             return;
         };
@@ -989,24 +1001,24 @@ fn draw(
         );
     }
     let final_scene = if let Some((_, _, shader, codes)) = swig {
-        pass(
+        let mut swig_bindings = bindings.clone();
+        if multisampled && motion.is_some() && let Some((layout, _)) = &pipeline.motion_ms {
+            swig_bindings.layout = cache.get_bind_group_layout(layout);
+        }
+        swig_bindings.draw(
+            &mut ctx,
             shader,
-            &codes.unexposed,
-            motion.unwrap_or(&codes.unexposed),
-            &codes.unexposed,
-            &images.luminance[cur],
+            [&codes.unexposed, motion.unwrap_or(&codes.unexposed), &codes.unexposed, &images.luminance[cur]],
             &codes.exposed,
         );
         &codes.exposed
     } else {
         write.source
     };
-    pass(
+    bindings.draw(
+        &mut ctx,
         merge,
-        final_scene,
-        &images.soft,
-        &images.bloom[cur],
-        &images.luminance[cur],
+        [final_scene, &images.soft, &images.bloom[cur], &images.luminance[cur]],
         write.destination,
     );
     history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);

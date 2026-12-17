@@ -14,6 +14,11 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialKey, UiMaterialPlugin};
 use bevy::window::PrimaryWindow;
 
+/// Marks an originally single-sampled SMAA camera borrowing MSAA for
+/// Spatial. Crowd selection must retain its existing single-sample assets.
+#[derive(Component)]
+pub(crate) struct SpatialCoverage;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderHeight {
     Native,

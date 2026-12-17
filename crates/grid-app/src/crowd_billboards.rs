@@ -817,7 +817,7 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
 fn spawn(
     mut commands: Commands,
     prepared: Res<Prepared>,
-    view: Query<(&Transform, &Projection, &Msaa), With<super::ViewerCamera>>,
+    view: Query<(&Transform, &Projection, &Msaa, Has<crate::render_scale::SpatialCoverage>), With<super::ViewerCamera>>,
     (mut meshes, mut images): (ResMut<Assets<Mesh>>, ResMut<Assets<Image>>),
     mut materials: ResMut<Assets<CrowdMaterial>>,
     (settings, source_light, adapter): (
@@ -830,7 +830,7 @@ fn spawn(
         Option<ResMut<Assets<StandardMaterial>>>,
     ),
 ) {
-    let Ok((camera, projection, msaa)) = view.single() else {
+    let Ok((camera, projection, msaa, coverage)) = view.single() else {
         return;
     };
     let source_sample_coverage = source_light.is_some()
@@ -881,7 +881,7 @@ fn spawn(
             materials.add(ExtendedMaterial {
                 base: StandardMaterial {
                     base_color_texture: Some(d.clone()),
-                    alpha_mode: if *msaa == Msaa::Off {
+                    alpha_mode: if *msaa == Msaa::Off || coverage {
                         AlphaMode::Mask(0.45)
                     } else {
                         AlphaMode::AlphaToCoverage
@@ -994,7 +994,7 @@ fn spawn(
                 }) {
                     Some((_, _, handle)) => handle.clone(),
                     None => {
-                        let standing = actor.standing.is_some() && *msaa == Msaa::Off;
+                        let standing = actor.standing.is_some() && (*msaa == Msaa::Off || coverage);
                         let palettes = actor.standing.is_some().then(|| palettes.clone()).flatten();
                         let light = source_light.as_deref().filter(|_| standing)
                             .map(|source| source.standing);
@@ -1351,7 +1351,7 @@ fn update_actors(
     ),
     mut live: ResMut<NearRuntime>,
     (view, cells): (
-        Single<(&Transform, &Projection, &Msaa), With<super::ViewerCamera>>,
+        Single<(&Transform, &Projection, &Msaa, Has<crate::render_scale::SpatialCoverage>), With<super::ViewerCamera>>,
         Query<&CardCell>,
     ),
     mut actors: Query<
@@ -1365,14 +1365,14 @@ fn update_actors(
     mut reported_standing: Local<bool>,
 ) {
     let Some(models) = models else { return };
-    let (camera, projection, msaa) = *view;
+    let (camera, projection, msaa, coverage) = *view;
     let eye = camera.translation;
     let dt = time.delta_secs();
     let speed = live.previous_eye.filter(|&(_, segment, replaying)| {
         segment == clock.segment && replaying == clock.replaying && dt > 0.
     }).map_or(0., |(previous, _, _)| eye.distance(previous) / dt);
     live.previous_eye = Some((eye, clock.segment, clock.replaying));
-    live.standing = if *msaa == Msaa::Off {
+    live.standing = if *msaa == Msaa::Off || coverage {
         standing::select(&prepared, &models, camera, projection, speed)
     } else {
         standing::Visibility::default()

@@ -1,5 +1,5 @@
 use bevy_app::{App, Plugin};
-use bevy_asset::{embedded_asset, load_embedded_asset, Handle};
+use bevy_asset::{Handle, embedded_asset, load_embedded_asset};
 use bevy_camera::{Camera, Camera3d};
 use bevy_core_pipeline::{
     prepass::{DepthPrepass, NormalPrepass, ViewPrepassTextures},
@@ -15,15 +15,17 @@ use bevy_ecs::{
     world::{FromWorld, World},
 };
 use bevy_image::ToExtents;
-use bevy_reflect::{std_traits::ReflectDefault, Reflect};
+use bevy_reflect::{Reflect, std_traits::ReflectDefault};
 use bevy_render::{
+    Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
     camera::{ExtractedCamera, TemporalJitter},
     diagnostic::RecordDiagnostics,
     extract_component::ExtractComponent,
     globals::{GlobalsBuffer, GlobalsUniform},
     render_resource::{
         binding_types::{
-            sampler, texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer,
+            sampler, texture_2d, texture_2d_multisampled, texture_depth_2d,
+            texture_depth_2d_multisampled, texture_storage_2d, uniform_buffer,
         },
         *,
     },
@@ -32,16 +34,15 @@ use bevy_render::{
     sync_world::RenderEntity,
     texture::{CachedTexture, TextureCache},
     view::{Msaa, ViewUniform, ViewUniformOffset, ViewUniforms},
-    Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
 };
-use bevy_shader::{load_shader_library, Shader, ShaderDefVal};
+use bevy_shader::{Shader, ShaderDefVal, load_shader_library};
 use bevy_utils::prelude::default;
 use core::mem;
 use tracing::{error, warn};
 
 // DRIG patch (F905)
 use crate::render::drig_bind_group_cache::{
-    bind_group_cache_enabled, BindGroupCache, CachingRenderDevice,
+    BindGroupCache, CachingRenderDevice, bind_group_cache_enabled,
 };
 
 /// Plugin for screen space ambient occlusion.
@@ -70,7 +71,9 @@ impl Plugin for ScreenSpaceAmbientOcclusionPlugin {
             .max_storage_textures_per_shader_stage
             < 5
         {
-            warn!("ScreenSpaceAmbientOcclusionPlugin not loaded. GPU lacks support: Limits::max_storage_textures_per_shader_stage is less than 5.");
+            warn!(
+                "ScreenSpaceAmbientOcclusionPlugin not loaded. GPU lacks support: Limits::max_storage_textures_per_shader_stage is less than 5."
+            );
             return;
         }
 
@@ -188,7 +191,7 @@ fn ssao(
         Some(ssao_pipeline),
     ) = (
         camera.physical_viewport_size,
-        pipeline_cache.get_compute_pipeline(pipelines.preprocess_depth_pipeline),
+        pipeline_cache.get_compute_pipeline(pipeline_id.1),
         pipeline_cache.get_compute_pipeline(pipelines.spatial_denoise_pipeline),
         pipeline_cache.get_compute_pipeline(pipeline_id.0),
     )
@@ -263,12 +266,13 @@ fn ssao(
 
 #[derive(Resource)]
 struct SsaoPipelines {
-    preprocess_depth_pipeline: CachedComputePipelineId,
+    preprocess_depth: Handle<Shader>,
+    preprocess_depth_ids: [std::sync::OnceLock<CachedComputePipelineId>; 2],
     spatial_denoise_pipeline: CachedComputePipelineId,
 
     common_bind_group_layout: BindGroupLayoutDescriptor,
-    preprocess_depth_bind_group_layout: BindGroupLayoutDescriptor,
-    ssao_bind_group_layout: BindGroupLayoutDescriptor,
+    preprocess_depth_bind_group_layout: [BindGroupLayoutDescriptor; 2],
+    ssao_bind_group_layout: [BindGroupLayoutDescriptor; 2],
     spatial_denoise_bind_group_layout: BindGroupLayoutDescriptor,
 
     hilbert_index_lut: TextureView,
@@ -348,36 +352,48 @@ impl FromWorld for SsaoPipelines {
             ),
         );
 
-        let preprocess_depth_bind_group_layout = BindGroupLayoutDescriptor::new(
-            "ssao_preprocess_depth_bind_group_layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::COMPUTE,
-                (
-                    texture_depth_2d(),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+        let preprocess_depth_bind_group_layout = [false, true].map(|msaa| {
+            BindGroupLayoutDescriptor::new(
+                "ssao_preprocess_depth_bind_group_layout",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::COMPUTE,
+                    (
+                        if msaa {
+                            texture_depth_2d_multisampled()
+                        } else {
+                            texture_depth_2d()
+                        },
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                    ),
                 ),
-            ),
-        );
+            )
+        });
 
-        let ssao_bind_group_layout = BindGroupLayoutDescriptor::new(
-            "ssao_ssao_bind_group_layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::COMPUTE,
-                (
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                    texture_2d(TextureSampleType::Uint),
-                    texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
-                    texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::WriteOnly),
-                    uniform_buffer::<GlobalsUniform>(false),
-                    uniform_buffer::<f32>(false),
+        let ssao_bind_group_layout = [false, true].map(|msaa| {
+            BindGroupLayoutDescriptor::new(
+                "ssao_ssao_bind_group_layout",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::COMPUTE,
+                    (
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                        if msaa {
+                            texture_2d_multisampled(TextureSampleType::Float { filterable: false })
+                        } else {
+                            texture_2d(TextureSampleType::Float { filterable: false })
+                        },
+                        texture_2d(TextureSampleType::Uint),
+                        texture_storage_2d(depth_format, StorageTextureAccess::WriteOnly),
+                        texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::WriteOnly),
+                        uniform_buffer::<GlobalsUniform>(false),
+                        uniform_buffer::<f32>(false),
+                    ),
                 ),
-            ),
-        );
+            )
+        });
 
         let spatial_denoise_bind_group_layout = BindGroupLayoutDescriptor::new(
             "ssao_spatial_denoise_bind_group_layout",
@@ -396,18 +412,6 @@ impl FromWorld for SsaoPipelines {
             shader_defs.push("USE_R16FLOAT".into());
         }
 
-        let preprocess_depth_pipeline =
-            pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-                label: Some("ssao_preprocess_depth_pipeline".into()),
-                layout: vec![
-                    preprocess_depth_bind_group_layout.clone(),
-                    common_bind_group_layout.clone(),
-                ],
-                shader: load_embedded_asset!(world, "preprocess_depth.wgsl"),
-                shader_defs: shader_defs.clone(),
-                ..default()
-            });
-
         let spatial_denoise_pipeline =
             pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 label: Some("ssao_spatial_denoise_pipeline".into()),
@@ -421,7 +425,8 @@ impl FromWorld for SsaoPipelines {
             });
 
         Self {
-            preprocess_depth_pipeline,
+            preprocess_depth: load_embedded_asset!(world, "preprocess_depth.wgsl"),
+            preprocess_depth_ids: default(),
             spatial_denoise_pipeline,
 
             common_bind_group_layout,
@@ -443,6 +448,7 @@ impl FromWorld for SsaoPipelines {
 struct SsaoPipelineKey {
     quality_level: ScreenSpaceAmbientOcclusionQualityLevel,
     temporal_jitter: bool,
+    multisampled: bool,
 }
 
 impl SpecializedComputePipeline for SsaoPipelines {
@@ -459,6 +465,9 @@ impl SpecializedComputePipeline for SsaoPipelines {
             ),
         ];
 
+        if key.multisampled {
+            shader_defs.push("MULTISAMPLED".into());
+        }
         if key.temporal_jitter {
             shader_defs.push("TEMPORAL_JITTER".into());
         }
@@ -470,7 +479,7 @@ impl SpecializedComputePipeline for SsaoPipelines {
         ComputePipelineDescriptor {
             label: Some("ssao_ssao_pipeline".into()),
             layout: vec![
-                self.ssao_bind_group_layout.clone(),
+                self.ssao_bind_group_layout[usize::from(key.multisampled)].clone(),
                 self.common_bind_group_layout.clone(),
             ],
             shader: self.shader.clone(),
@@ -490,7 +499,7 @@ fn extract_ssao_settings(
     >,
 ) {
     for (entity, camera, ssao_settings, msaa) in &cameras {
-        if *msaa != Msaa::Off {
+        if *msaa != Msaa::Off && !(cfg!(target_os = "macos") && *msaa == Msaa::Sample4) {
             error!(
                 "SSAO is being used which requires Msaa::Off, but Msaa is currently set to Msaa::{:?}",
                 *msaa
@@ -593,7 +602,11 @@ fn prepare_ssao_textures(
         // DRIG patch (F905): reuse the buffer of the same thickness bits.
         let thickness_bits = ssao_settings.constant_object_thickness.to_bits();
         let kept = bind_group_cache_enabled()
-            .then(|| drig_thickness.iter().find(|(bits, _)| *bits == thickness_bits))
+            .then(|| {
+                drig_thickness
+                    .iter()
+                    .find(|(bits, _)| *bits == thickness_bits)
+            })
             .flatten()
             .map(|(_, buffer)| buffer.clone());
         let thickness_buffer = kept.unwrap_or_else(|| {
@@ -603,7 +616,10 @@ fn prepare_ssao_textures(
                 usage: BufferUsages::UNIFORM,
             })
         });
-        if !drig_used_thickness.iter().any(|(bits, _)| *bits == thickness_bits) {
+        if !drig_used_thickness
+            .iter()
+            .any(|(bits, _)| *bits == thickness_bits)
+        {
             drig_used_thickness.push((thickness_bits, thickness_buffer.clone()));
         }
 
@@ -622,26 +638,57 @@ fn prepare_ssao_textures(
 
 /// A render world component that holds the cached pipeline id for Ssao.
 #[derive(Component)]
-pub struct SsaoPipelineId(pub CachedComputePipelineId);
+pub struct SsaoPipelineId(pub CachedComputePipelineId, CachedComputePipelineId);
 
 fn prepare_ssao_pipelines(
     mut commands: Commands,
     pipeline_cache: Res<PipelineCache>,
     mut pipelines: ResMut<SpecializedComputePipelines<SsaoPipelines>>,
     pipeline: Res<SsaoPipelines>,
-    views: Query<(Entity, &ScreenSpaceAmbientOcclusion, Has<TemporalJitter>)>,
+    views: Query<(
+        Entity,
+        &ScreenSpaceAmbientOcclusion,
+        Has<TemporalJitter>,
+        &Msaa,
+    )>,
 ) {
-    for (entity, ssao_settings, temporal_jitter) in &views {
+    for (entity, ssao_settings, temporal_jitter, msaa) in &views {
+        // DRIG: the race camera can switch between Spatial and Temporal.
+        // Match both prepass bindings to that view, including after a resize.
+        let multisampled = msaa.samples() > 1;
+        let slot = usize::from(multisampled);
+        let preprocess = *pipeline.preprocess_depth_ids[slot].get_or_init(|| {
+            let mut shader_defs = Vec::new();
+            if multisampled {
+                shader_defs.push("MULTISAMPLED".into());
+            }
+            if pipeline.depth_format == TextureFormat::R16Float {
+                shader_defs.push("USE_R16FLOAT".into());
+            }
+            pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some("ssao_preprocess_depth_pipeline".into()),
+                layout: vec![
+                    pipeline.preprocess_depth_bind_group_layout[slot].clone(),
+                    pipeline.common_bind_group_layout.clone(),
+                ],
+                shader: pipeline.preprocess_depth.clone(),
+                shader_defs,
+                ..default()
+            })
+        });
         let pipeline_id = pipelines.specialize(
             &pipeline_cache,
             &pipeline,
             SsaoPipelineKey {
                 quality_level: ssao_settings.quality_level,
                 temporal_jitter,
+                multisampled,
             },
         );
 
-        commands.entity(entity).insert(SsaoPipelineId(pipeline_id));
+        commands
+            .entity(entity)
+            .insert(SsaoPipelineId(pipeline_id, preprocess));
     }
 }
 
@@ -668,6 +715,7 @@ fn prepare_ssao_bind_groups(
         Entity,
         &ScreenSpaceAmbientOcclusionResources,
         &ViewPrepassTextures,
+        &Msaa,
     )>,
     // DRIG patch (F905): keep the bind groups while their resources are
     // unchanged, and the depth mip views while their texture is unchanged
@@ -689,7 +737,8 @@ fn prepare_ssao_bind_groups(
         return;
     };
 
-    for (entity, ssao_resources, prepass_textures) in &views {
+    for (entity, ssao_resources, prepass_textures, msaa) in &views {
+        let slot = usize::from(msaa.samples() > 1);
         let common_bind_group = render_device.create_bind_group(
             "ssao_common_bind_group",
             &pipeline_cache.get_bind_group_layout(&pipelines.common_bind_group_layout),
@@ -727,7 +776,8 @@ fn prepare_ssao_bind_groups(
 
         let preprocess_depth_bind_group = render_device.create_bind_group(
             "ssao_preprocess_depth_bind_group",
-            &pipeline_cache.get_bind_group_layout(&pipelines.preprocess_depth_bind_group_layout),
+            &pipeline_cache
+                .get_bind_group_layout(&pipelines.preprocess_depth_bind_group_layout[slot]),
             &BindGroupEntries::sequential((
                 prepass_textures.depth_view().unwrap(),
                 &mip_views[0],
@@ -740,7 +790,7 @@ fn prepare_ssao_bind_groups(
 
         let ssao_bind_group = render_device.create_bind_group(
             "ssao_ssao_bind_group",
-            &pipeline_cache.get_bind_group_layout(&pipelines.ssao_bind_group_layout),
+            &pipeline_cache.get_bind_group_layout(&pipelines.ssao_bind_group_layout[slot]),
             &BindGroupEntries::sequential((
                 &ssao_resources.preprocessed_depth_texture.default_view,
                 prepass_textures.normal_view().unwrap(),

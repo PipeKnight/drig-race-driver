@@ -289,6 +289,7 @@ pub(crate) fn install(app: &mut App) {
         ExtractComponentPlugin::<Spatial>::default(),
         ExtractComponentPlugin::<OriginalView>::default(),
     ));
+    app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(Core3d, encode.after(upscaling));
     }
@@ -336,6 +337,88 @@ impl OriginalView {
     }
 }
 
+use crate::render_scale::SpatialCoverage;
+
+// A 3.18 mm roof wire spans roughly 0.74 scene pixels in the 945p
+// chase view (docs/ANTENNA_TEMPORAL.md). Preserve its centre line and
+// give this isolated, rigid draw just over one pixel of lateral coverage.
+// All passes use the same mesh, including depth and motion vectors.
+#[derive(Component)]
+pub(crate) struct AerialCoverage {
+    original: Handle<Mesh>,
+    covered: Handle<Mesh>,
+}
+
+fn widen_wire(points: &mut [[f32; 3]]) -> bool {
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for &p in points.iter() {
+        let v = Vec3::from_array(p);
+        if !v.is_finite() {
+            return false;
+        }
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let size = hi - lo;
+    if !(0.001..0.0055).contains(&size.x) || size.y.max(size.z) < 0.1 {
+        return false;
+    }
+    let mid = (lo.x + hi.x) * 0.5;
+    let scale = (0.0055 / size.x).min(2.);
+    for p in points {
+        p[0] = mid + (p[0] - mid) * scale;
+    }
+    true
+}
+
+impl AerialCoverage {
+    pub(crate) fn new(original: &Handle<Mesh>, meshes: &mut Assets<Mesh>) -> Option<Self> {
+        let mut mesh = meshes.get(original)?.clone();
+        let bevy::mesh::VertexAttributeValues::Float32x3(points) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)?
+        else {
+            return None;
+        };
+        widen_wire(points).then(|| Self {
+            original: original.clone(),
+            covered: meshes.add(mesh),
+        })
+    }
+}
+
+fn select_aerial(
+    active: Query<(), (With<crate::ViewerCamera>, With<SpatialCoverage>)>,
+    mut wires: Query<(&AerialCoverage, &mut Mesh3d)>,
+) {
+    for (wire, mut mesh) in &mut wires {
+        let handle = if active.is_empty() {
+            &wire.original
+        } else {
+            &wire.covered
+        };
+        if mesh.0 != *handle && (mesh.0 == wire.original || mesh.0 == wire.covered) {
+            mesh.0 = handle.clone();
+        }
+    }
+}
+
+type RaceCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<&'static mut Spatial>,
+        Option<&'static OriginalView>,
+        &'static Msaa,
+        Has<DepthPrepass>,
+        Has<MotionVectorPrepass>,
+        Has<TemporalJitter>,
+        Option<&'static Smaa>,
+        Option<&'static MipBias>,
+    ),
+    With<crate::ViewerCamera>,
+>;
+
 // Only change the race camera. Keep existing prepasses and restore MSAA
 // when the player switches back to native resolution.
 pub(crate) fn prepare_camera(
@@ -343,25 +426,21 @@ pub(crate) fn prepare_camera(
     driving: Option<Res<crate::Driving>>,
     views: Option<Res<crate::camera::Cameras>>,
     mut last: Local<(String, u64)>,
-    mut cameras: Query<
-        (
-            Entity,
-            Option<&mut Spatial>,
-            Option<&OriginalView>,
-            &Msaa,
-            Has<DepthPrepass>,
-            Has<MotionVectorPrepass>,
-            Has<TemporalJitter>,
-            Option<&Smaa>,
-            Option<&MipBias>,
-        ),
-        With<crate::ViewerCamera>,
-    >,
+    mut cameras: RaceCameras,
+    coverage: Query<&SpatialCoverage>,
     mut frame: Local<u32>,
 ) {
     for (entity, fx, original, msaa, depth, motion, jitter, smaa, mip_bias) in &mut cameras {
         let mut camera = commands.entity(entity);
+        let owned = coverage.get(entity).ok();
+        let spatial = fx
+            .as_ref()
+            .is_some_and(|s| !s.temporal && !s.unsupported.load(Ordering::Acquire));
+        let base = if owned.is_some() { Msaa::Off } else { *msaa };
         if let Some(mut fx) = fx.filter(|f| f.temporal && !f.unsupported.load(Ordering::Acquire)) {
+            if owned.is_some() {
+                camera.remove::<SpatialCoverage>().insert(base);
+            }
             let view = views.as_ref().map_or("", |c| c.ident());
             let tick = driving.as_ref().map_or(0, |d| d.runtime.ticks);
             fx.cut = view != last.0 || tick < last.1;
@@ -377,7 +456,7 @@ pub(crate) fn prepare_camera(
                     OriginalView {
                         smaa: smaa.copied(),
                         mip_bias: mip_bias.cloned(),
-                        msaa: *msaa,
+                        msaa: base,
                         depth,
                         motion,
                     },
@@ -409,6 +488,13 @@ pub(crate) fn prepare_camera(
             if !old.motion {
                 camera.remove::<MotionVectorPrepass>();
             }
+        } else if spatial && smaa.is_some() && !jitter && base == Msaa::Off {
+            if owned.is_none() && crate::dev::var("GRID_SPATIAL_COVERAGE").as_deref() != Ok("0") {
+                camera.insert((SpatialCoverage, Msaa::Sample4));
+                println!("metalfx spatial_geometry_samples=4 smaa=on");
+            }
+        } else if owned.is_some() {
+            camera.remove::<SpatialCoverage>().insert(base);
         }
     }
 }
@@ -416,6 +502,63 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aerial_preserves_centre_and_leaves_thick_or_short_parts_alone() {
+        let mut wire = [[0.0084, 0., 0.], [0.0116, 0.24, 0.02]];
+        assert!(widen_wire(&mut wire));
+        assert!((wire[1][0] - wire[0][0] - 0.0055).abs() < 1e-6);
+        assert!((wire[1][0] + wire[0][0] - 0.02).abs() < 1e-6);
+        assert_eq!(&wire[1][1..], &[0.24, 0.02]);
+        for x in [[0., 0.2, 0.], [0.003, 0.01, 0.], [0.01, 0.24, 0.]] {
+            let mut other = [[0.; 3], x];
+            assert!(!widen_wire(&mut other));
+            assert_eq!(other[1], x);
+        }
+    }
+    #[test]
+    fn spatial_coverage_follows_smaa_and_restores_the_original_sample_count() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, prepare_camera);
+        let fx = Spatial {
+            input: default(),
+            output: default(),
+            ready: default(),
+            unsupported: default(),
+            cut: true,
+            temporal: false,
+            sharpen: false,
+        };
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Msaa::Off))
+            .id();
+        let other = app
+            .world_mut()
+            .spawn((fx.clone(), Msaa::Off, Smaa::default()))
+            .id();
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        app.world_mut().entity_mut(id).insert(Smaa::default());
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Sample4));
+        assert_eq!(app.world().get::<Msaa>(other), Some(&Msaa::Off));
+        assert!(app.world().get::<Smaa>(id).is_some());
+        assert!(app.world().get::<TemporalJitter>(id).is_none());
+        fx.unsupported.store(true, Ordering::Release);
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        fx.unsupported.store(false, Ordering::Release);
+        app.update();
+        app.world_mut().get_mut::<Spatial>(id).unwrap().temporal = true;
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<SpatialCoverage>(id).is_none());
+        assert!(app.world().get::<Smaa>(id).is_none());
+        app.world_mut().entity_mut(id).remove::<Spatial>();
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<Smaa>(id).is_some());
+    }
     #[test]
     fn native_restores_the_original_camera_and_only_its_prepasses() {
         let mut app = App::new();

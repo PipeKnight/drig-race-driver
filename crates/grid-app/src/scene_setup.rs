@@ -572,6 +572,13 @@ pub(crate) fn setup(
             } else {
                 None
             };
+            #[cfg(target_os = "macos")]
+            if moving && part.material == "car0/Aerials"
+                && let Some(entity) = &mut entity
+                && let Some(wire) = crate::spatial::AerialCoverage::new(&mesh, &mut meshes)
+            {
+                entity.insert(wire);
+            }
             if let Some(parent) = stage_parent && let Some(entity) = &mut entity {
                 entity.insert(ChildOf(parent));
             }

@@ -41,6 +41,11 @@ struct View {
 }
 
 #[derive(Resource)]
+struct Pipelines {
+    single: Pipeline,
+    coverage: Option<Pipeline>,
+}
+
 struct Pipeline {
     layout: BindGroupLayoutDescriptor,
     id: CachedRenderPipelineId,
@@ -79,36 +84,50 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn prepare(mut commands: Commands, triangle: Res<FullscreenShader>, cache: Res<PipelineCache>) {
-    let layout = BindGroupLayoutDescriptor::new(
-        "source screen AO bindings",
-        &BindGroupLayoutEntries::sequential(
-            ShaderStages::FRAGMENT,
-            (
-                texture_depth_2d(),
-                texture_2d_array(TextureSampleType::Float { filterable: true }),
-                sampler(SamplerBindingType::Filtering),
-                uniform_buffer::<View>(false),
-                uniform_buffer::<Volumes>(false),
+    let prepare_variant = |multisampled| {
+        let layout = BindGroupLayoutDescriptor::new(
+            "source screen AO bindings",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    if multisampled {
+                        texture_depth_2d_multisampled()
+                    } else {
+                        texture_depth_2d()
+                    },
+                    texture_2d_array(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                    uniform_buffer::<View>(false),
+                    uniform_buffer::<Volumes>(false),
+                ),
             ),
-        ),
-    );
-    let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
-        label: Some("source screen AO".into()),
-        layout: vec![layout.clone()],
-        vertex: triangle.to_vertex_state(),
-        fragment: Some(FragmentState {
-            shader: SHADER,
-            entry_point: Some("screen_ao".into()),
-            targets: vec![Some(ColorTargetState {
-                format: FORMAT,
-                blend: None,
-                write_mask: ColorWrites::ALL,
-            })],
+        );
+        let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("source screen AO".into()),
+            layout: vec![layout.clone()],
+            vertex: triangle.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: SHADER,
+                shader_defs: if multisampled {
+                    vec!["MULTISAMPLED".into()]
+                } else {
+                    vec![]
+                },
+                entry_point: Some("screen_ao".into()),
+                targets: vec![Some(ColorTargetState {
+                    format: FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
             ..default()
-        }),
-        ..default()
+        });
+        Pipeline { layout, id }
+    };
+    commands.insert_resource(Pipelines {
+        single: prepare_variant(false),
+        coverage: cfg!(target_os = "macos").then(|| prepare_variant(true)),
     });
-    commands.insert_resource(Pipeline { layout, id });
 }
 
 /// The view components `render` reads.
@@ -124,7 +143,7 @@ type ViewInputs = (
 #[allow(clippy::too_many_arguments)]
 fn render(
     query: ViewQuery<ViewInputs>,
-    pipeline: Res<Pipeline>,
+    pipelines: Res<Pipelines>,
     cache: Res<PipelineCache>,
     images: Res<RenderAssets<GpuImage>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
@@ -133,6 +152,11 @@ fn render(
     mut context: RenderContext,
 ) {
     let (screen, view, prepass, msaa, resolution, jitter) = query.into_inner();
+    let coverage = pipelines
+        .coverage
+        .as_ref()
+        .filter(|_| *msaa == Msaa::Sample4);
+    let pipeline = coverage.unwrap_or(&pipelines.single);
     let Some(mask) = images.get(&screen.mask) else {
         return;
     };
@@ -142,7 +166,7 @@ fn render(
     let depth_origin = UVec2::new(view.viewport.x, view.viewport.y);
     let inputs = prepass
         .filter(|prepass| {
-            *msaa == Msaa::Off
+            (*msaa == Msaa::Off || coverage.is_some())
                 && (scene_extent / 2).max(UVec2::ONE) == mask_extent
                 && (depth_origin + scene_extent)
                     .cmple(UVec2::new(prepass.size.width, prepass.size.height))

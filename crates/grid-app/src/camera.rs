@@ -2035,13 +2035,6 @@ impl Cameras {
         &self.views.0[self.current].ident
     }
 
-    pub(crate) fn shows_rear_wing(&self) -> bool {
-        matches!(
-            self.views.0[self.shown.unwrap_or(self.current)].ident.as_str(),
-            "chase_close" | "chase_far"
-        )
-    }
-
     pub(crate) fn is_head_cam(&self) -> bool {
         self.ident() == "head-cam"
     }
