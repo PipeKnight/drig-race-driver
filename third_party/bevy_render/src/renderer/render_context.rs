@@ -211,6 +211,20 @@ impl ViewEncoder {
         self.lock().active
     }
 
+    /// Queue the recorded prefix of a serial view schedule for parallel
+    /// finishing. The next system borrows a fresh encoder. No early submit,
+    /// extra render pass or empty command buffer is needed.
+    #[cfg(target_os = "macos")]
+    pub fn split_for_parallel_finish(&self) {
+        if !parallel_finish_enabled() {
+            return;
+        }
+        let mut inner = self.lock();
+        if inner.active && let Some(open) = inner.open.take() {
+            inner.items.push(PendingItem::Encoder(open));
+        }
+    }
+
     /// Ends the shared encoder and queues its commands in order.
     pub fn end(&self, pending: &mut PendingCommandBuffers) {
         let mut inner = self.lock();

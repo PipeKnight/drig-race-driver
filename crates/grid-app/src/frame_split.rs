@@ -1429,10 +1429,23 @@ fn count_buffers(pending: Res<PendingCommandBuffers>) {
 fn view_marker<const K: u8>(
     view: ViewQuery<(Entity, &ExtractedCamera)>,
     gpu: Option<Res<FrameGpu>>,
+    #[cfg(target_os = "macos")] shared: Option<Res<bevy::render::renderer::ViewEncoder>>,
+    #[cfg(target_os = "macos")] scaled: Query<&crate::spatial::Spatial>,
     mut ctx: RenderContext,
 ) {
     let now = Instant::now();
     let (entity, camera) = view.into_inner();
+    // Reuse the existing dependency edges, even when F9 is off. Split
+    // before recording the marker so it stays with the following pass.
+    #[cfg(target_os = "macos")]
+    if matches!(K, K_C3_MAIN | K_C3_TRANSPARENT | K_C3_POST)
+        && camera.order == 0
+        && let Some(shared) = &shared
+        && let Ok(spatial) = scaled.get(entity)
+        && spatial.split_commands()
+    {
+        shared.split_for_parallel_finish();
+    }
     {
         let mut e = ENC.lock().unwrap_or_else(|e| e.into_inner());
         if e.graph.is_some() {
@@ -2331,6 +2344,68 @@ mod tests {
             "{}",
             lines[0]
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn split_view_queues_only_nonempty_encoders_in_draw_order() {
+        crate::gpu_test_process::in_own_process(check_split_order);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn check_split_order() {
+        use bevy::ecs::system::SystemState;
+        use bevy::render::renderer::{ViewEncoder, parallel_finish_enabled, set_parallel_finish_default};
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) =
+            bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            println!("no GPU adapter, skipped");
+            return;
+        };
+        let (device, queue) = bevy::tasks::block_on(adapter.request_device(&default())).unwrap();
+        let buffer = |usage, size| device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage,
+            mapped_at_creation: false,
+        });
+        let value = buffer(wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, 4);
+        let result = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, 8);
+        queue.write_buffer(&value, 0, &[7; 4]);
+
+        // This runs in its own process. An explicit serial override also
+        // exercises the fallback without changing the environment.
+        set_parallel_finish_default(true);
+        // Without a pool, take() would silently finish every encoder serially.
+        bevy::tasks::ComputeTaskPool::get_or_init(|| {
+            bevy::tasks::TaskPoolBuilder::new().num_threads(2).build()
+        });
+        let mut world = World::new();
+        world.insert_resource(RenderDevice::from(device.clone()));
+        world.init_resource::<ViewEncoder>();
+        let mut system = SystemState::<RenderContext>::new(&mut world);
+        let mut pending = PendingCommandBuffers::default();
+        let split = |world: &World| world.resource::<ViewEncoder>().split_for_parallel_finish();
+        split(&world);
+        world.resource::<ViewEncoder>().begin();
+        split(&world);
+        system.get_mut(&mut world).unwrap().command_encoder()
+            .copy_buffer_to_buffer(&value, 0, &result, 0, 4);
+        split(&world);
+        split(&world);
+        system.get_mut(&mut world).unwrap().command_encoder().clear_buffer(&value, 0, None);
+        split(&world);
+        system.get_mut(&mut world).unwrap().command_encoder()
+            .copy_buffer_to_buffer(&value, 0, &result, 4, 4);
+        world.resource::<ViewEncoder>().end(&mut pending);
+        assert_eq!(pending.len(), if parallel_finish_enabled() { 3 } else { 1 });
+        queue.submit(pending.take());
+        let slice = result.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_eq!(&*slice.get_mapped_range(), &[7, 7, 7, 7, 0, 0, 0, 0]);
     }
 
     /// F930, the Mac crash of F929: a slot whose map timed out, or failed, is

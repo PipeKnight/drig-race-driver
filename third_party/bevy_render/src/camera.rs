@@ -470,6 +470,11 @@ pub struct ExtractedCamera {
     pub compositing_space: Option<CompositingSpace>,
 }
 
+/// Opt-in for a dedicated full-window display camera with only UI draws.
+/// The camera must not sample its own output or use post-processing.
+#[derive(Component, Clone, Copy, ExtractComponent)]
+pub struct DirectDisplay;
+
 pub fn extract_cameras(
     mut commands: Commands,
     mut main_pass_formats: ResMut<CameraMainPassTextureFormats>,
@@ -493,6 +498,8 @@ pub fn extract_cameras(
                 Option<&RenderLayers>,
                 Option<&Projection>,
                 Has<NoIndirectDrawing>,
+                Has<DirectDisplay>,
+                Option<&CameraMainTextureUsages>,
             ),
         )>,
     >,
@@ -540,6 +547,8 @@ pub fn extract_cameras(
             render_layers,
             projection,
             no_indirect_drawing,
+            direct_display,
+            usage,
         ),
     ) in query.iter()
     {
@@ -608,7 +617,17 @@ pub fn extract_cameras(
                 .and_then(|target| {
                     target
                         .get_texture_view_format(&extracted_windows, &images, &manual_texture_views)
-                        .map(|format| normalize_bgra8(target, format))
+                        .map(|format| {
+                            // Only a dedicated UI camera can target the drawable
+                            // format. Retain the storage-capable default otherwise.
+                            if direct_display
+                                && usage.is_some_and(|u| !u.0.contains(wgpu::TextureUsages::STORAGE_BINDING))
+                            {
+                                format
+                            } else {
+                                normalize_bgra8(target, format)
+                            }
+                        })
                 })
                 .unwrap_or(TextureFormat::Rgba8UnormSrgb);
             let target_format = if hdr {

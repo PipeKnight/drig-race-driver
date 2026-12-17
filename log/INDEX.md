@@ -1456,6 +1456,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G462](G0462.md) | 2026-12-17 | Measure Metal optical passes and isolate display and command costs |
 | [G461](G0461.md) | 2026-12-17 | Separate crowd topology from frame updates and plan renderer changes |
 | [G460](G0460.md) | 2026-12-17 | Keep Metal drawable waits out of parallel simulation jobs |
 | [G459](G0459.md) | 2026-12-17 | Reduce Metal pre-pass buffers and batch scaled optical transfers |

@@ -149,6 +149,26 @@ The extra split removed little area in these samples. Prioritize a single compac
 
 The Bevy per-pass rows for lamps all reported `gpu_ms=0.000` on this Metal device even with timestamp support reported. Treat them as unavailable. The application frame markers were active. The next timing check should bracket the entire group with supported GPU queries and validate a nonzero result against a Metal capture. Do that before inferring any speedup from area.
 
+### Optical replay results on the M4
+
+[G462](../log/G0462.md) used the same race and timing protocol as G461 with a local switchable release build based on `f4a2bd2d`. Each cell below represents one run, 18 stats windows. The ordinary frame markers stayed on. The extra pass and area probes stayed off. Donington ran reference, both, depth, compact. Istanbul Park reversed that order. The two bypass runs came last. Each circuit had a consistent final player pose across all five runs. No measured window reported a focus or GPU sample error.
+
+| Local experiment | Donington FPS | Istanbul Park FPS |
+| --- | ---: | ---: |
+| Reference | 40.27 | 39.44 |
+| Centre depth in the resolve pass | 39.44 | 39.16 |
+| Smaller two-sample attachments | 39.83 | 39.34 |
+| Both | 39.76 | 39.74 |
+| Diagnostic only, bypass encoded replay | 42.14 | 40.90 |
+
+The first Donington reference recorded two main intervals over 50 ms (124.13 and 65.17 ms). The remaining nine runs recorded none in the selected interval. The first launch also spent seconds compiling Metal pipelines before racing. Window management, browser and storage processes were active on AC power. No thermal warnings were reported. These are screening observations. Neither optical change showed enough consistent gain to promote. Skipping the replay changes how glass, lamps and markings blend. Its observed 1.10 and 0.90 ms reductions include secondary effects on other passes. At the reference rates, reaching 45 FPS requires 2.61 and 3.14 ms respectively.
+
+Two separate diagnostic runs per circuit compared reference and depth fusion. For each non-decal two-sample group the candidate replayed centre depth in the resolve pass, preserving the original depth test and fragment discard. The reference averaged 3.42 and 2.97 standalone centre passes per replay frame. Fusion removed them all in these samples. Of the reference group rectangles, 2,035/2,165 and 1,688/1,831 fit inside a 752×472 target at (376, 354) with a two-pixel inset. The local prototype remapped clip coordinates and source and resolve reads. It retained the full allocation for outliers and added memory for the smaller target.
+
+**Counter caveat.** Per-pass timestamp pairs were nonzero and ordered across 636 and 607 Donington replay frames and 622 and 656 Istanbul frames. Adding their durations produced median sums of 84.05 and 80.18 ms on Donington and 72.99 and 62.59 ms on Istanbul, much longer than an entire frame. These intervals overlap and the extra queries perturb the workload. Use them to verify which passes ran. Use wall time and actual presentation intervals to decide whether to keep a change.
+
+**Visual controls.** Captured two reference runs and the combined change at ticks 425, 660 and 895 on each track at 3024×1890 with the FPS overlay off, one tick per frame and interpolation off. All 18 frames reported the requested draw tick and alpha 1. At Istanbul tick 425, 5,834 of 5,901 pixels with a channel delta above 25/255 fell in the flag region (x 490–1023, y 0–429). None fell in the player region (x 950–2069, y 940–1779). The two reference runs had no such differences at this tick but differed elsewhere, including 2,352 pixels at Donington tick 660. Cloth animation can vary with the number of rendered frames before the start. Treat the results as limited evidence. The offscreen check selected a different target format and did not exercise this branch.
+
 ### 3. Shorten the CPU dependency before submission
 
 In the earlier FIFO study [PendingCommandBuffers::take](../third_party/bevy_render/src/renderer/render_context.rs) occupied about 4.86 ms on each circuit. The queue call took 0.61 ms, including the native commits. The render context already finishes multiple deferred encoders in parallel and preserves order. Its remaining encoder list is drained separately. A slow encoder or a long serial tail can determine the join time.
@@ -156,6 +176,51 @@ In the earlier FIFO study [PendingCommandBuffers::take](../third_party/bevy_rend
 - Record encoder ID, pass family, item count, ready time, finish start/end, worker, join time and submission position. Count state changes per encoder. Correlate with GPU idle gaps. Use bounded buffers and flush after the run.
 - If one encoder dominates, start finishing independent shadow commands while the main view is still being recorded. Preserve resource dependencies, transitions, query resets and submit order. Avoid splitting passes that would introduce extra attachment stores.
 - Reject a shorter finish that simply lengthens acquisition or worsens display p99. Keep unrelated compute work parallel. Do not move surface creation off the main thread.
+
+#### Splitting the view and presenting the UI on Metal
+
+The main view is one unusually large unit of work. In a Donington control, the median finish durations of eight deferred encoders in submission order were 0.18, 0.14, 0.09, 0.04, 0.15, **4.34**, 0.18 and 0.02 ms. The median time to finish all of them was 4.37 ms. Extra workers alone cannot divide the sixth encoder.
+
+1. On a supported Spatial view, [frame markers](../crates/grid-app/src/frame_split.rs) split the shared encoder before opaque draws, before transparency and after the main pass. These schedule edges exist even with the FPS counter hidden. [ViewEncoder](../third_party/bevy_render/src/renderer/render_context.rs) moves only the open prefix into the ordered list. Bevy finishes those prefixes concurrently and submits in the same order. No new render passes, early submits or GPU waits. Native and temporal views keep the old schedule. Serial finishing and inactive view encoders ignore a split.
+2. On the [dedicated display camera](../crates/grid-app/src/render_scale.rs), the UI already includes the reconstructed scene as its bottom layer. Draw that layer and the HUD to the final, format-matched sRGB output. Omit the empty 2D transparency pass and the redundant 3024×1890 final blit. A clear still runs if the UI has nothing to present. The opt-in is for a full-window UI-only view without post effects. Incompatible outputs, blended or later cameras, storage use, viewports, MSAA and HDR retain intermediate rendering. No claim of reduced allocation, since the fallback textures are still prepared.
+3. For the control in a developer build set both `GRID_METAL_SPLIT=0` and `GRID_METAL_DIRECT_DISPLAY=0`. Remove just one to isolate it. Remove both for the candidate. Confirm the Spatial input/output sizes, `metal_display direct=true` and the change in `enc_cbs` on the same scene. Do not compare the Bevy encoder count directly with the native command buffer count.
+
+**Paired results.** Same hardware and settings as the optical study. A local instrumented binary included encoder, submission and presentation clocks. Three pairs per circuit, reversing the order in the middle pair. Game FPS uses counted frames over elapsed time within the selected windows. Display FPS uses consecutive valid Metal presentation timestamps. The last two columns list per-run display p99 values.
+
+| Track | Game FPS, control → both | Savings per pair, ms/frame | Mean display FPS | Control p99, ms | Both p99, ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 39.86 → 41.42, 39.60 → 40.48, 39.04 → 40.32 | 0.94, 0.55, 0.81 | 39.51 → 40.72 | 33.33, 33.33, 41.67 | 33.33, 33.33, 33.33 |
+| Istanbul Park | 38.84 → 38.97, 38.82 → 39.46, 39.04 → 39.57 | 0.09, 0.42, 0.34 | 39.10 → 39.54 | 37.50, 37.50, 37.50 | 41.67, 33.33, 33.33 |
+
+| Mean of per-run medians, ms | Donington, control → both | Istanbul Park, control → both |
+| --- | ---: | ---: |
+| Finish including the worker join | 4.34 → 2.42 | 4.36 → 2.32 |
+| Sum of overlapping finish durations | 5.27 → 5.92 | 5.22 → 5.86 |
+| Drawable acquisition | 11.14 → 12.89 | 9.86 → 11.29 |
+| Drawable ready to largest submission commit | 10.40 → 8.46 | 11.36 → 9.37 |
+| Largest submission GPU span | 23.79 → 22.80 | 24.79 → 24.40 |
+| Drawable ready to presentation | 55.02 → 54.98 | 49.65 → 49.64 |
+
+Parallel work shortened the CPU dependency by about 2 ms, but total worker time rose and the next acquisition took longer. Donington improved by 0.77 ms per frame on average. Istanbul improved by 0.28 ms and one display p99 got worse. Its mean per-run p99 from drawable ready to presentation rose from 62.16 to 63.36 ms. That interval excludes simulation and input. Donington recorded two displayed intervals of at least 50 ms on control and zero with both changes. Istanbul recorded zero in both arms. These are short race starts. At the observed mean game rates of 40.74 and 39.33 FPS, a further 2.33 and 3.20 ms/frame would be needed for 45 FPS.
+
+**Controls and exclusions.** The split alone gave 40.87 and 40.11 FPS in the first two Donington comparisons. Adding direct output gave 41.42 and 40.48. The result supports the combination. It does not isolate a repeatable gain from direct output alone. A separate transient two-sample resolve experiment with both changes ran at 33.74 and 33.60 FPS under variable load. It stays out. Excluded three Istanbul pairs from the comparison. Two controls reached only 30.10 and 32.67 FPS with 50 and 37 main hitches. In the latter run other processes used a median 250% CPU and memory compression was active, with no swap-in or swap-out delta in the sampled race interval. One other candidate lost focus for 473 frames. Keep the slow runs for workload analysis. The accepted pairs were Donington 3–5 and Istanbul 6–8. Later runs required three quiet samples before launch. The monitor recorded background load every 1.5 s in round 4 and later. No system settings or other processes were changed.
+
+**Image checks.** Compared the split alone and the combination with the same six fullscreen reference frames used above. Minimum mean 8×8 block luminance SSIM for the split was 0.99873 overall and 0.99992 in the player region (x 1100–1899, y 1000–1649). The combination scored at least 0.99385 and 0.99537 respectively. At Donington tick 895, direct presentation changed many pixels by small amounts, averaging 0.37 levels per channel on the 0–255 scale. Treat the two output paths as visually similar in these samples. They are not bit-identical. Check additional skies, cameras, overlays, resize and monitor changes before generalizing.
+
+#### Release controls with the wgpu usage-scope change
+
+The same arm64 release executable (SHA-256 `a8a062ee43858b77817183712c19783775050ac284531674cdf40a4e7d9a3ac0`) includes [F1557](../log/F1557.md) from `4bfdc687` in both arms. With both switches off the median encoder count was 9. With both changes active it was 12 and the log confirmed direct sRGB output. These runs use ordinary frame statistics, without the local native presentation hooks. Three AC pairs per track (11, 12 and 14) used the same build and opposite orders. Each completed run had 18 selected windows, matching final poses within each circuit, focus and valid GPU samples. An interrupted Donington run was discarded before analysis.
+
+| Circuit | AC pair 1, FPS | AC pair 2, FPS | AC pair 3, FPS | Main intervals ≥50 ms across AC pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 40.70 → 41.30 | 39.44 → 40.34 | 40.73 → 40.96 | 1 → 0 |
+| Istanbul Park | 39.61 → 39.39 | 39.26 → 39.72 | 39.45 → 39.44 | 1 → 6 |
+
+Unweighted means of per-run medians for finish plus submit fell from 4.36 to 2.91 ms on Donington and 4.66 to 2.96 ms on Istanbul. Acquisition increased from 11.91 to 12.95 ms and 9.05 to 11.09 ms respectively. Mean game rates were 40.29 → 40.87 and 39.44 → 39.52 FPS. The Istanbul results show why a faster submit alone is insufficient. Five of six long main intervals coincided with 26.7–33.3 ms in acquisition. The 75.27 ms outlier included several slow stages. These are main-loop intervals, not observed display intervals. The AC samples alone do not meet the 0.5 ms adoption threshold. Isolate the two changes before treating this combination as ready for general use.
+
+Pair 13 started on battery with Low Power Mode off. Donington reached 41.41 → 42.41 FPS (one long main interval → zero). Istanbul reached 41.18 → 40.80 (zero → one). macOS recorded AC power four seconds before the end of the last run, so the pair is separate from the AC series. The earlier controls on `441a2324` (40.59 → 41.18 and 39.30 → 40.20 FPS) also stay separate.
+
+**Next budget checks.** First isolate Enhanced SSAO, SMAA Ultra and their combination with the same Spatial control. These are diagnostic subtractions only. Keep both effects enabled in release. If occlusion accounts for a material part of the gap, check the normal prepass, empty sky tiles, depth filtering and view reconstruction before changing any sample count. If edge antialiasing dominates, measure active edge pixels, full-resolution clears and the lifetime of the edge and blend textures. Validate thin fences, liveries and specular highlights in motion. Keep queueing and visibility work below in the plan even if a single effect is expensive.
 
 ### 4. Queue visible world batches once per view
 

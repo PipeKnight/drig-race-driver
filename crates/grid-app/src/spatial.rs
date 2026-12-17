@@ -148,6 +148,15 @@ pub(crate) struct Spatial {
 }
 
 impl Spatial {
+    /// Keep the native, unsupported and temporal paths unchanged. On the
+    /// spatial path one shared encoder dominated the compute pool join.
+    pub(crate) fn split_commands(&self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !self.temporal
+            && !self.unsupported.load(Ordering::Acquire)
+            && *ENABLED.get_or_init(|| crate::dev::var("GRID_METAL_SPLIT").as_deref() != Ok("0"))
+    }
+
     pub(crate) fn new(
         input: Handle<Image>,
         screen: UVec2,
@@ -483,11 +492,14 @@ mod tests {
             temporal: false,
             sharpen: false,
         };
+        let temporal = Spatial { temporal: true, ..fx.clone() };
+        assert!(!temporal.split_commands());
         let unsupported = fx.unsupported.clone();
         world.entity_mut(id).insert(fx);
         assert!(uses_scene_sample(&world, id));
         unsupported.store(true, Ordering::Release);
         assert!(!uses_scene_sample(&world, id));
+        assert!(!world.get::<Spatial>(id).unwrap().split_commands());
     }
 
     #[test]
