@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 | [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
 | [F1547](log/F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
 | [F1546](log/F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1492](log/F1492.md) | 2026-12-14 | Row 10: continuous collision for the boundary sheet and body pairs |
 | [F1491](log/F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
 | [F1490](log/F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
-| [F1489](log/F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

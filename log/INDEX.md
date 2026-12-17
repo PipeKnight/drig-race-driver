@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1549](F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 | [F1548](F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
 | [F1547](F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
 | [F1546](F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
