@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1562](log/F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
 | [F1561](log/F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
 | [F1560](log/F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
 | [F1559](log/F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1505](log/F1505.md) | 2026-12-16 | Distinguish fixed scenery from shared lighting storage |
 | [F1504](log/F1504.md) | 2026-12-14 | Correct Day mask orientation and isolate near shadow sampling |
 | [F1503](log/F1503.md) | 2026-12-16 | Check visible lighting differences and isolate the shared release path |
-| [F1502](log/F1502.md) | 2026-12-15 | Check road shadow winding and camera registration |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

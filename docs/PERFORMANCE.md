@@ -6156,3 +6156,113 @@ not of clock drift. A new trace can confirm it if the anchors follow rows and sc
 - that the robust mean removes the drops to vsync after hitches;
 - that the Istanbul countdown paces at 60 (expected about 16.3 ms mean instead of 18.6);
 - that dynres no longer steps down after hitches, and the anchor explanation above.
+
+## Main thread per system (F1562)
+
+Q57 half B: once the render thread drops under 10 ms, `main_ms` sets the frame. F1549 measured
+5.5–9.9 ms on most tracks and 11.5 ms on Le Mans. This section attributes it per system.
+
+### Tool: `GRID_MAIN_SYSTEMS`
+
+`crates/grid-app/src/main_systems.rs`, off by default (nothing is wrapped without the variable).
+`GRID_MAIN_SYSTEMS=<frames>` (`1`: 600) wraps every system of `Main`, of each schedule in
+`MainScheduleOrder` and of the fixed schedules in a timer at `Plugin::cleanup`, the same way as
+`fixed_ticks.rs` (section "Worst fixed tick"). After the first frame `run_main` runs the main
+schedules itself, the same way, to time each. Every window of frames it prints:
+- `main_systems window=N frames= main_ms=`: wall time of `Main` per frame (`frame_stats` `main_ms`).
+- `main_schedules window=N First= PreUpdate= StateTransition= RunFixedMainLoop= Update= SpawnScene= PostUpdate= Last=`: wall time per schedule per frame.
+- `main_system window=N rank= name=<schedule>/#<index> ms= main_thread_ms= runs=`: the 40 busiest
+  systems by summed run time per frame. Systems of one schedule run in parallel, so they add up
+  to more than the schedule's wall time.
+- `main_tail window=N sched=<schedule> rank= name= end_ms= ms=`: for Update, PostUpdate and
+  PreUpdate, the 12 systems that finish last (the critical path ends among them).
+- `main_meshes window=N mesh3d= modified= added=`: `Mesh3d` entities and mesh asset events per
+  frame, and `main_mesh_source window=N rank= modified= entities= name=`: the meshes modified
+  most often, with the entities showing them and the first one's name path.
+
+Release builds carry no system names. `cargo build --release -p grid-app --features names`
+(Bevy's `debug` feature only) of the same revision, run with `GRID_MAIN_SYSTEM_NAMES=1` and the
+same settings and environment (`GRID_PERF_TIMING` adds systems), prints
+`main_system_name <schedule>/#<index> <path>` and exits.
+
+### Attribution, 1080p windowed, Enhanced, no vsync, seed 1001 [O]
+
+Release exe of 1ff739094 plus the diagnostic, under the gpu lock, two runs per track in ABBA
+order, 300-frame windows without the first two and the last (`local/mainsys/r-s-*`). ms per
+frame; systems are summed thread time.
+
+| | Le Mans 24 | Milan | Haruna |
+|---|---|---|---|
+| `main_ms` | 12.96 / 12.65 | 11.92 / 11.93 | 6.27 / 6.31 |
+| RunFixedMainLoop (simulation) | 3.53 / 3.34 | 4.68 / 4.70 | 1.11 |
+| Update | 2.39 / 2.32 | 1.56 / 1.58 | 1.26 |
+| PostUpdate | 6.40 / 6.37 | 5.13 / 5.08 | 3.41 / 3.44 |
+| PreUpdate + First + Last + SpawnScene | 0.63 | 0.55 | 0.49 |
+| `drive_tick` (whole fixed step) | 2.96 / 2.80 | 4.08 | 0.89 |
+| `check_entities_needing_specialization`, all ~20 material instances | 5.30 | 3.94 | 2.55 |
+| `mark_3d_meshes_as_changed_if_their_assets_changed` | 0.61 | 0.35 | 0.00 |
+| `lamp_signals::runtime::project` | 0.88 | – | – |
+| `ornament_lod::select` / `shadow_proxies` | 0.48 / 0.37 | 0.32 / – | – |
+| `car_reflections::assign_layers` | 0.45 | – | – |
+| `check_visibility_cpu_culling` | 0.35 | – | 0.44 |
+| `shadow_layout::car_map` | 0.34 | – | – |
+| `car_batch::refresh` | 0.33 | 0.29 | – |
+| `lamp_linear_trial::sync` | 0.33 | – | – |
+| `drive_present` | 0.32 | 0.34 | – |
+| `crowd_billboards::update_actors` / `update_cards` | 0.31 / 0.30 | 0.41 / 0.68 | – |
+| `check_dir_light_mesh_visibility` | 0.31 | 0.30 | 0.32 |
+| `ground_detail::present` | – | – | 0.42 |
+| `assign_objects_to_clusters` | – | – | 0.27 |
+
+`–`: not among the top 40, or under about 0.25 ms.
+
+Simulation stages (`GRID_PERF_TIMING`, ms per frame): Le Mans DriveTick 2.6, `Continuous`
+0.68–0.76, `VehicleStage` 0.58–0.62; Milan DriveTick 4.0–4.08, WorldAdvance 1.10, `Continuous`
+0.81–0.83, `VehicleStage` 0.61; Haruna DriveTick 0.88, `Continuous` 0.43, `VehicleStage` 0.17.
+[I] `Continuous` and the `VehicleStage` car-state copy, the F1553 candidates, are each about
+5–6% of `main_ms` and do not dominate, so no design note was written for them. The largest
+single cost is PostUpdate, and in it Bevy's per-material specialization checks.
+
+### Cause: mesh change events every frame [O]
+
+`check_entities_needing_specialization<M>` (bevy_pbr, `material.rs`) filters its entities on
+`AssetChanged<Mesh3d>` among others. That filter is free while no mesh asset changed since the
+system last ran; after any mesh `Modified` event it dereferences the handle of every entity of
+the material and looks it up in the change map. Bevy's
+`mark_3d_meshes_as_changed_if_their_assets_changed` likewise walks every `Mesh3d` entity (41k on
+Le Mans) in a frame with an event. `main_meshes` showed 31 `Modified` per frame on Le Mans and
+52–63 on Milan, and 0.01 on Haruna. `main_mesh_source` named them: the route cloth flags'
+batch meshes (`cloth/gg_flags_01_*_front-0/back-1`, `cloth/flags_01_*`), each written with
+`Assets::get_mut` once per flag and side each frame (`route_cloth_cache/prepared.rs` `write`).
+
+### Fix: cloth poses streamed (`mesh_stream::edit_span`) [V]
+
+`mesh_stream::edit_span` edits a vertex span of a mesh with `get_mut_untracked` and queues only
+that span's packed bytes over the mesh's GPU allocation (the F392/F854 stream), with the batch's
+sort centre, so the asset sends no change event. The cloth write uses it for both sides; the
+entity `Aabb` is still set from the batch bounds. Without the stream resource or for a mesh that
+is not uploaded it falls back to `get_mut`. `GRID_CLOTH_STREAM=0` restores the old write for
+comparisons.
+
+A/B, one exe (54d76526a192), `GRID_CLOTH_STREAM` 0 and 1 alternated off, on, on, off per track,
+Le Mans and Milan 5000 ticks, Haruna 3000, same settings as above (`local/mainsys/r-coff-*`,
+`r-con-*`, `local/mainsys/cmp.py coff con`):
+
+| | Le Mans off | Le Mans on | Milan off | Milan on | Haruna off | Haruna on |
+|---|---|---|---|---|---|---|
+| `main_ms` | 13.19 / 13.38 | 12.55 / 12.50 | 11.82 / 11.91 | 10.98 / 11.08 | 6.21 / 7.04 | 7.29 / 7.46 |
+| PostUpdate | 6.30 / 6.43 | 5.59 / 5.59 | 5.18 / 5.10 | 4.55 / 4.55 | 3.39 / 3.78 | 3.93 / 4.01 |
+| mesh `Modified` per frame | 23.9 / 23.5 | 14.9 / 14.6 | 29.6 / 30.2 | 11.1 / 12.4 | 0.01 | 0.01 |
+| `mark_3d_meshes` | 0.55 | 0.20 | 0.33 | 0.00 | 0.00 | 0.00 |
+| specialization checks, summed | 5.10 / 5.45 | 3.77 / 4.10 | 4.38 / 4.36 | 3.98 / 3.81 | 2.62 / 3.08 | 3.07 / 3.33 |
+
+- Le Mans −0.76 ms (−5.7%), Milan −0.84 ms (−7.1%), both over the ~3% noise and consistent in
+  both pairs. The saving is in PostUpdate; the simulation schedule is unchanged.
+- Haruna has no flags and its event count is unchanged. Its runs drifted up over time (another
+  session's build held the build lock for 386 s of the 19-minute A/B), so its +0.75 ms is drift,
+  not the change: the off runs alone differ by 0.83 ms.
+- The remaining events come in bursts, not every frame: opponents' dented parts in the opening
+  laps (60–80 per frame in one window, 0–2 in most) and Le Mans' `wheel_debris_mud_grass`
+  particle mesh (backlog rows below). Haruna shows that the specialization checks cost about
+  2.6–3.3 ms of thread time even with no mesh events at all (material-side `Changed`/
+  `AssetChanged` filters; bevy_pbr, half A's crate).

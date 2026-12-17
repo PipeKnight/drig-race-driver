@@ -159,6 +159,7 @@ mod gpu_dred;
 mod gpu_loss;
 mod gpu_recovery;
 mod fixed_ticks;
+mod main_systems;
 mod frame_split;
 mod mesh_upload_probe;
 #[cfg(feature = "profile")]

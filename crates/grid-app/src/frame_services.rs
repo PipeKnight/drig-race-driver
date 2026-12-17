@@ -24,6 +24,9 @@ pub(crate) fn install_frame_services(
     }
     frame_split::install(app);
     fixed_ticks::install(app, |world| world.get_resource::<Driving>().map(|d| d.runtime.ticks), BUILD_REVISION);
+    if main_systems::enabled() {
+        main_systems::install(app, BUILD_REVISION);
+    }
     mesh_upload_probe::install(app);
     mesh_stream::install(app);
     shadow_cull::install(app);

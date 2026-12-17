@@ -20,8 +20,8 @@
 //! - `perf_timing` (`GRID_PERF_TIMING`): the run's worst tick the same way.
 //!
 //! Systems are named by their index in the schedule: release builds have no
-//! system names (Bevy's `debug` feature, which only `--features profile`
-//! enables). Every record prints the build revision, and the start line
+//! system names (Bevy's `debug` feature, which only `--features names` or
+//! `profile` enable). Every record prints the build revision, and the start line
 //! prints the system count of each schedule. A profile build of the same
 //! revision run with `GRID_FIXED_TICK_NAMES=1` prints the index to name table
 //! and exits; matching counts confirm the table applies.
@@ -112,7 +112,7 @@ impl Wrapped {
     fn name_lines(&self, revision: &str, available: bool) -> Vec<String> {
         if !available {
             return vec![
-                "fixed_tick_name unavailable: build with --features profile (Bevy debug names)"
+                "fixed_tick_name unavailable: build with --features names (Bevy debug names)"
                     .into(),
             ];
         }
@@ -692,6 +692,6 @@ mod tests {
         // Without: one line saying how to get them.
         let lines = wrapped.name_lines("r2", false);
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].contains("--features profile"), "{lines:?}");
+        assert!(lines[0].contains("--features names"), "{lines:?}");
     }
 }
