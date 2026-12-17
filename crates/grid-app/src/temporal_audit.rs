@@ -231,7 +231,9 @@ fn snapshot(
     mut previous: Local<Option<Mat4>>,
 ) {
     let Some(driving) = driving else { return };
-    let pose = Mat4::from_cols_array(&driving.runtime.pose());
+    // Motion vectors span rendered frames. Use the same model frame as
+    // drive_present, including chassis motion and between-tick interpolation.
+    let Some(pose) = driving.shown_pose(0) else { return };
     *current = Snapshot {
         frame: frame.0,
         tick: driving.runtime.ticks,

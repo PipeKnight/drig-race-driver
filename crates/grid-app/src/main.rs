@@ -2281,6 +2281,9 @@ fn scene_app(
         &mut night_preparation,
         track_light_mode,
     )?;
+    if !headless {
+        cockpit::ownership::install(&mut app)?;
+    }
     if drive && !collision && !headless {
         if let Err(error) = cockpit::surface::install(&mut app, &root, &route) {
             eprintln!("cockpit_surface lighting unavailable: {error}");

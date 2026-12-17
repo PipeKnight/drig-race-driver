@@ -1444,13 +1444,10 @@ type PartQuery<'w, 's> = Query<
     (
         &'static crate::MovingPart,
         &'static mut Transform,
-        Option<&'static crate::DeformingPart>,
-        &'static Mesh3d,
-        &'static mut Aabb,
         Entity,
         Option<&'static crate::Caliper>,
     ),
-    (Without<crate::OpponentPart>, Without<crate::ViewerCamera>),
+    (With<Mesh3d>, Without<crate::OpponentPart>, Without<crate::ViewerCamera>),
 >;
 type OpponentQuery<'w, 's> = Query<
     'w,
@@ -1511,7 +1508,7 @@ pub fn present(
     mut commands: Commands,
     mut replay: ResMut<Replay>,
     driving: Res<crate::Driving>,
-    mut parts: PartQuery,
+    (mut parts, mut deforming): (PartQuery, crate::PlayerDentMeshes),
     mut opponents: OpponentQuery,
     mut intact: Query<(&crate::dynamic_props::IntactProp, &mut Visibility), Without<crate::dynamic_props::PropPiece>>,
     mut pieces: Query<
@@ -1625,7 +1622,7 @@ pub fn present(
     let live_pose = |car: usize| driving.shown_pose(car);
     if let (Some(car), Some(live)) = (shown.cars.first(), live_pose(0)) {
         let pose = car.pose.to_mat4();
-        for (part, mut transform, .., entity, caliper) in &mut parts {
+        for (part, mut transform, entity, caliper) in &mut parts {
             let world = damage.as_ref().is_some_and(|d| d.placed_in_world(entity));
             if let Some(t) = part_transform(pose, live, &transform, part.rest, (part.wheel, caliper), part.lost_with_wheel, car, world) {
                 *transform = t;
@@ -1657,9 +1654,8 @@ pub fn present(
             live.with_current(&recorded.nodes, recorded.active).ok()
         };
         if let Some(f) = field(0) {
-            for (_, _, source, handle, mut bounds, ..) in &mut parts {
-                if let Some(source) = source
-                    && let Ok(mesh) = crate::body_damage::project(&source.source, source.raw_bind, &f)
+            for (source, handle, mut bounds, ..) in &mut deforming {
+                if let Ok(mesh) = crate::body_damage::project(&source.source, source.raw_bind, &f)
                     && let Some(next) = mesh.compute_aabb()
                     && let Some(mut target) = meshes.get_mut(&handle.0)
                 {

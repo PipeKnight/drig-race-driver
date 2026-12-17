@@ -136,6 +136,8 @@ pub(crate) struct Body {
     specular: Handle<Image>,
     #[texture(106, visibility(fragment))]
     tint_mask: Handle<Image>,
+    #[texture(109, sample_type = "depth", visibility(fragment))]
+    shell_depth: Handle<Image>,
 }
 
 pub(crate) type Material = ExtendedMaterial<StandardMaterial, Body>;
@@ -249,6 +251,7 @@ pub(crate) fn prepare(
             normal,
             specular,
             tint_mask,
+            shell_depth: crate::cockpit::ownership::SHELL_DEPTH,
         },
     }))
 }

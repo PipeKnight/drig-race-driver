@@ -244,7 +244,7 @@ impl Cache {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::{asset::RenderAssetUsages, camera::primitives::MeshAabb};
     use grid_world::vehicle_publication::VEHICLE_WORDS;
@@ -253,7 +253,7 @@ mod tests {
 
     /// A field over a 4 x 3 x 3 lattice of spacing 0.5 from (-1, -1, -1):
     /// rest nodes on the grid, current ones moved by `moved`.
-    fn field(moved: &[[f32; 3]], active: bool) -> Field {
+    pub(crate) fn field(moved: &[[f32; 3]], active: bool) -> Field {
         let mut owner = vec![0u32; VEHICLE_WORDS];
         for (i, d) in DIMS.into_iter().enumerate() {
             owner[0xc714 / 4 + i] = d as u32;

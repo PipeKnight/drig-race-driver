@@ -155,7 +155,7 @@ mod tests {
         let passes = MappedPasses::read(&pack).unwrap();
         let model = crate::CarModel::new("lac").unwrap();
         for lod in ["LOD0_", "LOD1_"] {
-            let (high, metadata) = crate::scene_load::load_field_car(&root, &model, lod, None).unwrap();
+            let (high, metadata) = crate::scene_load::load_field_car(&root, &model, lod, None, true).unwrap();
             let bindings = high.bindings.into_iter()
                 .map(|(key, value)| (format!("car1/{key}"), value)).collect();
             let mut low = crate::low_lod(&root, &model, bevy::prelude::Mat4::IDENTITY, "car1/", &bindings);

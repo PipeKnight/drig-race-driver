@@ -202,6 +202,15 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
+| [F1547](log/F1547.md) | 2026-12-15 | Test coincident surfaces during covered chase warmup |
+| [F1546](log/F1546.md) | 2026-12-14 | Separate cockpit side highlights from Charger reference changes |
+| [F1545](log/F1545.md) | 2026-12-16 | Reconcile cockpit geometry with the checkout build cap |
+| [F1544](log/F1544.md) | 2026-12-10 | Rasterize opaque interior ownership for the wide cockpit |
+| [F1543](log/F1543.md) | 2026-12-15 | Locate the first chase bloom divergence during covered warmup |
+| [F1542](log/F1542.md) | 2026-12-17 | Join Jarama group states to two presented uploads and retain the startup wind mismatch |
+| [F1541](log/F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
+| [F1540](log/F1540.md) | 2026-12-14 | Check cockpit 10 against six matched camera views |
 | [F1539](log/F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
 | [F1538](log/F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
 | [F1537](log/F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
@@ -253,15 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1491](log/F1491.md) | 2026-12-16 | Order shadow proxies before advancing warmup |
 | [F1490](log/F1490.md) | 2026-12-16 | Preserve per-material night emission, damaged frames and livery identity |
 | [F1489](log/F1489.md) | 2026-12-14 | Distinguish Lacetti colour pose from motion history |
-| [F1488](log/F1488.md) | 2026-12-15 | Compare Lacetti commands and measured acceleration at tick 323 |
-| [F1487](log/F1487.md) | 2026-12-16 | Retire approved idle disk caches and verify cold capture readiness |
-| [F1486](log/F1486.md) | 2026-12-16 | Account for C drive use with a whole-volume survey |
-| [F1485](log/F1485.md) | 2026-12-16 | Mac v0.1.3 low FPS row and twitch test conditions |
-| [F1484](log/F1484.md) | 2026-12-15 | PC Settings hub with Display page |
-| [F1483](log/F1483.md) | 2026-12-16 | Row 290 reopened: opponent twitch seen on macOS v0.1.3 |
-| [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
-| [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
-| [F1480](log/F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

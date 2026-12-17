@@ -70,6 +70,8 @@ struct View {
     color_grading: ColorGrading,
     mip_bias: f32,
     frame_count: u32,
+    shader_flags: u32,
+    local_clip_from_relative_world: mat4x4<f32>,
 };
 
 /// World space:

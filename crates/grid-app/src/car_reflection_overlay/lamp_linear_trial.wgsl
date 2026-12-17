@@ -38,21 +38,7 @@ struct Parameters {
 
 #ifdef BINDLESS
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube}
-struct Indices {
-    parameters: u32,
-    cube: u32,
-    cube_sampler: u32,
-    packed: u32,
-    packed_sampler: u32,
-    normal: u32,
-    normal_sampler: u32,
-    packed_cube: u32,
-    packed_cube_sampler: u32,
-    packed_validity: u32,
-    shared_light: u32,
-    vehicle_display: u32,
-}
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<storage> lamp_indices: array<Indices>;
+#import grid::cockpit_ownership::lamp_indices
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage> lamp_parameters: array<Parameters>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(50) var<uniform> lamp_parameters: Parameters;
@@ -67,6 +53,7 @@ struct Indices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(59) var packed_validity: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(60) var lamp_shared_light: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(61) var vehicle_display: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(63) var cabin_depth: texture_2d<f32>;
 #endif
 
 #ifdef GRID_LINEAR_LAMP_COVER
@@ -198,6 +185,52 @@ fn integer_phase(value: vec3f, reciprocal_w: f32, shifted_w: f32) -> vec3f {
 }
 
 #ifdef GRID_CABIN_BASIC
+#ifdef GRID_COCKPIT_PRIORITY
+#import grid::cockpit_ownership::head_cam_ownership
+
+// Unlike the separate cockpit meshes, this surface is also in the caster
+// set. Compare the receiver plane at the texel centre, not the fragment's
+// depth at a different lateral position. Work in metres relative to the eye.
+fn cabin_exposed(world: vec3f, face: vec3f, index: u32) -> bool {
+    let m = view.local_clip_from_relative_world;
+    let p = world - view.world_position;
+    let clip = m * vec4f(p, 1.0);
+    if clip.w == 0.0 || any(abs(clip.xy) >= vec2f(1.0)) || clip.z <= 0.0 || clip.z >= 1.0 {
+        return false;
+    }
+#ifdef BINDLESS
+    let extent = textureDimensions(bindless_textures_2d[index]);
+#else
+    let extent = textureDimensions(cabin_depth);
+#endif
+    if any(extent <= vec2u(1)) {
+        return false;
+    }
+    let pixel = (clip.xy * vec2f(0.5, -0.5) + 0.5) * vec2f(extent);
+    let at = vec2i(floor(pixel));
+#ifdef BINDLESS
+    let packed = pack4x8unorm(textureLoad(bindless_textures_2d[index], at, 0));
+#else
+    let packed = pack4x8unorm(textureLoad(cabin_depth, at, 0));
+#endif
+    if packed == 0xffffffffu {
+        return false;
+    }
+    let basis = transpose(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz));
+    let eye_facing = face * sign(dot(face, -p));
+    if dot(eye_facing, basis[2]) <= 0.0 {
+        return false;
+    }
+    let centre = (vec2f(at) + 0.5 - pixel) * vec2f(2.0, -2.0) / vec2f(extent);
+    let delta = vec3f(centre, bitcast<f32>(packed) - clip.z);
+    let world_delta = basis[0] * (delta.x / dot(basis[0], basis[0]))
+        + basis[1] * (delta.y / dot(basis[1], basis[1]))
+        + basis[2] * (delta.z / dot(basis[2], basis[2]));
+    let span = max(max(2.0 / length(basis[0]), 2.0 / length(basis[1])), 1.0 / length(basis[2]));
+    let roundoff = 1.1920929e-7 * (abs(world) + abs(view.world_position) + vec3f(span));
+    return packed == 0u || dot(eye_facing, world_delta) <= dot(abs(eye_facing), roundoff);
+}
+#endif
 #ifdef GRID_DAY_SHADOW_MASK
 @group(0) @binding(39) var day_shadow_mask: texture_2d<f32>;
 #endif
@@ -220,6 +253,9 @@ fn cabin_visibility(in: VertexOutput) -> f32 {
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) front: bool,
+#ifdef GRID_COCKPIT_MSAA
+    @builtin(sample_index) sample: u32,
+#endif
 #ifdef GRID_LAMP_SAVED_BASIS
     @location(10) @interpolate(perspective, centroid) saved_tangent: vec3f,
     @location(11) @interpolate(perspective, centroid) saved_binormal: vec3f,
@@ -267,11 +303,43 @@ fn fragment(
 #endif
 #endif
     let texel = pbr_input_from_standard_material(diffuse_input, front).material.base_color;
+#ifdef GRID_COCKPIT_PRIORITY
+    // Depth is affine in NDC. Pull its plane back to world space
+    // without differencing two nearly equal world positions. Helper
+    // lanes must evaluate these derivatives before the ownership discard.
+    let viewport = view.main_pass_viewport;
+    let uv = (in.position.xy - viewport.xy) / viewport.zw;
+    let ndc = (uv - 0.5) * vec2f(2.0, -2.0);
+    let slope = vec2f(dpdxFine(in.position.z), -dpdyFine(in.position.z)) * (0.5 * viewport.zw);
+    let clip_plane = vec4f(-slope, 1.0, dot(slope, ndc) - in.position.z);
+    let plane = (transpose(view.clip_from_world) * clip_plane).xyz;
+#ifndef GRID_COCKPIT_MSAA
+    let sample = 0u;
+#endif
+    let ownership = head_cam_ownership(vec2u(in.position.xy), in.instance_index, sample);
+    if ownership == 2u {
+        discard;
+    }
+#endif
     let visibility = cabin_visibility(in);
     // fp_basic keeps the perspective-interpolated normal's length.
     let normal = in.world_normal;
-    let sun = k.light.sun.rgb;
     let n_dot_l = dot(normal, k.light.direction.xyz);
+    var sun = k.light.sun.rgb;
+#ifdef GRID_COCKPIT_PRIORITY
+    if ownership == 1u {
+#ifdef BINDLESS
+        let depth_index = ix.cabin_depth;
+#else
+        let depth_index = 0u;
+#endif
+        // Keep the normal Day term for exposed surfaces; the body may
+        // additionally block direct light and glints, never the fill.
+        if n_dot_l <= 0.0 || !cabin_exposed(in.world_position.xyz, plane, depth_index) {
+            sun = vec3f(0.0);
+        }
+    }
+#endif
     let incident = sun * saturate(n_dot_l) * mix(1.0, visibility, k.light.sun.w)
         + 0.5 * (1.0 - n_dot_l) * k.light.back.rgb + k.light.ambient.rgb;
     let ray = in.world_position.xyz - view.world_position.xyz;

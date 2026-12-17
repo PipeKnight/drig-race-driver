@@ -607,6 +607,14 @@ impl ColorGrading {
 #[derive(Default, Resource, Debug)]
 pub struct RenderShadowLodOrigin(pub Vec3);
 
+/// Application-controlled flags published for an individual render view.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct ViewShaderFlags(pub u32);
+
+/// Optional local light projection, taking positions relative to this view's eye.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ViewLocalProjection(pub Mat4);
+
 #[derive(Clone, ShaderType)]
 pub struct ViewUniform {
     pub clip_from_world: Mat4,
@@ -666,6 +674,8 @@ pub struct ViewUniform {
     pub color_grading: ColorGradingUniform,
     pub mip_bias: f32,
     pub frame_count: u32,
+    pub shader_flags: u32,
+    pub local_clip_from_relative_world: Mat4,
 }
 
 #[derive(Resource)]
@@ -1008,6 +1018,8 @@ pub fn prepare_view_uniforms(
         Option<&TemporalJitter>,
         Option<&MipBias>,
         Option<&MainPassResolutionOverride>,
+        Option<&ViewShaderFlags>,
+        Option<&ViewLocalProjection>,
     )>,
     frame_count: Res<FrameCount>,
     shadow_lod_origin: Option<Res<RenderShadowLodOrigin>>,
@@ -1029,6 +1041,8 @@ pub fn prepare_view_uniforms(
         temporal_jitter,
         mip_bias,
         resolution_override,
+        shader_flags,
+        local_projection,
     ) in &views
     {
         let viewport = extracted_view.viewport.as_vec4();
@@ -1091,7 +1105,7 @@ pub fn prepare_view_uniforms(
                         .auxiliary_entity
                         .entity(),
                 ) {
-                    Ok((_, _, camera_view, _, _, _, _)) => {
+                    Ok((_, _, camera_view, ..)) => {
                         camera_view.world_from_view.translation()
                     }
                     Err(_) => shadow_lod_origin.0,
@@ -1119,6 +1133,8 @@ pub fn prepare_view_uniforms(
                 color_grading: extracted_view.color_grading.clone().into(),
                 mip_bias: mip_bias.unwrap_or(&MipBias(0.0)).0,
                 frame_count: frame_count.0,
+                shader_flags: shader_flags.map_or(0, |flags| flags.0),
+                local_clip_from_relative_world: local_projection.map_or(Mat4::ZERO, |p| p.0),
             }),
         };
 

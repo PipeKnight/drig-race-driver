@@ -178,11 +178,12 @@ pub(crate) fn load_field_car(
     model: &CarModel,
     lod: &str,
     livery: Option<&str>,
+    player: bool,
 ) -> Result<(Car, FieldMetadata), Box<dyn std::error::Error>> {
     let mut metadata = FieldMetadata::default();
     let normal = model.livery(0);
     let car = read_package(
-        root, (model, livery.unwrap_or(&normal)), lod, false, false, &model.file("_highLOD.pssg"), Some(&mut metadata),
+        root, (model, livery.unwrap_or(&normal)), lod, false, false, &model.file("_highLOD.pssg"), Some((&mut metadata, player)),
     )?;
     Ok((car, metadata))
 }
@@ -194,7 +195,7 @@ fn read_package(
     track: bool,
     include_batches: bool,
     mesh_path: &str,
-    field: Option<&mut FieldMetadata>,
+    field: Option<(&mut FieldMetadata, bool)>,
 ) -> Result<Car, Box<dyn std::error::Error>> {
     let bytes = read(&root.join(mesh_path))?;
     let tree = pssg::read_tree(&bytes)?;
@@ -204,10 +205,21 @@ fn read_package(
     } else {
         scene::read_draws(&tree, &sources, lod.as_bytes())?
     };
-    let frames = if field.is_some() {
-        planar_frames::Candidates::read(&tree)
+    let no_frames = planar_frames::Candidates::default();
+    let frames = if let Some((field, player)) = field {
+        field.frames = planar_frames::Candidates::read(&tree);
+        field.bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
+        field.bounds.ao = ground_ao::fade::render_bounds(&tree, lod.as_bytes());
+        if player && shadow_layout::enabled() {
+            field.bounds.shadow_sections = cockpit::focus_lod::Prepared::read(&tree, &sources, lod.as_bytes(), &draws)
+                .unwrap_or_else(|error| {
+                    eprintln!("cockpit shadow sections unavailable package={mesh_path}: {error}");
+                    Default::default()
+                });
+        }
+        &field.frames
     } else {
-        Default::default()
+        &no_frames
     };
     let lamp_sections = if track { Ok(Vec::new()) } else {
         lamp_sections::read(&tree, &sources, &draws, lod.as_bytes())
@@ -477,11 +489,6 @@ fn read_package(
                     .insert(String::from_utf8(shader.shader.to_vec())?, controls);
             }
         }
-    }
-    if let Some(field) = field {
-        field.frames = frames;
-        field.bounds = shadow_layout::ExteriorBounds::read(&tree, mesh_path);
-        field.bounds.ao = ground_ao::fade::render_bounds(&tree, lod.as_bytes());
     }
     Ok(car)
 }

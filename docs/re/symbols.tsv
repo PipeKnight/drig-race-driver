@@ -3223,12 +3223,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008F56C0	CarRenderLampRequestSet	func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md	G377	[D]		write supplied byte to context+32B0
 0x008F5700	vehicle_component_part_first_present	func	not ported	docs/TRACK_ENVIRONMENT.md	G356	[D]		First non-null among eight slots for exact part code; canonical LOD0 ordering not proved.
 0x008F5C50	vehicle_first_loaded_lod_root	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture	G428	[D]		Selects the first non-null root from eight slots at +0xF0; used for the screen AO fade bounds.
+0x008F5C80	vehicle_lod_resource_at_bounded_slot	func	not ported	docs/CAR_LOD.md		[D]		Returns the resource from model +0x3918 for a logical slot within the real min/max LOD range.
 0x008F7480	set_model_lod	func	crates/grid-app/src/player_view_visibility.rs:2 grid-app::player_view_visibility	docs/CAR_LOD.md:67 ; docs/CAMERA_VIEWS.md:467	F708 G240	[O]	set_lod	Original stable policy: 607BC0 -> 99C2F0 -> 9CB0B0 -> 8F7480 -> 8F4F30.
 0x008F87C0	CarSemanticLodNodesPopulate	func	not ported		G376	[D]		Actual source root:8F87C0 populates semantic×LOD cells by exact names; existing CAR_LOD900560 grouping/minmax plus BA1280 prepend establishes topology. Adapt...
 0x008F8E70	car_window_table_init	func	not ported	docs/COCKPIT.md		[D]		fills the window table from DAT_00D0D258 = parts 0x4E..0x53 (window b, bl, br, f, fl, fr), state 3 each
 0x008FA030		func	not ported	docs/COCKPIT.md:395		[V]		That node comes from `cars/<stem>/<stem>_anim_dummies.pssg`, cloned into each car LOD root (0x8FA030). It is the identity in all 43 files [V].
 0x008FC9F0		func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md:89	G190			8FC9F0 tests both lamp group names before binding the exact TDiffuseCrackMap key.903260 supplies VDParts/VDPartsState to observed pod and other selected grou...
 0x008FCF50	wheel_spin_nodes	func	crates/grid-app/src/driving_state.rs grid-app::driving_state::wheel_motion	docs/WHEEL_DETACHMENT.md	F1401	[I]		9FA6E0 attached branch: (spin, disc, wheel, tyre, car+0x1CD0) poses the spinning wheel set; +0x1CD0 possibly a wheel renderer
+0x008FDB50	vehicle_set_post_depth_clear_components	func	not ported	docs/SUN_SHADOWS.md#focus-car-lists-for-cascade-0		[D]		Copies at most six active cockpit component IDs into model+0x39D8, then publishes count at +0x39F0; rejects overflow.
 0x008FF0A0		func	not ported	docs/CAR_LOD.md:22 ; docs/TRACK_LOD.md:54		[O]		not a function entry in the master analysis; `LOD%d_` string 0xD0DE88 belongs to the car loaders 0x8FF0A0/0x900560, docs/CAR_LOD.md.)
 0x008FF1E0		func	crates/grid-formats/src/scene.rs:63 grid-formats::scene::read_authored_bounds					Bake node-local boxes through their hierarchy (0xBA0FF0, 0x8FF1E0,
 0x008FFF30		func	crates/grid-formats/src/scene.rs:64 grid-formats::scene::read_authored_bounds					0x8FFF30). Geometry and LOD draw selection play no part in this traversal.
@@ -5037,7 +5039,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00B686E0	write_cloth_pin_target	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1147		[D]		group +0x1C. The known pin writer 0xB686E0 stores the supplied vector at
 0x00B692B0		func	not ported	docs/BODY_SLEEPING.md:261				B692B0 creates bodies and sleeps them immediately; owner unidentified.
 0x00B6A8B0	update_cloth_particle_vector	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1149		[D]		is passed to worker 0xB6A8B0 and its siblings. The worker indexes the same
+0x00B6B0D0	limit_cloth_link_extension	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md		[D]		Buckets active links and marks corrected endpoints at scratch +0xC0.
+0x00B6B4A0	recompute_corrected_cloth_velocity	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md		[D]		Above 0.01 s, flagged particles use RCPPS and a residual correction to the partial quotient.
+0x00B6DD10	finish_cloth_particle_types	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md		[D]		Post-solve paths gated by solver flags and particle +0x5F low nibble.
 0x00B6DFC0	run_cloth_solver_kernel	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1148		[D]		particle +0x20. In the solver kernel 0xB6DFC0 a binary32 input at [EBP+8]
+0x00B6E550	run_cloth_job	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md		[D]		Mode 8 visits the solver list, calling the kernel for each substep with job +0x3C delta.
+0x00B6E66B	cloth_job_kernel_return	label	not ported	docs/CROWD_ANIMATION_RESEARCH.md		[D]		After the mode-8 kernel call and before the substep count check.
 0x00B70000		func	not ported	docs/PHYSICAL_CONTACT_HANDOFF.md:62 ; docs/PHYSICAL_SCHEDULING.md:46	F152			not a function entry in the master analysis; The wrapper now requires the script's completion marker and absence of `REPORT SCRIPT ERROR`, retaining logs and partial evidence on failure. An optional fun...
 0x00B70870		func	not ported	docs/INDEX.md:319				[re/objdiff_pilot/neon/n36_movement_schema.cpp](re/objdiff_pilot/neon/n36_movement_schema.cpp) n36_movement_schema.cpp — 0xB73910: builds the description of ...
 0x00B722D0	raw_table_field_layout	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1016		[A]		parsing a pose operator. Source constructor0x00B72470 ->0x00B722D0 builds the packed
@@ -5155,6 +5162,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00B90000		label	not ported	docs/PHYSICAL_SCHEDULING.md:45				inside 0x00B8FF10; `physical-virtual-slot-20261010.log`: B00000–B90000 displacement survey exceeded its 2,048-result limit and was correctly rejected; partial output is not com...
 0x00B95CC0		func	not ported	docs/FRAME_STEPPING.md:64	F543			not a function entry in the master analysis; QPC and GetTickCount wrappers: `B95CC0` (seconds since start, no direct callers) and `A6BBF0`
 0x00B9ADE0	pssg_initialize_interleaved_stream_layout	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:772	G361	[A]		The shared initializer `0x00B9ADE0` computes each stream's byte size from the
+0x00B9C9A0	partition_draw_list_by_required_flags	func	not ported	docs/SUN_SHADOWS.md		[D]		Partitions linked draw entries by two masks on their descriptors at +0x60 and +0x64; the cascade-0 caster path uses it to form two focus-car layers.
 0x00B9CC90	ShaderMaterialSortStateRefresh	func	not ported	docs/LAMP_REFLECTOR_RESEARCH.md:168		[D]		0xB9CC90 refreshes packed material state/sorting identity. The visitor ignores
 0x00B9CFA0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:527				not a function entry in the master analysis; | Shader-instance group reference | Registration names SHADERINSTANCE/type `0xF5F298`; schema maps `shaderGroup` to `0xF5F294`; reader at `0xB9CFA0` links it...
 0x00B9D430	pssg_resolve_shader_group_reference	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:527		[D]		| Shader-instance group reference | Registration names SHADERINSTANCE/type `0xF5F298`; schema maps `shaderGroup` to `0xF5F294`; reader at `0xB9CFA0` links it...
@@ -5774,6 +5782,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00D14D78	car_window_glass_dust_binding	global	not ported	docs/CAR_REFLECTIONS.md	F1314	[V]		General-bank _glass_m1. to TDustMap for Window Glass.
 0x00D14D84	car_grills_glass_dust_binding	global	not ported	docs/CAR_REFLECTIONS.md	F1314	[V]		General-bank _glass_m1. to TDustMap for Grills Glass.
 0x00D14E20	tyre_wheel_texture_bindings	global	not ported	docs/TREAD_NORMAL_DETAIL.md:65	F1166	[V]		The installed executable's texture-binding table at `0x00D14E20`
+0x00D14E68	cockpit_post_depth_clear_component_ids	global	not ported	docs/SUN_SHADOWS.md#focus-car-lists-for-cascade-0		[D]		Six component IDs from the active_nodes partition: 0x19, 0x18, 0x1A–0x1D, front doors, fixed front doors and front door sills.
 0x00D14F70	mud_recordable_vtable	vtable	not ported	docs/REPLAY.md:80		[D]		Secondary interface on the mud task at +4; no-op frame write and read, zero-returning apply.
 0x00D15028	CURVE_SCALE	global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.
 0x00D1502C		global	crates/grid-world/src/reset_lines.rs:84 grid-world::reset_lines::CURVE_SCALE	docs/RESET_AND_RESPAWN_RESEARCH.md:224		[V]		0xD15028 / 0xD1502C: torque-curve index scale and its top speed.

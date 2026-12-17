@@ -608,6 +608,11 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
             part.mesh
         );
     }
+    let mut recording = replay::Replay::new(
+        replay::stream::Stream::new(replay::stream::Limits::default(), None),
+        None,
+    );
+    recording.record(0, &[&runtime], None, |_, _| None, |_| Vec::new(), &mut Vec::new());
     let mut damaged = false;
     for _ in 0..600 {
         runtime
@@ -638,15 +643,17 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
         assert_eq!(runtime.state.car.owner.vehicle, before);
     }
     assert!(damaged);
+    recording.record(0, &[&runtime], None, |_, _| None, |_| Vec::new(), &mut Vec::new());
     let before = runtime.state.car.owner.vehicle.clone();
     let field = grid_tools::body_deformation::Field::read(&before).unwrap();
     let mut changed = 0;
+    let mut changed_part = None;
     for part in &selected {
         let mesh = body_damage::project(&part.mesh, part.matrices[0], &field).unwrap();
-        changed += usize::from(
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                != part.mesh.attribute(Mesh::ATTRIBUTE_POSITION),
-        );
+        if mesh.attribute(Mesh::ATTRIBUTE_POSITION) != part.mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            changed += 1;
+            changed_part.get_or_insert_with(|| (*part, mesh.clone()));
+        }
         assert_eq!(mesh.indices(), part.mesh.indices());
         assert_eq!(
             mesh.attribute(Mesh::ATTRIBUTE_UV_0),
@@ -717,7 +724,41 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
                 .id(),
         );
     }
+    // A shadow child owns a mesh but inherits its transform, so has no
+    // MovingPart. It must see the same field changes and reset as its parent.
+    let (part, dented) = changed_part.unwrap();
+    let child_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(part.mesh.clone());
+    let child = app.world_mut().spawn((
+        ChildOf(ids[0]),
+        cockpit::focus_lod::ComponentCaster,
+        car_batch::shadow_layer(),
+        Transform::IDENTITY,
+        Mesh3d(child_mesh.clone()),
+        part.mesh.compute_aabb().unwrap(),
+        DeformingPart {
+            source: part.mesh.clone(),
+            raw_bind: part.matrices[0],
+            dents: Default::default(),
+        },
+    )).id();
+    let check_child = |app: &App, expected: &Mesh| {
+        let drawn = app.world().resource::<Assets<Mesh>>().get(&child_mesh).unwrap();
+        assert!(body_damage::same_shape(drawn, expected));
+        let actual = app.world().get::<bevy::camera::primitives::Aabb>(child).unwrap();
+        let bounds = expected.compute_aabb().unwrap();
+        assert_eq!((actual.center, actual.half_extents), (bounds.center, bounds.half_extents));
+        assert_eq!(app.world().get::<ChildOf>(child).unwrap().parent(), ids[0]);
+        assert!(app.world().get::<MovingPart>(child).is_none());
+    };
+    let check_parent = |app: &App, expected: &Mesh| {
+        let drawn = app.world().resource::<Assets<Mesh>>().get(&entries[0].0).unwrap();
+        assert!(body_damage::same_shape(drawn, expected));
+        let bounds = expected.compute_aabb().unwrap();
+        let actual = app.world().get::<bevy::camera::primitives::Aabb>(ids[0]).unwrap();
+        assert_eq!((actual.center, actual.half_extents), (bounds.center, bounds.half_extents));
+    };
     app.update();
+    check_child(&app, &part.mesh);
     // A refused projection keeps the previous meshes and never pauses
     // physics (S3); the refused field is not projected again.
     assert!(app.world().resource::<Driving>().failure.is_none());
@@ -750,8 +791,34 @@ fn deformation_wheel_presentation_keeps_pivots_and_reset() {
     assert!(entries.iter().any(|(handle, source, _)| {
         app.world().resource::<Assets<Mesh>>().get(handle).unwrap() != source
     }));
+    check_child(&app, &dented);
+    let parent_dented = body_damage::project(&entries[0].1, entries[0].2, &field).unwrap();
+    check_parent(&app, &parent_dented);
     app.world_mut().resource_mut::<Driving>().runtime.reset();
     app.update();
+    check_child(&app, &part.mesh);
+    check_parent(&app, &entries[0].1);
+    let pristine = app.world().resource::<Driving>().runtime.state.car.owner.vehicle.clone();
+
+    // The live car is now pristine. The recorded crash must still deform
+    // the child, then Replay Exit must hand it back to live projection.
+    use bevy::ecs::system::RunSystemOnce;
+    assert!(recording.start(replay::Kind::Instant, replay::Origin::Race, false, &camera::Views::fallback()));
+    let shown = recording.snapshot(1).unwrap();
+    assert_eq!(shown.tick, 600);
+    recording.session.as_mut().unwrap().shown = Some(shown);
+    app.insert_resource(recording);
+    app.world_mut().run_system_once(replay::present).unwrap();
+    check_child(&app, &dented);
+    check_parent(&app, &parent_dented);
+    assert_eq!(app.world().resource::<Driving>().runtime.state.car.owner.vehicle, pristine);
+    assert_eq!(app.world_mut().resource_mut::<replay::Replay>().finish(), Some(replay::Origin::Race));
+    app.world_mut().run_system_once(replay::present).unwrap();
+    assert!(app.world().resource::<DeformationPresentation>().0.is_none());
+    app.update();
+    check_child(&app, &part.mesh);
+    check_parent(&app, &entries[0].1);
+    assert_eq!(app.world().resource::<Driving>().runtime.state.car.owner.vehicle, pristine);
     for (handle, source, _) in &entries {
         assert_eq!(
             app.world().resource::<Assets<Mesh>>().get(handle).unwrap(),

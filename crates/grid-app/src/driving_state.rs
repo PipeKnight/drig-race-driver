@@ -490,6 +490,13 @@ pub(crate) struct DeformingPart {
     pub(crate) dents: body_damage::Dents,
 }
 
+/// Shadow-only children follow an existing moving joint, but their own
+/// topology needs the same player dent field in live driving and replays.
+pub(crate) type PlayerDentMeshes<'w, 's> = Query<'w, 's, (
+    &'static DeformingPart, &'static Mesh3d, &'static mut Aabb, Entity,
+    Option<&'static bevy::camera::visibility::RenderLayers>,
+), Without<OpponentPart>>;
+
 /// The deformation keys drive_present last projected: the player's, then
 /// each opponent's (cleared when a replay hands the meshes back).
 #[derive(Resource, Default)]

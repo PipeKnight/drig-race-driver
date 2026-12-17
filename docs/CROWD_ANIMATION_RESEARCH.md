@@ -1425,6 +1425,188 @@ A successful run with this observer alone cannot identify the
 cause of the case 46 crash. The next comparison needs the same
 graphics records with individually attributable CPU events.
 
+#### Jarama: group boundaries and the first moving upload
+
+Case 51 followed one BMW 320si / Jarama GP launch through four group
+returns and two successful race presentations. The camera test predicts
+both holds (distances 347.30 and 346.09 m) and both advances (102.02 m,
+cosine 0.9784). The consumed view matches its publication on every step.
+Position and velocity bytes at each return equal the next call's inputs.
+
+| Group step | Publication | Gate | Return | State | Wind at gate matches publication |
+|---|---:|---:|---:|---|---|
+| 1 | 1916 | 1924 | 1925 | Held | No |
+| 2 | 1929 | 1931 | 1932 | Held | Yes |
+| 3 | 1936 | 1942 | 1943 | Moving | Yes |
+| 4 | 1952 | 1958 | 1959 | Moving | Yes |
+
+The original all-step check **fails**. The first publication returned
+five nonzero wind offsets. At the first gate all five were zero, and
+the second publication started from those same zero bytes. The actor
+was first identified at 1922. The address of the wind object is the
+same throughout, but the intervening writer was not observed. Each
+following publication starts with the preceding gate's wind. Its
+wind delta equals the preceding group delta, not the current one.
+
+| Upload | IB unlock | VB unlock | Draws | Present | First 42 positions |
+|---|---:|---:|---|---:|---|
+| A | 1938 | 1940 | 1944–1947 | 1948 | Rest, `6e45e9bc…` |
+| B | 1954 | 1956 | 1960–1963 | 1964 | Step 3 output, `8b22c517…` |
+
+Both pairs use distinct buffers on device `0x0F85D540`. Their VB
+hashes start `50295621` and `af7e7584`; both IB hashes start `93b5ce2c`.
+The first moving group returns **after** upload A and **before** its
+draws. Its coordinates appear byte for byte in upload B. The next
+group also returns before B's draws. Using the last CPU return before
+the draw instead of the last one before the upload would misidentify
+both generations.
+
+Across the two uploads 294 positions and 84 normals change. Previous
+free vertices with current pins reproduce all 336 normals within
+3.77e−7 per component; using the integrated positions gives 0.33832.
+For the first actor, the observed **group** delta gives 37/39 and
+39/39 consistent free velocity triples. The preceding wind delta gives
+zero each time. This recording does not include job dispatch or solver
+entry and return. Neither the group delta nor the matching uploads
+establish a complete solver cycle.
+
+#### Jarama: velocity after the extension limit
+
+The two missed triples in step 3 are particles 6 and 41. The difference
+in reconstructed Y is one binary32 step in each case. The reference
+extension pass `0x00B6B0D0` marks corrected particles in scratch at
+`+0xC0` (stride `0xD0`). For a delta above 0.01 s, `0x00B6B4A0`
+recomputes their velocity from the final position and the position
+at scratch `+0xA0`. It stores the result at particle `+0x10`, stride
+`0x60`. The later `0x00B6DD10` has separate particle-type and solver
+flag checks; the recording does not establish which of those paths ran.
+
+The recomputation uses `a = RCPPS(dt)`, `p = a * (end - start)` and
+`v = p + (1 - a * dt) * p`, rounding after each operation. Using the
+measured table from `grid-world/src/sse_approx.rs` with the recorded
+group delta gives both missing triples exactly. Division, multiplying
+by the rounded inverse and multiplying by the unrefined seed each
+match neither. Refining the inverse before multiplying matches only 6.
+
+| Group step | Integration only | Correction only | Both | Neither |
+|---|---:|---:|---:|---:|
+| 3 | 15 | 2 | 22 | 0 |
+| 4 | 7 | 0 | 32 | 0 |
+
+Each comparison uses one operation sequence across all three components
+of a free particle. With the preceding wind delta all 39 triples fail
+on each step. The two rows establish consistency, not which individual
+correction flags were set. No kernel argument or flag was recorded.
+
+#### Jarama: dispatch without a worker record
+
+Case 52 added dispatch observation to the group-only control. Its
+first held gate was 1936. The last completed publication was 1948;
+the most recent successful matching IB and VB unlocks were 1950 and
+1952. Group 3 entered at 1953. Its gate at 1954 was open. At 1955
+the job passed the mode-8, single-substep and solver-list tests on
+the same thread. These are observations before the submission call
+returns. They establish the job selected for submission, not acceptance
+by the scheduler or execution by a particular worker.
+
+The static job runner `0x00B6E550` switches on job `+0x14`. In mode
+8 it walks the solver list from job `+0x0C` via solver `+0x2C`. It
+calls `0x00B6DFC0` for each substep, with the delta from job `+0x3C`
+and the count at `+0x30`. The return site `0x00B6E66B` is inside this
+loop. Case 52 did not record entry into the job runner. A different
+thread faulted with no reported role. No group-3 return or successful
+race Present was recorded. The failure occurred with both kernel
+observations disabled; this rules out a requirement for those two
+observations to reproduce a fault, not a particular cause.
+
+Case 53 retained the direct submission observation alone alongside
+the group and graphics control. Job-runner and kernel observations
+were absent. The first held gate was 1944. The last view and wind
+publication was 1956. The latest valid IB and pin-matching VB unlocks
+were 1958 and 1960. Group 3 entered at 1961, reached an open gate at
+1962 and matched a job at 1963. The last of four successful draws at
+1967 names those two unlocks. A successful race Present followed at
+1968, while group 3 was still active. The buffers were written before
+that group entered and cannot witness its result. The subsequent
+fault on a fourth thread has a different exception code from case 52.
+There is no full ledger or hash of either buffer in this run.
+
+#### Jarama: job execution and kernel return before a fault
+
+Case 54 observed the job runner rather than the queue call. The
+recorder's `dispatch` field now means runner entry. The first visits
+to the three worker sites were on thread 19040, before applying the
+actor checks. Those visits do not identify the target. For the
+selected solver the fault snapshot identifies thread 32932 for all
+three events: mode-8 job entry 1919, kernel entry 1920 and return to
+the job loop 1921. The job identities and call stamps agree. The
+group thread was 3576, with an open gate at 1918.
+
+The worker faulted with that return site as its last recorded
+observation. This does not identify the cause of the fault. The
+partial record retains event numbers but not the kernel argument
+or the CPU output arrays. Both observed buffer unlocks predate the
+group entry. No advancing group return or race Present was recorded.
+
+#### Jarama: one process from a fresh publication to the moving frame
+
+Case 55 records the first moving state from the scene update to the
+displayed buffers in **one process** (PID 38028, device `0x0F8D9100`).
+The worker observations use hardware breakpoints. The recorded
+`dispatch` is entry to the mode-8 job runner, not queue submission.
+Each advancing group has one matching job, kernel call and return for
+solver `0x3584C030`. The worker and group deltas agree bit for bit.
+The first two groups preserve all positions and velocities. Each
+following group consumes the preceding group's output bytes.
+
+| Step | View and wind publication | Gate | Runner / kernel / return | Group end | Distance | Decision |
+|---|---:|---:|---|---:|---:|---|
+| 1 | 1928 | 1936 | — | 1937 | 347.333 m | Held |
+| 2 | 1941 | 1943 | — | 1944 | 346.105 m | Held |
+| 3 | 1948 | 1954 | 1955 / 1956 / 1957 | 1958 | 55.463 m | Advance |
+| 4 | 1967 | 1973 | 1974 / 1975 / 1976 | 1977 | 55.467 m | Advance |
+
+All four camera decisions match the range and cone test. The full
+startup check **still fails**: publication 1928 returned five nonzero
+wind offsets before the actor was identified at 1934. Gate 1936 saw
+five zeros. As in case 51, the next publication began with zeros.
+The writer is unknown. The last three publications agree with their
+gates and the intervening wind state is continuous. Both advancing
+steps have fresh views and wind. The confirmed moving interval does
+not require inferring the wind at startup.
+
+| Pair | IB lock–unlock | VB lock–unlock | Indexed draws | Successful Present | First actor in VB |
+|---|---|---|---|---:|---|
+| A | 1949–1950 | 1951–1952 | 1959–1962 | 1963 | Rest after step 2 |
+| B | 1968–1969 | 1970–1971 | 1978–1981 | 1982 | Step 3 output |
+
+For each upload, the first 42 positions extracted from the 32-byte
+vertex records match the CPU state at the last group return **before
+the lock**. Neither matches the later state at draw time. In particular,
+step 3 finished before A was drawn, but its output first appears in B.
+Step 4 returned before B was drawn. No third upload is needed to show
+step 3, and these two frames do not establish presentation of step 4.
+
+| SHA-256 prefix | A | B |
+|---|---|---|
+| First actor XYZ (504 bytes) | `6e45e9bc5868` | `d372d185a98c` |
+| First actor CPU velocity | `696bda342649` | `1de7dd6d6812` |
+| All 336 XYZ | `c47002a5639f` | `9646e0ed8145` |
+| Vertex buffer | `502956217c82` | `3eb725d3af2f` |
+| Index buffer | `93b5ce2c7e57` | `93b5ce2c7e57` |
+
+All 336 positions changed, including 24 pins. Exactly the 96 normals
+on the pin rings changed. Previous free positions with current pins
+reproduce all normals within 3.77e−7 per component. Previous positions
+alone miss by up to 0.01369; integrated positions by 0.69644.
+
+The measured kernel deltas were 0.0500000007 and 0.0494311713 s.
+All 78 free velocity triples agree with integration at those deltas;
+50 also agree with the correction calculation. The published wind
+deltas (0.0475302003 and 0.0503423400 s) match none. This run cannot
+identify which correction flags were set. It verifies the native data
+flow, not visual parity of the port's flag.
+
 ## Ordinary spectator motion and lifecycle on current main
 
 G408 exercises standing spectators and source camera flashes through the

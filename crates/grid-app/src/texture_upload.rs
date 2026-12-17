@@ -335,15 +335,14 @@ pub(crate) fn crowd_billboard_dds(texture: &grid_formats::texture::Texture<'_>) 
     rectangular_bc_prefix(texture).unwrap_or(base)
 }
 
-/// Packed vehicle lights and exterior glass dust in this allocation layout
-/// store the original sampler's tightly packed levels through 8×4 before
-/// the remaining bytes.
-pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> Vec<u8> {
+/// Packed 2:1 vehicle banks reserve `width / 8 - 1` extra BC blocks
+/// after the full chain. The allocation tail need not be zero.
+fn vehicle_chain_size(texture: &grid_formats::texture::Texture<'_>) -> Option<usize> {
     use grid_formats::texture::Format::{Bc1, Bc2, Bc3, Bgra8};
     let block_bytes = match texture.format {
         Bc1 => 8,
         Bc2 | Bc3 => 16,
-        Bgra8 => return texture.validated_dds().0,
+        Bgra8 => return None,
     };
     if texture.height >= 8
         && texture.width.is_power_of_two()
@@ -354,11 +353,37 @@ pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> V
             .map(|i| texture.format.level_size((texture.width >> i).max(1), (texture.height >> i).max(1)))
             .sum::<usize>();
         let allocation_tail = (texture.width as usize / 8 - 1) * block_bytes;
-        if texture.base_blocks.len() + texture.remaining_data.len() == packed_size + allocation_tail
-            && let Some(dds) = rectangular_bc_prefix(texture)
+        if texture.base_blocks.len() == texture.format.level_size(texture.width, texture.height)
+            && texture.base_blocks.len() + texture.remaining_data.len() == packed_size + allocation_tail
         {
-            return dds;
+            return Some(packed_size);
         }
+    }
+    None
+}
+
+/// Vehicle lights and exterior glass dust use the original sampler's
+/// tightly packed levels through 8×4.
+pub(crate) fn packed_lamp_dds(texture: &grid_formats::texture::Texture<'_>) -> Vec<u8> {
+    if vehicle_chain_size(texture).is_some()
+        && let Some(dds) = rectangular_bc_prefix(texture)
+    {
+        return dds;
+    }
+    texture.validated_dds().0
+}
+
+/// Instrument BC1 banks contain the same levels through 1×1 with or
+/// without nonzero allocation bytes. Validate only the measured chain.
+pub(crate) fn packed_display_dds(texture: &grid_formats::texture::Texture<'_>) -> Vec<u8> {
+    if texture.format == grid_formats::texture::Format::Bc1
+        && let Some(size) = vehicle_chain_size(texture)
+    {
+        return grid_formats::texture::Texture {
+            remaining_data: &texture.remaining_data[..size - texture.base_blocks.len()],
+            ..*texture
+        }
+        .validated_dds().0;
     }
     texture.validated_dds().0
 }
@@ -495,6 +520,30 @@ fn rectangular_bc_prefix(texture: &grid_formats::texture::Texture<'_>) -> Option
     }
     .validated_dds();
     (levels == mip_levels + 1).then_some(dds)
+}
+
+#[test]
+fn display_bank_keeps_all_bc1_levels_without_uploading_allocation_bytes() {
+    use grid_formats::texture::{Format, Texture};
+
+    let mut bytes = vec![0x4a; 22_112];
+    bytes[21_856..21_864].fill(0x71); // final 1×1 block
+    bytes[21_864..].fill(0xc5);
+    let texture = Texture {
+        id: b"display",
+        width: 256,
+        height: 128,
+        format: Format::Bc1,
+        declared_mip_levels: 8,
+        base_blocks: &bytes[..16_384],
+        remaining_data: &bytes[16_384..],
+    };
+    assert_eq!(texture.validated_dds().1, 1);
+    let dds = packed_display_dds(&texture);
+    assert_eq!(u32::from_le_bytes(dds[28..32].try_into().unwrap()), 9);
+    assert_eq!(&dds[128..], &bytes[..21_864]);
+    let malformed = Texture { remaining_data: &bytes[16_384..22_111], ..texture };
+    assert_eq!(packed_display_dds(&malformed), malformed.base_dds());
 }
 
 #[test]

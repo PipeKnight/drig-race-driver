@@ -203,6 +203,8 @@ impl Plugin for PbrPlugin {
         load_shader_library!(app, "render/pbr_fragment.wgsl");
         load_shader_library!(app, "render/pbr.wgsl");
         load_shader_library!(app, "render/pbr_prepass_functions.wgsl");
+        // DRIG: prepass imports are resolved even on views without cockpit ownership.
+        load_shader_library!(app, "render/grid_cockpit_ownership.wgsl");
         load_shader_library!(app, "render/pbr_prepass.wgsl");
         load_shader_library!(app, "render/parallax_mapping.wgsl");
         load_shader_library!(app, "render/view_transformations.wgsl");

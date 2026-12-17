@@ -34,6 +34,10 @@
 #import bevy_pbr::decal::forward::get_forward_decal_info
 #endif
 
+#ifdef GRID_COCKPIT_PRIORITY
+#import grid::cockpit_ownership::test_shell
+#endif
+
 @fragment
 fn fragment(
 #ifdef MESHLET_MESH_MATERIAL_PASS
@@ -42,6 +46,9 @@ fn fragment(
     vertex_output: VertexOutput,
     @builtin(front_facing) is_front: bool,
 #endif
+#ifdef GRID_COCKPIT_MSAA
+    @builtin(sample_index) sample: u32,
+#endif
 ) -> FragmentOutput {
 #ifdef MESHLET_MESH_MATERIAL_PASS
     let vertex_output = resolve_vertex_output(frag_coord);
@@ -49,6 +56,13 @@ fn fragment(
 #endif
 
     var in = vertex_output;
+
+#ifdef GRID_COCKPIT_PRIORITY
+#ifndef GRID_COCKPIT_MSAA
+    let sample = 0u;
+#endif
+    test_shell(in.position, in.instance_index, sample);
+#endif
 
     // If we're in the crossfade section of a visibility range, conditionally
     // discard the fragment according to the visibility pattern.

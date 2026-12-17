@@ -113,7 +113,29 @@ Notes:
 0x9CB5B0 submits the vehicles for every pass. Its last argument is the pass code: 0x400 colour pass at the current level, 0x401 shadow, 0x403 rear-view mirror (coarsest within 200 m of the mirror camera), 0x404 road reflection.
 
 - [O] The CSM plugin (`CMR6PluginCSMShadows`, init 0x5CC6D0) creates "Shadow Cascade" passes 1 and 2. Their callback 0x5C02D0 (`cascade > 0`, and skipped when `+0xDD8 == 3`) submits that cascade's caster list from the VehicleManager with code 0x401 and only the non-focus targets. 0x5CCDC0 (`car_layer1`, `car_layer2`) submits two lists with code 0x401 and only the focus-car targets.
-- [O] Per car in pass 0x401: skipped when hidden (current > coarsest), when `+0x3A34 != 0` (ghost or fade [I]) or when the car sits in the 3-slot table at manager `+0x3180` with `+0x3914 != 0`. Shadow mesh = the model's coarsest level (`+0x130`, LOD5 `main_body`, 495 tris on lac). Exception: the focus car (`+0x1EA8`) uses its current level when its coarsest level is above 2. A car with the cockpit shown (`interior.+0x42`) draws the coarsest slot + 1 plus the interior node.
+- [O] In the exterior branch of pass 0x401, the car must have a visible LOD (`current <= coarsest`), its `+0x3A34` must be zero (ghost or fade [I]), and it must not be in the manager's three-slot exclusion table. Shadow mesh = the model's coarsest level (`+0x130`, LOD5 `main_body`, 495 tris on lac). The focus car (`+0x1EA8`) uses its current level instead when its coarsest level is above 2. An active cockpit (`interior.+0x42`) selects a separate branch.
+- [D] The cockpit branch requests the logical slot `max_lod + 1` for the
+  exterior, submits the separate interior root, and visits saved component
+  IDs with `max_lod` for pass `0x401`. The LOD resource getter `0x008F5C80`
+  refuses slots outside the real min/max range before reading the resource
+  table at model `+0x3918`. A separate scene-node table at model `+0xF0`
+  can be checked for a populated entry even when that getter refuses it.
+  Lacetti, Supra and Charger ship exterior `LOD0_`–`LOD5_` across their
+  high and low banks; none ships `LOD6_` under that label. This does not
+  settle the runtime scene-node slot. Both retained native Jarama cockpit
+  frames write the Supra's authored active front doors from **LOD1**, not
+  the model's globally coarsest installed bank. The saved component IDs
+  come from the [cockpit XML partition](SUN_SHADOWS.md#focus-car-lists-for-cascade-0).
+- [O] Of 77 configured exterior components across 43 interiors, 74 have
+  eligible sections in the high bank. All 74 have a direct LOD0 parent;
+  72 have a direct LOD1 parent. Both missing LOD1 parents are fixed doors.
+  Their LOD0 matrices and their LOD1 main-body matrix are identity, and
+  neither door belongs to the movable-part list. Three other entries have
+  no geometry in either level.
+- [I] A rigid body parent would preserve motion for an active fixed
+  component missing from the colour level. An absent hinged door cannot
+  borrow that motion. This is a port fallback proposal, not an observed
+  native submission.
 - [I] So every visible opponent in a cascade's caster list casts a shadow with its coarsest body. The player car casts at its drawn level into its own car layers. The engine has no separate count cap and no blob shadow. Not traced: how each cascade's caster list is culled (cascade ranges `shadowRange0..2`, 0x5C04C0). The track `shadow_dist`/`shadow_obj_size` values (0x62E680, `route_overrides.xml`, e.g. Donington 150 m) belong to track-object culling and have no link to cars.
 - [O] The option `shadows enabled` (off on low presets) toggles the whole system (`+0x18B`, 0x5CC6D0).
 
@@ -408,7 +430,7 @@ Each frame `car_batch::select_levels` applies 0x9F42A0 with `car_lod::select` an
 - caps per level, nearest first, a full level pushes the car coarser, no hysteresis.
 The batches and extras of the chosen level go to the default layer, the others to the hidden layer. Cars that show LOD0: the player, a model without a low file, and an opponent with a LOD0 part off its batch (a loose or detached panel, AUTHORED: the original moves its low panels too, not traced). `GRID_CAR_LOD=0` keeps every car at LOD0 (comparisons).
 
-Cascades (F616): 0x5C02D0 returns at once for cascade 0 (`0 < param_1`) and otherwise submits every caster list it has for that cascade with code 0x401: the list at `+0x38+4n` through 0x95FE90, the vehicles (0x9CB5B0), and the lists through 0x85CC80, 0x979430/0x979590 and 0x97A160/0x97A250 (characters, trees, ornaments [I]) [O]. So cascade 0 takes no world caster at all, opponents and scenery alike; the world's shadow uses cascades 1 and 2, and opponents cast in both like the rest of the scene [I: what cascade 0 draws is not traced; 0x5CCDC0's focus-car `car_layer` maps are the likely use]. The port's four Bevy cascades are all world cascades (the track casts in each), so opponents casting in every cascade is the equivalent rule; dropping them from the nearest cascade would remove their near shadows, which the original keeps. Not changed.
+Cascades (F616): 0x5C02D0 returns at once for cascade 0 (`0 < param_1`) and otherwise submits every caster list it has for that cascade with code 0x401: the list at `+0x38+4n` through 0x95FE90, the vehicles (0x9CB5B0), and the lists through 0x85CC80, 0x979430/0x979590 and 0x97A160/0x97A250 (characters, trees, ornaments [I]) [O]. The world's shadow uses cascades 1 and 2, and opponents cast in both like the rest of the scene. The separate [focus-car list construction](SUN_SHADOWS.md#focus-car-lists-for-cascade-0) feeds cascade 0.
 
 Fades (F708, owner 2026-11-02/03: nothing should appear in view) [deviation]: a car's level change, by distance or to LOD0 for a loose panel, fades over 0.4 s with the ornaments' Bevy dither (TRACK_LOD 5). The old level's batches and loose parts stay drawn and follow the car until the fade ends; a camera move over 20 m in one frame switches at once; `GRID_ORNAMENT_FADE=0` keeps the hard switch. `GRID_ORNAMENT_LOD_TRACE=1` prints a `car_level_change` line per change (distance, NDC). Washington race start, ticks 600–839: 9 changes inside the view at 50–75 m, among them four to LOD0 after first-corner contacts.
 

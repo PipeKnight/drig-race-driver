@@ -24,7 +24,7 @@ use bevy::{
         camera::{DirtySpecializationSystems, DirtySpecializations},
         render_resource::{
             AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites,
-            CompareFunction, Face, RenderPipelineDescriptor, ShaderType,
+            CompareFunction, Face, FragmentState, RenderPipelineDescriptor, ShaderType,
             SpecializedMeshPipelineError, VertexFormat,
         },
         renderer::RenderDevice,
@@ -265,7 +265,7 @@ impl Settings {
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[data(50, Parameters, binding_array(101))]
-#[bindless(index_table(range(50..62), binding(100)))]
+#[bindless(index_table(range(50..64), binding(100)))]
 #[bind_group_data(OpticsPipelineKey)]
 pub struct LampOptics {
     #[texture(51, dimension = "cube")]
@@ -288,6 +288,10 @@ pub struct LampOptics {
     shared_light: Handle<Image>,
     #[texture(61)]
     vehicle_display: Handle<Image>,
+    #[texture(62)]
+    cockpit_ownership: Handle<Image>,
+    #[texture(63)]
+    cabin_depth: Handle<Image>,
     parameters: Parameters,
 }
 
@@ -314,6 +318,7 @@ impl From<&LampOptics> for Parameters {
 pub struct OpticsPipelineKey {
     saved_basis: bool,
     cabin: bool,
+    player_cabin: bool,
 }
 
 impl From<&LampOptics> for OpticsPipelineKey {
@@ -321,6 +326,7 @@ impl From<&LampOptics> for OpticsPipelineKey {
         Self {
             saved_basis: material.normal.is_some(),
             cabin: material.parameters.cabin != 0,
+            player_cabin: material.parameters.cabin == 2,
         }
     }
 }
@@ -338,6 +344,22 @@ impl MaterialExtension for LampOptics {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        let multisampled = descriptor.multisample.count > 1;
+        if key.bind_group_data.player_cabin
+            && key.mesh_key.intersects(MeshPipelineKey::DEPTH_PREPASS
+                | MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::MOTION_VECTOR_PREPASS)
+            && descriptor.fragment.as_ref().is_none_or(|f| f.shader.id() != SHADER.id())
+        {
+            let fragment = descriptor.fragment.get_or_insert_with(|| FragmentState {
+                shader: crate::cockpit::ownership::DEPTH,
+                shader_defs: descriptor.vertex.shader_defs.clone(),
+                ..default()
+            });
+            fragment.shader_defs.push("GRID_COCKPIT_PRIORITY".into());
+            if multisampled {
+                fragment.shader_defs.push("GRID_COCKPIT_MSAA".into());
+            }
+        }
         // Stock StandardMaterial also specializes the pod's prepass/shadow.
         // Their alpha coverage and culling come from the same cloned base.
         let Some(fragment) = descriptor
@@ -350,6 +372,12 @@ impl MaterialExtension for LampOptics {
         if key.bind_group_data.cabin {
             descriptor.label = Some("grid_cabin_basic".into());
             fragment.shader_defs.push("GRID_CABIN_BASIC".into());
+            if key.bind_group_data.player_cabin {
+                fragment.shader_defs.push("GRID_COCKPIT_PRIORITY".into());
+                if multisampled {
+                    fragment.shader_defs.push("GRID_COCKPIT_MSAA".into());
+                }
+            }
             if descriptor.multisample.count == 1 {
                 fragment.shader_defs.push("GRID_CABIN_INTEGER_UV".into());
             }
@@ -686,7 +714,7 @@ fn sync(
                     }),
                     window: 0,
                     cube_mode: cube.cube_mode(),
-                    cabin: 1,
+                    cabin: if moving && opponent.is_none() { 2 } else { 1 },
                 };
                 return Some((cube, base, DrawKind::Cabin, diffuse, diffuse, None, parameters));
             }
@@ -830,6 +858,8 @@ fn sync(
                 packed_validity: packed_validity.cloned(),
                 shared_light: SHARED_LIGHT,
                 vehicle_display: VEHICLE_DISPLAY,
+                cockpit_ownership: crate::cockpit::ownership::MASK,
+                cabin_depth: crate::cockpit::ownership::CABIN_DEPTH,
                 parameters,
             },
         });
