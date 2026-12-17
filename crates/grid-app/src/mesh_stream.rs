@@ -520,6 +520,53 @@ pub(crate) fn replace(
     streamed
 }
 
+/// Edits vertices `range` of `handle`'s mesh in place with `edit`, which
+/// must keep the mesh's structure (attributes, vertex count, indices) and
+/// change no vertex outside `range`. When `stream` is given and the mesh is
+/// uploaded, the asset is edited without a change event and only `range` is
+/// written over its GPU buffer, as [`replace`] does for a dent: the render
+/// world neither re-prepares nor re-uploads the whole mesh, and Bevy does not
+/// revisit every mesh entity nor re-check every material's entities for
+/// specialization that frame (main-thread budget, docs/PERFORMANCE.md "Main
+/// thread per system"). Otherwise the asset is edited with its change event.
+/// Either way `centre` (the local centre of the drawn vertices' bounds)
+/// becomes the transparent sort centre of every entity drawing the mesh. The
+/// same conditions as [`replace`] hold: nothing that needs the change event
+/// may draw the mesh, and the caller keeps the drawing entities' `Aabb`
+/// current. Returns whether it streamed.
+pub(crate) fn edit_span(
+    meshes: &mut Assets<Mesh>,
+    handle: &Handle<Mesh>,
+    range: Range<usize>,
+    stream: Option<&MeshStream>,
+    centre: Vec3,
+    edit: impl FnOnce(&mut Mesh),
+) -> bool {
+    let streamed = match stream {
+        Some(stream) if meshes.get(handle).is_some_and(crate::frame_split::uploaded) => {
+            let Some(mesh) = meshes.get_mut_untracked(handle) else {
+                return false;
+            };
+            edit(mesh);
+            let stride = VertexLayout::of(mesh).stride;
+            stream.write_at(handle.id(), range.start as u32, stride, |bytes| {
+                pack_vertices(mesh, range.clone(), bytes);
+            });
+            true
+        }
+        _ => {
+            if let Some(mut mesh) = meshes.get_mut(handle) {
+                edit(&mut mesh);
+            }
+            false
+        }
+    };
+    if let Some(stream) = stream {
+        stream.mesh_sort_centre(handle.id(), centre);
+    }
+    streamed
+}
+
 /// Little-endian f32 components at `at` (wgpu vertex data).
 pub(crate) fn put<const N: usize>(bytes: &mut [u8], at: usize, value: [f32; N]) {
     for (k, v) in value.into_iter().enumerate() {
@@ -778,6 +825,56 @@ mod tests {
         assert_eq!(quiet.queued_mesh_centre(handle.id()), Some(Vec3::Y));
         assert_eq!(meshes.get(&handle).expect("mesh").indices(), mesh(0., true).indices());
         assert!(!replace(&mut meshes, &handle, mesh(0., true), None, Vec3::ONE));
+    }
+
+    #[test]
+    fn edit_span_streams_the_span_without_a_change_event() {
+        let n = 12;
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0f32, 0., 0.]; n]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0f32, 1., 0.]; n]);
+        mesh.insert_indices(Indices::U32((0..n as u32).collect()));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>();
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        app.update();
+        // Mesh events sent by the next update.
+        let modified = |app: &mut App| {
+            app.update();
+            let events = app.world().resource::<Messages<AssetEvent<Mesh>>>();
+            events.iter_current_update_messages().any(|e| matches!(e, AssetEvent::Modified { .. }))
+        };
+        assert!(!modified(&mut app));
+        let span = 4..7;
+        let lift = |mesh: &mut Mesh| {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) =
+                mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+            else {
+                unreachable!()
+            };
+            for v in &mut p[4..7] {
+                v[1] = 2.;
+            }
+        };
+        let stream = MeshStream::default();
+        let centre = Vec3::new(0., 1., 0.);
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        assert!(edit_span(&mut meshes, &handle, span.clone(), Some(&stream), centre, lift));
+        let edited = meshes.get(&handle).unwrap();
+        let packed = edited.create_packed_vertex_buffer_data();
+        let stride = VertexLayout::of(edited).stride;
+        // The span's packed bytes go to the GPU at their place ...
+        assert_eq!(
+            stream.queued(handle.id()).as_deref(),
+            Some(&packed[span.start * stride..span.end * stride])
+        );
+        assert_eq!(stream.queued_mesh_centre(handle.id()), Some(centre));
+        // ... and the asset changed without an event.
+        assert!(!modified(&mut app), "a streamed edit sends no Modified");
+        // Without a stream the asset is edited with its change event.
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        assert!(!edit_span(&mut meshes, &handle, span, None, centre, lift));
+        assert!(modified(&mut app));
     }
 
     #[test]

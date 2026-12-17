@@ -7,4 +7,4 @@ name	args	env	sha256
 solo	1 11200 ai	-	663c12ab36836c30f9fd6b807ba625db66237f479209d3197f1db0fd9024f855
 12-car	12 11200 ai	-	41dba3e0f63048e10e0abfcb530387ad213dcfb0e5a5184a07ecf7f9748e0ea9
 12-car-df	12 11200 ai	DF+AI	aecaf621c9f33149f75f2e89af885f9eb464a47a84277c3cd7ecc45e9cd44edf
-derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	429aa874871e085f29ce86a1aade1cb3c22c54f96437816acf34bc5f62e04c63
+derby-df	--route tracks/usa/detroit/route_8 --demolition --cars stk 12 3000 ai	DF+AI	33f41ac40b5406d1132999ba4fd89e3fbe61b8c2f9a0683a0812703b188372a1

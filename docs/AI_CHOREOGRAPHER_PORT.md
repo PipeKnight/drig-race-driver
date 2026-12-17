@@ -82,9 +82,11 @@ are unchanged.
   the progress track (`ai_pacing::Metric`), linearly between the gates' projections. The map
   is exact at the gates and linear between them. Routes without a circuit progress file keep
   the AI-line distance.
-- **Random numbers.** The original draws from the game's global RNG, whose stream depends on
-  everything else that uses it; the port uses its own seeded MT19937. Event timing and car
-  choice cannot match draw for draw.
+- **Random numbers.** The choreographer owns its RNG: an MT19937 at choreographer +0x20, seeded
+  from the clock with the Knuth seeder 0xA68440 (AI_RULES_RE_2026_12.md §4.5, row 366). The port
+  uses the same generator (`series::Mt`) with a caller seed, so the draws follow the original's
+  algorithm and order but not its clock seed. Event timing and car choice cannot match a given
+  original race draw for draw.
 - **Conveyor details.** The slot count and the place convention are AUTHORED; the threshold rule
   (own distance + U(0, max_sleep_distance), 0x4027B0) is ported as researched.
 - **Choreographer lap length** (`+0x80→+0x70`) and participant status 4 are not traced.

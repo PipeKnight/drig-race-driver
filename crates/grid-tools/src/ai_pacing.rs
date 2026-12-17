@@ -15,9 +15,14 @@
 //! it, as in the original. The conveyor and the `fast_higher_classes` floor
 //! follow the cars' Le Mans classes ([`Field::with_classes`], 0x403D80).
 //!
-//! AUTHORED where not recovered: the choreographer RNG is a seeded MT19937
-//! (the original uses the game's global instance, whose stream depends on
-//! everything else that draws from it); places are 0-based [I strong]; the
+//! The choreographer owns its RNG object (ctor 0x407C90 builds it at +0x20
+//! through 0x7785E0, which seeds it with the Knuth seeder 0xA68440); every
+//! draw goes through it [V, docs/AI_RULES_RE_2026_12.md section 4.5], so the
+//! port uses the same generator, [`crate::series::Mt`]. The original seeds it
+//! from the clock (0xA6BBF0); the port passes a caller seed so a race is
+//! repeatable (owner decision 2026-12-12).
+//!
+//! AUTHORED where not recovered: places are 0-based [I strong]; the
 //! team-mate conveyor slots (state 5) and team-mate yield are not ported
 //! (the port has no teams).
 use crate::ai_driver::{AiDriver, Line, NORMAL_DIFFICULTY};
@@ -192,53 +197,6 @@ impl Data {
             catch_up,
             choreographer,
         })
-    }
-}
-
-/// MT19937 (the original's RNG algorithm, 0xA682A0) with the original's
-/// float `U(a, b) = a + (b - a)·u32·2^-32` (0xA683B0) and inclusive integer
-/// `lo + u32 mod (hi - lo + 1)` (0x778610).
-#[derive(Clone)]
-pub struct Mt {
-    state: [u32; 624],
-    index: usize,
-}
-
-impl Mt {
-    pub fn new(seed: u32) -> Self {
-        let mut state = [0u32; 624];
-        state[0] = seed;
-        for i in 1..624 {
-            state[i] = 1_812_433_253u32
-                .wrapping_mul(state[i - 1] ^ (state[i - 1] >> 30))
-                .wrapping_add(i as u32);
-        }
-        Self { state, index: 624 }
-    }
-    pub fn next_u32(&mut self) -> u32 {
-        if self.index >= 624 {
-            for i in 0..624 {
-                let y = (self.state[i] & 0x8000_0000) | (self.state[(i + 1) % 624] & 0x7fff_ffff);
-                let mut v = self.state[(i + 397) % 624] ^ (y >> 1);
-                if y & 1 != 0 {
-                    v ^= 0x9908_b0df;
-                }
-                self.state[i] = v;
-            }
-            self.index = 0;
-        }
-        let mut y = self.state[self.index];
-        self.index += 1;
-        y ^= y >> 11;
-        y ^= (y << 7) & 0x9d2c_5680;
-        y ^= (y << 15) & 0xefc6_0000;
-        y ^ (y >> 18)
-    }
-    pub fn uniform(&mut self, a: f32, b: f32) -> f32 {
-        a + (b - a) * (self.next_u32() as f32 * (1. / 4_294_967_296.))
-    }
-    pub fn int(&mut self, lo: i64, hi: i64) -> i64 {
-        lo + i64::from(self.next_u32()) % (hi - lo + 1).max(1)
     }
 }
 
@@ -437,7 +395,7 @@ pub struct Field {
     reference: usize,
     mistakes: Vec<f32>,
     seed: u32,
-    rng: Mt,
+    rng: crate::series::Mt,
     records: Vec<Record>,
     triggers: Vec<TriggerState>,
     running: Option<Running>,
@@ -647,7 +605,7 @@ impl Field {
             reference,
             mistakes,
             seed,
-            rng: Mt::new(seed),
+            rng: crate::series::Mt::new(seed),
             records: Vec::new(),
             triggers: Vec::new(),
             running: None,
@@ -721,7 +679,7 @@ impl Field {
 
     /// Race start (0x407EB0): records, triggers and the conveyor.
     pub fn reset(&mut self, line: &Line, positions: &[[f32; 3]]) {
-        self.rng = Mt::new(self.seed);
+        self.rng = crate::series::Mt::new(self.seed);
         self.running = None;
         self.log.clear();
         self.messages.clear();
@@ -799,7 +757,7 @@ impl Field {
                     .find(|&i| self.records[i].grid as i64 == g)
                 {
                     let threshold = self.records[car].distance
-                        + f64::from(self.rng.uniform(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
+                        + f64::from(self.rng.float(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
                     self.slots.push(Slot {
                         car,
                         state,
@@ -1022,7 +980,7 @@ impl Field {
                 2 | 4 => {
                     s.state = if s.state == 2 { 3 } else { 1 };
                     s.threshold = self.records[car].distance
-                        + f64::from(self.rng.uniform(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
+                        + f64::from(self.rng.float(MIN_SLEEP_DISTANCE, c.max_sleep_distance));
                     self.log.push(format!(
                         "conveyor car={car} state={} place={p} threshold={:.0}",
                         s.state, s.threshold
@@ -1110,11 +1068,11 @@ impl Field {
                 continue;
             }
             for c in &mut ts.candidates {
-                c.selected = self.rng.uniform(0., 1.) < c.current * trigger.chance;
+                c.selected = self.rng.float(0., 1.) < c.current * trigger.chance;
                 c.current = (c.current + 0.1 * c.max).clamp(0., c.max);
             }
             for (allowed, &(_, chance)) in ts.allowed.iter_mut().zip(&trigger.positions) {
-                *allowed = self.rng.uniform(0., 1.) < chance;
+                *allowed = self.rng.float(0., 1.) < chance;
             }
             let end = if trigger.max_distance > 0. {
                 trigger.max_distance.min(race)
@@ -1384,19 +1342,33 @@ mod tests {
     }
 
     #[test]
-    fn mt19937_matches_the_reference_stream() {
-        let mut mt = Mt::new(5489);
-        assert_eq!(mt.next_u32(), 3_499_211_612);
-        assert_eq!(mt.next_u32(), 581_869_302);
-        for _ in 2..9999 {
-            mt.next_u32();
-        }
-        assert_eq!(mt.next_u32(), 4_123_659_995);
-        let mut mt = Mt::new(1);
+    fn choreographer_draws_follow_the_original_seeder() {
+        // The choreographer's RNG object (0x7785E0) seeds the MT19937 with
+        // 0xA68440: mt[0] = seed | 1, mt[i] = mt[i - 1] * 69069, index 624.
+        // Expected values from an independent model of 0xA68440, Mt_next
+        // 0xA682A0, rng_int 0x778610 and the float draw 0xA683B0 (seed
+        // 0x5eed, the opponent race's caller seed).
+        let mut raw = crate::series::Mt::new(0x5eed);
+        let first: Vec<u32> = (0..4).map(|_| raw.next_u32()).collect();
+        assert_eq!(first, [0x5efa_beb4, 0xda6b_2cf6, 0x5ea1_9019, 0x05d6_873e]);
+        let mut mt = crate::series::Mt::new(0x5eed);
+        // Conveyor on a 12-car grid (0x403F2B / 0x403F43).
+        assert_eq!((mt.int(0, 12 / 3), mt.int(2 * 12 / 3, 12 - 1)), (4, 10));
+        assert_eq!(mt.float(0., 1.), 0.369_652_75);
+        assert_eq!(mt.float(0.5, 1.), 0.511_402_37);
+        assert_eq!(mt.int(0, 3), 1);
+        // A span that wraps to 0 returns hi and consumes no draw.
+        assert_eq!(mt.int(0, -1), -1);
+        assert_eq!(mt.int(0, 3), 2);
+    }
+
+    #[test]
+    fn choreographer_draws_stay_in_their_bounds() {
+        let mut mt = crate::series::Mt::new(1);
         for _ in 0..1000 {
             let x = mt.int(0, 3);
             assert!((0..=3).contains(&x));
-            let u = mt.uniform(0., 1.);
+            let u = mt.float(0., 1.);
             assert!((0. ..=1.).contains(&u));
         }
     }

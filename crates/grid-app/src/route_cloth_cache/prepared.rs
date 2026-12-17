@@ -556,27 +556,19 @@ impl Prepared {
             )?;
             rest_normals
         };
+        // The poses go over the batch meshes' GPU buffers without a change
+        // event (mesh_stream::edit_span): an event per flag and frame made
+        // Bevy re-upload every batch and revisit every mesh entity and every
+        // material's specialization check (main-thread budget,
+        // docs/PERFORMANCE.md "Main thread per system").
+        let stream = stream_enabled()
+            .then(|| world.get_resource::<crate::mesh_stream::MeshStream>().cloned())
+            .flatten();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             for (span, bounds) in sides.into_iter().zip(batch_bounds) {
                 let batch = &self.batches[span.batch];
                 let binding = batch.binding.as_ref().expect("preflighted cloth batch");
-                let mut mesh = meshes
-                    .get_mut(&binding.handle)
-                    .expect("preflighted cloth mesh");
                 let end = span.first + count;
-                let Some(VertexAttributeValues::Float32x3(p)) =
-                    mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-                else {
-                    unreachable!("preflighted position layout")
-                };
-                for (out, point) in p[span.first..end].iter_mut().zip(points) {
-                    *out = point.to_array();
-                }
-                let Some(VertexAttributeValues::Float32x3(n)) =
-                    mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
-                else {
-                    unreachable!("preflighted normal layout")
-                };
                 let values = if batch.back && posed.is_none() {
                     &*back
                 } else {
@@ -587,9 +579,33 @@ impl Prepared {
                 } else {
                     1.
                 };
-                for (out, normal) in n[span.first..end].iter_mut().zip(values) {
-                    *out = (*normal * sign).to_array();
-                }
+                let found = meshes.contains(&binding.handle);
+                assert!(found, "preflighted cloth mesh");
+                crate::mesh_stream::edit_span(
+                    &mut meshes,
+                    &binding.handle,
+                    span.first..end,
+                    stream.as_ref(),
+                    bounds.center.into(),
+                    |mesh| {
+                        let Some(VertexAttributeValues::Float32x3(p)) =
+                            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+                        else {
+                            unreachable!("preflighted position layout")
+                        };
+                        for (out, point) in p[span.first..end].iter_mut().zip(points) {
+                            *out = point.to_array();
+                        }
+                        let Some(VertexAttributeValues::Float32x3(n)) =
+                            mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+                        else {
+                            unreachable!("preflighted normal layout")
+                        };
+                        for (out, normal) in n[span.first..end].iter_mut().zip(values) {
+                            *out = (*normal * sign).to_array();
+                        }
+                    },
+                );
                 *world
                     .get_mut::<Aabb>(binding.entity)
                     .expect("preflighted cloth bounds") = bounds;
@@ -598,6 +614,14 @@ impl Prepared {
         self.actors[actor].bounds = bounds;
         Ok(())
     }
+}
+
+/// Whether cloth poses stream over the GPU buffers (`GRID_CLOTH_STREAM=0`:
+/// every write replaces the batch mesh with its change event, for timing
+/// comparisons).
+fn stream_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_CLOTH_STREAM").map_or(true, |v| v != "0"))
 }
 
 fn unit_normals(

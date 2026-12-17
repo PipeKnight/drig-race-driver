@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1562](F1562.md) | 2026-12-17 | Main-thread budget per system; route cloth poses streamed without mesh change events |
+| [F1561](F1561.md) | 2026-12-17 | Rear-wing edge shimmer: gate the paint overlay's integer-centre shift on fast-changing attributes (row 451) |
+| [F1560](F1560.md) | 2026-12-17 | Backlog row 454: VirtualRace draws from an authored LCG |
+| [F1559](F1559.md) | 2026-12-17 | Gate record for F1558: choreographer RNG seeder and window-limited next brake line, pushed as eb87f847f |
+| [F1558](F1558.md) | 2026-12-17 | AI choreographer RNG seeder and window-limited next brake line (rows 366, 367) |
 | [F1557](F1557.md) | 2026-12-17 | Row 448: wgpu usage scopes clear only their members |
 | [F1556](F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
 | [F1555](F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
