@@ -2106,6 +2106,25 @@ mod tests {
     }
 
     #[test]
+    fn drawable_acquisition_stays_off_the_shared_compute_pool_on_macos() {
+        use bevy::ecs::system::{IntoSystem, System};
+
+        let mut world = World::new();
+        let mut acquire = IntoSystem::into_system(prepare_windows);
+        acquire.initialize(&mut world);
+        assert_eq!(acquire.is_exclusive(), cfg!(target_os = "macos"));
+
+        #[cfg(target_os = "macos")]
+        {
+            // Moving surface creation to the render thread would access NSView off-main.
+            let mut create = IntoSystem::into_system(bevy::render::view::window::create_surfaces);
+            create.initialize(&mut world);
+            assert!(!create.is_send());
+            assert!(!create.is_exclusive());
+        }
+    }
+
+    #[test]
     fn hitch_line_shows_thread_cpu_beside_wall_time() {
         let u = |cpu_ns, faults, ivcsw, vcsw| Usage { cpu_ns, faults, major: Some(3), ivcsw: Some(ivcsw), vcsw: Some(vcsw) };
         let mut stages = [0u64; 12];
