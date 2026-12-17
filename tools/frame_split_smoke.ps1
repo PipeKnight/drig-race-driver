@@ -11,8 +11,11 @@
 #   - the render stages sum to render_ms and render_ms fits in the frame;
 #   - with timestamp queries: gpu=on, no invalid intervals, GPU detail lines
 #     (frame_gpu_views) with the 3D view's passes and the sun cascades;
-#   - the drive ends with drive_script_complete or a logged retirement (a wreck
-#     ends the race early; the summary then prints the `end: retired` tick).
+#   - the drive ends with drive_script_complete. A wreck of the player's car
+#     restarts the race with the next AI base (diagnostics wreck_restart = 3,
+#     row 414; the summary prints `restarts:` with their ticks); after the third
+#     a logged retirement ends it early and the summary prints the `end:
+#     retired` tick.
 # Prints a verdict, the mean split, the worst windows (min fps, frames over
 # 10 ms, the slowest window's split), whether the machine was idle (no cargo,
 # rustc or other grid process at the start and the end), how many frames were
@@ -60,7 +63,7 @@ if ($CheckOnly) { $code = 0 } else {
     New-Item -ItemType Directory -Force $data | Out-Null
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText((Join-Path $data 'settings.ini'),
-        "[osd]`nfps = on`n[sound]`neffects = 0`nspeech = 0`nmusic = 0`n[front_end]`nshow = off`n[diagnostics]`nautopilot = on`nresults_continue = 3`n[video]`nrender_height = $RenderHeight`nrender_height_version = 2`n$Extra", $utf8)
+        "[osd]`nfps = on`n[sound]`neffects = 0`nspeech = 0`nmusic = 0`n[front_end]`nshow = off`n[diagnostics]`nautopilot = on`nresults_continue = 3`nwreck_restart = 3`n[video]`nrender_height = $RenderHeight`nrender_height_version = 2`n$Extra", $utf8)
     $env:GRID_AUTOPILOT = '1'
     $appArgs = @('--settings', $Settings, '--data-dir', $data, '--game-root', "`"$GameRoot`"", '--drive-ticks', "$Ticks")
     $p = Start-Process -FilePath $exePath -ArgumentList $appArgs -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
@@ -139,8 +142,12 @@ if ($gpuExpected) {
 # a shorter measured span is visible.
 $retired = $lines | Where-Object { $_ -like 'drive_sample version=1 event=retire *' } | Select-Object -First 1
 $endNote = ''
+# Wreck restarts (row 414): the race went on from a new start; the drive's ticks count again
+# from there, so the run is longer than -Ticks by the wrecked spans.
+$restarts = @($lines | Where-Object { $_ -like 'drive_wreck_restart version=1 *' } | ForEach-Object { if ($_ -match ' tick=(\d+) ') { $Matches[1] } })
+if ($restarts.Count) { $endNote = "  restarts: $($restarts.Count) after a wreck at tick $($restarts -join ', ')" }
 if (-not @($lines | Where-Object { $_ -like 'drive_script_complete *' }).Count) {
-    if ($retired -and $retired -match ' tick=(\d+) ') { $endNote = "  end: retired at tick $($Matches[1]) (the race ended the drive early)" }
+    if ($retired -and $retired -match ' tick=(\d+) ') { $endNote += "  end: retired at tick $($Matches[1]) (the race ended the drive early)" }
     elseif (-not $CheckOnly) { $fails.Add('no drive_script_complete') }
 }
 if ($code -eq 'timeout') { $fails.Add("no exit after $TimeoutSec s") }

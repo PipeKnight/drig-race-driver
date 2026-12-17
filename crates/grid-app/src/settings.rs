@@ -103,6 +103,11 @@ pub struct Diagnostics {
     /// Continue by themselves after this long (unattended career checks,
     /// docs/CAREER_SCREEN.md).
     pub results_continue: Option<f64>,
+    /// With `results_continue` in a scripted run: the wreck screen takes
+    /// Restart Race (with the next AI base, crate::ai_seed) up to this many
+    /// times before it retires, so a bench drive reaches its tick count when
+    /// the race wrecks the player's car (row 414, AUTHORED).
+    pub wreck_restart: Option<u32>,
     /// Seconds: once the results screen shows its board (with the front-end
     /// art loaded, unless `results_art_off`), save the window as
     /// `window-shot-results.png` in the data directory (docs/RACE_HUD.md §6.7).
@@ -196,6 +201,7 @@ impl Default for Diagnostics {
             replay_slow: false,
             replay_terminal: false,
             results_continue: None,
+            wreck_restart: None,
             results_shot: None,
             results_art_off: false,
             achievements_check: false,
@@ -245,6 +251,7 @@ impl Diagnostics {
             replay_slow: text("GRID_REPLAY_SLOW").is_some_and(|v| v == "1"),
             replay_terminal: text("GRID_REPLAY_TERMINAL").is_some_and(|v| v == "1"),
             results_continue: text("GRID_RESULTS_CONTINUE").and_then(|v| v.parse().ok()),
+            wreck_restart: text("GRID_WRECK_RESTART").and_then(|v| v.parse().ok()),
             results_shot: text("GRID_RESULTS_SHOT").and_then(|v| v.parse().ok()),
             results_art_off: text("GRID_RESULTS_ART_OFF").is_some_and(|v| v == "1"),
             achievements_check: text("GRID_ACHIEVEMENTS_CHECK").is_some_and(|v| v == "1"),
@@ -296,6 +303,7 @@ impl Diagnostics {
             "results_continue" => {
                 self.results_continue = Some(value.parse().map_err(|_| number(key))?)
             }
+            "wreck_restart" => self.wreck_restart = Some(value.parse().map_err(|_| number(key))?),
             "results_shot" => self.results_shot = Some(value.parse().map_err(|_| number(key))?),
             "results_art_off" => self.results_art_off = on(key, value)?,
             "achievements_check" => self.achievements_check = on(key, value)?,

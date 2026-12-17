@@ -389,6 +389,44 @@ lamps) or change its look, so nothing is removed here. The remaining lead is sha
 between views whose layouts differ only in bindings the shader does not read, for example
 the probe faces with the main view, which needs a Bevy view-key change (row 291).
 
+### 2.10 Cold warm-up: compile threads and the disk cache save (row 393)
+
+Bevy compiles each render pipeline as one task on its async compute pool, which gets a quarter
+of the cores, at most 4. `mobile::init_threads` now builds that pool first with
+`pipeline_threads(cores)`: half the cores, at least Bevy's count, at most 8 (8 on the 20-thread
+PC, 4 on an 8-core phone). `GRID_PIPELINE_THREADS=N` sets it for measurements; the run logs
+`pipeline_threads version=1 cores= async_compute=`.
+
+[V] Cold A/B (`local/perf-sim/cold_ab.ps1`, Le Mans 24, 300 ticks, `frame_split_smoke`): every arm
+runs a never-run copy of the release executable (the driver keeps its shader cache per
+executable) with an empty data folder, one after another under the exclusive gpu and build
+locks (no compiles beside them); one run per arm, RTX 4070, Vulkan:
+
+| arm | Dither starts | Restore | Done | pipelines at Done | start hold (steps) |
+|---|---|---|---|---|---|
+| 4 threads (Bevy's default) | 20.9 s | 33.4 s | 36.2 s | 670 | 2021 |
+| 8 threads (new default) | 17.3 s | 26.5 s | 28.5 s | 720 | 1481 |
+| 8 threads, `GRID_PIPELINE_CACHE=0` | 17.0 s | 25.9 s | 27.8 s | 707 | – |
+| 16 threads | 15.4 s | 23.4 s | 25.4 s | 707 | 1155 |
+
+Every arm reached `drive_script_complete`. The two 8-thread arms differ by 0.7 s, so the 4 → 8
+step (−21 %) is well above run-to-run spread; 16 threads gain another 3 s on one run each, which
+was not repeated. The pipeline counts at Done differ because the phases end on frame and
+quiet-time limits while compiles run in parallel.
+
+[V] The disk cache save does not contend with the compiles: the first save took 97–102 ms in
+the three cached arms, and switching the cache off changed Done by 0.7 s. The 19.3 s save of
+F1446 `hz-main` (and its 66 s warm-up) did not reproduce on a quiet machine; that run had other
+work beside it. [I] Its length came from that load, not from the save path.
+
+[V] After the cover lifts there is no frame of 50 ms or more (`frame_hitch`) in the whole
+12000-tick Le Mans 24 run or the 3000-tick Milan run (`local/perf-sim/smoke-lm24`,
+`smoke-milan`, executable with a warm driver cache); their 137 and 89 hitch lines all fall
+behind the cover (12.3 s and 7.4 s of the 13.7 s and 9.3 s warm-ups).
+
+Open (row 393): about 25–28 s of cover on the first start of each build on this PC; the
+phone's 2 → 4 threads are not measured (row 444).
+
 ## 3. Evidence
 
 Rows 284, 283 and 281: `local/r284/` (runs `a-*` shards only, `b-*` without the car-layer

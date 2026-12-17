@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](log/F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 | [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1473](log/F1473.md) | 2026-12-15 | Compaction only before waits over a day |
 | [F1472](log/F1472.md) | 2026-12-15 | Cache keep-alive rule and helper |
 | [F1471](log/F1471.md) | 2026-12-15 | Prompt-cache misses: causes and keep-alive proposal |
-| [F1470](log/F1470.md) | 2026-12-15 | Publish DRIG v0.1.3 with CI desktop packages and the signed public APK |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

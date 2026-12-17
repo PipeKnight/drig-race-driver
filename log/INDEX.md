@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1530](F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 | [F1527](F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
