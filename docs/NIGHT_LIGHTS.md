@@ -191,6 +191,9 @@ the same frame before accepting that change. See the
 hour 0 from the same 12 audit cameras and as a scripted windowed drive (`--drive --drive-ticks 240
 --render`), which runs the driving branch of `night_lights::present`, and diffs the pairs with
 `tools/image_ab_compare.ps1`. A forced-night drive must report `night_lights shown ... driving=true`.
+`GRID_NIGHT_LIGHTS=force` (developer builds) runs the pass as forced night on any track route
+without its own night mode, while the sun, sky and shadows keep the route's lighting: a fixture for
+night-only render paths on day routes, not a night look.
 Results of the first run are in log entry F776.
 
 ## Authored exterior car lamps in ordinary races

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1539](F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
 | [F1538](F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
 | [F1537](F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
 | [F1536](F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |

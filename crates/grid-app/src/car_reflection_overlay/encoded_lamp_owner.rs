@@ -5,6 +5,7 @@ mod opaque_backing;
 use super::{Draw, DrawKind};
 use crate::cockpit::windscreen;
 use crate::track_decals::source_light::{DecalMaterial, SHADER as DECAL_SHADER};
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::{
     asset::{UntypedAssetId, uuid_handle},
     camera::{CompositingSpace, primitives::Aabb, visibility::NoFrustumCulling},
@@ -628,7 +629,8 @@ impl Bounds<'_> {
 
 /// Span planning settings, read once.
 struct Tuning {
-    #[cfg(target_os = "macos")]
+    /// Limit seed, resolve and lens-write transfers to the cover span's projected bounds
+    /// (`GRID_LAMP_SCISSOR=0` draws them over the whole target).
     scissor: bool,
     /// Hoist a cover batch into an earlier span past batches that cannot touch its pixels.
     merge: bool,
@@ -648,7 +650,6 @@ fn tuning() -> &'static Tuning {
     TUNING.get_or_init(|| {
         let var = |name| crate::dev::var(name).ok();
         let tuning = Tuning {
-            #[cfg(target_os = "macos")]
             scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
             merge: var("GRID_LAMP_SPAN_MERGE").as_deref() != Some("0"),
             small_px: var("GRID_LAMP_SMALL_PX").and_then(|v| v.parse().ok()).unwrap_or(SMALL_PX),
@@ -656,8 +657,8 @@ fn tuning() -> &'static Tuning {
             ab_backing: var("GRID_LAMP_AB_MODE").as_deref() == Some("backing"),
         };
         println!(
-            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={}",
-            tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing
+            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={}",
+            tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor
         );
         tuning
     })
@@ -673,8 +674,8 @@ struct SpanStats {
     frames: u64,
     last: Option<std::time::Instant>,
     /// Per variant (0 = settings on, 1 = off): frames, interval sum (s), cover spans, stock
-    /// spans, hoisted batches, small batches.
-    sums: [[f64; 6]; 2],
+    /// spans, hoisted batches, small batches, paired decal spans.
+    sums: [[f64; 7]; 2],
 }
 
 static SPAN_STATS: Mutex<Option<SpanStats>> = Mutex::new(None);
@@ -698,7 +699,7 @@ fn span_variant() -> usize {
     usize::from(period != 0 && (frames / period) % 2 == 1)
 }
 
-fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small: usize) {
+fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small: usize, decals: usize) {
     let mut guard = SPAN_STATS.lock().unwrap_or_else(|e| e.into_inner());
     let stats = guard.get_or_insert_with(SpanStats::default);
     let now = std::time::Instant::now();
@@ -711,7 +712,7 @@ fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small:
         let sums = &mut stats.sums[variant];
         sums[0] += 1.0;
         sums[1] += (now - last).as_secs_f64();
-        for (sum, add) in sums[2..].iter_mut().zip([cover, stock, hoisted, small]) {
+        for (sum, add) in sums[2..].iter_mut().zip([cover, stock, hoisted, small, decals]) {
             *sum += add as f64;
         }
     }
@@ -721,8 +722,8 @@ fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small:
         for (variant, sums) in stats.sums.iter().enumerate().filter(|(_, s)| s[0] > 0.0) {
             let n = sums[0];
             println!(
-                "lamp_span_stats variant={} frames={n} frame_ms={:.3} cover_spans={:.2} stock_spans={:.2} hoisted={:.2} small={:.2} replay_ms={:.3}",
-                ["on", "off"][variant], 1000.0 * sums[1] / n, sums[2] / n, sums[3] / n, sums[4] / n, sums[5] / n,
+                "lamp_span_stats variant={} frames={n} frame_ms={:.3} cover_spans={:.2} stock_spans={:.2} hoisted={:.2} small={:.2} paired_decal_spans={:.2} replay_ms={:.3}",
+                ["on", "off"][variant], 1000.0 * sums[1] / n, sums[2] / n, sums[3] / n, sums[4] / n, sums[5] / n, sums[6] / n,
                 REPLAY_NS[variant].load(Ordering::Relaxed) as f64 / 1e6 / n
             );
         }
@@ -921,7 +922,9 @@ fn plan(
         *covers.wanted.lock().unwrap_or_else(|e| e.into_inner()) = entities;
     }
     let cover_spans = spans.iter().filter(|span| matches!(span, Span::Cover { .. })).count();
-    span_stats(variant, cover_spans, spans.len() - cover_spans, hoisted, small);
+    let paired_decals =
+        spans.iter().filter(|span| matches!(span, Span::Cover { decal: true, lanes: Some(_), .. })).count();
+    span_stats(variant, cover_spans, spans.len() - cover_spans, hoisted, small, paired_decals);
     (counts.optics + counts.decals + counts.windscreens != 0)
         .then_some((spans, counts))
         .ok_or("no visible cover")
@@ -1225,23 +1228,31 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             opaque_backing::prepare(backing_state, &input, sample.backing.as_ref()?, pipelines,
                                     ctx.render_device(), extent, targets, &spans)
         });
+    // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let timed = diagnostics.time_span(ctx.command_encoder(), "lamp_backing_opaque");
     if let Some(prepared) = &backing
         && let Err(error) = prepared.draw_opaque(&input, ctx)
     {
         warn!("lamp opaque backing replay failed: {error:?}");
         backing = None;
     }
+    timed.end(ctx.command_encoder());
 
-    // Reuse the bounds already validated for span merging. Never trim
-    // independent opaque backing or native views.
-    #[cfg(target_os = "macos")]
-    let clip = tuning().scissor && bounds.merge && backing.is_none()
-        && crate::spatial::uses_scene_sample(input.world, input.view_entity);
-    #[cfg(not(target_os = "macos"))]
-    let clip = false;
+    // Reuse the bounds already validated for span merging (without them a
+    // span has no rectangles and keeps full transfers). Every cover span,
+    // decal spans included, is clipped to the union of its items' projected
+    // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
+    // stay inside that union, so transfers outside it change nothing.
+    let clip = tuning().scissor && bounds.merge;
     // Commit point for the main attachments; the backing only writes scratch.
     let mut paired_decals = 0;
-    for span in spans {
+    for (index, span) in spans.into_iter().enumerate() {
+        let kind = if matches!(span, Span::Stock { .. }) { "stock" } else { "cover" };
+        let name: std::borrow::Cow<'static, str> =
+            if diagnostics.is_some() { format!("lamp_{kind}{index:02}").into() } else { kind.into() };
+        let timed = diagnostics.time_span(ctx.command_encoder(), name);
         let result = match span {
             Span::Stock { ranges, .. } => {
                 let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -1357,12 +1368,13 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                     {
                         // This history covers all earlier sampled writes, including
                         // decals which happen to match the centre colour.
-                        prepared.record_lens_writes(ctx, bindings);
+                        prepared.record_lens_writes(ctx, bindings, rect);
                     }
                 }
                 result
             }
         };
+        timed.end(ctx.command_encoder());
         if let Err(error) = result {
             gpu.failed.store(true, Ordering::Relaxed);
             error!(

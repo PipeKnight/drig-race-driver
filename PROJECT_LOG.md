@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1539](log/F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
 | [F1538](log/F1538.md) | 2026-12-17 | Main CI Clippy: grid-world eq_op, screen AO view alias, decal wet inputs |
 | [F1537](log/F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
 | [F1536](log/F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1482](log/F1482.md) | 2026-12-16 | Progress: matched-code row on every measurement |
 | [F1481](log/F1481.md) | 2026-12-16 | Row 144 gate result; row 176 memory evidence moved to the main checkout |
 | [F1480](log/F1480.md) | 2026-12-16 | Progress chart: solid lines across measurement gaps |
-| [F1479](log/F1479.md) | 2026-12-13 | Career deformation snapshot carried between races (row 144) |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
