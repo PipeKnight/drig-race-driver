@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1556](F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
+| [F1555](F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
+| [F1554](F1554.md) | 2026-12-16 | Mac opponent twitch and presentation timing (row 290) |
 | [F1553](F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
@@ -1455,6 +1458,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 | [G461](G0461.md) | 2026-12-17 | Separate crowd topology from frame updates and plan renderer changes |
 | [G460](G0460.md) | 2026-12-17 | Keep Metal drawable waits out of parallel simulation jobs |
 | [G459](G0459.md) | 2026-12-17 | Reduce Metal pre-pass buffers and batch scaled optical transfers |
+| [G458](G0458.md) | 2026-12-16 | Keep the camera clear of the moving player car on view changes |
+| [G457](G0457.md) | 2026-12-16 | Synchronize opponent finish layers at LOD changes |
 | [G456](G0456.md) | 2026-12-16 | Mac Retina MetalFX and bounded optical transfers |
 | [G455](G0455.md) | 2026-12-12 | Connect fixed DLSS Super Resolution presets |
 | [G454](G0454.md) | 2026-12-13 | Add 1440p anti-aliasing benchmarks to README |

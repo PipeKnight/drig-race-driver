@@ -52,7 +52,77 @@ fn now_ms() -> f64 {
 /// The main world's frame number, carried to the render world.
 #[derive(Resource, Clone, Default, ExtractResource)]
 pub(crate) struct Drawn {
-    frame: u64,
+    pub(crate) frame: u64,
+}
+
+/// The simulation clock uses the render world's previous timestamps. A
+/// long/short pair can reach the swap chain in the opposite order. At low
+/// frame rates even a smooth pass then appears to move back and forth.
+/// Keep the *same* sampling time for the camera, player and whole field.
+/// Never move the simulation clock, extrapolate or buffer another frame.
+#[derive(Default)]
+pub(crate) struct PresentationClock {
+    last: Option<(u64, u64, u64, f32)>,
+    period: f32,
+    offset: f32,
+}
+
+impl PresentationClock {
+    fn sample(&mut self, segment: u64, tick: u64, steps: u64, alpha: f32) -> f32 {
+        let last = self.last.replace((segment, tick, steps, alpha));
+        let Some((old_segment, old_tick, old_steps, old_alpha)) = last else {
+            return alpha;
+        };
+        // Work in ticks. Subtract integer counters first, even late in a race.
+        let ticks = tick.saturating_sub(old_tick);
+        let dt = ticks as f32 + (alpha - old_alpha);
+        // An unusually short frame can still be in the same interval.
+        // Never step backwards when dropping a positive phase adjustment.
+        if segment == old_segment && tick == old_tick && steps == old_steps && dt < 0.5 {
+            self.period = 0.;
+            self.offset = (self.offset - dt).max(0.);
+            return (alpha + self.offset).min(1.);
+        }
+        if segment != old_segment
+            || tick < old_tick
+            || steps.checked_sub(old_steps) != Some(ticks)
+            || !(0.5..3.999).contains(&dt)
+        {
+            // Holds, resets, very fast frames and the four-tick catch-up
+            // cap break the estimate. Never pay back a freeze on later frames.
+            self.period = 0.;
+            self.offset = 0.;
+            return alpha;
+        }
+        if self.period == 0. {
+            self.period = dt;
+        }
+        // Estimate the period over a few frames. Pull the proposed sample
+        // back towards real simulation time every frame to avoid drift.
+        self.period += 0.25 * (dt - self.period);
+        // Fade in below the tick rate and out again near the catch-up
+        // cap. Repeated capped frames have already lost wall-clock time.
+        // Leave those alone instead of oscillating in and out of smoothing.
+        let weight = (self.period - 1.).min(2. * (3.5 - self.period)).clamp(0., 1.);
+        // At most 6 ms, always inside the two available poses.
+        let shift = 0.75 * weight * (self.offset + self.period - dt);
+        let shown = (alpha + shift.clamp(-0.375, 0.375)).clamp(0., 1.);
+        self.offset = shown - alpha;
+        shown
+    }
+}
+
+pub(crate) fn smooth_presentation(
+    driving: Option<ResMut<crate::Driving>>,
+    mut clock: Local<PresentationClock>,
+) {
+    let Some(mut d) = driving else { return };
+    if !crate::driving_state::tick_interpolation() || d.paused || d.runtime.ticks == 0 {
+        *clock = PresentationClock::default();
+        return;
+    }
+    let segment = d.segment << 32 | u64::from(d.auto_reset.placements);
+    d.shown.alpha = clock.sample(segment, d.runtime.ticks, d.shown.steps, d.shown.alpha);
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -259,6 +329,46 @@ fn reduce_frame(frame: u32, t: f32, width: u32, height: u32, rgb: &[u8]) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presentation_clock_damps_alternating_intervals_without_drift() {
+        let mut clock = PresentationClock::default();
+        let mut previous = 0.5;
+        let mut worst = 0_f32;
+        for i in 0..100 {
+            let raw = if i % 2 == 0 { 0.5 } else { 0.875 };
+            let shown = clock.sample(1, i * 2, i * 2, raw);
+            assert!((0. ..=1.).contains(&shown) && (shown - raw).abs() <= 0.375);
+            if i >= 20 {
+                worst = worst.max((shown - previous).abs());
+            }
+            previous = shown;
+        }
+        assert!(worst < 0.15, "remaining step variation {worst}");
+        for i in 100..140 {
+            previous = clock.sample(1, i * 2, i * 2, 0.5);
+        }
+        assert!((previous - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn presentation_clock_respects_holds_cuts_fast_frames_and_stalls() {
+        let mut clock = PresentationClock::default();
+        for tick in 0..8 {
+            assert_eq!(clock.sample(1, tick, tick, 0.3), 0.3);
+        }
+        assert_eq!(clock.sample(1, 7, 8, 0.7), 0.7); // pause
+        assert_eq!(clock.sample(1, 10, 11, 0.7), 0.7);
+        let shifted = clock.sample(1, 12, 13, 0.4);
+        assert!(shifted > 0.4);
+        assert!(clock.sample(1, 12, 13, 0.45) >= shifted);
+        assert_eq!(clock.sample(1, 16, 17, 0.45), 0.45); // capped stall
+        assert_eq!(clock.sample(1, 18, 19, 0.45), 0.45);
+        assert_eq!(clock.sample(2, 20, 21, 0.1), 0.1); // reset
+        assert_eq!(clock.sample(2, 1, 1, 0.9), 0.9); // rewind
+        assert_eq!(clock.sample(2, 5, 5, 0.8), 0.8);
+        assert_eq!(clock.sample(2, 9, 9, 0.5), 0.5); // near the catch-up cap
+    }
 
     #[test]
     fn a_reduced_frame_has_the_header_and_box_averages() {
