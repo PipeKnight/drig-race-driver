@@ -613,14 +613,13 @@ impl BodyGeometry {
         for j in 0..3 {
             start[3][j] -= displacement[j];
         }
-        let mut hits = track.sweep_road(mesh, start, end, &self.query, room, |code| {
-            surfaces.sheet(code)
-        })?;
+        let swept = grid_world::continuous::SweptHull::new(mesh, start, end);
+        let mut hits = track.sweep_road(&swept, &self.query, room, |code| surfaces.sheet(code))?;
         let left = room.saturating_sub(hits.len());
-        hits.extend(track.sweep_props(mesh, start, end, &self.query, left)?);
+        hits.extend(track.sweep_props(&swept, &self.query, left)?);
         // AE3F20: the boundary sheet [I: its order among the static pairs].
         let left = room.saturating_sub(hits.len());
-        hits.extend(track.sweep_boundary(mesh, start, end, &self.query, left, |code| {
+        hits.extend(track.sweep_boundary(&swept, &self.query, left, |code| {
             surfaces.sheet(code)
         })?);
         Ok(Some(ContinuousSweep {

@@ -6391,7 +6391,42 @@ of the current build (`names-*.txt` regenerated at d7476643a):
 - Not half B's: the lamp `runtime::project` (0.77 ms, end of Update's critical path), the
   material specialization checks (row 456), `car_reflections::assign_layers` and every render
   stage.
-- Decision: no main-thread change in half B now. The saving would not show in the frame rate,
-  and the owner judges by what a player sees (16 December 2026). Revisit after the render
-  thread drops below about 10 ms on these tracks, starting with `drive_tick` and the pile-up's
-  multi tick.
+- Decision of F1565, superseded the next day: no main-thread change in half B while the render
+  thread limits the frame on the reference PC.
+- Owner rule (17 December 2026): a measured per-frame CPU or GPU saving lands even when the
+  frame rate on the reference PC does not move. Other machines can be limited by the main
+  thread: weaker desktop CPUs, Mac and Android. Judge such a change by `main_ms` (or the GPU
+  time) and the per-system time it saves, measured A/B with `build_lock.ps1 -Gpu -Exclusive`,
+  not by the frame rate here. Identity, fidelity and the damage model stay unchanged. Half B
+  resumed in this order: `drive_tick` (`Continuous`, `VehicleStage`), the pile-up's multi tick
+  and opponent dents, `crowd_billboards`, `ornament_lod`.
+
+### Continuous sweep shares the hull's pose bounds (F1570)
+
+- Profile (`tools/sample_profile.py --busy`, headless Le Mans 24, 16 cars, 12000 ticks,
+  `GRID_THREADS=1`, release with `debug=limited`): `continuous_cars` took 5.33% of all samples
+  (busy 12.95%), almost all in `track::sweep_road` (5.24%) and `continuous::sweep_triangles`
+  (4.38%). `collision_mesh::Mesh::world_bounds` alone was 3.22%: one continuous sweep transformed
+  the car hull's vertices to world bounds 6 + 2k times (road 2, every overlapping road chunk 2,
+  props 2, boundary 2 + 2) for only two poses, start and end.
+- Fix: `Mesh::world_bounds` splits into `pose_bounds` (transform and reduction, no margin),
+  `check_margin` and `grow_bounds` (the margin step, same arithmetic and same errors).
+  `continuous::SweptHull` computes the two pose bounds once per sweep and adds each query's
+  margin on demand; `sweep_road`, `sweep_boundary`, `sweep_props`, `Props::sweep`,
+  `sweep_triangles`, `sweep_packed` and `sweep_sheet` take it instead of (hull, start, end).
+  Cylinder and sphere hulls keep the old path. Bit-identical by construction: the margin was
+  already applied after the shared reduction. `GRID_SWEPT_SHARE=0` restores the repeated
+  transforms for A/B.
+- Headless serial A/B (ABAB, `-Gpu -Exclusive`): stdout identical in all four runs;
+  `Continuous` 4.72 / 3.89 → 1.61 / 1.73 ms per tick, `WorldTick` 9.15 / 7.24 → 4.87 / 5.08 ms.
+- In-game A/B (`GRID_SWEPT_SHARE` 0/1 in one names exe, order off, on, on, off, 1080p windowed,
+  enhanced, no vsync, `GRID_SERIES_SEED=1001`, `-Gpu -Exclusive`):
+
+  | track | `Continuous` ms/tick off → on | `drive_tick` ms/frame off → on | `main_ms` off → on |
+  |---|---|---|---|
+  | Le Mans 24 | 0.501 / 0.483 → 0.314 / 0.318 | 2.69 / 2.71 → 2.47 / 2.47 | 11.12 / 11.08 → 10.84 / 10.79 |
+  | Milan | 0.497 / 0.485 → 0.306 / 0.306 | 3.00 / 3.24 → 3.02 / 2.88 | 9.80 / 10.20 → 10.12 / 9.80 |
+
+  `Continuous` falls by 37–38% on both tracks; `drive_tick` by 0.23 ms per frame on Le Mans and
+  0.17 ms on Milan (noisier, the pile-up). `main_ms` moves by −0.28 and −0.04 ms, inside the
+  run-to-run spread on Milan.

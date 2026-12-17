@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
 | [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
 | [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 | [F1567](log/F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1513](log/F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
 | [F1512](log/F1512.md) | 2026-12-15 | Measure per-draw wet marking coverage and reflected vehicle finish |
 | [F1511](log/F1511.md) | 2026-12-16 | Measure native marking colour and check typed pose transfer |
-| [F1510](log/F1510.md) | 2026-12-16 | Measure material coordinates and isolate wheel and marking depth errors |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

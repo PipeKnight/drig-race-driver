@@ -2715,18 +2715,19 @@ impl PropWorld {
                     margin: shape.shell,
                     directions: directions.directions,
                 };
-                let (start, end) = (shape.pose(&start), shape.pose(&end));
+                let swept_hull =
+                    grid_world::continuous::SweptHull::new(shape.collider(), shape.pose(&start), shape.pose(&end));
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
-                hits.extend(track.sweep_road(shape.collider(), start, end, &query, room, |code| {
+                hits.extend(track.sweep_road(&swept_hull, &query, room, |code| {
                     surfaces.sheet(code)
                 })?);
                 // AE34B0: the route boxes and round primitives, too (B15B70
                 // pairs a fast body with static shapes when +0x416 is set).
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
-                hits.extend(track.sweep_props(shape.collider(), start, end, &query, room)?);
+                hits.extend(track.sweep_props(&swept_hull, &query, room)?);
                 // AE3F20: the boundary sheet.
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
-                hits.extend(track.sweep_boundary(shape.collider(), start, end, &query, room, |code| {
+                hits.extend(track.sweep_boundary(&swept_hull, &query, room, |code| {
                     surfaces.sheet(code)
                 })?);
             }

@@ -397,25 +397,20 @@ impl Track {
     /// `start` to `end` against every packed road chunk its swept bounds
     /// reach, in archive order, at most `capacity` hits. The boundary sheet
     /// is [`Self::sweep_boundary`], the route props [`Self::sweep_props`].
-    pub fn sweep_road<'m>(
+    pub fn sweep_road(
         &self,
-        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
-        start: grid_world::physical_pose::Matrix,
-        end: grid_world::physical_pose::Matrix,
+        swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
         mut sheet: impl FnMut([u8; 4]) -> Result<bool, grid_world::Error>,
     ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
-        let mesh = mesh.into();
-        let margin = query.margin + ROAD_MARGIN;
-        let [a0, a1] = mesh.world_bounds(start, margin)?;
-        let [b0, b1] = mesh.world_bounds(end, margin)?;
+        let [low, high] = swept.bounds(query.margin + ROAD_MARGIN)?;
         let mut hits = Vec::new();
         for c in self.chunks.iter() {
             if hits.len() == capacity {
                 break;
             }
-            if (0..3).any(|j| a0[j].min(b0[j]) > c.bounds[j + 3] || a1[j].max(b1[j]) < c.bounds[j]) {
+            if (0..3).any(|j| low[j] > c.bounds[j + 3] || high[j] < c.bounds[j]) {
                 continue;
             }
             if c.material_keys.len() > 16 {
@@ -428,9 +423,7 @@ impl Track {
                 sheet_mask |= u32::from(sheet(key)?) << j;
             }
             hits.extend(grid_world::continuous::sweep_packed(
-                mesh,
-                start,
-                end,
+                swept,
                 &c.mesh(),
                 &c.material_indices,
                 sheet_mask,
@@ -448,11 +441,9 @@ impl Track {
     /// the attached boundary when its swept bounds reach it, at most
     /// `capacity` hits ([`grid_world::continuous::sweep_sheet`]). The sheet
     /// shape's margin is none, as in its contacts.
-    pub fn sweep_boundary<'m>(
+    pub fn sweep_boundary(
         &self,
-        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
-        start: grid_world::physical_pose::Matrix,
-        end: grid_world::physical_pose::Matrix,
+        swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
         mut sheet: impl FnMut([u8; 4]) -> Result<bool, grid_world::Error>,
@@ -463,12 +454,8 @@ impl Track {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        let mesh = mesh.into();
-        let [a0, a1] = mesh.world_bounds(start, query.margin)?;
-        let [b0, b1] = mesh.world_bounds(end, query.margin)?;
-        if (0..3).any(|j| {
-            a0[j].min(b0[j]) > boundary.bounds[j + 3] || a1[j].max(b1[j]) < boundary.bounds[j]
-        }) {
+        let [low, high] = swept.bounds(query.margin)?;
+        if (0..3).any(|j| low[j] > boundary.bounds[j + 3] || high[j] < boundary.bounds[j]) {
             return Ok(Vec::new());
         }
         // Only bits 0..15 are read (material index & 0xf).
@@ -478,9 +465,7 @@ impl Track {
         }
         let checked = self.boundary_checked.unwrap_or_else(|| boundary.checked());
         grid_world::continuous::sweep_sheet(
-            mesh,
-            start,
-            end,
+            swept,
             &boundary.mesh(),
             &boundary.material_indices,
             sheet_mask,
@@ -492,16 +477,14 @@ impl Track {
     }
     /// AE34B0: [`Self::sweep_road`] against the route props (entity boxes
     /// and round primitives), [`crate::entity_geometry::Props::sweep`].
-    pub fn sweep_props<'m>(
+    pub fn sweep_props(
         &self,
-        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
-        start: grid_world::physical_pose::Matrix,
-        end: grid_world::physical_pose::Matrix,
+        swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
     ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
         match &self.props {
-            Some(props) => props.sweep(mesh, start, end, query, capacity, self.props_index.as_deref()),
+            Some(props) => props.sweep(swept, query, capacity, self.props_index.as_deref()),
             None => Ok(Vec::new()),
         }
     }

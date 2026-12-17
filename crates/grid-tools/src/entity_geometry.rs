@@ -413,22 +413,15 @@ impl Props {
     /// its margin-inflated start and end bounds (B212D0's swept candidates
     /// [I], as `Track::sweep_road`), in data order, at most `capacity` hits.
     /// Each pair starts cold (+x), as the prop pieces' ordinary queries do.
-    pub fn sweep<'m>(
+    pub fn sweep(
         &self,
-        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
-        start: grid_world::physical_pose::Matrix,
-        end: grid_world::physical_pose::Matrix,
+        swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
         index: Option<&BoxIndex>,
     ) -> Result<Vec<grid_world::continuous::Hit>, Error> {
-        let mesh = mesh.into();
-        let [a0, a1] = mesh.world_bounds(start, query.margin)?;
-        let [b0, b1] = mesh.world_bounds(end, query.margin)?;
-        let bounds: [[f32; 4]; 2] = [
-            std::array::from_fn(|j| a0[j].min(b0[j])),
-            std::array::from_fn(|j| a1[j].max(b1[j])),
-        ];
+        let (mesh, start, end) = (swept.hull, swept.start, swept.end);
+        let bounds = swept.bounds(query.margin)?;
         let candidates = match index {
             Some(index) if index.boxes == self.boxes.len() => index.candidates(bounds),
             _ => (0..self.boxes.len()).collect(),
