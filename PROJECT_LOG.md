@@ -202,6 +202,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
+| [F1555](log/F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
+| [F1554](log/F1554.md) | 2026-12-16 | Mac opponent twitch and presentation timing (row 290) |
 | [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
@@ -259,9 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1499](log/F1499.md) | 2026-12-14 | Check loaded window transitions and device-selected sign lighting |
 | [F1498](log/F1498.md) | 2026-12-14 | Check loaded window timing and animated facade sampling |
 | [F1497](log/F1497.md) | 2026-12-16 | Check lit atlas registration and wet camera vectors |
-| [F1496](log/F1496.md) | 2026-12-16 | Check hidden exterior geometry and batch update ownership |
-| [F1495](log/F1495.md) | 2026-12-15 | Check external scenery pairs against the registered wet scene |
-| [F1494](log/F1494.md) | 2026-12-16 | Fuse encoded cover seeds with their ordered draws |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

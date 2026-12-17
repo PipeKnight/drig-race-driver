@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1556](F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
+| [F1555](F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
+| [F1554](F1554.md) | 2026-12-16 | Mac opponent twitch and presentation timing (row 290) |
 | [F1553](F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
