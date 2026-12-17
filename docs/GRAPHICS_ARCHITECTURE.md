@@ -269,6 +269,41 @@ In an older isolation test on `62617f14`, removing rival opaque geometry barely 
 
 Build immutable draw ranges by material and visibility cell at route load. Cull cells conservatively before queueing items. Keep independent visibility sets for the main camera and each shadow cascade. A hidden object can still cast a visible shadow. Separate breakable props, animated trees and damage. Invalidate bounds on motion or destruction. Test camera cuts, mirrors, distant fences and low sun before considering depth caching. Monitor submitted triangles, overdraw and CPU queue time together. Leave opponent LOD thresholds intact.
 
+#### World visibility and atmospheric work on M4
+
+[G464](../log/G0464.md) used the same circuits and quality settings as G463, with main through F1565. The first screen used a single arm64 release executable (`2573c1d62bae`). Each cell represents one run. Compare the start and end controls to gauge drift.
+
+| Change | Donington FPS | Istanbul Park FPS |
+| --- | ---: | ---: |
+| Initial control | 40.52 | 38.93 |
+| Check each static batch against its constituent bounds | 39.20 | 38.76 |
+| Add projected receiver bounds to world cascade culling | 40.23 | 38.65 |
+| Reuse stationary atmosphere LUTs and omit unused aerial volume | 38.80 | 38.83 |
+| All three | 40.86 | 39.30 |
+| Culling cascades and preparing the LUTs before the depth pass | 39.28 | 38.09 |
+| End control | 39.38 | 39.01 |
+
+The combined runs removed fewer than four main-view batches per sampled frame on average. The median visible caster count fell from 936 to 604 on Donington and from 540 to 400 on Istanbul Park. Both static LUTs hit the cache in every sampled frame of the combined run. The three changes together saved only 0.21 and 0.24 ms relative to the initial controls. Keep the existing paths. A reduction in caster count does not measure the cost of filtering shadows on the receiving pixels.
+
+#### Fixed shadow tap indices on macOS Metal
+
+Filtering the shadows on the receiving pixels gave the largest gain in this series. The two inner WGSL loops index constant arrays with a loop variable. On macOS Metal, generate the same additions with literal indices at shader setup. Keep the centre sample, seven further car taps, four world taps and the outer 3×3 weighted filter. This preserves sampling order, offsets, bias, map sizes and the overlap between cascades. The shader still takes 72 car comparisons and 36 world comparisons where the full filter applies. The measurements isolate the source change. They do not establish which instruction the driver optimizes.
+
+Screening on `b946c8516429` gave 42.14 / 42.01 FPS (Donington / Istanbul Park) for expanding both loops and sharing the centre read. Adding all three changes above gave 41.71 / 41.24. On `ce17505c4bfd`, sharing just the centre gave 39.84 / 39.65. Expanding just the inner loops gave 43.04 / 41.47, or 43.09 / 41.58 with centre sharing too. Keep only the inner expansion. The first new shader variants spent 66–76 s warming pipelines on their first circuit. There was no matched cold baseline. Do not compare those times to warm controls.
+
+Three paired starts per circuit used one release binary (`6e17381a9879316c1dbd6b7ad42a1ff6300a9539a109d42982412e7f80cc970d`, main through F1566). Set `GRID_METAL_SHADOW_TAPS=0` for the developer control and unset it for the default. Check `shadow_layout patched=true` and `fixed_taps=false` or `true`. Other backends retain the loops. Same M4 protocol below, on AC, Enhanced with SSAO and SMAA, 1512×945 to 3024×1890 MetalFX Spatial. The second pair reversed the order. The first and third ran the control first on Donington and last on Istanbul Park. All 12 runs matched the final pose per circuit, had 18 selected windows and reported no lost or invalid GPU samples or focus changes in those windows. The median background CPU load per run ranged from 77 to 88 percent of one core. No swap-outs were observed in the sampled intervals.
+
+| Circuit | Pair 1 FPS | Pair 2 FPS | Pair 3 FPS | Mean FPS | Frame time saved per pair, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Donington | 40.60 → 42.67 | 39.61 → 41.72 | 39.96 → 42.70 | 40.06 → 42.36 | 1.19, 1.28, 1.61 |
+| Istanbul Park | 38.60 → 41.32 | 38.72 → 41.11 | 39.59 → 41.73 | 38.97 → 41.39 | 1.70, 1.50, 1.29 |
+
+Mean frame savings from unrounded run rates were 1.36 and 1.50 ms. Main intervals of at least 50 ms went from three to two and zero to zero. Mean run medians of the engine's one-second p99 went from 33.73 to 33.90 and 34.35 to 34.19 ms respectively. The slight movements go both ways. These counters do not measure display latency. Warm pipeline preparation took 4.70–4.98 s across both arms.
+
+Compared fullscreen captures with the FPS overlay off at ticks 425, 660 and 895 and interpolation 1.0. Across the first six comparisons, 8×8 luminance SSIM ranged from 0.99183 to 0.99994. The largest localized differences involved moving flags. Repeating the control also changed the flags. Donington tick 425 had a broader low-level difference (mean absolute channel difference 0.53 on a 0–255 scale). A repeat with the fixed indices gave 0.99998 SSIM against the initial control. No visible loss in the sampled shadows, car edges or smoke. These samples do not cover every camera or lighting condition. With a separate executable path, the first Donington captures took 68.06 s for the loop shader and 56.83 s for the fixed indices to warm up. The runs shared the driver cache, so these are observations only.
+
+The mean remaining gap to 45 FPS is 1.39 ms on Donington and 1.94 ms on Istanbul Park. Next isolate duplicate receiver filtering where the track material evaluates both the source specular lobe and Bevy lighting. Verify the light, receiver position, normal, bias and pixel coordinates agree before sharing a result. Test an extended race and native presentation tails before inferring sustained performance.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
