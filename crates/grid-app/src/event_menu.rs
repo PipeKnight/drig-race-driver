@@ -2236,7 +2236,7 @@ fn update(
     updates: Option<Res<crate::update::Config>>,
     mut art: Option<ResMut<crate::garage_menu::Menu>>,
 ) {
-    if *done || fade.leaving() {
+    if *done || !fade.accepts_menu_input() {
         return;
     }
     // In-app update (docs/UPDATES.md): the health report of a new version,

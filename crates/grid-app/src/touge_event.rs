@@ -135,6 +135,7 @@ pub(crate) fn tick(
     mut driving: ResMut<crate::Driving>,
     trial: Option<ResMut<crate::time_trial::Trial>>,
     mut event: ResMut<TougeEvent>,
+    history: Option<ResMut<crate::achievements::race::RaceAchievements>>,
 ) {
     let Some(mut trial) = trial else {
         return;
@@ -209,6 +210,11 @@ pub(crate) fn tick(
     let Some(next) = event.next.take() else {
         return;
     };
+    // The first leg switches directly to the return grid. Its accepted
+    // crossings would otherwise disappear with the outgoing trial below.
+    if let Some(mut history) = history {
+        history.record_accepted_laps(driving, &trial);
+    }
     log_line!(
         "drive_touge version=1 event=run_end run=1 times={:?} penalties={:?}",
         event.times[0],

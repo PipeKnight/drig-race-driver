@@ -1,0 +1,397 @@
+"""Windows Race Day smoke from Main through setup, race, Results and back (docs/FRONT_END_FLOW.md).
+
+Run under the GPU lock, with a Release developer build and a full game copy:
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/retire-01
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/finish-01 --finish
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/history-01 --history
+
+The default changes an assist, retires, watches a replay and launches a
+different series with the menu keys. --finish selects Race Day on Main,
+then uses the scripted menu and AI driver to finish a lap. --history also
+checks the saved lap count across Pause Restart, retirement, Results Restart
+and a two-lap finish. The settings and captures live in a new directory.
+No global input or desktop capture.
+Image checks reject blank frames, not visual differences.
+"""
+import argparse
+from array import array
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hud_window_check import game_window, png_rgb
+
+
+ENTER, BACK = (13, 0x1C), (27, 1)
+UP, DOWN, LEFT, RIGHT = (38, 0x148), (40, 0x150), (37, 0x14B), (39, 0x14D)
+ANSI = re.compile(r"\x1b\[[\d;]*m")
+FAILURE = re.compile(r"panicked at|Validation Error|event=go_failed|Cannot save screenshot|Failed to map screenshot"
+                     r"|^gpu_device_lost |^gpu_uncaptured_error |Couldn't get swap chain texture: Validation")
+
+
+def image_detail(path):
+    width, height, rows = png_rgb(path)
+    colors = {tuple(c >> 3 for c in row[x:x + 3])
+              for row in rows[height // 4:3 * height // 4:8] for x in range(0, width * 3, 24)}
+    if len(colors) < 16:
+        raise ValueError(f"{path.name}: only {len(colors)} centre colour bins")
+    return len(colors)
+
+
+def check_audio(path):
+    """Check the game's output bus, independent of the desktop mixer."""
+    with path.open("rb") as stream:
+        header = stream.read(44)
+        fmt, channels, rate = struct.unpack_from("<HHI", header, 20)
+        size = struct.unpack_from("<I", header, 40)[0]
+        if (header[:4] != b"RIFF" or header[8:16] != b"WAVEfmt " or fmt != 3
+                or not channels or not rate or size + 44 != path.stat().st_size):
+            raise RuntimeError(f"Invalid float recording: {path}")
+        active = 0
+        # Count complete 100 ms blocks, so a single click cannot pass.
+        block_bytes = 4 * channels * (rate // 10)
+        for _ in range(size // block_bytes):
+            samples = array("f", stream.read(block_bytes))
+            if max(samples) > 0.001 or min(samples) < -0.001:
+                active += 1
+        if active < 10:
+            raise RuntimeError(f"Less than one second of game audio in {path}")
+        print(f"Race audio: {channels} channels at {rate} Hz, {active / 10:.1f} s with signal")
+
+
+def read_log(pipe, log, events):
+    with log.open("w", encoding="utf-8") as file:
+        for raw in pipe:
+            line = ANSI.sub("", raw).rstrip()
+            print(line, file=file)
+            if (line.startswith(("front_end ", "drive_career ", "drive_event_menu ", "drive_menu ",
+                                 "drive_post_race ", "drive_post_race_pills ", "drive_race_replay ",
+                                 "race_start_presentation ", "results_art board", "drive_assists ",
+                                 "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
+                                 "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
+                                 "window_shot at_s="))
+                    or "Screenshot saved to " in line or FAILURE.search(line)):
+                file.flush()
+                events.put(line)
+    events.put(None)
+
+
+def exercise(process, events, out, args):
+    finish = args.finish or args.history
+    deadline = time.monotonic() + args.timeout
+    hwnd = None
+    history = []
+    user = ctypes.windll.user32
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def expect(pattern, seconds=100):
+        until = min(deadline, time.monotonic() + seconds)
+        match = re.compile(pattern)
+
+        def next_line():
+            remaining = until - time.monotonic()
+            try:
+                if remaining <= 0:
+                    raise queue.Empty
+                return events.get(timeout=remaining)
+            except queue.Empty:
+                raise TimeoutError(f"Expected {pattern}, last event: {history[-1:]}") from None
+
+        for line in iter(next_line, None):
+            if line.startswith("gpu_device_lost "):
+                # Let the app close its log and write its recovery report.
+                process.wait(timeout=20)
+                raise RuntimeError(f"Device lost (exit {process.returncode}): {line}")
+            if FAILURE.search(line):
+                raise RuntimeError(f"Expected {pattern}, got {line!r}")
+            history.append(line)
+            if found := match.search(line):
+                return found
+        raise RuntimeError(f"Process exited before {pattern}, last event: {history[-1:]}")
+
+    def window():
+        nonlocal hwnd
+        current = game_window(process.pid)
+        if not current or hwnd and current != hwnd:
+            raise RuntimeError(f"Hosted window changed: {hwnd} -> {current}")
+        hwnd = current
+        return current
+
+    def tap(*keys):
+        for vk, scan in keys:
+            target = window()
+            for msg, flags in ((0x100, 0), (0x101, 3 << 30)):
+                if not user.PostMessageW(target, msg, vk, 1 | (scan << 16) | flags):
+                    raise ctypes.WinError()
+                threading.Event().wait(0.13)  # key hold / release, below the menu repeat delay
+
+    def shot(name, dest):
+        expect(r"Screenshot saved to .*[/\\]" + re.escape(name) + "$")
+        shutil.copyfile(out / name, out / dest)
+
+    def garage_shot(dest):
+        # A cold garage can still be compiling when the first shot arrives.
+        # Select a request made after the cover lifted, not a delayed disk write.
+        attached = next(i for i in reversed(range(len(history))) if "event=attach screen=" in history[i])
+        if not any("pipeline_warmup phase=Done " in line for line in history[attached:]):
+            expect("pipeline_warmup phase=Done ", 180)
+        name = expect(r"window_shot at_s=[1-9]\d* path=.*[/\\](window-shot-\d+\.\d+\.png)$", 90)[1]
+        shot(name, dest)
+
+    def saved_laps(expected):
+        state = json.loads((out / "achievements/progress.json").read_text(encoding="utf-8"))
+        if state.get("total_laps") != expected:
+            raise RuntimeError(f"Expected {expected} saved laps, got {state.get('total_laps')}")
+
+    def result_board():
+        expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
+        expect(r"results_art board rows=12 drift=false drawn=[1-9]\d* screen=Results .*flags=11 teams=11 points=0")
+
+    def restart_attempts():
+        saved_laps(7)
+        expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
+        tap(BACK)
+        expect("action=open screen=Main")
+        tap(DOWN, DOWN, ENTER, ENTER)
+        expect("action=restart$")
+        expect("segment=1 phase=Go ")
+        saved_laps(7)
+        expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
+        tap(BACK)
+        expect("action=open screen=Main")
+        saved_laps(7)
+        tap(UP, ENTER, ENTER)
+        expect("action=retire-race ")
+        expect("segment=1 accepted_laps=1 total_laps=8 saved=true$")
+        result_board()
+        shot("window-shot-results.png", "one-lap-retirement.png")
+        saved_laps(8)
+        tap(LEFT, ENTER, ENTER)
+        expect("command=Restart stage=Hidden")
+        expect("segment=2 phase=Go ")
+        saved_laps(8)
+        expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
+        saved_laps(8)
+
+    def race(series):
+        begin = len(history)
+        route = "tracks/europe/donington/route_0"
+        car = "sup" if series == "pro_tuned" else r"(?!sup )\S+"
+        laps = "2" if args.history else "1" if series == "pro_tuned" else r"\d+"
+        expect(fr"event=go type={series} route={route} car={car} laps={laps} ")
+        expect("event=build screen=Race")
+        expect("event=attach screen=Loading")
+        expect("event=attach screen=Race", 180)
+        window()
+        setup = history[begin:]
+        if not any(f"drive_replay version=1 route={route} opponents=11 grid_position=12" in l for l in setup):
+            raise RuntimeError(f"{series}: expected the player at the back of a full grid")
+        if not finish and not any(l.startswith("drive_assists tcs=25%") for l in setup):
+            raise RuntimeError(f"{series}: changed assist missing in the live race")
+        lights = int(expect(r"phase=Lights tick=(\d+)", 180)[1])
+        go = int(expect(r"phase=Go tick=(\d+)")[1])
+        if go <= lights:
+            raise RuntimeError("Start lights did not hold the grid")
+        shot("window-shot-tick-700.png", f"{series}-race.png")
+        if finish:
+            if args.history:
+                restart_attempts()
+            expect(fr"drive_trial_event .*type=lap .*completed={laps} target={laps}$", 360)
+            expect(fr"drive_trial_event .*type=finish .*laps={laps} ")
+            expect("stage=stats$")
+            if args.history:
+                expect("segment=2 accepted_laps=2 total_laps=10 saved=true$")
+                saved_laps(10)
+            tap(ENTER)
+            expect("stage=finish_replay$")
+            expect("event=finish_replay_ready$")
+            tap(BACK)
+            expect("event=exit origin=Results")
+        else:
+            tap(BACK)
+            expect("action=open screen=Main")
+            tap(UP, ENTER, ENTER)
+            expect("action=retire-race ")
+        result_board()
+        if not finish:
+            expect("results_shot .*art=on rows=12 screen=Results")
+            shot("window-shot-results.png", f"{series}-results.png")
+            if any("stage=stats" in l or "stage=finish_replay" in l for l in history[begin:]):
+                raise RuntimeError("Retirement entered finish presentation")
+            if series == "pro_tuned":
+                tap(RIGHT, ENTER)
+                expect(r"command=Replay\(Full\) stage=Results")
+                expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
+                tap(BACK)
+                expect("event=exit origin=Results")
+                tap(LEFT)
+                expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
+        tap(ENTER)
+        expect("command=Continue stage=Results")
+        expect("event=exit screen=Race code=21")
+        expect("event=attach screen=Loading")
+        expect("raceday_garage event=ready")
+        expect("event=attach screen=Menu")
+        window()
+        if args.check_audio:
+            check_audio(out / "drig-audio.wav")
+        if args.history:
+            saved_laps(10)
+            if sum(l.startswith("drive_race_history ") for l in history) != 2:
+                raise RuntimeError("Unexpected history write count")
+        if not finish:
+            garage_shot(f"{series}-returned.png")
+        return go - lights
+
+    expect("event=open window=one")
+    expect("event=attach screen=Career")
+    if args.navigation:
+        shot("window-shot-000.6.png", "main-opening.png")
+    garage_shot("main.png")
+    tap(DOWN, ENTER)
+    expect("event=main_menu link=free_race")
+    expect("raceday_garage event=ready")
+    expect("event=attach screen=Menu")
+    window()
+    if not finish:
+        garage_shot("selection.png")
+        tap(ENTER)
+        expect("event=page page=Options")
+        tap(BACK)
+        expect("event=page page=Selection")
+        if not args.navigation:
+            tap(ENTER)
+            expect("event=page page=Options")
+            tap(UP, UP, ENTER)
+            expect("event=page page=DriverAids")
+            tap(RIGHT, RIGHT, BACK)
+            expect("event=save_aids assists=tcs=25%")
+        if (out / "event-menu.ini").exists() or any("event=build screen=Race" in l for l in history):
+            raise RuntimeError("Race prepared before Go To Race")
+        if not args.navigation:
+            tap(DOWN, DOWN, ENTER)
+    holds = [] if args.navigation else [race("pro_tuned")]
+    if not finish and not args.navigation:
+        # Continue wraps to Discipline; Pro Muscle follows Pro Tuned.
+        tap(DOWN, RIGHT, ENTER)
+        expect("event=page page=Options")
+        tap(ENTER)
+        holds.append(race("pro_muscle"))
+    if not finish:
+        tap(BACK)
+        expect("event=back_to_main_menu")
+    expect("event=attach screen=Career")
+    window()
+    garage_shot("main-return.png")
+    tap(ENTER)
+    link = expect(r"event=main_menu link=(\S+)")[1]
+    print(f"Back to Main: Enter selected {link}", flush=True)
+    if not args.observe_focus and link != "free_race":
+        raise RuntimeError(f"Lost Race Day focus on return: {link}")
+    if link == "free_race":
+        expect("event=attach screen=Menu")
+        window()
+    if not user.PostMessageW(hwnd, 0x10, 0, 0):
+        raise ctypes.WinError()
+    if process.wait(timeout=20) != 0:
+        raise RuntimeError(f"Unexpected exit {process.returncode}")
+    return holds
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("out", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--navigation", action="store_true", help="return to Main without launching a race")
+    mode.add_argument("--finish", action="store_true")
+    mode.add_argument("--history", action="store_true")
+    parser.add_argument("--check-audio", action="store_true",
+                        help="record and verify game audio during each race")
+    parser.add_argument("--observe-focus", action="store_true",
+                        help="for baseline measurements only: report lost focus instead of failing")
+    parser.add_argument("--timeout", type=int, default=720)
+    parser.add_argument("--sha256")
+    args = parser.parse_args()
+    if args.navigation and args.check_audio:
+        parser.error("--check-audio requires a race")
+    out = args.out.resolve()
+    with args.exe.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    if args.sha256 and digest != args.sha256.lower():
+        parser.error("Unexpected executable SHA-256")
+    out.mkdir(parents=True)
+    if args.history:
+        (out / "achievements").mkdir()
+        (out / "achievements/progress.json").write_text(
+            '{"version":1,"total_m":142.5,"total_laps":7}', encoding="ascii")
+    (out / "settings.ini").write_text(
+        "[event]\ntype = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n"
+        f"laps = {2 if args.history else 1}\ndifficulty = normal\ngrid = back\n[update]\ncheck = off\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GRID_")}
+    env.update(GRID_WINDOW_SHOTS="0.6,5,9,16,30,60,100,150,200",
+               GRID_WINDOW_SHOT_TICKS="300,700", GRID_SERIES_SEED="17")
+    if args.check_audio:
+        env["GRID_AUDIO_RECORD"] = str(out)
+    if args.finish or args.history:
+        env.update(GRID_MENU_AUTO="30000", GRID_MENU_AUTO_RACES="1", GRID_AUTOPILOT="1")
+    if args.history:
+        env["GRID_ACHIEVEMENTS_CHECK"] = "1"
+    if not args.finish:
+        env["GRID_RESULTS_SHOT"] = "1.5"
+    events = queue.Queue()
+    log = out / "window.log"
+    print(f"Race Day: sha256={digest} log={log}", flush=True)
+    with subprocess.Popen([args.exe.resolve(), "--data-dir", out, "--windowed", "--resolution", "1280x720"],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace") as process:
+        reader = threading.Thread(target=read_log, args=(process.stdout, log, events), daemon=True)
+        reader.start()
+        try:
+            ticks = exercise(process, events, out, args)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            reader.join(timeout=10)
+    text = log.read_text(encoding="utf-8")
+    if FAILURE.search(text) or text.count("event=open window=one") != 1:
+        raise RuntimeError("Unexpected renderer or host state")
+    if ("drive_autopilot enabled=true" in text) != (args.finish or args.history):
+        raise RuntimeError("Unexpected driving mode")
+    images = ["main.png", "main-return.png"]
+    if args.navigation:
+        if "event=build screen=Race" in text:
+            raise RuntimeError("Unexpected race build while navigating")
+        detail = {name: image_detail(out / name) for name in images + ["selection.png"]}
+        print(f"PASS: Main -> Race Day -> Options -> Race Day -> Main; one window, colour bins={detail}")
+        return
+    images.append("pro_tuned-race.png")
+    if args.history:
+        images.append("one-lap-retirement.png")
+        description = "both restarts + saved laps 7 -> 7 -> 8 -> 8 -> 10"
+    elif args.finish:
+        description = "AI finish + replay"
+    else:
+        description = "two series, retire + replay"
+        images += ["selection.png", "pro_muscle-race.png"]
+        images += [f"{s}-{p}.png" for s in ("pro_tuned", "pro_muscle") for p in ("results", "returned")]
+    detail = {name: image_detail(out / name) for name in images}
+    print(f"PASS: Main -> Race Day -> {description}"
+          f" -> Results -> Race Day -> Main; one window, lights={ticks} ticks, colour bins={detail}")
+
+
+if __name__ == "__main__":
+    main()

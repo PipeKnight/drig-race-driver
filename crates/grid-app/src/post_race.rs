@@ -783,8 +783,33 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
                 .before(crate::pause_menu::update)
                 .before(crate::drive_actions),
         )
-        .add_systems(Update, (spawn, present).chain().after(crate::pause_menu::update))
+        .add_systems(
+            Update,
+            (record_lap_history.before(crate::drive_actions), spawn, present)
+                .chain()
+                .after(crate::pause_menu::update),
+        )
         .add_systems(Update, wreck_slow_motion.after(update));
+}
+
+/// Record the outgoing attempt before presenting its first post-race frame.
+/// A Pause retirement enters this sequence after the post-race input system.
+fn record_lap_history(
+    post: Res<PostRace>,
+    driving: Res<crate::Driving>,
+    trial: Option<Res<crate::time_trial::Trial>>,
+    mut race: ResMut<crate::achievements::race::RaceAchievements>,
+) {
+    if post.variant == Variant::FreeRace
+        && post.segment == driving.segment
+        && matches!(
+            post.stage,
+            Stage::Stats | Stage::FinishReplay | Stage::DriftScene | Stage::Scoreboard | Stage::Results
+        )
+        && let Some(trial) = trial.as_deref()
+    {
+        race.record_accepted_laps(&driving, trial);
+    }
 }
 
 /// The wreck transitions' slow motion on the game clock; back to 1 after.
@@ -822,7 +847,7 @@ pub fn update(
     flashback: Option<Res<crate::flashback::Flashback>>,
     touge: Option<Res<crate::touge_event::TougeEvent>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
-    race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
+    mut race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
     cine: Option<Res<crate::cine::Cine>>,
 ) {
@@ -880,7 +905,7 @@ pub fn update(
         }
     }
     // Unlocked by the race itself (achievements/race.rs).
-    if let Some(mut race) = race {
+    if let Some(race) = race.as_deref_mut() {
         let earned = race.take_new(driving.segment);
         post.add_achievements(earned);
     }
@@ -1061,6 +1086,11 @@ pub fn update(
         Command::Continue | Command::Exit => leave.event(),
         Command::RetireAndExit => {
             crate::pause_menu::retire_player(&mut driving, trial.as_deref());
+            if post.variant == Variant::FreeRace
+                && let (Some(race), Some(trial)) = (race, trial.as_deref())
+            {
+                race.into_inner().record_accepted_laps(&driving, trial);
+            }
             leave.event();
         }
         Command::Replay(kind) => {

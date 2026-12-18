@@ -98,6 +98,7 @@ pub const SLOTS: [Slot; 38] = [
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub distance_m: f64,
+    pub laps: u64,
     pub imperial: bool,
     /// A career save exists (mode bit 2 [I]).
     pub career: bool,
@@ -117,8 +118,10 @@ impl Stats {
     /// Race progress is shared by Race Day and Career; the other fields
     /// come from the optional Career save.
     pub fn read(dir: &Path, root: &Path, imperial: bool) -> Stats {
+        let progress = crate::achievements::race::Progress::load(dir);
         let stats = Stats {
-            distance_m: crate::achievements::race::Progress::load(dir).total_m,
+            distance_m: progress.total_m,
+            laps: progress.total_laps,
             imperial,
             ..Stats::default()
         };
@@ -144,7 +147,7 @@ impl Stats {
         match SLOTS[i].name {
             "total_distance" => {
                 let unit_metres = if self.imperial { crate::achievements::race::MILE } else { 1000. };
-                Some([Some(format!("{:.0}", self.distance_m / unit_metres)), None])
+                Some([Some(format!("{:.0}", self.distance_m / unit_metres)), Some(self.laps.to_string())])
             }
             // Podiums are not counted: no details line [I].
             "career_results" => Some([Some(self.wins.to_string()), None]),
@@ -167,7 +170,7 @@ pub fn texts(i: usize, stats: &Stats, label: &dyn Fn(&str) -> String) -> Option<
         return Some([
             label("fact_total_distance_header"),
             format!("{} {unit}", body.as_deref()?),
-            String::new(),
+            label("fact_total_distance_details").replace("[VALUE]", details.as_deref()?),
         ]);
     }
     if s.name == "license" {
@@ -731,16 +734,18 @@ mod tests {
     fn race_day_distance_uses_saved_metres_and_the_selected_units() {
         let label = |id: &str| match id {
             "fact_total_distance_header" => "Distance Raced".to_owned(),
+            "fact_total_distance_details" => "[VALUE] laps".to_owned(),
             "miles_short" => "miles".to_owned(),
             "kilometers_short" => "km".to_owned(),
             _ => panic!("unexpected label {id}"),
         };
         let mut stats = Stats::default();
-        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "0 km", ""]);
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "0 km", "0 laps"]);
         stats.distance_m = 16_093.44;
-        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "16 km", ""]);
+        stats.laps = 3;
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "16 km", "3 laps"]);
         stats.imperial = true;
-        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "10 miles", ""]);
+        assert_eq!(texts(2, &stats, &label).unwrap(), ["Distance Raced", "10 miles", "3 laps"]);
     }
 
     #[test]

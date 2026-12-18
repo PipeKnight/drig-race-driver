@@ -52,6 +52,8 @@ child sessions resume on the owner's word. Every "Not checked" below is open, no
   (F1058). The child pages still use their existing layouts.
 - The hosted loading facts panel now takes its key ranges, durations and easing from the original
   PSSG events (F1032); trigger side effects and load-estimate timing remain open.
+  Distance Raced reads accepted laps from saved race progress. Native save deltas
+  after a completed lap and a point-to-point run still need confirmation.
 - Hosted Career presents the shipped driver and team loading tables for ordinary own-team
   points events (F1069). Direct round advances show standings; garage entry and Resume show
   facts (F1136). Desktop regular grid races play the
@@ -202,6 +204,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1592](log/F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
+| [F1591](log/F1591.md) | 2026-12-18 | Check the desktop Race Day cycle from Main in one window |
 | [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
 | [F1589](log/F1589.md) | 2026-12-18 | Compare time-matched Jarama flag lighting |
 | [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
@@ -260,8 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1535](log/F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
 | [F1534](log/F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
 | [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
-| [F1532](log/F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
-| [F1531](log/F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

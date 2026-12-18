@@ -130,6 +130,8 @@ pub(crate) struct Kind {
 pub(crate) struct Progress {
     /// Metres driven in all cars.
     pub total_m: f64,
+    /// Accepted laps from attempts that reached the race-history boundary.
+    pub total_laps: u64,
     /// Metres driven per car (the car stem).
     pub car_m: BTreeMap<String, f64>,
     pub rolls: u32,
@@ -162,7 +164,7 @@ impl Progress {
             .unwrap_or_default()
     }
 
-    pub(crate) fn save(&self, data: &Path) {
+    pub(crate) fn save(&self, data: &Path) -> bool {
         let path = Self::path(data);
         let result =
             std::fs::create_dir_all(path.parent().expect("achievement folder")).and_then(|()| {
@@ -173,13 +175,16 @@ impl Progress {
             });
         if let Err(error) = result {
             eprintln!("Could not save achievement progress: {error}");
+            return false;
         }
+        true
     }
 
     fn to_json(&self) -> Value {
         json!({
             "version": 1,
             "total_m": self.total_m,
+            "total_laps": self.total_laps,
             "car_m": self.car_m,
             "rolls": self.rolls,
             "event": self.event.as_ref().map(|e| json!({
@@ -198,6 +203,7 @@ impl Progress {
         };
         Self {
             total_m: f(&v["total_m"]),
+            total_laps: v["total_laps"].as_u64().unwrap_or_default(),
             car_m: v["car_m"]
                 .as_object()
                 .map(|cars| cars.iter().map(|(k, m)| (k.clone(), f(m))).collect())
@@ -696,9 +702,37 @@ pub(crate) struct RaceAchievements {
     earned: Vec<Achievement>,
     shown: usize,
     round_recorded: bool,
+    history_segment: Option<u64>,
+    progress_dirty: bool,
 }
 
 impl RaceAchievements {
+    fn save_progress(&mut self, data: &Path) {
+        self.progress_dirty = !self.progress.save(data);
+        if !self.progress_dirty {
+            self.tracker.unsaved = 0.;
+        }
+    }
+
+    /// Mirrors the profile-history update on post-race entry. Pausing and
+    /// restarting the live attempt do not pass through this boundary.
+    pub(crate) fn record_accepted_laps(&mut self, driving: &crate::Driving, trial: &crate::time_trial::Trial) {
+        if self.history_segment == Some(driving.segment) || !tracked_player(driving) {
+            return;
+        }
+        self.history_segment = Some(driving.segment);
+        let laps = trial.state.completed_laps() as u64;
+        if laps == 0 {
+            return;
+        }
+        self.progress.total_laps = self.progress.total_laps.saturating_add(laps);
+        self.save_progress(crate::settings::data_dir());
+        log_line!(
+            "drive_race_history version=1 segment={} accepted_laps={laps} total_laps={} saved={}",
+            driving.segment, self.progress.total_laps, !self.progress_dirty
+        );
+    }
+
     /// Newly unlocked achievements of `segment` not yet taken.
     pub(crate) fn take_new(&mut self, segment: u64) -> Vec<Achievement> {
         if self.last.is_none_or(|(s, _)| s != segment) {
@@ -721,8 +755,23 @@ pub(crate) fn install(app: &mut App, circuit: bool) {
         earned: Vec::new(),
         shown: 0,
         round_recorded: false,
+        history_segment: None,
+        progress_dirty: false,
     })
-    .add_systems(FixedUpdate, tick.after(crate::drive_tick));
+    .add_systems(FixedUpdate, tick.after(crate::drive_tick).before(crate::touge_event::tick))
+    .add_systems(Last, flush_progress_on_exit);
+}
+
+fn flush_progress_on_exit(mut exit: MessageReader<bevy::app::AppExit>, mut state: ResMut<RaceAchievements>) {
+    if exit.read().next().is_some() && state.progress_dirty {
+        state.save_progress(crate::settings::data_dir());
+    }
+}
+
+fn tracked_player(driving: &crate::Driving) -> bool {
+    crate::settings::diagnostics().achievements_check
+        || (driving.scripted_ticks.is_none()
+            && driving.opponents.as_ref().is_none_or(|o| o.autopilot.is_none()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -742,10 +791,12 @@ pub(crate) fn tick(
     if new_segment {
         // Distance driven since the last save of a restarted race; then the
         // file again, which a paid career event may have changed.
-        if state.tracker.unsaved > 0. {
-            state.progress.save(data);
+        if state.progress_dirty || state.tracker.unsaved > 0. {
+            state.save_progress(data);
         }
-        state.progress = Progress::load(data);
+        if !state.progress_dirty {
+            state.progress = Progress::load(data);
+        }
         state.tracker = Tracker::new(Kind {
             circuit: state.circuit,
             derby: derby.is_some(),
@@ -773,13 +824,7 @@ pub(crate) fn tick(
     let check = crate::settings::diagnostics().achievements_check;
     // Scripted and autopilot races unlock nothing, except in the
     // diagnostics achievements_check validation run.
-    let player = check
-        || (driving.scripted_ticks.is_none()
-            && driving
-                .opponents
-                .as_ref()
-                .is_none_or(|o| o.autopilot.is_none()));
-    if !player {
+    if !tracked_player(&driving) {
         return;
     }
     let runtime = &driving.runtime;
@@ -868,8 +913,7 @@ pub(crate) fn tick(
         state.earned.extend(new);
     }
     if save {
-        state.tracker.unsaved = 0.;
-        state.progress.save(data);
+        state.save_progress(data);
     }
 }
 
@@ -1499,6 +1543,7 @@ mod tests {
     fn progress_survives_a_save() {
         let mut p = Progress {
             total_m: 1234.5,
+            total_laps: 41,
             rolls: 7,
             ..Progress::default()
         };
@@ -1507,9 +1552,13 @@ mod tests {
         p.record_round(42, 1, false, true, 1800);
         assert_eq!(Progress::from_json(&p.to_json()), p);
         let dir = std::env::temp_dir().join(format!("drig-race-ach-{}", std::process::id()));
-        p.save(&dir);
+        assert!(p.save(&dir));
         assert_eq!(Progress::load(&dir), p);
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            Progress::from_json(&json!({"version": 1, "total_m": 1234.5, "rolls": 7})),
+            Progress { total_m: 1234.5, rolls: 7, ..Progress::default() }
+        );
         // A damaged file starts over.
         assert_eq!(
             Progress::from_json(&json!({"total_m": -5, "rolls": "x"})),
