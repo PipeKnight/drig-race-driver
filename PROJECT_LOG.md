@@ -202,6 +202,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
+| [F1581](log/F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
 | [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
 | [F1579](log/F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
 | [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
@@ -260,8 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1525](log/F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
 | [F1524](log/F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
 | [F1523](log/F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
-| [F1522](log/F1522.md) | 2026-12-15 | Separate lamp exposure from marking and body error |
-| [F1521](log/F1521.md) | 2026-12-10 | Restore source lighting on ordinary emissive scenery |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

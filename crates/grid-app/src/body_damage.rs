@@ -103,6 +103,16 @@ impl Dents {
         field: &Field,
         drawn: Option<&Mesh>,
     ) -> Result<Projection, &'static str> {
+        let Edit { change, bounds, moved } = self.edit(source, raw_bind, field, drawn)?;
+        let mesh = change.map(|change| change.into_mesh(source, moved));
+        Ok(Projection { mesh, bounds, moved })
+    }
+
+    /// [`Dents::project`] as the change it makes to `drawn`: only positions
+    /// and normals ([`Change::Vertices`]) when `drawn` already holds the
+    /// rest of the projection, so that neither this nor its writer copies
+    /// the whole mesh (F1581).
+    pub fn edit(&self, source: &Mesh, raw_bind: Mat4, field: &Field, drawn: Option<&Mesh>) -> Result<Edit, &'static str> {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if cache.is_none() {
             *cache = Some(Cache::new(source, raw_bind)?);
@@ -113,8 +123,8 @@ impl Dents {
             let bounds = bevy::camera::primitives::MeshAabb::compute_aabb(&mesh)
                 .ok_or("invalid projected body bounds")?;
             let moved = mesh.attribute(Mesh::ATTRIBUTE_POSITION) != source.attribute(Mesh::ATTRIBUTE_POSITION);
-            let mesh = (!drawn.is_some_and(|d| same_shape(d, &mesh))).then_some(mesh);
-            return Ok(Projection { mesh, bounds, moved });
+            let change = (!drawn.is_some_and(|d| same_shape(d, &mesh))).then_some(Change::Mesh(mesh));
+            return Ok(Edit { change, bounds, moved });
         };
         let dented = cache.dent(field)?;
         let positions = dented.as_ref().map_or(&cache.original, |(p, _)| p);
@@ -128,19 +138,65 @@ impl Dents {
                 }
                 && d.indices() == source.indices()
         });
-        let mesh = (!shown).then(|| {
-            let mut mesh = source.clone();
-            if let Some((p, n)) = dented {
+        let change = (!shown).then(|| match dented {
+            Some((p, n)) if drawn.is_some_and(|d| holds_rest(d, source, &cache.original, moved)) => Change::Vertices(p, n),
+            Some((p, n)) => Change::Mesh(Change::Vertices(p, n).into_mesh(source, moved)),
+            None => Change::Mesh(source.clone()),
+        });
+        Ok(Edit { change, bounds, moved })
+    }
+}
+
+/// A part's projection as the change to its drawn mesh ([`Dents::edit`]):
+/// `change` is none when the drawn mesh already shows it; `bounds` and
+/// `moved` are those of the projection either way.
+pub struct Edit {
+    pub change: Option<Change>,
+    pub bounds: Aabb,
+    /// Whether its positions differ from the source's.
+    pub moved: bool,
+}
+
+/// What a projection writes over its part's drawn mesh.
+pub enum Change {
+    /// The new positions and normals; the rest of the drawn mesh already
+    /// is the projection's ([`holds_rest`]).
+    Vertices(Vec<[f32; 3]>, Vec<[f32; 3]>),
+    /// The whole projected mesh.
+    Mesh(Mesh),
+}
+
+impl Change {
+    /// The whole projected mesh: for `Vertices`, `source` with these
+    /// positions and normals, its dented basis cleared when `moved`.
+    pub fn into_mesh(self, source: &Mesh, moved: bool) -> Mesh {
+        match self {
+            Change::Mesh(mesh) => mesh,
+            Change::Vertices(p, n) => {
+                let mut mesh = source.clone();
                 mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, p);
                 mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
                 if moved {
                     crate::car_reflection_overlay::paint_normal::clear_dented_basis(&mut mesh);
                 }
+                mesh
             }
-            mesh
-        });
-        Ok(Projection { mesh, bounds, moved })
+        }
     }
+}
+
+/// Whether `drawn` differs from a projection of `source` that is `moved`
+/// (from the `original` positions) only in its positions and normals: the
+/// same attributes, vertex count and indices, and moved exactly when it is,
+/// so the basis [`clear_dented_basis`] clears is cleared in both or neither
+/// (the rest of a part's drawn mesh is its source's, as [`same_shape`] holds).
+///
+/// [`clear_dented_basis`]: crate::car_reflection_overlay::paint_normal::clear_dented_basis
+fn holds_rest(drawn: &Mesh, source: &Mesh, original: &[[f32; 3]], moved: bool) -> bool {
+    let layout = |m: &Mesh| m.attributes().map(|(a, v)| (a.id, a.format, v.len())).collect::<Vec<_>>();
+    matches!(drawn.attribute(Mesh::ATTRIBUTE_POSITION), Some(VertexAttributeValues::Float32x3(p)) if (p.as_slice() != original) == moved)
+        && layout(drawn) == layout(source)
+        && drawn.indices() == source.indices()
 }
 
 struct Cache {
@@ -408,5 +464,48 @@ pub(crate) mod tests {
         let mesh = dents.project(&source, bind, &field(&moved, true), None).unwrap().mesh.unwrap();
         assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_POSITION), bits(&whole, Mesh::ATTRIBUTE_POSITION));
         assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_NORMAL), bits(&whole, Mesh::ATTRIBUTE_NORMAL));
+    }
+    #[test]
+    fn edits_in_place_give_the_whole_projection() {
+        use crate::car_reflection_overlay::{lamp_linear_trial::SAVED_NORMAL, paint_normal::AXES};
+        use crate::mesh_stream::pack_vertices;
+        use crate::track_surface::{SOURCE_BINORMAL, SOURCE_TANGENT};
+
+        let packed = |mesh: &Mesh| {
+            let mut bytes = Vec::new();
+            pack_vertices(mesh, 0..mesh.count_vertices(), &mut bytes);
+            bytes
+        };
+        let mut source = sheet();
+        let count = source.count_vertices();
+        source.insert_attribute(SAVED_NORMAL, vec![[0., 1., 0.]; count]);
+        source.insert_attribute(SOURCE_TANGENT, vec![[1., 0., 0.]; count]);
+        source.insert_attribute(SOURCE_BINORMAL, vec![[0., 0., 1.]; count]);
+        source.insert_attribute(AXES[0], vec![[0., 1., 0., 1.]; count]);
+        let (dents, whole) = (Dents::default(), Dents::default());
+        let mut drawn = source.clone();
+        let mut vertices = 0;
+        // Pristine, dented, dented more, reset, dented twice, unchanged.
+        for (step, scale) in [0., 1., 2., 0., 1.5, 2.5, 2.5].into_iter().enumerate() {
+            let field = field(&[[0.01 * scale, -0.01 * scale, 0.02 * scale]; 36], scale != 0.);
+            let expected = whole.project(&source, Mat4::IDENTITY, &field, Some(&drawn)).unwrap();
+            let edit = dents.edit(&source, Mat4::IDENTITY, &field, Some(&drawn)).unwrap();
+            assert_eq!((edit.bounds, edit.moved), (expected.bounds, expected.moved), "step {step}");
+            match edit.change {
+                None => assert!(expected.mesh.is_none(), "step {step}"),
+                Some(Change::Vertices(p, n)) => {
+                    vertices += 1;
+                    drawn.insert_attribute(Mesh::ATTRIBUTE_POSITION, p);
+                    drawn.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
+                    assert_eq!(packed(&drawn), packed(&expected.mesh.unwrap()), "step {step}");
+                }
+                Some(change @ Change::Mesh(_)) => {
+                    drawn = change.into_mesh(&source, edit.moved);
+                    assert_eq!(packed(&drawn), packed(&expected.mesh.unwrap()), "step {step}");
+                }
+            }
+        }
+        // Dented to dented, twice; the last step shows its projection already.
+        assert_eq!(vertices, 2);
     }
 }

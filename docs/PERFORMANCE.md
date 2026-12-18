@@ -8,6 +8,11 @@ Machine: Intel i7-12700 (8 P-cores + 4 E-cores, 20 logical processors), Windows 
 1.99.0, Bevy 0.19.1, release profile. The PC was shared with other sessions throughout, and
 part of the time the owner was playing a game; see "Measurement noise".
 
+Landing rule (owner, 17 December 2026): a change lands when it saves measured CPU time per
+frame, on any thread, even when the frame rate on this PC does not move (other machines are
+limited elsewhere). Its results must stay identical: bit-identical simulation and the same
+pixels, checked by tests or identity runs, never by eye alone.
+
 ## Summary
 
 - The 12-car race's simulation was single-threaded. Inside the shared-world tick, the per-car
@@ -6545,3 +6550,35 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   tick, `Continuous` 0.31 → 0.29; Le Mans `VehicleStage` 0.49 → 0.48. In game the car jobs run
   in parallel, so the wall-time stages shrink less than the CPU time; `main_ms` moves by −0.18 ms
   on Milan and +0.20 ms on Le Mans, inside the run-to-run spread. Lands under the CPU-ms rule.
+
+### Opponent dents write positions and normals in place (F1581)
+
+- Row 462, main-thread part. An opponent dent update in a Milan pile-up projects about 480
+  parts and writes about 440 meshes. Each write cloned the whole source mesh (positions,
+  normals, UVs, saved normals, tangents, binormals, paint axes), compared it with the drawn
+  mesh run by run and dropped the old one, about 0.9 ms per update on the main thread; the
+  projection cloned the same mesh on the compute pool.
+- `Dents::edit` returns only positions and normals when the drawn mesh already holds the rest
+  of the source: the same attribute layout, indices and positions moved exactly where the
+  basis was cleared. Otherwise it returns the whole mesh, as `Dents::project` does
+  (`project` is now `edit` plus `Change::into_mesh`). `write_dent_vertices` swaps the two
+  attributes in the drawn mesh, and `mesh_stream::replace_vertices` streams the changed
+  64-vertex runs, as `replace` did for the whole mesh. Hidden batched parts keep the
+  demotion path. `GRID_DENT_IN_PLACE=0` restores the whole-mesh writes.
+- Identity: unit tests compare the packed vertex bytes of the in-place mesh with the whole
+  projection, and the queued GPU writes, sort centres and usage of `replace_vertices` with
+  `replace` of the whole mesh. The simulation is not touched.
+- In-game A/B, one names exe (`GRID_DENT_IN_PLACE` 0 / 1, order base, new, new, base; 1080p
+  windowed, enhanced, no vsync, `GRID_SERIES_SEED=1001`, 64 dent updates per run):
+
+  | track | ms per update | base | in place |
+  |---|---|---|---|
+  | Milan | write (main thread) | 0.980 / 0.945 | 0.639 / 0.578 |
+  | Milan | project (compute pool) | 1.666 / 1.775 | 1.442 / 1.345 |
+  | Le Mans | write (main thread) | 0.823 / 0.863 | 0.445 / 0.456 |
+  | Le Mans | project (compute pool) | 1.552 / 1.577 | 1.233 / 1.250 |
+
+  The heaviest 300-frame window of `drive_present` fell from 0.71 / 0.64 to 0.47 / 0.46 ms
+  (Milan) and from 0.51 / 0.69 to 0.40 / 0.40 ms (Le Mans). Mean `main_ms` stays inside the
+  run-to-run spread. Lands under the CPU-ms rule. The player's dents still write whole
+  meshes (row 480).
