@@ -486,6 +486,38 @@ The first Istanbul probe had 16 windows and higher main-thread cost. The next tw
 
 **Previous plan.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
 
+#### Reusing the filtered daylight sky on Metal
+
+**Finding.** Xcode 26.3 Metal System Trace on `c0ce14a6` showed that Bevy filtered the atmospheric sky cube for diffuse and specular lighting on every frame. This ran even with static vehicle reflections. At Donington the median active compute intervals labelled `lightprobe_radiance_map` and `lightprobe_irradiance_map` were 5.85 and 5.39 ms. At Istanbul Park they were 9.17 and 5.79 ms. The first Type2 fragment interval after reconstruction took about 0.75 and 0.79 ms. These are individual intervals, which can overlap or split. The earlier 3.28 ms vertex-to-fragment span included other work. The frame comparisons below measure the actual savings.
+
+**Change.** [The MetalFX race camera](../crates/grid-app/src/spatial/sky_filter.rs) keeps the last filtered lighting maps when the raw sky has changed very little. Bevy still renders the raw atmosphere and the visible sky. The new system runs after bind group preparation and before downsampling. It removes only the eligible probe's generator bindings for that frame, so Bevy skips its copy, mip generation and convolutions. Bevy 0.19.1 reinserts the bindings on every prepare, including cache hits. Verify that contract on upgrades. Retain the original kernels, map sizes, sun shadows and vehicle reflection path.
+
+This is a bounded approximation. Refilter at least once every 24 rendered frames, sooner after more than 1 m of vertical or 32 m of total displacement from the filtered source. Generation reads the previous raw cube before Core3d draws the next one. After a key change, run the filter twice before allowing reuse. The key covers the camera entity, three map textures, sun direction, colour and illuminance, scattering medium ID, atmosphere transform, albedo and radii. Clear history during Temporal cuts, missing or ambiguous inputs and pipeline warm-up. Leave timeline lighting, other probes, native resolution without MetalFX and other backends alone.
+
+**Control.** M4 on AC, macOS 15.7.7, Rust 1.99.0, Bevy 0.19.1, wgpu 29.0.4. Locked release `fe6c63b6f7e0`. Set `GRID_METAL_SKY_CACHE=0` for the developer control. Leave it unset for normal play (the test harness set it to 1). Check `metal_sky_cache active=true` only with reuse. BMW 320si on autopilot from 12th, chase view, Enhanced, muted fullscreen, FPS overlay, FIFO latency 2, Temporal before Type2, packed display, direct draws, 1512×945 → 3024×1890 throughout. Same tick ranges and frame weighting as the preceding study. Two short pairs in opposite orders and one long pair per circuit. No profiling or screenshots in these runs. Each pair matched final pose, with no unfocused frames or reported invalid or lost GPU intervals.
+
+| Track | Short pair 1, FPS | Short pair 2, FPS | Long pair, FPS | Long CPU present p99, ms | CPU intervals over 33⅓ ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 35.48 → 57.15 | 37.29 → 58.26 | 36.20 → 57.06 | 39.78 → 28.58 | 12.71% → 0.16% |
+| Istanbul Park | 37.39 → 49.90 | 37.22 → 54.04 | 36.16 → 55.72 | 38.85 → 29.21 | 7.52% → 0.32% |
+
+At Donington the control ran first in short pair 1 and the long pair. Istanbul used the reverse order. The long pairs saved 10.10 and 9.71 ms per frame. Mean acquisition per stats window dropped from 15.38 to 2.69 ms and 15.02 to 3.50 ms. Every control window in the long runs was below 45 FPS. All 77 candidate windows on each circuit exceeded 45 FPS, with minima of 49.29 and 46.66. One of the 68 short candidate windows fell below 45 (43.25 at Istanbul). These are window means, not minimum instantaneous frame rates.
+
+**Presentation check.** Separate short races with a four-second Metal System Trace request attached to grid-app after tick 520. Reference `413094de229e` before the patch and candidate as above. Thermal status was nominal. Filter displayed surfaces to the IDs in DRIG's Core Animation present requests. Compare adjacent display starts where the preceding end matches the next start within 2 µs. The table excludes truncated edges. Instruments reported backdated signposts, so use exported completed traces. Neither sample is a sustained display measurement.
+
+| Track | Display intervals | Display FPS | Display p50 / p95 / p99, ms, control | With reuse |
+| --- | --- | --- | --- | --- |
+| Donington | 166 → 259 | 35.89 → 57.72 | 29.17 / 37.50 / 37.50 | 16.67 / 25.00 / 29.17 |
+| Istanbul Park | 157 → 222 | 34.76 → 49.24 | 29.17 / 37.50 / 37.50 | 20.83 / 29.17 / 33.33 |
+
+DRIG GPU activity overlapped 98.0% and 98.9% of the control's buffer waits. With reuse, only 11 and 10 active radiance intervals appeared for 262 and 225 presentation requests respectively. Waiting for the drawable fell without changing the present mode or queuing extra frames.
+
+**Image check.** Separate single-step runs with FPS overlay off, `GRID_MAX_TICKS_PER_FRAME=1`, `GRID_TICK_INTERPOLATION=0` and `GRID_WINDOW_SHOT_TICKS=425,657,658,659,660,661,662,663,895`. Compared each capture with both the candidate and a second control at the exact tick and alpha 1.0. The median 8×8 luminance SSIM at Donington was 0.99354 against 0.99128 for the repeat. Istanbul gave 0.98892 against 0.98882. At Istanbul tick 895 the candidate differed more than the repeat (0.99465 versus 0.99920). Moving flags differed between captures. No visible loss in the sampled lighting, bodywork or shadows. This does not establish pixel identity or cover all camera moves, elevations or weather.
+
+Across the seven consecutive samples per circuit, the largest step in mean frame luminance on a 0–255 scale was 0.245 and 0.154 with reuse. Control repeats reached 0.247 and 0.169. The sample does not isolate a known refresh instant. A separate short Spatial fallback pair per track gave 45.71 → 59.66 and 44.13 → 59.20 engine FPS. Keep Temporal as the default. No driver data, captures or game files are included here.
+
+**Remaining work.** For a sustained 60 FPS the long means still need about 0.86 and 1.28 ms per frame, plus headroom for the slowest windows. Check the periodic refresh cost on hills and after camera switches. Compare MetalFX preprocessing and postprocessing against simultaneous shadow and SSAO work with the same query layout before adjusting the queue. Inspect the 60 Hz pacing path near the cap. A 45 FPS window floor on these two long samples does not guarantee that floor on other tracks.
+
 ### 5. Acquire the drawable later only if the trace warrants it
 
 Prototype preparing offscreen scene commands before acquiring the output. Require a view generation and an extent check before reconstruction and UI. Invalidate on resize, lost surfaces, minimize, restore or monitor change. Limit queued work and retain the current acquire path as a fallback. Reject if input-to-display latency rises, even with faster frame production. Revisit the scheduler only if earlier steps expose real GPU starvation.
