@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1574](F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
 | [F1573](F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
 | [F1572](F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
 | [F1571](F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |

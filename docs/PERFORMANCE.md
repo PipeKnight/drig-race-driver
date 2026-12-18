@@ -6363,6 +6363,53 @@ summed system time of all 32 instances, named with the current table
   differ most in the FPS overlay text and the waving flag cloth; no object is missing or
   differently shaded, so every material kept its pipelines.
 
+### Row 446: lamp backing replay limited to the sampled cover spans (F1574) [V]
+
+- **Cause [I].** `encoded_lamp_owner/opaque_backing.rs` replays the opaque and alpha-mask phases
+  at one and two samples every frame, as the backing that the lamp covers' seed shader reads. The
+  seed shader reads it only inside each sampled cover span's transfer rectangle, so whatever the
+  replay draws elsewhere is never read.
+- **Fix [V].** The replay sets a scissor to the union of the sampled cover spans' transfer
+  rectangles; its clears stay full-target. A sampled span without bounds (a new entity, or one
+  without a box) keeps the whole target for that frame. `GRID_LAMP_BACKING_SCISSOR=0` replays the
+  whole target.
+- **Boxes across the camera plane [V].** `Bounds::rect` covered the whole view when any box
+  corner had clip w ≤ 1e-4. On Shibuya some cover box crosses the camera plane about 5.5 times a
+  frame, so the first version (exe a438532f51eb: Donington 1.914 → 1.548 ms at 1080p, Shibuya
+  unchanged) never clipped there. Each of a box's 12 edges is now clipped to 0 ≤ z ≤ w, the near
+  and far planes of wgpu clip space for both standard and reverse-infinite depth, before the kept
+  end points are projected. Unit tests cover a box around the camera, one behind it and one
+  crossing the near plane under both projections.
+- **Fallback counters [O].** `lamp_rect_fallbacks` (600 steady frames from extract frame 800,
+  1080p): Donington replays the whole target in 20 frames (140 before the plane fix), Shibuya in
+  544. `camera_plane` is now 0 on both. About 13 cover items a frame are full-screen streamed
+  meshes without an `Aabb` and with `NoFrustumCulling`: the source sky, the crowd camera flashes,
+  ground cover, skid marks, tyre smoke and wheel debris (`GRID_LAMP_BOUNDS_DEBUG=N` names each kind
+  from extract frame N on). On Shibuya they still fall into sampled spans almost every frame:
+  row 476.
+
+A/B, one exe (4cd4612c5187), `GRID_LAMP_BACKING_SCISSOR=0` (off) against the default (on), windowed,
+Enhanced, no vsync, seed 1001 (`local/row446/r-p~*`, `r-*~on|off~1|2`, `passes.py`, `q39.py`).
+GPU pass medians (`GRID_GPU_PASSES=1`, 2000 ticks) and exclusive timing (gpu lock `-Exclusive`,
+2400 ticks, two interleaved runs a cell):
+
+| | Donington 1080p | Donington 1440p | Shibuya 1080p | Shibuya 1440p |
+|---|---|---|---|---|
+| `lamp_backing_opaque` ms | 1.850 → 1.489 | 3.003 → 2.368 | 1.378 → 1.342 | 2.110 → 2.080 |
+| `gpu_ms` | 8.02 → 7.56 | 11.98 → 11.17 | 7.41 → 7.30 | 10.85 → 10.54 |
+| `render_ms` | 15.17 → 14.93 | 16.08 → 15.04 | 16.12 → 17.29 | 15.68 → 15.68 |
+| fps | 63.0 → 64.2 | 60.0 → 63.9 | 59.3 → 56.4 | 61.0 → 61.0 |
+
+- Saved on Donington: 0.36 ms of GPU time a frame at 1080p and 0.64 ms at 1440p in the pass,
+  0.46 and 0.81 ms of `gpu_ms`. Shibuya saves 0.03 ms until row 476 bounds its full-screen meshes.
+  The Shibuya 1080p fps drop is one on run at 52.0 (the other 60.8, the off runs 57.8 and 60.7).
+- Tick-matched window shots at ticks 1500, 1515 and 1530 (interpolation off, one tick a frame):
+  Donington, Shibuya, and Shibuya with the night lights forced, two runs per arm
+  (`local/row446/r-shots~*`, `cmp2.py`, `pairs.py`). In 4 of the 9 shots one run differs from all
+  three others in 0.2–1.1 M pixels, in both arms (row 477). The other off/on pairs differ in
+  5.4–28 k of 2.07 M pixels, inside the spread of the off/off and on/on pairs. The matched crops
+  (`crop5-off-vs-on-1515.png`) show no visible difference.
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
