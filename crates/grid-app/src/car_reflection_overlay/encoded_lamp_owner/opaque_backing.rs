@@ -151,6 +151,10 @@ pub(super) struct Prepared<'a> {
     pipelines: HashMap<RenderPipelineId, &'a RenderPipeline>,
     targets: &'a Targets,
     paint_ranges: Vec<Range<usize>>,
+    /// Scissor for the replay: the union of the sampled cover spans' transfer
+    /// rectangles. The seed reads the backing only inside its span's rectangle,
+    /// so texels outside every rectangle are never read (`None`: whole target).
+    rect: Option<IRect>,
     pub(super) seed: &'a RenderPipeline,
     pub(super) seed_group: BindGroup,
     record_writes: &'a RenderPipeline,
@@ -166,6 +170,7 @@ pub(super) fn prepare<'a>(
     extent: Extent3d,
     samples: &SampleScratch,
     spans: &[Span],
+    rect: Option<IRect>,
 ) -> Option<Prepared<'a>> {
     if extent.width >= passes.extent_limit || extent.height >= passes.extent_limit {
         return None;
@@ -276,7 +281,7 @@ pub(super) fn prepare<'a>(
             &targets.reference.depth, &targets.pair.colour, &targets.pair.depth, &targets.writes,
         )),
     );
-    Some(Prepared { opaque, cutout, pipelines, targets, paint_ranges, seed, seed_group, record_writes })
+    Some(Prepared { opaque, cutout, pipelines, targets, paint_ranges, rect, seed, seed_group, record_writes })
 }
 
 impl Prepared<'_> {
@@ -325,11 +330,17 @@ impl Prepared<'_> {
                 depth_stencil_attachment: Some(layer.depth_attachment(clear)),
                 ..default()
             });
+            let Extent3d { width, height, .. } = self.targets.extent;
             if samples == 2 {
-                let Extent3d { width, height, .. } = self.targets.extent;
                 pass.set_pipeline_variants(self.pipelines.clone());
                 pass.set_viewport(0.5, 0.5, width as f32, height as f32, 0.0, 1.0);
-                pass.set_scissor_rect(0, 0, width, height);
+            }
+            // Clears above still cover the whole layer. The two-sample layer is
+            // one texel larger; its native lanes for pixel p live in texel p.
+            match self.rect {
+                Some(r) => pass.set_scissor_rect(r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32),
+                None if samples == 2 => pass.set_scissor_rect(0, 0, width, height),
+                None => {}
             }
             if let Some(stock) = stock {
                 for range in self.paint_ranges.iter().filter(|range| stock.iter().any(|s| s.contains(&range.start))) {

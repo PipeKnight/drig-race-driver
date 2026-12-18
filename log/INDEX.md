@@ -8,6 +8,24 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1585](F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
+| [F1584](F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
+| [F1583](F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
+| [F1582](F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
+| [F1581](F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
+| [F1580](F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
+| [F1579](F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
+| [F1578](F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
+| [F1577](F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
+| [F1576](F1576.md) | 2026-12-18 | Row 452: compute passes reuse pooled intermediate trackers |
+| [F1575](F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
+| [F1574](F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
+| [F1573](F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
+| [F1572](F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
+| [F1571](F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
+| [F1570](F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
+| [F1569](F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
+| [F1568](F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 | [F1567](F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
 | [F1566](F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 | [F1565](F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |

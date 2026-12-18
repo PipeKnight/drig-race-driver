@@ -274,6 +274,8 @@ pub struct Device {
     pub(crate) instance_flags: wgt::InstanceFlags,
     pub(crate) deferred_destroy: Mutex<Vec<DeferredDestroy>>,
     pub(crate) usage_scopes: UsageScopePool,
+    /// DRIG patch (row 452): compute pass intermediate trackers kept for reuse.
+    pub(crate) compute_pass_trackers: crate::track::ComputePassTrackerPool,
     pub(crate) indirect_validation: Option<crate::indirect_validation::IndirectValidation>,
     // Optional so that we can late-initialize this after the queue is created.
     pub(crate) timestamp_normalizer:
@@ -559,6 +561,7 @@ impl Device {
             instance_flags,
             deferred_destroy: Mutex::new(rank::DEVICE_DEFERRED_DESTROY, Vec::new()),
             usage_scopes: Mutex::new(rank::DEVICE_USAGE_SCOPES, Default::default()),
+            compute_pass_trackers: Mutex::new(rank::DEVICE_COMPUTE_PASS_TRACKERS, Vec::new()),
             timestamp_normalizer: OnceCellOrLock::new(),
             indirect_validation,
         })

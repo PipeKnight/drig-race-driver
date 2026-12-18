@@ -15,10 +15,26 @@ pub fn apply(
     query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
+    let mut next = frame.clone();
+    let result = apply_in(&mut next, pair, delta, query, material)?;
+    *frame = next;
+    Ok(result)
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
     if !delta.is_finite() || delta <= 0. || delta > 0.1 {
         return Err(Error("invalid contact update delta"));
     }
-    let mut next = frame.clone();
+    let next = frame;
     let f = |o| f32::from_bits(next.body[o / 4]);
     let v = |o| std::array::from_fn(|i| f(o + i * 4));
     let scale = f(0x3d0);
@@ -62,8 +78,7 @@ pub fn apply(
         (scale - amount).max(1.)
     };
     next.body[0x3d0 / 4] = scale.to_bits();
-    let materials = vehicle_contact_force::apply(&mut next, pair, delta, query, material)?;
-    *frame = next;
+    let materials = vehicle_contact_force::apply_in(next, pair, delta, query, material)?;
     Ok(materials)
 }
 
@@ -77,9 +92,24 @@ pub fn apply_with_post_force(
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
     let mut next = frame.clone();
-    let materials = apply(&mut next, pair, delta, query, material)?;
-    crate::vehicle_post_force::apply(&mut next.body, delta)?;
+    let result = apply_with_post_force_in(&mut next, pair, delta, query, material)?;
     *frame = next;
+    Ok(result)
+}
+
+/// [`apply_with_post_force`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_with_post_force_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
+    let next = frame;
+    let materials = apply_in(next, pair, delta, query, material)?;
+    crate::vehicle_post_force::apply(&mut next.body, delta)?;
     Ok(materials)
 }
 
@@ -93,9 +123,24 @@ pub fn apply_with_chassis(
     material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
     let mut next = frame.clone();
-    let materials = apply_with_post_force(&mut next, pair, delta, query, material)?;
-    crate::vehicle_chassis::apply(&mut next.body, delta)?;
+    let result = apply_with_chassis_in(&mut next, pair, delta, query, material)?;
     *frame = next;
+    Ok(result)
+}
+
+/// [`apply_with_chassis`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_with_chassis_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
+    let next = frame;
+    let materials = apply_with_post_force_in(next, pair, delta, query, material)?;
+    crate::vehicle_chassis::apply(&mut next.body, delta)?;
     Ok(materials)
 }
 
@@ -108,9 +153,26 @@ pub fn apply_driver(
     delta: f32,
     gravity: f32,
     query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
-    mut material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
     let mut next = frame.clone();
+    let result = apply_driver_in(&mut next, pair, delta, gravity, query, material)?;
+    *frame = next;
+    Ok(result)
+}
+
+/// [`apply_driver`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_driver_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    gravity: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    mut material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
+    let next = frame;
     let mut high = [false; 4];
     for (i, slot) in high.iter_mut().enumerate() {
         let token = next.body[(0x1990 + i * 0x150 + 0xc0) / 4];
@@ -120,9 +182,8 @@ pub fn apply_driver(
                 .high_downforce;
         }
     }
-    crate::vehicle_driver_prepare::apply(&mut next, delta, gravity, high)?;
-    let materials = apply_with_chassis(&mut next, pair, delta, query, material)?;
-    *frame = next;
+    crate::vehicle_driver_prepare::apply_in(next, delta, gravity, high)?;
+    let materials = apply_with_chassis_in(next, pair, delta, query, material)?;
     Ok(materials)
 }
 

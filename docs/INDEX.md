@@ -914,6 +914,8 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [ASPHALT_TEMPORAL_DETAIL.md](ASPHALT_TEMPORAL_DETAIL.md) Moving-asphalt detail discontinuity with DLAA — 19 October2026.
 - [assets/banner.svg](assets/banner.svg) banner.svg — data file
 - [assets/screenshots/detroit-derby.jpg](assets/screenshots/detroit-derby.jpg) detroit-derby.jpg — data file
+- [assets/screenshots/donington-dlaa.webp](assets/screenshots/donington-dlaa.webp) donington-dlaa.webp — data file
+- [assets/screenshots/donington-dlss-quality.webp](assets/screenshots/donington-dlss-quality.webp) donington-dlss-quality.webp — data file
 - [assets/screenshots/donington.jpg](assets/screenshots/donington.jpg) donington.jpg — data file
 - [assets/screenshots/haruna.jpg](assets/screenshots/haruna.jpg) haruna.jpg — data file
 - [assets/screenshots/istanbul.jpg](assets/screenshots/istanbul.jpg) istanbul.jpg — data file
@@ -921,9 +923,12 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [assets/screenshots/long-beach.jpg](assets/screenshots/long-beach.jpg) long-beach.jpg — data file
 - [assets/screenshots/menu.jpg](assets/screenshots/menu.jpg) menu.jpg — data file
 - [assets/screenshots/milan.jpg](assets/screenshots/milan.jpg) milan.jpg — data file
+- [assets/screenshots/redgate.jpg](assets/screenshots/redgate.jpg) redgate.jpg — data file
 - [assets/screenshots/san-francisco.jpg](assets/screenshots/san-francisco.jpg) san-francisco.jpg — data file
 - [assets/screenshots/shibuya.jpg](assets/screenshots/shibuya.jpg) shibuya.jpg — data file
 - [assets/screenshots/spa.jpg](assets/screenshots/spa.jpg) spa.jpg — data file
+- [assets/screenshots/washington-viper.cine](assets/screenshots/washington-viper.cine) washington-viper.cine — Washington, D.C. four-car pileup.
+- [assets/screenshots/washington-viper.webp](assets/screenshots/washington-viper.webp) washington-viper.webp — data file
 - [assets/screenshots/yokohama.jpg](assets/screenshots/yokohama.jpg) yokohama.jpg — data file
 - [CAR_LOD.md](CAR_LOD.md) Car LOD selection and car shadow casters — How the original picks a level of detail for each car and which cars draw into the shadow maps.
 - [CAR_REFLECTION_COMPARISON.md](CAR_REFLECTION_COMPARISON.md) Car reflection comparison — owner report, 19 October 2026 — Owner supplied a stationary damaged Lacetti near tyres/gravel and reports flat pink paint, no recognizable …
@@ -1000,7 +1005,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [MEMORY_ATTRIBUTION.md](MEMORY_ATTRIBUTION.md) Desktop process memory per asset family (backlog row 176) — 11 December 2026, Claude Code (F1372).
 - [MODS.md](MODS.md) Mods folder (files that shadow the original install) — 27 November 2026, Claude Code.
 - [MUSIC_RESEARCH.md](MUSIC_RESEARCH.md) Race music: codec, stem manager and port sizing (research) — Static analysis of `local/compatibility/grid-unpacked.exe` (cache `local/re-cache`) and of the purchased …
-- [NATIVE_DLAA.md](NATIVE_DLAA.md) Optional native-resolution DLAA — 19 October2026.
+- [NATIVE_DLAA.md](NATIVE_DLAA.md) Optional native-resolution DLAA — For the current Windows package see [player setup](PLAYER_README.md).
 - [NIGHT_LIGHTS.md](NIGHT_LIGHTS.md) Night lights: street lights and car headlight beams — The original's NightLights pass lights every night route (forced-night routes such as Haruna 1/3/6/8/9, and Le Mans …
 - [OPTIONS_MENUS.md](OPTIONS_MENUS.md) The original's Options menus, for the PC Settings hub — How the original builds its Options menus (screens, item types, entry points, where it saves), so the port's "PC …
 - [ORIGINAL_POSTPROCESS.md](ORIGINAL_POSTPROCESS.md) Original GRID final-colour merge contracts — Static resource and instruction evidence for the original postprocessing chain; not a completed renderer port or proof …

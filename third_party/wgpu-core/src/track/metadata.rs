@@ -199,6 +199,24 @@ pub(super) fn full_scope_clear() -> bool {
     false
 }
 
+/// DRIG patch (row 452): whether compute passes reuse pooled intermediate
+/// buffer and texture trackers. Off with `GRID_WGPU_COMPUTE_TRACKER_POOL=0`
+/// and whenever `GRID_WGPU_FULL_SCOPE_CLEAR=1` (that clear shortens the
+/// metadata vectors, which a pooled tracker of full length would then index
+/// past).
+pub(super) fn compute_tracker_pool() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            !full_scope_clear()
+                && !std::env::var_os("GRID_WGPU_COMPUTE_TRACKER_POOL").is_some_and(|v| v == "0")
+        })
+    }
+    #[cfg(not(feature = "std"))]
+    true
+}
+
 /// Resizes the given bitvec to the given size. I'm not sure why this is hard to do but it is.
 fn resize_bitvec<B: bit_vec::BitBlock>(vec: &mut BitVec<B>, size: usize) {
     let owned_size_to_grow = size.checked_sub(vec.len());

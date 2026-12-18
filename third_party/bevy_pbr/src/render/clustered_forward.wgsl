@@ -54,7 +54,11 @@ fn view_z_to_z_slice(
 }
 
 fn view_fragment_cluster_index(frag_coord: vec2<f32>, view_z: f32, is_orthographic: bool) -> u32 {
-    let xy = vec2<u32>(floor((frag_coord - bindings::view.viewport.xy) * bindings::lights.cluster_factors.xy));
+    // DRIG: prepare_lights runs before the upscaler chooses the raster size.
+    // The cluster grid still spans the whole frustum.
+    let viewport = bindings::view.main_pass_viewport;
+    let factors = vec2<f32>(bindings::lights.cluster_dimensions.xy) / viewport.zw;
+    let xy = vec2<u32>(floor((frag_coord - viewport.xy) * factors));
     let z_slice = view_z_to_z_slice(
         bindings::lights.cluster_factors.zw,
         bindings::lights.cluster_dimensions.z,

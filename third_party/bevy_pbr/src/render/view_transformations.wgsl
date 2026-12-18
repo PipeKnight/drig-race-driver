@@ -231,6 +231,20 @@ fn frag_coord_to_ndc(frag_coord: vec4<f32>) -> vec3<f32> {
     return vec3(uv_to_ndc(frag_coord_to_uv(frag_coord.xy)), frag_coord.z);
 }
 
+// DRIG: deferred lighting reconstructs the camera ray before upscaling.
+fn main_pass_frag_coord_to_ndc(frag_coord: vec4<f32>) -> vec3<f32> {
+    let viewport = view_bindings::view.main_pass_viewport;
+    let uv = (frag_coord.xy - viewport.xy) / viewport.zw;
+    return vec3(uv_to_ndc(uv), frag_coord.z);
+}
+
+// SSR rays use camera UVs. Only the texture fetch sees the backing allocation.
+fn main_pass_texture_uv(uv: vec2<f32>, allocation: vec2<u32>) -> vec2<f32> {
+    let viewport = view_bindings::view.main_pass_viewport;
+    let pixel = clamp(uv * viewport.zw, vec2(0.5), viewport.zw - 0.5);
+    return (viewport.xy + pixel) / vec2<f32>(allocation);
+}
+
 /// Convert ndc space xy coordinate [-1.0 .. 1.0] to [0 .. render target
 /// viewport size]
 fn ndc_to_frag_coord(ndc: vec2<f32>) -> vec2<f32> {

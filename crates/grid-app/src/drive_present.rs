@@ -82,7 +82,7 @@ pub(crate) fn drive_present(
     mut refused: Local<Option<&'static str>>,
     (mut dent_fast, mut dent_counts, mut demoted, mut shots, stream, mut dent_spread): (
         Local<Option<bool>>,
-        Local<[u64; 4]>,
+        Local<[u64; 6]>,
         Option<ResMut<car_batch::Demoted>>,
         Local<ShownShots>,
         Option<Res<mesh_stream::MeshStream>>,
@@ -105,12 +105,13 @@ pub(crate) fn drive_present(
             Local<bool>,
             Option<ResMut<post_race::StatsCamera>>,
             Option<Res<post_race::drift_scene::DriftScene>>,
+            Option<Res<cine::Cine>>,
         ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
     let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
-        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene)) = render_clock;
+        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene, cine)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -319,25 +320,41 @@ pub(crate) fn drive_present(
                 .collect();
             // Projected from each part's fixed data (F864); none when its
             // mesh already shows the projection.
-            let results: Vec<(Entity, Option<(Option<Mesh>, Aabb)>)> = if fast {
+            // Fast: a part whose mesh already holds the rest of its
+            // projection gets only new positions and normals, written in
+            // place (F1581).
+            let results: Vec<(Entity, Option<(Option<body_damage::Change>, Aabb, bool)>)> = if fast {
+                let in_place = dents_in_place();
                 on_compute_pool(&inputs, |&(entity, source, field, drawn)| {
-                    let projected = source.dents.project(&source.source, source.raw_bind, field, drawn);
-                    (entity, projected.ok().map(|p| (p.mesh, p.bounds)))
+                    let edit = if in_place {
+                        source.dents.edit(&source.source, source.raw_bind, field, drawn)
+                    } else {
+                        source.dents.project(&source.source, source.raw_bind, field, drawn).map(|p| body_damage::Edit {
+                            change: p.mesh.map(body_damage::Change::Mesh),
+                            bounds: p.bounds,
+                            moved: p.moved,
+                        })
+                    };
+                    (entity, edit.ok().map(|e| (e.change, e.bounds, e.moved)))
                 })
             } else {
                 inputs
                     .iter()
                     .map(|&(entity, source, field, _)| {
                         let (entity, projected) = project_dent(&(entity, source, field));
-                        (entity, projected.map(|(mesh, bounds)| (Some(mesh), bounds)))
+                        (entity, projected.map(|(mesh, bounds)| (Some(body_damage::Change::Mesh(mesh)), bounds, false)))
                     })
                     .collect()
             };
             dent_counts[1] += inputs.len() as u64;
             drop(inputs);
+            // The projections' share; the rest is the writes and the drops of
+            // the meshes they replace (main thread).
+            dent_counts[4] += start.elapsed().as_micros() as u64;
+            let writes = Instant::now();
             for (entity, projected) in results {
-                let Some((Some(mesh), next)) = projected else { continue };
-                let Ok((_, _, _, _, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
+                let Some((Some(change), next, moved)) = projected else { continue };
+                let Ok((_, _, _, deforming, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
                     continue;
                 };
                 if meshes.contains(&handle.0) {
@@ -345,18 +362,41 @@ pub(crate) fn drive_present(
                     *bounds = next;
                     let hidden = car_batch::hidden(layers);
                     let handle = handle.0.clone();
+                    let mesh = match change {
+                        body_damage::Change::Mesh(mesh) => mesh,
+                        // Only from a part with its source (`inputs`).
+                        body_damage::Change::Vertices(p, n) => {
+                            if let Some(OpponentDeforming(source)) = deforming {
+                                write_dent_vertices(
+                                    &mut meshes,
+                                    &handle,
+                                    (p, n),
+                                    (&source.source, moved),
+                                    entity,
+                                    hidden,
+                                    demoted.as_deref_mut(),
+                                    stream.as_deref(),
+                                    next,
+                                );
+                            }
+                            continue;
+                        }
+                    };
                     write_dent(&mut meshes, &handle, mesh, entity, hidden, demoted.as_deref_mut(), stream.as_deref(), next, fast);
                 }
             }
+            dent_counts[5] += writes.elapsed().as_micros() as u64;
             dent_counts[0] += start.elapsed().as_micros() as u64;
             dent_counts[3] += 1;
             if dent_counts[3].is_power_of_two() || dent_counts[3].is_multiple_of(500) {
                 log_line!(
-                    "opponent_dents version=1 updates={} parts_projected={} meshes_written={} total_ms={:.1} fast={fast}",
+                    "opponent_dents version=1 updates={} parts_projected={} meshes_written={} total_ms={:.1} project_ms={:.1} write_ms={:.1} fast={fast}",
                     dent_counts[3],
                     dent_counts[1],
                     dent_counts[2],
-                    dent_counts[0] as f64 / 1e3
+                    dent_counts[0] as f64 / 1e3,
+                    dent_counts[4] as f64 / 1e3,
+                    dent_counts[5] as f64 / 1e3
                 );
             }
         }
@@ -449,6 +489,12 @@ pub(crate) fn drive_present(
     } else {
         (shot, cameras.ident())
     };
+    // Publish the final camera before crowd, foliage and other view-dependent
+    // systems run. Changing it only in PostUpdate left them using the chase view.
+    let cinematic = cine.as_ref().and_then(|c| {
+        c.shot(driving.runtime.ticks, driving.shown.alpha, pose.w_axis.truncate(), shot)
+    });
+    let (shot, view) = cinematic.map_or((shot, view), |s| (s, "cine"));
     *results_shown = results_camera.is_some();
     frame_pacing::drawn(
         drawn.as_deref_mut(),
@@ -464,7 +510,7 @@ pub(crate) fn drive_present(
     );
     // The same gesture turns the driver's view in the head-cam (AUTHORED,
     // owner request: backlog row 101), up to 90 degrees either way.
-    let inside = !camera_locked && cameras.own_car() == camera::OwnCar::Interior;
+    let inside = cinematic.is_none() && !camera_locked && cameras.own_car() == camera::OwnCar::Interior;
     if inside && let Some(l) = free_look.as_mut().filter(|l| l.yaw.abs() > free_look::HEAD_YAW) {
         free_look::hold_head(l);
     }
@@ -738,6 +784,14 @@ pub(crate) fn lap_time(seconds: f64) -> String {
         milliseconds / 1000 % 60,
         milliseconds % 1000
     )
+}
+
+/// Whether opponent dents write only positions and normals in place where
+/// they can (`GRID_DENT_IN_PLACE=0` writes whole meshes, for timing
+/// comparisons) (F1581).
+fn dents_in_place() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_DENT_IN_PLACE").map_or(true, |v| v != "0"))
 }
 
 #[cfg(test)]

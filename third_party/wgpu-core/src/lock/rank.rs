@@ -100,6 +100,7 @@ define_lock_ranks! {
     rank COMMAND_BUFFER_DATA "CommandBuffer::data" followed by {
         DEVICE_SNATCHABLE_LOCK,
         DEVICE_USAGE_SCOPES,
+        DEVICE_COMPUTE_PASS_TRACKERS,
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
         BUFFER_MAP_STATE,
     }
@@ -137,6 +138,8 @@ define_lock_ranks! {
     rank DEVICE_TRACKERS "Device::trackers" followed by { }
     rank DEVICE_LOST_CLOSURE "Device::device_lost_closure" followed by { }
     rank DEVICE_USAGE_SCOPES "Device::usage_scopes" followed by { }
+    // DRIG patch (row 452): pool of compute pass intermediate trackers.
+    rank DEVICE_COMPUTE_PASS_TRACKERS "Device::compute_pass_trackers" followed by { }
     rank IDENTITY_MANAGER_VALUES "IdentityManager::values" followed by { }
     rank REGISTRY_STORAGE "Registry::storage" followed by { }
     rank RESOURCE_POOL_INNER "ResourcePool::inner" followed by { }

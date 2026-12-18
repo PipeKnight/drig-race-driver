@@ -1,7 +1,10 @@
 struct CopyParams {
-    heading: vec2f,
+    // The heading each far face was drawn with, two per vector, in cube face order.
+    headings: array<vec4f, 3>,
     inverse_size: f32,
-    pad: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
 }
 
 @group(0) @binding(0) var far_faces: texture_2d_array<f32>;
@@ -43,6 +46,18 @@ fn far_address(q: vec3f) -> FaceAddress {
         0.5 + 0.5 * vec2f(q.x / q.z, -q.y / magnitude.z));
 }
 
+fn face_heading(layer: i32) -> vec2f {
+    let pair = params.headings[layer / 2];
+    return select(pair.xy, pair.zw, (layer & 1) == 1);
+}
+
+// The far faces' skew space for a near ray and a heading.
+fn far_space(d: vec3f, heading: vec2f) -> vec3f {
+    let c = heading.x;
+    let s = heading.y;
+    return vec3f(-c*d.x - s*d.z, d.y, 1.5*(-s*d.x + c*d.z));
+}
+
 @vertex
 fn fullscreen(
     @builtin(vertex_index) vertex: u32,
@@ -57,9 +72,12 @@ fn fullscreen(
 fn copy_packed(in: VertexOutput) -> @location(0) vec4f {
     let uv = floor(in.position.xy) * params.inverse_size;
     let d = near_ray(in.face, vec2f(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y));
-    let c = params.heading.x;
-    let s = params.heading.y;
-    let address = far_address(vec3f(-c*d.x - s*d.z, d.y, 1.5*(-s*d.x + c*d.z)));
+    // The scenery face's heading chooses the face; a sky face drawn with an
+    // older heading is read with its own. With one heading this is one lookup.
+    var address = far_address(far_space(d, face_heading(5)));
+    if address.layer != 5 {
+        address = far_address(far_space(d, face_heading(address.layer)));
+    }
     // Interpolate the four stored channels. Decoding before the copy loses the alpha lane.
     return textureSampleLevel(far_faces, linear_clamp, address.uv, address.layer, 0.0);
 }

@@ -456,6 +456,18 @@ impl TextureTracker {
         self.metadata.set_size(size);
     }
 
+    /// DRIG patch (row 452): empties a compute pass intermediate tracker for
+    /// reuse. Inserting a texture that is not a member writes its simple state
+    /// in both sets (and its complex state when it has one), so the simple
+    /// vectors keep their length; the complex maps and the members'
+    /// resources are dropped.
+    pub(crate) fn clear_for_reuse(&mut self) {
+        self.start_set.complex.clear();
+        self.end_set.complex.clear();
+        self.metadata.clear();
+        self.temp.clear();
+    }
+
     /// Extend the vectors to let the given index be valid.
     fn allow_index(&mut self, index: usize) {
         if index >= self.start_set.size() {

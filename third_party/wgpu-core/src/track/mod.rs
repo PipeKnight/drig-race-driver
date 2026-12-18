@@ -513,6 +513,13 @@ impl RenderBundleScope {
 /// significant when a large number of resources have been used.
 pub(crate) type UsageScopePool = Mutex<Vec<(BufferUsageScope, TextureUsageScope)>>;
 
+/// DRIG patch (row 452): buffer and texture trackers kept between compute
+/// passes. Upstream builds a fresh intermediate [`Tracker`] for every compute
+/// pass and sizes its buffer vectors to the device's highest buffer index, so
+/// each pass allocates, zeroes and frees memory in proportion to every buffer
+/// the device ever made (about a fifth of command encoder finish on Milan).
+pub(crate) type ComputePassTrackerPool = Mutex<Vec<(BufferTracker, TextureTracker)>>;
+
 /// A usage scope tracker. Only needs to store stateful resources as stateless
 /// resources cannot possibly have a usage conflict.
 #[derive(Debug)]
@@ -667,6 +674,39 @@ impl Tracker {
             bundles: StatelessTracker::new(),
             query_sets: StatelessTracker::new(),
         }
+    }
+
+    /// DRIG patch (row 452): a compute pass intermediate tracker whose buffer
+    /// and texture trackers come from `pool` when pooling is on.
+    pub(crate) fn new_compute_pass(
+        pool: &ComputePassTrackerPool,
+        ordered_buffer_usages: wgt::BufferUses,
+        ordered_texture_usages: wgt::TextureUses,
+    ) -> Self {
+        let mut tracker = Self::new(ordered_buffer_usages, ordered_texture_usages);
+        if metadata::compute_tracker_pool() {
+            if let Some((buffers, textures)) = pool.lock().pop() {
+                tracker.buffers = buffers;
+                tracker.textures = textures;
+            }
+        }
+        tracker
+    }
+
+    /// DRIG patch (row 452): returns the buffer and texture trackers of a
+    /// compute pass intermediate tracker to `pool`, emptied for reuse.
+    pub(crate) fn recycle_compute_pass(self, pool: &ComputePassTrackerPool) {
+        if !metadata::compute_tracker_pool() {
+            return;
+        }
+        let Self {
+            mut buffers,
+            mut textures,
+            ..
+        } = self;
+        buffers.clear_for_reuse();
+        textures.clear_for_reuse();
+        pool.lock().push((buffers, textures));
     }
 
     /// Iterates through all resources in the given bind group and adopts

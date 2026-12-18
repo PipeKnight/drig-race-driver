@@ -27,6 +27,9 @@ pub(crate) fn add_run_plugins(
     garage_camera: &Option<garage_world::GarageCamera>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if headless {
+        if drive && let Some(cine) = cine::Cine::from_env(None, true)? {
+            app.insert_resource(cine);
+        }
         // The app's own simulation without a window, GPU or audio: the
         // renderer is never created (no wgpu backend) and every frame
         // advances exactly one fixed tick, as fast as the CPU allows.
@@ -61,7 +64,7 @@ pub(crate) fn add_run_plugins(
         .set_error_handler(headless_error);
         println!("drive_headless version=1 dt={}", grid_tools::source_vehicle::DELTA);
     } else if let Some(path) = output {
-        if drive && let Some(cine) = cine::Cine::from_env(render_fps)? {
+        if drive && let Some(cine) = cine::Cine::from_env(render_fps, false)? {
             app.insert_resource(cine)
                 .add_systems(First, cine::pace.before(bevy::time::TimeSystems))
                 .add_systems(PostUpdate, cine::shoot.before(bevy::transform::TransformSystems::Propagate))

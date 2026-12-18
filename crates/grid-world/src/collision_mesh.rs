@@ -545,20 +545,23 @@ fn update_bounds(
 
 impl Mesh {
     /// Current transformed mesh bounds, including the selected shape margin.
-    #[allow(clippy::assign_op_pattern)] // Preserve the original expansion operand order.
     pub fn world_bounds(
         &self,
         pose: crate::physical_pose::Matrix,
         margin: f32,
     ) -> Result<[[f32; 4]; 2], Error> {
+        check_margin(margin)?;
+        grow_bounds(self.pose_bounds(pose)?, margin)
+    }
+    /// [`Self::world_bounds`] before the margin: the vertex transform, which
+    /// one pose's bounds at several margins share ([`grow_bounds`]).
+    pub fn pose_bounds(&self, pose: crate::physical_pose::Matrix) -> Result<[[f32; 4]; 2], Error> {
         // Port guard: B42050 seeds FLT_MAX accumulators and bounds no pose,
         // so 1e5 (100 km) is a port domain; only a lost body can reach it.
-        if !margin.is_finite()
-            || !(0. ..=1e6).contains(&margin)
-            || pose
-                .iter()
-                .flatten()
-                .any(|x| !x.is_finite() || x.abs() > 1e5)
+        if pose
+            .iter()
+            .flatten()
+            .any(|x| !x.is_finite() || x.abs() > 1e5)
         {
             return Err(Error("invalid mesh bounds controls"));
         }
@@ -593,16 +596,32 @@ impl Mesh {
                 }
             }
         }
-        for j in 0..4 {
-            let expansion = if j < 3 { margin } else { 0. };
-            low[j] -= expansion;
-            high[j] = expansion + high[j];
-        }
-        if low.iter().chain(&high).any(|x| !x.is_finite()) || (0..3).any(|j| low[j] > high[j]) {
-            return Err(Error("invalid physical shape bounds"));
-        }
         Ok([low, high])
     }
+}
+
+/// [`Mesh::world_bounds`]'s margin guard (the same error as its pose guard).
+pub fn check_margin(margin: f32) -> Result<(), Error> {
+    if !margin.is_finite() || !(0. ..=1e6).contains(&margin) {
+        return Err(Error("invalid mesh bounds controls"));
+    }
+    Ok(())
+}
+
+/// [`Mesh::pose_bounds`] grown by a checked `margin`: [`Mesh::world_bounds`]'s
+/// last step, bit for bit.
+#[allow(clippy::assign_op_pattern)] // Preserve the original expansion operand order.
+pub fn grow_bounds(bounds: [[f32; 4]; 2], margin: f32) -> Result<[[f32; 4]; 2], Error> {
+    let [mut low, mut high] = bounds;
+    for j in 0..4 {
+        let expansion = if j < 3 { margin } else { 0. };
+        low[j] -= expansion;
+        high[j] = expansion + high[j];
+    }
+    if low.iter().chain(&high).any(|x| !x.is_finite()) || (0..3).any(|j| low[j] > high[j]) {
+        return Err(Error("invalid physical shape bounds"));
+    }
+    Ok([low, high])
 }
 
 fn word(b: &[u8], o: usize) -> u32 {

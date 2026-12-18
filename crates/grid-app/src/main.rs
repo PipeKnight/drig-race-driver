@@ -87,6 +87,7 @@ mod route_cloth_cache;
 #[allow(dead_code, reason = "cloth preparation and meshes precede the live tick owner")]
 mod route_cloth_motion;
 mod route_cloth_live;
+mod scenery_ripple;
 mod player_view_visibility;
 mod cockpit;
 mod ambience_sound;
@@ -707,7 +708,7 @@ fn scene_app(
         wanted_hero_livery, mut series_liveries, opponent_names, mut opponent_drivers, race_points,
         mut car_classes, driver_aids, input_settings, ai_settings, output, garage_phase, lod, mut track,
         include_batches, from_menu, career_result, mut reference, mut collision, mut start_view, eye,
-        target, drive, audio_check, mut graphics, graphics_choice, grade_choice, source_haze, sun_authored,
+        target, drive, audio_check, mut graphics, automatic_aa, graphics_choice, grade_choice, source_haze, sun_authored,
         reflection_calibration, geometry_pixel, render_fixed_step, headless, render_fps, capture_orbit_rate,
         window_phase_target, mut window_sort_current, window_sort_explicit, car_transparent_sort,
         smoke_order, skid_order, ground_skid_pass, skid_reflectance, motion_phase_map, motion_phase_profile,
@@ -815,6 +816,11 @@ fn scene_app(
         graphics_choice,
         playable_race && !reference && !mobile::enabled(),
     );
+    // Request DLAA early enough to install its render passes. PreStartup
+    // checks the actual adapter and resolves unsupported requests to SMAA.
+    if automatic_aa && ordinary_picture && !mobile::enabled() && graphics::native_aa_available() {
+        graphics.anti_aliasing = graphics::NativeAaMode::Dlaa as u8;
+    }
     graphics.select_grade(grade_choice, playable_race);
     let display_research = research_without_grade || graphics.track_grade;
     let ordinary_display_preferences = graphics::ordinary_display_context(
@@ -2089,7 +2095,7 @@ fn scene_app(
     )?;
     sky_motion_projected::install(&app);
     #[cfg(feature = "dlaa")]
-    native_dlaa::install(&mut app, !headless, graphics.anti_aliasing == 3);
+    native_dlaa::install(&mut app, !headless, graphics.native_aa_mode());
     #[cfg(feature = "dlaa")]
     if opaque_conservative_requested {
         opaque_conservative_motion::install(&mut app)?;

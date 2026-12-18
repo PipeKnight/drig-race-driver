@@ -766,7 +766,7 @@ pub struct Settings {
     /// `[video] fps_limit`: off, below_refresh or frames per second
     /// (refresh_pace.rs `Limit`, docs/VRR.md).
     pub fps_limit: Option<crate::refresh_pace::Limit>,
-    /// `[video] anti_aliasing`: smaa, off, taa or a DLAA/DLSS mode, the
+    /// `[video] anti_aliasing`: auto (None), smaa, off, taa or a DLAA/DLSS mode, the
     /// `--aa` names (graphics.rs `aa_code`). Applies at the next race.
     pub anti_aliasing: Option<u8>,
     /// `[video] look`, `track_grade`, `tint`, `bloom`, `vignette`: the
@@ -1171,9 +1171,10 @@ impl Settings {
                 ("video", "fps_limit") => {
                     self.fps_limit = Some(crate::refresh_pace::Limit::parse(value).map_err(at)?)
                 }
+                ("video", "anti_aliasing") if value == "auto" => self.anti_aliasing = None,
                 ("video", "anti_aliasing") => {
                     self.anti_aliasing = Some(crate::graphics::aa_code(value).ok_or_else(|| {
-                        at("anti_aliasing needs smaa, off, taa, dlaa, dlss-quality, dlss-balanced, dlss-performance or dlss-ultra-performance".into())
+                        at("anti_aliasing needs auto, smaa, off, taa, dlaa, dlss-quality, dlss-balanced, dlss-performance or dlss-ultra-performance".into())
                     })?)
                 }
                 ("video", "look") => {
@@ -2308,7 +2309,7 @@ display_mode_hz = 30
             frame_latency: None,
             fps_limit: crate::refresh_pace::Limit::Off,
             refresh_pacing: crate::refresh_pace::Mode::Auto,
-            anti_aliasing: 1,
+            anti_aliasing: None,
             window: None,
             window_size: None,
             picture: Default::default(),

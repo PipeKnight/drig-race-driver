@@ -64,6 +64,10 @@ players download the next AppImage by hand once, and its updater finds later rel
    - healthy: the old process exits; the next start deletes `<exe>.old`, `<exe>.failed` and a
      stale `<exe>.download`.
 
+On Windows the updater replaces the executable only. Existing `nvngx_dlss.dll`
+and `DLSS-LICENSE.txt` files stay in place. To add the runtime to a standalone
+installation or update the runtime itself, extract the Windows ZIP.
+
 The updated program keeps the old file name (for example `DRIG-v0.1.1-windows-x86_64.exe` now holds
 0.1.2), so shortcuts and launcher entries keep working; the version shows in the menu and the log.
 4. Any error in the swap before the new program starts puts the old file back first.

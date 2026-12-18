@@ -18,6 +18,69 @@ use crate::{
 
 type V = [f32; 4];
 
+/// One hull moving from `start` to `end`, with its vertex bounds at both
+/// poses transformed once. The road chunks, the route props and the boundary
+/// sheet each take the swept bounds at their own margin; a mesh's transform
+/// does not depend on the margin, so they share it ([`Self::bounds`] equals
+/// the union of two `Hull::world_bounds`, bit for bit).
+#[derive(Clone)]
+pub struct SweptHull<'m> {
+    pub hull: convex_distance::Hull<'m>,
+    pub start: Matrix,
+    pub end: Matrix,
+    /// A mesh's `Mesh::pose_bounds` at `start` and `end`.
+    poses: Option<[Result<[V; 2], Error>; 2]>,
+}
+
+/// `GRID_SWEPT_SHARE=0` transforms the hull again for every bounds query, as
+/// before F1570: an A/B switch for
+/// timing; the results are the same.
+fn share_bounds() -> bool {
+    static SHARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHARE.get_or_init(|| std::env::var("GRID_SWEPT_SHARE").map_or(true, |v| v != "0"))
+}
+
+impl<'m> SweptHull<'m> {
+    pub fn new(hull: impl Into<convex_distance::Hull<'m>>, start: Matrix, end: Matrix) -> Self {
+        let hull = hull.into();
+        let poses = match hull {
+            convex_distance::Hull::Mesh(mesh) if share_bounds() => {
+                Some([mesh.pose_bounds(start), mesh.pose_bounds(end)])
+            }
+            _ => None,
+        };
+        Self {
+            hull,
+            start,
+            end,
+            poses,
+        }
+    }
+    /// `Hull::world_bounds` at the start (`at_end` false) or end pose.
+    pub fn pose_bounds(&self, at_end: bool, margin: f32) -> Result<[V; 2], Error> {
+        match &self.poses {
+            Some(poses) => {
+                crate::collision_mesh::check_margin(margin)?;
+                crate::collision_mesh::grow_bounds(poses[usize::from(at_end)].clone()?, margin)
+            }
+            None => {
+                let pose = if at_end { self.end } else { self.start };
+                self.hull.world_bounds(pose, margin)
+            }
+        }
+    }
+    /// The union of the start and end bounds grown by `margin`: B212D0's
+    /// swept candidate bounds [I].
+    pub fn bounds(&self, margin: f32) -> Result<[V; 2], Error> {
+        let [a0, a1] = self.pose_bounds(false, margin)?;
+        let [b0, b1] = self.pose_bounds(true, margin)?;
+        Ok([
+            std::array::from_fn(|j| a0[j].min(b0[j])),
+            std::array::from_fn(|j| a1[j].max(b1[j])),
+        ])
+    }
+}
+
 /// 0xCAFE64: B15B70 sweeps a body when its step displacement exceeds this
 /// fraction of a shape's radius.
 pub const RADIUS_FACTOR: f32 = 0.75;
@@ -323,10 +386,8 @@ fn ray_cast(
 /// `checked`: [`packed_contacts::check`] of this unchanged chunk, when the
 /// caller holds it (its mesh validity is then not recomputed).
 #[allow(clippy::too_many_arguments)]
-pub fn sweep_packed<'m>(
-    mesh: impl Into<convex_distance::Hull<'m>>,
-    start: Matrix,
-    end: Matrix,
+pub fn sweep_packed(
+    swept: &SweptHull<'_>,
     track: &packed_query::Mesh<'_>,
     materials: &[u8],
     sheet_mask: u32,
@@ -336,9 +397,7 @@ pub fn sweep_packed<'m>(
     checked: Option<&crate::packed_contacts::Checked>,
 ) -> Result<Vec<Hit>, Error> {
     sweep_triangles(
-        mesh.into(),
-        start,
-        end,
+        swept,
         track,
         materials,
         sheet_mask,
@@ -357,10 +416,8 @@ pub fn sweep_packed<'m>(
 /// Its candidates come from B1CA30 with the motion, here the triangles of
 /// the swept bounds [I], as in [`sweep_packed`].
 #[allow(clippy::too_many_arguments)]
-pub fn sweep_sheet<'m>(
-    mesh: impl Into<convex_distance::Hull<'m>>,
-    start: Matrix,
-    end: Matrix,
+pub fn sweep_sheet(
+    swept: &SweptHull<'_>,
     sheet: &packed_query::Mesh<'_>,
     materials: &[u8],
     sheet_mask: u32,
@@ -370,9 +427,7 @@ pub fn sweep_sheet<'m>(
     checked: Option<&crate::packed_contacts::Checked>,
 ) -> Result<Vec<Hit>, Error> {
     sweep_triangles(
-        mesh.into(),
-        start,
-        end,
+        swept,
         sheet,
         materials,
         sheet_mask,
@@ -391,9 +446,7 @@ pub fn sweep_sheet<'m>(
 /// collects the candidates as decoded.
 #[allow(clippy::too_many_arguments)]
 fn sweep_triangles(
-    mesh: convex_distance::Hull<'_>,
-    start: Matrix,
-    end: Matrix,
+    swept: &SweptHull<'_>,
     track: &packed_query::Mesh<'_>,
     materials: &[u8],
     sheet_mask: u32,
@@ -407,14 +460,9 @@ fn sweep_triangles(
     if capacity == 0 {
         return Ok(hits);
     }
+    let (mesh, start, end) = (swept.hull, swept.start, swept.end);
     // B212D0 with the motion: the candidates of the swept bounds [I].
-    let margin = query.margin + shape_margin;
-    let [a0, a1] = mesh.world_bounds(start, margin)?;
-    let [b0, b1] = mesh.world_bounds(end, margin)?;
-    let bounds = [
-        std::array::from_fn(|j| a0[j].min(b0[j])),
-        std::array::from_fn(|j| a1[j].max(b1[j])),
-    ];
+    let bounds = swept.bounds(query.margin + shape_margin)?;
     let candidates =
         packed_candidates::collect_set(track, bounds, 4096, checked.map(|c| c.mesh), !ray_face)?;
     let mut rotation = start;

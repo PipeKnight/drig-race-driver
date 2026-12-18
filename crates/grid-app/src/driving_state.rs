@@ -596,6 +596,55 @@ pub(crate) fn write_dent(
     }
 }
 
+/// [`write_dent`] of a projection that changes only the positions and
+/// normals of the drawn mesh (`body_damage::Change::Vertices`), in the fast
+/// path: the two attributes are swapped in place when the drawn mesh already
+/// has the usage the whole mesh would get, so the rest of it is neither
+/// copied, compared nor dropped on this thread; otherwise the whole mesh is
+/// built from `source` and written. Either way the asset, its change event
+/// and the GPU writes are those of [`write_dent`] with the whole mesh
+/// (F1581).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_dent_vertices(
+    meshes: &mut Assets<Mesh>,
+    handle: &Handle<Mesh>,
+    (positions, normals): (Vec<[f32; 3]>, Vec<[f32; 3]>),
+    (source, moved): (&Mesh, bool),
+    entity: Entity,
+    hidden: bool,
+    demoted: Option<&mut car_batch::Demoted>,
+    stream: Option<&mesh_stream::MeshStream>,
+    bounds: Aabb,
+) {
+    let demote = hidden && demoted.is_some();
+    let usage = if demote { RenderAssetUsages::MAIN_WORLD } else { source.asset_usage };
+    if !meshes.get(handle).is_some_and(|drawn| drawn.asset_usage == usage) {
+        let mesh = body_damage::Change::Vertices(positions, normals).into_mesh(source, moved);
+        write_dent(meshes, handle, mesh, entity, hidden, demoted, stream, bounds, true);
+        return;
+    }
+    let Some(demoted) = demoted.filter(|_| hidden) else {
+        mesh_stream::replace_vertices(meshes, handle, positions, normals, stream, bounds.center.into());
+        return;
+    };
+    let edit = |mesh: &mut Mesh| {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    };
+    demoted.0.insert(entity, handle.id());
+    if let Some(stream) = stream {
+        stream.mesh_sort_centre(handle.id(), bounds.center.into());
+    }
+    if quiet_dents() {
+        demoted.1.insert(handle.id());
+        if let Some(target) = meshes.get_mut_untracked(handle) {
+            edit(target);
+        }
+    } else if let Some(mut target) = meshes.get_mut(handle) {
+        edit(&mut target);
+    }
+}
+
 /// Whether a batched part's dent is written without its change event
 /// (`GRID_DENT_QUIET=0` sends it, for timing comparisons).
 fn quiet_dents() -> bool {

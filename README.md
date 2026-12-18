@@ -39,17 +39,15 @@ DRIG is a reimplementation of Codemasters' Race Driver: GRID (2008) in Rust with
 
 The repository contains **no game assets**. The engine reads tracks, cars, textures, sounds and game data from your own installed copy of GRID, the same way OpenMW uses Morrowind's data files or OpenRCT2 uses RollerCoaster Tycoon 2's.
 
-<img width="1280" height="720" alt="image" src="https://github.com/user-attachments/assets/f46aebc0-85d4-422a-9b75-f2b3b9c99744" />
+![Chevrolet Lacetti approaching Redgate at Donington Park with DLAA](docs/assets/screenshots/redgate.jpg)
 
-Beyond the original look, I'm also experimenting with optional graphics improvements such as DLSS/DLAA and ray tracing (see the [roadmap](docs/ROADMAP.md)).
+DRIG supports **NVIDIA DLAA** and **DLSS Super Resolution** on GeForce RTX cards with Vulkan. DLAA smooths edges at the output resolution. DLSS renders fewer pixels and reconstructs the full image. [Compare the modes in motion and see the 1440p benchmarks](#dlaa-and-dlss-in-motion).
 
-<img width="820" height="370" alt="moving-bias-native01" src="https://github.com/user-attachments/assets/bec7f111-4d29-4e80-be70-c2d5ed45c4f9" />
+Ray tracing is on the [graphics roadmap](docs/GRAPHICS_ADVANCED_RENDERING.md).
 
-The physics engine and damage system have already been fully rebuilt from scratch:
+Four Dodge Vipers collide on a Washington, D.C. straight. Watch the orange car lose both front wheels, roll over and land on its rear wheels. We set the cars' starting positions and velocities for this shot. DRIG simulates the collisions, body damage and loose wheels.
 
-<img width="520" height="292" alt="row117-crash(1)" src="https://github.com/user-attachments/assets/a272a9d6-3f7d-4d05-bc9f-66a2a8e554a3" />
-
-(In this GIF, you can see some glitches with the shadows and trees. It was recorded on an early prototype, and these issues have since been resolved already)
+![Four-car pileup in Washington, D.C. The orange Viper sheds its front wheels and rolls over](docs/assets/screenshots/washington-viper.webp)
 
 ## Download and play
 
@@ -57,8 +55,8 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 
 | System | File |
 | --- | --- |
-| Windows | `DRIG-vX-windows-x86_64.exe`: one program file, nothing to unpack |
-| RecompLauncher | `DRIG-vX-windows-x86_64.zip`: the same Windows program with the launcher's `recomplauncher.json` and the licence notices; the Linux packages carry the manifest too ([docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md)) |
+| Windows and RecompLauncher | `DRIG-vX-windows-x86_64.zip` built from this branch includes the program, the NVIDIA runtime for DLAA and DLSS, licence notices and [RecompLauncher](docs/RECOMPLAUNCHER.md) metadata. Extract the entire archive. |
+| Windows, single file | `DRIG-vX-windows-x86_64.exe` runs on its own with SMAA. |
 | Linux | `DRIG-vX-x86_64.AppImage` (`chmod +x` it and run it; needs FUSE 2, or start it with `--appimage-extract-and-run`) or `DRIG-vX-linux-x86_64.tar.gz` (unpack it and run `drig`) |
 | macOS | the DMG, added to the release by the Mac build |
 | Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](https://github.com/PipeKnight/drig-race-driver#android) |
@@ -96,7 +94,7 @@ Expect crashes, physics blow-ups, missing features and visual differences from t
 
 ## Screenshots
 
-All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included, with game data read from a purchased copy. Captured with [tools/readme_screenshots.py](tools/readme_screenshots.py).
+These 12 screenshots show DRIG running with data from a purchased copy of GRID. [The gallery script](tools/readme_screenshots.py) captures the game window at 1600×900, including the HUD, and saves each image at 1280×720.
 
 <table>
   <tr>
@@ -121,24 +119,42 @@ All shots are DRIG's own renderer at 1600x900 (scaled to 1280x720), HUD included
   </tr>
   <tr>
     <td width="50%" align="center"><a href="docs/assets/screenshots/le-mans.jpg"><img src="docs/assets/screenshots/le-mans.jpg" alt="Le Mans 24 Hours: Aston Martin DBR9, cockpit camera" width="100%"></a><br><b>Le Mans 24 Hours</b><br><sub>Aston Martin DBR9, cockpit camera</sub></td>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/menu.jpg"><img src="docs/assets/screenshots/menu.jpg" alt="Race Day event menu: text layout for now; the original menu art is next on the roadmap" width="100%"></a><br><b>Race Day event menu</b><br><sub>text layout for now; the original menu art is next on the roadmap</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/menu.jpg"><img src="docs/assets/screenshots/menu.jpg" alt="Race Day event menu: Chevrolet Lacetti at Donington Park" width="100%"></a><br><b>Race Day event menu</b><br><sub>Chevrolet Lacetti at Donington Park</sub></td>
   </tr>
 </table>
 
+## DLAA and DLSS in motion
+
+**Auto** selects **DLAA** for races on compatible GeForce RTX cards and **SMAA** otherwise. On Windows, extract the full ZIP and keep `nvngx_dlss.dll` beside the EXE. Older packages may lack this file.
+
+In **Video → Anti-aliasing**, you can override Auto with **SMAA**, **DLAA** or one of four DLSS presets (Quality, Balanced, Performance or Ultra Performance). Leave **Multisampling** enabled in Advanced Settings. The change takes effect at the next race.
+
+Watch the grandstand railings and the roof antenna as the Lacetti turns into Redgate at Donington Park. The lower strip shows the asphalt beside the car. Both clips show matching frames from the same drive, rendered at 3840×2160 in each mode. The crops play at half speed without resizing.
+
+**SMAA and DLAA** both render at 4K. With DLAA the railings shimmer less and the road texture looks smoother in motion.
+
+![SMAA on the left and DLAA on the right, with matching views of the grandstand, roof antenna and road](docs/assets/screenshots/donington-dlaa.webp)
+
+**DLSS Quality** reconstructs 4K from 2560×1440. Follow the REMUS lettering on the rear window. DLSS now tracks the motion of the glass as the car turns. DRIG draws the antenna at 4K after reconstruction so earlier positions no longer trail it through the turn.
+
+![SMAA on the left and DLSS Quality on the right showing the antenna, REMUS lettering and asphalt at Donington Park](docs/assets/screenshots/donington-dlss-quality.webp)
+
 ## Anti-aliasing and DLSS performance at 1440p
 
-Test PC: Intel Core i7-12700, GeForce RTX 4070 (12 GB VRAM), 32 GB RAM, and Windows 11 Pro Insider Preview (build 26320). The benchmark used Vulkan, NVIDIA driver 621.47 and DLSS SDK 310.5.3.
+With the antenna correction enabled, **DLSS Quality averaged 5–10% more FPS than DLAA** and 16–82% more than SMAA on this RTX 4070. At Donington, Ultra Performance gained another 5.13 FPS over Quality. In the other three tests the gain was under 2 FPS.
 
-Each number is the average FPS over matched driving intervals from two runs per mode. All 48 runs used the Enhanced graphics profile, a 2560×1440 window, and VSync and frame pacing off.
+Each cell shows **average FPS** and **1% low** in parentheses. A higher 1% low means the slowest frames took less time to render.
 
 | Scenario | SMAA | DLAA | DLSS Quality | DLSS Balanced | DLSS Performance | DLSS Ultra Performance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 58.49 | 77.65 | 97.75 | 98.56 | 98.26 | 98.54 |
-| Detroit, fence and smoke | 74.64 | 105.66 | 127.78 | 128.98 | 128.20 | 129.74 |
-| Shibuya, damaged BMW and smoke | 34.76 | 75.12 | 88.54 | 88.24 | 89.01 | 88.66 |
-| Shibuya, Type2 post-processing and smoke | 36.61 | 74.60 | 87.98 | 88.64 | 89.00 | 88.62 |
+| Donington Park, two turns | 68.45<br>(44.41 1% low) | 75.40<br>(55.83 1% low) | 79.33<br>(57.80 1% low) | 82.78<br>(59.57 1% low) | 83.44<br>(60.66 1% low) | 84.46<br>(63.00 1% low) |
+| Detroit, fence and smoke | 64.20<br>(50.24 1% low) | 106.89<br>(64.93 1% low) | 117.12<br>(83.21 1% low) | 117.47<br>(77.73 1% low) | 118.56<br>(68.68 1% low) | 118.77<br>(80.90 1% low) |
+| Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
+| Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
 
-DLSS Quality delivered 18–26% more FPS than DLAA and 67–155% more than SMAA in these scenarios. The three more aggressive presets added at most 2 FPS over Quality on this PC. The table comes from the development build that first enabled all four DLSS presets. [Benchmark details and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#additional-super-resolution-presets)
+We ran each mode twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. Both figures use the same driving intervals. We calculated 1% low from the mean frame time of the slowest 1% of frames across both runs. These lows varied more between runs than average FPS.
+
+Tested on 17 December 2026 before the REMUS glazing fix, using an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
 ## What you need
 
@@ -370,7 +386,7 @@ the scripts needed to build and install it, and retain the applicable third-part
 
 Each release ships `DRIG-vX-LICENSES.txt` beside the programs, with the GPL and the notices of the third-party libraries and the font DRIG includes.
 
-The banner and the screenshots in `docs/assets/` belong to this project: the banner is original artwork, and the screenshots show DRIG's own renderer drawing game data from a purchased copy. They contain no extracted game files.
+The banner in `docs/assets/` is original project artwork. The screenshots and clips show DRIG rendering game data from a purchased copy. They contain no extracted game files.
 
 ## Disclaimer
 

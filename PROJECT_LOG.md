@@ -202,6 +202,24 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
+| [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
+| [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
+| [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
+| [F1581](log/F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
+| [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
+| [F1579](log/F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
+| [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
+| [F1577](log/F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
+| [F1576](log/F1576.md) | 2026-12-18 | Row 452: compute passes reuse pooled intermediate trackers |
+| [F1575](log/F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
+| [F1574](log/F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
+| [F1573](log/F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
+| [F1572](log/F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
+| [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
+| [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
+| [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
+| [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
 | [F1567](log/F1567.md) | 2026-12-17 | Row 456: serial walk in the specialization checks |
 | [F1566](log/F1566.md) | 2026-12-17 | Row 450: sharded shader cache removes the lock wait, not the warm-up time (rejected) |
 | [F1565](log/F1565.md) | 2026-12-17 | Half B: the render thread limits every frame; no main-thread change (row 462) |
@@ -244,24 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 | [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
 | [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
-| [F1525](log/F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
-| [F1524](log/F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
-| [F1523](log/F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
-| [F1522](log/F1522.md) | 2026-12-15 | Separate lamp exposure from marking and body error |
-| [F1521](log/F1521.md) | 2026-12-10 | Restore source lighting on ordinary emissive scenery |
-| [F1520](log/F1520.md) | 2026-12-10 | Qualify live planar reflection inputs and recover vehicle screen AO fading |
-| [F1519](log/F1519.md) | 2026-12-16 | Pair road markings and restore planar mip levels |
-| [F1518](log/F1518.md) | 2026-12-16 | Measure two sample city lighting and isolate disc bloom |
-| [F1517](log/F1517.md) | 2026-12-14 | Measure signed vehicle AO sampling and isolate road marking attenuation |
-| [F1516](log/F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
-| [F1515](log/F1515.md) | 2026-12-16 | Measure registration precision and masked material sampling |
-| [F1514](log/F1514.md) | 2026-12-16 | Measure reflected road detail before and after the Swig filter |
-| [F1513](log/F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
-| [F1512](log/F1512.md) | 2026-12-15 | Measure per-draw wet marking coverage and reflected vehicle finish |
-| [F1511](log/F1511.md) | 2026-12-16 | Measure native marking colour and check typed pose transfer |
-| [F1510](log/F1510.md) | 2026-12-16 | Measure material coordinates and isolate wheel and marking depth errors |
-| [F1509](log/F1509.md) | 2026-12-16 | Join reflected vehicle frames and separate late Shibuya overlays |
-| [F1508](log/F1508.md) | 2026-12-14 | Isolate reflected face orientation and wheel raster coverage |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

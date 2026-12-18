@@ -58,13 +58,16 @@ impl Clock {
         }
     }
 
-    /// Called only when the race advances. A held group still sees the same field clock.
+    /// The published field and view precede the job. The current task delta
+    /// drives integration now and advances the field for the next job, even
+    /// if every group is held. Only the integration delta is capped.
     pub(crate) fn advance(&mut self, scene_delta: f64) -> Step {
         debug_assert!(scene_delta.is_finite() && scene_delta > 0.);
+        let wind_elapsed = self.elapsed;
         self.elapsed += scene_delta;
         Step {
             previous_view: self.published,
-            wind_elapsed: self.elapsed,
+            wind_elapsed,
             cloth_delta: (scene_delta as f32).min(0.05),
         }
     }
@@ -334,6 +337,7 @@ mod tests {
         };
         let mut clock = Clock::new(inside);
         let first = clock.advance(0.016);
+        assert_eq!(first.wind_elapsed, 0.);
         clock.publish_view(outside);
         let saved = clock;
         let withheld = clock.advance(0.070);
@@ -343,9 +347,11 @@ mod tests {
         );
         assert_eq!(reach.wind_enabled(Vec3::ZERO, withheld.previous_view), None);
         assert_eq!(withheld.cloth_delta, 0.05);
-        assert!(withheld.wind_elapsed > 0.08);
+        assert_eq!(withheld.wind_elapsed, 0.016);
         clock.publish_view(inside);
         let resumed = clock.advance(0.016);
+        assert_eq!(resumed.wind_elapsed, 0.016 + 0.070);
+        assert_eq!(resumed.cloth_delta, 0.016);
         assert_eq!(
             reach.wind_enabled(Vec3::ZERO, resumed.previous_view),
             Some(true)

@@ -3,12 +3,17 @@
 //! playtest log's player inputs tick by tick (the simulation is deterministic,
 //! as Flashback relies on), draws the cars between ticks, and saves every
 //! frame of a window with a keyframed camera and a speed ramp. Off unless the
-//! variable is set; never part of play.
+//! variable is set; never part of play. Use the same script with
+//! `--headless --drive --drive-ticks N` to check the simulation without
+//! creating a frame directory or applying the camera and speed ramp.
 //!
 //! Script lines (`#` comments):
 //! - `inputs PATH [SEGMENT]`: a grid-app log; its `drive_input` records of
 //!   SEGMENT (default 0). A later segment (after R) starts from the same
 //!   state as a fresh start, so its race replays from the start too.
+//! - `start CAR POSE16 LINEAR4 ANGULAR4`: optional moving starts for a
+//!   multi-car shot, in grid-opponent-race state injection order. Staged
+//!   opponents coast. With no inputs the player coasts as well.
 //! - `frames DIR`: new directory for `00000.png`...
 //! - `window FROM TO`: the ticks whose frames are saved.
 //! - `key TICK MODE X Y Z LX LY LZ SPEED`: camera keyframe. MODE `abs` puts
@@ -37,10 +42,34 @@ struct Key {
     speed: f32,
 }
 
+struct Start {
+    car: usize,
+    pose: [f32; 16],
+    linear: [f32; 4],
+    angular: [f32; 4],
+}
+
+fn parse_start(fields: &[&str]) -> Result<Start, Box<dyn std::error::Error>> {
+    if fields.len() != 25 {
+        return Err("GRID_CINE: start needs CAR POSE16 LINEAR4 ANGULAR4".into());
+    }
+    let data: Vec<f32> = fields[1..].iter().map(|s| s.parse()).collect::<Result<_, _>>()?;
+    if data.iter().any(|v| !v.is_finite()) {
+        return Err("GRID_CINE: non-finite start".into());
+    }
+    Ok(Start {
+        car: fields[0].parse()?,
+        pose: data[..16].try_into()?,
+        linear: data[16..20].try_into()?,
+        angular: data[20..].try_into()?,
+    })
+}
+
 #[derive(Resource)]
 pub struct Cine {
     /// Player controls per tick, index 0 = tick 1.
     controls: Vec<Controls>,
+    starts: Vec<Start>,
     keys: Vec<Key>,
     window: (u64, u64),
     directory: PathBuf,
@@ -51,18 +80,26 @@ pub struct Cine {
 }
 
 impl Cine {
-    pub fn from_env(fps: Option<u32>) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    pub fn from_env(fps: Option<u32>, headless: bool) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let Some(script) = crate::dev::var_os("GRID_CINE") else {
             return Ok(None);
         };
-        let fps = fps.ok_or("GRID_CINE needs --render-fps")? as f32;
+        let fps = if headless { 0. } else { fps.ok_or("GRID_CINE needs --render-fps")? as f32 };
         let (mut controls, mut keys, mut window, mut directory) = (Vec::new(), Vec::new(), None, None);
+        let mut starts = Vec::<Start>::new();
         for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.first().copied() {
                 Some("inputs") => {
                     let segment = w.get(2).map_or(Ok(0), |s| s.parse())?;
                     controls = read_inputs(w.get(1).ok_or("inputs PATH [SEGMENT]")?, segment)?;
+                }
+                Some("start") => {
+                    let start = parse_start(&w[1..])?;
+                    if starts.iter().any(|s| s.car == start.car) {
+                        return Err("GRID_CINE: duplicate car start".into());
+                    }
+                    starts.push(start);
                 }
                 Some("frames") => directory = Some(PathBuf::from(w.get(1).ok_or("frames DIR")?)),
                 Some("window") if w.len() == 3 => window = Some((w[1].parse()?, w[2].parse()?)),
@@ -86,11 +123,14 @@ impl Cine {
             }
         }
         let directory = directory.ok_or("GRID_CINE: no frames line")?;
-        if controls.is_empty() || keys.is_empty() {
-            return Err("GRID_CINE: needs inputs and at least one key".into());
+        if (controls.is_empty() && starts.is_empty()) || keys.is_empty() {
+            return Err("GRID_CINE: needs inputs or starts and at least one key".into());
         }
         keys.sort_by(|a, b| a.tick.total_cmp(&b.tick));
-        std::fs::create_dir(&directory)?; // Never overwrite a previous sequence.
+        let window = window.ok_or("GRID_CINE: no window line")?;
+        if !headless {
+            std::fs::create_dir(&directory)?; // Never overwrite a previous sequence.
+        }
         println!(
             "cine enabled=true input_ticks={} keys={} directory={}",
             controls.len(),
@@ -99,8 +139,9 @@ impl Cine {
         );
         Ok(Some(Self {
             controls,
+            starts,
             keys,
-            window: window.ok_or("GRID_CINE: no window line")?,
+            window,
             directory,
             fps,
             saved: 0,
@@ -114,6 +155,40 @@ impl Cine {
     pub fn controls(&self, tick: u64) -> Option<Controls> {
         let index = usize::try_from(tick.checked_sub(1)?).ok()?;
         Some(self.controls.get(index).or(self.controls.last()).copied().unwrap_or_default())
+    }
+
+    pub fn staged(&self) -> bool {
+        !self.starts.is_empty()
+    }
+
+    /// Only the initial state is staged. Contacts and damage use the normal solver.
+    pub fn stage(
+        &self,
+        multi: &mut grid_tools::source_vehicle::multi::MultiRuntime,
+        controls: &mut [Controls],
+    ) -> Result<(), grid_world::Error> {
+        if multi.ticks == 0 {
+            for s in &self.starts {
+                multi.set_moving_state(s.car, s.pose, s.linear, s.angular)?;
+            }
+        }
+        for s in &self.starts {
+            if s.car != 0 {
+                controls[s.car] = Controls::default();
+            }
+        }
+        Ok(())
+    }
+
+    /// Use the same interpolated tick as the visible car, one tick behind physics.
+    pub fn shot(&self, tick: u64, alpha: f32, car: Vec3, base: crate::camera::Shot) -> Option<crate::camera::Shot> {
+        let t = tick as f32 - 1. + alpha;
+        if self.game_view(t) {
+            return None;
+        }
+        let (eye, look, _) = self.at(t, car);
+        let rotation = Transform::from_translation(eye).looking_at(look, Vec3::Y).rotation;
+        Some(crate::camera::Shot { eye, rotation, ..base })
     }
 
     /// Whether the key in force at fractional tick `t` keeps the game's view.
@@ -190,30 +265,20 @@ pub fn pace(
     *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(speed.max(0.01) / cine.fps));
 }
 
-/// After the game's camera: the keyed camera, the HUD hidden, and the frame
-/// saved inside the window.
+/// Hide the HUD and capture the view already published in drive_present.
 pub fn shoot(
     mut commands: Commands,
     mut cine: ResMut<Cine>,
     driving: Res<crate::Driving>,
-    fixed: Res<Time<Fixed>>,
     capture: Res<crate::Capture>,
-    mut camera: Single<&mut Transform, With<crate::ViewerCamera>>,
     mut hud: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>,
 ) {
     // A clean picture: the HUD's root nodes stay hidden.
     for mut visibility in &mut hud {
         *visibility = Visibility::Hidden;
     }
-    let Some(pose) = driving.shown_pose(0) else {
+    if driving.shown_pose(0).is_none() {
         return;
-    };
-    let car = pose.w_axis.truncate();
-    // The drawn pose is one tick behind the simulation (F729).
-    let t = driving.runtime.ticks as f32 - 1. + fixed.overstep_fraction();
-    if !cine.game_view(t) {
-        let (eye, look, _) = cine.at(t, car);
-        **camera = Transform::from_translation(eye).looking_at(look, Vec3::Y);
     }
     let (from, to) = cine.window;
     let tick = driving.runtime.ticks;
@@ -250,6 +315,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn moving_start_is_a_complete_finite_pose_and_two_velocities() {
+        let mut fields = ["0"; 25];
+        fields[0] = "2";
+        fields[13] = "42";
+        fields[17] = "60";
+        fields[22] = "-1";
+        let s = parse_start(&fields).unwrap();
+        assert_eq!((s.car, s.pose[12], s.linear[0], s.angular[1]), (2, 42., 60., -1.));
+        assert!(parse_start(&fields[1..]).is_err());
+        fields[22] = "NaN";
+        assert!(parse_start(&fields).is_err());
+    }
+
+    #[test]
     fn inputs_hold_the_last_record_and_keys_blend() {
         let dir = std::env::temp_dir().join(format!("cine-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -270,6 +349,7 @@ mod tests {
         let key = |tick, speed| Key { tick, relative: true, game: false, eye: Vec3::X * tick, look: Vec3::ZERO, speed };
         let cine = Cine {
             controls,
+            starts: Vec::new(),
             keys: vec![key(0., 1.), key(10., 0.25)],
             window: (0, 1),
             directory: dir.clone(),
@@ -283,6 +363,12 @@ mod tests {
         assert!((eye - Vec3::new(5., 1., 0.)).length() < 1e-5 && (speed - 0.625).abs() < 1e-6);
         let game = Cine { keys: vec![Key { game: true, ..key(0., 1.) }, key(10., 1.)], ..cine };
         assert!(game.game_view(-1.) && game.game_view(9.9) && !game.game_view(10.));
+        let base = crate::camera::Shot { eye: Vec3::Y, rotation: Quat::IDENTITY, fov: 1., near: Some(0.1) };
+        assert_eq!(game.shot(10, 0.9, Vec3::Y, base), None);
+        let shot = game.shot(11, 0., Vec3::Y, base).unwrap();
+        assert_eq!(shot.eye, Vec3::new(10., 1., 0.));
+        assert!((shot.rotation * Vec3::NEG_Z + Vec3::X).length() < 1e-5);
+        assert_eq!((shot.fov, shot.near), (base.fov, base.near));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
