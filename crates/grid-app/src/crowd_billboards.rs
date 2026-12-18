@@ -104,6 +104,8 @@ pub(crate) struct Prepared {
     flash_cells: Vec<FlashCell>,
     regular_cells: Vec<[f32; 6]>,
     regular_rows: Vec<usize>,
+    regular_runs: Vec<standing::Run>,
+    far_cards: Vec<Option<u8>>,
     standing_palettes: Vec<[u8; 4]>,
     appearance_cards: Vec<Option<Spec>>,
     actors: Vec<Option<ActorModel>>,
@@ -697,6 +699,7 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         actors[rows[i].material].as_ref().is_some_and(|model| model.standing.is_some())
     }).collect();
     regular_rows.sort_by_key(|&i| rows[i].cell);
+    let (regular_runs, far_cards) = standing::runs(&rows, &regular_rows);
     Ok(Prepared {
         rows,
         specs,
@@ -710,6 +713,8 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
         flash_cells,
         regular_cells: source.cells.iter().map(|cell| cell.bounds).collect(),
         regular_rows,
+        regular_runs,
+        far_cards,
         standing_palettes: appearance.texels,
         appearance_cards: appearance.cards,
         actors,
@@ -2224,6 +2229,8 @@ mod tests {
             flash_cells: Vec::new(),
             regular_cells: Vec::new(),
             regular_rows: Vec::new(),
+            regular_runs: Vec::new(),
+            far_cards: vec![None; 1],
             standing_palettes: Vec::new(),
             appearance_cards: vec![None, Some(Spec { uv: [0.5, 0.25, 0.75, 0.5], ..spec.clone() })],
             actors: Vec::new(),
