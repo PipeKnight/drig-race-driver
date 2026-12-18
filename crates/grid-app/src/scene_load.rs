@@ -750,6 +750,7 @@ pub(crate) fn append_objects(
     car.emissive_time =
         object_materials::emissive_time(mode, timeline.as_ref(), sky::static_start());
     let light_shafts = object_materials::light_shaft_materials(&tree)?;
+    let ripple = scenery_ripple::materials(&tree)?;
     let mut light_shaft_draws = 0;
     let placement_bytes = read(&root.join(route.file("ornaments.bin")))?;
     let placements = ornaments::read(&placement_bytes)?;
@@ -851,6 +852,9 @@ pub(crate) fn append_objects(
         }
         if let Some(maps) = car.mapped_ornaments.get(&name) {
             maps.prepare_mesh(source, &mut mesh);
+        }
+        if ripple.contains(draw.material) {
+            scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
         }
         mesh.insert_indices(Indices::U16(draw.indices));
         if source.normals.is_empty() || source.nonfinite_normals != 0 {
@@ -954,7 +958,7 @@ pub(crate) fn append_objects(
         car.textures.len()
     );
     println!("unplaced library prototypes={unplaced:?}");
-    append_entities(root, route, car, &tree, &sources, &placements)
+    append_entities(root, route, car, &tree, &sources, &placements, &ripple)
 }
 
 pub(crate) fn append_entities(
@@ -964,6 +968,7 @@ pub(crate) fn append_entities(
     objects: &pssg::Tree<'_>,
     sources: &[mesh::Mesh<'_>],
     library: &ornaments::Ornaments<'_>,
+    ripple: &std::collections::BTreeSet<&[u8]>,
 ) -> Result<route_cloth_cache::Loaded, Box<dyn std::error::Error>> {
     let placement_bytes = read(&root.join(route.file("objects.ens")))?;
     let placement_tree = pssg::read_tree(&placement_bytes)?;
@@ -1076,6 +1081,9 @@ pub(crate) fn append_entities(
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, source.positions.clone());
             if !source.texcoords.is_empty() {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, source.texcoords.clone());
+            }
+            if ripple.contains(draw.material) {
+                scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
             }
             triangles += draw.indices.len() / 3;
             mesh.insert_indices(Indices::U16(draw.indices));

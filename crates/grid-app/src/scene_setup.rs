@@ -500,6 +500,7 @@ pub(crate) fn setup(
         // The player's model is drawn on the player; other models only on
         // the opponents that drive them.
         let player_part = model.is_none_or(|m| m == 0);
+        let ripple = scenery_ripple::Source::take(&mut part.mesh);
         let original = deformable.then(|| part.mesh.clone());
         let facing = source_trees::FacingSource::from_mesh(&part.name, &part.mesh);
         let mut initial_bounds = part
@@ -544,8 +545,9 @@ pub(crate) fn setup(
             let mesh = shared
                 .clone()
                 .unwrap_or_else(|| meshes.add(original.as_ref().unwrap().clone()));
-            let mesh = if facing.is_some() {
-                let own = meshes.get(&mesh).expect("source foliage mesh").clone();
+            let probe_mesh = ripple.as_ref().map(|_| mesh.clone());
+            let mesh = if facing.is_some() || ripple.is_some() {
+                let own = meshes.get(&mesh).expect("source scenery mesh").clone();
                 meshes.add(own)
             } else {
                 mesh
@@ -574,6 +576,9 @@ pub(crate) fn setup(
             };
             if let Some(parent) = stage_parent && let Some(entity) = &mut entity {
                 entity.insert(ChildOf(parent));
+            }
+            if let Some(source) = &ripple && let Some(entity) = &mut entity {
+                source.attach(entity, matrix, initial_bounds);
             }
             if let Some(cloth) = &mut cloth
                 && let Some(entity) = &mut entity
@@ -675,7 +680,8 @@ pub(crate) fn setup(
                         water_probe::SceneryOrnament,
                         bevy::camera::visibility::RenderLayers::layer(water_probe::SCENERY_LAYER),
                         bevy::light::NotShadowCaster,
-                        Mesh3d(mesh.clone()),
+                        // The cheap probe does not run the main-view wind deformation.
+                        Mesh3d(probe_mesh.unwrap_or_else(|| mesh.clone())),
                         Transform::from_matrix(transform),
                         Visibility::Visible,
                         initial_bounds,
@@ -692,8 +698,8 @@ pub(crate) fn setup(
                     }
                     route_probe_draws += 1;
                 }
-                // A level's mesh never changes after spawn, so its spawn
-                // bounds stay exact. Every fade start and end marks `Mesh3d`
+                // Level bounds are fixed at spawn (including the ripple envelope).
+                // Every fade start and end marks `Mesh3d`
                 // changed (`ornament_lod::respecialize_ranged`), and Bevy
                 // would recompute the bounds over all its vertices each time
                 // (row 173: about 600k vertices a frame on Le Mans).

@@ -140,6 +140,7 @@ pub(crate) fn install(
     };
     app.insert_resource(pending)
         .add_systems(Startup, activate.after(crate::scene_setup::setup));
+    crate::scenery_ripple::install(app);
     if app.world().contains_resource::<Prepared>() {
         app.add_systems(
             PostUpdate,
@@ -208,6 +209,7 @@ fn activate(world: &mut World) {
             return;
         }
     };
+    crate::scenery_ripple::activate(world, &field, fixed_view_delta);
     if !world.contains_resource::<Prepared>() {
         println!("cloth_live event=activate generation={generation} actors=0 garage={garage}");
         return;
