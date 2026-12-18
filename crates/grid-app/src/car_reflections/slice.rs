@@ -49,17 +49,41 @@ pub(crate) struct Levers {
     pub compose: bool,
     /// Working faces chosen by motion rather than in turn.
     pub motion_order: bool,
+    /// How the packed near face that looks from the car toward the camera
+    /// (the face the body seen from the camera reflects most) is kept fresh
+    /// (row 474).
+    pub view_face: ViewFace,
+}
+
+/// How the scheduler treats the near face that looks toward the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ViewFace {
+    /// No special treatment.
+    Off,
+    /// Drawn every frame on top of the scheduled faces (one more view).
+    Extra,
+}
+
+impl ViewFace {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "0" | "off" => Some(Self::Off),
+            "extra" | "1" => Some(Self::Extra),
+            _ => None,
+        }
+    }
 }
 
 impl Default for Levers {
     fn default() -> Self {
         Self {
             working_idle: true,
-            near_per_frame: 1,
+            near_per_frame: 2,
             far_every: 3,
             far_geometry_every: 1,
             compose: true,
             motion_order: true,
+            view_face: ViewFace::Extra,
         }
     }
 }
@@ -78,6 +102,9 @@ impl Levers {
                 .map_or(defaults.far_geometry_every, |n| n.min(60)),
             compose: var("GRID_REFL_COMPOSE").map_or(defaults.compose, |v| v != "0"),
             motion_order: var("GRID_REFL_ORDER").map_or(defaults.motion_order, |v| v == "motion"),
+            view_face: var("GRID_REFL_VIEW_FACE")
+                .and_then(|v| ViewFace::parse(&v))
+                .unwrap_or(defaults.view_face),
         }
     }
 
@@ -88,13 +115,14 @@ impl Levers {
 
     pub(crate) fn log(&self) {
         println!(
-            "car_reflections levers working_idle={} near_per_frame={} far_every={} far_geometry_every={} compose={} order={}",
+            "car_reflections levers working_idle={} near_per_frame={} far_every={} far_geometry_every={} compose={} order={} view_face={:?}",
             self.working_idle,
             self.near_per_frame,
             self.far_every,
             self.far_geometry_every,
             self.compose,
             if self.motion_order { "motion" } else { "turn" },
+            self.view_face,
         );
     }
 }
@@ -112,11 +140,21 @@ pub(crate) struct Scheduler {
     centre: Option<Vec3>,
     /// The weight of the downward face (sky only in the packed near cube).
     down: f32,
+    /// The longest wait of each face, in frames, since [`Self::take_worst`].
+    worst: [f32; 6],
 }
 
 impl Scheduler {
     pub(crate) fn new(down: f32) -> Self {
-        Self { age: [0.; 6], centre: None, down }
+        Self { age: [0.; 6], centre: None, down, worst: [0.; 6] }
+    }
+
+    /// Each face's longest wait between draws (frames) since the last call,
+    /// counting the wait still running.
+    pub(crate) fn take_worst(&mut self) -> [f32; 6] {
+        let worst = std::array::from_fn(|face| self.worst[face].max(self.age[face]));
+        self.worst = [0.; 6];
+        worst
     }
 
     /// Moves the centre and returns whether it jumped (a cut).
@@ -157,20 +195,41 @@ impl Scheduler {
     /// The `count` faces to redraw this frame as a bit mask; every face when
     /// `count` is 6 or `all` is set.
     pub(crate) fn pick(&mut self, count: usize, step: Vec3, all: bool) -> u8 {
+        self.pick_viewed(count, step, all, None)
+    }
+
+    /// [`Self::pick`] with the face that looks toward the camera, if any,
+    /// treated as `view` says.
+    pub(crate) fn pick_viewed(
+        &mut self,
+        count: usize,
+        step: Vec3,
+        all: bool,
+        view: Option<(usize, ViewFace)>,
+    ) -> u8 {
         for age in &mut self.age {
             *age += 1.;
         }
         let mask = if all || count >= 6 {
             0b111111
         } else {
+            let extra = match view {
+                Some((face, ViewFace::Extra)) => 1u8 << face,
+                _ => 0,
+            };
             let mut order: [usize; 6] = std::array::from_fn(|i| i);
             let priority: [f32; 6] =
                 std::array::from_fn(|face| self.age[face] * self.weight(face, step));
             order.sort_by(|&a, &b| priority[b].total_cmp(&priority[a]).then(a.cmp(&b)));
-            order[..count].iter().fold(0, |mask, &face| mask | 1 << face)
+            order
+                .iter()
+                .filter(|&&face| extra & 1 << face == 0)
+                .take(count)
+                .fold(extra, |mask, &face| mask | 1 << face)
         };
         for (face, age) in self.age.iter_mut().enumerate() {
             if mask & 1 << face != 0 {
+                self.worst[face] = self.worst[face].max(*age);
                 *age = 0.;
             }
         }
@@ -275,6 +334,46 @@ mod tests {
         // ±X look sideways, ±Z ahead and behind.
         assert!(drawn[0] > drawn[4] && drawn[1] > drawn[5], "{drawn:?}");
         assert!(drawn[4] > drawn[3] && drawn[2] > drawn[3], "{drawn:?}");
+    }
+
+    #[test]
+    fn the_view_face_is_drawn_every_frame_and_no_geometry_face_waits_long() {
+        // Worst wait per face over 600 frames, the camera behind the car (+Z).
+        let gaps = |count: usize, step: Vec3, view: Option<(usize, ViewFace)>| {
+            let mut scheduler = Scheduler::new(0.1);
+            let mut last = [0usize; 6];
+            let mut worst = [0usize; 6];
+            for frame in 1..=600 {
+                let mask = scheduler.pick_viewed(count, step, false, view);
+                let expected = count + usize::from(matches!(view, Some((_, ViewFace::Extra))));
+                assert_eq!(mask.count_ones() as usize, expected);
+                for face in 0..6 {
+                    if mask & 1 << face != 0 {
+                        worst[face] = worst[face].max(frame - last[face]);
+                        last[face] = frame;
+                    }
+                }
+            }
+            assert_eq!(scheduler.take_worst().map(|age| age as usize), worst);
+            worst
+        };
+        let extra = Some((5, ViewFace::Extra));
+        for step in [Vec3::new(0., 0., -0.6), Vec3::new(0.42, 0., -0.42), Vec3::ZERO] {
+            let one = gaps(1, step, extra);
+            assert_eq!(one[5], 1, "{one:?}");
+            let two = gaps(2, step, extra);
+            assert_eq!(two[5], 1, "{two:?}");
+            // Every face that can hold near geometry (all but the downward
+            // one, sky alone) is at most 5 frames old.
+            assert!((0..6).filter(|&face| face != 3).all(|face| two[face] <= 5), "{step}: {two:?}");
+            assert!(0 < two[3] && two[3] <= 60, "{step}: {two:?}");
+            let plain = gaps(2, step, None);
+            assert!(two.iter().zip(plain).all(|(&with, without)| with <= without.max(5)), "{plain:?} {two:?}");
+        }
+        assert_eq!(ViewFace::parse("extra"), Some(ViewFace::Extra));
+        assert_eq!(ViewFace::parse("1"), Some(ViewFace::Extra));
+        assert_eq!(ViewFace::parse("0"), Some(ViewFace::Off));
+        assert_eq!(ViewFace::parse("3"), None);
     }
 
     #[test]

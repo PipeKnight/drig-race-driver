@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1596](F1596.md) | 2026-12-18 | Smooth near reflections: view face every frame and two near faces (row 474) |
 | [F1595](F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
 | [F1594](F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
 | [F1593](F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
