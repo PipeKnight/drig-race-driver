@@ -129,6 +129,42 @@ clothing page, pose and surface normal before grading. For Jarama,
 separate the flash from the clothing sample first. No probe replaces
 the ordinary renderer or counts as a new passing region.
 
+### Shibuya: shaded rows at the first left turn
+
+The right barrier in G428 cannot answer how spectators look under
+a grandstand roof. For that question use the original G453 drive on
+route 0, looking across the yellow turn arrows at stand 1317. The
+roof, the spectator rows behind the catch fence and the advertising
+panels below it are separate references. All 172 `m_gr`/`f_gr`
+placements in the ten rows are marked shaded in `route.clm`. That
+flag attenuates direct light; it does not measure illumination from
+the fixtures around the stand.
+
+The 800 × 600 original is a moving, compressed recording. The F1572
+comparison uses static cameras estimated from the chevrons, roof and
+background signs. Use the paired views at 1:1 for visual inspection.
+They do not match motion blur, traffic, exposure history or individual
+poses and cannot extend the 59-region score.
+
+The shaded rows look darker in the port, especially on approach.
+Mean Rec. 709 luma in RGB8 codes, without enhancing either image:
+
+| Original frame | Row strip, half-open x, y | Original | Port | Port ignoring spectator CLM | Panels below, original → port |
+|---|---|---:|---:|---:|---:|
+| 265 | 113–267, 185–202 | 85.25 | 60.51 | 61.62 | 92.84 → 64.90 |
+| 275 | 304–503, 157–181 | 70.42 | 60.19 | 61.18 | 84.18 → 64.15 |
+| 281 | 407–543, 127–155 | 65.59 | 57.77 | 58.63 | 89.35 → 68.10 |
+
+Moving the row strips up or down by two or four pixels preserves the
+direction of the difference. For context the G428 right-barrier mean
+was 73.40 → 70.39, but the two original recordings have different
+capture conditions. The row strips also contain fence and background.
+Suppressing spectator CLM changes their mean by at most 1.11 codes;
+the larger difference extends to the panels. Keep the shading.
+Compare the same turn with matched camera motion and exposure history,
+including the facade and panels, before attributing the difference
+to a particular material or to grading.
+
 ## Jarama: contrast of the left grandstand
 
 - **What differs:** Its P90−P10 luma range is 52.434 native versus

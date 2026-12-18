@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
 | [F1589](log/F1589.md) | 2026-12-18 | Compare time-matched Jarama flag lighting |
 | [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
 | [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
 | [F1532](log/F1532.md) | 2026-12-15 | Isolate observer presence during Jarama race loading |
 | [F1531](log/F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
-| [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
