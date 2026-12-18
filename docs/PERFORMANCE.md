@@ -6633,3 +6633,10 @@ The crowd skip saves about 0.21–0.23 ms per frame on both tracks. The ornament
 11.0 / 12.3). Both land under the CPU-ms rule. What remains: the crowd cards are rebuilt on the
 CPU every frame while the camera moves (row 483), and `ornament_lod` still costs 0.45–0.8 ms
 (row 484).
+
+## Anti-aliasing cost, SMAA against DLAA (row 420, F1593)
+
+The per-pass GPU and CPU split and the exclusive frame timing of SMAA Ultra, High and Low, FXAA, TAA, DLAA
+and Off on Donington and Shibuya at 1080p and 1440p are in [GRAPHICS_AA_COST.md](GRAPHICS_AA_COST.md).
+The SMAA pass costs 0.17–0.28 ms. The gap is the encoded lamp replay that runs only on non-jittered views.
+The fix is Codex's (owner, 2026-12-18).
