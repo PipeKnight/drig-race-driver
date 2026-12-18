@@ -188,13 +188,21 @@ fn install(app: &mut App, kind: Kind) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+type CoverDiagnostics = (
+    Option<&'static Name>,
+    Option<&'static ChildOf>,
+    Has<Aabb>,
+    Has<NoFrustumCulling>,
+    Has<GlobalTransform>,
+);
+
 fn extract(
     camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
     draws: Extract<Query<(Entity, &Draw)>>,
     decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>)>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
     boxes: Extract<Query<(&GlobalTransform, &Aabb), Without<NoFrustumCulling>>>,
-    names: Extract<Query<(Option<&Name>, Option<&ChildOf>, Has<Aabb>, Has<NoFrustumCulling>, Has<GlobalTransform>)>>,
+    names: Extract<Query<CoverDiagnostics>>,
     mut covers: ResMut<Covers>,
 ) {
     covers.viewer = camera.single().ok();
@@ -767,7 +775,7 @@ static FALLBACKS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic
 /// `GRID_LAMP_BOUNDS_DEBUG=N`: from extract frame N on, name each new kind
 /// (name, parent, grandparent, flags) of cover entity without a box, up to 60.
 fn unboxed_report(
-    names: &Query<(Option<&Name>, Option<&ChildOf>, Has<Aabb>, Has<NoFrustumCulling>, Has<GlobalTransform>)>,
+    names: &Query<CoverDiagnostics>,
     entity: Entity,
     frame: u32,
 ) {
