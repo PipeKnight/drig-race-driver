@@ -579,6 +579,24 @@ pub(crate) fn setup(
             {
                 entity.insert(wire);
             }
+            #[cfg(target_os = "macos")]
+            if track && spatial::selective() && let Some(entity) = &mut entity {
+                use track_grade::thin::{Part, posts};
+                if moving {
+                    if part.material == "car0/Aerials" {
+                        entity.insert(Part::Wire);
+                    } else if damage_parts::Joint::new(&part.joint).name() == "spoiler_b" {
+                        entity.insert(Part::Wing);
+                    }
+                } else if model.is_none() && stage_parent.is_none() && facing.is_none()
+                    && !decal_materials.contains(&part.material)
+                    && !part.material.starts_with(route_cloth_cache::MATERIAL_PREFIX)
+                    && let Some(source) = meshes.get(&mesh)
+                    && let Some(posts) = posts(source, matrix, &initial_bounds)
+                {
+                    entity.insert(posts);
+                }
+            }
             if let Some(parent) = stage_parent && let Some(entity) = &mut entity {
                 entity.insert(ChildOf(parent));
             }

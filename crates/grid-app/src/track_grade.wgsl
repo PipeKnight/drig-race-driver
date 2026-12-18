@@ -251,6 +251,10 @@ fn swig_colour(uv: vec2<f32>, motion: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn swig_live(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return swig_base(input);
+}
+
+fn swig_base(input: FullscreenVertexOutput) -> vec4<f32> {
     // Bevy publishes signed motion in texture UV units. Clamp the vector
     // after viewport scaling and before applying the authored pixel extent.
     let size = vec2<f32>(textureDimensions(src));
@@ -261,6 +265,41 @@ fn swig_live(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let velocity = textureLoad(extra, vec2<i32>(coord), 0).rg * size * fx.motion.z;
     let extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
     return swig_colour(input.uv, extent);
+}
+
+// The third input of this pass is the resolved mask from the current frame.
+// It carries geometry coverage only. No temporal history is sampled.
+@fragment
+fn swig_thin(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(input.position.xy);
+    let coverage = textureLoad(history, at, 0);
+    if coverage.a == 0.0 { return swig_base(input); }
+
+    let centre = textureLoad(src, at, 0).rgb;
+    var colour = centre;
+    if coverage.a < 1.0 {
+        let axis = select(vec2<i32>(1,0), vec2<i32>(0,1), coverage.r > 0.0);
+        let last = vec2<i32>(textureDimensions(src)) - 1;
+        let a = max(at - axis, vec2<i32>(0));
+        let b = min(at + axis, last);
+        let ca = textureLoad(history, a, 0).a;
+        let cb = textureLoad(history, b, 0).a;
+        // Two covered samples do not imply that the centre hit the surface.
+        // Take an interior and an exterior witness on opposite sides.
+        if min(ca,cb) < 0.1 && max(ca,cb) > 0.9 {
+            let exterior = textureLoad(src, select(a,b,ca>cb), 0).rgb;
+            var interior = textureLoad(src, select(a,b,ca<cb), 0).rgb;
+            let w = round(coverage.a * 4.0) * 0.25;
+            // Keep a narrow highlight when the centre is the only shaded
+            // sample of the ridge. Do not copy it onto the background.
+            if dot(centre, LUMA) > max(dot(exterior, LUMA), dot(interior, LUMA)) {
+                interior = centre;
+            }
+            colour = to_display(mix(to_linear(exterior),to_linear(interior),w));
+        }
+    }
+    let exposure = textureLoad(adapted_luminance, vec2<i32>(0), 0).y;
+    return vec4(rgb10_codes(expose_scene(colour, exposure)), 1.0);
 }
 
 #ifdef SWIG_MS

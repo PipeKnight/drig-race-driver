@@ -1,6 +1,8 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
+#[cfg(target_os = "macos")]
+pub(crate) mod thin;
 
 use std::{io, path::Path};
 
@@ -382,6 +384,10 @@ pub fn install(app: &mut App) {
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
     ));
     history::install(app);
+    #[cfg(target_os = "macos")]
+    if crate::spatial::selective() {
+        thin::install(app);
+    }
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .init_resource::<Scratch>()
@@ -486,6 +492,8 @@ struct Pipeline {
     sampler: Sampler,
     ids: [CachedRenderPipelineId; STAGES.len()],
     motion_ms: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
+    #[cfg(target_os = "macos")]
+    motion_thin: Option<CachedRenderPipelineId>,
 }
 
 fn initialize(
@@ -541,6 +549,8 @@ fn initialize(
     });
     commands.insert_resource(Pipeline {
         motion_ms,
+        #[cfg(target_os = "macos")]
+        motion_thin: crate::spatial::selective().then(|| queue(Stage { name: "swig_thin", format: SCENE_CODE_FORMAT }, &layout)),
         layout,
         sampler: device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
@@ -813,6 +823,8 @@ fn draw(
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
     history: history::Record,
+    #[cfg(target_os = "macos")] thin_frames: Query<&thin::Frame>,
+    #[cfg(target_os = "macos")] mut thin_pass: Option<ResMut<thin::Pass>>,
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
@@ -1001,6 +1013,21 @@ fn draw(
         );
     }
     let final_scene = if let Some((_, _, shader, codes)) = swig {
+        // Fall back to the normal motion shader when a mask cannot be drawn.
+        #[cfg(target_os = "macos")]
+        let selective = if *msaa == Msaa::Off && motion.is_some()
+            && let Some(pass) = thin_pass.as_deref_mut()
+            && let Ok(parts) = thin_frames.get(view)
+            && let Some(thin_shader) = pipeline.motion_thin.and_then(|id| cache.get_render_pipeline(id))
+            && let Some(depth) = prepass.and_then(ViewPrepassTextures::depth_view)
+            && let Some(mask) = pass.mask(parts, images.size, depth, &cache, &mut ctx)
+        {
+            Some((thin_shader, mask))
+        } else { None };
+        #[cfg(target_os = "macos")]
+        let (shader, coverage) = selective.as_ref().map_or((shader, &codes.unexposed), |(s,m)| (*s, m));
+        #[cfg(not(target_os = "macos"))]
+        let coverage = &codes.unexposed;
         let mut swig_bindings = bindings.clone();
         if multisampled && motion.is_some() && let Some((layout, _)) = &pipeline.motion_ms {
             swig_bindings.layout = cache.get_bind_group_layout(layout);
@@ -1008,7 +1035,7 @@ fn draw(
         swig_bindings.draw(
             &mut ctx,
             shader,
-            [&codes.unexposed, motion.unwrap_or(&codes.unexposed), &codes.unexposed, &images.luminance[cur]],
+            [&codes.unexposed, motion.unwrap_or(&codes.unexposed), coverage, &images.luminance[cur]],
             &codes.exposed,
         );
         &codes.exposed

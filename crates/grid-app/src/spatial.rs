@@ -289,6 +289,7 @@ pub(crate) fn install(app: &mut App) {
         ExtractComponentPlugin::<Spatial>::default(),
         ExtractComponentPlugin::<OriginalView>::default(),
     ));
+    app.insert_resource(configured());
     app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(Core3d, encode.after(upscaling));
@@ -338,6 +339,30 @@ impl OriginalView {
 }
 
 use crate::render_scale::SpatialCoverage;
+use crate::track_grade::thin;
+
+/// Keep both experiments opt-in until their quality and frame costs are acceptable.
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    Single,
+    Thin,
+    Full,
+}
+
+fn configured() -> Coverage {
+    static MODE: std::sync::OnceLock<Coverage> = std::sync::OnceLock::new();
+    *MODE.get_or_init(
+        || match crate::dev::var("GRID_SPATIAL_COVERAGE").as_deref() {
+            Ok("thin") => Coverage::Thin,
+            Ok("4") => Coverage::Full,
+            _ => Coverage::Single,
+        },
+    )
+}
+
+pub(crate) fn selective() -> bool {
+    configured() == Coverage::Thin
+}
 
 // A 3.18 mm roof wire spans roughly 0.74 scene pixels in the 945p
 // chase view (docs/ANTENNA_TEMPORAL.md). Preserve its centre line and
@@ -409,6 +434,8 @@ type RaceCameras<'w, 's> = Query<
         Entity,
         Option<&'static mut Spatial>,
         Option<&'static OriginalView>,
+        Has<thin::Frame>,
+        Has<SpatialCoverage>,
         &'static Msaa,
         Has<DepthPrepass>,
         Has<MotionVectorPrepass>,
@@ -427,18 +454,23 @@ pub(crate) fn prepare_camera(
     views: Option<Res<crate::camera::Cameras>>,
     mut last: Local<(String, u64)>,
     mut cameras: RaceCameras,
-    coverage: Query<&SpatialCoverage>,
+    mode: Res<Coverage>,
     mut frame: Local<u32>,
 ) {
-    for (entity, fx, original, msaa, depth, motion, jitter, smaa, mip_bias) in &mut cameras {
+    for (entity, fx, original, masked, owned, msaa, depth, motion, jitter, smaa, mip_bias) in
+        &mut cameras
+    {
         let mut camera = commands.entity(entity);
-        let owned = coverage.get(entity).ok();
         let spatial = fx
             .as_ref()
             .is_some_and(|s| !s.temporal && !s.unsupported.load(Ordering::Acquire));
-        let base = if owned.is_some() { Msaa::Off } else { *msaa };
+        let base = if owned { Msaa::Off } else { *msaa };
+        let eligible = spatial && smaa.is_some() && !jitter && base == Msaa::Off;
+        if masked && (!eligible || *mode != Coverage::Thin) {
+            camera.remove::<thin::Frame>();
+        }
         if let Some(mut fx) = fx.filter(|f| f.temporal && !f.unsupported.load(Ordering::Acquire)) {
-            if owned.is_some() {
+            if owned {
                 camera.remove::<SpatialCoverage>().insert(base);
             }
             let view = views.as_ref().map_or("", |c| c.ident());
@@ -488,12 +520,16 @@ pub(crate) fn prepare_camera(
             if !old.motion {
                 camera.remove::<MotionVectorPrepass>();
             }
-        } else if spatial && smaa.is_some() && !jitter && base == Msaa::Off {
-            if owned.is_none() && crate::dev::var("GRID_SPATIAL_COVERAGE").as_deref() != Ok("0") {
+        } else if eligible && *mode == Coverage::Thin {
+            if !masked {
+                camera.insert(thin::Frame::default());
+            }
+        } else if eligible && *mode == Coverage::Full {
+            if !owned {
                 camera.insert((SpatialCoverage, Msaa::Sample4));
                 println!("metalfx spatial_geometry_samples=4 smaa=on");
             }
-        } else if owned.is_some() {
+        } else if owned {
             camera.remove::<SpatialCoverage>().insert(base);
         }
     }
@@ -516,8 +552,40 @@ mod tests {
         }
     }
     #[test]
+    fn selective_coverage_leaves_scene_single_sample_and_detaches_on_fallback() {
+        let mut app = App::new();
+        app.insert_resource(Coverage::Thin)
+            .add_systems(PostUpdate, prepare_camera);
+        let fx = Spatial {
+            input: default(),
+            output: default(),
+            ready: default(),
+            unsupported: default(),
+            cut: true,
+            temporal: false,
+            sharpen: false,
+        };
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Smaa::default(), Msaa::Off))
+            .id();
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_some());
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<SpatialCoverage>(id).is_none());
+        fx.unsupported.store(true, Ordering::Release);
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_none());
+        fx.unsupported.store(false, Ordering::Release);
+        app.update();
+        app.world_mut().entity_mut(id).remove::<Smaa>();
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_none());
+    }
+    #[test]
     fn spatial_coverage_follows_smaa_and_restores_the_original_sample_count() {
         let mut app = App::new();
+        app.insert_resource(Coverage::Full);
         app.add_systems(PostUpdate, prepare_camera);
         let fx = Spatial {
             input: default(),
@@ -562,6 +630,7 @@ mod tests {
     #[test]
     fn native_restores_the_original_camera_and_only_its_prepasses() {
         let mut app = App::new();
+        app.insert_resource(Coverage::Full);
         app.add_systems(PostUpdate, prepare_camera);
         let fx = Spatial {
             input: default(),
