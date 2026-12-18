@@ -455,6 +455,21 @@ pub fn apply(
     roll: [Option<f32>; 4],
     delta: f32,
 ) -> Result<(), Error> {
+    let mut next = frame.clone();
+    apply_in(&mut next, pair, roll, delta)?;
+    *frame = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    roll: [Option<f32>; 4],
+    delta: f32,
+) -> Result<(), Error> {
     let b = &frame.body;
     let scalars = [
         0xe1c, 0xe20, 0xe34, 0xe3c, 0xe40, 0x1378, 0x1894, 0x17a4, 0x17a8, 0x185c, 0x1974, 0x1978,
@@ -493,10 +508,9 @@ pub fn apply(
     {
         return Err(Error("invalid selected control input"));
     }
-    let mut s = frame.clone();
-    control(&mut s, pair, delta)?;
-    vehicle_propulsion::apply(&mut s, roll, delta)?;
-    *frame = s;
+    let s = frame;
+    control(s, pair, delta)?;
+    vehicle_propulsion::apply_in(s, roll, delta)?;
     Ok(())
 }
 

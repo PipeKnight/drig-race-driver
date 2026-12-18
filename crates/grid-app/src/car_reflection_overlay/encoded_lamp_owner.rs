@@ -194,15 +194,21 @@ fn extract(
     decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>)>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
     boxes: Extract<Query<(&GlobalTransform, &Aabb), Without<NoFrustumCulling>>>,
+    names: Extract<Query<(Option<&Name>, Option<&ChildOf>, Has<Aabb>, Has<NoFrustumCulling>, Has<GlobalTransform>)>>,
     mut covers: ResMut<Covers>,
 ) {
     covers.viewer = camera.single().ok();
     covers.materials.clear();
     let wanted = std::mem::take(covers.wanted.get_mut().unwrap_or_else(|e| e.into_inner()));
     covers.bounds.clear();
+    static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let frame = FRAME.fetch_add(1, Ordering::Relaxed);
     for entity in wanted {
         if let Ok((transform, aabb)) = boxes.get(entity.id()) {
             covers.bounds.insert(entity, world_box(transform, aabb));
+        } else {
+            fallback(Fallback::Unboxed);
+            unboxed_report(&names, entity.id(), frame);
         }
     }
     if covers.optics {
@@ -561,6 +567,23 @@ fn apart(a: IRect, b: IRect) -> bool {
 }
 
 /// World box of a mesh entity's local `Aabb`, grown by a small margin.
+/// The part `[t0, t1]` of the clip-space segment `a`..`b` with `0 <= z <= w`,
+/// or None when no part of it is.
+fn slab_segment(a: Vec4, b: Vec4) -> Option<(f32, f32)> {
+    let (mut t0, mut t1) = (0f32, 1f32);
+    for (da, db) in [(a.z, b.z), (a.w - a.z, b.w - b.z)] {
+        if da < 0. && db < 0. {
+            return None;
+        }
+        if da < 0. {
+            t0 = t0.max(da / (da - db));
+        } else if db < 0. {
+            t1 = t1.min(da / (da - db));
+        }
+    }
+    (t0 <= t1).then_some((t0, t1))
+}
+
 fn world_box(transform: &GlobalTransform, aabb: &Aabb) -> (Vec3, Vec3) {
     let affine = transform.affine();
     let centre = affine.transform_point3a(aabb.center);
@@ -579,7 +602,7 @@ fn world_box(transform: &GlobalTransform, aabb: &Aabb) -> (Vec3, Vec3) {
 /// since the last compatible cover span cannot share a pixel with them, so
 /// it joins that span: blending, depth and the masked resolve give the same
 /// value in every pixel. An item without a box (no `Aabb`, `NoFrustumCulling`,
-/// first frame, a corner behind the camera) covers the whole view and keeps
+/// first frame) or wholly outside the depth range covers the whole view and keeps
 /// the stock order. `GRID_LAMP_SPAN_MERGE=0` keeps the per-change spans.
 struct Bounds<'a> {
     covers: &'a Covers,
@@ -594,26 +617,58 @@ struct Bounds<'a> {
 impl Bounds<'_> {
     fn rect(&self, entity: MainEntity) -> IRect {
         let Some(&(min, max)) = self.covers.bounds.get(&entity) else {
+            fallback(Fallback::NoBounds);
             return self.full;
         };
-        let mut lo = Vec2::splat(f32::INFINITY);
-        let mut hi = Vec2::splat(f32::NEG_INFINITY);
-        for i in 0..8 {
-            let corner = Vec3::new(
+        let corner = |i: usize| {
+            let world = Vec3::new(
                 if i & 1 == 0 { min.x } else { max.x },
                 if i & 2 == 0 { min.y } else { max.y },
                 if i & 4 == 0 { min.z } else { max.z },
             );
-            let clip = self.clip_from_world * corner.extend(1.0);
-            if !clip.is_finite() || clip.w <= 1e-4 {
-                return self.full;
+            self.clip_from_world * world.extend(1.0)
+        };
+        let clip: [Vec4; 8] = std::array::from_fn(corner);
+        if clip.iter().any(|c| !c.is_finite()) {
+            fallback(Fallback::NonFinite);
+            return self.full;
+        }
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        let mut kept = false;
+        // Every visible point has 0 <= z <= w (the near and far planes with
+        // either depth convention), so the box is clipped to that slab and
+        // bounded by the corners inside it and the points where its twelve
+        // edges cross a plane. Those points have w > 0 and project finitely.
+        for a in 0..8 {
+            for axis in [1, 2, 4] {
+                let b = a | axis;
+                if b == a {
+                    continue;
+                }
+                let Some((t0, t1)) = slab_segment(clip[a], clip[b]) else {
+                    continue;
+                };
+                for t in [t0, t1] {
+                    let point = clip[a].lerp(clip[b], t);
+                    if point.w <= 1e-6 {
+                        fallback(Fallback::CameraPlane);
+                        return self.full;
+                    }
+                    let ndc = point.truncate().truncate() / point.w;
+                    let pixel = Vec2::new((ndc.x * 0.5 + 0.5) * self.size.x, (0.5 - ndc.y * 0.5) * self.size.y);
+                    lo = lo.min(pixel);
+                    hi = hi.max(pixel);
+                    kept = true;
+                }
             }
-            let ndc = clip.truncate().truncate() / clip.w;
-            let pixel = Vec2::new((ndc.x * 0.5 + 0.5) * self.size.x, (0.5 - ndc.y * 0.5) * self.size.y);
-            lo = lo.min(pixel);
-            hi = hi.max(pixel);
+        }
+        if !kept {
+            fallback(Fallback::CameraPlane);
+            return self.full;
         }
         if !(lo.is_finite() && hi.is_finite()) {
+            fallback(Fallback::NonFinite);
             return self.full;
         }
         // A corner grazing the camera plane can saturate the integer cast.
@@ -632,6 +687,9 @@ struct Tuning {
     /// Limit seed, resolve and lens-write transfers to the cover span's projected bounds
     /// (`GRID_LAMP_SCISSOR=0` draws them over the whole target).
     scissor: bool,
+    /// Limit the opaque backing replay to the union of the sampled cover spans'
+    /// transfer rectangles (`GRID_LAMP_BACKING_SCISSOR=0` replays the whole target).
+    backing_scissor: bool,
     /// Hoist a cover batch into an earlier span past batches that cannot touch its pixels.
     merge: bool,
     /// Draw a cover batch through the stock (linear) path when its screen rectangle is smaller
@@ -643,6 +701,9 @@ struct Tuning {
     /// Diagnostic (`GRID_LAMP_AB_MODE=backing`): the A/B "off" half keeps the span settings and
     /// drops the opaque sample backing instead (measurement only: the lane seed changes).
     ab_backing: bool,
+    /// Diagnostic (`GRID_LAMP_BOUNDS_DEBUG=N`): from extract frame N on, name each new kind of
+    /// cover entity without a box (`lamp_unboxed`).
+    bounds_debug: Option<u32>,
 }
 
 fn tuning() -> &'static Tuning {
@@ -651,14 +712,17 @@ fn tuning() -> &'static Tuning {
         let var = |name| crate::dev::var(name).ok();
         let tuning = Tuning {
             scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
+            backing_scissor: var("GRID_LAMP_BACKING_SCISSOR").as_deref() != Some("0"),
             merge: var("GRID_LAMP_SPAN_MERGE").as_deref() != Some("0"),
             small_px: var("GRID_LAMP_SMALL_PX").and_then(|v| v.parse().ok()).unwrap_or(SMALL_PX),
             ab_period: var("GRID_LAMP_SPAN_AB").and_then(|v| v.parse().ok()).unwrap_or(0),
             ab_backing: var("GRID_LAMP_AB_MODE").as_deref() == Some("backing"),
+            bounds_debug: var("GRID_LAMP_BOUNDS_DEBUG").and_then(|v| v.parse().ok()),
         };
         println!(
-            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={}",
-            tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor
+            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={}",
+            tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor,
+            tuning.backing_scissor
         );
         tuning
     })
@@ -679,6 +743,65 @@ struct SpanStats {
 }
 
 static SPAN_STATS: Mutex<Option<SpanStats>> = Mutex::new(None);
+
+/// Why a rectangle fell back to the whole target, and how often the opaque
+/// backing replay kept the whole target: cumulative counts, printed with
+/// `lamp_span_stats` as `lamp_rect_fallbacks`.
+#[derive(Clone, Copy)]
+enum Fallback {
+    /// A cover entity the planner asked for has no `Aabb` (or opts out of culling).
+    Unboxed,
+    /// An item had no bounds this frame (new entity, or unboxed).
+    NoBounds,
+    /// No part of a box lies between the near and far planes, or a kept point reaches
+    /// the camera plane.
+    CameraPlane,
+    NonFinite,
+    /// Frames with an opaque backing replay, and those of them drawn unclipped.
+    BackingFrames,
+    BackingFull,
+}
+
+static FALLBACKS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+/// `GRID_LAMP_BOUNDS_DEBUG=N`: from extract frame N on, name each new kind
+/// (name, parent, grandparent, flags) of cover entity without a box, up to 60.
+fn unboxed_report(
+    names: &Query<(Option<&Name>, Option<&ChildOf>, Has<Aabb>, Has<NoFrustumCulling>, Has<GlobalTransform>)>,
+    entity: Entity,
+    frame: u32,
+) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Some(start) = tuning().bounds_debug else {
+        return;
+    };
+    if frame < start {
+        return;
+    }
+    let name_of = |e: Entity| names.get(e).ok().and_then(|(n, ..)| n).map(|n| n.as_str().to_owned());
+    let key = match names.get(entity) {
+        Err(_) => "missing_in_main_world".to_owned(),
+        Ok((name, parent, aabb, unculled, transform)) => {
+            let parent = parent.map(ChildOf::parent);
+            let grand = parent.and_then(|p| names.get(p).ok()).and_then(|(_, g, ..)| g).map(ChildOf::parent);
+            format!(
+                "name={:?} parent={:?} grandparent={:?} aabb={aabb} no_frustum_culling={unculled} transform={transform}",
+                name.map(Name::as_str),
+                parent.and_then(name_of),
+                grand.and_then(name_of),
+            )
+        }
+    };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() < 60 && !seen.contains(&key) {
+        println!("lamp_unboxed frame={frame} entity={entity} {key}");
+        seen.push(key);
+    }
+}
+
+fn fallback(kind: Fallback) {
+    FALLBACKS[kind as usize].fetch_add(1, Ordering::Relaxed);
+}
 
 /// Render-thread time spent planning and recording the replay, per variant (nanoseconds).
 static REPLAY_NS: [std::sync::atomic::AtomicU64; 2] =
@@ -727,6 +850,11 @@ fn span_stats(variant: usize, cover: usize, stock: usize, hoisted: usize, small:
                 REPLAY_NS[variant].load(Ordering::Relaxed) as f64 / 1e6 / n
             );
         }
+        let [unboxed, no_bounds, plane, nonfinite, backing, full] =
+            FALLBACKS.each_ref().map(|count| count.load(Ordering::Relaxed));
+        println!(
+            "lamp_rect_fallbacks unboxed={unboxed} no_bounds={no_bounds} camera_plane={plane} nonfinite={nonfinite} backing_frames={backing} backing_full={full}"
+        );
         if period == 0 {
             stats.sums = Default::default();
         }
@@ -952,6 +1080,19 @@ fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> 
 fn transfer_rect(rects: &[IRect], full: IRect) -> Option<IRect> {
     let area = rects.iter().copied().fold(IRect::EMPTY, join).intersect(full);
     (!area.is_empty() && area != full).then_some(area)
+}
+
+// The opaque backing is read only by the seeds of sampled cover spans, each
+// inside its own transfer rectangle. Their union bounds every texel read;
+// one full-target span (no rectangle) makes the whole backing live.
+fn backing_rect(spans: &[Span], full: IRect) -> Option<IRect> {
+    let mut area = IRect::EMPTY;
+    for span in spans {
+        if let Span::Cover { rects, lanes: Some(_), .. } = span {
+            area = join(area, transfer_rect(rects, full)?);
+        }
+    }
+    (!area.is_empty()).then_some(area)
 }
 
 fn draw_transfer(pass: &mut bevy::render::render_phase::TrackedRenderPass, rect: Option<IRect>) {
@@ -1211,6 +1352,13 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         None
     };
 
+    // Reuse the bounds already validated for span merging (without them a
+    // span has no rectangles and keeps full transfers). Every cover span,
+    // decal spans included, is clipped to the union of its items' projected
+    // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
+    // stay inside that union, so transfers outside it change nothing.
+    let clip = tuning().scissor && bounds.merge;
+    let backing_rect = if clip && tuning().backing_scissor { backing_rect(&spans, bounds.full) } else { None };
     let mut backing = sample_passes.zip(sample_bindings.as_ref())
         .filter(|_| variant == 0 || !tuning().ab_backing)
         .and_then(|((sample, _, _), (targets, ..))| {
@@ -1226,7 +1374,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 return None;
             }
             opaque_backing::prepare(backing_state, &input, sample.backing.as_ref()?, pipelines,
-                                    ctx.render_device(), extent, targets, &spans)
+                                    ctx.render_device(), extent, targets, &spans, backing_rect)
         });
     // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
     let diagnostics = ctx.diagnostic_recorder();
@@ -1239,13 +1387,17 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         backing = None;
     }
     timed.end(ctx.command_encoder());
+    if backing.is_some() {
+        fallback(Fallback::BackingFrames);
+        if backing_rect.is_none() {
+            fallback(Fallback::BackingFull);
+        }
+    }
+    if backing.is_some() && backing_rect.is_some() {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| println!("lamp_backing_scissor active=true"));
+    }
 
-    // Reuse the bounds already validated for span merging (without them a
-    // span has no rectangles and keeps full transfers). Every cover span,
-    // decal spans included, is clipped to the union of its items' projected
-    // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
-    // stay inside that union, so transfers outside it change nothing.
-    let clip = tuning().scissor && bounds.merge;
     // Commit point for the main attachments; the backing only writes scratch.
     let mut paired_decals = 0;
     for (index, span) in spans.into_iter().enumerate() {
@@ -1426,7 +1578,7 @@ mod scissor_tests {
     }
 
     #[test]
-    fn missing_box_or_corner_behind_camera_covers_the_view() {
+    fn missing_box_or_box_behind_camera_covers_the_view_and_crossing_boxes_clip() {
         let entity = MainEntity::from(Entity::PLACEHOLDER);
         let mut covers = Covers::default();
         let full = IRect::new(0, 0, 1512, 945);
@@ -1439,8 +1591,27 @@ mod scissor_tests {
             small: 0,
         }.rect(entity);
         assert_eq!(project(&covers), full);
+        // Around the camera: clipped to the near plane, still the whole view.
         covers.bounds.insert(entity, (Vec3::splat(-1.), Vec3::ONE));
         assert_eq!(project(&covers), full);
+        // Wholly behind the camera: no clipped point, the whole view.
+        covers.bounds.insert(entity, (Vec3::new(-1., -1., 4.), Vec3::new(1., 1., 5.)));
+        assert_eq!(project(&covers), full);
+        // Reaching from right of the view to behind the camera: only the
+        // right side, both with standard and with reverse infinite depth.
+        covers.bounds.insert(entity, (Vec3::new(1., -0.5, -6.), Vec3::new(3., 0.5, 2.)));
+        let side = project(&covers);
+        assert!(side.min.x > 756 && side.max.x == full.max.x, "{side:?}");
+        let reverse = Bounds {
+            covers: &covers,
+            clip_from_world: Mat4::perspective_infinite_reverse_rh(1.0, 1.6, 0.1),
+            size: Vec2::new(1512., 945.),
+            full,
+            merge: true,
+            small: 0,
+        }
+        .rect(entity);
+        assert_eq!(reverse, side);
         covers.bounds.insert(entity, (Vec3::new(-1., -1., -5.), Vec3::new(1., 1., -4.)));
         let visible = project(&covers);
         assert!(visible.contains(IVec2::new(756, 472)));
@@ -1496,6 +1667,27 @@ fn decal_spans_keep_their_own_viewport_and_depth_policy_when_hoisted() {
     assert_eq!(Span::cover_target(&spans, middle, true, true, true), None);
     assert_eq!(Span::cover_target(&spans, left, true, true, true), None);
     assert_eq!(Span::cover_target(&spans[..1], left, false, true, true), Some(0));
+}
+
+#[test]
+fn backing_scissor_covers_every_sampled_span_and_falls_back_to_full() {
+    let full = IRect::new(0, 0, 1512, 945);
+    let a = IRect::new(20, 10, 80, 31);
+    let b = IRect::new(400, 300, 460, 340);
+    let span = |lanes: bool, rects: Vec<IRect>| Span::Cover {
+        decal: false,
+        centre: default(),
+        lanes: lanes.then(default),
+        rects,
+    };
+    let stock = || Span::Stock { ranges: Vec::new(), rects: vec![full] };
+    // Union of the sampled spans; stock spans and unsampled covers never read the backing.
+    assert_eq!(backing_rect(&[span(true, vec![a]), stock(), span(false, vec![full]), span(true, vec![b])], full),
+               Some(a.union(b)));
+    // One sampled span without a rectangle transfers over the whole target.
+    assert_eq!(backing_rect(&[span(true, vec![a]), span(true, Vec::new())], full), None);
+    assert_eq!(backing_rect(&[span(true, vec![a]), span(true, vec![full])], full), None);
+    assert_eq!(backing_rect(&[stock()], full), None);
 }
 
 #[test]

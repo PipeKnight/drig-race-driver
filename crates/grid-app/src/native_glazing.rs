@@ -1,4 +1,4 @@
-//! Base RGBA filtering for native DLAA glazing with stock fallback.
+//! Base RGBA filtering for DLAA and DLSS glazing with stock fallback.
 #[path = "native_glazing_pipeline.rs"]
 mod pipeline;
 #[path = "native_glazing_motion_material.rs"]
@@ -30,9 +30,65 @@ use bevy::{
 use std::collections::HashMap;
 
 use crate::{
-    native_dlaa::{DlaaView, State as DlaaState},
+    native_dlaa::{self, State as DlaaState},
     window_response::{Mode, Window, WindowLayer},
 };
+
+// Prepass allocations stay output-sized. Only the top-left input rectangle
+// holds the jittered depth and motion consumed by reconstruction.
+fn valid_glazing_rect(
+    quality: DlssPerfQualityMode,
+    input: UVec2,
+    viewport: UVec4,
+    storage: bevy::render::render_resource::Extent3d,
+) -> bool {
+    let output = UVec2::new(storage.width, storage.height);
+    storage.depth_or_array_layers == 1
+        && viewport == UVec4::new(0, 0, output.x, output.y)
+        && native_dlaa::from_ngx(quality)
+            .is_some_and(|mode| native_dlaa::valid_extents(mode, input, output))
+}
+
+#[test]
+fn glazing_uses_the_raster_rect_inside_physical_prepass_storage() {
+    use bevy::render::render_resource::Extent3d;
+    let size = Extent3d {
+        width: 2560,
+        height: 1440,
+        depth_or_array_layers: 1,
+    };
+    let viewport = UVec4::new(0, 0, size.width, size.height);
+    let output = UVec2::new(size.width, size.height);
+    assert!(valid_glazing_rect(
+        DlssPerfQualityMode::Dlaa,
+        output,
+        viewport,
+        size
+    ));
+    for (mode, w, h) in [
+        (DlssPerfQualityMode::Quality, 1707, 960),
+        (DlssPerfQualityMode::Balanced, 1485, 835),
+        (DlssPerfQualityMode::Performance, 1280, 720),
+        (DlssPerfQualityMode::UltraPerformance, 853, 480),
+    ] {
+        let input = UVec2::new(w, h);
+        assert!(valid_glazing_rect(mode, input, viewport, size));
+        assert!(!valid_glazing_rect(mode, output, viewport, size));
+        assert!(!valid_glazing_rect(mode, input, viewport + UVec4::X, size));
+        assert!(!valid_glazing_rect(
+            mode,
+            input,
+            viewport,
+            Extent3d { width: w, ..size }
+        ));
+        assert!(!valid_glazing_rect(
+            DlssPerfQualityMode::Dlaa,
+            input,
+            viewport,
+            size
+        ));
+    }
+}
 
 #[derive(Component)]
 pub(super) struct Pane;
@@ -53,7 +109,8 @@ pub(super) fn install(
     app: &mut App,
     settings: &crate::graphics::Settings,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let native_requested = settings.anti_aliasing == 3 && settings.window_pilot == Mode::Off;
+    let native_requested =
+        settings.uses_native_reconstruction() && settings.window_pilot == Mode::Off;
     let zero = match crate::dev::var("GRID_DLAA_GLASS_FILTER").as_deref() {
         Ok("stock") => return Ok(()),
         Err(std::env::VarError::NotPresent) if native_requested => true,
@@ -63,7 +120,7 @@ pub(super) fn install(
         _ => return Err("GRID_DLAA_GLASS_FILTER must be stock, control or zero".into()),
     };
     if !native_requested {
-        return Err("glass filter requires native DLAA and the ordinary window material".into());
+        return Err("glass filter requires DLAA or DLSS and the ordinary window material".into());
     }
     crate::window_response::register_material(
         app,
@@ -192,7 +249,7 @@ type Cameras<'w, 's> = Query<
         Option<&'static Dlss>,
         Option<&'static RenderEntity>,
         Option<&'static RenderLayers>,
-        Has<DlaaView>,
+        Has<crate::ViewerCamera>,
         Has<bevy::core_pipeline::prepass::DepthPrepass>,
         Has<bevy::core_pipeline::prepass::MotionVectorPrepass>,
     ),
@@ -208,7 +265,6 @@ type NativeViews<'w, 's> = Query<
         &'static ViewPrepassTextures,
         &'static ExtractedView,
     ),
-    With<DlaaView>,
 >;
 
 type SelectionInput<'w, 's> = (
@@ -304,25 +360,31 @@ fn stage_panes(
     let native_ready = state
         .as_ref()
         .is_some_and(|state| state.ready() && !state.failed());
-    for (camera, projection, dlss, render, layers, dlaa, depth, motion) in &cameras {
+    for (camera, projection, dlss, render, layers, viewer, depth, motion) in &cameras {
         if !camera.is_active {
             continue;
         }
         let layers = layers.unwrap_or(&default_layers);
         let request = render.and_then(|entity| {
             let (actual, input, prepass, view) = native_views.get(entity.id()).ok()?;
-            (actual.perf_quality_mode == DlssPerfQualityMode::Dlaa
-                && camera.physical_viewport_size() == Some(input.0)
+            let output = camera.physical_viewport_size()?;
+            (actual.perf_quality_mode == dlss?.perf_quality_mode
+                && output == UVec2::new(view.viewport.z, view.viewport.w)
+                && valid_glazing_rect(
+                    actual.perf_quality_mode,
+                    input.0,
+                    view.viewport,
+                    prepass.size,
+                )
                 && prepass.depth.is_some()
                 && prepass.motion_vectors.is_some())
             .then_some((entity.id(), view.retained_view_entity, input.0))
         });
         if native_ready
-            && dlaa
+            && viewer
             && depth
             && motion
             && projection.is_some_and(Projection::is_perspective)
-            && dlss.is_some_and(|feature| feature.perf_quality_mode == DlssPerfQualityMode::Dlaa)
             && let Some((entity, retained, resolution)) = request
         {
             native.push((layers, entity, retained, resolution));

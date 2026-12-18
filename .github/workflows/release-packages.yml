@@ -83,21 +83,77 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Fetch DLSS SDK 310.5.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/DLSS
+          ref: 982b0d19f9e35fef8e1b3109efa6b95470563866
+          path: local/ci-sdk-test/dlss
+          persist-credentials: false
+          sparse-checkout: |
+            include
+            lib/Windows_x86_64/x64
+            lib/Windows_x86_64/rel
+      - name: Fetch Vulkan headers 1.4.335
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 2fa203425eb4af9dfc6b03f97ef72b0b5bcb8350
+          path: local/ci-sdk-test/vulkan
+          persist-credentials: false
+          sparse-checkout: include
       - name: Build and verify Windows packages
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:GRID_BUILD_REVISION = (git rev-parse --short=12 HEAD).Trim()
-          cargo build --release --locked -p grid-app --bin grid-app --no-default-features --target-dir target/player
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = (Resolve-Path 'local/ci-sdk-test/dlss').Path
+          $headers = (Resolve-Path 'local/ci-sdk-test/vulkan').Path
+          $license = Join-Path $sdk 'LICENSE.txt'
+          $sha = (Get-FileHash $license -Algorithm SHA256).Hash
+          # Git on Windows can check out the SDK licence with LF or CRLF.
+          if ($sha -notin @('21b5daec892b12bea692e66bc8fe45cf5902ccaf3a7b831e78050d8859881c37',
+                            'dc2778a3283427285984cdb5b3f7f03eae7d8a06057f672f2999c5ee7fd4f67d')) {
+            throw 'Unexpected DLSS licence'
+          }
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $msvc = Get-ChildItem "$vc/VC/Tools/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits/10/Include'
+          $kit = Get-ChildItem $kits -Directory | Where-Object { Test-Path "$_/um/Windows.h" } | Sort-Object Name -Descending | Select-Object -First 1
+          if (!$msvc -or !$kit) { throw 'MSVC or Windows SDK missing' }
+          $includes = @("$msvc/include","$kit/ucrt","$kit/shared","$kit/um","$kit/winrt") | ForEach-Object { '-isystem "' + $_.Replace('\','/') + '"' }
+          $clang = Split-Path (Get-Command clang.exe).Source
+          $config = Join-Path $env:RUNNER_TEMP 'desktop-dlaa.json'
+          @{
+            sdk_root = $sdk
+            vulkan_root = $headers
+            libclang_directory = $clang
+            bindgen_extra_clang_args = '--target=x86_64-pc-windows-msvc -fms-extensions -fms-compatibility ' + ($includes -join ' ')
+            license_text = $license
+            license_sha256 = $sha
+          } | ConvertTo-Json | Set-Content -Encoding utf8 $config
           $version = (Select-String -LiteralPath Cargo.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
           $out = Join-Path $env:RUNNER_TEMP 'drig-release'
-          pwsh -NoProfile -File tools/package_desktop.ps1 -NoBuild -OutDir $out
+          $env:GRID_BUILD_LOCK_ROOT = Join-Path $env:RUNNER_TEMP 'build-lock'
+          pwsh -NoProfile -File tools/package_desktop.ps1 -DesktopDlaaConfig $config -OutDir $out -HoldMinutes 70
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Join-Path $out "DRIG-v$version-windows-x86_64.exe"
           $reported = (& $exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $reported -ne "DRIG $version (revision $env:GRID_BUILD_REVISION)") {
             throw "Unexpected player version $reported"
+          }
+          $check = Join-Path $env:RUNNER_TEMP 'windows-check'
+          Expand-Archive (Join-Path $out "DRIG-v$version-windows-x86_64.zip") -DestinationPath $check
+          foreach ($file in @('nvngx_dlss.dll', 'DLSS-LICENSE.txt', (Split-Path $exe -Leaf))) {
+            $original = switch ($file) {
+              'nvngx_dlss.dll' { Join-Path $sdk 'lib/Windows_x86_64/rel/nvngx_dlss.dll' }
+              'DLSS-LICENSE.txt' { $license }
+              default { $exe }
+            }
+            if ((Get-FileHash (Join-Path $check $file)).Hash -ne (Get-FileHash $original).Hash) {
+              throw "Incorrect ZIP entry $file"
+            }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -202,6 +202,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1575](log/F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
+| [F1574](log/F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
+| [F1573](log/F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
+| [F1572](log/F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
+| [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
 | [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
 | [F1569](log/F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
 | [F1568](log/F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |
@@ -257,11 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1518](log/F1518.md) | 2026-12-16 | Measure two sample city lighting and isolate disc bloom |
 | [F1517](log/F1517.md) | 2026-12-14 | Measure signed vehicle AO sampling and isolate road marking attenuation |
 | [F1516](log/F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
-| [F1515](log/F1515.md) | 2026-12-16 | Measure registration precision and masked material sampling |
-| [F1514](log/F1514.md) | 2026-12-16 | Measure reflected road detail before and after the Swig filter |
-| [F1513](log/F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
-| [F1512](log/F1512.md) | 2026-12-15 | Measure per-draw wet marking coverage and reflected vehicle finish |
-| [F1511](log/F1511.md) | 2026-12-16 | Measure native marking colour and check typed pose transfer |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -322,7 +322,7 @@ const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::AntiAliasing,
         "Anti-aliasing",
-        "How edges are smoothed. SMAA: the default. DLAA: NVIDIA's deep-learning smoothing at full resolution. DLSS Quality to Ultra performance: fewer pixels drawn and the full picture rebuilt, faster. DLAA and DLSS are offered with the DLSS build; a graphics card without DLSS draws SMAA. Off while Multisampling is off in Advanced Settings. Applies at the next race.",
+        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. Choose SMAA to keep it on any GPU. DLSS renders fewer pixels and rebuilds the full picture. Multisampling must be enabled in Advanced Settings. Applies at the next race.",
     ),
     (
         VideoRow::Picture,
@@ -434,8 +434,8 @@ pub struct Video {
     /// `[video] fps_limit` and `refresh_pacing` (refresh_pace.rs).
     pub fps_limit: Limit,
     pub refresh_pacing: Mode,
-    /// `[video] anti_aliasing`, a graphics.rs `Settings::anti_aliasing` code.
-    pub anti_aliasing: u8,
+    /// `[video] anti_aliasing`, None follows the GPU at race startup.
+    pub anti_aliasing: Option<u8>,
     /// `[video] window` and `resolution` (row 399); `None` is the default.
     pub window: Option<crate::settings::WindowMode>,
     pub window_size: Option<(u32, u32)>,
@@ -457,7 +457,7 @@ impl Video {
             frame_latency: s.frame_latency.map(|n| n.get()),
             fps_limit: s.video_fps_limit(),
             refresh_pacing: s.video_refresh_pacing(),
-            anti_aliasing: s.anti_aliasing.unwrap_or(1),
+            anti_aliasing: s.anti_aliasing,
             // An explicit `windowed` is the default.
             window: s.window.filter(|mode| *mode == crate::settings::WindowMode::Fullscreen),
             window_size: s.window_resolution,
@@ -504,7 +504,7 @@ impl Video {
             ),
             (
                 "anti_aliasing",
-                (self.anti_aliasing != 1).then(|| crate::graphics::aa_name(self.anti_aliasing).into()),
+                self.anti_aliasing.map(|code| crate::graphics::aa_name(code).into()),
             ),
             (
                 "window",
@@ -614,7 +614,7 @@ impl Video {
             VideoRow::AntiAliasing if self.graphics.knobs().anti_aliasing_off => {
                 "Off (Multisampling)".into()
             }
-            VideoRow::AntiAliasing => aa_label(self.anti_aliasing).into(),
+            VideoRow::AntiAliasing => self.anti_aliasing.map_or("Auto", aa_label).into(),
             VideoRow::CockpitFov => fov_value(self.fov.cockpit),
             VideoRow::BonnetFov => fov_value(self.fov.bonnet),
             VideoRow::ChaseFov => fov_value(self.fov.chase),
@@ -629,11 +629,12 @@ impl Video {
     }
 }
 
-/// The Anti-aliasing row's values: SMAA, then DLAA and the DLSS modes when
-/// this build and machine offer them.
-fn aa_choices() -> Vec<u8> {
-    let mut list = vec![1];
-    list.extend(crate::graphics::native_aa_codes());
+/// Keep Auto distinct from an explicit SMAA selection across machines.
+fn aa_choices() -> Vec<Option<u8>> {
+    let mut list = vec![None, Some(1)];
+    if crate::graphics::native_aa_available() {
+        list.extend(crate::graphics::NativeAaMode::ALL.map(|mode| Some(mode as u8)));
+    }
     list
 }
 
@@ -2007,34 +2008,38 @@ mod tests {
     /// build and runtime have them, and saves `[video] anti_aliasing`.
     #[test]
     fn anti_aliasing_row_offers_native_modes_only_when_available_and_saves() {
-        let native = crate::graphics::native_aa_codes();
-        assert!(native.is_empty() || (cfg!(feature = "dlaa") && native.len() == 5));
         let mut v = video();
-        assert_eq!((v.anti_aliasing, v.value(VideoRow::AntiAliasing, None).as_str()), (1, "SMAA"));
+        assert_eq!(v.anti_aliasing, None);
+        assert_eq!(v.value(VideoRow::AntiAliasing, None), "Auto");
         v.change(VideoRow::AntiAliasing, true);
-        assert_eq!(v.anti_aliasing, native.first().copied().unwrap_or(1));
-        for _ in 0..native.len() {
-            v.change(VideoRow::AntiAliasing, true);
+        assert_eq!(v.anti_aliasing, Some(1));
+        assert_eq!(v.value(VideoRow::AntiAliasing, None), "SMAA");
+        if crate::graphics::native_aa_available() {
+            for code in 3..=7 {
+                v.change(VideoRow::AntiAliasing, true);
+                assert_eq!(v.anti_aliasing, Some(code));
+            }
         }
-        assert_eq!(v.anti_aliasing, 1, "the choices wrap back to SMAA");
-        v.change(VideoRow::AntiAliasing, false);
-        assert_eq!(v.anti_aliasing, native.last().copied().unwrap_or(1));
+        v.change(VideoRow::AntiAliasing, true);
+        assert_eq!(v.anti_aliasing, None);
 
         let dir = std::env::temp_dir().join(format!("drig-aa-{}", std::process::id()));
         let path = dir.join("settings.ini");
         let _ = std::fs::remove_dir_all(&dir);
         for code in [4, 3, 1] {
-            let chosen = Video { anti_aliasing: code, ..video() };
+            let chosen = Video { anti_aliasing: Some(code), ..video() };
             crate::settings::save_video(&path, &chosen).unwrap();
             let mut s = crate::settings::Settings::new();
             s.apply(&std::fs::read_to_string(&path).unwrap(), &dir).unwrap();
             assert_eq!(Video::from_settings(&s), chosen);
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("anti_aliasing"), "SMAA leaves no key: {text}");
+        assert!(text.contains("anti_aliasing") && text.contains("smaa"), "{text}");
+        crate::settings::save_video(&path, &video()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("anti_aliasing"));
         let _ = std::fs::remove_dir_all(&dir);
 
-        let mut dlss = Video { anti_aliasing: 4, ..video() };
+        let mut dlss = Video { anti_aliasing: Some(4), ..video() };
         assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "DLSS Quality");
         dlss.graphics.set("multisampling", "off").unwrap();
         assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "Off (Multisampling)");

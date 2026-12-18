@@ -51,8 +51,12 @@ struct Pipeline {
     id: CachedRenderPipelineId,
 }
 
+pub(super) fn mask_size(extent: UVec2) -> UVec2 {
+    (extent / 2).max(UVec2::ONE)
+}
+
 pub(super) fn white_mask(extent: UVec2) -> Image {
-    let extent = (extent / 2).max(UVec2::ONE);
+    let extent = mask_size(extent);
     let mut image = Image::new_target_texture(extent.x, extent.y, FORMAT, None);
     image.texture_descriptor.label = Some("Source vehicle screen AO");
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -162,12 +166,16 @@ fn render(
     };
     let scene_extent =
         resolution.map_or(UVec2::new(view.viewport.z, view.viewport.w), |size| size.0);
-    let mask_extent = UVec2::new(mask.texture.width(), mask.texture.height());
+    // Upscalers can set the main-pass extent in the render world, after
+    // the shared image was allocated. Use its top-left subrect this frame.
+    let allocation = UVec2::new(mask.texture.width(), mask.texture.height());
+    let mask_extent = mask_size(scene_extent);
     let depth_origin = UVec2::new(view.viewport.x, view.viewport.y);
     let inputs = prepass
         .filter(|prepass| {
             (*msaa == Msaa::Off || coverage.is_some())
-                && (scene_extent / 2).max(UVec2::ONE) == mask_extent
+                && scene_extent.min_element() > 0
+                && mask_extent.cmple(allocation).all()
                 && (depth_origin + scene_extent)
                     .cmple(UVec2::new(prepass.size.width, prepass.size.height))
                     .all()
@@ -232,6 +240,8 @@ fn render(
             multiview_mask: None,
         });
     if let Some((pipeline_state, group)) = work {
+        let size = mask_extent.as_vec2();
+        pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass.set_pipeline(pipeline_state);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);

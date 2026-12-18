@@ -1,5 +1,7 @@
 # Optional native-resolution DLAA
 
+For the current Windows package see [player setup](PLAYER_README.md). DLAA and all four DLSS presets now share the [antenna and glass motion corrections](GRAPHICS_DLSS_QUALITY.md#antenna-coverage). The notes below document development builds.
+
 19 October2026. Owner prioritizes a clearer DLAA experiment; TAA is considered soft but playable/close to the original. Installed graphics3362/c1052 still uses SMAA Ultra. Native DLAA now runs in the separately installed optional7569901 build; the ordinary3362 build remains unchanged. Initial implementation notes below are historical; verified controls and remaining limits follow them.
 
 ## Implementation candidate

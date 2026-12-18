@@ -6363,6 +6363,53 @@ summed system time of all 32 instances, named with the current table
   differ most in the FPS overlay text and the waving flag cloth; no object is missing or
   differently shaded, so every material kept its pipelines.
 
+### Row 446: lamp backing replay limited to the sampled cover spans (F1574) [V]
+
+- **Cause [I].** `encoded_lamp_owner/opaque_backing.rs` replays the opaque and alpha-mask phases
+  at one and two samples every frame, as the backing that the lamp covers' seed shader reads. The
+  seed shader reads it only inside each sampled cover span's transfer rectangle, so whatever the
+  replay draws elsewhere is never read.
+- **Fix [V].** The replay sets a scissor to the union of the sampled cover spans' transfer
+  rectangles; its clears stay full-target. A sampled span without bounds (a new entity, or one
+  without a box) keeps the whole target for that frame. `GRID_LAMP_BACKING_SCISSOR=0` replays the
+  whole target.
+- **Boxes across the camera plane [V].** `Bounds::rect` covered the whole view when any box
+  corner had clip w ≤ 1e-4. On Shibuya some cover box crosses the camera plane about 5.5 times a
+  frame, so the first version (exe a438532f51eb: Donington 1.914 → 1.548 ms at 1080p, Shibuya
+  unchanged) never clipped there. Each of a box's 12 edges is now clipped to 0 ≤ z ≤ w, the near
+  and far planes of wgpu clip space for both standard and reverse-infinite depth, before the kept
+  end points are projected. Unit tests cover a box around the camera, one behind it and one
+  crossing the near plane under both projections.
+- **Fallback counters [O].** `lamp_rect_fallbacks` (600 steady frames from extract frame 800,
+  1080p): Donington replays the whole target in 20 frames (140 before the plane fix), Shibuya in
+  544. `camera_plane` is now 0 on both. About 13 cover items a frame are full-screen streamed
+  meshes without an `Aabb` and with `NoFrustumCulling`: the source sky, the crowd camera flashes,
+  ground cover, skid marks, tyre smoke and wheel debris (`GRID_LAMP_BOUNDS_DEBUG=N` names each kind
+  from extract frame N on). On Shibuya they still fall into sampled spans almost every frame:
+  row 476.
+
+A/B, one exe (4cd4612c5187), `GRID_LAMP_BACKING_SCISSOR=0` (off) against the default (on), windowed,
+Enhanced, no vsync, seed 1001 (`local/row446/r-p~*`, `r-*~on|off~1|2`, `passes.py`, `q39.py`).
+GPU pass medians (`GRID_GPU_PASSES=1`, 2000 ticks) and exclusive timing (gpu lock `-Exclusive`,
+2400 ticks, two interleaved runs a cell):
+
+| | Donington 1080p | Donington 1440p | Shibuya 1080p | Shibuya 1440p |
+|---|---|---|---|---|
+| `lamp_backing_opaque` ms | 1.850 → 1.489 | 3.003 → 2.368 | 1.378 → 1.342 | 2.110 → 2.080 |
+| `gpu_ms` | 8.02 → 7.56 | 11.98 → 11.17 | 7.41 → 7.30 | 10.85 → 10.54 |
+| `render_ms` | 15.17 → 14.93 | 16.08 → 15.04 | 16.12 → 17.29 | 15.68 → 15.68 |
+| fps | 63.0 → 64.2 | 60.0 → 63.9 | 59.3 → 56.4 | 61.0 → 61.0 |
+
+- Saved on Donington: 0.36 ms of GPU time a frame at 1080p and 0.64 ms at 1440p in the pass,
+  0.46 and 0.81 ms of `gpu_ms`. Shibuya saves 0.03 ms until row 476 bounds its full-screen meshes.
+  The Shibuya 1080p fps drop is one on run at 52.0 (the other 60.8, the off runs 57.8 and 60.7).
+- Tick-matched window shots at ticks 1500, 1515 and 1530 (interpolation off, one tick a frame):
+  Donington, Shibuya, and Shibuya with the night lights forced, two runs per arm
+  (`local/row446/r-shots~*`, `cmp2.py`, `pairs.py`). In 4 of the 9 shots one run differs from all
+  three others in 0.2–1.1 M pixels, in both arms (row 477). The other off/on pairs differ in
+  5.4–28 k of 2.07 M pixels, inside the spread of the off/off and on/on pairs. The matched crops
+  (`crop5-off-vs-on-1515.png`) show no visible difference.
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
@@ -6430,3 +6477,41 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   `Continuous` falls by 37–38% on both tracks; `drive_tick` by 0.23 ms per frame on Le Mans and
   0.17 ms on Milan (noisier, the pile-up). `main_ms` moves by −0.28 and −0.04 ms, inside the
   run-to-run spread on Milan.
+
+### Vehicle step layers share one copy; collect_set reuses its stack (F1575)
+
+- Profile of `vehicle_stage` (headless Milan, 12 cars, 3000 ticks, serial, `debug=limited`,
+  393 samples): memcpy 46.6% self, heap alloc/free about 7%. Each nested layer of the car step
+  (`vehicle_step`, `vehicle_contact_update` ×4, `vehicle_contact_force`,
+  `vehicle_prepared_frame`, `vehicle_controls`, `vehicle_propulsion`, `vehicle_force`,
+  `vehicle_driver_prepare`) cloned the 14 KB `Frame` (plus its `driven` Vec) to commit only on
+  success: about 11 copies per car per tick. The staged multi tick already drops a failing car's
+  whole staged state, so the inner copies only repeated the outer rollback.
+- Fix (grid-world): every layer splits into the public `apply` (one clone, the in-place body,
+  commit; same contract for probes and tests) and a `pub(crate)` `apply_in` that works on the
+  caller's frame and calls the inner layers' `apply_in`. `vehicle_job::calculate_staged` and
+  `vehicle_outer` (both on a throwaway copy) call `vehicle_step::apply_in`. Every inner call
+  propagates its error with `?`, so on success the arithmetic and order are unchanged.
+- `packed_candidates::collect_set` (the continuous sweep's packed-mesh candidates) keeps its node
+  stack in a thread-local buffer instead of a new Vec per query, and sizes the output Vecs to at
+  most 64 entries up front.
+- Opponent dents: the `opponent_dents` line now splits `total_ms` into `project_ms` (the
+  projection, spread on the compute pool) and `write_ms` (mesh writes on the main thread).
+  Milan: about 104 ms project and 57 ms write per 64 updates, so about 1.6 + 0.9 ms per update.
+- Headless serial A/B (`-Gpu -Exclusive`, base = b8b503db6, c = collect_set, ci = c + in place;
+  order base, c, ci twice): stdout identical in all runs on both tracks.
+
+  | track | stage, ms/tick | base | c | ci |
+  |---|---|---|---|---|
+  | Milan, 12 cars | `Continuous` | 1.550 / 1.566 | 1.372 / 1.328 | 1.350 / 1.361 |
+  | Milan, 12 cars | `VehicleStage` | 1.272 / 1.240 | 1.249 / 1.221 | 0.991 / 0.998 |
+  | Milan, 12 cars | `WorldTick` | 4.21 / 4.17 | 3.94 / 3.85 | 3.66 / 3.66 |
+  | Le Mans, 16 cars | `Continuous` | 1.547 / 1.575 | 1.464 / 1.445 | 1.452 / 1.420 |
+  | Le Mans, 16 cars | `VehicleStage` | 1.613 / 1.633 | 1.704 / 1.650 | 1.301 / 1.287 |
+  | Le Mans, 16 cars | `WorldTick` | 4.54 / 4.62 | 4.57 / 4.49 | 4.09 / 4.04 |
+
+- In-game A/B (three names exes, order base, c, ci, ci, c, base; 1080p windowed, enhanced, no
+  vsync, `GRID_SERIES_SEED=1001`): Milan `VehicleStage` 0.429 / 0.434 → 0.388 / 0.373 ms per
+  tick, `Continuous` 0.31 → 0.29; Le Mans `VehicleStage` 0.49 → 0.48. In game the car jobs run
+  in parallel, so the wall-time stages shrink less than the CPU time; `main_ms` moves by −0.18 ms
+  on Milan and +0.20 ms on Le Mans, inside the run-to-run spread. Lands under the CPU-ms rule.

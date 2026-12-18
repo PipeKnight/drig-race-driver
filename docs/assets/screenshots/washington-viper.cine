@@ -1,0 +1,33 @@
+# Washington, D.C. four-car pileup. GRID_CINE points to this script.
+# Use a developer build and the normal private contact, event and deformation inputs.
+# GRID_SERIES_SEED=3875819323, GRID_AUDIO=off. Use a fresh data directory.
+# --drive --route tracks/usa/washington/route_0 --car vip --opponent-cars vip
+# --opponents 3 --grid-position 4 --assists preset=none,gearbox=automatic,damage=realistic
+# --body-contacts derive --body-events derive --deformation derive --drive-ticks 240
+# --graphics enhanced --aa dlaa --resolution 2560x1440 --render local/end.png --render-fps 30
+# No lap countdown. The output directory must be new. For a simulation check,
+# replace the graphics and render arguments with --headless.
+start 0 -0.41430035 -0.00018647 0.9101401 0.0 0.00769746 0.9999639 0.00370858 0 -0.9101066 0.008542 -0.41428357 0.0 -80.279759 26.00691714 -532.38377505 1.0 -68.257995 0.6406497 -31.07126775 0.0 0.0 0.0 0.0 0.0
+start 1 0.26763277 -0.00563353 0.96350411 0.0 0.00769746 0.9999639 0.00370858 0 -0.96348924 0.00642369 0.26766715 0.0 -112.20806406 26.30585344 -546.71987478 1.0 -3.6404264 0.03416798 -1.65713428 0.0 0.01208501 1.56994332 0.00582247 0.0
+start 2 -0.41430035 -0.00018647 0.9101401 0.0 0.00769746 0.9999639 0.00370858 0 -0.9101066 0.008542 -0.41428357 0.0 -69.02568535 25.91351458 -530.55707608 1.0 -69.1681016 0.6491917 -31.48555132 0.0 0.0 0.0 0.0 0.0
+start 3 -0.72506453 0.003027 0.68867385 0.0 0.00769746 0.9999639 0.00370858 0 -0.6886365 0.00798985 -0.72506152 0.0 -120.2470865 26.37384817 -548.36858696 1.0 -12.7414924 0.11958794 -5.79996998 0.0 -0.00230924 -0.29998917 -0.00111257 0.0
+frames local/washington-pileup-frames
+window 8 219
+key 0 rel 7.6 2.4 4.5 -4 0.1 -1.6 0.85
+key 22.99 rel 5.2 2.9 6.1 -3.2 0.35 -1.1 0.48
+key 23 rel -5.8 2.5 5.2 -1.9 0.45 -0.5 0.42
+key 30 rel -4.5 1.65 6.5 -1.4 0.6 -0.2 0.17
+key 41 rel -2.7 2.15 7.8 0 0.25 -1.1 0.29
+key 47.99 rel -3.2 2.4 7.8 0 0.4 -0.6 0.38
+key 48 rel -8.6 2.3 -2 0 0.45 0 0.38
+key 64 rel -8.2 1.35 -1.8 0 0.25 0 0.48
+key 77.99 rel -7.9 0.3 -1.4 0 0 0 0.62
+key 78 rel 5.6 1.5 6 -1.5 0 -0.6 0.68
+key 103 rel 3.8 1.2 5.9 -0.9 0.1 -0.5 0.72
+key 121.99 rel 0.3 1 6.2 -0.4 0 -0.2 0.66
+key 122 rel -6.4 0.1 1.9 0 0 0 0.68
+key 143 rel -6 0.2 2.2 0 0 0 0.6
+key 161 rel -5.5 -0.55 3.4 0 0 0 0.48
+key 179.99 rel -3.2 0.3 5.2 0 0.2 0 0.62
+key 180 rel -5 1.2 -4 0 0 0 0.62
+key 220 rel -4.2 1.7 -4.4 0 0.4 0 0.93

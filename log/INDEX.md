@@ -8,6 +8,11 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1575](F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
+| [F1574](F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
+| [F1573](F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
+| [F1572](F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
+| [F1571](F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
 | [F1570](F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
 | [F1569](F1569.md) | 2026-12-17 | Check Shibuya opponent contact shadows in the DLAA and DLSS benchmark |
 | [F1568](F1568.md) | 2026-12-17 | Backlog rows 464-472: upscalers, latency, AA choice, draw calls, first-run benchmark |

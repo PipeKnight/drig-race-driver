@@ -595,6 +595,16 @@ impl Frame {
 
 /// All validation and execution happen on a copy; errors leave the caller intact.
 pub fn apply(frame: &mut Frame, delta: f32) -> Result<(), Error> {
+    let mut next = frame.clone();
+    apply_in(&mut next, delta)?;
+    *frame = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_in(frame: &mut Frame, delta: f32) -> Result<(), Error> {
     if !delta.is_finite()
         || delta <= 0.
         || delta > 0.1
@@ -671,7 +681,7 @@ pub fn apply(frame: &mut Frame, delta: f32) -> Result<(), Error> {
     {
         return Err(Error("nonfinite or invalid physical force inputs"));
     }
-    let mut next = frame.clone();
+    let next = frame;
     if u(&next.body, 0x1598) == 2 {
         let ratio = f(&next.body, 0x18f4 + 4 * gear);
         let ratio = if ratio == 0. { 1. } else { ratio };
@@ -681,7 +691,6 @@ pub fn apply(frame: &mut Frame, delta: f32) -> Result<(), Error> {
         }
     }
     next.run(delta)?;
-    *frame = next;
     Ok(())
 }
 

@@ -1,7 +1,7 @@
-//! Provide motion from the nearest transmitting pane to native DLAA.
+//! Provide motion from the nearest transmitting pane to DLAA and DLSS.
 use super::DEPTH_SHADER;
 use bevy::{
-    anti_alias::dlss::{Dlss, DlssPerfQualityMode},
+    anti_alias::dlss::Dlss,
     asset::uuid_handle,
     camera::MainPassResolutionOverride,
     core_pipeline::{
@@ -559,7 +559,7 @@ struct PreparedQueue(Mutex<Option<Prepared>>);
 #[derive(Resource, Default)]
 struct Transfer(Option<(Entity, ColorAttachment)>);
 
-type Native = With<crate::native_dlaa::DlaaView>;
+type Native = With<Dlss>;
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn encode(
@@ -594,14 +594,18 @@ fn encode(
     let entity = view.entity();
     let (view, dlss, resolution, textures, _) = view.into_inner();
     let size = textures.size;
-    if dlss.perf_quality_mode != DlssPerfQualityMode::Dlaa
-        || view.viewport != UVec4::new(0, 0, size.width, size.height)
-        || resolution.0 != UVec2::new(size.width, size.height)
-        || resolution.0.min_element() == 0
-        || size.depth_or_array_layers != 1
-    {
+    if !crate::native_glazing::valid_glazing_rect(
+        dlss.perf_quality_mode,
+        resolution.0,
+        view.viewport,
+        size,
+    ) {
         return;
     }
+    // Match Bevy's prepass viewport for the copy, nearest pane and motion.
+    // Motion vectors are already in normalized coordinates. Scaling them
+    // again or drawing at output resolution displaces lettering from its depth.
+    let raster = resolution.0.as_vec2();
     let (Some(input), Some(phase), Some(seed_pipeline)) = (
         Pair::stock(textures),
         phases.get(&view.retained_view_entity),
@@ -663,6 +667,7 @@ fn encode(
     );
     {
         let mut pass = output.pass(&mut context, true);
+        pass.set_viewport(0., 0., raster.x, raster.y, 0., 1.);
         pass.set_render_pipeline(seed_pipeline);
         pass.set_bind_group(0, &seed_group, &[]);
         pass.draw(0..3, 0..1);
@@ -685,6 +690,7 @@ fn encode(
     let _scope = DrawScope(&draw);
     let result = {
         let mut pass = nearest_depth_pass(&mut context, nearest_depth);
+        pass.set_viewport(0., 0., raster.x, raster.y, 0., 1.);
         phase.render(&mut pass, world, entity)
     };
     if result.is_err() {
@@ -703,6 +709,7 @@ fn encode(
     }
     let result = {
         let mut pass = output.pass(&mut context, false);
+        pass.set_viewport(0., 0., raster.x, raster.y, 0., 1.);
         pass.set_bind_group(1, &nearest_group, &[]);
         phase.render(&mut pass, world, entity)
     };
@@ -749,6 +756,9 @@ fn expose(
     {
         transfer.0 = Some((entity, original));
         bevy::log::trace!(frame = frame.0, "native glazing motion exposed");
+        if crate::dev::var("GRID_PIPELINE_TRACE").as_deref() == Ok("1") {
+            println!("native_glazing motion_exposed=true frame={}", frame.0);
+        }
     }
 }
 

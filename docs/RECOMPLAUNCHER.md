@@ -81,8 +81,9 @@ The guide's places for the file are the AppImage root, the top of a zip, the lau
 and the repository root on Forgejo/Gitea only; it treats a bare `.exe` release asset as an
 installer, its last choice. The owner's rule of 2026-11-24 published the Windows build as a bare
 exe only; on 2026-11-30 the owner added the zip for RecompLauncher, so the listing's Windows
-release-file pattern points at `DRIG-v*-windows-x86_64.zip` and players downloading by hand keep
-the exe.
+release-file pattern points at `DRIG-v*-windows-x86_64.zip` and the executable name stays the same.
+The standard ZIP also includes `nvngx_dlss.dll` and `DLSS-LICENSE.txt` at
+the top level. Keep these files together when installing manually.
 
 The macOS DMG is not covered; the guide wants a zip holding the `.app` and the manifest.
 

@@ -27,8 +27,8 @@
     utils,
     view_transformations::{
         depth_ndc_to_view_z,
-        frag_coord_to_ndc,
-        ndc_to_frag_coord,
+        main_pass_frag_coord_to_ndc,
+        main_pass_texture_uv,
         ndc_to_uv,
         position_view_to_ndc,
         position_world_to_ndc,
@@ -114,8 +114,9 @@ fn evaluate_ssr(R_world: vec3<f32>, P_world: vec3<f32>, jitter: f32) -> vec4<f32
 
     let raymarch_result = depth_ray_march_march(&raymarch);
     if (raymarch_result.hit) {
+        let hit_uv = main_pass_texture_uv(raymarch_result.hit_uv, textureDimensions(color_texture));
         return vec4(
-            textureSampleLevel(color_texture, color_sampler, raymarch_result.hit_uv, 0.0).rgb,
+            textureSampleLevel(color_texture, color_sampler, hit_uv, 0.0).rgb,
             0.0
         );
     }
@@ -161,7 +162,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     var fade = saturate(min_fade) * saturate(max_fade);
 
-    let ndc_position = frag_coord_to_ndc(vec4(in.position.xy, frag_coord.z, 1.0));
+    let ndc_position = main_pass_frag_coord_to_ndc(frag_coord);
     let uv = ndc_to_uv(ndc_position.xy);
     let dist = min(uv, vec2(1.0) - uv);
     var fade_xy: vec2<f32>;

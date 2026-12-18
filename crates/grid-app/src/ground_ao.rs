@@ -171,7 +171,7 @@ fn resize_screen_mask(
     };
     if images
         .get(&mask.image)
-        .is_some_and(|image| image.size() != (extent / 2).max(UVec2::ONE))
+        .is_some_and(|image| image.size() != screen::mask_size(extent))
         && let Some(mut image) = images.get_mut(&mask.image)
     {
         *image = screen::white_mask(extent);

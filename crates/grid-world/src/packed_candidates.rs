@@ -185,12 +185,40 @@ pub(crate) fn collect_set(
     }
     let half: V = std::array::from_fn(|j| 0.5 * (bounds[1][j] - bounds[0][j]));
     let center: V = std::array::from_fn(|j| bounds[0][j] + half[j]);
+    // Sized for a typical query so the lists do not regrow on every push
+    // (F1575); the contents are unchanged.
+    let initial = capacity.min(INITIAL_CAPACITY);
     let mut output = Collected {
-        accepted: Vec::new(),
-        visited: Vec::new(),
+        accepted: Vec::with_capacity(initial),
+        visited: Vec::with_capacity(initial),
         seen: [0; 64],
     };
-    let mut stack = vec![(
+    STACK.with_borrow_mut(|stack| {
+        traverse(mesh, bounds, capacity, center, half, &mut output, stack)
+    })?;
+    Ok(output)
+}
+
+/// First capacity of the accepted and visited lists.
+const INITIAL_CAPACITY: usize = 64;
+
+/// Node stack per thread, reused across queries.
+type Node = (usize, [f32; 4], usize);
+thread_local! {
+    static STACK: std::cell::RefCell<Vec<Node>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn traverse(
+    mesh: &Mesh<'_>,
+    bounds: [V; 2],
+    capacity: usize,
+    center: V,
+    half: V,
+    output: &mut Collected,
+    stack: &mut Vec<Node>,
+) -> Result<(), Error> {
+    stack.clear();
+    stack.push((
         0usize,
         [
             mesh.bounds[0],
@@ -199,7 +227,7 @@ pub(crate) fn collect_set(
             mesh.bounds[5],
         ],
         0usize,
-    )];
+    ));
     let mut visits = 0;
     while let Some((index, r, depth)) = stack.pop() {
         visits += 1;
@@ -270,7 +298,7 @@ pub(crate) fn collect_set(
             }
         }
     }
-    Ok(output)
+    Ok(())
 }
 
 #[cfg(test)]

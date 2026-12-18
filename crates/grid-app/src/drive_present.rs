@@ -82,7 +82,7 @@ pub(crate) fn drive_present(
     mut refused: Local<Option<&'static str>>,
     (mut dent_fast, mut dent_counts, mut demoted, mut shots, stream, mut dent_spread): (
         Local<Option<bool>>,
-        Local<[u64; 4]>,
+        Local<[u64; 6]>,
         Option<ResMut<car_batch::Demoted>>,
         Local<ShownShots>,
         Option<Res<mesh_stream::MeshStream>>,
@@ -105,12 +105,13 @@ pub(crate) fn drive_present(
             Local<bool>,
             Option<ResMut<post_race::StatsCamera>>,
             Option<Res<post_race::drift_scene::DriftScene>>,
+            Option<Res<cine::Cine>>,
         ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
     let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation,
-        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene)) = render_clock;
+        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene, cine)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -335,6 +336,10 @@ pub(crate) fn drive_present(
             };
             dent_counts[1] += inputs.len() as u64;
             drop(inputs);
+            // The projections' share; the rest is the writes and the drops of
+            // the meshes they replace (main thread).
+            dent_counts[4] += start.elapsed().as_micros() as u64;
+            let writes = Instant::now();
             for (entity, projected) in results {
                 let Some((Some(mesh), next)) = projected else { continue };
                 let Ok((_, _, _, _, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
@@ -348,15 +353,18 @@ pub(crate) fn drive_present(
                     write_dent(&mut meshes, &handle, mesh, entity, hidden, demoted.as_deref_mut(), stream.as_deref(), next, fast);
                 }
             }
+            dent_counts[5] += writes.elapsed().as_micros() as u64;
             dent_counts[0] += start.elapsed().as_micros() as u64;
             dent_counts[3] += 1;
             if dent_counts[3].is_power_of_two() || dent_counts[3].is_multiple_of(500) {
                 log_line!(
-                    "opponent_dents version=1 updates={} parts_projected={} meshes_written={} total_ms={:.1} fast={fast}",
+                    "opponent_dents version=1 updates={} parts_projected={} meshes_written={} total_ms={:.1} project_ms={:.1} write_ms={:.1} fast={fast}",
                     dent_counts[3],
                     dent_counts[1],
                     dent_counts[2],
-                    dent_counts[0] as f64 / 1e3
+                    dent_counts[0] as f64 / 1e3,
+                    dent_counts[4] as f64 / 1e3,
+                    dent_counts[5] as f64 / 1e3
                 );
             }
         }
@@ -449,6 +457,12 @@ pub(crate) fn drive_present(
     } else {
         (shot, cameras.ident())
     };
+    // Publish the final camera before crowd, foliage and other view-dependent
+    // systems run. Changing it only in PostUpdate left them using the chase view.
+    let cinematic = cine.as_ref().and_then(|c| {
+        c.shot(driving.runtime.ticks, driving.shown.alpha, pose.w_axis.truncate(), shot)
+    });
+    let (shot, view) = cinematic.map_or((shot, view), |s| (s, "cine"));
     *results_shown = results_camera.is_some();
     frame_pacing::drawn(
         drawn.as_deref_mut(),
@@ -464,7 +478,7 @@ pub(crate) fn drive_present(
     );
     // The same gesture turns the driver's view in the head-cam (AUTHORED,
     // owner request: backlog row 101), up to 90 degrees either way.
-    let inside = !camera_locked && cameras.own_car() == camera::OwnCar::Interior;
+    let inside = cinematic.is_none() && !camera_locked && cameras.own_car() == camera::OwnCar::Interior;
     if inside && let Some(l) = free_look.as_mut().filter(|l| l.yaw.abs() > free_look::HEAD_YAW) {
         free_look::hold_head(l);
     }

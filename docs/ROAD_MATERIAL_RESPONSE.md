@@ -3310,6 +3310,45 @@ or marking sampling both images needs only one refresh. The raw target
 is read by a newly built filter bind group each frame. See F742 for the
 same stale-view failure mode in a different pass.
 
+### Contact shadows before upscaling
+
+The vehicle contact image is storage, not a measure of the current
+render resolution. Bevy can set `MainPassResolutionOverride` in the
+render world after the main world has sized the image. Requiring an
+exact texture-size match left a white mask under DLSS ([F1569](../log/F1569.md)).
+
+`screen_ao_pass` clears the allocation to white and draws in its upper
+left corner at half the **current main-pass** width and height, rounded
+down independently, at least one texel. At 1707×960 inside 2560×1440
+this means 853×480 valid texels inside 1280×720. Reconstruction, jitter
+and depth addressing use the internal scene size and its depth origin.
+If the active rectangle does not fit, or depth or the inputs are
+unavailable, the clear stands.
+
+Road and marking fragments use `road_contact_uv` before reconstruction
+of the output image. They subtract the main-pass viewport origin, map
+the native integer pixel centre into the active rectangle, and add half
+a mask texel. The upper clamp stops linear filtering at the last valid
+texel centre. At native size the active rectangle fills the texture.
+This mask is independent of the track's directional shadow setting.
+
+**Window regression check.** With the desktop `dlaa` feature, Vulkan
+and the runtime installed, run `--drive --settings settings/race-shibuya.ini
+--car bmw --opponent-cars bmw --graphics enhanced --resolution 2560x1440
+--aa dlss-quality --drive-ticks 900 --throttle 1 --steering -0.075
+--handbrake 635 --input device=keyboard --grade track --motion-shutter 0.05`.
+Use separate data directories. Set `GRID_SERIES_SEED=3875819323`,
+`GRID_FREE_LOOK=-0.50,0.12`, `GRID_TICK_INTERPOLATION=0`,
+`GRID_MAX_TICKS_PER_FRAME=1`, `GRID_DIAGNOSTIC_ROAD_PLANAR_DUMP=1` and
+`GRID_WINDOW_SHOT_TICKS=60,231,324,531`. Compare the grid and moving cars
+with `GRID_SOURCE_ROAD_DYNAMIC_AO=off` and with native DLAA. Inspect
+`planar-ao.rgba`: the red channel must darken beneath visible cars,
+with white padding beyond the active rectangle. Check the final window
+too: a non-white mask alone does not establish correct sampling. Repeat
+at the other scale factors. Restore normal interpolation and frame timing,
+then resize a live window from 1440×810 to 1600×900 and back with
+`GRID_DIAGNOSTIC_ROAD_PLANAR_DUMP=resizes`.
+
 ### Shibuya lighting versus late screen writes
 
 The G428 reference named `original-0093824831.png` is the Type2 **merge**.

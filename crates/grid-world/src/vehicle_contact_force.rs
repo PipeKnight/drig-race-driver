@@ -22,6 +22,22 @@ pub fn apply(
     pair: [usize; 2],
     delta: f32,
     query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
+    let mut next = frame.clone();
+    let result = apply_in(&mut next, pair, delta, query, material)?;
+    *frame = next;
+    Ok(result)
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
     mut material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
     if [0x3d0 + 0x5d4, 0x3d0 + 0x608, 0x3d0 + 0x60c]
@@ -31,7 +47,7 @@ pub fn apply(
     {
         return Err(Error("unowned source-contact pointer/table index"));
     }
-    let mut next = frame.clone();
+    let next = frame;
     let owner = next.body[0];
     let mut state = State { words: next.body };
     state.words[0] = 0;
@@ -56,13 +72,7 @@ pub fn apply(
         };
     }
     next.material_multipliers = materials.map(|m| m.map(|m| m.hardness));
-    vehicle_prepared_frame::apply(
-        &mut next,
-        pair,
-        materials.map(|m| m.map(|m| m.prepared)),
-        delta,
-    )?;
-    *frame = next;
+    vehicle_prepared_frame::apply_in(next, pair, materials.map(|m| m.map(|m| m.prepared)), delta)?;
     Ok(materials)
 }
 
