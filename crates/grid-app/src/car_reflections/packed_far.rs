@@ -76,6 +76,12 @@ pub(crate) struct Producer {
     /// world keeps its capture state between frames and publishes each near
     /// face as it is drawn.
     sliced: bool,
+    /// Sliced with the scenery face on its own cadence (slice::Levers::far_geometry_every):
+    /// the far faces carry their own headings and every far draw refilters.
+    far_independent: bool,
+    /// Sliced near faces publish their last near geometry over the current
+    /// backgrounds every time the backgrounds change (slice::Levers::compose).
+    compose: bool,
 }
 
 /// The main world's choice of packed views to draw (super::slice).
@@ -85,6 +91,7 @@ struct Slicing {
     far: super::slice::FarRound,
     near_per_frame: usize,
     far_every: usize,
+    far_geometry_every: usize,
     /// The views were drawn last frame; after a pause all are redrawn.
     was_active: bool,
 }
@@ -104,6 +111,16 @@ impl CurrentFrame {
 
 #[derive(Default, Resource)]
 struct WrittenFaces(u8);
+
+/// The heading each far face was last drawn with (cube face order).
+#[derive(Resource)]
+struct FarHeadings([Vec2; 6]);
+
+impl Default for FarHeadings {
+    fn default() -> Self {
+        Self([Vec2::X; 6])
+    }
+}
 
 #[derive(Default, Resource)]
 struct Capture {
@@ -229,7 +246,8 @@ pub(super) fn install(
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     pair.texture_descriptor.usage =
-        TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+        TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING;
     let snapshot = (receiver && after.is_some()).then(|| {
         let mut snapshot = pair.clone();
         snapshot.texture_descriptor.usage = TextureUsages::COPY_SRC | TextureUsages::COPY_DST;
@@ -244,7 +262,8 @@ pub(super) fn install(
             FORMAT,
             bevy::asset::RenderAssetUsages::RENDER_WORLD,
         );
-        cube.texture_descriptor.usage = TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
+        cube.texture_descriptor.usage =
+            TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
         cube.texture_view_descriptor = Some(TextureViewDescriptor {
             dimension: Some(TextureViewDimension::Cube),
             ..default()
@@ -294,13 +313,16 @@ pub(super) fn install(
             far: super::slice::FarRound::default(),
             near_per_frame: levers.near_per_frame,
             far_every: levers.far_every,
+            far_geometry_every: levers.far_geometry_every,
             was_active: false,
         });
     }
     println!(
-        "vehicle_packed_slicing sliced={sliced} near_per_frame={} far_every={}",
-        levers.near_per_frame, levers.far_every
+        "vehicle_packed_slicing sliced={sliced} near_per_frame={} far_every={} far_geometry_every={} compose={}",
+        levers.near_per_frame, levers.far_every, levers.far_geometry_every, levers.compose
     );
+    let far_independent = sliced && levers.far_geometry_every > 0;
+    let compose = sliced && levers.compose && near_cube.is_some();
     app.insert_resource(Producer {
         array,
         pair,
@@ -316,6 +338,8 @@ pub(super) fn install(
         current_frame: current,
         strict_writers,
         sliced,
+        far_independent,
+        compose,
     })
     .add_plugins((
         ExtractComponentPlugin::<Face>::default(),
@@ -343,6 +367,7 @@ pub(super) fn install(
     }
     render
         .init_resource::<WrittenFaces>()
+        .init_resource::<FarHeadings>()
         .init_resource::<Capture>()
         .add_systems(
             Core3d,
@@ -531,22 +556,22 @@ fn follow(
         .filter(|axis| axis.length_squared() > 1e-8)
         .and_then(Vec2::try_normalize);
     let pose = selection.centre.filter(|p| p.is_finite()).zip(heading);
-    // The near faces as a mask; the far ones as none, all, or one of five,
-    // with the heading of their round.
+    // The near and far faces to draw as masks, with the far faces' heading.
     let (near, far, heading) = match (slicing.as_deref_mut(), pose) {
         (Some(slicing), Some((centre, heading))) => {
             let (step, cut) = slicing.near.moved(Some(centre));
             let all = cut || !slicing.was_active || !producer.published.load(Ordering::Acquire);
             slicing.was_active = true;
             let near = slicing.near.pick(slicing.near_per_frame, step, all);
-            let (far, heading) = slicing.far.step(slicing.far_every, heading, all);
+            let (far, heading) =
+                slicing.far.step(slicing.far_every, slicing.far_geometry_every, heading, all);
             (near, far, heading)
         }
         (slicing, pose) => {
             if let Some(slicing) = slicing {
                 slicing.was_active = false;
             }
-            (ALL_FACES, Some(None), pose.map_or(Vec2::X, |(_, heading)| heading))
+            (ALL_FACES, SKY_MASK, pose.map_or(Vec2::X, |(_, heading)| heading))
         }
     };
     let pose = pose.map(|(centre, _)| (centre, heading));
@@ -554,7 +579,7 @@ fn follow(
         let drawn = if face.near {
             near & 1 << face.index != 0
         } else {
-            far.is_some_and(|far| far.is_none_or(|i| SKY_FACES[i] == face.index))
+            far & 1 << face.index != 0
         };
         let active = pose.is_some() && drawn;
         if camera.is_active != active {
@@ -699,6 +724,7 @@ fn pack_face(
     images: Res<RenderAssets<GpuImage>>,
     mut ctx: RenderContext,
     mut written: ResMut<WrittenFaces>,
+    mut headings: ResMut<FarHeadings>,
     mut reported_format: Local<bool>,
     transparent: Res<ViewSortedRenderPhases<Transparent3d>>,
     pipelines: Res<PipelineCache>,
@@ -725,6 +751,7 @@ fn pack_face(
     {
         return;
     }
+    let heading = face.heading;
     let face = face.index;
     let Some(array) = images.get(&producer.array) else {
         return;
@@ -741,6 +768,7 @@ fn pack_face(
         },
     );
     written.0 |= 1 << face;
+    headings.0[face] = heading;
 }
 
 #[expect(clippy::too_many_arguments)] // Separate face, pipeline and render-target access.
@@ -753,12 +781,19 @@ fn capture_pair(
     mut ctx: RenderContext,
     mut written: ResMut<WrittenFaces>,
     mut capture: ResMut<Capture>,
+    headings: Res<FarHeadings>,
 ) {
     let face = view.into_inner();
     let live = producer.near_cube.is_some();
     // Sliced, the far faces of a round gather over several frames and each
-    // complete round replaces the backgrounds.
-    if face.near || (!live && capture.done) || (capture.active && !producer.sliced) || written.0 != SKY_MASK {
+    // complete round replaces the backgrounds. With the scenery face on its
+    // own cadence, every far draw refilters once all five exist.
+    let written_all = if producer.far_independent {
+        written.0 & SKY_MASK == SKY_MASK
+    } else {
+        written.0 == SKY_MASK
+    };
+    if face.near || (!live && capture.done) || (capture.active && !producer.sliced) || !written_all {
         return;
     }
     let complete = producer.copies.load(Ordering::Relaxed) + 1;
@@ -768,17 +803,26 @@ fn capture_pair(
             return;
         };
         let heading = face.heading;
+        // Each far face is read with the heading it was drawn with; the
+        // scenery face's heading chooses the face.
+        let mut face_headings = if producer.far_independent { headings.0 } else { [heading; 6] };
+        face_headings[DOWN] = face_headings[FAR_GEOMETRY_FACE];
         if !copy.capture(
             (&gpu.0, &gpu.1),
             &mut ctx,
             (far, pair),
-            (heading, producer.size),
+            (face_headings, producer.size),
         ) {
             return;
         }
         capture.active = true;
-        if producer.sliced {
+        if producer.sliced && !producer.far_independent {
             written.0 = 0;
+        }
+        if producer.compose
+            && let Some(near) = producer.near_cube.as_ref().and_then(|near| images.get(near))
+        {
+            copy.compose(&gpu.0, &mut ctx, (pair, near), SKY_MASK);
         }
         if Some(complete) == producer.after {
             println!(
@@ -820,7 +864,23 @@ fn seed_near(
         color_attachments: &[Some(target.get_color_attachment())],
         ..default()
     }));
-    if face.index != DOWN {
+    if face.index != DOWN && producer.compose {
+        // The background joins at publication (compose): keep the near
+        // geometry alone, over a zero alpha no drawn texel has.
+        drop(encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Packed vehicle near: transparent seed"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target.main_texture_view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Default::default()),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..default()
+        }));
+    } else if face.index != DOWN {
         let mut background = pair.texture.as_image_copy();
         background.origin.z = 6 + face.index as u32;
         encoder.copy_texture_to_texture(
@@ -842,6 +902,7 @@ fn capture_near(
     transparent: Res<ViewSortedRenderPhases<Transparent3d>>,
     pipelines: Res<PipelineCache>,
     writers: WriterBindings,
+    copy: Res<copy::CopyPipeline>,
 ) {
     let (face, target, extracted, visible) = view.into_inner();
     if !face.near || !capture.active || capture.backgrounds & (1 << face.index) == 0 {
@@ -887,7 +948,12 @@ fn capture_near(
     );
     // Sliced, each face reaches the sampled cube as it is drawn; the rest
     // keep their last image.
-    if producer.sliced
+    if producer.compose
+        && face.index != DOWN
+        && let Some(near) = producer.near_cube.as_ref().and_then(|near| images.get(near))
+    {
+        copy.compose(&pipelines, &mut ctx, (pair, near), 1 << face.index);
+    } else if producer.sliced
         && let Some(near) = producer.near_cube.as_ref().and_then(|near| images.get(near))
     {
         let mut layer = near.texture.as_image_copy();

@@ -1,9 +1,10 @@
 //! Cheaper dynamic car reflections (docs/CAR_REFLECTIONS.md section 4.6):
 //! the levers that cut the views drawn per frame, each behind its own setting.
 //!
-//! Defaults (section 4.6 A/B): working faces idle, one near face per frame,
-//! one far face every third frame, motion order. Each setting turns its
-//! lever off on its own (`0`, `0`, `0`, `turn`).
+//! Defaults (section 4.6 A/B, 4.8): working faces idle, one near face per
+//! frame, one sky face every third frame, the scenery face every frame,
+//! compose on, motion order. Each setting turns its lever off on its own
+//! (`0`, `0`, `0`, `0`, `0`, `turn`).
 //!
 //! - `GRID_REFL_WORKING_IDLE` (`1` on, `0` off): the six working faces stay idle while
 //!   the materials sample the packed near cube (sampling mode 1), and wake in
@@ -12,6 +13,14 @@
 //!   redrawn per frame, chosen by [`Scheduler`].
 //! - `GRID_REFL_FAR_EVERY` (`0` all five every frame, else N): one packed far
 //!   face every N frames, all with the heading latched when the round began.
+//! - `GRID_REFL_FAR_GEOMETRY_EVERY` (`0` off, else N; default 1): with sliced far faces,
+//!   the scenery face (the only far face with geometry) every N frames and the
+//!   four sky faces round robin every `GRID_REFL_FAR_EVERY` frames, each with
+//!   the current heading; every far draw refilters the near backgrounds, each
+//!   face read with its own heading (row 440).
+//! - `GRID_REFL_COMPOSE` (`1` on, `0` off): sliced near faces keep their near geometry
+//!   over zero alpha and are published over the current backgrounds, so a
+//!   background change reaches every near face in the frame it is filtered.
 //! - `GRID_REFL_ORDER` (`motion` or `turn`): with fewer than six working
 //!   faces per frame (`GRID_CAR_REFLECTIONS_FACES`), the [`Scheduler`] or the
 //!   plain round robin.
@@ -31,6 +40,13 @@ pub(crate) struct Levers {
     pub near_per_frame: usize,
     /// Frames per packed far face; 0 is all five every frame.
     pub far_every: usize,
+    /// Frames per draw of the far face that holds the scenery (−Z); 0 keeps
+    /// it in the round. Nonzero, the four sky faces form the round alone and
+    /// every far face is drawn with the current heading.
+    pub far_geometry_every: usize,
+    /// Rebuild the published near faces every frame from their last near
+    /// geometry over the current backgrounds (the far faces refiltered).
+    pub compose: bool,
     /// Working faces chosen by motion rather than in turn.
     pub motion_order: bool,
 }
@@ -41,6 +57,8 @@ impl Default for Levers {
             working_idle: true,
             near_per_frame: 1,
             far_every: 3,
+            far_geometry_every: 1,
+            compose: true,
             motion_order: true,
         }
     }
@@ -56,6 +74,9 @@ impl Levers {
             near_per_frame: number("GRID_REFL_NEAR_PER_FRAME")
                 .map_or(defaults.near_per_frame, |n| if n == 0 { 6 } else { n.min(6) }),
             far_every: number("GRID_REFL_FAR_EVERY").map_or(defaults.far_every, |n| n.min(60)),
+            far_geometry_every: number("GRID_REFL_FAR_GEOMETRY_EVERY")
+                .map_or(defaults.far_geometry_every, |n| n.min(60)),
+            compose: var("GRID_REFL_COMPOSE").map_or(defaults.compose, |v| v != "0"),
             motion_order: var("GRID_REFL_ORDER").map_or(defaults.motion_order, |v| v == "motion"),
         }
     }
@@ -67,10 +88,12 @@ impl Levers {
 
     pub(crate) fn log(&self) {
         println!(
-            "car_reflections levers working_idle={} near_per_frame={} far_every={} order={}",
+            "car_reflections levers working_idle={} near_per_frame={} far_every={} far_geometry_every={} compose={} order={}",
             self.working_idle,
             self.near_per_frame,
             self.far_every,
+            self.far_geometry_every,
+            self.compose,
             if self.motion_order { "motion" } else { "turn" },
         );
     }
@@ -155,8 +178,19 @@ impl Scheduler {
     }
 }
 
+/// The packed far faces in Bevy's cube order; −Y has no far pass.
+pub(crate) const FAR_FACES: [usize; 5] = [0, 1, 2, 4, 5];
+/// All five far faces as a mask over cube face indices.
+pub(crate) const FAR_MASK: u8 = 0b110111;
+/// The far face that also draws the far scenery.
+pub(crate) const FAR_GEOMETRY: usize = 5;
+const SKY_ONLY: [usize; 4] = [0, 1, 2, 4];
+
 /// The packed far faces' round: one face every `every` frames, all drawn
-/// with the heading latched when the round began.
+/// with the heading latched when the round began. With a separate geometry
+/// cadence, the four sky faces form the round, the scenery face (−Z) is
+/// drawn every `geometry_every` frames, and every face uses the current
+/// heading (the refilter reads each face with the heading it was drawn with).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FarRound {
     frame: usize,
@@ -165,28 +199,39 @@ pub(crate) struct FarRound {
 }
 
 impl FarRound {
-    /// The far face (index into the five far faces) to draw this frame, if
-    /// any, and the heading to draw it with; `None` for the face means all
-    /// five (every frame unsliced, or a cut), with the current heading.
-    pub(crate) fn step(&mut self, every: usize, heading: Vec2, all: bool) -> (Option<Option<usize>>, Vec2) {
+    /// The far faces to draw this frame as a mask over cube face indices,
+    /// and the heading to draw them with. All five on a cut or unsliced
+    /// (`every` 0), with the current heading.
+    pub(crate) fn step(&mut self, every: usize, geometry_every: usize, heading: Vec2, all: bool) -> (u8, Vec2) {
         if all || every == 0 {
             self.next = 0;
             self.frame = 0;
             self.heading = None;
-            return (Some(None), heading);
+            return (FAR_MASK, heading);
         }
-        let due = self.frame.is_multiple_of(every);
+        let frame = self.frame;
         self.frame += 1;
-        if !due {
-            return (None, self.heading.unwrap_or(heading));
+        if geometry_every > 0 {
+            let mut mask = 0;
+            if frame.is_multiple_of(every) {
+                mask |= 1 << SKY_ONLY[self.next % SKY_ONLY.len()];
+                self.next = (self.next + 1) % SKY_ONLY.len();
+            }
+            if frame.is_multiple_of(geometry_every) {
+                mask |= 1 << FAR_GEOMETRY;
+            }
+            return (mask, heading);
+        }
+        if !frame.is_multiple_of(every) {
+            return (0, self.heading.unwrap_or(heading));
         }
         let latched = *self.heading.get_or_insert(heading);
-        let face = self.next;
-        self.next = (self.next + 1) % 5;
+        let face = FAR_FACES[self.next % FAR_FACES.len()];
+        self.next = (self.next + 1) % FAR_FACES.len();
         if self.next == 0 {
             self.heading = None;
         }
-        (Some(Some(face)), latched)
+        (1 << face, latched)
     }
 }
 
@@ -249,17 +294,39 @@ mod tests {
         let mut headings = Vec::new();
         for frame in 0..30 {
             let heading = Vec2::from_angle(frame as f32 * 0.1);
-            let (face, used) = round.step(3, heading, false);
-            if let Some(Some(face)) = face {
-                seen.push(face);
+            let (mask, used) = round.step(3, 0, heading, false);
+            if mask != 0 {
+                assert_eq!(mask.count_ones(), 1);
+                seen.push(mask.trailing_zeros() as usize);
                 headings.push(used);
             }
         }
-        assert_eq!(seen, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]);
+        assert_eq!(seen, [0, 1, 2, 4, 5, 0, 1, 2, 4, 5]);
         assert!(headings[..5].iter().all(|&h| h == headings[0]));
         assert!(headings[5..].iter().all(|&h| h == headings[5]));
         assert_ne!(headings[0], headings[5]);
-        assert_eq!(round.step(3, Vec2::X, true), (Some(None), Vec2::X));
-        assert_eq!(round.step(0, Vec2::Y, false), (Some(None), Vec2::Y));
+        assert_eq!(round.step(3, 0, Vec2::X, true), (FAR_MASK, Vec2::X));
+        assert_eq!(round.step(0, 0, Vec2::Y, false), (FAR_MASK, Vec2::Y));
+    }
+
+    #[test]
+    fn far_geometry_cadence_draws_the_scenery_face_with_the_current_heading() {
+        let mut round = FarRound::default();
+        let mut sky = [0usize; 6];
+        for frame in 0..24 {
+            let heading = Vec2::from_angle(frame as f32 * 0.1);
+            let (mask, used) = round.step(3, 1, heading, false);
+            assert_eq!(used, heading);
+            assert_ne!(mask & 1 << FAR_GEOMETRY, 0, "frame {frame}");
+            for face in SKY_ONLY {
+                sky[face] += usize::from(mask & 1 << face != 0);
+            }
+            assert_eq!(mask & !FAR_MASK, 0);
+        }
+        // One sky face every third frame, the four in turn.
+        assert_eq!(sky, [2, 2, 2, 0, 2, 0]);
+        let mut round = FarRound::default();
+        let drawn: Vec<bool> = (0..6).map(|_| round.step(3, 2, Vec2::X, false).0 & 1 << FAR_GEOMETRY != 0).collect();
+        assert_eq!(drawn, [true, false, true, false, true, false]);
     }
 }

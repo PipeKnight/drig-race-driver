@@ -635,7 +635,9 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 |---|---|---|---|
 | 4 fewer views | `GRID_REFL_WORKING_IDLE` | `1` | The six working faces stay idle while the materials sample the packed near cube. They wake in the same frame the receiver falls back to them. |
 | 1 slicing | `GRID_REFL_NEAR_PER_FRAME` | `1` | Packed near faces redrawn per frame (6 is unsliced). The motion scheduler picks the face whose content changed most. |
-| 1, 5 slicing and reuse | `GRID_REFL_FAR_EVERY` | `3` | One packed far face every N frames, so a full far round takes 15 frames. All faces of a round use the heading latched when the round began. |
+| 1, 5 slicing and reuse | `GRID_REFL_FAR_EVERY` | `3` | One packed far face every N frames. With the 4.8 scenery lever off, a full far round takes 15 frames and all faces of a round use the heading latched when the round began. With it on (the default), only the four sky faces form the round (12 frames), each drawn with the current heading. |
+| scenery face (4.8) | `GRID_REFL_FAR_GEOMETRY_EVERY` | `1` | The far face that holds the scenery beyond 15 m (−Z) is drawn every N frames, outside the sky round, and the far image is refiltered after every far draw. |
+| compose (4.8) | `GRID_REFL_COMPOSE` | `1` | Packed near faces store only their near geometry; every frame a compose pass puts it over the current far background. |
 | 1 order | `GRID_REFL_ORDER` | `motion` | With fewer than six working faces per frame (`GRID_CAR_REFLECTIONS_FACES`): motion order instead of plain round robin. |
 
 - A sliced cube redraws every face at once when its centre jumps more than 8 m in one frame: a replay seek, a restart, or a change of focused car.
@@ -722,3 +724,54 @@ Each view costs a fixed amount of render-schedule CPU, so the cost does not depe
 - Defaults kept: the motion check in 4.6 shows the levers at 0.2/255 of the unsliced cube. Unsliced, still 2–3 ms of render CPU more than the default even with one encoder per view, would buy no visible gain.
 
 **Still per view.** Clearing the indirect metadata and building the indirect parameters still walk every view's batches once per view (4.3). The next cut would build them once per frame.
+
+### 4.8 Smooth reflections: the scenery face every frame and composed near faces (18 December 2026)
+
+**Request.** Owner, 16–17 December 2026 (backlog row 440): car-body reflections look choppy, most visibly on Shibuya at night. Wanted: smooth them without a large frame-rate cost.
+
+**Cause (measured).** Motion captures of the chase camera (`--motion-capture`, 240 frames at a fixed 60 fps, 1280x800, from tick 2800, the same exe and seed for every variant) compared with redrawing every packed face every frame (`GRID_REFL_NEAR_PER_FRAME=0 GRID_REFL_FAR_EVERY=0`, "all"). Metric: the number of pixels in the car crop (520,400 to 980,740) that differ from "all" by more than 24/255.
+- With the 4.6 levers, the far round redraws the scenery face (−Z, all scenery beyond 15 m) only once every 15 frames, and refilters the far image into the near backgrounds only when the round ends. On Shibuya night, the lit buildings and signs in the rear window and on the boot slide with the car for 15 frames, then snap: the difference builds up to 2548 pixels and drops at once (mean 391).
+- Near slicing adds a smaller 6-frame sawtooth: each near face copies its background when it is drawn, so the far image under it is up to 6 frames old.
+- Interpretation: on Donington by day the same sawtooth is almost invisible (mean 5 pixels, max 52), because the scenery beyond 15 m is low-contrast sky and grass. Night tracks with bright point lights show it most.
+
+**The change.** Code: `car_reflections/packed_far.rs`, `packed_far/copy.rs`, `copy.wgsl`, the new `compose.wgsl`, and the levers in `slice.rs`.
+- Scenery face (`GRID_REFL_FAR_GEOMETRY_EVERY`, default 1). The −Z far face is drawn every N frames outside the round. The four sky-only faces keep the round, one face every `GRID_REFL_FAR_EVERY` frames.
+  - Every far face is drawn with the current heading and records it (`FarHeadings`).
+  - The refilter (`copy.capture`) reads each far layer with that layer's own heading, so faces drawn at different times still line up. With equal headings the result is identical to before.
+  - Once every far face exists, the refilter runs after every far draw instead of once per round.
+- Compose (`GRID_REFL_COMPOSE`, default on). A sliced near face is cleared to transparent black instead of being seeded with its background, so its image holds only near geometry.
+  - The near-geometry shaders discard texels with alpha ≤ 63/255, so a drawn texel always has alpha above 0.
+  - A compose pass (`copy.compose`) writes the published near face: near geometry where alpha is above 0, else the current background from the refilter. It runs for the drawn face, and for all five non-down faces after every refilter.
+  - The down face (3) renders its own sky and is not composed.
+  - Check: unsliced near faces with compose on against off gave 0 differing pixels over all 240 frames.
+- Setting either variable to `0` restores the 4.6 behaviour of that lever.
+
+**Look.** Same crop and metric, Shibuya night (mean / max differing pixels per frame against "all"):
+
+| Variant | Mean | Max |
+|---|---|---|
+| 4.6 default | 391 | 2548 |
+| scenery every frame | 87 | 962 |
+| scenery every 2nd frame | 103 | 1021 |
+| **scenery every frame + compose (new default)** | **46** | 956 |
+| scenery every 2nd frame + compose | 55 | 956 |
+
+- Donington: 4.6 default 5 (max 52), new default 1 (max 20).
+- The new default's series stays flat except one spike at frames 26–28 (also present with the scenery face alone) and small 6-frame dips. Those dips come from near geometry within 15 m, which is still up to 6 frames old (one near face per frame).
+- Private evidence: matched motion crops `local/refl440/crops/{shib,don}-all-def-g1c.webp` (left to right: all, 4.6 default, new default) and a still `crops/shib-f42-all-def-g1c.png`. Captures in `local/refl440/cap/fx-*`; metrics in `local/refl440/analyze5.txt`.
+- Verdict: the new default converges toward "all". It removes the periodic snap and changes nothing else in the look.
+
+**Cost.** Release exe `EC8801C23D3F` (sha256 prefix), RTX 4070, Enhanced, windowed, `auto_no_vsync`, autopilot. Two ABBA runs per track under the exclusive gpu lock. The table gives median race FPS; render_ms is render-schedule CPU and gpu_ms is GPU time per frame. Private logs `local/refl440/t/`, summary `local/refl440/time.log`.
+
+| Track, resolution | 4.6 default FPS (render / gpu ms) | new default FPS (render / gpu ms) | scenery every 2nd + compose | all every frame |
+|---|---|---|---|---|
+| Donington 1920x1080 | 67.7 (14.23 / 7.59) | 66.1 (14.49 / 7.78) | 66.9 (14.32 / 7.75) | 62.1 (15.42 / 8.29) |
+| Donington 2560x1440 | 66.4 (14.57 / 11.41) | 65.3 (14.79 / 11.44) | 65.0 (14.85 / 11.61) | 58.4 (16.50 / 12.16) |
+| Shibuya night 1920x1080 | 60.9 (15.91 / 7.31) | 59.8 (16.09 / 7.41) | 60.0 (16.07 / 7.38) | 56.1 (17.22 / 7.90) |
+| Shibuya night 2560x1440 | 61.8 (15.52 / 10.76) | 59.8 (16.00 / 10.85) | 60.7 (15.84 / 10.82) | 56.7 (16.98 / 11.28) |
+
+- Observation: the new default costs 1.1–2.0 FPS (render +0.18–0.48 ms, GPU +0.03–0.19 ms). Redrawing everything every frame costs 4.8–8.0 FPS.
+- The frame rate in this run is bound by render-thread CPU (row 452), not by the GPU; these runs are below the 100 FPS target for reasons outside this change.
+- Scenery every 2nd frame costs about the same within run spread and looks slightly worse, so every frame is the default.
+
+**Platforms.** The levers apply wherever `original` reflections run: the discrete-GPU desktop default. Android and macOS default to `static` (4.6), which this change does not touch.

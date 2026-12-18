@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1573](log/F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
 | [F1572](log/F1572.md) | 2026-12-17 | Keep vehicle contact shadows aligned with scaled main passes |
 | [F1571](log/F1571.md) | 2026-12-17 | Check night light tiles and cockpit coverage at DLSS input resolution |
 | [F1570](log/F1570.md) | 2026-12-17 | Continuous sweep shares the hull's pose bounds |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1516](log/F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
 | [F1515](log/F1515.md) | 2026-12-16 | Measure registration precision and masked material sampling |
 | [F1514](log/F1514.md) | 2026-12-16 | Measure reflected road detail before and after the Swig filter |
-| [F1513](log/F1513.md) | 2026-12-16 | Measure reflected road colour and stabilize exposure metering |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
