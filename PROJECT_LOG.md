@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
 | [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
 | [F1581](log/F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
 | [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
 | [F1525](log/F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
 | [F1524](log/F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
-| [F1523](log/F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
