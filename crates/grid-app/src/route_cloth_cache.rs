@@ -266,15 +266,14 @@ pub(crate) fn append(
         .filter_map(|(i, _)| types.string(i, b"id").ok().map(|name| (name, i)))
         .collect();
     let materials = material::read_texture_bindings(objects)?;
-    let mut native_uv_shaders = BTreeSet::new();
+    let mut native_uv_shaders = BTreeMap::new();
     for i in 0..objects.nodes.len() {
         if objects.name(i) == b"SHADERINSTANCE"
-            && objects
-                .string(i, b"shaderGroup")
-                .is_ok_and(|group| matches!(group, b"#cloth_front.fx" | b"#cloth_back.fx"))
+            && let Ok(group) = objects.string(i, b"shaderGroup")
+            && matches!(group, b"#cloth_front.fx" | b"#cloth_back.fx")
             && let Ok(id) = objects.string(i, b"id")
         {
-            native_uv_shaders.insert(id);
+            native_uv_shaders.insert(id, group);
         }
     }
     let mut batches = BTreeMap::<(&[u8], usize), ClothBatch>::new();
@@ -365,15 +364,24 @@ pub(crate) fn append(
             .is_none()
             .then(|| Bounds::of(state.positions.iter().copied().map(Vec3::from_array)))
             .flatten();
-        for (side, attribute) in [b"shaderfront".as_slice(), b"shaderback"]
-            .into_iter()
-            .enumerate()
-        {
+        let shader_id = |attribute: &[u8]| -> Result<&[u8]> {
             let link = types.string(pool, attribute)?;
-            let shader = link
+            Ok(link
                 .strip_prefix(b"objects.pssg#")
                 .or_else(|| link.strip_prefix(b"#"))
-                .unwrap_or(link);
+                .unwrap_or(link))
+        };
+        let shaders = [shader_id(b"shaderfront")?, shader_id(b"shaderback")?];
+        // The native back pass keeps CCW triangles and reads UV1. The front
+        // pass keeps CW and reads UV0. Bevy keeps CCW on both meshes, so the
+        // original index order carries the back material. Keep the winding
+        // slot for normal publication separate from the authored face.
+        let native_pair = matches!(
+            shaders.map(|shader| native_uv_shaders.get(shader).copied()),
+            [Some(b"#cloth_front.fx"), Some(b"#cloth_back.fx")]
+        );
+        for (face, shader) in shaders.into_iter().enumerate() {
+            let side = if native_pair { 1 - face } else { face };
             let batch = batches.entry((shader, side)).or_default();
             let first = batch.positions.len();
             u32::try_from(first + state.positions.len())?;
@@ -385,7 +393,7 @@ pub(crate) fn append(
                     Some(batch.static_bounds.map_or(bounds, |old| old.union(bounds)));
             }
             batch.positions.extend_from_slice(&state.positions);
-            batch.uv.extend(shape.uv.iter().map(|uv| uv[side]));
+            batch.uv.extend(shape.uv.iter().map(|uv| uv[face]));
             let corners = if side == 0 {
                 [0, 1, 2, 0, 2, 3]
             } else {
@@ -433,7 +441,7 @@ pub(crate) fn append(
             return Err(format!("cloth diffuse texture missing {texture}").into());
         }
         let name = format!("{MATERIAL_PREFIX}{}-{side}", std::str::from_utf8(shader)?);
-        if native_uv_shaders.contains(shader) {
+        if native_uv_shaders.contains_key(shader) {
             colour_materials.0.insert(name.clone());
         }
         if !members.is_empty() {
@@ -464,7 +472,7 @@ pub(crate) fn append(
         mesh.insert_indices(Indices::U32(indices));
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        if native_uv_shaders.contains(shader) {
+        if native_uv_shaders.contains_key(shader) {
             // The native cloth stream packs each side's (-U, 1-V) into half2.
             for [u, v] in &mut uv {
                 *u = truncate_authored_uv(-*u);

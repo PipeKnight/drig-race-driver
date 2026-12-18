@@ -147,7 +147,7 @@ calls 0x986550 on them. 0x986550 writes, with `v(x) = 1 - x / d2` and `D = d1 - 
 | +0xA0 | d0 + 0.6 D | card gone |
 | +0xA4 | d1 | full tree fades in from here |
 | +0xA8 | d0 + 0.75 D | full tree fully drawn |
-| +0xAC, +0xB0 | d0, 0.75 d0 | a ramp handed to the full-tree draw with its buffer (0 inside d0, 1 beyond) |
+| +0xAC, +0xB0 | d0, 0.75 d0 | near-motion weight (0 at d0 and beyond, 1 inside 0.75 d0); buffer index 0 inside d0, 1 beyond |
 | +0xB4..+0xC0 | | reciprocals of the four widths |
 
 So the card (`+0xF0`, 0x9606D0) and the full tree (`+0xF4`, 0x970BE0 -> 0x962250) are both drawn
@@ -331,3 +331,30 @@ main camera (F747 left this open). Now:
 Tests: `reflections_draw_only_the_impostor_cards`, `eye_faced_cards_turn_to_the_probe_centre`,
 `probe_faces_draw_cards_faced_to_their_centre_and_no_other_tree`. Crops and frame times: the L39
 log entry. The packed near/far reflection pass draws no foliage at all; that is a separate gap.
+
+## What actually moves the near leaves? (2026-12-18)
+
+The Type2 trace prefix has 4,241 binds of the facing x1 vertex program. A bind
+alone does not establish movement. The two race windows inspected at Jarama
+contain 96 and 105 tree draws, all sheet or low-detail paths. Earlier, in the
+garage, nine consecutive and twelve widely spaced facing draws have complete
+matching instance uploads. The declaration uses 56-byte records, with two
+half4s at 40 and 48. Translation, scale (within 0.001) and low 24 colour bits
+match the birch records of `garage_01`; its two layouts have identical tree
+files, so these checks cannot distinguish the layouts.
+
+The rustle table changes, with scale 0.03. Bluster scale is zero. The *second*
+half at 40 is also zero for **all 152 instances** across those 21 draws.
+The vertex program multiplies both the rustle angle and displacement by
+that lane. Thus the changing constants produce **no leaf motion here**.
+No inference about other placements follows. In particular, applying the
+scenery ripple or a time-dependent rotation to every tree would break this case.
+
+The full-tree path (0x972500 → 0x970BE0 → 0x962250) passes the near ramp as
+the second half. It is zero at and beyond d0, rising towards one at 0.75 d0.
+The placement path (0x971A20 → 0x963C30) initializes additional force lanes
+to zero. A useful next sample needs a full tree **inside** d0 with a nonzero
+ramp; check the same instance across time before changing CPU, GPU or shadow
+presentation. Evidence: `local/handoff/wind60/{first,spread}/audit.json`,
+`decl.txt`, `append.txt`, `ctor.txt`, `placement.txt`. Spread counts include
+only draws with a retained upload in the same contiguous trace window.

@@ -337,7 +337,8 @@ struct Binding {
 }
 
 struct Batch {
-    back: bool,
+    /// Opposite the solver triangle order, independent of material names.
+    reversed: bool,
     static_bounds: Option<Bounds>,
     actors: Vec<usize>,
     binding: Option<Binding>,
@@ -432,7 +433,7 @@ impl Prepared {
             self.actors[actor].spans[side] = Some(Span { batch, first });
         }
         self.batches.push(Batch {
-            back: side == 1,
+            reversed: side == 1,
             static_bounds,
             actors: members.into_iter().map(|(actor, _)| actor).collect(),
             binding: None,
@@ -569,12 +570,12 @@ impl Prepared {
                 let batch = &self.batches[span.batch];
                 let binding = batch.binding.as_ref().expect("preflighted cloth batch");
                 let end = span.first + count;
-                let values = if batch.back && posed.is_none() {
+                let values = if batch.reversed && posed.is_none() {
                     &*back
                 } else {
                     normals
                 };
-                let sign = if batch.back && posed.is_some() {
+                let sign = if batch.reversed && posed.is_some() {
                     -1.
                 } else {
                     1.

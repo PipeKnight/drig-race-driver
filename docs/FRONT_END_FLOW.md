@@ -307,8 +307,8 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   at profile history `+0xE0` and a lap-count dword at `+0xA8` (`0x6A1AB0`).
   Race Day footage shows both, even at zero (`0 miles`, `0 laps`, F1114).
   DRIG reuses the shared race-progress odometer and the player's unit setting.
-  It supplies the title and distance; the lap line remains open until a shared
-  lap counter is available. [D] The native history writer adds distance at
+  The details line uses `total_laps` from the same progress file. Older saves
+  without that field start at zero. [D] The native history writer adds distance at
   `0x60FBAD` and adds the player's completed laps at `0x60FBD9`, via the
   race-end recorder (`0x610CB0`). Its virtual slot `+0x14` is `0x90EF10`
   in the class used for race entries (`0xD0E898`): it reads the completed-lap
@@ -316,11 +316,15 @@ animated helpers `anim_top`, `anim_mid` and `anim_bot`:
   add estimated laps to an unfinished human entry. `StatePostRace::enter`
   (`0x583B00`, vtable `0xCD99A8`) calls the recorder before the Results options;
   `StateRetireRace::enter` (`0x585E00`) finalises without calling it directly.
-  The shipped offline circuit Retire flow bypasses `StatePostRace` and goes to
-  Results via `f_post_retire_discipline_decision`; the third apparent
-  `0x610CB0` caller is a message handler in `StateNetOnlineConnMonitor`.
-  Verify the full history effects of retirement and restart, and the values
-  for special disciplines, before adding the port's lifetime lap count.
+  The offline retirement decision (`f_post_retire_discipline_decision`) is
+  outside the post-race subtree, but its Results destinations are inside it.
+  [I] DRIG commits `Trial::state.completed_laps()` once per segment on
+  entering the post-race screens, including retirement. Pause Restart
+  discards the attempt, whereas Results Restart retains the saved count.
+  The first Pro Touge leg switches grids directly, so it records the outgoing
+  trial before reset. A timed finish alone contributes no laps. Verify
+  native save deltas after accepted circuit and point-to-point completions;
+  retirement with no completed laps does not settle those cases.
 - **Event History (slot 7)**: the installed English `fact_event_results_*` strings show
   **Event History**, `[VALUE] entered` and `[VALUE] finished`. [D] `StateCurrentEventStart`
   update (`0x59E470`) calls the entered writer (`0x5E94A0`) for a fresh own-team event.

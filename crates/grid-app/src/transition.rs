@@ -183,6 +183,11 @@ impl Fade {
         self.leaving.is_some()
     }
 
+    /// Ignore input while the opening screen is still completely obscured.
+    pub(crate) fn accepts_menu_input(&self) -> bool {
+        self.start.is_none() && !self.leaving() && self.alpha() < 1.
+    }
+
     /// Where a running fade out leads (`None` while not leaving).
     pub fn next(&self) -> Option<Next> {
         self.leaving
@@ -433,9 +438,14 @@ fn advance(
     // A supervised screen clears after its window shows (handoff_ready).
     let shown = fade.frames > SHOW_FRAME + 1;
     match fade.start {
-        Some(Start::Race) if shown && warmup.is_none_or(|w| w.ready()) => {
+        Some(Start::Race) if shown && warmup.as_deref().is_none_or(|w| w.ready()) => {
             fade.start = None;
             fade.fade_to_clear(Speed::Normal, "race_start");
+        }
+        Some(Start::Screen) if warmup.as_deref().is_some_and(|w| w.covers_menu()) => {
+            // The loading row sits above the warm-up cover. Start the
+            // reveal only when the player can see the menu behind it.
+            fade.loading = true;
         }
         Some(Start::Screen) if shown => {
             fade.start = None;
@@ -1203,6 +1213,30 @@ mod tests {
         // Slow at both ends (the Bezier controls at 1/3 and 2/3 of the span).
         assert!(alpha(FADE_FRAMES * 0.1) < 0.05);
         assert!(alpha(FADE_FRAMES * 0.9) > 0.95);
+    }
+
+    #[test]
+    fn a_covered_garage_shows_loading_and_cannot_accept_a_blind_selection() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<crate::pipeline_warmup::Warmup>()
+            .insert_resource(Fade::black(Some(Start::Screen)))
+            .add_systems(Update, advance);
+        for _ in 0..SHOW_FRAME + 3 {
+            app.update();
+        }
+        let held = app.world().resource::<Fade>();
+        assert!(held.loading && held.is_black() && !held.accepts_menu_input());
+        // The cover has gone; even the first frame of the reveal is black.
+        app.world_mut().remove_resource::<crate::pipeline_warmup::Warmup>();
+        app.update();
+        let first = app.world().resource::<Fade>();
+        assert!(!first.loading && !first.accepts_menu_input());
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(250));
+        app.update();
+        assert!(app.world().resource::<Fade>().accepts_menu_input());
+        app.world_mut().resource_mut::<Fade>().leave(Next::Close, Speed::Quick, "test");
+        assert!(!app.world().resource::<Fade>().accepts_menu_input());
     }
 
     #[test]

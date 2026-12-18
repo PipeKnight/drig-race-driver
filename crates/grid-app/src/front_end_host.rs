@@ -406,6 +406,10 @@ mod host {
         /// Back arm is the only reader; L11).
         #[cfg(not(target_os = "android"))]
         home: Screen,
+        /// The child menu and any races it launches outlive the parent app.
+        /// Restore its link, not an index into a potentially rebuilt button list.
+        #[cfg(not(target_os = "android"))]
+        parent_link: Option<String>,
         race_return: Screen,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
@@ -615,6 +619,8 @@ mod host {
             dir,
             #[cfg(not(target_os = "android"))]
             home,
+            #[cfg(not(target_os = "android"))]
+            parent_link: None,
             race_return: first,
             shown: None,
             building: Vec::new(),
@@ -880,7 +886,13 @@ mod host {
                     self.start_career_race(true);
                 }
                 #[cfg(not(target_os = "android"))]
-                (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => self.start(Screen::Menu),
+                (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => {
+                    self.parent_link = shown.app.world()
+                        .get_resource::<crate::garage_menu::Menu>()
+                        .and_then(|menu| menu.selected_link(1))
+                        .map(str::to_owned);
+                    self.start(Screen::Menu);
+                }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Menu, 0) if self.home == Screen::Career => self.start(Screen::Career),
                 (Screen::Race, event_menu::BACK_TO_MENU | crate::career_screen::CAREER_SAVE_EXIT | crate::career_screen::CAREER_RETIRE_EVENT) => {
@@ -981,6 +993,13 @@ mod host {
             crate::route_cloth_live::attach(&mut app, &mut self.cloth_wind);
             app.cleanup();
             let inner_world = app.world_mut();
+            #[cfg(not(target_os = "android"))]
+            if screen == Screen::Career
+                && let Some(link) = self.parent_link.take()
+                && let Some(mut menu) = inner_world.get_resource_mut::<crate::garage_menu::Menu>()
+            {
+                menu.select_link(1, &link);
+            }
             if let Some(holder) = inner_world.get::<RawHandleWrapperHolder>(inner) {
                 *holder.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle.clone());
             }

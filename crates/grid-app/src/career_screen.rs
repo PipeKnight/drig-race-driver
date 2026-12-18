@@ -4371,7 +4371,7 @@ fn update(
     // a new version (the main menu is the player start's first screen), the
     // daily check and the question once per run over the main menu.
     crate::update::tick(updates.as_deref(), time.elapsed_secs());
-    if *done || fade.leaving() {
+    if *done || !fade.accepts_menu_input() {
         keys.clear();
         return;
     }

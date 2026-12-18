@@ -233,6 +233,12 @@ impl Warmup {
         self.phase == Phase::Done
     }
 
+    /// A static panel above the cover can already take input. The garage's
+    /// world-space buttons, like the rest of the scene, are still hidden.
+    pub(crate) fn covers_menu(&self) -> bool {
+        !self.show_menu && !self.ready()
+    }
+
     /// Every ornament level is drawn (`ornament_lod::select`).
     pub fn showing_all(&self) -> bool {
         matches!(self.phase, Phase::Plain | Phase::Dither)
@@ -899,6 +905,7 @@ mod tests {
             app.world_mut().run_schedule(PostUpdate);
             let state = app.world().resource::<Warmup>();
             assert!(!state.ready());
+            assert_eq!(state.covers_menu(), !show_menu);
             assert_eq!(app.world().get::<GlobalZIndex>(state.cover.unwrap()).unwrap().0, expected_layer);
         }
     }
