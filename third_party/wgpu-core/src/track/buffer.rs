@@ -329,6 +329,16 @@ impl BufferTracker {
         self.metadata.set_size(size);
     }
 
+    /// DRIG patch (row 452): empties a compute pass intermediate tracker for
+    /// reuse. The states of non-members are never read (inserting a buffer
+    /// that is not a member writes both its start and end state), so `start`
+    /// and `end` keep their length and contents; only the members' resources
+    /// are dropped.
+    pub(crate) fn clear_for_reuse(&mut self) {
+        self.metadata.clear();
+        self.temp.clear();
+    }
+
     /// Extend the vectors to let the given index be valid.
     fn allow_index(&mut self, index: usize) {
         if index >= self.start.len() {

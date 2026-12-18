@@ -6410,6 +6410,36 @@ GPU pass medians (`GRID_GPU_PASSES=1`, 2000 ticks) and exclusive timing (gpu loc
   5.4–28 k of 2.07 M pixels, inside the spread of the off/off and on/on pairs. The matched crops
   (`crop5-off-vs-on-1515.png`) show no visible difference.
 
+### Row 452: compute passes reuse pooled intermediate trackers (F1576) [V]
+
+- **Cause [O].** A line-tables profile on Milan and Donington at 1080p (`local/row452/prof-*`)
+  puts about a fifth of `CommandEncoder::finish` in the compute pass intermediate `Tracker`.
+  Upstream wgpu-core builds a fresh tracker for every compute pass, sizes its buffer vectors to
+  the device's highest buffer index (`BufferTracker::set_size`, 8–10 % of `finish`) and drops
+  them at the end of the pass (10–14 %).
+- **Fix [V].** The device keeps a pool of buffer and texture trackers (DRIG patch, see
+  third_party/README.md). A compute pass takes one and returns it once its barriers are recorded.
+  `clear_for_reuse` drops only the members' resources, the pending transitions and the complex
+  texture states. `GRID_WGPU_COMPUTE_TRACKER_POOL=0` restores upstream.
+- **Not cut [O].** The texture usage scope refill that row 452 named does not show in the samples
+  after row 448. `triage_submissions` (7.5–9 % of `render_system`) still drops each finished
+  command buffer's own trackers: row 480.
+
+A/B with one exe (36557a48d9dd): `GRID_WGPU_COMPUTE_TRACKER_POOL=0` (off) against the default (on),
+exclusive timing (gpu lock `-Exclusive`), two runs per cell in ABBA order (`local/row452`, `q39.py`):
+
+| | FPS off → on | render_ms | r_submit | gpu_ms |
+|---|---|---|---|---|
+| Milan 1080p | 46.7 → 47.3 | 20.86 → 20.63 | 8.58 → 8.35 | 10.31 → 10.20 |
+| Milan 1440p | 46.8 → 47.5 | 20.63 → 20.52 | 8.65 → 8.38 | 15.04 → 15.09 |
+| Shibuya 1080p | 58.9 → 59.7 | 16.41 → 16.09 | 6.85 → 6.70 | 7.37 → 7.38 |
+| Shibuya 1440p | 59.7 → 60.2 | 16.11 → 15.89 | 6.92 → 6.81 | 10.72 → 10.69 |
+| Donington 1080p | 61.0 → 61.3 | 15.74 → 15.65 | 6.19 → 6.13 | 7.53 → 7.53 |
+| Donington 1440p | 63.6 → 64.8 | 15.17 → 15.05 | 5.95 → 5.90 | 11.27 → 11.15 |
+
+In every cell, render-thread time falls by 0.09–0.32 ms and FPS rises. Tick-matched shots show no
+difference beyond the run-to-run noise (CPU bookkeeping only).
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one

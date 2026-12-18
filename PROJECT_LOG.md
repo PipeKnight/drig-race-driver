@@ -202,6 +202,11 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1580](log/F1580.md) | 2026-12-17 | Refresh the README gallery, DLAA and DLSS comparisons and 1440p timings |
+| [F1579](log/F1579.md) | 2026-12-17 | Measure 1440p frame lows, correct DLSS glass motion and package the Windows runtime |
+| [F1578](log/F1578.md) | 2026-12-17 | Keep aerials out of DLSS history and publish the cinematic camera before visibility |
+| [F1577](log/F1577.md) | 2026-12-18 | Choose DLAA automatically on supported desktop GPUs |
+| [F1576](log/F1576.md) | 2026-12-18 | Row 452: compute passes reuse pooled intermediate trackers |
 | [F1575](log/F1575.md) | 2026-12-18 | Vehicle step layers share one copy; collect_set reuses its stack |
 | [F1574](log/F1574.md) | 2026-12-17 | Row 446: lamp backing replay scissored to the cover spans |
 | [F1573](log/F1573.md) | 2026-12-18 | Car reflections: scenery far face every frame and composed near faces (row 440) |
@@ -257,11 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1523](log/F1523.md) | 2026-12-14 | Separate road exposure changes from animated facade timing |
 | [F1522](log/F1522.md) | 2026-12-15 | Separate lamp exposure from marking and body error |
 | [F1521](log/F1521.md) | 2026-12-10 | Restore source lighting on ordinary emissive scenery |
-| [F1520](log/F1520.md) | 2026-12-10 | Qualify live planar reflection inputs and recover vehicle screen AO fading |
-| [F1519](log/F1519.md) | 2026-12-16 | Pair road markings and restore planar mip levels |
-| [F1518](log/F1518.md) | 2026-12-16 | Measure two sample city lighting and isolate disc bloom |
-| [F1517](log/F1517.md) | 2026-12-14 | Measure signed vehicle AO sampling and isolate road marking attenuation |
-| [F1516](log/F1516.md) | 2026-12-15 | Measure shared lighting on matched wet and night frames |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

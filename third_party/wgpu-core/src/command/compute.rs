@@ -559,7 +559,9 @@ pub(super) fn encode_compute_pass(
 
         immediates: Vec::new(),
 
-        intermediate_trackers: Tracker::new(
+        // DRIG patch (row 452): pooled buffer and texture trackers.
+        intermediate_trackers: Tracker::new_compute_pass(
+            &device.compute_pass_trackers,
             device.ordered_buffer_usages,
             device.ordered_texture_usages,
         ),
@@ -779,6 +781,7 @@ pub(super) fn encode_compute_pass(
         &intermediate_trackers,
         parent_state.snatch_guard,
     );
+    intermediate_trackers.recycle_compute_pass(&device.compute_pass_trackers); // DRIG patch (row 452)
     // Close the command encoder, and swap it with the previous.
     parent_state
         .raw_encoder
