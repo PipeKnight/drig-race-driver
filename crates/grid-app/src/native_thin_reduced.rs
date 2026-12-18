@@ -29,14 +29,13 @@ struct Reduced {
     view: Entity,
     extent: UVec2,
     depth: TextureView,
-    viewport_uniform: Buffer,
     reduce: CachedRenderPipelineId,
     compose: CachedRenderPipelineId,
     draws: SortedRenderPhase<Transparent3d>,
 }
 
 #[derive(Resource, Default)]
-struct Colour(Option<(UVec2, TextureView)>);
+struct Colour(Option<(UVec2, TextureView, Buffer)>);
 
 pub(crate) fn install(app: &mut App) {
     app.sub_app_mut(RenderApp)
@@ -91,9 +90,7 @@ fn plan(
     if groups.is_empty() {
         return None;
     }
-    let ordinary_frame = ordinary_reduced.filter(|frame| frame.viewport == extent)?;
-    let ordinary_depth = ordinary_frame.depth.clone();
-    let viewport_uniform = ordinary_frame.viewport_uniform.clone();
+    let ordinary_depth = ordinary_reduced?.depth.clone();
     let registry = world.get_resource::<DrawFunctions<Transparent3d>>()?.read();
     let ordinary = registry.get_id::<DrawMaterial>()?;
     let special = registry.get_id::<bindings::DrawThinSmoke>()?;
@@ -156,7 +153,6 @@ fn plan(
             view: companion,
             extent,
             depth,
-            viewport_uniform,
             reduce,
             compose,
             draws: ordered,
@@ -193,7 +189,7 @@ pub(crate) fn shade(
     {
         return false;
     }
-    let Some((extent, colour)) = &colour.0 else {
+    let Some((extent, colour, viewport)) = &colour.0 else {
         return false;
     };
     if *extent != state.extent {
@@ -213,14 +209,14 @@ pub(crate) fn shade(
         &cache.get_bind_group_layout(&resources.reduce_layouts[1]),
         &BindGroupEntries::with_indices((
             (0, depth.view()),
-            (3, state.viewport_uniform.as_entire_buffer_binding()),
+            (3, viewport.as_entire_buffer_binding()),
         )),
     );
     let join = device.create_bind_group(
         "thin coverage smoke composition",
         &cache.get_bind_group_layout(&resources.compose_layouts[1]),
         &BindGroupEntries::sequential((
-            depth.view(), colour, &state.depth, state.viewport_uniform.as_entire_buffer_binding(),
+            depth.view(), colour, &state.depth, viewport.as_entire_buffer_binding(),
         )),
     );
     {
@@ -291,7 +287,7 @@ fn resize_colour(world: &mut World, extent: UVec2) {
         .resource::<Colour>()
         .0
         .as_ref()
-        .is_some_and(|(current, _)| *current == extent)
+        .is_some_and(|(current, _, _)| *current == extent)
     {
         return;
     }
@@ -312,5 +308,8 @@ fn resize_colour(world: &mut World, extent: UVec2) {
             view_formats: &[],
         })
         .create_view(&TextureViewDescriptor::default());
-    world.resource_mut::<Colour>().0 = Some((extent, colour));
+    // The main smoke viewport may be smaller under DLSS. Reduce and
+    // composite the companion's private depth at its own output extent.
+    let viewport = super::viewport_uniform(device, extent);
+    world.resource_mut::<Colour>().0 = Some((extent, colour, viewport));
 }

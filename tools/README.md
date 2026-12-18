@@ -599,6 +599,7 @@ description is the first header found. Rows with a single file are validators wi
 | deck_estimate | Steam Deck estimate analysis: per-configuration table of a tools/deck_estimate.ps1 run and its Deck scaling. | [deck_estimate.py](deck_estimate.py) | [STEAM_DECK_ESTIMATE](../docs/STEAM_DECK_ESTIMATE.md) |
 | deck_estimate | Steam Deck estimate: runs the phone bench's race on CPU/GPU stand-ins of this PC and scales it to the Deck (docs/STEAM_DECK_ESTIMATE.md). | [deck_estimate.ps1](deck_estimate.ps1) | [STEAM_DECK_ESTIMATE](../docs/STEAM_DECK_ESTIMATE.md) |
 | dep_affected | Workspace crates a dependency change can affect (F994 item 2), for tools/prepush.ps1. | [dep_affected.py](dep_affected.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
+| desktop_dlaa | Validate the private Windows DLSS SDK, runtime and licence for player and developer builds. | [desktop_dlaa.ps1](desktop_dlaa.ps1) |  |
 | diagnose_headlight_points | Report source headlight point selection from saved per-model data (CPU only). | [diagnose_headlight_points.py](diagnose_headlight_points.py) | [TRACK_ENVIRONMENT](../docs/TRACK_ENVIRONMENT.md) |
 | disk_audit | Disk audit: which agent (Claude, Codex), project or shared data uses the disk, and what grew. | [disk_audit.py](disk_audit.py) | [DISK_USAGE](../docs/DISK_USAGE.md) |
 | drift_soak | Headless Drift Battle soak on every Drift Battle layout: score and AI-quality summary. | [drift_soak.py](drift_soak.py) | [DISCIPLINES](../docs/DISCIPLINES.md) |

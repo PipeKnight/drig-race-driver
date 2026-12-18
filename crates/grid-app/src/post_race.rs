@@ -824,7 +824,13 @@ pub fn update(
     result_path: Option<Res<crate::career_screen::ResultPath>>,
     race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
+    cine: Option<Res<crate::cine::Cine>>,
 ) {
+    // A staged crash must run to the end of its shot. The terminal-damage
+    // fade, automatic replay and wreck menu would obscure or pause it.
+    if cine.as_ref().is_some_and(|c| c.staged()) {
+        return;
+    }
     // A replay owns the input; its exit returns here. Nothing more after
     // leaving (the fade to black runs).
     if replay.as_ref().is_some_and(|r| r.owns_input()) || leave.leaving() {

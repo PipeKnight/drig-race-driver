@@ -19,7 +19,7 @@ Steps, each skippable:
   prototype  tools\update_prototype.ps1 (source driving + app tests, release build;
              target\release\grid-app.exe, local\playtest\current-build.json).      -NoPrototype
   player     tools\package_desktop.ps1 -OutDir local\release\<time>\player: the player build
-             (--no-default-features, target\player\release\grid-app.exe) beside the developer
+             (--no-default-features --features dlaa unless -WithoutPlayerDlss, target\player\release\grid-app.exe) beside the developer
              prototype, with its notices, zip and SHA256SUMS for checking; never the published
              local\release\vVERSION folder (backlog row 132).                   -NoPlayer
   gate       tools\build_gate.ps1 after building grid-soak (18-24 min); off unless -Gate.
@@ -61,8 +61,9 @@ scripts. Exit code 0 when every step that ran passed.
 #>
 param(
     [switch]$DryRun,
-    # Explicit private SDK/headers/libclang/license JSON; desktop only, default remains ordinary.
+    # Explicit private SDK/headers/libclang/license JSON; the prototype remains opt-in.
     [string]$DesktopDlaaConfig,
+    [switch]$WithoutPlayerDlss,
     [switch]$NoMerge,
     [switch]$NoPrototype,
     [switch]$NoPlayer,
@@ -243,7 +244,8 @@ $playerLine = 'not built (-NoPlayer)'
 if (-not $NoPlayer) {
     Step 'player' {
         $log = Join-Path $releaseDir 'package_desktop.log'
-        $code = Invoke-Script $log (Join-Path $root 'tools\package_desktop.ps1') "-OutDir `"$releaseDir\player`""
+        $playerArgs = if ($WithoutPlayerDlss) { ' -WithoutDlss' } else { $desktopArguments }
+        $code = Invoke-Script $log (Join-Path $root 'tools\package_desktop.ps1') ("-OutDir `"$releaseDir\player`"" + $playerArgs)
         $verdict = Get-Content -LiteralPath $log | Where-Object { $_ -match '^package=' } | Select-Object -Last 1
         if ($code -ne 0) { throw "release: player build failed ($verdict); see $log" }
         $sha = if ($verdict -match 'sha256=([0-9a-f]{64})') { $Matches[1] } else { '?' }

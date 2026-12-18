@@ -3,8 +3,8 @@
 Source of the Windows and Android sections of the release notes. Nothing packages this
 file: the release publishes the program itself, `DRIG-vVERSION-windows-x86_64.exe`,
 with `DRIG-vVERSION-LICENSES.txt` and `SHA256SUMS.txt` (tools/package_desktop.ps1,
-docs/SETTINGS.md section 6), plus `DRIG-vVERSION-windows-x86_64.zip` for RecompLauncher
-(the same exe with `recomplauncher.json` and the licence notices, docs/RECOMPLAUNCHER.md)
+docs/SETTINGS.md section 6), plus `DRIG-vVERSION-windows-x86_64.zip` for Windows and RecompLauncher
+(the same exe, NVIDIA runtime, licence notices and `recomplauncher.json`)
 and `DRIG-vVERSION-android-arm64.apk` (section "Android").
 
 DRIG is an independent, open-source engine for Race Driver: GRID (2008),
@@ -16,9 +16,12 @@ GRID for Windows from Steam or GOG. On Android, copy that installation to your p
 ## Start
 
 1. Install GRID (2008) on this computer.
-2. Put the DRIG exe in a folder you can write to, for example a new folder on
-   your desktop. DRIG-data is created next to it on the first start.
-3. Start the exe. The menu opens.
+2. Extract the whole Windows ZIP to a writable folder. Keep `nvngx_dlss.dll`
+   beside the exe for DLAA and DLSS on compatible RTX cards. The standalone
+   exe also runs without the DLL. DRIG-data is created on first start.
+3. Start the exe. Video → Anti-aliasing defaults to Auto. Races use DLAA on
+   supported RTX cards with the runtime and SMAA otherwise. You can also
+   select SMAA, DLAA or a DLSS preset yourself.
 
 You can check the download against SHA256SUMS.txt, for example with
 `Get-FileHash DRIG-vVERSION-windows-x86_64.exe` in PowerShell.

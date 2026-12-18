@@ -8,7 +8,7 @@ Initial source audit at cb6651c8. Bevy 0.19.1, wgpu/Naga 29.0.4, dlss_wgpu 4.0.0
 | Main camera and ground cover | Baseline DLAA uses HDR, single-sample color and depth/motion prepasses. Ground-cover material chooses alpha compatibility with the camera MSAA setting. | Share the single-sample admission rule with Quality. Resolve missing SDK/adapter support before `Startup` so fallback selects the SMAA attachments and compatible materials. |
 | Type2 Swig | Runs after reconstruction. Scene sampling uses output-space pixels, while `extra` refers to the prepass motion image and its valid part is the input viewport. | Remap output pixel centers to the current motion viewport. Keep authored blur length and signed vector scaling in output coordinates. Type2 stationary/no-blur and equal-size sampling keep their previous policies. |
 | Automatic smoke and ground-skid transaction | Stock world draws use the active viewport. The special smoke replay requires view, color and depth to agree with the physical size. Its reduced-resolution companion also sizes its lists by physical extent. Several optional skid replay paths have explicit equal-size admission. | The shared Automatic compositor tracks physical storage and active pixels separately for Full and Reduced. The reduced depth clamp and upsample stop at the edge of the usable viewport. Unsupported or unprepared layouts retain ordinary rendering. Strict diagnostics stay on their original contracts. |
-| G444 thin geometry, near pane motion and background | The late compositors compare output-size coverage and sample IDs directly to depth, color and history pixels from the raster input. Their overrides, companion assets and material pipelines are admitted only under `DlaaView` and equal dimensions. | Quality uses ordinary geometry and the ordinary glazing path for these passes. The native corrections continue to require 1:1. Validate moving antenna, rear lettering, transparency and smoke on reduced input. Adapt a pass only when its input and output ownership can be re-established. |
+| G444 thin geometry, near pane motion and background | The first Quality build restricted all three passes to DLAA. Thin geometry can use its own unjittered scene depth at output resolution. Pane motion belongs to the input rectangle inside output-sized textures. | Render eligible opaque aerials at output size and composite them after reconstruction. Supply the nearest pane's motion before reconstruction. Keep the background correction specific to DLAA. |
 | Screen-space transmission | The main 3D transmission pass resolves the camera viewport with `MainPassResolutionOverride` for every draw range, including the path that copies the scene behind glass. The backing textures use physical-target storage. The early transmission sky delegate and encoded lamp/Day masks have their own extent checks. | Glass geometry and its backing read must use the active internal rectangle before reconstruction. Exercise both reduced Quality and equal-resolution DLAA, including trackside glass. |
 | UI and secondary views | DLSS is inserted only on `ViewerCamera`. Menu rendering, UI composition, mirrors, probes and shadows are separate owners. | Keep output pixel density and verify HUD using an actual full-size capture. |
 
@@ -24,7 +24,7 @@ The first Windows/Vulkan build on RTX 4070 requested NGX MaxQuality and dispatch
 
 ## Additional Super Resolution presets
 
-The candidate adds command-line selections for the three additional fixed presets. The SDK
+DRIG supports four fixed Super Resolution presets. The SDK
 chooses the optimal input extent for the requested output and preset.
 
 | Preset | Command-line value for --aa |
@@ -35,8 +35,43 @@ chooses the optimal input extent for the requested output and preset.
 | Ultra Performance | dlss-ultra-performance |
 
 All four presets use the same camera setup, reduced-viewport smoke, transparency and
-Type2 paths and the same SMAA fallback. Only DLAA enables the equal-size optical and
-thin-geometry companions.
+Type2 paths and the same SMAA fallback. Only DLAA enables the 1:1 background correction.
+
+### Antenna coverage
+
+A roof antenna can move by several pixels per frame across the road. In the
+first DLSS captures, earlier positions remained visible beside the current
+one. The renderer had kept the antenna in the jittered input because its
+separate coverage pass required equal input and output sizes.
+
+DLAA and all four DLSS modes now use the same path for eligible opaque
+`/Aerials` meshes. The main view still uses the SDK's input resolution.
+A separate unjittered camera draws the scene depth and antenna at output
+resolution with four samples per pixel. When that view is ready, the
+renderer removes the antenna from the main draw and prepass and blends
+the visible samples into the reconstructed image. The separate smoke
+pass uses its own output-sized viewport. If the coverage pass is unavailable,
+the main view keeps the geometry. A change of path resets temporal history.
+
+### Moving glass lettering
+
+The Lacetti's rear window carries the REMUS lettering and fine heater lines.
+When DLSS used the motion of the scenery behind the glass, the edges of the
+letters broke up in motion. The previous pane pass required a DLAA camera
+and equal input and output sizes, so it skipped all four upscaling presets.
+
+DLAA and DLSS now copy scene motion, find the nearest visible pane and write
+its motion into the private copy using the same input viewport as the
+jittered prepass. The backing textures still match the physical output.
+The vectors are already normalized. Reconstruction reads the copy and the
+original scene depth. Other passes keep the original motion. Cameras sharing
+a pane still use the ordinary material when the alternate filter is unsafe.
+
+In matched 1440p and 4K Quality captures, compare frames 4, 40, 52, 69, 83
+and 90. The letters stay together as the car turns. All four DLSS modes
+and DLAA reported pane motion and antenna composition at both resolutions.
+
+### Preset checks
 
 The additional presets dispatched in five same-tick motion fixtures on RTX 4070,
 Vulkan driver 621.47 and SDK 310.5.3. On 1920×1080 output, Quality, Balanced,
@@ -60,32 +95,73 @@ ghosting or transparency ordering errors in turns, smoke and camera cuts. Keep t
 missing-runtime raster control for each preset. Record the actual window output
 extent before attributing an FPS result to 4K.
 
+### 4K motion comparison at Redgate
+
+The [README clips](../README.md#dlaa-and-dlss-in-motion) use Enhanced graphics
+with the pane motion fix (executable SHA256 prefix `57a23bf58ed2`). The Chevrolet Lacetti follows recorded
+inputs on Donington route 0 in chase_close with one opponent. All 730 logged
+player poses match across SMAA, DLAA and the four DLSS modes. Each run saved
+111 frames at 3840×2160. The input sizes in descending order were 3840×2160
+for DLAA, then 2560×1440, 2227×1253, 1920×1080 and 1280×720 for DLSS.
+All five NVIDIA modes recorded GPU time in the Super Resolution pass,
+successful antenna composition and pane motion.
+
+The cinematic capture uses `GRID_CINE` with the game camera, a speed of 1 and
+a window of ticks 465–695 at 30 fps. The loops show frames 45–88 at 15 fps.
+The top crop starts at (1640, 774) and measures 418×472 pixels. The road crop
+starts at (2570, 1570) and measures 418×180 pixels. The crops are at source
+resolution before WebP encoding. Both loops use the same SMAA frames on the left.
+Before the correction, frames 46, 59, 73 and 82 showed multiple antenna
+positions in Quality. The new captures show a single antenna in each of
+those frames across all four presets. The fixed capture clock provides no
+information about real-time performance.
+
 ### RTX 4070 at 2560×1440
 
-The 2026-12-13 re-run used release `feda4c95f66f`, Vulkan driver 621.47 and
-SDK 310.5.3. All 48 windowed runs presented at 2560×1440 with VSync and frame
-pacing off. The output sizes and final simulated poses matched within each
-scenario. FPS is total frames divided by time across two mirrored repeats,
-after removing the first two driving intervals and pairing the remaining
-focused one-second intervals by simulation tick. The largest repeat spread
-for any mode on any scenario was 1.77%.
+On 17 December 2026 we tested the release renderer with the antenna correction
+from `43518338b` (executable SHA256 prefix `97ae21554958`) on an Intel Core
+i7-12700 and GeForce RTX 4070 with 32 GB of system RAM, Windows 11 Pro build
+26320, Vulkan driver 621.47 and DLSS SDK 310.5.3. The app presented at
+2560×1440 with the Enhanced profile, VSync and frame pacing off, and no
+frame capture. Each scenario ran once in table order and once in reverse
+order. The final pose and velocity matched across all 12 runs of each
+scenario. Each cell gives average FPS with the 1% low in parentheses.
 
 | Scenario | SMAA | DLAA | Quality | Balanced | Performance | Ultra Performance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington, two turns | 58.49 | 77.65 | 97.75 | 98.56 | 98.26 | 98.54 |
-| Detroit, fence and smoke | 74.64 | 105.66 | 127.78 | 128.98 | 128.20 | 129.74 |
-| Shibuya, damaged BMW and smoke | 34.76 | 75.12 | 88.54 | 88.24 | 89.01 | 88.66 |
-| Shibuya, Type2 and smoke | 36.61 | 74.60 | 87.98 | 88.64 | 89.00 | 88.62 |
+| Donington Park, two turns | 68.45<br>(44.41 1% low) | 75.40<br>(55.83 1% low) | 79.33<br>(57.80 1% low) | 82.78<br>(59.57 1% low) | 83.44<br>(60.66 1% low) | 84.46<br>(63.00 1% low) |
+| Detroit, fence and smoke | 64.20<br>(50.24 1% low) | 106.89<br>(64.93 1% low) | 117.12<br>(83.21 1% low) | 117.47<br>(77.73 1% low) | 118.56<br>(68.68 1% low) | 118.77<br>(80.90 1% low) |
+| Shibuya, BMW and smoke | 64.50<br>(44.30 1% low) | 81.43<br>(51.00 1% low) | 88.76<br>(61.19 1% low) | 88.34<br>(61.26 1% low) | 88.52<br>(54.74 1% low) | 87.46<br>(55.44 1% low) |
+| Shibuya, same run with shutter 0.05 | 64.18<br>(46.36 1% low) | 81.50<br>(49.25 1% low) | 88.44<br>(55.08 1% low) | 88.65<br>(61.26 1% low) | 89.01<br>(54.09 1% low) | 88.38<br>(48.05 1% low) |
 
-NGX reported 1707×960 for Quality, 1485×835 for Balanced, 1280×720 for
-Performance and 853×480 for Ultra Performance. SMAA and DLAA rendered at
-2560×1440. Quality improved FPS by 17.87–25.89% over DLAA and 67.12–154.70%
-over the actual Enhanced SMAA path. The other presets were within 1.53% of
-Quality on all four scenarios. These measurements establish the measured
-throughput on this build and machine. Isolating the limiting stage requires a
-separate per-pass timing run. The same run stores per-window P99 values and
-worst frame time, with 26, 9, 12 and 12 paired intervals in table order.
-Raw window logs and the timing receipt are indexed in the preset log.
+SMAA and DLAA rendered at 2560×1440. NGX reported 1707×960 for Quality,
+1485×835 for Balanced, 1280×720 for Performance and 853×480 for Ultra
+Performance. Both Shibuya scenarios used the damaged BMW, smoke and Type2.
+The first used the default blur settings. The second explicitly requested
+`--grade track --motion-shutter 0.05`.
+
+The app logged `present_frame` for every frame with `GRID_PRESENT_TRACE=1`.
+We dropped the first two driving intervals and intervals where the window
+lost focus. Within each scenario we intersected the remaining tick ranges
+across all 12 runs. Each mode pools the frames ending in those ticks from
+both runs. The table covers 60,388 frames in total. In the first Shibuya test, the
+window height changed to 1369 pixels on run 8. We kept the first seven
+valid runs and used runs 8–12 of the repeat at the requested size.
+
+* Average FPS is 1,000 divided by the mean frame time in milliseconds.
+* For 1% low, sort the same frame times from longest to shortest, keep the
+  first 1% (round the count up) and use the same formula on that subset.
+  These are application frame intervals measured by Bevy's real-time
+  clock. They include tracing overhead and do not measure display latency.
+
+The runs used ticks 129–1760, 113–688, 113–864 and 129–864 respectively.
+The largest gap between repeats (higher value divided by lower value,
+minus one) was 5.06% for average FPS and 38.78% for 1% low. With two runs
+per cell, small differences in lows are inconclusive. The benchmark predates
+the reduced-resolution glazing fix.
+See the [capture and timing log](../log/new-keep-aerials-out-of-dlss-history-a1c1.md)
+for the run records. The [earlier measurements](../log/new-refresh-the-readme-gallery-dlaa-0f08.md)
+predate the antenna correction and used one-second aggregates.
 
 ## Initial diagnostic results
 
@@ -128,9 +204,8 @@ test. It is not a memory-soak result.
 Use the full scene pairs and the native-pixel Donington vehicle crop in
 `local/graphics/dlss-quality01/paired-final/`. The ordinary renderer with DLSS
 Quality enabled can lose subtle tread, far-fence, and road texture details
-relative to equal-size DLAA. The 1:1-only optical and current thin-geometry
-paths remain scoped to DLAA. Other GPUs and
-backends, 4K motion, manual resize/replay and direct model comparisons
+relative to equal-size DLAA. At the time of this test, only DLAA used the separate
+thin-geometry path. Other GPUs and backends, manual resize/replay and direct model comparisons
 such as K versus M remain open.
 
 ## Pre-upscale lighting and coverage checks
