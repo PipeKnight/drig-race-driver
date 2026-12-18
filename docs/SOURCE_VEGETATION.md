@@ -358,3 +358,12 @@ ramp; check the same instance across time before changing CPU, GPU or shadow
 presentation. Evidence: `local/handoff/wind60/{first,spread}/audit.json`,
 `decl.txt`, `append.txt`, `ctor.txt`, `placement.txt`. Spread counts include
 only draws with a retained upload in the same contiguous trace window.
+
+Fixture screen: 60 of 92 layouts with placements, attributes and progress
+data have a sampled point with an `_x0` facing or mesh foliage placement
+inside 0.75 d0, ahead by over 0.25 d0 and within a forward cone (cosine
+above 0.55). This uses the placement translation, a 1.3 m eye above each
+progress point and the local path tangent, **not** measured camera or LOD
+state. Milan route 0 has a facing birch candidate at sample 1 and San
+Francisco route 0 a mesh palm at sample 1. Check actual draw eligibility,
+tree quality and the uploaded weight before inferring movement.

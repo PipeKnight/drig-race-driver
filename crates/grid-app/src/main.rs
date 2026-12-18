@@ -219,6 +219,7 @@ mod race_hud;
 mod race_osd;
 mod drift_osd;
 mod render_scale;
+mod aa_probe;
 #[cfg(target_os = "macos")]
 mod spatial;
 mod refresh_pace;

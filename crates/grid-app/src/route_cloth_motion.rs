@@ -78,13 +78,15 @@ impl Clock {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Link {
     pub(crate) vertices: [usize; 2],
     pub(crate) rest_length: f32,
     pub(crate) limit_extension: bool,
 }
 
-/// An authenticated, immutable placement. Pin targets and lengths are in world units.
+/// Targets and lengths in metres, in the same frame as the particles.
+#[derive(Clone)]
 pub(crate) struct Shape {
     pub(crate) pins: Vec<Option<Vec3>>,
     pub(crate) triangles: Vec<[usize; 3]>,

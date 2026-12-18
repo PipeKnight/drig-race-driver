@@ -204,6 +204,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1594](log/F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
+| [F1593](log/F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
 | [F1592](log/F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
 | [F1591](log/F1591.md) | 2026-12-18 | Check the desktop Race Day cycle from Main in one window |
 | [F1590](log/F1590.md) | 2026-12-18 | Locate unlit grandstand rows separately from roadside spectators |
@@ -262,8 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1537](log/F1537.md) | 2026-12-17 | Gate record for F1536: AI rules port and the edge loss classifier, pushed as 141e7f53a |
 | [F1536](log/F1536.md) | 2026-12-13 | AI rules port: choreographer inputs, retire side, drift rules |
 | [F1535](log/F1535.md) | 2026-12-17 | Verify Jarama cloth buffer pairs and normal timing at presentation |
-| [F1534](log/F1534.md) | 2026-12-15 | Test device observation alone at the Jarama transition |
-| [F1533](log/F1533.md) | 2026-12-15 | Match Jarama race confirmation timing without the observer |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

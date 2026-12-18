@@ -25,7 +25,7 @@ pub(super) struct Placement {
 
 pub(super) struct Prepared {
     bank: near::flag_bank::Prepared,
-    rods: near::flag_rod::Rods,
+    pub(super) rods: near::flag_rod::Rods,
     local_rod: Vec<[Vec<Transform>; 4]>,
     pub(super) rows: Vec<Placement>,
 }
@@ -228,6 +228,9 @@ impl Prepared {
         let ordinal = group.clips[phase];
         Some(Presented {
             body: placement.body,
+            // Idle resolves to the common single-frame spectator pose. Its
+            // resting hand is not a flag action and can be behind the body.
+            on_duty: choice.phase != flag_phase::Phase::Idle,
             mesh: installed.meshes.get(&ordinal)?.get(choice.sample)?,
             material: installed.materials.get(placement.group)?,
             hand: *self
@@ -258,14 +261,19 @@ impl Prepared {
                 NotShadowCaster,
             ))
             .id();
-        let rod = commands
-            .spawn(self.rods.child(&installed.rods, pose.role, body, pose.hand))
-            .id();
+        let mut rod = commands.spawn(self.rods.child(&installed.rods, pose.role, body, pose.hand));
+        if !pose.on_duty {
+            rod.insert(Visibility::Hidden);
+        }
+        if let (Some(panels), Some(materials)) = (&self.rods.panels, &installed.rods.panels) {
+            panels.attach(materials, pose.role, pose.body, &mut rod);
+        }
+        let rod = rod.id();
         println!(
             "crowd_flag_visible group={} role={:?} tick={tick} clip={}",
             pose.group, pose.role, pose.clip
         );
-        Live { body, rod }
+        Live { body, rod, on_duty: pose.on_duty }
     }
 }
 
@@ -278,6 +286,7 @@ pub(super) struct Installed {
 
 pub(super) struct Presented<'a> {
     body: Transform,
+    on_duty: bool,
     pub(super) mesh: &'a Handle<Mesh>,
     material: &'a Handle<CrowdMaterial>,
     pub(super) hand: Transform,
@@ -289,4 +298,18 @@ pub(super) struct Presented<'a> {
 pub(super) struct Live {
     pub(super) body: Entity,
     pub(super) rod: Entity,
+    on_duty: bool,
+}
+
+impl Live {
+    pub(super) fn set_duty(&mut self, commands: &mut Commands, pose: &Presented<'_>) {
+        if self.on_duty != pose.on_duty {
+            self.on_duty = pose.on_duty;
+            commands.entity(self.rod).insert(if self.on_duty {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        }
+    }
 }

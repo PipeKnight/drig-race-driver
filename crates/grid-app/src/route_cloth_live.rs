@@ -13,6 +13,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// The active scene field is shared with hand-held cloth even on routes
+/// without stationary flag actors.
+#[derive(Resource)]
+pub(crate) struct ActiveWind(pub(crate) Arc<wind::Field>);
+
 pub(crate) fn inspection_enabled() -> bool {
     crate::dev::var("GRID_ROUTE_CLOTH_LIVE").as_deref() == Ok("on")
 }
@@ -209,6 +214,7 @@ fn activate(world: &mut World) {
             return;
         }
     };
+    world.insert_resource(ActiveWind(field.clone()));
     crate::scenery_ripple::activate(world, &field, fixed_view_delta);
     if !world.contains_resource::<Prepared>() {
         println!("cloth_live event=activate generation={generation} actors=0 garage={garage}");

@@ -13,7 +13,9 @@ use std::{
 };
 
 pub(crate) mod colour;
+mod panel;
 mod prepared;
+pub(crate) use panel::{Panel, panel};
 pub(crate) use prepared::Prepared;
 use prepared::{Bounds, Placed, Rest};
 
@@ -54,6 +56,70 @@ fn field<'a>(row: &binxml::Element<'a>, name: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("cloth row {} lacks {name}", row.name).into())
 }
 
+fn read_shape<'a>(
+    elements: &[binxml::Element<'a>],
+    template: &binxml::Element<'a>,
+) -> Result<Shape<'a>> {
+    let rows = |name| -> Result<&[binxml::Element<'_>]> {
+        let section = elements[template.children.clone()]
+            .iter()
+            .find(|row| row.name == name)
+            .ok_or_else(|| format!("cloth section {name} absent"))?;
+        Ok(&elements[section.children.clone()])
+    };
+    let link_rows = rows("CLOTHLINKS")?;
+    let links = link_rows
+        .iter()
+        .map(|r| -> Result<[usize; 2]> {
+            Ok([field(r, "vert0")?.parse()?, field(r, "vert1")?.parse()?])
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let uv = rows("CLOTHRENDERQUADVERTICES")?
+        .iter()
+        .map(|r| -> Result<[[f32; 2]; 2]> {
+            Ok([
+                [field(r, "u0")?.parse()?, field(r, "v0")?.parse()?],
+                [field(r, "u1")?.parse()?, field(r, "v1")?.parse()?],
+            ])
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let quads = rows("CLOTHRENDERQUADS")?
+        .iter()
+        .map(|r| -> Result<[usize; 4]> {
+            let mut corners = [0; 4];
+            let mut ends = [0; 4];
+            for (i, key) in ["link0", "link1", "link2", "link3"].into_iter().enumerate() {
+                let signed: i32 = field(r, key)?.parse()?;
+                let Some(index) = signed.unsigned_abs().checked_sub(1) else {
+                    return Err("cloth quad link zero".into());
+                };
+                let &[a, b] = links
+                    .get(index as usize)
+                    .ok_or("cloth quad link out of bounds")?;
+                [corners[i], ends[i]] = if signed < 0 { [b, a] } else { [a, b] };
+            }
+            if (0..4).any(|i| ends[i] != corners[(i + 1) % 4] || corners[i] >= uv.len()) {
+                return Err("invalid cloth quad boundary".into());
+            }
+            Ok(corners)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let rest = Rest::read(
+        template,
+        elements,
+        link_rows,
+        &links,
+        uv.len(),
+        quads.len(),
+    );
+    Ok(Shape {
+        uv,
+        quads,
+        links,
+        rest,
+    })
+}
+
 fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape<'_>>> {
     let doc = binxml::read(bytes)?;
     let root = doc
@@ -68,68 +134,8 @@ fn shapes(bytes: &[u8]) -> Result<BTreeMap<&str, Shape<'_>>> {
             .get(id.children.start)
             .filter(|row| row.name == "CLOTHTEMPLATE")
             .ok_or("cloth template absent")?;
-        let rows = |name| -> Result<&[binxml::Element<'_>]> {
-            let section = doc.elements[template.children.clone()]
-                .iter()
-                .find(|row| row.name == name)
-                .ok_or_else(|| format!("cloth section {name} absent"))?;
-            Ok(&doc.elements[section.children.clone()])
-        };
-        let link_rows = rows("CLOTHLINKS")?;
-        let links = link_rows
-            .iter()
-            .map(|r| -> Result<[usize; 2]> {
-                Ok([field(r, "vert0")?.parse()?, field(r, "vert1")?.parse()?])
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let uv = rows("CLOTHRENDERQUADVERTICES")?
-            .iter()
-            .map(|r| -> Result<[[f32; 2]; 2]> {
-                Ok([
-                    [field(r, "u0")?.parse()?, field(r, "v0")?.parse()?],
-                    [field(r, "u1")?.parse()?, field(r, "v1")?.parse()?],
-                ])
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let quads = rows("CLOTHRENDERQUADS")?
-            .iter()
-            .map(|r| -> Result<[usize; 4]> {
-                let mut corners = [0; 4];
-                let mut ends = [0; 4];
-                for (i, key) in ["link0", "link1", "link2", "link3"].into_iter().enumerate() {
-                    let signed: i32 = field(r, key)?.parse()?;
-                    let Some(index) = signed.unsigned_abs().checked_sub(1) else {
-                        return Err("cloth quad link zero".into());
-                    };
-                    let &[a, b] = links
-                        .get(index as usize)
-                        .ok_or("cloth quad link out of bounds")?;
-                    [corners[i], ends[i]] = if signed < 0 { [b, a] } else { [a, b] };
-                }
-                if (0..4).any(|i| ends[i] != corners[(i + 1) % 4] || corners[i] >= uv.len()) {
-                    return Err("invalid cloth quad boundary".into());
-                }
-                Ok(corners)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let rest = Rest::read(
-            template,
-            &doc.elements,
-            link_rows,
-            &links,
-            uv.len(),
-            quads.len(),
-        );
         if out
-            .insert(
-                field(id, "ID")?,
-                Shape {
-                    uv,
-                    quads,
-                    links,
-                    rest,
-                },
-            )
+            .insert(field(id, "ID")?, read_shape(&doc.elements, template)?)
             .is_some()
         {
             return Err("duplicate cloth template ID".into());

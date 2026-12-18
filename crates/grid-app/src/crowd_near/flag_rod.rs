@@ -11,6 +11,9 @@ use bevy::{
 use grid_formats::{binxml, material, mesh, pssg, scene, texture};
 use grid_tools::crowd_flags::Role;
 
+#[path = "flag_cloth.rs"]
+pub(in crate::crowd_billboards) mod cloth;
+
 const PIVOT: &str = "RH_Prop_Helper";
 const MATRIX_ERROR: f32 = 1e-4;
 
@@ -32,9 +35,13 @@ struct Attachment {
 pub(in crate::crowd_billboards) struct Rods {
     geometry: Vec<Geometry>,
     attachment: [Attachment; 3],
+    pub(in crate::crowd_billboards) panels: Option<cloth::Panels>,
 }
 
-pub(in crate::crowd_billboards) struct Draws(Vec<(Handle<Mesh>, Handle<StandardMaterial>)>);
+pub(in crate::crowd_billboards) struct Draws {
+    rods: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    pub(in crate::crowd_billboards) panels: Option<cloth::Materials>,
+}
 
 fn attr<'a>(element: &binxml::Element<'a>, name: &str) -> AnyResult<&'a str> {
     let mut values = element.attributes.iter().filter(|(key, _)| *key == name);
@@ -105,7 +112,11 @@ fn child_transform(rod_to_pivot: Mat4, hand: [f32; 16]) -> AnyResult<Transform> 
 }
 
 impl Rods {
-    pub(in crate::crowd_billboards) fn read(model: &[u8], metadata: &[u8]) -> AnyResult<Self> {
+    pub(in crate::crowd_billboards) fn read(
+        model: &[u8],
+        metadata: &[u8],
+        template: Option<&[u8]>,
+    ) -> AnyResult<Self> {
         let metadata = binxml::read(metadata)?;
         let root = metadata
             .elements
@@ -223,12 +234,18 @@ impl Rods {
                 pin_to_pivot: [pin("attachpoint1")?, pin("attachpoint2")?],
             });
         }
+        let panels = template.and_then(|bytes| {
+            cloth::Panels::read(&tree, &metadata, records, &attachments, bytes)
+                .inspect_err(|error| eprintln!("crowd hand flag preparation: {error}"))
+                .ok()
+        });
         let attachment = attachments
             .try_into()
             .map_err(|_| "missing prepared role attachment")?;
         Ok(Self {
             geometry: geometries,
             attachment,
+            panels,
         })
     }
 
@@ -276,7 +293,12 @@ impl Rods {
                 }),
             ));
         }
-        Ok(Draws(draws))
+        let panels = self.panels.as_ref().filter(|_| settings.options.cloth).and_then(|bank| {
+            bank.install(settings, images, materials)
+                .inspect_err(|error| eprintln!("crowd hand flag textures: {error}"))
+                .ok()
+        });
+        Ok(Draws { rods: draws, panels })
     }
 
     /// The body and attachment use the same admitted actor and posed sample.
@@ -287,7 +309,7 @@ impl Rods {
         body: Entity,
         transform: Transform,
     ) -> impl Bundle + 'static {
-        let (mesh, material) = &draws.0[self.attachment(role).geometry];
+        let (mesh, material) = &draws.rods[self.attachment(role).geometry];
         (
             Name::new("crowd/source-flag-rod"),
             Mesh3d(mesh.clone()),
