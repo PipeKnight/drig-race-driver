@@ -6581,4 +6581,55 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   The heaviest 300-frame window of `drive_present` fell from 0.71 / 0.64 to 0.47 / 0.46 ms
   (Milan) and from 0.51 / 0.69 to 0.40 / 0.40 ms (Le Mans). Mean `main_ms` stays inside the
   run-to-run spread. Lands under the CPU-ms rule. The player's dents still write whole
-  meshes (row 480).
+  meshes (row 481).
+
+### Crowd selection skips far cells (F1586)
+
+- FPS half B, item 3. `crowd_billboards::standing::select` walked every regular crowd row each
+  frame (about 22.9k in Milan, 18.7k at Le Mans) to choose mesh candidates and card fades, 0.30–0.65
+  ms per frame in the earlier section timing.
+- `Prepared` now keeps each cell's run of regular rows with the box of their positions
+  (`standing::runs`) and the cards of a frame in which every run is out of range. Each rounded
+  step of `standing_lod::distance` is monotonic, so when the nearest point of a cell's box is at or
+  beyond `standing_lod::RANGE` every row in it is no mesh candidate and its card is `Some(0)`:
+  `select` copies those cards and walks only the near cells. A run with a position that is not
+  finite is never skipped. `GRID_CROWD_SKIP_FAR=0` walks every row as before; `check` walks both
+  ways and prints `crowd_skip_far_check frames= different=` every 300 frames.
+- Identity: `a_skipped_box_holds_only_rows_out_of_range` (pseudo-random eyes and boxes around the
+  range boundary) and `runs_split_at_cells_and_bound_their_rows`; in game, the check runs below
+  printed `different=0` (Milan 2400 frames, Le Mans 2100).
+
+### Ornament selection skips quiet parts (F1587)
+
+- FPS half B, item 4. `ornament_lod::select` wrote every part's visibility, layers and range each
+  frame (13,907 parts in Milan, 24,382 at Le Mans; 0.19–0.46 ms) although only about 0–100
+  instances change their fade in a frame.
+- A part's writes depend only on its instance's fade, the warm-up state and its own components.
+  `select` now writes a part only when one of them changed since its last run: the instance's fade
+  stepped (`Lods::faded`), the warm-up started or ended (`Lods::warming`), it is the first run, or
+  a system (this one's deferred inserts and removals included) added, changed or removed the
+  part's `OrnamentLevel`, `Visibility`, `RenderLayers` or `VisibilityRange`.
+  `GRID_ORNAMENT_SKIP=0` writes every part as before; `check` writes every part and prints
+  `ornament_skip_check frames= quiet_parts= wrong=`, the parts a skip would have left wrong.
+- Identity: `a_quiet_part_follows_changes_from_other_systems`; in game, `wrong=0` over 32.8M
+  quiet parts (Milan) and 50.9M (Le Mans).
+
+### Crowd and ornament A/B (one names exe)
+
+Both switches in one names exe (base: both `0`, new: both on; order base, new, new, base, then a
+`check` run; 1080p windowed, Enhanced, no vsync, `GRID_SERIES_SEED=1001`, `-Gpu -Exclusive`).
+`GRID_MAIN_SYSTEMS` mean ms per frame of the driving windows:
+
+| track | system | base | new |
+|---|---|---|---|
+| Milan | `crowd_billboards` | 1.231 / 1.229 | 1.014 / 1.016 |
+| Milan | `ornament_lod` | 0.476 / 0.491 | 0.446 / 0.447 |
+| Le Mans | `crowd_billboards` | 0.817 / 0.734 | 0.558 / 0.542 |
+| Le Mans | `ornament_lod` | 0.824 / 0.887 | 0.841 / 0.762 |
+
+The crowd skip saves about 0.21–0.23 ms per frame on both tracks. The ornament skip saves
+0.04 ms in Milan (both pairs agree) and 0.05 ms at Le Mans, inside that track's spread. Mean
+`main_ms` moves −0.07 (Milan) and +0.19 ms (Le Mans), inside the run-to-run spread (Le Mans base
+11.0 / 12.3). Both land under the CPU-ms rule. What remains: the crowd cards are rebuilt on the
+CPU every frame while the camera moves (row 483), and `ornament_lod` still costs 0.45–0.8 ms
+(row 484).

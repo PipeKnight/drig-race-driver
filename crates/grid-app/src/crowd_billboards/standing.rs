@@ -1,7 +1,74 @@
 //! Select regular meshes and their independent cards from the same camera.
 
-use super::{NearModels, Prepared, Projection, Transform, Vec3, standing_lod};
+use super::{NearModels, Prepared, Projection, Row, Transform, Vec3, standing_lod};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+/// The regular rows of one cell (a run of `Prepared::regular_rows`, which is
+/// sorted by cell) and the box of their positions.
+pub(super) struct Run {
+    start: usize,
+    end: usize,
+    min: Vec3,
+    max: Vec3,
+}
+
+/// Splits the regular rows into their cells' runs and returns them with the
+/// cards of a frame in which every run is out of range: `Some(0)` for a
+/// regular row, `None` for any other row.
+pub(super) fn runs(rows: &[Row], regular: &[usize]) -> (Vec<Run>, Vec<Option<u8>>) {
+    let mut runs: Vec<Run> = Vec::new();
+    let mut far = vec![None; rows.len()];
+    for (at, &actor) in regular.iter().enumerate() {
+        let row = &rows[actor];
+        far[actor] = Some(0);
+        let open = runs.last().is_some_and(|run| rows[regular[run.start]].cell == row.cell);
+        if !open {
+            runs.push(Run { start: at, end: at, min: Vec3::INFINITY, max: Vec3::NEG_INFINITY });
+        }
+        let run = runs.last_mut().expect("run pushed");
+        run.end = at + 1;
+        if row.position.is_finite() {
+            run.min = run.min.min(row.position);
+            run.max = run.max.max(row.position);
+        } else {
+            // A run with a position that is not finite is never skipped.
+            run.min = Vec3::NEG_INFINITY;
+            run.max = Vec3::INFINITY;
+        }
+    }
+    (runs, far)
+}
+
+/// `GRID_CROWD_SKIP_FAR`: `0` walks every regular row as before
+/// (F1586); `check` walks both ways and counts frames
+/// whose results differ.
+#[derive(Clone, Copy, PartialEq)]
+enum SkipFar {
+    Off,
+    On,
+    Check,
+}
+
+fn skip_far() -> SkipFar {
+    static MODE: OnceLock<SkipFar> = OnceLock::new();
+    *MODE.get_or_init(|| match crate::dev::var("GRID_CROWD_SKIP_FAR").as_deref() {
+        Ok("0") => SkipFar::Off,
+        Ok("check") => SkipFar::Check,
+        _ => SkipFar::On,
+    })
+}
+
+/// Whether no position in the box `[min, max]` is nearer to `eye` than
+/// `standing_lod::RANGE`. Each rounded step of `standing_lod::distance` is
+/// monotonic, so a row inside the box is at least as far as the box's
+/// nearest point: it is no mesh candidate and its card is `Some(0)` either
+/// way (`far_fade` is 0, and so is `coverage.card`).
+fn out_of_range(eye: Vec3, min: Vec3, max: Vec3, scale: f32) -> bool {
+    let nearest = eye.clamp(min, max);
+    let distance = standing_lod::distance((eye - nearest).to_array(), scale);
+    distance.is_nan() || distance >= standing_lod::RANGE
+}
 
 #[derive(Default)]
 pub(super) struct Visibility {
@@ -16,6 +83,42 @@ pub(super) fn select(
     projection: &Projection,
     speed: f32,
 ) -> Visibility {
+    match skip_far() {
+        SkipFar::Off => walk(source, models, view, projection, speed, false),
+        SkipFar::On => walk(source, models, view, projection, speed, true),
+        SkipFar::Check => {
+            let every = walk(source, models, view, projection, speed, false);
+            let skipped = walk(source, models, view, projection, speed, true);
+            check(every.meshes == skipped.meshes && every.cards == skipped.cards);
+            skipped
+        }
+    }
+}
+
+fn check(same: bool) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static DIFFERENT: AtomicU64 = AtomicU64::new(0);
+    if !same {
+        DIFFERENT.fetch_add(1, Ordering::Relaxed);
+    }
+    let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    if frames.is_multiple_of(300) {
+        println!(
+            "crowd_skip_far_check frames={frames} different={}",
+            DIFFERENT.load(Ordering::Relaxed)
+        );
+    }
+}
+
+fn walk(
+    source: &Prepared,
+    models: &NearModels,
+    view: &Transform,
+    projection: &Projection,
+    speed: f32,
+    skip: bool,
+) -> Visibility {
     let Projection::Perspective(lens) = projection else { return Visibility::default() };
     let Some(scale) = standing_lod::distance_scale(lens.fov) else { return Visibility::default() };
     let eye = view.translation;
@@ -26,12 +129,15 @@ pub(super) fn select(
     let half_width = half_height * lens.aspect_ratio;
     let planes = [forward, forward * half_width + right, forward * half_width - right,
                   forward * half_height + up, forward * half_height - up];
-    let mut result = Visibility { meshes: BTreeMap::new(), cards: vec![None; source.rows.len()] };
+    let cards = if skip { source.far_cards.clone() } else { vec![None; source.rows.len()] };
+    let mut result = Visibility { meshes: BTreeMap::new(), cards };
     let mut candidates = Vec::new();
     let mut coverages = Vec::new();
     let mut cell = None;
     let mut cell_in_range = false;
-    for &actor in &source.regular_rows {
+    let near_runs = source.regular_runs.iter()
+        .filter(|run| !(skip && out_of_range(eye, run.min, run.max, scale)));
+    for &actor in near_runs.flat_map(|run| &source.regular_rows[run.start..run.end]) {
         let row = &source.rows[actor];
         let profile = source.actors[row.material].as_ref().and_then(|model| model.standing.as_ref())
             .expect("regular row has authored profile");
@@ -72,4 +178,71 @@ pub(super) fn select(
         result.cards[actor] = Some(coverage.card(false));
     });
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(position: Vec3, cell: u32) -> Row {
+        Row {
+            position,
+            orientation: [0.; 2],
+            opaque: 0.,
+            cell,
+            source: [0; 2],
+            material: 0,
+            has_camera: false,
+            sun_visibility: 1.,
+            standing_appearance: 0,
+            standing_scale: None,
+        }
+    }
+
+    #[test]
+    fn runs_split_at_cells_and_bound_their_rows() {
+        let rows = vec![
+            row(Vec3::new(1., 0., 0.), 0),
+            row(Vec3::new(9., 9., 9.), 5),
+            row(Vec3::new(-2., 3., 4.), 0),
+            row(Vec3::new(f32::NAN, 0., 0.), 2),
+            row(Vec3::new(5., 1., 1.), 2),
+        ];
+        let regular = [0, 2, 3, 4];
+        let (runs, far) = runs(&rows, &regular);
+        assert_eq!(far, vec![Some(0), None, Some(0), Some(0), Some(0)]);
+        assert_eq!(runs.iter().map(|run| (run.start, run.end)).collect::<Vec<_>>(), [(0, 2), (2, 4)]);
+        assert_eq!((runs[0].min, runs[0].max), (Vec3::new(-2., 0., 0.), Vec3::new(1., 3., 4.)));
+        assert_eq!((runs[1].min, runs[1].max), (Vec3::NEG_INFINITY, Vec3::INFINITY));
+    }
+
+    #[test]
+    fn a_skipped_box_holds_only_rows_out_of_range() {
+        // Pseudo-random eyes and boxes around the range boundary: whenever
+        // the box is out of range, so is every corner and inner point.
+        let mut state = 0x9E37_79B9_u32;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state as f32 / u32::MAX as f32) * 600. - 300.
+        };
+        let scale = standing_lod::distance_scale(1.0).expect("scale");
+        let mut skipped = 0;
+        for _ in 0..20_000 {
+            let eye = Vec3::new(next(), next() * 0.1, next());
+            let a = Vec3::new(next(), next() * 0.1, next());
+            let b = a + Vec3::new(next().abs() * 0.1, 3., next().abs() * 0.1);
+            let points = [a, b, Vec3::new(a.x, b.y, a.z), Vec3::new(b.x, a.y, b.z), (a + b) * 0.5];
+            if out_of_range(eye, a, b, scale) {
+                skipped += 1;
+                for point in points {
+                    let distance = standing_lod::distance((point - eye).to_array(), scale);
+                    assert!(!(distance < standing_lod::RANGE));
+                    assert_eq!((standing_lod::far_fade(distance) * 255.) as u8, 0);
+                }
+            }
+        }
+        assert!(skipped > 1000);
+    }
 }

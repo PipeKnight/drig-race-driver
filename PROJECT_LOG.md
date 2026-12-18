@@ -202,6 +202,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
+| [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
 | [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
 | [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
 | [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
@@ -260,8 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](log/F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
 | [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
-| [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
-| [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

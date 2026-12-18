@@ -320,6 +320,10 @@ pub struct Lods {
     shown: Vec<u8>,
     /// Per instance: the fade between the drawn levels.
     fades: Vec<Fade>,
+    /// Per instance: whether this frame's step changed its fade.
+    faded: Vec<bool>,
+    /// The warm-up state of the last `select`; `None` before the first.
+    warming: Option<bool>,
     /// The camera position of the last frame (cut detection).
     eye: Option<Vec3>,
 }
@@ -569,6 +573,8 @@ impl Lods {
         Self {
             shown: vec![NONE; levels.instances.len()],
             fades: vec![Fade::NONE; levels.instances.len()],
+            faded: vec![true; levels.instances.len()],
+            warming: None,
             eye: None,
             types: levels.types,
             instances: levels.instances,
@@ -654,17 +660,55 @@ pub fn level(kind: &Type, v: f32) -> u8 {
         .unwrap_or(NONE)
 }
 
-#[allow(clippy::type_complexity)]
+/// `GRID_ORNAMENT_SKIP`: `0` writes every part each frame as before
+/// (F1587); `check` writes every part and counts the
+/// parts a skip would have left wrong.
+#[derive(Clone, Copy, PartialEq)]
+enum Skip {
+    Off,
+    On,
+    Check,
+}
+
+fn skip_mode() -> Skip {
+    static MODE: std::sync::OnceLock<Skip> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match crate::dev::var("GRID_ORNAMENT_SKIP").as_deref() {
+        Ok("0") => Skip::Off,
+        Ok("check") => Skip::Check,
+        _ => Skip::On,
+    })
+}
+
+fn check_skip(frame: u64, quiet: u64, wrong: u64) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static QUIET: AtomicU64 = AtomicU64::new(0);
+    static WRONG: AtomicU64 = AtomicU64::new(0);
+    let quiet = QUIET.fetch_add(quiet, Ordering::Relaxed) + quiet;
+    let wrong = WRONG.fetch_add(wrong, Ordering::Relaxed) + wrong;
+    if frame.is_multiple_of(300) {
+        println!("ornament_skip_check frames={frame} quiet_parts={quiet} wrong={wrong}");
+    }
+}
+
+/// Selects each instance's level and fade, then writes the parts. A part's
+/// writes depend only on its instance's fade, the warm-up state and its own
+/// components, so a part is written only when one of them changed since the
+/// last `select` (F1587): its fade stepped, the
+/// warm-up started or ended, or a system (this one's deferred inserts and
+/// removals included) added, changed or removed one of its components.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn select(
     mut lods: ResMut<Lods>,
     camera: Query<(&GlobalTransform, &Projection), With<crate::ViewerCamera>>,
     mut parts: Query<(
         Entity,
-        &OrnamentLevel,
+        Ref<OrnamentLevel>,
         &mut Visibility,
         Option<&mut RenderLayers>,
         Option<&mut VisibilityRange>,
     )>,
+    mut removed_ranges: RemovedComponents<VisibilityRange>,
+    mut removed_layers: RemovedComponents<RenderLayers>,
     mut commands: Commands,
     time: Option<Res<Time>>,
     mut frame: Local<u64>,
@@ -681,7 +725,8 @@ pub(crate) fn select(
     let step = time.map_or(0., |t| t.delta_secs()) / FADE_SECONDS;
     *frame += 1;
     let trace = trace_enabled().then(|| projection.get_clip_from_view() * view.to_matrix().inverse());
-    for ((instance, shown), fade) in lods.instances.iter().zip(&mut lods.shown).zip(&mut lods.fades) {
+    let instances = lods.instances.iter().zip(&mut lods.shown).zip(&mut lods.fades).zip(&mut lods.faded);
+    for (((instance, shown), fade), faded) in instances {
         let kind = &lods.types[instance.kind as usize];
         let v = metric(instance.min, instance.max, eye, k, kind.distances[2]);
         let new = level(kind, v);
@@ -692,63 +737,113 @@ pub(crate) fn select(
             trace_change(*frame, instance, kind, *shown, new, eye, lens.fov, clip_from_world);
         }
         *shown = new;
+        let before = *fade;
         fade.advance(new, step, cut);
+        *faded = *fade != before;
     }
     let caster = RenderLayers::layer(0);
     let shadow_only = crate::car_batch::shadow_layer();
     // Pipeline warm-up (behind a cover): every level is drawn and casts; the
     // warm-up owns the ranges meanwhile.
     let warming = warm.is_some_and(|w| w.showing_all());
-    for (entity, part, mut visibility, layers, range) in &mut parts {
-        if warming {
-            visibility.set_if_neq(Visibility::Inherited);
-            if let Some(mut layers) = layers
-                && layers.clone().without(crate::car_reflections::LAYER) != caster
-            {
-                *layers = caster.clone();
-            }
+    let mode = skip_mode();
+    let all = mode == Skip::Off || lods.warming != Some(warming);
+    lods.warming = Some(warming);
+    let removed: std::collections::HashSet<Entity> =
+        removed_ranges.read().chain(removed_layers.read()).collect();
+    let (mut quiet_parts, mut wrong) = (0, 0);
+    for (entity, part, mut visibility, mut layers, mut range) in &mut parts {
+        let quiet = !all
+            && !lods.faded[part.instance as usize]
+            && !part.is_changed()
+            && !visibility.is_changed()
+            && !layers.as_ref().is_some_and(|layers| layers.is_changed())
+            && !range.as_ref().is_some_and(|range| range.is_changed())
+            && !removed.contains(&entity);
+        if quiet && mode == Skip::On {
             continue;
         }
-        let fade = lods.fades[part.instance as usize];
-        let colour = fade.draw(part.level);
-        // The shadow level is drawn inside D, by the camera only while it is
-        // a colour level; otherwise it fades with the instance's presence.
-        let shadow_level = layers.is_some();
-        let drawn = if shadow_level { colour.or(fade.presence()) } else { colour };
-        visibility.set_if_neq(if drawn.is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if let Some(mut layers) = layers {
-            let want = if colour.is_some() { &caster } else { &shadow_only };
-            if layers.clone().without(crate::car_reflections::LAYER) != *want {
-                *layers = want.clone();
-            }
+        let wrote = write_part(
+            entity, &part, lods, warming, &caster, &shadow_only,
+            &mut visibility, layers.as_mut(), range.as_mut(), &mut commands,
+        );
+        quiet_parts += u64::from(quiet);
+        wrong += u64::from(quiet && wrote);
+    }
+    if mode == Skip::Check {
+        check_skip(*frame, quiet_parts, wrong);
+    }
+}
+
+/// Writes one part's visibility, layers and range; returns whether anything
+/// was written or queued.
+#[allow(clippy::too_many_arguments)]
+fn write_part(
+    entity: Entity,
+    part: &OrnamentLevel,
+    lods: &Lods,
+    warming: bool,
+    caster: &RenderLayers,
+    shadow_only: &RenderLayers,
+    visibility: &mut Mut<Visibility>,
+    layers: Option<&mut Mut<RenderLayers>>,
+    range: Option<&mut Mut<VisibilityRange>>,
+    commands: &mut Commands,
+) -> bool {
+    let mut wrote = false;
+    if warming {
+        wrote |= visibility.set_if_neq(Visibility::Inherited);
+        if let Some(layers) = layers
+            && layers.clone().without(crate::car_reflections::LAYER) != *caster
+        {
+            **layers = caster.clone();
+            wrote = true;
         }
-        // Bevy's light visibility check applies ranges as well: at a
-        // fade-out's last step the range excludes every distance, so a
-        // shadow-level part fading out as a colour level left every cascade
-        // until its fade ended, and its shadow was missing for that frame
-        // (row 115, F743/F745: buildings and trees flashed brighter as the car
-        // approached). Bevy's shadow pass takes no dither, so the shadow level
-        // stops one step short; the camera sees 1/16 of it for that frame.
-        let drawn = drawn.map(|(appearing, step)| {
-            (appearing, if shadow_level && !appearing { step.min(STEPS as u8 - 1) } else { step })
-        });
-        match (range, drawn) {
-            (Some(mut range), Some((appearing, step))) if appearing || step > 0 => {
-                range.set_if_neq(fade_range(appearing, step));
-            }
-            (None, Some((appearing, step))) if appearing || step > 0 => {
-                commands.entity(entity).insert(fade_range(appearing, step));
-            }
-            (Some(_), _) => {
-                commands.entity(entity).remove::<VisibilityRange>();
-            }
-            (None, _) => {}
+        return wrote;
+    }
+    let fade = lods.fades[part.instance as usize];
+    let colour = fade.draw(part.level);
+    // The shadow level is drawn inside D, by the camera only while it is
+    // a colour level; otherwise it fades with the instance's presence.
+    let shadow_level = layers.is_some();
+    let drawn = if shadow_level { colour.or(fade.presence()) } else { colour };
+    wrote |= visibility.set_if_neq(if drawn.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if let Some(layers) = layers {
+        let want = if colour.is_some() { caster } else { shadow_only };
+        if layers.clone().without(crate::car_reflections::LAYER) != *want {
+            **layers = want.clone();
+            wrote = true;
         }
     }
+    // Bevy's light visibility check applies ranges as well: at a
+    // fade-out's last step the range excludes every distance, so a
+    // shadow-level part fading out as a colour level left every cascade
+    // until its fade ended, and its shadow was missing for that frame
+    // (row 115, F743/F745: buildings and trees flashed brighter as the car
+    // approached). Bevy's shadow pass takes no dither, so the shadow level
+    // stops one step short; the camera sees 1/16 of it for that frame.
+    let drawn = drawn.map(|(appearing, step)| {
+        (appearing, if shadow_level && !appearing { step.min(STEPS as u8 - 1) } else { step })
+    });
+    match (range, drawn) {
+        (Some(range), Some((appearing, step))) if appearing || step > 0 => {
+            wrote |= range.set_if_neq(fade_range(appearing, step));
+        }
+        (None, Some((appearing, step))) if appearing || step > 0 => {
+            commands.entity(entity).insert(fade_range(appearing, step));
+            wrote = true;
+        }
+        (Some(_), _) => {
+            commands.entity(entity).remove::<VisibilityRange>();
+            wrote = true;
+        }
+        (None, _) => {}
+    }
+    wrote
 }
 
 /// `GRID_ORNAMENT_LOD_TRACE=1`: print each on-screen level change (research).
@@ -1005,6 +1100,41 @@ mod tests {
         let _ = app.world_mut().remove_resource::<Lods>();
         app.world_mut().run_schedule(PostUpdate);
         assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Hidden);
+    }
+
+    #[test]
+    fn a_quiet_part_follows_changes_from_other_systems() {
+        // A part whose fade stands still is skipped; another system's write
+        // to it is still answered at the next select, as when every part
+        // was written each frame.
+        let mut app = App::new();
+        install(&mut app);
+        app.world_mut().spawn((
+            crate::ViewerCamera,
+            GlobalTransform::from_translation(Vec3::new(-10., 0.5, 0.5)),
+            Projection::Perspective(PerspectiveProjection {
+                fov: REFERENCE_HALF_FOV * 2., ..default()
+            }),
+        ));
+        let part = app.world_mut().spawn((
+            OrnamentLevel { instance: 0, level: 0 },
+            Visibility::Hidden,
+        )).id();
+        app.insert_resource(Lods::new(Levels {
+            types: vec![building()],
+            instances: vec![Instance { kind: 0, min: Vec3::ZERO, max: Vec3::ONE, authored_id: None }],
+            ..Default::default()
+        }));
+        for _ in 0..3 {
+            app.world_mut().run_schedule(PostUpdate);
+        }
+        assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
+        assert!(!app.world().resource::<Lods>().faded[0]);
+        *app.world_mut().get_mut::<Visibility>(part).unwrap() = Visibility::Hidden;
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(*app.world().get::<Visibility>(part).unwrap(), Visibility::Inherited);
     }
 
     #[test]
