@@ -520,6 +520,94 @@ pub(crate) fn replace(
     streamed
 }
 
+/// [`replace`] for a mesh whose new state differs from the drawn one only
+/// in `positions` and `normals` (a dent projected onto a part whose mesh
+/// already has the source's structure and dent state, body_damage
+/// `Change::Vertices`). The caller guarantees that, and that the drawn
+/// mesh's usage is the one the replacement would have. The two attributes are
+/// swapped in place: neither the rest of the mesh is copied, compared nor
+/// dropped, and the asset, its change event and the runs written over its
+/// GPU buffer are those of [`replace`] with the whole mesh
+/// (F1581). Returns whether it
+/// streamed.
+pub(crate) fn replace_vertices(
+    meshes: &mut Assets<Mesh>,
+    handle: &Handle<Mesh>,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    stream: Option<&MeshStream>,
+    centre: Vec3,
+) -> bool {
+    let streamed = stream.is_some() && meshes.get(handle).is_some_and(crate::frame_split::uploaded);
+    let changed = streamed
+        .then(|| meshes.get(handle).and_then(|old| changed_runs(old, &positions, &normals)))
+        .flatten();
+    if let Some(stream) = stream {
+        stream.mesh_sort_centre(handle.id(), centre);
+    }
+    let edit = |mesh: &mut Mesh| {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    };
+    match (stream, changed) {
+        (Some(stream), Some(runs)) => {
+            let Some(mesh) = meshes.get_mut_untracked(handle) else {
+                return false;
+            };
+            edit(mesh);
+            let stride = VertexLayout::of(mesh).stride;
+            for run in runs {
+                stream.write_at(handle.id(), run.start as u32, stride, |bytes| {
+                    pack_vertices(mesh, run.clone(), bytes);
+                });
+            }
+            true
+        }
+        _ => {
+            if let Some(mut mesh) = meshes.get_mut(handle) {
+                edit(&mut mesh);
+            }
+            false
+        }
+    }
+}
+
+/// The runs [`stream_changed`] writes when only positions and normals
+/// change: chunks of [`RUN`] vertices whose position or normal bytes differ,
+/// neighbours merged. None when `old` lacks either attribute as `Float32x3` of
+/// the same length.
+fn changed_runs(old: &Mesh, positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Option<Vec<Range<usize>>> {
+    use bevy::mesh::VertexAttributeValues::Float32x3;
+    let (Some(Float32x3(p)), Some(Float32x3(n))) =
+        (old.attribute(Mesh::ATTRIBUTE_POSITION), old.attribute(Mesh::ATTRIBUTE_NORMAL))
+    else {
+        return None;
+    };
+    let count = positions.len();
+    if p.len() != count || n.len() != count || normals.len() != count {
+        return None;
+    }
+    // Bits, as stream_changed compares bytes (-0.0 and NaN included).
+    let same = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+        a.iter().zip(b).all(|(x, y)| x.map(f32::to_bits) == y.map(f32::to_bits))
+    };
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    let mut extend = false;
+    for start in (0..count).step_by(RUN) {
+        let range = start..(start + RUN).min(count);
+        if same(&p[range.clone()], &positions[range.clone()]) && same(&n[range.clone()], &normals[range.clone()]) {
+            extend = false;
+        } else {
+            match runs.last_mut() {
+                Some(last) if extend => last.end = range.end,
+                _ => runs.push(range),
+            }
+            extend = true;
+        }
+    }
+    Some(runs)
+}
+
 /// Edits vertices `range` of `handle`'s mesh in place with `edit`, which
 /// must keep the mesh's structure (attributes, vertex count, indices) and
 /// change no vertex outside `range`. When `stream` is given and the mesh is
@@ -825,6 +913,59 @@ mod tests {
         assert_eq!(quiet.queued_mesh_centre(handle.id()), Some(Vec3::Y));
         assert_eq!(meshes.get(&handle).expect("mesh").indices(), mesh(0., true).indices());
         assert!(!replace(&mut meshes, &handle, mesh(0., true), None, Vec3::ONE));
+    }
+
+    #[test]
+    fn replace_vertices_writes_what_replace_of_the_whole_mesh_writes() {
+        let n = 4 * RUN + 10;
+        let mesh = |dent: f32, normal: f32| {
+            let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            let moved = |i: usize| (RUN + 5..RUN + 9).contains(&i) || i == 3 * RUN + 1;
+            let p: Vec<[f32; 3]> = (0..n).map(|i| [i as f32, if moved(i) { dent } else { 0. }, 1.]).collect();
+            let normals: Vec<[f32; 3]> = (0..n).map(|i| [0., 1., if i == 2 * RUN { normal } else { 0. }]).collect();
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, p);
+            m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5f32, 0.25]; n]);
+            m.insert_indices(Indices::U32((0..n as u32 - 1).collect()));
+            m
+        };
+        let parts = |m: &Mesh| {
+            use bevy::mesh::VertexAttributeValues::Float32x3;
+            match (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_NORMAL)) {
+                (Some(Float32x3(p)), Some(Float32x3(n))) => (p.clone(), n.clone()),
+                _ => unreachable!(),
+            }
+        };
+        // Runs 1 and 3 moved, run 2 only in a normal's sign bit (-0.0): bytes
+        // differ, so both ways stream runs 1..4 merged, as one write.
+        for (stream_it, uploaded) in [(true, true), (true, false), (false, true)] {
+            let usage = if uploaded { RenderAssetUsages::default() } else { RenderAssetUsages::MAIN_WORLD };
+            let (mut whole, mut edited) = (Assets::<Mesh>::default(), Assets::<Mesh>::default());
+            let mut start = mesh(0., 0.);
+            start.asset_usage = usage;
+            let (a, b) = (whole.add(start.clone()), edited.add(start));
+            let mut next = mesh(-0.25, -0.);
+            next.asset_usage = usage;
+            let (sa, sb) = (MeshStream::default(), MeshStream::default());
+            let (sa, sb) = if stream_it { (Some(&sa), Some(&sb)) } else { (None, None) };
+            let (p, normals) = parts(&next);
+            let streamed = replace(&mut whole, &a, next, sa, Vec3::ONE);
+            assert_eq!(replace_vertices(&mut edited, &b, p, normals, sb, Vec3::ONE), streamed);
+            assert_eq!(streamed, stream_it && uploaded);
+            if let (Some(sa), Some(sb)) = (sa, sb) {
+                assert_eq!(sb.queued(b.id()), sa.queued(a.id()));
+                assert_eq!(sb.queued_mesh_centre(b.id()), Some(Vec3::ONE));
+                let writes = |s: &MeshStream| s.0.lock().unwrap().meshes.iter().map(|(_, r, at)| (r.clone(), *at)).collect::<Vec<_>>();
+                assert_eq!(writes(sb), writes(sa));
+                if streamed {
+                    let stride = VertexLayout::of(edited.get(&b).unwrap()).stride;
+                    assert_eq!(writes(sb), vec![(0..3 * RUN * stride, Some((RUN as u32, stride)))]);
+                }
+            }
+            let (x, y) = (whole.get(&a).unwrap(), edited.get(&b).unwrap());
+            assert_eq!(x.create_packed_vertex_buffer_data(), y.create_packed_vertex_buffer_data());
+            assert_eq!(x.asset_usage, y.asset_usage);
+        }
     }
 
     #[test]

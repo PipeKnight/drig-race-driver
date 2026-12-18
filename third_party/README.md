@@ -190,6 +190,21 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
     `CommandEncoder::finish` on Milan. With the patch, render-thread submit drops 12.4 → 9.4 ms there
     (37 → 42 FPS at 1080p); `insert` and `remove` keep `owned` and `resources` in step, so the
     cleared scope is the same as upstream's.
+- Compute passes reuse their intermediate trackers (row 452, on by default,
+  `GRID_WGPU_COMPUTE_TRACKER_POOL=0` restores upstream; `GRID_WGPU_FULL_SCOPE_CLEAR=1` also turns it
+  off):
+  - `src/track/mod.rs`: `ComputePassTrackerPool`, `Tracker::new_compute_pass` and
+    `Tracker::recycle_compute_pass`; `src/device/resource.rs`: the device's `compute_pass_trackers`
+    pool; `src/lock/rank.rs`: its lock rank; `src/command/compute.rs`: takes the tracker from the
+    pool and returns it after the pass's barriers are recorded.
+  - `src/track/buffer.rs`, `src/track/texture.rs`: `clear_for_reuse` drops the members' resources,
+    the pending transitions and the complex texture states, and keeps the state vectors, which are
+    overwritten when a non-member is inserted. `src/track/metadata.rs`: `compute_tracker_pool()`
+    reads the switch once.
+  - Why: upstream builds a fresh intermediate tracker for every compute pass and sizes its buffer
+    vectors to the device's highest buffer index, so each pass allocates, zeroes and frees memory in
+    proportion to every buffer the device ever made (about a fifth of `CommandEncoder::finish` on
+    Milan after row 448).
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes

@@ -37,16 +37,18 @@ pub(crate) fn install_drivers_and_cloth(
         app.insert_resource(pending);
         exterior_driver::install(app);
     }
-    let has_moving_cloth = route_cloth.motion.is_some();
-    if let Some(cloth) = route_cloth.motion {
+    let motion = route_cloth.motion.filter(|_| cloth_live);
+    let has_moving_cloth = motion.is_some();
+    if let Some(cloth) = motion {
         app.insert_resource(cloth);
     }
     app.insert_resource(route_cloth.colour_materials);
     if track && !headless && !collision {
         route_cloth_cache::colour::install(app, root, route)?;
-    }
-    if cloth_live && has_moving_cloth && track && !headless && !collision {
-        let inspection = if route_cloth_live::inspection_enabled() && drive && eye.is_some()
+        // Wind belongs to the scene, including worlds without cloth actors.
+        let inspection = if has_moving_cloth
+            && route_cloth_live::inspection_enabled()
+            && drive && eye.is_some()
             && app.world().contains_resource::<Capture>()
         {
             if app.world().contains_resource::<cine::Cine>()

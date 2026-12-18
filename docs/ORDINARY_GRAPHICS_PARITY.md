@@ -112,8 +112,9 @@ for review; measurements always use the original pixel coordinates.
 
 ## Jarama: luma of the yellow flag
 
-- **What differs:** Median luma is 177.999 native versus 114.862 in the
-  port. Shape, fold lighting and silhouette vary. Contrast and
+- **What differs:** Median luma in the fixed mask is 177.999 native,
+  114.862 before the scene-clock change and 121.261 after it. Shape,
+  fold lighting and silhouette vary. Contrast and
   saturation are already within tolerance. The packaged flag moves
   and publishes both sides with solved positions, pre-integration
   normals calculated after attachment updates, and separate authored UVs.
@@ -146,21 +147,25 @@ for review; measurements always use the original pixel coordinates.
   The earlier original uploads also differ substantially despite
   coincident pins. This identifies the actor across runs without
   establishing the registered solver epoch or permitting pose reuse.
-- **Where to continue:** Attribute the current median-band taps to
-  the actual port fragment writers and verify winning geometry,
-  coverage, interpolated signed normal/UV, authored diffuse sampler,
-  and current Day visibility before changing exposure. Observe one
-  verified original PID from world finalisation through the
-  cloth admission/job/solver epoch, both vertex/index buffer pairs
-  and a successful same-device `Present`. Join the activated wind
-  field, consumed scene delta/view, current attachments,
-  pre-step normals and solved positions in that receipt. The WindPlugin
-  receive/finalise/unload slots and scenery conditional clear are known
-  statically; the applicable live order and number of generator draws
-  are open. Restore those lifecycle rules to the common path instead
-  of prescribing a flag pose, per-route generation or an artificial
-  luma multiplier. See
-  [native cloth solver observations](CROWD_ANIMATION_RESEARCH.md#native-cloth-solver-tap).
+- **Temporal control:** Keep the registered pose, lens, scene, lighting,
+  60 Hz delta and 27 × 53 mask fixed. Delay the capture by requesting
+  1, 16, …, 166 frames after the same 240-frame benchmark warm-up.
+  The twelve mask medians span 113.84–176.53 (median 145.10). The number
+  of warm pixels (R − B > 30, a coverage proxy only) spans 789–1,028,
+  compared with 930 in the reference. At normal scale both the extent
+  of the lit fold and the amount of sky in the rectangle change. See
+  [the matched solver inputs](CROWD_ANIMATION_RESEARCH.md#from-cached-geometry-to-changing-fold-light).
+  Retain the original 56/59 score: these frames are neither a new gate
+  nor evidence that a selected later frame matches the reference time.
+- **Where to continue:** A comparison of brightness over motion needs
+  a reference sequence, including the winning face and Day visibility.
+  Compare the same scene history: a direct fixed view skips the garage.
+  [Run 55](CROWD_ANIMATION_RESEARCH.md#jarama-one-process-from-a-fresh-publication-to-the-moving-frame)
+  now joins two moving jobs to two uploads and presentations in one
+  process. [Field age and scene history](CROWD_ANIMATION_RESEARCH.md#field-age-scene-history-and-presentation)
+  explain why an identical camera is insufficient to identify a fold.
+  The registered draw's epoch and the writer of the initial wind reset
+  are still unknown.
 
 ## Validation and evidence
 

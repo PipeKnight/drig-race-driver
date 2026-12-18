@@ -8,6 +8,11 @@ Machine: Intel i7-12700 (8 P-cores + 4 E-cores, 20 logical processors), Windows 
 1.99.0, Bevy 0.19.1, release profile. The PC was shared with other sessions throughout, and
 part of the time the owner was playing a game; see "Measurement noise".
 
+Landing rule (owner, 17 December 2026): a change lands when it saves measured CPU time per
+frame, on any thread, even when the frame rate on this PC does not move (other machines are
+limited elsewhere). Its results must stay identical: bit-identical simulation and the same
+pixels, checked by tests or identity runs, never by eye alone.
+
 ## Summary
 
 - The 12-car race's simulation was single-threaded. Inside the shared-world tick, the per-car
@@ -6410,6 +6415,36 @@ GPU pass medians (`GRID_GPU_PASSES=1`, 2000 ticks) and exclusive timing (gpu loc
   5.4–28 k of 2.07 M pixels, inside the spread of the off/off and on/on pairs. The matched crops
   (`crop5-off-vs-on-1515.png`) show no visible difference.
 
+### Row 452: compute passes reuse pooled intermediate trackers (F1576) [V]
+
+- **Cause [O].** A line-tables profile on Milan and Donington at 1080p (`local/row452/prof-*`)
+  puts about a fifth of `CommandEncoder::finish` in the compute pass intermediate `Tracker`.
+  Upstream wgpu-core builds a fresh tracker for every compute pass, sizes its buffer vectors to
+  the device's highest buffer index (`BufferTracker::set_size`, 8–10 % of `finish`) and drops
+  them at the end of the pass (10–14 %).
+- **Fix [V].** The device keeps a pool of buffer and texture trackers (DRIG patch, see
+  third_party/README.md). A compute pass takes one and returns it once its barriers are recorded.
+  `clear_for_reuse` drops only the members' resources, the pending transitions and the complex
+  texture states. `GRID_WGPU_COMPUTE_TRACKER_POOL=0` restores upstream.
+- **Not cut [O].** The texture usage scope refill that row 452 named does not show in the samples
+  after row 448. `triage_submissions` (7.5–9 % of `render_system`) still drops each finished
+  command buffer's own trackers: row 480.
+
+A/B with one exe (36557a48d9dd): `GRID_WGPU_COMPUTE_TRACKER_POOL=0` (off) against the default (on),
+exclusive timing (gpu lock `-Exclusive`), two runs per cell in ABBA order (`local/row452`, `q39.py`):
+
+| | FPS off → on | render_ms | r_submit | gpu_ms |
+|---|---|---|---|---|
+| Milan 1080p | 46.7 → 47.3 | 20.86 → 20.63 | 8.58 → 8.35 | 10.31 → 10.20 |
+| Milan 1440p | 46.8 → 47.5 | 20.63 → 20.52 | 8.65 → 8.38 | 15.04 → 15.09 |
+| Shibuya 1080p | 58.9 → 59.7 | 16.41 → 16.09 | 6.85 → 6.70 | 7.37 → 7.38 |
+| Shibuya 1440p | 59.7 → 60.2 | 16.11 → 15.89 | 6.92 → 6.81 | 10.72 → 10.69 |
+| Donington 1080p | 61.0 → 61.3 | 15.74 → 15.65 | 6.19 → 6.13 | 7.53 → 7.53 |
+| Donington 1440p | 63.6 → 64.8 | 15.17 → 15.05 | 5.95 → 5.90 | 11.27 → 11.15 |
+
+In every cell, render-thread time falls by 0.09–0.32 ms and FPS rises. Tick-matched shots show no
+difference beyond the run-to-run noise (CPU bookkeeping only).
+
 ### Half B after F1563: which thread limits the frame [O]
 
 The same F1563 runs (`local/mainsys/r-xon-*`, 1080p windowed, Enhanced, no vsync, seed 1001, one
@@ -6515,3 +6550,35 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   tick, `Continuous` 0.31 → 0.29; Le Mans `VehicleStage` 0.49 → 0.48. In game the car jobs run
   in parallel, so the wall-time stages shrink less than the CPU time; `main_ms` moves by −0.18 ms
   on Milan and +0.20 ms on Le Mans, inside the run-to-run spread. Lands under the CPU-ms rule.
+
+### Opponent dents write positions and normals in place (F1581)
+
+- Row 462, main-thread part. An opponent dent update in a Milan pile-up projects about 480
+  parts and writes about 440 meshes. Each write cloned the whole source mesh (positions,
+  normals, UVs, saved normals, tangents, binormals, paint axes), compared it with the drawn
+  mesh run by run and dropped the old one, about 0.9 ms per update on the main thread; the
+  projection cloned the same mesh on the compute pool.
+- `Dents::edit` returns only positions and normals when the drawn mesh already holds the rest
+  of the source: the same attribute layout, indices and positions moved exactly where the
+  basis was cleared. Otherwise it returns the whole mesh, as `Dents::project` does
+  (`project` is now `edit` plus `Change::into_mesh`). `write_dent_vertices` swaps the two
+  attributes in the drawn mesh, and `mesh_stream::replace_vertices` streams the changed
+  64-vertex runs, as `replace` did for the whole mesh. Hidden batched parts keep the
+  demotion path. `GRID_DENT_IN_PLACE=0` restores the whole-mesh writes.
+- Identity: unit tests compare the packed vertex bytes of the in-place mesh with the whole
+  projection, and the queued GPU writes, sort centres and usage of `replace_vertices` with
+  `replace` of the whole mesh. The simulation is not touched.
+- In-game A/B, one names exe (`GRID_DENT_IN_PLACE` 0 / 1, order base, new, new, base; 1080p
+  windowed, enhanced, no vsync, `GRID_SERIES_SEED=1001`, 64 dent updates per run):
+
+  | track | ms per update | base | in place |
+  |---|---|---|---|
+  | Milan | write (main thread) | 0.980 / 0.945 | 0.639 / 0.578 |
+  | Milan | project (compute pool) | 1.666 / 1.775 | 1.442 / 1.345 |
+  | Le Mans | write (main thread) | 0.823 / 0.863 | 0.445 / 0.456 |
+  | Le Mans | project (compute pool) | 1.552 / 1.577 | 1.233 / 1.250 |
+
+  The heaviest 300-frame window of `drive_present` fell from 0.71 / 0.64 to 0.47 / 0.46 ms
+  (Milan) and from 0.51 / 0.69 to 0.40 / 0.40 ms (Le Mans). Mean `main_ms` stays inside the
+  run-to-run spread. Lands under the CPU-ms rule. The player's dents still write whole
+  meshes (row 480).

@@ -779,8 +779,36 @@ origin. The phase and recovered rate imply about **39.49 ms** for this
 render update; this is an inference from shader constants, separate from
 the measured Lacetti frame step. None of the **62** matched material
 instances in the retained six-package census saves any of the five
-vertex controls. A shared implementation needs runtime wind and the
-authored vertex red, rather than a per-material guessed animation.
+vertex controls.
+
+### Placed scenery in the ordinary renderer
+
+The renderer selects the three ripple families above and their instanced
+variants by shader group. In the 18 installed object banks, six use the
+animated or emissive groups. The placement survey found 427 populated
+draw/LOD entries across 44 layouts. In 26 entries every referenced red
+weight is zero. Those keep the original static geometry. The survey
+found no placed `object_ripple_no_specular` or separate instanced-group
+fixture, and no direct rigid entity draw with a ripple material.
+
+`scenery_ripple.rs` takes the original red weights before material
+conversion can discard them. It keeps rest coordinates and the spatial
+part of the wave shared across placements. Each placement owns the mesh
+that receives the displacement. The control update samples the same
+activated wind field as [track cloth](CROWD_ANIMATION_RESEARCH.md#field-age-scene-history-and-presentation)
+at the origin and uses elapsed scene time before the current delta.
+There is no dependency on a cloth actor being nearby or even present.
+The controls start at their low-speed endpoints with zero phase, an
+initialization choice rather than a measured startup state.
+
+The CPU writes only positions from rest, leaving UVs, normals and
+indices in place. The main view, depth and shadow draws can therefore
+use the same deformation. Bounds include the maximum excursion for the
+placement's Z scale. The separate cheap ornament probe uses the rest
+mesh. The scene holds the last deformation during pause and replay and
+restores rest geometry on restart. Replay does not carry a wind history.
+This material path is distinct from the particle solver, tree-facing
+cards and the rigid rods attached to course officials.
 
 ## Reflective scenery without an occlusion map
 

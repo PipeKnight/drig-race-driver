@@ -320,17 +320,29 @@ pub(crate) fn drive_present(
                 .collect();
             // Projected from each part's fixed data (F864); none when its
             // mesh already shows the projection.
-            let results: Vec<(Entity, Option<(Option<Mesh>, Aabb)>)> = if fast {
+            // Fast: a part whose mesh already holds the rest of its
+            // projection gets only new positions and normals, written in
+            // place (F1581).
+            let results: Vec<(Entity, Option<(Option<body_damage::Change>, Aabb, bool)>)> = if fast {
+                let in_place = dents_in_place();
                 on_compute_pool(&inputs, |&(entity, source, field, drawn)| {
-                    let projected = source.dents.project(&source.source, source.raw_bind, field, drawn);
-                    (entity, projected.ok().map(|p| (p.mesh, p.bounds)))
+                    let edit = if in_place {
+                        source.dents.edit(&source.source, source.raw_bind, field, drawn)
+                    } else {
+                        source.dents.project(&source.source, source.raw_bind, field, drawn).map(|p| body_damage::Edit {
+                            change: p.mesh.map(body_damage::Change::Mesh),
+                            bounds: p.bounds,
+                            moved: p.moved,
+                        })
+                    };
+                    (entity, edit.ok().map(|e| (e.change, e.bounds, e.moved)))
                 })
             } else {
                 inputs
                     .iter()
                     .map(|&(entity, source, field, _)| {
                         let (entity, projected) = project_dent(&(entity, source, field));
-                        (entity, projected.map(|(mesh, bounds)| (Some(mesh), bounds)))
+                        (entity, projected.map(|(mesh, bounds)| (Some(body_damage::Change::Mesh(mesh)), bounds, false)))
                     })
                     .collect()
             };
@@ -341,8 +353,8 @@ pub(crate) fn drive_present(
             dent_counts[4] += start.elapsed().as_micros() as u64;
             let writes = Instant::now();
             for (entity, projected) in results {
-                let Some((Some(mesh), next)) = projected else { continue };
-                let Ok((_, _, _, _, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
+                let Some((Some(change), next, moved)) = projected else { continue };
+                let Ok((_, _, _, deforming, handle, mut bounds, _, layers, _)) = opponent_parts.get_mut(entity) else {
                     continue;
                 };
                 if meshes.contains(&handle.0) {
@@ -350,6 +362,26 @@ pub(crate) fn drive_present(
                     *bounds = next;
                     let hidden = car_batch::hidden(layers);
                     let handle = handle.0.clone();
+                    let mesh = match change {
+                        body_damage::Change::Mesh(mesh) => mesh,
+                        // Only from a part with its source (`inputs`).
+                        body_damage::Change::Vertices(p, n) => {
+                            if let Some(OpponentDeforming(source)) = deforming {
+                                write_dent_vertices(
+                                    &mut meshes,
+                                    &handle,
+                                    (p, n),
+                                    (&source.source, moved),
+                                    entity,
+                                    hidden,
+                                    demoted.as_deref_mut(),
+                                    stream.as_deref(),
+                                    next,
+                                );
+                            }
+                            continue;
+                        }
+                    };
                     write_dent(&mut meshes, &handle, mesh, entity, hidden, demoted.as_deref_mut(), stream.as_deref(), next, fast);
                 }
             }
@@ -752,6 +784,14 @@ pub(crate) fn lap_time(seconds: f64) -> String {
         milliseconds / 1000 % 60,
         milliseconds % 1000
     )
+}
+
+/// Whether opponent dents write only positions and normals in place where
+/// they can (`GRID_DENT_IN_PLACE=0` writes whole meshes, for timing
+/// comparisons) (F1581).
+fn dents_in_place() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::dev::var("GRID_DENT_IN_PLACE").map_or(true, |v| v != "0"))
 }
 
 #[cfg(test)]

@@ -1607,6 +1607,75 @@ deltas (0.0475302003 and 0.0503423400 s) match none. This run cannot
 identify which correction flags were set. It verifies the native data
 flow, not visual parity of the port's flag.
 
+#### Field age, scene history and presentation
+
+The scene publication and the solver have **different clocks**. In the
+two retained runs (51 and 55), each of the last three publications takes
+the preceding task's uncapped delta, byte for byte. Starting at the
+observed zero offsets of the first held gate, sum completed task deltas
+and apply the installed direction, maximum speed, advection factors and
+periods to those sums. All five offsets at all eight gates agree within
+0.0000034 m. Including the current task instead misses by at least
+0.1417 m in 51 and 0.2457 m in 55 (largest lane per gate). The earlier
+independent Jarama and Le Mans polls also put the change in field age
+within 0.2 microseconds of the prior sample's delta on four intervals.
+Only the solver uses the current delta capped at 50 ms. This accounts
+for the observable reset boundary without identifying its writer.
+
+The field also depends on which scenes ran before the race. To test
+that independently, use the two successive uploads in each process.
+Start from the first positions and zero velocity, use the second
+upload's pins and pre-step normals, sample at the **old** head, and
+solve the installed 101 links with one extension pass. Score only the
+39 free positions of each advancing flag. For this test use the measured
+group delta (also measured at the kernel in 55). Among 64 successive
+fields from a fresh stream, the second has the smallest RMS error on
+every moving span, without fitting a wind vector to the target.
+
+| Run | Moving spans | Median RMS, first field | Second field | Second field with current delta included in its age |
+|---|---:|---:|---:|---:|
+| 51 | 7/8 | 3.114 mm | 0.0133 mm | 0.619 mm |
+| 55 | 8/8 | 3.985 mm | 0.0126 mm | 2.364 mm |
+
+The eighth flag in 51 is unchanged at 236.19 m, beyond the 228.53 m
+limit. Its counterpart in 55 is at 188.33 m and moves. The comparison
+uses the measured pin and normal inputs; it is not an independent
+prediction of those inputs, nor a count of the original loader calls.
+
+In the installed data, all three garages have a valid wind field, and
+the first two have zero cached cloth actors. The port previously skipped
+those fields altogether. Wind now starts when a rendered track world
+activates, even without moving cloth. The host keeps the same field
+across menu pages of one garage; the next race consumes a new field.
+A cancelled build consumes none. A direct load without a preceding
+garage still starts with its own first field. This is a scene-lifetime
+rule, not a wind generation selected by track. The mesh update publishes
+the previous completed pose and its associated normals before advancing
+the next group. Pausing holds the visible mesh and restarting discards
+any unpublished motion.
+
+#### From cached geometry to changing fold light
+
+The second check starts the Rust solver from the installed cache and
+attachment transforms, rather than resetting it to each job's measured
+input. For the tracked actor in each run, carry the first result and
+velocity into the second solve. Use the measured task times, including
+the initial two holds. The free-point RMS errors in millimetres are
+0.00024 and 0.02223 (55), 0.00025 and 0.00249 (51). Second-step velocity
+RMS is below 0.00045 m/s in both. These are short intervals; the results
+do not establish long-term phase lock or the correction flag bits.
+
+All four index uploads agree with the installed quads, and both UV pairs
+on all 336 vertices agree after packing the two sides. The front mesh
+uses the positive cross product in index order; the stored normal in the
+single two-sided reference buffer uses the reverse order. The port sends
+the opposite sign to its back mesh. With the sign convention accounted
+for, the maximum difference in the vertex dot product with the route sun
+is below 0.000001 on the observed positions with updated pins. Rebuilding
+normals from the integrated pose instead raises it to 0.232 (51) and
+0.670 (55). This checks inputs, not which face won the depth test, the
+shadow visibility or the final colour of an unrelated frame.
+
 ## Ordinary spectator motion and lifecycle on current main
 
 G408 exercises standing spectators and source camera flashes through the

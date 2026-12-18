@@ -19,6 +19,7 @@ pub(crate) fn inspection_enabled() -> bool {
 
 #[derive(Resource)]
 struct Pending {
+    route: Route,
     config: wind::Config,
     noise: wind::Noise,
     inspection: Option<Transform>,
@@ -74,6 +75,7 @@ impl Pending {
         let noise =
             crate::scene_load::read_limit(&root.join("tracks/windNoise.per"), 20 + 1024 * 1024)?;
         Ok(Self {
+            route: route.clone(),
             config,
             noise: wind::Noise::decode(&noise)?,
             inspection,
@@ -86,6 +88,8 @@ impl Pending {
 struct WindSession {
     sequence: wind::Sequence,
     generation: u64,
+    // Main menu and Race Day can rebuild the same garage with a new camera.
+    garage: Option<(Route, Arc<wind::Field>)>,
 }
 
 /// One stream for real activated scenes in the host, or one for a direct start.
@@ -93,9 +97,20 @@ struct WindSession {
 pub(crate) struct SceneWind(Arc<Mutex<WindSession>>);
 
 impl SceneWind {
-    fn initialize(&self, pending: Pending) -> Result<(wind::Field, u64), &'static str> {
+    fn initialize(
+        &self,
+        pending: Pending,
+        garage: bool,
+    ) -> Result<(Arc<wind::Field>, u64), &'static str> {
         let mut session = self.0.lock().map_err(|_| "wind scene stream unavailable")?;
-        let field = session.sequence.initialize(pending.config, pending.noise)?;
+        if garage
+            && let Some((route, field)) = &session.garage
+            && *route == pending.route
+        {
+            return Ok((field.clone(), session.generation));
+        }
+        let field = Arc::new(session.sequence.initialize(pending.config, pending.noise)?);
+        session.garage = garage.then(|| (pending.route, field.clone()));
         session.generation += 1;
         Ok((field, session.generation))
     }
@@ -124,14 +139,17 @@ pub(crate) fn install(
         }
     };
     app.insert_resource(pending)
-        .add_systems(Startup, activate.after(crate::scene_setup::setup))
-        .add_systems(
+        .add_systems(Startup, activate.after(crate::scene_setup::setup));
+    crate::scenery_ripple::install(app);
+    if app.world().contains_resource::<Prepared>() {
+        app.add_systems(
             PostUpdate,
             present
                 .after(crate::replay::present)
                 .before(bevy::camera::CameraUpdateSystems)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -183,13 +201,19 @@ fn activate(world: &mut World) {
         .get_resource::<SceneWind>()
         .cloned()
         .unwrap_or_default();
-    let (field, generation) = match owner.initialize(pending) {
+    let garage = world.contains_resource::<crate::garage_world::GarageCamera>();
+    let (field, generation) = match owner.initialize(pending, garage) {
         Ok(field) => field,
         Err(reason) => {
             println!("cloth_live event=cached reason={reason:?}");
             return;
         }
     };
+    crate::scenery_ripple::activate(world, &field, fixed_view_delta);
+    if !world.contains_resource::<Prepared>() {
+        println!("cloth_live event=activate generation={generation} actors=0 garage={garage}");
+        return;
+    }
     let drive = world.get_resource::<Driving>().map(|driving| Drive::read(driving, None));
     let Some((entity, transform)) = viewer(world) else {
         println!("cloth_live event=cached generation={generation} reason=no_unique_live_camera");
@@ -209,10 +233,7 @@ fn activate(world: &mut World) {
         println!("cloth_live event=cached generation={generation} reason=invalid_live_camera");
         return;
     };
-    let Some(prepared) = world.get_resource::<Prepared>() else {
-        println!("cloth_live event=cached generation={generation} reason=no_stationary_actors");
-        return;
-    };
+    let prepared = world.resource::<Prepared>();
     let segment = drive.map_or(0, |drive| drive.segment);
     let live = Live::new(prepared, field, segment, initial, inspection, fixed_view_delta);
     println!(
@@ -240,7 +261,7 @@ struct Actor {
 
 #[derive(Resource)]
 struct Live {
-    field: wind::Field,
+    field: Arc<wind::Field>,
     clock: Clock,
     initial_back: Vec3,
     inspection: Option<(Transform, Projection)>,
@@ -258,7 +279,7 @@ struct Live {
 impl Live {
     fn new(
         prepared: &Prepared,
-        field: wind::Field,
+        field: Arc<wind::Field>,
         segment: u64,
         initial: View,
         inspection: Option<(Transform, Projection)>,
@@ -431,8 +452,21 @@ fn present(world: &mut World) {
                 }
                 live.last_tick = drive.tick;
             }
-            // Flush the reset before advancing a new segment. Otherwise the
-            // freshly solved pose could overwrite the pending rest upload.
+            // The mesh upload reads the last completed group, before this
+            // frame's solve. Keep its positions paired with its own normals.
+            // A pause holds the displayed pose; a reset discards pending work.
+            if !paused || restarted || live.cached_only {
+                let written = live.flush(&mut prepared, world);
+                if written != 0 && (live.cached_only || restarted || !live.published) {
+                    println!(
+                        "cloth_live event=publish segment={} tick={tick} scene_step={} actors={written} cached={}",
+                        live.segment,
+                        live.scene_step,
+                        live.cached_only || restarted
+                    );
+                    live.published = !live.cached_only && !restarted;
+                }
+            }
             if !paused
                 && let Some((entity, mut transform)) = viewer(world)
             {
@@ -446,8 +480,7 @@ fn present(world: &mut World) {
                     transform = *fixed;
                 }
                 let delta = live.fixed_view_delta.unwrap_or(delta);
-                // Consume the last valid view independently of the wind age.
-                // Publish this view for the next scene update.
+                // This view and the elapsed task time feed the next scene update.
                 if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, delta)
                     && (live.scene_step == 1 || live.scene_step.is_multiple_of(120))
                 {
@@ -462,16 +495,35 @@ fn present(world: &mut World) {
                     live.clock.publish_view(view);
                 }
             }
-            let written = live.flush(&mut prepared, world);
-            if written != 0 && (live.cached_only || restarted || !live.published) {
-                println!(
-                    "cloth_live event=publish segment={} tick={tick} scene_step={} actors={written} cached={}",
-                    live.segment,
-                    live.scene_step,
-                    live.cached_only || restarted
-                );
-                live.published = !live.cached_only && !restarted;
-            }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn garage_pages_share_wind_and_a_cancelled_load_does_not_consume_it() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let garage = Route::new("tracks/frontend/garage_01/route_0").unwrap();
+        let race = Route::new(grid_tools::route::DONINGTON).unwrap();
+        let read = |route| Pending::read(&root, route, None, None).unwrap();
+        let mut owner = None;
+        let mut app = App::new();
+        install(&mut app, &root, &garage, None, None);
+        attach(&mut app, &mut owner);
+        drop(app);
+        let owner = owner.unwrap();
+        let (first, generation) = owner.initialize(read(&garage), true).unwrap();
+        assert_eq!(generation, 1);
+        let (page, _) = owner.initialize(read(&garage), true).unwrap();
+        assert!(Arc::ptr_eq(&first, &page));
+        let (_, generation) = owner.initialize(read(&race), false).unwrap();
+        assert_eq!(generation, 2);
+        let (returned, generation) = owner.initialize(read(&garage), true).unwrap();
+        assert_eq!(generation, 3);
+        assert!(!Arc::ptr_eq(&first, &returned));
+    }
 }

@@ -84,6 +84,7 @@ pub struct Batch {
 type Plain = (
     With<SourcePart>,
     Without<crate::source_trees::Facing>,
+    Without<crate::scenery_ripple::Surface>,
     Without<crate::MovingPart>,
     Without<crate::OpponentPart>,
     Without<ChildOf>,
