@@ -6640,3 +6640,60 @@ The per-pass GPU and CPU split and the exclusive frame timing of SMAA Ultra, Hig
 and Off on Donington and Shibuya at 1080p and 1440p are in [GRAPHICS_AA_COST.md](GRAPHICS_AA_COST.md).
 The SMAA pass costs 0.17–0.28 ms. The gap is the encoded lamp replay that runs only on non-jittered views.
 The fix is Codex's (owner, 2026-12-18).
+
+### Input-to-display latency (F1597) [O]
+
+Row 467. `GRID_LATENCY_TRACE=1` (crates/grid-app/src/latency_trace.rs) follows one main frame
+from its input sample to the return of `present` and prints a `latency_stats` line every 300
+rendered frames (`=frames` adds a `latency_frame` line per frame). Unset, nothing is installed.
+Stages, each from the end of the one before:
+
+| stage | from | to |
+|---|---|---|
+| `tick` | input sample (`input::sample`, PreUpdate) | end of the frame's last fixed tick |
+| `main` | that tick (the input sample on a frame with no tick) | end of the main schedule, before the frame cap |
+| `pace` | | after the frame cap's sleep (`refresh_pace::pace`) |
+| `wait` | | the render world starts the frame (the extract waits for render frame N-1) |
+| `acquire` | | after the swap-chain acquire (`prepare_windows`) |
+| `submit` | | the render graph is encoded, before the queue submit |
+| `present` | | queue submit and `present` returned (render Cleanup) |
+
+The scan-out after `present` is not measured: no backend here reports it.
+`tools/latency_matrix.ps1` runs one windowed autopilot race per cell (`frame_latency` x
+`fps_limit`) in ABBA order through `frame_split_smoke.ps1`, with the FPS counter's GPU
+timestamp markers off (`GRID_FRAME_GPU=0`), and `tools/latency_matrix.py` prints the per-cell
+medians.
+
+Milan (`race-milan`), 1920x1080 windowed, Enhanced, game default present mode (Fifo),
+2500 ticks, `GRID_SERIES_SEED=1001`, `-Gpu -Exclusive`, RTX 4070 on a 165 Hz display
+(`below_refresh` = 157.4 Hz). Medians of 10 windows per cell, two runs each
+(local/latency-matrix/m2):
+
+| `frame_latency` | `fps_limit` | FPS | p50 ms | p99 ms | tick | main | wait | acquire | submit | present |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | off | 47.5 | 39.97 | 46.93 | 2.63 | 5.15 | 12.34 | 2.37 | 9.41 | 8.36 |
+| 2 | off | 47.6 | 39.97 | 46.04 | 2.63 | 5.13 | 12.43 | 2.33 | 9.45 | 8.32 |
+| 1 | below_refresh | 47.0 | 40.26 | 47.60 | 2.58 | 5.14 | 12.44 | 2.35 | 9.55 | 8.46 |
+| 2 | below_refresh | 48.0 | 39.74 | 47.31 | 2.67 | 5.25 | 12.29 | 2.33 | 9.37 | 8.34 |
+
+`pace` is 0.03 ms in every cell. With the GPU markers on (local/latency-matrix/m1) the game ran at
+40–43 FPS and p50 was 44.5–45.2 ms, with the same stage pattern. During the m2 runs the lock
+reported one other grid-app.exe running outside it.
+
+Findings:
+
+- **No queue to cut on this PC.** The four cells differ by at most 0.5 ms (p50) and 1.6 ms
+  (p99), inside the spread between runs. The frame takes about 21 ms of render-thread work while
+  the GPU is busy about 10 ms of it (frame_split `gpu_ms`), so frames are presented far below the
+  165 Hz refresh: Fifo never holds a second image, `frame_latency` 2 never fills, and the
+  `below_refresh` cap (157 Hz) never sleeps.
+- **The latency is about two render frames, all CPU work.** `wait` (12.3 ms) is the main thread
+  waiting for the render thread to finish frame N-1; `acquire`, `submit` and `present` (20 ms)
+  are frame N's own render work. In `present`, `r_submit` (the queue submit, 8.4 ms in
+  frame_split) dominates; `r_present` is 0.2 ms. On a render-bound frame, each ms cut from the
+  render thread therefore comes off the latency about twice: once in `wait` and once in the frame's
+  own render stages. Rows 469 and 480 (render-thread submit) are the latency lever here.
+- **Row 468 (Reflex, Anti-Lag) is not justified by this measurement.** Both shorten the queue
+  of a CPU running ahead of a GPU-bound frame; here the GPU waits for the CPU. The case where
+  they would matter, a GPU-bound frame or one above the refresh rate (with or without VRR), is
+  not reached on this PC in this scene and is not measured yet (row 489).

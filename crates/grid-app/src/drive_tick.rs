@@ -917,6 +917,7 @@ pub(crate) fn install_driving(
         }
         frame_pacing::install(app);
     }
+    crate::latency_trace::install(app);
     app.insert_resource(driving)
         .insert_resource(Time::<Fixed>::from_seconds(f64::from(
             grid_tools::source_vehicle::DELTA,

@@ -155,6 +155,7 @@ mod blit_prewarm;
 mod pipeline_warmup;
 mod transition;
 mod frame_pacing;
+mod latency_trace;
 mod gpu_passes;
 mod gpu_dred;
 mod gpu_loss;
