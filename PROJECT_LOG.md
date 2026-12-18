@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1584](log/F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
 | [F1583](log/F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
 | [F1582](log/F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
 | [F1581](log/F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1527](log/F1527.md) | 2026-12-16 | Trace wheel bloom to individual finish samples |
 | [F1526](log/F1526.md) | 2026-12-15 | Test a compact road shadow lookup on retained depth |
 | [F1525](log/F1525.md) | 2026-12-16 | Separate wheel light sampling from late screen overlays |
-| [F1524](log/F1524.md) | 2026-12-14 | Separate wheel finish clipping from exposure and guard wet passes |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

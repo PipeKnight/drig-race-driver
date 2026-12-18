@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1584](F1584.md) | 2026-12-18 | Recheck disk growth and archive closed Shibuya captures |
 | [F1583](F1583.md) | 2026-12-18 | Compare track cloth steps with measured wind and upload timing |
 | [F1582](F1582.md) | 2026-12-18 | Share lamp cover diagnostic query data |
 | [F1581](F1581.md) | 2026-12-18 | Opponent dents write positions and normals in place |
