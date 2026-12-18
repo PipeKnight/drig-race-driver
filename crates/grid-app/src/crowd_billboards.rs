@@ -548,8 +548,13 @@ fn prepare_scene(root: &Path, route: &Route, flags_enabled: bool) -> AnyResult<P
             };
             let props = grid_tools::install::resolve_case(root, &shared_resource(&shared, "pssg", "props")?);
             let definitions = grid_tools::install::resolve_case(root, &shared_resource(&shared, "binary", "props")?);
+            let template = shared_resource(&shared, "binary", "cloth_prop_lg")
+                .and_then(|name| Ok(grid_formats::game_fs::read(grid_tools::install::resolve_case(root, &name))?))
+                .inspect_err(|error| eprintln!("crowd hand flag template: {error}"))
+                .ok();
             let rods = near::flag_rod::Rods::read(
                 &grid_formats::game_fs::read(props)?, &grid_formats::game_fs::read(definitions)?,
+                template.as_deref(),
             )?;
             Ok(Some(flag_render::Prepared::new(bank, rods)?))
         })();
@@ -803,6 +808,7 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
             (
                 advance_clock.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<super::Driving>),
                 update_actors,
+                near::flag_rod::cloth::animate,
             )
                 .chain()
                 .after(crate::drive_present)
@@ -1494,7 +1500,8 @@ fn update_actors(
             let Some(pose) = (*choice).and_then(|choice| flags.pose(installed, row, choice)) else {
                 continue;
             };
-            if let Some(pair) = live.flags.get(&index) {
+            if let Some(pair) = live.flags.get_mut(&index) {
+                pair.set_duty(&mut commands, &pose);
                 if let Ok([(mut body, _, _, _), (_, mut rod, _, _)]) = actors.get_many_mut([pair.body, pair.rod]) {
                     if body.id() != pose.mesh.id() {
                         body.0 = pose.mesh.clone();
@@ -2448,7 +2455,7 @@ mod tests {
         let definitions_path = shared_resource(&shared, "binary", "props").unwrap();
         let rods = near::flag_rod::Rods::read(
             &grid_formats::game_fs::read(root.join(props_path)).unwrap(),
-            &grid_formats::game_fs::read(root.join(definitions_path)).unwrap(),
+            &grid_formats::game_fs::read(root.join(definitions_path)).unwrap(), None,
         ).unwrap();
         let mut meshes = Assets::<Mesh>::default();
         let mut images = Assets::<Image>::default();
@@ -2466,6 +2473,7 @@ mod tests {
             let control = prepare(&root, &route).unwrap();
             let prepared = prepare_scene(&root, &route, true).unwrap();
             let flags = prepared.flags.as_ref().unwrap();
+            assert!(flags.rods.panels.is_some());
             let bank = flags.bank();
             assert_eq!(control.rows.len(), prepared.rows.len());
             assert_eq!(control.walkers.len(), prepared.walkers.len());
@@ -2494,15 +2502,23 @@ mod tests {
             let idle_pose = flags.pose(&installed, 0, idle).unwrap();
             assert_eq!((idle.phase, idle.sample), (Phase::Idle, 0));
             let mut world = World::new();
-            let pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0);
+            let mut pair = flags.spawn(&installed, &mut world.commands(), &idle_pose, 0);
             world.flush();
             assert_eq!(world.get::<ChildOf>(pair.rod).unwrap().parent(), pair.body);
+            assert!(world.get::<near::flag_rod::cloth::Panel>(pair.rod).is_some());
+            assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Hidden));
             assert_eq!(world.get::<Mesh3d>(pair.body).unwrap().id(), idle_pose.mesh.id());
             assert_eq!(*world.get::<Transform>(pair.rod).unwrap(), idle_pose.hand);
             let next = flags.pose(&installed, 0, crate::replay::flag_phase::Frame {
                 phase: Phase::Start, sample: 0,
             }).unwrap();
             assert_ne!(idle_pose.mesh.id(), next.mesh.id());
+            pair.set_duty(&mut world.commands(), &next);
+            world.flush();
+            assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Inherited));
+            pair.set_duty(&mut world.commands(), &idle_pose);
+            world.flush();
+            assert_eq!(world.get::<Visibility>(pair.rod), Some(&Visibility::Hidden));
             world.despawn(pair.body);
             assert!(world.get_entity(pair.rod).is_err());
             assert!(bank.modifier.windows(7).any(|w| w == b"mar_LOD"));

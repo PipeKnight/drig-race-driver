@@ -1140,6 +1140,46 @@ The ordinary build matches both sides of the restart boundary and two
 Flashback cuts, as detailed in G404. The Jarama actor crops at ticks 958,
 1041 and 1110 match the corresponding diagnostic candidate pixels.
 
+### Hand-held flag panels
+
+The normal crowd path resolves `cloth_prop_lg` through the organism
+dataset. All three flag roles use the same 8 × 6 template, with distinct
+textures. The signed edges of its 35 quads define 70 triangles. The saved
+prop mesh has a different vertex order: interpreting its indices as cloth
+indices produces only 42 legal cell triangles. Use the template's own
+topology, links and both UV sets.
+
+The two helpers move with the sampled hand. The first gives the origin;
+the second gives a direction, **not** the span. The helper separation is
+0.351837 m against the template's 0.500296 m. The endpoint calculation
+(0x757980) preserves the latter. The target loop (0x7653F0) interpolates
+six points from the first to the adjusted second, starting at index 7
+and advancing by width. Only this edge follows the rod rigidly.
+
+The port runs the track particle solver in the stationary, yaw-only body
+frame. It samples the scene wind in world coordinates and rotates the
+velocity into that frame. The rod owns the simulation state, while the
+two-sided mesh is a sibling: attaching the mesh to the rod would move
+free particles a second time. Culling the body releases both children.
+With cloth off the body and rod still use their ordinary pose selection.
+
+The starting side is inferred from the authored simulation node. The
+displayed actor clock supplies elapsed time, subdivided at the vehicle
+step, with interpolated edge targets. A pause holds state. On admission,
+restart, switching replay, backwards time or a gap over 100 ms the panel
+starts afresh at the current hand. These are port choices, not a native
+scheduling result. The original also has a separately gated visual
+correction (0x765630), blending by column in 32-byte vertex records.
+The port pins directly to the displayed pose; the original correction,
+eligibility timing and historical solver state remain unverified.
+
+The shared idle pose is a single spectator frame with the hand at rest.
+Displaying the prop in that pose put cloth behind the body before a cue.
+Show the rod and panel from the entry transition through the exit
+transition. Returning to idle hides the rod and releases the panel mesh;
+the next cue initializes a new fold at the current hand. This is a
+presentation decision, not a reconstruction of native duty flags.
+
 ### Native cloth solver tap
 
 Static inspection joins the allocated wrapper to the exact solver through

@@ -15,8 +15,8 @@ const MAX_LINKS: usize = 1_024;
 const MAX_QUADS: usize = 256;
 
 pub(super) struct Rest<'a> {
-    points: Vec<Vec3>,
-    pins: Vec<(usize, &'a str)>,
+    pub(super) points: Vec<Vec3>,
+    pub(super) pins: Vec<(usize, &'a str)>,
     restrict: Vec<bool>,
     mass: f32,
     stiffness: f32,
@@ -44,9 +44,6 @@ impl<'a> Rest<'a> {
             elements.get(row.children.clone())
         };
         let names = section("CLOTHVERTEXNAMES").ok_or("missing named pin list")?;
-        if names.is_empty() {
-            return Err("no named pins");
-        }
         let vertices = section("CLOTHVERTICES").ok_or("missing rest vertices")?;
         if vertices.len() != draw_particles
             || vertices.len() > MAX_PARTICLES
@@ -216,6 +213,9 @@ fn resolve_pins(
     entity: &entities::Entity<'_>,
     cloth: usize,
 ) -> Checked<Vec<Option<Vec3>>> {
+    if rest.pins.is_empty() {
+        return Err("no named pins");
+    }
     let attached = types.nodes[cloth]
         .children
         .iter()

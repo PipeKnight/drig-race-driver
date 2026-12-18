@@ -238,7 +238,7 @@ mod tests {
                 skipped += 1;
                 for point in points {
                     let distance = standing_lod::distance((point - eye).to_array(), scale);
-                    assert!(!(distance < standing_lod::RANGE));
+                    assert!(distance.is_nan() || distance >= standing_lod::RANGE);
                     assert_eq!((standing_lod::far_fade(distance) * 255.) as u8, 0);
                 }
             }
