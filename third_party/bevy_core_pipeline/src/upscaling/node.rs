@@ -74,9 +74,9 @@ pub fn upscaling(
     };
 
     let Some(pipeline) = pipeline_cache.get_render_pipeline(upscaling_target.0) else {
-        // we need to do some work on the swapchain to avoid uninitialized-drawable
-        // artifacts (a pink/magenta screen) on Metal platforms
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        // DRIG patch (F1605): requesting the output
+        // attachment already marked it for present. Consume it even while
+        // compiling: Vulkan needs the acquire wait and layout transition too.
         ctx.command_encoder().begin_render_pass(&pass_descriptor);
         return;
     };

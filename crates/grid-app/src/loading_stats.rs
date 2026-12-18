@@ -98,6 +98,7 @@ pub const SLOTS: [Slot; 38] = [
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub distance_m: f64,
+    pub top_speed_mps: f64,
     pub laps: u64,
     pub imperial: bool,
     /// A career save exists (mode bit 2 [I]).
@@ -122,6 +123,7 @@ impl Stats {
         let stats = Stats {
             distance_m: progress.total_m,
             laps: progress.total_laps,
+            top_speed_mps: progress.top_speed_mps,
             imperial,
             ..Stats::default()
         };
@@ -145,6 +147,11 @@ impl Stats {
     /// port cannot fill. Career results is always valid [D 0x4E4ED0 case 5].
     pub fn values(&self, i: usize) -> Option<[Option<String>; 2]> {
         match SLOTS[i].name {
+            "top_speed" => {
+                let unit_metres = if self.imperial { crate::achievements::race::MILE } else { 1000. };
+                let speed = (self.top_speed_mps * 3600. / unit_metres).round();
+                (speed.is_finite() && speed > 0.).then(|| [Some(speed.to_string()), None])
+            }
             "total_distance" => {
                 let unit_metres = if self.imperial { crate::achievements::race::MILE } else { 1000. };
                 Some([Some(format!("{:.0}", self.distance_m / unit_metres)), Some(self.laps.to_string())])
@@ -165,6 +172,10 @@ impl Stats {
 pub fn texts(i: usize, stats: &Stats, label: &dyn Fn(&str) -> String) -> Option<[String; 3]> {
     let s = SLOTS[i];
     let [body, details] = stats.values(i)?;
+    if s.name == "top_speed" {
+        let unit = label(if stats.imperial { "mph" } else { "kph" });
+        return Some([label("fact_top_speed_header"), format!("{} {unit}", body?), String::new()]);
+    }
     if s.name == "total_distance" {
         let unit = label(if stats.imperial { "miles_short" } else { "kilometers_short" });
         return Some([
@@ -557,7 +568,7 @@ pub fn install(
     let defs: Vec<Fe3dMaterial> = lines
         .iter()
         .map(|l| Fe3dMaterial {
-            backdrop: false,
+            sort_bias: 0.,
             reflection: reflection.clone(),
             dirt: image(&l.dirt),
             pattern: image(&l.pattern),
@@ -731,6 +742,25 @@ mod tests {
     }
 
     #[test]
+    fn fastest_speed_needs_a_record_and_uses_the_players_units() {
+        let label = |id: &str| match id {
+            "fact_top_speed_header" => "Fastest Speed".to_owned(),
+            "kph" => "km/h".to_owned(),
+            "mph" => "mph".to_owned(),
+            _ => panic!("unexpected label {id}"),
+        };
+        let mut stats = Stats::default();
+        assert!(texts(1, &stats, &label).is_none());
+        stats.top_speed_mps = 0.01;
+        assert!(texts(1, &stats, &label).is_none());
+        stats.top_speed_mps = 50.;
+        assert!(order(&stats, &mut Rand(1)).contains(&1));
+        assert_eq!(texts(1, &stats, &label).unwrap(), ["Fastest Speed", "180 km/h", ""]);
+        stats.imperial = true;
+        assert_eq!(texts(1, &stats, &label).unwrap()[1], "112 mph");
+    }
+
+    #[test]
     fn race_day_distance_uses_saved_metres_and_the_selected_units() {
         let label = |id: &str| match id {
             "fact_total_distance_header" => "Distance Raced".to_owned(),
@@ -870,7 +900,7 @@ mod tests {
         let materials: Vec<_> = (0..3)
             .map(|_| {
                 app.world_mut().resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
-                    backdrop: false,
+                    sort_bias: 0.,
                     reflection: Handle::default(),
                     dirt: Handle::default(),
                     pattern: Handle::default(),

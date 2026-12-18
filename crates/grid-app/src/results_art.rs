@@ -1678,7 +1678,7 @@ pub(crate) fn install_loading_boards(
                     values.colour = colour.extend(values.colour.w);
                 }
                 materials.add(Fe3dMaterial {
-                    backdrop: false,
+                    sort_bias: 0.,
                     reflection: reflection.clone(),
                     dirt: texture(&m.dirt),
                     pattern: texture(&m.pattern),
@@ -1810,12 +1810,28 @@ fn update_loading_boards(
 #[derive(Resource)]
 struct Loading(Arc<Mutex<Option<Result<Prepared, String>>>>);
 
+#[derive(Resource)]
+struct ShotRequest {
+    delay: f64,
+    screen: Option<Screen>,
+}
+
 /// Starts loading the art in the background; the post-race panel draws the
 /// results itself until (and unless) it is ready.
 pub fn install(app: &mut App, root: &Path) {
     app.init_resource::<Shown>();
-    if crate::settings::diagnostics().results_shot.is_some() {
-        app.add_systems(Last, shot);
+    if let Some(delay) = crate::settings::diagnostics().results_shot {
+        let screen = match crate::dev::var("GRID_RESULTS_SHOT_SCREEN").as_deref() {
+            Ok("results") => Some(Screen::Results),
+            Ok("scoreboard") => Some(Screen::DriftScoreboard),
+            Ok("stats") => Some(Screen::Stats),
+            Ok(value) => {
+                warn!("Unrecognized GRID_RESULTS_SHOT_SCREEN={value}; capturing the first visible board");
+                None
+            }
+            Err(_) => None,
+        };
+        app.insert_resource(ShotRequest { delay, screen }).add_systems(Last, shot);
     }
     if crate::settings::diagnostics().results_art_off {
         return;
@@ -1850,35 +1866,48 @@ pub fn install(app: &mut App, root: &Path) {
         );
 }
 
-/// Diagnostics `results_shot`: one window shot of the results screen, that
-/// long after its board first shows with the art ready (or with the art off).
+/// Diagnostics `results_shot`: one window shot of a visible results screen.
+/// Wait out the overlay's stepped fade as well as the requested wall time.
 fn shot(
     mut commands: Commands,
     shown: Res<Shown>,
-    ready: Option<Res<Ready>>,
-    time: Res<Time<Real>>,
-    mut since: Local<Option<f64>>,
+    (live, ready): (Option<Res<Live>>, Option<Res<Ready>>),
+    fade: Option<Res<crate::transition::Fade>>,
+    (request, time): (Res<ShotRequest>, Res<Time<Real>>),
+    mut since: Local<Option<(Screen, f64)>>,
     mut done: Local<bool>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-    let Some(after) = crate::settings::diagnostics().results_shot else {
-        return;
-    };
-    let art = ready.as_ref().map(|r| r.0);
-    if *done || shown.board.is_none() || art == Some(false) {
+    if *done {
         return;
     }
+    // The requested board can change before the outgoing art finishes its
+    // exit animation. Use the board actually drawn this frame when art is on.
+    let art = ready.as_ref().map(|r| r.0);
+    let drawn = match art {
+        Some(true) => live.as_deref().and_then(|live| live.board.as_ref()),
+        Some(false) => None,
+        None => shown.board.as_ref(),
+    };
+    let Some(board) = drawn.filter(|board| request.screen.is_none_or(|screen| board.screen == screen))
+    else {
+        *since = None;
+        return;
+    };
     let now = time.elapsed_secs_f64();
-    let start = *since.get_or_insert(now);
-    if now - start >= after {
+    if since.is_none_or(|(screen, _)| screen != board.screen) {
+        *since = Some((board.screen, now));
+    }
+    let visible = fade.as_ref().is_none_or(|fade| fade.done() && fade.alpha() <= 0. && !fade.leaving());
+    if visible && since.is_some_and(|(_, start)| now - start >= request.delay) {
         *done = true;
         let path = crate::settings::data_dir().join("window-shot-results.png");
         println!(
             "results_shot path={} art={} rows={} screen={:?}",
             path.display(),
-            if art.is_some() { "on" } else { "off" },
-            shown.board.as_ref().map_or(0, |b| b.view.table.len().saturating_sub(1)),
-            shown.board.as_ref().map(|b| b.screen).unwrap_or_default()
+            if art == Some(true) { "on" } else { "off" },
+            board.view.table.len().saturating_sub(1),
+            board.screen
         );
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
@@ -2050,7 +2079,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
-                backdrop: m.backdrop,
+                sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
                 pattern: texture(&m.pattern),

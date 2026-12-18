@@ -785,7 +785,7 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
         )
         .add_systems(
             Update,
-            (record_lap_history.before(crate::drive_actions), spawn, present)
+            (record_history.before(crate::drive_actions), spawn, present)
                 .chain()
                 .after(crate::pause_menu::update),
         )
@@ -794,7 +794,7 @@ pub(crate) fn install(app: &mut App, variant: Variant, finish_replay: bool, resu
 
 /// Record the outgoing attempt before presenting its first post-race frame.
 /// A Pause retirement enters this sequence after the post-race input system.
-fn record_lap_history(
+fn record_history(
     post: Res<PostRace>,
     driving: Res<crate::Driving>,
     trial: Option<Res<crate::time_trial::Trial>>,
@@ -808,7 +808,7 @@ fn record_lap_history(
         )
         && let Some(trial) = trial.as_deref()
     {
-        race.record_accepted_laps(&driving, trial);
+        race.record_history(&driving, trial);
     }
 }
 
@@ -1089,7 +1089,7 @@ pub fn update(
             if post.variant == Variant::FreeRace
                 && let (Some(race), Some(trial)) = (race, trial.as_deref())
             {
-                race.into_inner().record_accepted_laps(&driving, trial);
+                race.into_inner().record_history(&driving, trial);
             }
             leave.event();
         }

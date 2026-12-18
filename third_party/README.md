@@ -17,6 +17,14 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
 
 ## bevy_render 0.19.1
 
+- F1605: `bevy_core_pipeline/src/upscaling/node.rs` and
+  `bevy_render/src/view/window/screenshot.rs` encode the output attachment
+  pass even when the final blit pipeline is pending. Obtaining the attachment
+  already requests presentation. Without a pass, Vulkan can present an
+  undefined image and reuse a signalled acquire semaphore. Check cold window
+  starts and the first screenshot after each screen change with the Khronos
+  validation layer (see `docs/ROBUSTNESS_RESEARCH.md`, Race Day Vulkan losses).
+
 - Upstream: crates.io `bevy_render` 0.19.1, crate sha256
   `fc86a32b2eef9859e1e7d323c6d1a9150fe77aa17c30fd05abebc12f645929dc` (the `Cargo.lock`
   checksum), git commit `b56fc29d3016e641754765244b5ba3f9cc504671` of bevyengine/bevy, path
@@ -328,6 +336,16 @@ before dropping any of these changes.
   last pass); otherwise copy the new releases here and re-apply the marked changes
   (`grep -rn "DRIG patch (F927)" third_party`). After any change here, the coordinator refreshes the
   shared build seed (`tools/build_seed.ps1`).
+
+### wgpu-hal: Vulkan acquisition timeouts
+
+- `wgpu-hal/src/vulkan/swapchain/native.rs`: a timeout waiting for the previous
+  submission must stop acquisition **before** reusing the semaphore. A timeout
+  waiting for the image fence **after** successful acquisition keeps the image
+  index, suboptimal bit and semaphore slot until that same fence signals. Return
+  `SurfaceError::Timeout` in both cases. Treating `VK_TIMEOUT` as an unexpected
+  device error instead invokes the device-lost callback. Real driver errors
+  still use the usual mapping. Recheck both waits when updating wgpu.
 
 ### wgpu-hal: a removed DX12 device is lost (backlog row 198)
 

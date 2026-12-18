@@ -213,7 +213,7 @@ pub(crate) fn tick(
     // The first leg switches directly to the return grid. Its accepted
     // crossings would otherwise disappear with the outgoing trial below.
     if let Some(mut history) = history {
-        history.record_accepted_laps(driving, &trial);
+        history.record_history(driving, &trial);
     }
     log_line!(
         "drive_touge version=1 event=run_end run=1 times={:?} penalties={:?}",

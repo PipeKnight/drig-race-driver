@@ -1216,6 +1216,16 @@ pub fn update(
     menu.can_retire_event = post.as_ref().is_some_and(|post| post.has_next_career_race())
         && result_path.as_ref().is_some_and(|path| path.has_next_round());
     let command = menu.step(nav);
+    // The window checker needs to distinguish an accepted press from its
+    // release: a confirmation can use the same key that opened the popup.
+    if menu.open {
+        trace!(
+            "pause_input screen={:?} focus={:?} neutral={}",
+            menu.screen,
+            menu.buttons()[menu.main].link,
+            menu.repeat.held.is_none() && !actions.down(Action::MenuSelect)
+        );
+    }
     crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
     let Some(command) = command else {
         return;

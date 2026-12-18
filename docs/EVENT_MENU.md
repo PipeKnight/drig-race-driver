@@ -20,26 +20,42 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 
 ## What the menu offers
 
+The interactive list starts with installed database disciplines in `sort_order`.
+Race, Time Trial and Race - Dodge Viper follow them. All three are still valid
+saved choices. A fresh full installation starts at Pro Tuned, Supra, Okutama
+Grand Circuit. The port orders venues by first appearance in the pool and
+layouts within a venue by `sort_order` then row id [I]. Names are localized
+after ordering. Quick start by track still uses the first event in the route
+listing, which puts the launcher modes first.
+
+For database events the menu checks the pool, course type, required track
+files and contiguous grid slots. It checks both ends of a road offered in
+both directions. Circuit field sizes come from the individual pool row.
+The Le Mans events use the largest roster of the offered cars; solo drift
+rivals do not occupy driving slots. The historical AI survey remains a
+test record, not a second filter on these pools. Eligibility is not a
+promise that every AI entrant finishes.
+
 | Discipline | Source | Routes | Cars | Rows |
 |---|---|---|---|---|
 | Race | AUTHORED (the launchers' race) | `route::CIRCUITS` (11) | Lacetti, BMW 320si | Laps 1–10 (3), Opponents 1–11 (11) |
 | Time Trial | AUTHORED (`main_menu_time_trial_button_title`) | `route::CIRCUITS` | every raceable car | Laps (3) |
 | Race - Dodge Viper | AUTHORED (`race_viper`, F615) | Washington route 0 (`VIPER_RACE`) | the Viper `vip` | Laps 1–10 (3), Opponents (11) |
-| Pro Tuned, Touring Cars, GT1, GT2; since F457 also Prototype, Pro Muscle, Open Wheel, Club GT and Prestige | `free_race_discipline` | pool ∩ raced tracks (`Series::supported_layouts` rule; 21 each for the first four) | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
-| Le Mans Series | `le_mans_series` (F409) | pool ∩ raced tracks (4) | the series' raceable cars (7) | Laps (3); the original's 15–17-car field; no longer experimental since F463 (`series::is_experimental` is false for every series, docs/SERIES.md) |
+| Pro Tuned, Touring Cars, GT1, GT2; since F457 also Prototype, Pro Muscle, Open Wheel, Club GT and Prestige | `free_race_discipline` | 76 per series | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
+| Le Mans Series | `le_mans_series` (F409) | 5 | the series' raceable cars | Laps (3); the original's 15–17-car field; no longer experimental since F463 (`series::is_experimental` is false for every series, docs/SERIES.md) |
 | 24 Hours of Le Mans | `Le_Mans` (F429, F430) | Circuit de la Sarthe (`route::LE_MANS`) | the discipline's raceable cars | Time (`free_race_times`), no Laps row: the original's free race sets the minutes and unlimited laps (0x646B70, F1369); race type 3, time-limited (docs/LE_MANS.md) |
-| Drift Battle | `drift_battle` | pool ∩ raced tracks (9) | the `drift_battle` pool's raceable drift cars (`Series::raceable_cars`, F768); the field is the original's grid fill | Laps (2), Opponents 1–7 (7, pool `max_cars` − 1) |
-| Drift GP | `drift_gp` | pool ∩ raced tracks (9) | the `drift_gp` pool's raceable drift cars (7, `Series::raceable_cars`) | Laps (2) |
+| Drift Battle | `drift_battle` | 24 | the `drift_battle` pool's raceable drift cars (`Series::raceable_cars`, F768); the field is the original's grid fill | Laps (2), Opponents 1–7 (7, pool `max_cars` − 1) |
+| Drift GP | `drift_gp` | 25 | the `drift_gp` pool's raceable drift cars (7, `Series::raceable_cars`) | Laps (2) |
 | Freestyle Drift | `Free_Drift` | the four Yokohama arenas | the `Free_Drift` pool's raceable drift cars (7) | Time (`free_race_times`; 2 minutes AUTHORED default) |
-| Midnight Touge | `illegal_touge` | Haruna route 1 (`route::HARUNA`), the validated road | Lacetti, then the pool's raceable 350Z, Skyline, Supra | Direction Downhill/Uphill (subroute 0/1) |
-| Pro Touge | `legal_touge` (F412) | Haruna route 1, as its launcher (the pool holds the legal `haruna_leg_*` layouts; AUTHORED) | Lacetti, then the pool's raceable cars | two runs, downhill then uphill (`discipline = pro_touge`) |
+| Midnight Touge | `illegal_touge` | 5 roads | Lacetti, then the pool's raceable cars | Direction Downhill/Uphill (subroute 0/1) |
+| Pro Touge | `legal_touge` (F412) | 4 roads, then the launcher's extra Haruna 1 (AUTHORED) | Lacetti, then the pool's raceable cars | two runs, downhill then uphill (`discipline = pro_touge`) |
 | Demolition Derby | `Demolition_D` (F421) | the Detroit stadium routes 8 and 9 (`route::DETROIT_STADIUM`, `_SHORT`) | the stock car `stk` | laps (6 [D]), opponents (11), `discipline = demolition_derby` (docs/DEMOLITION_DERBY.md) |
 
 - The numbers in brackets are the counts with the owner's full installation (log line `drive_event_menu ... event=open types=...`).
 - Race Options rows (docs/SCREEN_FLOW.md §3): Difficulty (Basic … Extreme, default Normal) on every type but Time Trial, and Grid Position (Front, Middle, Back, Random, default Random) on Race, the circuit series, Drift Battle, Le Mans and Demolition Derby. The original asks them on its Race Options screen; DRIG asks before the race process builds its grid. Saved as `[event] difficulty` and `[event] grid`.
 - Not offered:
   - practice and the body-contact test drive: not events; their launchers stay.
-- Stand-in cars: Drift GP and Freestyle Drift still offer the BMW and the Lacetti, and most touge cars are not ported; the help line says so (AUTHORED). The original's drift cars (cor, gto, imp, mop, rx7, s15, soa) race since F768 and make up the Drift Battle field; Drift GP and Freestyle do not offer them yet.
+- All three drift disciplines offer the raceable cars of their own pools. The two road disciplines also include the launcher's Lacetti (AUTHORED).
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
 - AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original's Midnight Touge picks it at random, docs/TOUGE.md) and the lap range 1–10 (the original's lap choices are not decoded).
 
@@ -83,8 +99,21 @@ layout's `minimap_file_string`, matched without regard to ASCII case, and
 displays only that layout's authored meshes over the route grid. Its top
 mesh uses `fe3d_ramp`: vertex red is the ramp coordinate, and the saved
 range, softness, colour and alpha control the fade. An unsupported optional
-card material does not disable the page. Offline PB and WR use the original
-empty values until records with compatible route and car keys are available.
+card material does not disable the page. A personal best is the fastest accepted lap for the selected layout,
+direction and car. Changing livery does not change it. The game saves these
+times with the lap count in `achievements/progress.json` (`lap_bests`, seconds).
+The history boundary also covers accepted laps before retirement. Restarting
+from Pause discards the attempt, and rewinding restores the accepted laps in
+the checkpoint. The menu reloads the records when it reopens. The older solo
+trial file is separate. A missing PB and the offline WR use the localized
+no-record text.
+
+On the Options page the Flashback allowance follows the selected difficulty,
+using the same table as the in-race manager. A trial has no difficulty row.
+The loading panel can also show the player's highest recorded speed, stored
+in metres per second as `top_speed_mps` when an attempt enters history.
+Unlike the lap record, this does not need a completed lap. The panel converts
+it to the selected units and omits the fact if the rounded value is zero [I].
 
 During shader warmup the plain panel stays usable. Android, the separate
 process fallback and installs without the full garage assets use that panel.
@@ -112,6 +141,26 @@ The race set-up (track, cars, AI, collision) is about 1,200 lines in `race_app`,
 - **Back to menu:** a race started from the menu leaves to the menu where it used to close the app: results Continue and Exit, Retire from the wreck screen, Retire from Race without results, and Finish Test Drive. This matches the original, whose results Continue (`end_race_finish_race`) returns to its front end (docs/RACE_HUD.md "Post-race"). A windowed race started by a launcher now leaves to the event menu too (unless `[front_end] event_menu = off`): `main` opens the supervisor in the same process once the race app is gone (docs/SCREEN_FLOW.md section 2.3).
 - Log lines: `drive_event_menu version=1 event=open|go|quit|back_to_menu|go_failed`.
 - Unattended checks (desktop diagnostics, the build gate's `menu-default` run, docs/TOOLCHAIN.md "Build gate"): `GRID_MENU_AUTO=TICKS` makes the menu press Continue after 3 s with its current choice, and the front end adds `--drive-ticks TICKS` to the race, so `GRID_AUTOPILOT` drives. From round `GRID_MENU_AUTO_RACES` (default 1) on, the menu quits without the Exit Game prompt, so a run with `GRID_RESULTS_CONTINUE` ends by itself (`tools/menu_loop_smoke.ps1`). The supervisor passes the round as `GRID_MENU_ROUND`; the one-window host counts it itself. Without the variable nothing changes.
+
+- `GRID_MENU_DRIVE_TICKS=TICKS` (developer builds) adds the race tick limit
+  for `GRID_AUTOPILOT` without pressing Continue or Back in the menu.
+  `GRID_MENU_AUTO` takes precedence when both are set. The `--finish` run of
+  `tools/race_day_window_check.py` uses the menu keys to start a second
+  series after the first race's finish, replay and Results. Both starts
+  use the AI's driving aids; the checker verifies the player's 25% traction
+  control choice in the generated race profile. The default manual run
+  checks the same setting on the live car. `--first-visit` checks the
+  default event without seeding an `[event]` section.
+  `--history` explicitly enables progress recording for a scripted drive
+  in an isolated data directory. It checks Pause Restart, retirement after
+  an accepted lap, Results Restart, a two-lap finish and the saved records.
+  A wreck or disqualification while waiting for a lap fails at the terminal
+  event. The first Results capture must show the expected table.
+  To check cold Vulkan presentation, run `--first-visit` and the default
+  two-race smoke with `WGPU_VALIDATION=1` and `VK_LAYER_PATH` pointing to the
+  Vulkan SDK `Bin` directory. The checker requests debug and loader output,
+  checks that the Khronos layer loaded on Vulkan, and rejects validation
+  errors even if all the menu transitions worked.
 
 ## Checks
 

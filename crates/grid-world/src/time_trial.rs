@@ -87,6 +87,11 @@ impl State {
     pub fn completed_laps(&self) -> usize {
         self.laps.len()
     }
+    /// Fastest accepted lap, including an attempt stopped before its target.
+    /// Like the count, this follows reset and checkpoint restoration.
+    pub fn best_completed_lap(&self) -> Option<f64> {
+        self.laps.iter().map(|lap| lap.seconds).reduce(f64::min)
+    }
     pub fn elapsed(&self) -> f64 {
         match &self.phase {
             Phase::Countdown(_) => 0.,
@@ -296,6 +301,22 @@ mod tests {
         assert_eq!(s, before);
         s.reset();
         assert_eq!(s, initial);
+    }
+    #[test]
+    fn best_lap_only_follows_accepted_attempts_on_the_current_timeline() {
+        let mut s = State::new(4, 0.1, 0.).unwrap();
+        s.finish_tick(1, &[Event::Started { when: 0. }]).unwrap();
+        s.finish_tick(2, &[lap(1, 0.12, false), Event::Started { when: 0.12 }]).unwrap();
+        assert_eq!(s.best_completed_lap(), None);
+        s.finish_tick(3, &[]).unwrap();
+        s.finish_tick(4, &[lap(2, 0.25, true), Event::Started { when: 0.37 }]).unwrap();
+        let checkpoint = s.clone();
+        s.finish_tick(5, &[lap(3, 0.13, true), Event::Started { when: 0.5 }]).unwrap();
+        assert_eq!(s.best_completed_lap(), Some(0.13));
+        s = checkpoint;
+        assert_eq!(s.best_completed_lap(), Some(0.25));
+        s.reset();
+        assert_eq!(s.best_completed_lap(), None);
     }
     #[test]
     fn missed_tick_and_late_bad_event_preserve_state() {

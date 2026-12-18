@@ -714,7 +714,7 @@ mod host {
                 args.push("--settings".into());
                 args.push(self.dir.join(event_menu::PROFILE).display().to_string());
                 args.push("--from-menu".into());
-                if let Some(ticks) = event_menu::auto_ticks() {
+                if let Some(ticks) = event_menu::race_ticks() {
                     args.push("--drive-ticks".into());
                     args.push(ticks.to_string());
                 }
