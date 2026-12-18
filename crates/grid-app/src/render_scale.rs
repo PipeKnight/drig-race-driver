@@ -624,6 +624,16 @@ fn apply(
         dynamic.start_window(screen.y, w.scale_factor());
     }
     let wanted = scaled_size(screen, scale.effective());
+    #[cfg(target_os = "macos")]
+    if let Ok((Some(old), _)) = previous.get(camera)
+        && old.temporal_failed()
+    {
+        // Keep this decision across dynamic resizes, without editing the saved
+        // setting. Invalidate the target even when the size did not change.
+        scale.metalfx = Some(crate::settings::MetalFx::Spatial);
+        scale.screen = UVec2::ZERO;
+        println!("metalfx temporal=disabled reason=unavailable using=spatial");
+    }
     if !factor_changed && screen == scale.screen && wanted.unwrap_or(screen) == scale.render {
         return;
     }
@@ -658,9 +668,9 @@ fn apply(
         .entity(camera)
         .insert(RenderTarget::Image(image.clone().into()));
     #[cfg(target_os = "macos")]
-    if scale.metalfx.map_or(w.scale_factor() > 1., |mode| mode != crate::settings::MetalFx::Off) {
+    if scale.metalfx != Some(crate::settings::MetalFx::Off) {
         let (old, taa) = previous.get(camera).unwrap_or_default();
-        let temporal = scale.metalfx == Some(crate::settings::MetalFx::Temporal);
+        let temporal = scale.metalfx != Some(crate::settings::MetalFx::Spatial);
         if temporal && taa {
             println!("metalfx temporal=disabled reason=existing_taa using=spatial");
         }

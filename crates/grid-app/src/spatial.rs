@@ -152,6 +152,10 @@ pub(crate) struct Spatial {
 }
 
 impl Spatial {
+    pub(crate) fn temporal_failed(&self) -> bool {
+        self.temporal && self.unsupported.load(Ordering::Acquire)
+    }
+
     pub(crate) fn new(
         input: Handle<Image>,
         screen: UVec2,
@@ -337,6 +341,7 @@ struct Cached {
     scaler: Option<Scaler>,
     last: Option<GlobalTransform>,
     sampled: bool,
+    failures: u8,
 }
 
 fn encode(
@@ -372,12 +377,10 @@ fn encode(
             scaler: Scaler::new(input, output, spatial.temporal),
             last: None,
             sampled: false,
+            failures: 0,
         });
     }
     let cache = cache.as_mut().unwrap();
-    if cache.scaler.is_none() {
-        spatial.unsupported.store(true, Ordering::Release);
-    }
     let reset = spatial.cut
         || cache
             .last
@@ -386,6 +389,16 @@ fn encode(
         .scaler
         .as_ref()
         .is_some_and(|s| s.encode(&mut ctx, input, prepass, metal_offset(jitter), reset));
+    // A rotating prepass can be absent while the view initializes. Only a
+    // missing scaler is definitive on the first frame.
+    cache.failures = if encoded {
+        0
+    } else {
+        cache.failures.saturating_add(1)
+    };
+    if cache.scaler.is_none() || (spatial.temporal && cache.failures >= 3) {
+        spatial.unsupported.store(true, Ordering::Release);
+    }
     if spatial.temporal && encoded && !reset && jitter.is_some() && !cache.sampled {
         println!(
             "metalfx_history jitter=true depth=true motion=true input={}x{}",
@@ -689,6 +702,38 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_temporal_replaces_float_output_and_restores_smaa() {
+        let mut app = App::new();
+        app.insert_resource(Coverage::Single)
+            .add_systems(PostUpdate, prepare_camera);
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::new(32, 32);
+        let fx = Spatial::new(default(), size, &mut images, None, true);
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Smaa::default(), Msaa::Off))
+            .id();
+        app.update();
+        assert!(app.world().get::<Smaa>(id).is_none());
+        assert!(!fx.temporal_failed());
+        fx.unsupported.store(true, Ordering::Release);
+        assert!(fx.temporal_failed());
+        let next = Spatial::new(fx.input.clone(), size, &mut images, Some(&fx), false);
+        assert_ne!(fx.output, next.output);
+        assert_eq!(
+            images.get(&next.output).unwrap().texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb
+        );
+        app.world_mut().entity_mut(id).insert(next.clone());
+        app.update();
+        assert!(app.world().get::<Smaa>(id).is_some());
+        assert!(app.world().get::<TemporalJitter>(id).is_none());
+        next.unsupported.store(true, Ordering::Release);
+        assert!(!next.temporal_failed());
+        assert_eq!(next.presentation(), (&next.input, false));
+    }
+
     #[test]
     fn temporal_offsets_follow_bevy_perspective_in_pixels() {
         let size = Vec2::new(1512., 945.);
