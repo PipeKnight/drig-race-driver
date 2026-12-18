@@ -23,6 +23,12 @@ for review; measurements always use the original pixel coordinates.
 
 ## Istanbul: background through fence
 
+- **What the name means:** `wire-common-background` is a fixed set of
+  samples within the fence rectangle at `(18,464)` (254 × 43). The
+  original fence draw and the port's fence-hide and wire-marker controls
+  exclude the wire itself. The 5,274 remaining coordinates include
+  spectators behind the fence, as well as dark pit scenery. They are
+  neither a mask of the fence material nor a mask of spectators alone.
 - **What differs:** Median saturation is 11.111% in the original and
   9.091% in the port. The absolute difference is about two percentage
   points in a dark, low-saturation region. The previous renderer had
@@ -72,6 +78,56 @@ for review; measurements always use the original pixel coordinates.
   material/variant rule before changing the sampler. Preserve the
   shared 1× SSAO/Day input and ordered 2× object and pane spans, and run
   the Istanbul roof and Le Mans slat regression checks after changes.
+
+## Spectator lighting across the three views
+
+F1583 still passes **56/59**. Compared with the historical F1164 table,
+the Jarama crowd contrast is now 43.858 (−16.356%) and flag luma 121.261
+(−31.875%). Istanbul background saturation is unchanged. The separate
+Shibuya night view is useful for tracing the renderer but is not one
+of the 59 regions.
+
+On Shibuya the G428 spectator draws share one set of light inputs.
+Both the standing meshes and the distant cards use the clothing mask
+and three palette colours before lighting. The shade factor attenuates
+direct light, not ambient or back light. The route's light direction,
+packed colours, shadow strength (0.61) and fog law agree with the inputs
+used by the port. Fog starts at 30 m and reaches its 0.2 cap after
+another 100 m. The original interpolates fog from the vertices; the
+port evaluates distance at the fragment. Matching the constants does
+not verify pose, normals, per-person shade, palette or overlap.
+
+**Which pixels depend on spectators?** In three fixed Vulkan views the
+unmodified F1572 binary reproduced all three saved frames pixel for
+pixel. In separate diagnostic runs, replace only the final standing
+mesh or billboard RGB with a constant, retaining coverage and depth.
+Count a response when either run moves any final channel by more than
+40 RGB8 codes. These are sensitivity counts, not a segmentation mask:
+neighbouring samples, reflections and postprocessing also contribute.
+
+| Region | Mesh response | Card response | Either | Total |
+|---|---:|---:|---:|---:|
+| Istanbul `wire-common-background` | 982 | 443 | 1,356 | 5,274 |
+| Jarama `crowd-left` | 2,154 | 4,356 | 5,550 | 6,500 |
+| Shibuya right barrier, x=[670,1280), y=[423,492) | 18,416 | 7,909 | 20,939 | 42,090 |
+
+Two negative controls rule out simple changes to the common renderer:
+
+- Ignoring the spectator shade grid matches Istanbul's saturation but
+  raises contrast to 23.846 versus 15.992 in the original (+49.11%).
+  It visibly lights people under the pit roof. Jarama contrast remains
+  outside tolerance (−13.93%). At the Shibuya barrier only 70 pixels
+  change by more than 12 codes; missing grid shade cannot explain a
+  broad difference there.
+- Removing the clothing tint brings Jarama contrast into range but
+  shifts luma to +28.47% and saturation to −31.16%. It also raises
+  Shibuya barrier luma by 27%. The material is sensitive to palette
+  choice; this does not establish a palette error for a given actor.
+
+To separate appearance from lighting, compare the same placement,
+clothing page, pose and surface normal before grading. For Jarama,
+separate the flash from the clothing sample first. No probe replaces
+the ordinary renderer or counts as a new passing region.
 
 ## Jarama: contrast of the left grandstand
 

@@ -202,6 +202,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1588](log/F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
 | [F1587](log/F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
 | [F1586](log/F1586.md) | 2026-12-18 | Crowd skips far cells |
 | [F1585](log/F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
@@ -261,7 +262,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1531](log/F1531.md) | 2026-12-14 | Check Jarama index uploads at race loading |
 | [F1530](log/F1530.md) | 2026-12-16 | Perf sim stalls: bench wreck restarts, pipeline compile threads, rows 359 281 174 |
 | [F1529](log/F1529.md) | 2026-12-14 | Island focus freeze (rows 286, 364, 365) |
-| [F1528](log/F1528.md) | 2026-12-16 | Check a second wet layout and retained marking samples |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

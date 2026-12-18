@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1588](F1588.md) | 2026-12-18 | Identify spectator contributions in Shibuya Jarama and Istanbul |
 | [F1587](F1587.md) | 2026-12-18 | Ornament select skips quiet parts |
 | [F1586](F1586.md) | 2026-12-18 | Crowd skips far cells |
 | [F1585](F1585.md) | 2026-12-18 | Check wind response on placed scenery meshes |
