@@ -367,7 +367,38 @@ One additional 1,620-tick interaction check with the same diagnostic build, engi
 
 **Other experiments.** In local builds, skipping the reflection overlay reduced median transparent draws from 156.5 to 35 on Donington but did not improve FPS there. Reusing Metal resource declarations and raster state together with shader shortcuts missed the threshold. Neither changing static cell width (16–256 m) nor combining adjacent render passes and deferring transit buffers gave a repeatable gain on both circuits. A shadow-only direct path with the compute change saved 0.28 and 0.04 ms in one pair. Reusing a shadow lookup within a fragment did not help. A CPU-only mesh setup failed Bevy resource validation before racing. None of these probes ship.
 
-**Next experiment.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
+#### Temporal after the macOS default changed
+
+[G470](../log/G0470.md) repeats the submission experiment after [G469](../log/G0469.md). On the M4, use a locked Rust 1.99.0 release with the developer switches, AC power and a muted fullscreen BMW chase race with 11 opponents, Enhanced, FIFO with latency 2, 1512×945 to 3024×1890. Omit the MetalFX key and check that Temporal logs `order=before_type2`. Leave empty compute buffer suppression enabled on both sides. Set `GRID_METAL_DIRECT_DRAWS=0` for the indirect control and check `metalfx temporal_direct_draws` at startup.
+
+Short test, 1,620 ticks per race, frame-weighted FPS for stats windows ending at ticks 500–1570, no captures. Three pairs per circuit in the same executable (`42606c674f2c`). The order was indirect first on Donington in pairs 1 and 3, direct first in pair 2. Istanbul used the reverse. All 14 starts including the two separate references had 17 retained windows, matching final poses per track and zero unfocused frames, invalid or lost GPU intervals there.
+
+| Track | Indirect FPS | Direct FPS | Mean frame time saved |
+| --- | --- | --- | --- |
+| Donington | 35.96, 34.98, 35.75 | 35.65, 35.81, 36.51 | 0.33 ms |
+| Istanbul Park | 34.41, 34.63, 35.53 | 35.65, 35.92, 36.12 | 0.84 ms |
+
+Donington lost 0.24 ms in one pair. Its signal is weaker than Istanbul's. A separate single reference at the tree merged in #120 (`8d4a81a32791` executable) gave 32.61 and 31.10 FPS. The difference from those references includes the other changes in #118. Avoid attributing it to direct drawing alone. These are engine timings. The GPU counters change scope when indirect processing changes.
+
+**Transparent commands.** A temporary counter walked batch leaders in phase order before optical regrouping. It skipped followers and empty batches. In the last 450 plans of separate deterministic single-step Temporal captures, median leader counts were 256 and 296, including 97 and 125 optics leaders. Respectively 144 and 155 adjacent pairs shared the pipeline, draw function, material binding group, lightmap slab, mesh slabs and cover class. Only 23 and 26 also shared the exact material asset. These are upper bounds before transform, vertex layout, instance and replay order checks. A separate offscreen render had no optical covers in its median sample. It cannot stand in for the live Temporal path. Keep the sort and replay boundaries intact. Profile the busiest material variants and their fragment cost before pursuing a shared index buffer.
+
+**Longer races.** In the locked build without the inspection counter (`cc047dbf76d1`), run 5,400 ticks with `GRID_PRESENT_TRACE=1`. Measure 500–5350. Times below are consecutive CPU-side `present_done` intervals, including only adjacent frame numbers. They do not measure display scanout, GPU duration or input latency. Reject an Istanbul control with 801 unfocused frames. Every retained run has a matching final pose on its track.
+
+| Track | Order | Engine FPS, indirect → direct | p95 ms | p99 ms | Above 33.33 ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | direct first | 34.95 → 36.24 | 34.72 → 33.93 | 39.44 → 39.04 | 11.69% → 7.54% |
+| Istanbul Park | indirect first | 36.88 → 37.62 | 31.30 → 33.26 | 37.02 → 38.06 | 3.11% → 4.76% |
+| Istanbul Park | direct repeat | excluded → 37.81 | — → 33.17 | — → 37.87 | — → 4.46% |
+
+The reverse Istanbul control lost focus for 2,082 frames. The second direct run again had more long intervals than the clean first control. There is only one complete long pair on this track. Leave Temporal on indirect draws and enable the direct path for development with `GRID_METAL_DIRECT_DRAWS=1`. Spatial still defaults to direct draws. This is a camera creation decision. The camera retains the selection over resolution and scaler changes.
+
+**Image check.** Separate 925-tick runs, one tick per frame, no interpolation, chase camera. At ticks 425, 660 and 895 on each track, both draws and repeated controls reached the requested tick and matched the track's final pose. Mean absolute RGB differences against the first indirect run were 0.16/0.57/0.69 on Donington and 0.53/0.61/0.62 on Istanbul (8-bit units). Repeating indirect gave 0.14/0.55/0.09 and 0.54/0.73/0.63. These include the live HUD. Donington 895 differed more than the repeat. Its largest differing 126-pixel tile was over the minimap. Median peak-to-trough luma proxy (mean RGB, columns 1020–1699, rows 1080–1199 across the wing) stayed at 216.3 codes in all four captures. No claim of identical pixels or temporal stability from isolated frames. The diagnostic and final timing builds forced direct by default. The final selector keeps the measured indirect path by default.
+
+**Projection cost.** For a finite bounding box inside the clip depth slab, project eight unique corners instead of clipping and projecting both endpoints of twelve edges. Keep the existing path at either depth plane and for unsafe W. With Rust 1.99.0 and glam 0.32.1 on M4, compare the two projection routines on 100,000 synthetic boxes with each of ordinary and infinite reverse perspective. All 200,000 integer rectangles matched. Median times over 11 alternating repetitions after three warm-ups were 53.1 → 20.4 and 53.6 → 20.1 microseconds per thousand boxes. This is an isolated CPU saving, too small to explain the FPS changes.
+
+**Next.** Capture the native drawable timestamps for the long Istanbul tail. Compare the direct and indirect paths around the start, then profile the full-resolution motion and final colour passes separately. Preserve the order of Temporal reconstruction, motion and grading, the camera cut rules and the 945-row floor. Check a repeat of each control before attributing changes to an optimization.
+
+**Previous plan.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
 
 ### 5. Acquire the drawable later only if the trace warrants it
 

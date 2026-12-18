@@ -654,30 +654,41 @@ impl Bounds<'_> {
         let mut lo = Vec2::splat(f32::INFINITY);
         let mut hi = Vec2::splat(f32::NEG_INFINITY);
         let mut kept = false;
-        // Every visible point has 0 <= z <= w (the near and far planes with
-        // either depth convention), so the box is clipped to that slab and
-        // bounded by the corners inside it and the points where its twelve
-        // edges cross a plane. Those points have w > 0 and project finitely.
-        for a in 0..8 {
-            for axis in [1, 2, 4] {
-                let b = a | axis;
-                if b == a {
-                    continue;
-                }
-                let Some((t0, t1)) = slab_segment(clip[a], clip[b]) else {
-                    continue;
-                };
-                for t in [t0, t1] {
-                    let point = clip[a].lerp(clip[b], t);
-                    if point.w <= 1e-6 {
-                        fallback(Fallback::CameraPlane);
-                        return self.full;
+        let mut include = |point: Vec4| {
+            let ndc = point.truncate().truncate() / point.w;
+            let pixel = Vec2::new((ndc.x * 0.5 + 0.5) * self.size.x, (0.5 - ndc.y * 0.5) * self.size.y);
+            lo = lo.min(pixel);
+            hi = hi.max(pixel);
+            kept = true;
+        };
+        // A box wholly inside the depth slab needs only eight projections.
+        // Clipping its twelve edges would visit each endpoint three times.
+        if clip.iter().all(|p| p.w > 1e-6 && p.z >= 0. && p.z <= p.w) {
+            for point in clip {
+                include(point);
+            }
+        } else {
+            // Every visible point has 0 <= z <= w (the near and far planes with
+            // either depth convention), so the box is clipped to that slab and
+            // bounded by the corners inside it and the points where its twelve
+            // edges cross a plane. Those points have w > 0 and project finitely.
+            for a in 0..8 {
+                for axis in [1, 2, 4] {
+                    let b = a | axis;
+                    if b == a {
+                        continue;
                     }
-                    let ndc = point.truncate().truncate() / point.w;
-                    let pixel = Vec2::new((ndc.x * 0.5 + 0.5) * self.size.x, (0.5 - ndc.y * 0.5) * self.size.y);
-                    lo = lo.min(pixel);
-                    hi = hi.max(pixel);
-                    kept = true;
+                    let Some((t0, t1)) = slab_segment(clip[a], clip[b]) else {
+                        continue;
+                    };
+                    for t in [t0, t1] {
+                        let point = clip[a].lerp(clip[b], t);
+                        if point.w <= 1e-6 {
+                            fallback(Fallback::CameraPlane);
+                            return self.full;
+                        }
+                        include(point);
+                    }
                 }
             }
         }
@@ -1904,6 +1915,15 @@ mod scissor_tests {
         covers.bounds.insert(entity, (Vec3::new(-1., -1., -5.), Vec3::new(1., 1., -4.)));
         let visible = project(&covers);
         assert!(visible.contains(IVec2::new(756, 472)));
+        // All eight corners are in the depth slab. The nearest face fixes
+        // both extrema, with outward rounding and the two-pixel margin.
+        let dy = 0.5 * 945.0 / (4.0 * 0.5_f32.tan());
+        assert_eq!(visible, IRect::new(
+            (756.0 - dy).floor() as i32 - RECT_MARGIN,
+            (472.5 - dy).floor() as i32 - RECT_MARGIN,
+            (756.0 + dy).ceil() as i32 + RECT_MARGIN,
+            (472.5 + dy).ceil() as i32 + RECT_MARGIN,
+        ));
         assert_eq!(transfer_rect(&[visible], full), Some(visible));
     }
 

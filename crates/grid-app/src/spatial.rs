@@ -619,8 +619,18 @@ type RaceCameras<'w, 's> = Query<
     With<crate::ViewerCamera>,
 >;
 
+// Direct draws reduced mean frame time on Temporal but sometimes
+// increased long presentation intervals. Keep them opt-in there.
+fn direct_draws(temporal: bool, setting: Option<&str>) -> bool {
+    match setting {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !temporal,
+    }
+}
+
 // wgpu 29 on Metal loops over every draw in a multi-draw indirect
-// command. For Spatial races keep Bevy's GPU instance preparation, but
+// command. For scaled MetalFX races keep Bevy's GPU instance preparation, but
 // submit the batches directly. Choose once per viewer, before extraction.
 // Shadow views live with this camera, even across render target changes.
 pub(crate) fn select_draw_path(
@@ -629,14 +639,16 @@ pub(crate) fn select_draw_path(
     viewers: Query<(Entity, &Spatial), Added<crate::ViewerCamera>>,
 ) {
     for (entity, fx) in &viewers {
-        if fx.temporal || adapter.as_ref().is_none_or(|info| info.backend != wgpu::Backend::Metal) {
+        if adapter.as_ref().is_none_or(|info| info.backend != wgpu::Backend::Metal) {
             continue;
         }
-        let direct = crate::dev::var("GRID_METAL_DIRECT_DRAWS").as_deref() != Ok("0");
+        let setting = crate::dev::var("GRID_METAL_DIRECT_DRAWS").ok();
+        let direct = direct_draws(fx.temporal, setting.as_deref());
         if direct {
             commands.entity(entity).insert(bevy::render::view::NoIndirectDrawing);
         }
-        println!("metalfx spatial_direct_draws={direct}");
+        let mode = if fx.temporal { "temporal" } else { "spatial" };
+        println!("metalfx {mode}_direct_draws={direct}");
     }
 }
 
@@ -732,6 +744,16 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_spatial_defaults_to_direct_draws() {
+        assert!(!direct_draws(true, None));
+        assert!(direct_draws(false, None));
+        for temporal in [true, false] {
+            assert!(direct_draws(temporal, Some("1")));
+            assert!(!direct_draws(temporal, Some("0")));
+        }
+    }
+
     #[test]
     fn failed_temporal_replaces_float_output_and_restores_smaa() {
         let mut app = App::new();

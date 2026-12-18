@@ -1484,6 +1484,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G470](G0470.md) | 2026-12-18 | Measure direct Metal draws with Temporal and project interior bounds once |
 | [G469](G0469.md) | 2026-12-18 | Prefer MetalFX Temporal on scaled macOS views with Spatial fallback |
 | [G468](G0468.md) | 2026-12-18 | Align MetalFX Temporal jitter and reconstruct before Type2 |
 | [G467](G0467.md) | 2026-12-18 | Separate static vehicle sky reflections and stabilize thin SMAA details |
