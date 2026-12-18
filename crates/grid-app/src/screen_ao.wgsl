@@ -15,7 +15,11 @@ struct Volume {
     fade_ts: vec4<f32>,
     fade_bytes: vec4<u32>,
 }
+#ifdef MULTISAMPLED
+@group(0) @binding(0) var scene_depth: texture_depth_multisampled_2d;
+#else
 @group(0) @binding(0) var scene_depth: texture_depth_2d;
+#endif
 @group(0) @binding(1) var ao_atlas: texture_2d_array<f32>;
 @group(0) @binding(2) var ao_sampler: sampler;
 @group(0) @binding(3) var<uniform> view: View;

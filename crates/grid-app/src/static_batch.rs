@@ -271,6 +271,12 @@ fn merge<M: Material>(
                 stats[4] += count;
                 let shown = vec![true; parts.len()];
                 let bounds = mesh.compute_aabb().unwrap_or_default();
+                // The originals are despawned below. Derive coverage indices
+                // from the final static mesh, never from a breakable batch.
+                #[cfg(target_os = "macos")]
+                let posts = if !key.intact && crate::spatial::selective() {
+                    crate::track_grade::thin::posts(&mesh, Mat4::IDENTITY, &bounds)
+                } else { None };
                 let mut batch = commands.spawn((
                     Name::new(format!("static_batch/{}/{}_{}", if key.intact { "intact" } else { "track" }, key.cell.0, key.cell.1)),
                     Mesh3d(meshes.add(mesh)),
@@ -281,6 +287,10 @@ fn merge<M: Material>(
                     bounds,
                     NoAutoAabb,
                 ));
+                #[cfg(target_os = "macos")]
+                if let Some(posts) = posts {
+                    batch.insert(posts);
+                }
                 if key.reverse_directional {
                     batch.insert(bevy::pbr::ReverseDirectionalShadowCulling);
                 }

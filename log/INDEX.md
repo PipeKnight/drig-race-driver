@@ -1484,6 +1484,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G469](G0469.md) | 2026-12-18 | Prefer MetalFX Temporal on scaled macOS views with Spatial fallback |
+| [G468](G0468.md) | 2026-12-18 | Align MetalFX Temporal jitter and reconstruct before Type2 |
+| [G467](G0467.md) | 2026-12-18 | Separate static vehicle sky reflections and stabilize thin SMAA details |
 | [G466](G0466.md) | 2026-12-17 | Keep the optical batch sets for direct draws on Metal |
 | [G465](G0465.md) | 2026-12-17 | Skip replaced road lighting on macOS |
 | [G464](G0464.md) | 2026-12-17 | Measure world bounds, cascade culling and fixed shadow taps on Metal |

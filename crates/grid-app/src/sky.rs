@@ -390,6 +390,7 @@ fn setup(
     mut commands: Commands,
     source: Res<SourceSky>,
     vehicle_probe: Option<Res<crate::car_reflections::Cube>>,
+    probes: Option<Res<crate::water_probe::Probes>>,
     packed: Option<Res<packed_far::Producer>>,
     scenery_probe: Option<Res<crate::car_reflections::SceneryEnvironment>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -420,7 +421,7 @@ fn setup(
     let transfer = f32::from(source.display_transfer);
     println!("source_sky model_translation=origin yaw_degrees={}", look.yaw.to_degrees());
     println!("source_sky display_transfer={}", source.display_transfer);
-    commands.spawn((
+    let mut scene = commands.spawn((
         SkyDome,
         Name::new("Source sky"),
         NoFrustumCulling,
@@ -436,6 +437,11 @@ fn setup(
         })),
         Transform::from_rotation(Quat::from_rotation_y(look.yaw)),
     ));
+    // Static and dynamic vehicle probes are mutually exclusive. Only the
+    // static camera shares the scene dome's normal exposure on this layer.
+    if probes.is_some_and(|p| p.static_sky.is_some()) {
+        scene.insert(bevy::camera::visibility::RenderLayers::layer(0).with(VEHICLE_SKY_LAYER));
+    }
     let mut vehicle = Vec::new();
     if vehicle_probe.is_some() && let Some(range) = source.vehicle_hdr_range {
         vehicle = if source.display_transfer { slots.clone() } else { load_slots(&mut images, true) };

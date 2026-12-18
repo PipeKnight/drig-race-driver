@@ -3,11 +3,11 @@
 //! node, centred on that child's world origin (sea level: y 0, Detroit
 //! −8.9), 128 texels a face, cleared to grey 0.2 and drawn once while the
 //! race is set up with the water hidden, far plane 2000 m (0x5FBA30,
-//! 0x64C9B0). The water draws of a child sample its cube. The cars' static
-//! map (the track's `static_env_map` node, 0x985550 and 0x9853C0) is one more
-//! cube of the same kind ([`crate::car_reflections::Level::Static`]).
+//! 0x64C9B0). The water draws of a child sample its cube. The track's
+//! static_env_map node (0x985550 and 0x9853C0) supplies the scenery cube.
+//! Static cars use their own six sky-only faces, excluding the world layer.
 //!
-//! The port draws the six faces on the default layer while the pipeline
+//! The port draws the six faces of each cube while the pipeline
 //! warm-up's cover is still up after the scene is restored
 //! ([`crate::pipeline_warmup::Warmup::restoring`]). The cover stays up until
 //! startup copies complete or the probe wait expires. Meanwhile every sun
@@ -102,6 +102,7 @@ pub(crate) fn authored_scenery_sky() -> bool {
 /// The cubes and their faces' render targets.
 #[derive(Resource, Clone, ExtractResource)]
 pub struct Probes {
+    pub(crate) static_sky: Option<Handle<Image>>,
     origins: Vec<Vec3>,
     cubes: Vec<Handle<Image>>,
     faces: Vec<Vec<Handle<Image>>>,
@@ -150,11 +151,16 @@ impl Capture {
 }
 
 /// One cube per origin, filled with the clear colour until drawn; returns
-/// their handles in origin order. Additive: the water's probes and the car's
-/// static map ([`crate::car_reflections::static_origin`]) are drawn by the
-/// same capture, as 0x64C9B0 draws every probe 0x9853C0 made.
+/// their handles in origin order. Additive: water, scenery and static car
+/// sky probes share capture timing but use independent targets.
 pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
     install_cubes(app, origins, CLEAR)
+}
+
+pub(crate) fn install_static_sky(app: &mut App) -> Handle<Image> {
+    let sky = install_cubes(app, vec![Vec3::ZERO], CLEAR).remove(0);
+    app.world_mut().resource_mut::<Probes>().static_sky = Some(sky.clone());
+    sky
 }
 
 pub(crate) fn install_scenery(app: &mut App, origin: Vec3) -> Handle<Image> {
@@ -187,6 +193,7 @@ fn install_cubes(app: &mut App, origins: Vec<Vec3>, initial_clear: f32) -> Vec<H
         return cubes;
     }
     app.insert_resource(Probes {
+        static_sky: None,
         origins,
         cubes: cubes.clone(),
         faces,
@@ -399,6 +406,7 @@ fn capture(
                 .as_deref() == Ok("legacy");
             for (probe, (origin, targets)) in probes.origins.iter().zip(&probes.faces).enumerate() {
                 let is_scenery = scenery.as_ref().is_some_and(|cube| cube.0 == probes.cubes[probe]);
+                let sky_only = probes.static_sky.as_ref() == Some(&probes.cubes[probe]);
                 let authored = is_scenery && authored_scenery_camera();
                 let (near, clear) = if authored {
                     (SCENERY_NEAR, Color::srgb(SCENERY_CLEAR, SCENERY_CLEAR, SCENERY_CLEAR))
@@ -447,7 +455,10 @@ fn capture(
                         Msaa::Off,
                         bevy::light::cluster::ClusterConfig::Single,
                     ));
-                    if is_scenery {
+                    if sky_only {
+                        // Never include layer zero, even when a route has no dome.
+                        camera.insert(RenderLayers::layer(crate::sky::VEHICLE_SKY_LAYER));
+                    } else if is_scenery {
                         camera.insert(SceneryFace);
                         if authored_scenery_sky() || authored_scenery_ornaments() {
                             camera.insert(RenderLayers::layer(0).with(SCENERY_LAYER));
@@ -561,6 +572,17 @@ fn capture(
     }
 }
 
+// The sky texture itself can include a narrow strip of painted landscape
+// (Donington starts one row above the equator). Leave the lower hemisphere
+// and a two-texel guard at the neutral initial fill. Cube face 2 points up.
+fn copy_height(sky_only: bool, face: usize) -> u32 {
+    match (sky_only, face) {
+        (false, _) | (true, 2) => SIZE,
+        (true, 3) => 0,
+        (true, _) => SIZE / 2 - 2,
+    }
+}
+
 /// The frame's faces into their cubes, after every camera has drawn.
 fn copy_faces(
     probes: Option<Res<Probes>>,
@@ -584,12 +606,16 @@ fn copy_faces(
                 // count as publication of a complete set of cubes.
                 return;
             };
+            let height = copy_height(probes.static_sky.as_ref() == Some(cube), face);
+            if height == 0 {
+                continue;
+            }
             let mut destination = target.texture.as_image_copy();
             destination.origin.z = face as u32;
             encoder.copy_texture_to_texture(
                 source.texture.as_image_copy(),
                 destination,
-                Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+                Extent3d { width: SIZE, height, depth_or_array_layers: 1 },
             );
         }
     }
@@ -650,6 +676,19 @@ mod tests {
         app.world_mut().entity_mut(face).despawn();
         app.update();
         assert!(app.world().get_entity(twin).is_err());
+    }
+
+    #[test]
+    fn static_sky_keeps_only_upward_rays_and_full_scene_cubes_keep_all_faces() {
+        for face in 0..6 {
+            assert_eq!(copy_height(false, face), SIZE);
+            let rows = copy_height(true, face);
+            for row in 0..rows {
+                let v = (row as f32 + 0.5) / SIZE as f32;
+                assert!(crate::car_reflections::direction(face, 0.5, v).y > 0.);
+            }
+            assert_eq!(rows, [62, 62, 128, 0, 62, 62][face]);
+        }
     }
 
     #[test]

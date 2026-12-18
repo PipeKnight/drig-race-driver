@@ -11,9 +11,8 @@
 //! `--car-reflections` or `GRID_CAR_REFLECTIONS` names a level; without one a
 //! track race takes [`Level::automatic`] (owner, 7 December 2026): the
 //! original's six faces of 256 ([`Level::Original`], what the shipped
-//! hardware_settings_config.xml asks for) on a discrete GPU, the track's
-//! static map ([`Level::Static`], the original's low setting, drawn once at
-//! load) on any other adapter, on Android and on macOS.
+//! hardware_settings_config.xml asks for) on a discrete GPU, a static
+//! sky capture ([`Level::Static`], drawn once at load) on any other adapter, on Android and on macOS.
 //!
 //! AUTHORED: the downward face is drawn with its objects (the original's face
 //! 3 has no visibility list); the focused car is the player's; the probe
@@ -60,7 +59,7 @@ const FAR: f32 = 1000.;
 pub enum Level {
     /// No environment reflection (diagnostic).
     Off,
-    /// The track's static map, 128 per face, drawn once at load: the
+    /// A sky-only static map, 128 per face, drawn once at load for the
     /// original's low setting (`reflections faces="0"`).
     #[default]
     Static,
@@ -316,7 +315,10 @@ pub fn install(
 ) {
     match level {
         Level::Off => return,
-        Level::Static => return install_static(app, root, route),
+        Level::Static => {
+            install_scenery(app, root, route);
+            return install_static(app);
+        }
         _ => {}
     }
     let reference_centre = reference_vehicle.map(|pose| pose.transform_point3(Vec3::Y * CENTRE_HEIGHT));
@@ -434,23 +436,13 @@ pub fn install(
     );
 }
 
-/// The original's low setting: the track manager's static map (+0x3F20),
-/// one cube at the track's `static_env_map` node (the origin when a track
-/// has none, as 0x985550), drawn once by the shared probe capture with the
-/// water's cubes (0x5FBA30, [`crate::water_probe`]). The car programs bind
-/// it as `_TEnvironmentMap` when the env pass draws no faces (0x602FE0;
-/// `preRegisterRaceUpdateables`, 0x6030F0, makes the same choice).
-fn install_static(app: &mut App, root: &std::path::Path, route: &grid_tools::route::Route) {
-    let found = static_origin(root, route);
-    let origin = found.unwrap_or(Vec3::ZERO);
-    let cube = scenery_cube(app, origin);
+/// AUTHORED: a baked track landmark would follow the car around the entire
+/// lap. Capture the scene dome at its origin, leaving the full map for
+/// scenery materials. The car shader still evaluates the sun separately.
+fn install_static(app: &mut App) {
+    let cube = crate::water_probe::install_static_sky(app);
     app.insert_resource(crate::car_reflection_overlay::Environment::working(cube));
-    println!(
-        "car_reflections level=static size={} origin={:?} node={}",
-        crate::water_probe::SIZE,
-        origin.to_array(),
-        if found.is_some() { "static_env_map" } else { "none" }
-    );
+    println!("car_reflections level=static size={} sky_only=true", crate::water_probe::SIZE);
 }
 
 #[derive(Resource)]
@@ -919,6 +911,20 @@ mod tests {
             }
         }
         assert!(tracks >= 15, "{tracks}");
+    }
+
+    #[test]
+    fn static_cars_and_scenery_bind_different_cubes() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        let scenery = scenery_cube(&mut app, Vec3::X);
+        install_static(&mut app);
+        let world = app.world();
+        let car = &world.resource::<crate::car_reflection_overlay::Environment>().image;
+        assert_eq!(Some(car), world.resource::<crate::water_probe::Probes>().static_sky.as_ref());
+        assert_ne!(car, &scenery);
+        assert_eq!(world.resource::<SceneryEnvironment>().0, scenery);
+        assert!(!world.contains_resource::<Cube>());
     }
 
     #[test]
