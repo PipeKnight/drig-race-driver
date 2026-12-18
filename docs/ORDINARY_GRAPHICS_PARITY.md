@@ -213,9 +213,47 @@ the ordinary renderer or counts as a new passing region.
   [the matched solver inputs](CROWD_ANIMATION_RESEARCH.md#from-cached-geometry-to-changing-fold-light).
   Retain the original 56/59 score: these frames are neither a new gate
   nor evidence that a selected later frame matches the reference time.
-- **Where to continue:** A comparison of brightness over motion needs
-  a reference sequence, including the winning face and Day visibility.
-  Compare the same scene history: a direct fixed view skips the garage.
+- **Same-fold check:** The five consecutive native frames centred on
+  the registered image are now available. The replay of merge 61304019
+  matches the entire reference PNG in RGB. On each frame, keep only
+  pixels in the original rectangle that changed at one of the two cloth
+  draws and retained that RGB through the scene store. All 4,822 such
+  samples are covered by the isolated Vulkan draw. All belong to the
+  back pass and have full Day visibility. The diagnostic uses the stored
+  positions and camera, reconstructs the normals from the preceding
+  positions with current pins (maximum component error 1.79e−7), and
+  runs the port's fog and colour equations with the same light, BC1
+  texture and projected Day input. The first seven mip levels match the
+  draw's texture byte for byte. The Day lookup uses the projected clip Y,
+  not the PNG row directly, and adds 0.9 texel on both axes.
+
+  | Merge | Flag pixels | Final mask Y′ | Scene Y′, native / port | RGB MAE, old / corrected UV | Current-pose normals | Reversed normals |
+  |---:|---:|---:|---:|---:|---:|---:|
+  | 61268795 | 946 | 180.85 | 92.44 / 93.93 | 2.77 / 1.91 | 3.80 | 61.87 |
+  | 61286410 | 955 | 180.86 | 89.71 / 90.11 | 2.70 / 1.89 | 3.63 | 61.89 |
+  | 61304019 | 959 | 178.00 | 86.58 / 87.37 | 2.51 / 1.67 | 3.25 | 62.15 |
+  | 61321623 | 977 | 177.57 | 82.55 / 83.75 | 2.55 / 1.77 | 3.23 | 62.47 |
+  | 61339227 | 985 | 176.36 | 81.26 / 82.37 | 2.37 / 1.64 | 3.12 | 62.83 |
+
+  Y′ values are medians. Final mask includes the background and Type2;
+  scene numbers compare only the surviving flag before postprocessing.
+  The last two columns are RGB8 MAE controls using the corrected UVs.
+  Signed mean Y′ error is +0.08 to +0.12 codes on the matched inputs.
+  There is no evidence for a large brightness correction. Different
+  folds and coverage can change the fixed-mask score substantially.
+  This experiment does not synchronize two independently running games
+  or test the port's shadow producer on a shaded flag.
+- **Which face:** Shader creation calls 486, 487 and 582 match the
+  installed back vertex, shared pixel and front vertex programs by
+  SHA-256. The back draw culls clockwise triangles, negates the stored
+  normal and uses UV1. The front draw culls counterclockwise triangles,
+  keeps the stored normal and uses UV0. The stored normal is already
+  opposite the solver triangle cross product. Therefore use the back
+  material and UV1 on the original index order in Bevy, and the front
+  material and UV0 on the reversed mesh. Preserve the normal signs.
+  This applies to paired `#cloth_front.fx` / `#cloth_back.fx` bindings;
+  108 pools across 16 installed route banks use that pair.
+- **Remaining uncertainty:** A direct fixed view skips the garage.
   [Run 55](CROWD_ANIMATION_RESEARCH.md#jarama-one-process-from-a-fresh-publication-to-the-moving-frame)
   now joins two moving jobs to two uploads and presentations in one
   process. [Field age and scene history](CROWD_ANIMATION_RESEARCH.md#field-age-scene-history-and-presentation)

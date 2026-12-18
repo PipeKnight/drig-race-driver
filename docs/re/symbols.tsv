@@ -3528,7 +3528,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0096F3C0		func	not ported	docs/FLOATING_AUDIT.md:125	F689			floats into a 4x4 matrix with no change. It then calls 0x96F3C0 (create an ornament
 0x0096F420		label	not ported	docs/LE_MANS.md:274	F430 G130			inside 0x0096F3C0; renderer branches 0x96F420 / 0x971A20 in mode 1. The projector maths and
 0x0096FBC0	ornament_evaluate_instance	func	not ported	docs/TRACK_LOD.md:214 ; docs/ROAD_MATERIAL_RESPONSE.md#pass-specific-ornament-distance	F713	[O]		Pass 0x404 replaces the type +0x3C distance with 70 m for non-key types (+0x41 clear) before 0x965790; 0x402 rejects them instead
-0x00970BE0		func	not ported	docs/SOURCE_VEGETATION.md:153				So the card (`+0xF0`, 0x9606D0) and the full tree (`+0xF4`, 0x970BE0 -> 0x962250) are both drawn
+0x00970BE0	tree_full_dispatch	func	not ported	docs/SOURCE_VEGETATION.md:153		[O]		Passes full-tree buffers 0/1 and the near ramp to 0x962250 for pass 0x400.
 0x00970C40	tree_shader_select	func	crates/grid-app/src/source_trees.rs:721 grid-app::source_trees::casts_sun_shadow	docs/SOURCE_VEGETATION.md:248	F781	[D]	casts_sun_shadow	Whether a tree part casts a sun shadow. The tree setup 0x970C40 binds
 0x00971A20		func	not ported	docs/LE_MANS.md:274 ; docs/SOURCE_VEGETATION.md:136 ; docs/TYRE_SMOKE_RESEARCH.md:1184				renderer branches 0x96F420 / 0x971A20 in mode 1. The projector maths and
 0x00972500	tree_lod_select	func	crates/grid-app/src/ornament_lod.rs:475 grid-app::ornament_lod::impostor_switch	docs/SOURCE_VEGETATION.md:135	F735 F719 F718	[O]	impostor_switch	(0x972500, thresholds from 0x986550 with `D = d1 - d0`) fades the full
