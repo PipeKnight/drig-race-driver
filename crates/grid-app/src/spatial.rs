@@ -1,5 +1,5 @@
-//! MetalFX runs between the viewer's final sRGB pass and the
-//! full-resolution UI camera. Keep the ordinary display until a frame is ready.
+//! Temporal can reconstruct the linear scene before Type2. The late path scales
+//! the final sRGB pass before the full-resolution UI camera.
 use bevy::{
     anti_alias::smaa::Smaa,
     core_pipeline::{
@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn drig_temporal_encode(
         handle: *mut c_void,
         buffer: *const c_void,
+        source: *const c_void,
         depth: *const c_void,
         motion: *const c_void,
         x: f32,
@@ -84,6 +85,7 @@ impl Scaler {
     fn encode(
         &self,
         ctx: &mut RenderContext,
+        input: &Texture,
         prepass: Option<&ViewPrepassTextures>,
         jitter: Vec2,
         reset: bool,
@@ -112,7 +114,8 @@ impl Scaler {
                 else {
                     return false;
                 };
-                let (Some(z), Some(v)) = (
+                let (Some(c), Some(z), Some(v)) = (
+                    input.as_hal::<wgpu::hal::api::Metal>(),
                     depth.texture.texture.as_hal::<wgpu::hal::api::Metal>(),
                     motion.texture.texture.as_hal::<wgpu::hal::api::Metal>(),
                 ) else {
@@ -121,6 +124,7 @@ impl Scaler {
                 drig_temporal_encode(
                     self.handle.as_ptr(),
                     buffer,
+                    std::ptr::from_ref(c.raw_handle()).cast(),
                     std::ptr::from_ref(z.raw_handle()).cast(),
                     std::ptr::from_ref(v.raw_handle()).cast(),
                     jitter.x,
@@ -148,6 +152,10 @@ pub(crate) struct Spatial {
 }
 
 impl Spatial {
+    pub(crate) fn temporal_failed(&self) -> bool {
+        self.temporal && self.unsupported.load(Ordering::Acquire)
+    }
+
     pub(crate) fn new(
         input: Handle<Image>,
         screen: UVec2,
@@ -207,11 +215,133 @@ pub(crate) fn uses_scene_sample(world: &World, entity: Entity) -> bool {
         .is_some_and(|s| !s.unsupported.load(Ordering::Acquire))
 }
 
+// Shared completion stamp prevents the late scaler from overwriting the grade.
+#[derive(Resource, Default)]
+pub(crate) struct Early {
+    done: Option<(Entity, u32)>,
+}
+
+struct LinearScene {
+    output: TextureId,
+    input_size: wgpu::Extent3d,
+    scaler: Scaler,
+    resolved: bevy::render::render_resource::TextureView,
+    last: GlobalTransform,
+}
+
+#[derive(Default)]
+struct LinearCache(Option<LinearScene>);
+
+type Camera<'a> = (&'a Spatial, Option<&'a TemporalJitter>, &'a ExtractedView);
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Reconstruct<'w, 's> {
+    cameras: Query<'w, 's, Camera<'static>>,
+    gpu: Res<'w, RenderAssets<GpuImage>>,
+    state: ResMut<'w, Early>,
+    cache: Local<'s, LinearCache>,
+}
+
+impl Reconstruct<'_, '_> {
+    pub(crate) fn before_grade(
+        &mut self,
+        ctx: &mut RenderContext,
+        entity: Entity,
+        frame: u32,
+        input: &Texture,
+        prepass: Option<&ViewPrepassTextures>,
+    ) -> Option<(
+        bevy::render::render_resource::TextureView,
+        bevy::render::render_resource::TextureView,
+        UVec2,
+    )> {
+        let Ok((fx, jitter, view)) = self.cameras.get(entity) else {
+            self.cache.0 = None;
+            return None;
+        };
+        if !fx.temporal || late_temporal() {
+            self.cache.0 = None;
+            return None;
+        }
+        let output = self.gpu.get(&fx.output)?;
+        let size = output.texture.size();
+        let create = self
+            .cache
+            .0
+            .as_ref()
+            .is_none_or(|s| s.output != output.texture.id() || s.input_size != input.size());
+        if create {
+            let resolved = ctx
+                .render_device()
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("MetalFX linear scene"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::STORAGE_BINDING
+                        | TextureUsages::TEXTURE_BINDING
+                        | TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+            // Mark the surface initialized before the raw command encoder writes it.
+            let surface = resolved.create_view(&default());
+            ctx.command_encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("MetalFX linear initialization"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &surface,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: default(),
+                    })],
+                    ..default()
+                });
+            self.cache.0 = Some(LinearScene {
+                output: output.texture.id(),
+                input_size: input.size(),
+                scaler: Scaler::new(input, &resolved, true)?,
+                resolved: surface,
+                last: view.world_from_view,
+            });
+        }
+        let scene = self.cache.0.as_mut()?;
+        let reset = create
+            || fx.cut
+            || self.state.done != Some((entity, frame.wrapping_sub(1)))
+            || camera_cut(scene.last, view.world_from_view);
+        if !scene
+            .scaler
+            .encode(ctx, input, prepass, metal_offset(jitter), reset)
+        {
+            return None;
+        }
+        if create {
+            println!(
+                "metalfx temporal=active input={}x{} output={}x{} order=before_type2",
+                input.width(),
+                input.height(),
+                size.width,
+                size.height
+            );
+        }
+        self.state.done = Some((entity, frame));
+        scene.last = view.world_from_view;
+        Some((
+            scene.resolved.clone(),
+            output.texture_view.clone(),
+            UVec2::new(size.width, size.height),
+        ))
+    }
+}
+
 struct Cached {
     textures: (TextureId, TextureId),
     scaler: Option<Scaler>,
     last: Option<GlobalTransform>,
     sampled: bool,
+    failures: u8,
 }
 
 fn encode(
@@ -224,8 +354,16 @@ fn encode(
     images: Res<RenderAssets<GpuImage>>,
     mut ctx: RenderContext,
     mut cache: Local<Option<Cached>>,
+    early: Res<Early>,
+    frame: Res<bevy::diagnostic::FrameCount>,
 ) {
+    let entity = view.entity();
     let (spatial, prepass, jitter, view) = view.into_inner();
+    if spatial.temporal && early.done == Some((entity, frame.0)) {
+        *cache = None;
+        spatial.ready.store(true, Ordering::Release);
+        return;
+    }
     let (Some(input), Some(output)) = (images.get(&spatial.input), images.get(&spatial.output))
     else {
         return;
@@ -239,24 +377,28 @@ fn encode(
             scaler: Scaler::new(input, output, spatial.temporal),
             last: None,
             sampled: false,
+            failures: 0,
         });
     }
     let cache = cache.as_mut().unwrap();
-    if cache.scaler.is_none() {
-        spatial.unsupported.store(true, Ordering::Release);
-    }
     let reset = spatial.cut
         || cache
             .last
             .is_none_or(|last| camera_cut(last, view.world_from_view));
-    let encoded = cache.scaler.as_ref().is_some_and(|s| {
-        s.encode(
-            &mut ctx,
-            prepass,
-            jitter.map_or(Vec2::ZERO, |j| j.offset),
-            reset,
-        )
-    });
+    let encoded = cache
+        .scaler
+        .as_ref()
+        .is_some_and(|s| s.encode(&mut ctx, input, prepass, metal_offset(jitter), reset));
+    // A rotating prepass can be absent while the view initializes. Only a
+    // missing scaler is definitive on the first frame.
+    cache.failures = if encoded {
+        0
+    } else {
+        cache.failures.saturating_add(1)
+    };
+    if cache.scaler.is_none() || (spatial.temporal && cache.failures >= 3) {
+        spatial.unsupported.store(true, Ordering::Release);
+    }
     if spatial.temporal && encoded && !reset && jitter.is_some() && !cache.sampled {
         println!(
             "metalfx_history jitter=true depth=true motion=true input={}x{}",
@@ -289,9 +431,26 @@ pub(crate) fn install(app: &mut App) {
         ExtractComponentPlugin::<Spatial>::default(),
         ExtractComponentPlugin::<OriginalView>::default(),
     ));
+    app.insert_resource(configured());
+    app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.add_systems(Core3d, encode.after(upscaling));
+        render
+            .init_resource::<Early>()
+            .add_systems(Core3d, encode.after(upscaling));
     }
+}
+
+// Keep the previous ordering available for developer comparisons. A view
+// without the Type2 motion path always uses the late encoder.
+fn late_temporal() -> bool {
+    static LATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LATE.get_or_init(|| crate::dev::var("GRID_TEMPORAL_ORDER").as_deref() == Ok("late"))
+}
+
+// Bevy samples at pixel centre + offset (right-handed perspective,
+// w = -z). MetalFX expects the displacement back to the pixel centre.
+fn metal_offset(jitter: Option<&TemporalJitter>) -> Vec2 {
+    jitter.map_or(Vec2::ZERO, |j| -j.offset)
 }
 
 fn camera_cut(a: GlobalTransform, b: GlobalTransform) -> bool {
@@ -336,6 +495,121 @@ impl OriginalView {
     }
 }
 
+use crate::render_scale::SpatialCoverage;
+use crate::track_grade::thin;
+
+/// Keep both experiments opt-in until their quality and frame costs are acceptable.
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    Single,
+    Thin,
+    Full,
+}
+
+fn configured() -> Coverage {
+    static MODE: std::sync::OnceLock<Coverage> = std::sync::OnceLock::new();
+    *MODE.get_or_init(
+        || match crate::dev::var("GRID_SPATIAL_COVERAGE").as_deref() {
+            Ok("thin") => Coverage::Thin,
+            Ok("4") => Coverage::Full,
+            _ => Coverage::Single,
+        },
+    )
+}
+
+pub(crate) fn selective() -> bool {
+    configured() == Coverage::Thin
+}
+
+// A 3.18 mm roof wire spans roughly 0.74 scene pixels in the 945p
+// chase view (docs/ANTENNA_TEMPORAL.md). Preserve its centre line and
+// give this isolated, rigid draw just over one pixel of lateral coverage.
+// All passes use the same mesh, including depth and motion vectors.
+#[derive(Component)]
+pub(crate) struct AerialCoverage {
+    original: Handle<Mesh>,
+    covered: Handle<Mesh>,
+}
+
+fn widen_wire(points: &mut [[f32; 3]]) -> bool {
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for &p in points.iter() {
+        let v = Vec3::from_array(p);
+        if !v.is_finite() {
+            return false;
+        }
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let size = hi - lo;
+    if !(0.001..0.0055).contains(&size.x) || size.y.max(size.z) < 0.1 {
+        return false;
+    }
+    let mid = (lo.x + hi.x) * 0.5;
+    let scale = (0.0055 / size.x).min(2.);
+    for p in points {
+        p[0] = mid + (p[0] - mid) * scale;
+    }
+    true
+}
+
+impl AerialCoverage {
+    pub(crate) fn new(original: &Handle<Mesh>, meshes: &mut Assets<Mesh>) -> Option<Self> {
+        let mut mesh = meshes.get(original)?.clone();
+        let bevy::mesh::VertexAttributeValues::Float32x3(points) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)?
+        else {
+            return None;
+        };
+        widen_wire(points).then(|| Self {
+            original: original.clone(),
+            covered: meshes.add(mesh),
+        })
+    }
+}
+
+// OriginalView is held only while Temporal owns the scaled camera. The
+// coverage mesh must be restored on native rendering or scaler fallback.
+type CoveredCamera = (
+    With<crate::ViewerCamera>,
+    Or<(With<SpatialCoverage>, With<OriginalView>)>,
+);
+
+fn select_aerial(
+    active: Query<(), CoveredCamera>,
+    mut wires: Query<(&AerialCoverage, &mut Mesh3d)>,
+) {
+    for (wire, mut mesh) in &mut wires {
+        let handle = if active.is_empty() {
+            &wire.original
+        } else {
+            &wire.covered
+        };
+        if mesh.0 != *handle && (mesh.0 == wire.original || mesh.0 == wire.covered) {
+            mesh.0 = handle.clone();
+        }
+    }
+}
+
+type RaceCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<&'static mut Spatial>,
+        Option<&'static OriginalView>,
+        Has<thin::Frame>,
+        Has<SpatialCoverage>,
+        &'static Msaa,
+        Has<DepthPrepass>,
+        Has<MotionVectorPrepass>,
+        Has<TemporalJitter>,
+        Option<&'static Smaa>,
+        Option<&'static MipBias>,
+    ),
+    With<crate::ViewerCamera>,
+>;
+
 // Only change the race camera. Keep existing prepasses and restore MSAA
 // when the player switches back to native resolution.
 pub(crate) fn prepare_camera(
@@ -343,25 +617,26 @@ pub(crate) fn prepare_camera(
     driving: Option<Res<crate::Driving>>,
     views: Option<Res<crate::camera::Cameras>>,
     mut last: Local<(String, u64)>,
-    mut cameras: Query<
-        (
-            Entity,
-            Option<&mut Spatial>,
-            Option<&OriginalView>,
-            &Msaa,
-            Has<DepthPrepass>,
-            Has<MotionVectorPrepass>,
-            Has<TemporalJitter>,
-            Option<&Smaa>,
-            Option<&MipBias>,
-        ),
-        With<crate::ViewerCamera>,
-    >,
+    mut cameras: RaceCameras,
+    mode: Res<Coverage>,
     mut frame: Local<u32>,
 ) {
-    for (entity, fx, original, msaa, depth, motion, jitter, smaa, mip_bias) in &mut cameras {
+    for (entity, fx, original, masked, owned, msaa, depth, motion, jitter, smaa, mip_bias) in
+        &mut cameras
+    {
         let mut camera = commands.entity(entity);
+        let spatial = fx
+            .as_ref()
+            .is_some_and(|s| !s.temporal && !s.unsupported.load(Ordering::Acquire));
+        let base = if owned { Msaa::Off } else { *msaa };
+        let eligible = spatial && smaa.is_some() && !jitter && base == Msaa::Off;
+        if masked && (!eligible || *mode != Coverage::Thin) {
+            camera.remove::<thin::Frame>();
+        }
         if let Some(mut fx) = fx.filter(|f| f.temporal && !f.unsupported.load(Ordering::Acquire)) {
+            if owned {
+                camera.remove::<SpatialCoverage>().insert(base);
+            }
             let view = views.as_ref().map_or("", |c| c.ident());
             let tick = driving.as_ref().map_or(0, |d| d.runtime.ticks);
             fx.cut = view != last.0 || tick < last.1;
@@ -377,7 +652,7 @@ pub(crate) fn prepare_camera(
                     OriginalView {
                         smaa: smaa.copied(),
                         mip_bias: mip_bias.cloned(),
-                        msaa: *msaa,
+                        msaa: base,
                         depth,
                         motion,
                     },
@@ -409,6 +684,17 @@ pub(crate) fn prepare_camera(
             if !old.motion {
                 camera.remove::<MotionVectorPrepass>();
             }
+        } else if eligible && *mode == Coverage::Thin {
+            if !masked {
+                camera.insert(thin::Frame::default());
+            }
+        } else if eligible && *mode == Coverage::Full {
+            if !owned {
+                camera.insert((SpatialCoverage, Msaa::Sample4));
+                println!("metalfx spatial_geometry_samples=4 smaa=on");
+            }
+        } else if owned {
+            camera.remove::<SpatialCoverage>().insert(base);
         }
     }
 }
@@ -417,8 +703,149 @@ pub(crate) fn prepare_camera(
 mod tests {
     use super::*;
     #[test]
+    fn failed_temporal_replaces_float_output_and_restores_smaa() {
+        let mut app = App::new();
+        app.insert_resource(Coverage::Single)
+            .add_systems(PostUpdate, prepare_camera);
+        let mut images = Assets::<Image>::default();
+        let size = UVec2::new(32, 32);
+        let fx = Spatial::new(default(), size, &mut images, None, true);
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Smaa::default(), Msaa::Off))
+            .id();
+        app.update();
+        assert!(app.world().get::<Smaa>(id).is_none());
+        assert!(!fx.temporal_failed());
+        fx.unsupported.store(true, Ordering::Release);
+        assert!(fx.temporal_failed());
+        let next = Spatial::new(fx.input.clone(), size, &mut images, Some(&fx), false);
+        assert_ne!(fx.output, next.output);
+        assert_eq!(
+            images.get(&next.output).unwrap().texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb
+        );
+        app.world_mut().entity_mut(id).insert(next.clone());
+        app.update();
+        assert!(app.world().get::<Smaa>(id).is_some());
+        assert!(app.world().get::<TemporalJitter>(id).is_none());
+        next.unsupported.store(true, Ordering::Release);
+        assert!(!next.temporal_failed());
+        assert_eq!(next.presentation(), (&next.input, false));
+    }
+
+    #[test]
+    fn temporal_offsets_follow_bevy_perspective_in_pixels() {
+        let size = Vec2::new(1512., 945.);
+        let projection = Mat4::perspective_infinite_reverse_rh(1.0, 1.6, 0.1);
+        let point = Vec3::new(0.7, -0.5, -4.);
+        let centre = projection.project_point3(point);
+        assert_eq!(metal_offset(None), Vec2::ZERO);
+        for frame in 0..32 {
+            let jitter = TemporalJitter {
+                offset: offset(frame),
+            };
+            let mut shifted = projection;
+            jitter.jitter_projection(&mut shifted, size);
+            let delta =
+                (shifted.project_point3(point) - centre).truncate() * size * Vec2::new(0.5, -0.5);
+            assert!(delta.abs_diff_eq(metal_offset(Some(&jitter)), 0.0001));
+        }
+    }
+
+    #[test]
+    fn aerial_preserves_centre_and_leaves_thick_or_short_parts_alone() {
+        let mut wire = [[0.0084, 0., 0.], [0.0116, 0.24, 0.02]];
+        assert!(widen_wire(&mut wire));
+        assert!((wire[1][0] - wire[0][0] - 0.0055).abs() < 1e-6);
+        assert!((wire[1][0] + wire[0][0] - 0.02).abs() < 1e-6);
+        assert_eq!(&wire[1][1..], &[0.24, 0.02]);
+        for x in [[0., 0.2, 0.], [0.003, 0.01, 0.], [0.01, 0.24, 0.]] {
+            let mut other = [[0.; 3], x];
+            assert!(!widen_wire(&mut other));
+            assert_eq!(other[1], x);
+        }
+    }
+    #[test]
+    fn selective_coverage_leaves_scene_single_sample_and_detaches_on_fallback() {
+        let mut app = App::new();
+        app.insert_resource(Coverage::Thin)
+            .add_systems(PostUpdate, prepare_camera);
+        let fx = Spatial {
+            input: default(),
+            output: default(),
+            ready: default(),
+            unsupported: default(),
+            cut: true,
+            temporal: false,
+            sharpen: false,
+        };
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Smaa::default(), Msaa::Off))
+            .id();
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_some());
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<SpatialCoverage>(id).is_none());
+        fx.unsupported.store(true, Ordering::Release);
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_none());
+        fx.unsupported.store(false, Ordering::Release);
+        app.update();
+        app.world_mut().entity_mut(id).remove::<Smaa>();
+        app.update();
+        assert!(app.world().get::<thin::Frame>(id).is_none());
+    }
+    #[test]
+    fn spatial_coverage_follows_smaa_and_restores_the_original_sample_count() {
+        let mut app = App::new();
+        app.insert_resource(Coverage::Full);
+        app.add_systems(PostUpdate, prepare_camera);
+        let fx = Spatial {
+            input: default(),
+            output: default(),
+            ready: default(),
+            unsupported: default(),
+            cut: true,
+            temporal: false,
+            sharpen: false,
+        };
+        let id = app
+            .world_mut()
+            .spawn((crate::ViewerCamera, fx.clone(), Msaa::Off))
+            .id();
+        let other = app
+            .world_mut()
+            .spawn((fx.clone(), Msaa::Off, Smaa::default()))
+            .id();
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        app.world_mut().entity_mut(id).insert(Smaa::default());
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Sample4));
+        assert_eq!(app.world().get::<Msaa>(other), Some(&Msaa::Off));
+        assert!(app.world().get::<Smaa>(id).is_some());
+        assert!(app.world().get::<TemporalJitter>(id).is_none());
+        fx.unsupported.store(true, Ordering::Release);
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        fx.unsupported.store(false, Ordering::Release);
+        app.update();
+        app.world_mut().get_mut::<Spatial>(id).unwrap().temporal = true;
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<SpatialCoverage>(id).is_none());
+        assert!(app.world().get::<Smaa>(id).is_none());
+        app.world_mut().entity_mut(id).remove::<Spatial>();
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(id), Some(&Msaa::Off));
+        assert!(app.world().get::<Smaa>(id).is_some());
+    }
+    #[test]
     fn native_restores_the_original_camera_and_only_its_prepasses() {
         let mut app = App::new();
+        app.insert_resource(Coverage::Full);
         app.add_systems(PostUpdate, prepare_camera);
         let fx = Spatial {
             input: default(),

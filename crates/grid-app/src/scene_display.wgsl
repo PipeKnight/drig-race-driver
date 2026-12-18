@@ -19,7 +19,12 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let lo = min(c, min(min(l,r),min(t,b)));
     let hi = max(c, max(max(l,r),max(t,b)));
     let detail = c - 0.25 * (l + r + t + b);
-    return vec4(clamp(c + detail * 0.85, lo, hi), 1.0);
+#ifdef DRIG_TEMPORAL_SOFT
+    let amount = 0.4;
+#else
+    let amount = 0.85;
+#endif
+    return vec4(clamp(c + detail * amount, lo, hi), 1.0);
 #else
     return vec4(c, 1.0);
 #endif

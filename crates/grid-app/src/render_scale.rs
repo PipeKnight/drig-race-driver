@@ -14,6 +14,11 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialKey, UiMaterialPlugin};
 use bevy::window::PrimaryWindow;
 
+/// Marks an originally single-sampled SMAA camera borrowing MSAA for
+/// Spatial. Crowd selection must retain its existing single-sample assets.
+#[derive(Component)]
+pub(crate) struct SpatialCoverage;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderHeight {
     Native,
@@ -578,6 +583,9 @@ impl UiMaterial for SceneDisplay {
     fn specialize(descriptor: &mut RenderPipelineDescriptor, key: UiMaterialKey<Self>) {
         if key.bind_group_data && let Some(fragment) = &mut descriptor.fragment {
             fragment.shader_defs.push("DRIG_TEMPORAL_SHARPEN".into());
+            if crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("1") {
+                fragment.shader_defs.push("DRIG_TEMPORAL_SOFT".into());
+            }
         }
         for target in descriptor.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
             target.blend = None;
@@ -616,6 +624,16 @@ fn apply(
         dynamic.start_window(screen.y, w.scale_factor());
     }
     let wanted = scaled_size(screen, scale.effective());
+    #[cfg(target_os = "macos")]
+    if let Ok((Some(old), _)) = previous.get(camera)
+        && old.temporal_failed()
+    {
+        // Keep this decision across dynamic resizes, without editing the saved
+        // setting. Invalidate the target even when the size did not change.
+        scale.metalfx = Some(crate::settings::MetalFx::Spatial);
+        scale.screen = UVec2::ZERO;
+        println!("metalfx temporal=disabled reason=unavailable using=spatial");
+    }
     if !factor_changed && screen == scale.screen && wanted.unwrap_or(screen) == scale.render {
         return;
     }
@@ -650,9 +668,9 @@ fn apply(
         .entity(camera)
         .insert(RenderTarget::Image(image.clone().into()));
     #[cfg(target_os = "macos")]
-    if scale.metalfx.map_or(w.scale_factor() > 1., |mode| mode != crate::settings::MetalFx::Off) {
+    if scale.metalfx != Some(crate::settings::MetalFx::Off) {
         let (old, taa) = previous.get(camera).unwrap_or_default();
-        let temporal = scale.metalfx == Some(crate::settings::MetalFx::Temporal);
+        let temporal = scale.metalfx != Some(crate::settings::MetalFx::Spatial);
         if temporal && taa {
             println!("metalfx temporal=disabled reason=existing_taa using=spatial");
         }

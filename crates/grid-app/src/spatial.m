@@ -64,7 +64,8 @@ void *drig_temporal_create(void *source, void *target) {
             id<MTLTexture> output = (__bridge id<MTLTexture>)target;
             if (![MTLFXTemporalScalerDescriptor supportsDevice:input.device] ||
                 output.storageMode != MTLStorageModePrivate ||
-                input.pixelFormat != MTLPixelFormatRGBA8Unorm_sRGB ||
+                (input.pixelFormat != MTLPixelFormatRGBA8Unorm_sRGB &&
+                 input.pixelFormat != MTLPixelFormatRGBA16Float) ||
                 output.pixelFormat != MTLPixelFormatRGBA16Float) {
                 return NULL;
             }
@@ -98,11 +99,19 @@ void *drig_temporal_create(void *source, void *target) {
     }
 }
 
-bool drig_temporal_encode(void *handle, void *buffer, void *z, void *velocity,
+bool drig_temporal_encode(void *handle, void *buffer, void *source, void *z, void *velocity,
                           float jitterX, float jitterY, bool reset) {
     @autoreleasepool {
         if (@available(macOS 13.0, *)) {
             id<MTLFXTemporalScaler> scaler = (__bridge id<MTLFXTemporalScaler>)handle;
+            id<MTLTexture> colour = (__bridge id<MTLTexture>)source;
+            if (colour.width != scaler.inputWidth || colour.height != scaler.inputHeight ||
+                colour.pixelFormat != scaler.colorTextureFormat || colour.sampleCount != 1 ||
+                (colour.usage & scaler.colorTextureUsage) != scaler.colorTextureUsage) {
+                return false;
+            }
+            // Bevy can alternate its two scene attachments between frames.
+            scaler.colorTexture = colour;
             id<MTLTexture> depth = (__bridge id<MTLTexture>)z;
             id<MTLTexture> motion = (__bridge id<MTLTexture>)velocity;
             if (depth.width != scaler.inputWidth || depth.height != scaler.inputHeight ||

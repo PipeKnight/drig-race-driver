@@ -749,7 +749,7 @@ pub struct Settings {
     pub update_last_check: Option<u64>,
     /// `[video] render_height`: `auto`, `native` or rows (render_scale.rs).
     pub render_height: Option<crate::render_scale::RenderHeight>,
-    /// MetalFX for a scaled macOS view. Unset uses Spatial on HiDPI.
+    /// MetalFX for a scaled macOS view. Unset prefers Temporal, then Spatial.
     pub metalfx: Option<MetalFx>,
     /// `[video] render_height_version`: [`RENDER_HEIGHT_VERSION`] once the
     /// Video screen saved the height.

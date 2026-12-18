@@ -1484,6 +1484,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G469](G0469.md) | 2026-12-18 | Prefer MetalFX Temporal on scaled macOS views with Spatial fallback |
+| [G468](G0468.md) | 2026-12-18 | Align MetalFX Temporal jitter and reconstruct before Type2 |
+| [G467](G0467.md) | 2026-12-18 | Separate static vehicle sky reflections and stabilize thin SMAA details |
 | [G458](G0458.md) | 2026-12-16 | Keep the camera clear of the moving player car on view changes |
 | [G457](G0457.md) | 2026-12-16 | Synchronize opponent finish layers at LOD changes |
 | [G456](G0456.md) | 2026-12-16 | Mac Retina MetalFX and bounded optical transfers |

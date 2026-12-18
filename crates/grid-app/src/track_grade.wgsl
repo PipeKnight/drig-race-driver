@@ -84,7 +84,12 @@ fn rgb10_codes(colour: vec3<f32>) -> vec3<f32> {
 fn encode_scene_rgb10(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let texel = textureLoad(src, vec2<i32>(input.position.xy), 0);
     // Both MainDS and Swig consume this unexposed display-code target.
-    return vec4(rgb10_codes(to_display(texel.rgb)), saturate(texel.a));
+    // MetalFX reconstructs RGB only. Keep the original motion partition.
+    var motion_alpha = texel.a;
+    if any(textureDimensions(extra) != textureDimensions(src)) {
+        motion_alpha = textureLoad(extra, vec2<i32>(input.uv * vec2<f32>(textureDimensions(extra))), 0).a;
+    }
+    return vec4(rgb10_codes(to_display(texel.rgb)), saturate(motion_alpha));
 }
 
 @fragment
@@ -251,6 +256,10 @@ fn swig_colour(uv: vec2<f32>, motion: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn swig_live(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return swig_base(input);
+}
+
+fn swig_base(input: FullscreenVertexOutput) -> vec4<f32> {
     // Bevy publishes signed motion in texture UV units. Clamp the vector
     // after viewport scaling and before applying the authored pixel extent.
     let size = vec2<f32>(textureDimensions(src));
@@ -262,6 +271,84 @@ fn swig_live(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
     return swig_colour(input.uv, extent);
 }
+
+// The third input of this pass is the resolved mask from the current frame.
+// It carries geometry coverage only. No temporal history is sampled.
+@fragment
+fn swig_thin(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(input.position.xy);
+    let coverage = textureLoad(history, at, 0);
+    if coverage.a == 0.0 { return swig_base(input); }
+
+    let centre = textureLoad(src, at, 0).rgb;
+    var colour = centre;
+    if coverage.a < 1.0 {
+        let axis = select(vec2<i32>(1,0), vec2<i32>(0,1), coverage.r > 0.0);
+        let last = vec2<i32>(textureDimensions(src)) - 1;
+        let a = max(at - axis, vec2<i32>(0));
+        let b = min(at + axis, last);
+        let ca = textureLoad(history, a, 0).a;
+        let cb = textureLoad(history, b, 0).a;
+        // Two covered samples do not imply that the centre hit the surface.
+        // Take an interior and an exterior witness on opposite sides.
+        if min(ca,cb) < 0.1 && max(ca,cb) > 0.9 {
+            let exterior = textureLoad(src, select(a,b,ca>cb), 0).rgb;
+            var interior = textureLoad(src, select(a,b,ca<cb), 0).rgb;
+            let w = round(coverage.a * 4.0) * 0.25;
+            // Keep a narrow highlight when the centre is the only shaded
+            // sample of the ridge. Do not copy it onto the background.
+            if dot(centre, LUMA) > max(dot(exterior, LUMA), dot(interior, LUMA)) {
+                interior = centre;
+            }
+            colour = to_display(mix(to_linear(exterior),to_linear(interior),w));
+        }
+    }
+    let exposure = textureLoad(adapted_luminance, vec2<i32>(0), 0).y;
+    return vec4(rgb10_codes(expose_scene(colour, exposure)), 1.0);
+}
+
+#ifdef SWIG_MS
+// Only this entry point uses the multisampled binding in place of extra.
+@group(0) @binding(1) var velocities: texture_multisampled_2d<f32>;
+
+fn coherent_tap(uv: vec2<f32>, centre: vec4<f32>, velocity: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+    let at = clamp(vec2<i32>(uv * size), vec2(0), vec2<i32>(size) - 1);
+    let delta = textureLoad(velocities, at, 0).rg * size - velocity;
+    if dot(delta, delta) > 2.25 {
+        return centre.rgb;
+    }
+    return swig_tap(uv, centre);
+}
+
+@fragment
+fn swig_ms(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(src));
+    let coord = vec2<i32>(input.position.xy);
+    let centre = textureLoad(src, coord, 0);
+    let v = textureLoad(velocities, coord, 0).rg * size;
+    var filtered = centre.rgb;
+    let motion = v * fx.motion.z;
+    // Keep the resolved coverage at disocclusions. Using one surface's
+    // motion to drag the entire pixel also drags a subpixel pole or wire.
+    if dot(motion, motion) > 0.0025 {
+        var same_surface = true;
+        for (var i = 1; i < 4; i++) {
+            let delta = textureLoad(velocities, coord, i).rg * size - v;
+            same_surface = same_surface && dot(delta, delta) <= 2.25;
+        }
+        if same_surface {
+            let near = motion * (fx.motion.y * (2.0 / 9.0) / max(1.0, length(motion))) / size;
+            filtered = centre.rgb * 0.30
+                + coherent_tap(input.uv - near, centre, v, size) * 0.20
+                + coherent_tap(input.uv + near, centre, v, size) * 0.20
+                + coherent_tap(input.uv - 2.0 * near, centre, v, size) * 0.15
+                + coherent_tap(input.uv + 2.0 * near, centre, v, size) * 0.15;
+        }
+    }
+    let exposure = textureLoad(adapted_luminance, vec2<i32>(0), 0).y;
+    return vec4(rgb10_codes(expose_scene(filtered, exposure)), 1.0);
+}
+#endif
 
 @fragment
 fn swig_still(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {

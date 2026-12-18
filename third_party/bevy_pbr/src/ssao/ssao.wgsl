@@ -19,7 +19,11 @@
 }
 
 @group(0) @binding(0) var preprocessed_depth: texture_2d<f32>;
+#ifdef MULTISAMPLED
+@group(0) @binding(1) var normals: texture_multisampled_2d<f32>;
+#else
 @group(0) @binding(1) var normals: texture_2d<f32>;
+#endif
 @group(0) @binding(2) var hilbert_index_lut: texture_2d<u32>;
 #ifdef USE_R16FLOAT
 @group(0) @binding(3) var ambient_occlusion: texture_storage_2d<r16float, write>;
@@ -74,7 +78,13 @@ fn calculate_neighboring_depth_differences(pixel_coordinates: vec2<i32>) -> f32 
 }
 
 fn load_normal_view_space(uv: vec2<f32>) -> vec3<f32> {
+#ifdef MULTISAMPLED
+    let size = vec2<i32>(textureDimensions(normals));
+    let coord = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - 1);
+    var world_normal = textureLoad(normals, coord, 0).xyz;
+#else
     var world_normal = textureSampleLevel(normals, point_clamp_sampler, uv, 0.0).xyz;
+#endif
     world_normal = (world_normal * 2.0) - 1.0;
     let view_from_world = mat3x3<f32>(
         view.view_from_world[0].xyz,

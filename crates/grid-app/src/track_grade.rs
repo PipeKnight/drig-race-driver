@@ -1,6 +1,8 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
+#[cfg(target_os = "macos")]
+pub(crate) mod thin;
 
 use std::{io, path::Path};
 
@@ -22,7 +24,7 @@ use bevy::{
             UniformComponentPlugin,
         },
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
+            binding_types::{sampler, texture_2d, texture_2d_multisampled, uniform_buffer},
             *,
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
@@ -382,6 +384,15 @@ pub fn install(app: &mut App) {
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
     ));
     history::install(app);
+    // Offscreen views install Type2 without the window scaler.
+    #[cfg(target_os = "macos")]
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.init_resource::<crate::spatial::Early>();
+    }
+    #[cfg(target_os = "macos")]
+    if crate::spatial::selective() {
+        thin::install(app);
+    }
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .init_resource::<Scratch>()
@@ -485,6 +496,9 @@ struct Pipeline {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     ids: [CachedRenderPipelineId; STAGES.len()],
+    motion_ms: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
+    #[cfg(target_os = "macos")]
+    motion_thin: Option<CachedRenderPipelineId>,
 }
 
 fn initialize(
@@ -494,13 +508,17 @@ fn initialize(
     cache: Res<PipelineCache>,
 ) {
     let image = || texture_2d(TextureSampleType::Float { filterable: true });
-    let layout = BindGroupLayoutDescriptor::new(
+    let make_layout = |multisampled: bool| BindGroupLayoutDescriptor::new(
         "Type2 race postprocess",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
                 image(),
-                image(),
+                if multisampled {
+                    texture_2d_multisampled(TextureSampleType::Float { filterable: false })
+                } else {
+                    image()
+                },
                 image(),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<EffectUniform>(true),
@@ -509,7 +527,7 @@ fn initialize(
             ),
         ),
     );
-    let ids = STAGES.map(|stage| {
+    let queue = |stage: Stage, layout: &BindGroupLayoutDescriptor| {
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("Type2 {}", stage.name).into()),
             layout: vec![layout.clone()],
@@ -517,17 +535,27 @@ fn initialize(
             fragment: Some(FragmentState {
                 shader: SHADER,
                 entry_point: Some(stage.name.into()),
+                shader_defs: if stage.name == "swig_ms" { vec!["SWIG_MS".into()] } else { vec![] },
                 targets: vec![Some(ColorTargetState {
                     format: stage.format,
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
-                ..default()
             }),
             ..default()
         })
+    };
+    let layout = make_layout(false);
+    let ids = STAGES.map(|stage| queue(stage, &layout));
+    let motion_ms = cfg!(target_os = "macos").then(|| {
+        let layout = make_layout(true);
+        let id = queue(Stage { name: "swig_ms", format: SCENE_CODE_FORMAT }, &layout);
+        (layout, id)
     });
     commands.insert_resource(Pipeline {
+        motion_ms,
+        #[cfg(target_os = "macos")]
+        motion_thin: crate::spatial::selective().then(|| queue(Stage { name: "swig_thin", format: SCENE_CODE_FORMAT }, &layout)),
         layout,
         sampler: device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
@@ -701,6 +729,7 @@ type RenderView<'w> = (
     &'w DynamicUniformIndex<EffectUniform>,
 );
 
+#[derive(Clone)]
 struct StageBindings<'a> {
     layout: BindGroupLayout,
     sampler: &'a Sampler,
@@ -799,6 +828,10 @@ fn draw(
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
     history: history::Record,
+    #[cfg(target_os = "macos")] mut reconstruct: crate::spatial::Reconstruct,
+    #[cfg(target_os = "macos")] mut high: Local<Option<Images>>,
+    #[cfg(target_os = "macos")] thin_frames: Query<&thin::Frame>,
+    #[cfg(target_os = "macos")] mut thin_pass: Option<ResMut<thin::Pass>>,
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
@@ -833,13 +866,20 @@ fn draw(
         return;
     };
     let no_blur = effect.tone_threshold.w > 0.;
+    let multisampled = *msaa == Msaa::Sample4 && pipeline.motion_ms.is_some() && effect.motion.z > 0.;
     let motion = prepass
-        .filter(|_| effect.swig_accepts_live_vectors(msaa))
+        .filter(|_| multisampled || effect.swig_accepts_live_vectors(msaa))
         .and_then(ViewPrepassTextures::motion_vectors_view);
     let swig = if no_blur {
         None
     } else {
-        let shader = if motion.is_some() { swig_live } else { swig_still };
+        let shader = if motion.is_none() {
+            swig_still
+        } else if multisampled {
+            pipeline.motion_ms.as_ref().and_then(|(_, id)| cache.get_render_pipeline(*id))
+        } else {
+            swig_live
+        };
         let (Some(encode), Some(main_ds), Some(shader)) = (encode, main_ds, shader) else {
             return;
         };
@@ -852,6 +892,26 @@ fn draw(
     if images.prepared_frame != Some(frame.0) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    let early = if swig.is_some() && *msaa == Msaa::Off {
+        reconstruct.before_grade(&mut ctx, view, frame.0, target.main_texture(), prepass)
+    } else {
+        None
+    };
+    // A reconstructed scene has display dimensions. The motion prepass still
+    // uses the original viewport. Keep the two adaptation histories separate.
+    #[cfg(target_os = "macos")]
+    let images = if let Some((_, _, size)) = &early {
+        if high.as_ref().is_some_and(|h| {
+            h.view != view || h.size != *size || h.motion_extent != images.motion_extent
+        }) {
+            *high = None;
+        }
+        high.get_or_insert_with(|| Images::new(ctx.render_device(), view, *size, images.motion_extent))
+    } else {
+        *high=None;
+        images
+    };
     let cur = images.current;
     let prev = 1 - cur;
     let swig = if let Some((encode, main_ds, shader)) = swig {
@@ -911,7 +971,14 @@ fn draw(
         motion_viewport: &images.motion_viewport,
         index: index.index(),
     };
-    let write = target.post_process_write();
+    #[cfg(not(target_os = "macos"))]
+    let early: Option<(TextureView, TextureView, UVec2)> = None;
+    let (source, destination) = if let Some((src, dst, _)) = &early {
+        (src, dst)
+    } else {
+        let write = target.post_process_write();
+        (write.source, write.destination)
+    };
     let mut pass = |stage: &RenderPipeline,
                     source: &TextureView,
                     other: &TextureView,
@@ -920,14 +987,18 @@ fn draw(
                     output: &TextureView| {
         bindings.draw(&mut ctx, stage, [source, other, previous, adapted], output);
     };
+
+    if let Some((encode, _, _, codes)) = &swig {
+        let alpha = if early.is_some() { target.main_texture_view() } else { source };
+        pass(encode, source, alpha, source, source, &codes.unexposed);
+    }
     let mut from = |stage: &RenderPipeline, source: &TextureView, output: &TextureView| {
         pass(stage, source, source, source, source, output);
     };
-    if let Some((encode, main_ds, _, codes)) = &swig {
-        from(encode, write.source, &codes.unexposed);
+    if let Some((_, main_ds, _, codes)) = &swig {
         from(main_ds, &codes.unexposed, &images.scene);
     } else {
-        from(display_x4, write.source, &images.scene);
+        from(display_x4, source, &images.scene);
     }
     from(down_x4, &images.scene, &images.meter_ds);
     from(down_x4, &images.meter_ds, &images.meter_32);
@@ -980,25 +1051,40 @@ fn draw(
         );
     }
     let final_scene = if let Some((_, _, shader, codes)) = swig {
-        pass(
+        // Fall back to the normal motion shader when a mask cannot be drawn.
+        #[cfg(target_os = "macos")]
+        let selective = if *msaa == Msaa::Off && motion.is_some()
+            && let Some(pass) = thin_pass.as_deref_mut()
+            && let Ok(parts) = thin_frames.get(view)
+            && let Some(thin_shader) = pipeline.motion_thin.and_then(|id| cache.get_render_pipeline(id))
+            && let Some(depth) = prepass.and_then(ViewPrepassTextures::depth_view)
+            && let Some(mask) = pass.mask(parts, images.size, depth, &cache, &mut ctx)
+        {
+            Some((thin_shader, mask))
+        } else { None };
+        #[cfg(target_os = "macos")]
+        let (shader, coverage) = selective.as_ref().map_or((shader, &codes.unexposed), |(s,m)| (*s, m));
+        #[cfg(not(target_os = "macos"))]
+        let coverage = &codes.unexposed;
+        let mut swig_bindings = bindings.clone();
+        if multisampled && motion.is_some() && let Some((layout, _)) = &pipeline.motion_ms {
+            swig_bindings.layout = cache.get_bind_group_layout(layout);
+        }
+        swig_bindings.draw(
+            &mut ctx,
             shader,
-            &codes.unexposed,
-            motion.unwrap_or(&codes.unexposed),
-            &codes.unexposed,
-            &images.luminance[cur],
+            [&codes.unexposed, motion.unwrap_or(&codes.unexposed), coverage, &images.luminance[cur]],
             &codes.exposed,
         );
         &codes.exposed
     } else {
-        write.source
+        source
     };
-    pass(
+    bindings.draw(
+        &mut ctx,
         merge,
-        final_scene,
-        &images.soft,
-        &images.bloom[cur],
-        &images.luminance[cur],
-        write.destination,
+        [final_scene, &images.soft, &images.bloom[cur], &images.luminance[cur]],
+        destination,
     );
     history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);
     images.current = prev;
