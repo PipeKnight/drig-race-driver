@@ -396,7 +396,35 @@ The reverse Istanbul control lost focus for 2,082 frames. The second direct run 
 
 **Projection cost.** For a finite bounding box inside the clip depth slab, project eight unique corners instead of clipping and projecting both endpoints of twelve edges. Keep the existing path at either depth plane and for unsafe W. With Rust 1.99.0 and glam 0.32.1 on M4, compare the two projection routines on 100,000 synthetic boxes with each of ordinary and infinite reverse perspective. All 200,000 integer rectangles matched. Median times over 11 alternating repetitions after three warm-ups were 53.1 → 20.4 and 53.6 → 20.1 microseconds per thousand boxes. This is an isolated CPU saving, too small to explain the FPS changes.
 
-**Next.** Capture the native drawable timestamps for the long Istanbul tail. Compare the direct and indirect paths around the start, then profile the full-resolution motion and final colour passes separately. Preserve the order of Temporal reconstruction, motion and grading, the camera cut rules and the 945-row floor. Check a repeat of each control before attributing changes to an optimization.
+#### Packed Temporal output and direct Metal draws
+
+This supersedes the default draw policy in G470 for the early Temporal path. In the Type2 motion path, CheapFinalMerge already rounds the final colour to the original display's 8-bit codes. Write those codes through a linear UNORM view. The existing display material samples the sRGB view of the same texture, so sharpening still works on linear light. This halves bytes per texel for that write and subsequent display reads. It costs an additional 21.8 MiB at 3024×1890 because late MetalFX still needs a writable RGBA16F destination. Retain the float pipeline during warm-up and for late reconstruction. Keep linear reconstruction, the two RGB10 stages, exposure, cut detection, sharpening and UI resolution unchanged.
+
+**Reproduction.** Same M4, AC, macOS 15.7.7 and locked developer release settings as G470. Fullscreen, muted BMW chase, autopilot, 11 opponents, Enhanced, Temporal before Type2, FIFO latency 2, 1512×945 → 3024×1890. Start with the default and compare with `GRID_PACKED_GRADE=0 GRID_METAL_DIRECT_DRAWS=0`. Use `GRID_METAL_DIRECT_DRAWS=0` alone to isolate packing. The player build ignores both overrides. The diagnostic executable (`3a31519fbb7e`) used explicit switches for the same variants, recorded drawable presentation times and included two rejected experiments. No screenshots during timing. Frame-weighted engine FPS from one-second windows ending between tick 500 and 50 ticks before completion. Matching final poses per track and run length. Zero unfocused frames, lost or invalid GPU intervals in retained windows.
+
+| 1,620 ticks | Float, indirect | Packed, indirect | Packed, direct |
+| --- | --- | --- | --- |
+| Donington | 35.65 / 33.79 / 35.80 | 36.58 / 32.12 / 36.73 | — / 36.65 / 37.34 |
+| Istanbul Park | 34.84 / 35.14 / 35.51 | 35.89 / 35.69 / 36.56 | — / 36.98 / 37.73 |
+
+The first round screened individual changes. The next two reversed the order of the combined and control runs. Keep Donington's low second round in the table. The packed run had an unusual 79.17 ms displayed p99 and a later sample during the same round showed heavy indexing and contacts activity. Attribution is uncertain. Packing alone won five of six pairs. The broad GPU post marker did not consistently decrease, so these results measure the whole frame.
+
+**Long control.** One pair per circuit, 5,400 ticks and 77 retained windows per run. Control first at Donington, last at Istanbul. Compute displayed intervals from consecutive Metal drawable presentation times with no missing pairs in these windows. The 34 ms cutoff separates 33.33 ms and longer display intervals without rounding ambiguity.
+
+| Track | Engine FPS | Displayed FPS | Displayed p95 / p99, ms | Displayed >34 ms | CPU present >33⅓ ms |
+| --- | --- | --- | --- | --- | --- |
+| Donington | 34.29 → 36.62 | 34.28 → 36.62 | 37.50 / 41.67 → 33.33 / 37.50 | 8.23% → 3.06% | 15.67% → 10.07% |
+| Istanbul Park | 36.30 → 38.01 | 36.32 → 38.03 | 33.33 / 37.50 → 33.33 / 37.50 | 2.41% → 1.80% | 4.12% → 4.85% |
+
+The Istanbul CPU tail still worsened slightly, but the display did not show a corresponding regression in this sample. The time from first GPU command start through last command end in the main submission fell from 24.91 to 23.89 ms and 22.99 to 21.96 ms respectively. This span includes inter-command gaps. Do not equate it with shader time or add drawable waits to it.
+
+**Rejected variants.** Splitting commands before post alone gave 35.38 / 34.99 FPS. Suppressing centre colour writes for paired lenses gave 35.74 / 35.21. Both with packing gave 36.71 / 35.99, but raised Donington's displayed >34 ms share from 6.40% to 12.92%. Pairing the lens change with packing alone gave 34.64 / 36.04. No clear incremental win across both circuits. Keep the existing transparency path.
+
+**Image check.** Capture one simulation tick per frame with interpolation off at ticks 425, 660 and 895. Compare RGB in x=370..2599, y=360..1599 to avoid the FPS readout. Mean absolute differences in 8-bit levels for the combined path were 0.34 and 0.78. Repeating the control gave 0.31 and 0.55. Mean absolute neighbour contrast in the spoiler region (x=970..1909, y=1080..1289) changed by +0.20% and +1.63%, versus +0.06% and +1.72% for the repeat. No systematic softening in these samples. They cannot establish pixel identity or rule out every temporal artifact.
+
+**Final release check.** Rebuilt without Metal callbacks or rejected experiments (`187dabc895e7`). Checked the actual default against both overrides set to zero. Verified the log markers for early Temporal, direct draws and packed output on both circuits. The first Donington default lost focus for 625 sampled frames. Discard that pair (35.69 / 38.48). Reversing the order gave 35.24 → 36.98 FPS. Istanbul gave 35.21 → 35.89 and 35.87 → 36.95 FPS. Each usable run retained 17 windows with no missing GPU intervals or unfocused frames. Istanbul's CPU present intervals above 33⅓ ms increased from 5.63% to 9.84% and 5.35% to 8.20%. These short runs have no drawable callbacks. Do not infer a display improvement for every start.
+
+**Next.** Recheck start versus steady-state display cadence over more long pairs on Istanbul, including camera changes. Split motion sampling from final merge timing to locate the remaining full-resolution cost. Profile transparent draw encoding separately from material traffic before changing replay order. The long means still need about 10.64 and 9.64 ms per frame respectively to reach 60 FPS.
 
 **Previous plan.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
 
