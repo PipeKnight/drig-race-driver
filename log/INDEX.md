@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1595](F1595.md) | 2026-12-18 | Row 469: wgpu command census per pass label |
 | [F1594](F1594.md) | 2026-12-18 | Simulate hand-held marshal flags on the animated rod |
 | [F1593](F1593.md) | 2026-12-18 | Row 420 measured: SMAA against DLAA stage split, handed to Codex |
 | [F1592](F1592.md) | 2026-12-18 | Reassess desktop Race Day from a clean main snapshot |
