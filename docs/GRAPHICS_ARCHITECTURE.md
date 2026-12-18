@@ -426,6 +426,64 @@ The Istanbul CPU tail still worsened slightly, but the display did not show a co
 
 **Next.** Recheck start versus steady-state display cadence over more long pairs on Istanbul, including camera changes. Split motion sampling from final merge timing to locate the remaining full-resolution cost. Profile transparent draw encoding separately from material traffic before changing replay order. The long means still need about 10.64 and 9.64 ms per frame respectively to reach 60 FPS.
 
+#### Temporal motion, colour and lens replay follow-up
+
+G471 remains the default. These trials use the same AC-powered M4, Rust 1.99.0 locked release, Enhanced, muted fullscreen BMW chase with 11 opponents, FIFO latency 2 and 1512×945 → 3024×1890. The test tree was `645b8ac5` (main through `fb035ecd`). Use the race.ini and race-istanbul.ini autopilot scenarios with the FPS overlay, GRID_PRESENT_TRACE=1 and GRID_GPU_DETAIL=0. All controls used Temporal before Type2, packed display codes and direct draws. Compare frame-weighted FPS in stats windows ending at ticks 500 to N−50. The main short comparisons used 1,620 ticks and 17 windows. The long pair used 5,400 ticks and 77 windows. All main comparisons matched final poses per track and run length, with zero unfocused frames and no reported lost or invalid GPU intervals. The separate timing experiments include one 16-window run and two runs with GPU queries disabled. A preliminary screen overlapped another benchmark and included focus losses. Exclude that entire screen and the interrupted restart.
+
+**Five changes in one executable** (`216762f88058`). The motion variant shared coincident taps at zero velocity and tested reciprocal square root for clamping. The packed grade variant obtained texel size from the source dimensions, skipping zero-weight softening or bloom samples. The transparent variant preserved the lens centre raster and depth writes in the same pass as paired colour resolve and adjacent stock draws. The last two changes skipped the low-resolution scene copy after consecutive successful early reconstructions and reused Type2 bind groups.
+
+| Track | Control → all five, short pair 1 | Short pair 2 | Long pair | Long CPU present p99, ms |
+| --- | --- | --- | --- | --- |
+| Donington | 36.33 → 36.27 | 36.76 → 36.43 | 36.23 → 35.82 | 38.73 → 35.76 |
+| Istanbul Park | 37.22 → 37.02 | 35.26 → 36.62 | 37.96 → 37.75 | 37.96 → 39.07 |
+
+In pair 1 the candidate ran first on Donington and last of the two on Istanbul. Pair 2 reversed the order. The long pair repeated the first order. One Istanbul gain failed to repeat. CPU present intervals are not drawable display times.
+
+None of the 77 windows in either long pair reached 40 FPS. On Donington, mean CPU command encoding per window moved from 2.59 to 2.55 ms and submit from 3.89 to 3.78 ms, while drawable acquisition grew from 15.82 to 16.23 ms. Istanbul showed the same pattern (2.58 → 2.50, 3.79 → 3.61 and 14.86 → 15.36 ms). These are unweighted window means. A blocked acquire can reflect work still in flight or display pacing. Its duration is not a budget that can simply be recovered by skipping the wait.
+
+| Short screen, FPS | Donington | Istanbul Park |
+| --- | ---: | ---: |
+| Pair 1 control | 36.33 | 37.22 |
+| Motion and grade | 36.08 | 36.55 |
+| Lens pass fusion | 36.37 | 36.77 |
+| Copy suppression and bind group reuse | 36.05 | 36.27 |
+| Pair 2 control | 36.76 | 35.26 |
+| Motion | 36.45 | 36.76 |
+| Grade | 36.52 | 36.49 |
+| Bind group reuse | 36.47 | 36.79 |
+| Lens pass fusion and copy suppression | 36.55 | 36.54 |
+
+**Combining the full-resolution passes.** A compute trial (`18f2d2d4cf1f`) kept a 17×17 tile of motion-filtered RGB10 codes in workgroup memory for 16×16 output pixels. The extra row and column supply the +0.4 texel merge footprint. This skips the exposed target round trip but recomputes 33 halo pixels per full group. A separate trial (`577958c32235`) kept the two raster passes and moved adaptation and motion before the independent bloom passes. Each row is two opposite-order comparisons without the extra pass timestamps.
+
+| Track | Compute tile, control → trial | Earlier motion, control → trial |
+| --- | --- | --- |
+| Donington | 37.17 → 36.28 and 36.28 → 35.72 | 37.15 → 36.76 and 36.96 → 36.75 |
+| Istanbul Park | 36.17 → 35.27 and 36.52 → 35.34 | 36.89 → 36.60 and 36.47 → 36.47 |
+
+**GPU timing.** Separate profiling runs used start-of-vertex and end-of-fragment pass timestamps. Standalone blit markers gave misleadingly small gaps (about 0.02 ms around motion). Pass intervals overlap heavily on this GPU. Do not sum them or read the first pass duration as an isolated cost. End timestamps were ordered throughout the selected samples. The table shows median differences between successive fragment completions, not the savings available by removing either pass.
+
+| Track | Samples | Type2 passes | Previous completion → motion end | Motion end → grade end |
+| --- | ---: | ---: | ---: | ---: |
+| Donington | 671 | 14 | 0.437 ms | 0.250 ms |
+| Istanbul Park | 632 | 17 | 0.444 ms | 0.335 ms |
+
+Istanbul ran three additional softening passes. The first RGB10 conversion spanned about 3.28 ms from vertex start to fragment end on both tracks and can include waiting for reconstructed colour. Isolate that dependency before optimizing its conversion math. No candidate produced a repeatable gain on both tracks. We stopped before image comparisons, removed the temporary instrumentation and kept the renderer unchanged.
+
+**Observer effect.** On the same binary we compared ordinary frame markers with additional start and end queries on every Type2 pass plus a per-frame print. Donington improved in both short repeats (36.63 → 38.69, 36.77 → 38.31). Istanbul's short pair gave 36.92 → 36.73. The long pair gave 36.58 → 38.30 and 37.72 → 36.88 respectively. Disabling frame GPU queries altogether increased the fraction of CPU present intervals above 33⅓ ms to 30.25% and 40.00% in single short runs. Use equal instrumentation on both sides of any comparison.
+
+A second probe (`99bff1018055`) added just three pairs of timestamps on the last three passes, without per-frame prints. The table shows engine FPS and the percentage of CPU present intervals longer than 33⅓ ms. Each cell compares ordinary markers → three additional pairs.
+
+| Track | Short run 1 | Short run 2 | Short run 3 |
+| --- | --- | --- | --- |
+| Donington, FPS | 37.26 → 38.30 | 37.02 → 38.47 | 37.26 → 38.86 |
+| Donington, slow intervals | 11.30% → 3.83% | 15.17% → 4.41% | 13.66% → 2.87% |
+| Istanbul Park, FPS | 36.60 → 34.38 | 37.54 → 36.97 | 36.96 → 36.93 |
+| Istanbul Park, slow intervals | 8.29% → 12.69% | 5.58% → 6.46% | 5.99% → 8.36% |
+
+The first Istanbul probe had 16 windows and higher main-thread cost. The next two full pairs still showed no benefit there. The change in timing on Donington alone does not justify adding queries to the default path.
+
+**Next measurements.** The long controls need to save about 5.38 ms on Donington and 4.12 ms on Istanbul to reach 45 FPS. Keep the query layout fixed. Use an external Metal trace to separate the wait for the Temporal output from the first RGB10 conversion. Compare the opaque and shadow passes, the final colour work, command buffer completion and actual drawable presentation times. Check slow intervals as well as mean FPS, then compare matched frames in motion before accepting a faster path.
+
 **Previous plan.** Of 156 one-second windows per circuit in the two longer engine traces, windows below 45 FPS fell from 104 to 46 and from 85 to 41. On the direct path the slower windows still had more transparent draws (median 349 vs 265 and 344 vs 241) and more CPU time encoding commands. Break these down by pipeline and compatible adjacent draws. Test a shared index and vertex allocation for adjacent car parts that use the same material and transform, keeping the optical replay boundaries above. Recheck chase, cockpit and rear views. Compare presentation timestamps and the number of slow windows before judging steady performance.
 
 ### 5. Acquire the drawable later only if the trace warrants it
