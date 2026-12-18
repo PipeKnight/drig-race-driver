@@ -6477,3 +6477,41 @@ of the current build (`names-*.txt` regenerated at d7476643a):
   `Continuous` falls by 37–38% on both tracks; `drive_tick` by 0.23 ms per frame on Le Mans and
   0.17 ms on Milan (noisier, the pile-up). `main_ms` moves by −0.28 and −0.04 ms, inside the
   run-to-run spread on Milan.
+
+### Vehicle step layers share one copy; collect_set reuses its stack (F1575)
+
+- Profile of `vehicle_stage` (headless Milan, 12 cars, 3000 ticks, serial, `debug=limited`,
+  393 samples): memcpy 46.6% self, heap alloc/free about 7%. Each nested layer of the car step
+  (`vehicle_step`, `vehicle_contact_update` ×4, `vehicle_contact_force`,
+  `vehicle_prepared_frame`, `vehicle_controls`, `vehicle_propulsion`, `vehicle_force`,
+  `vehicle_driver_prepare`) cloned the 14 KB `Frame` (plus its `driven` Vec) to commit only on
+  success: about 11 copies per car per tick. The staged multi tick already drops a failing car's
+  whole staged state, so the inner copies only repeated the outer rollback.
+- Fix (grid-world): every layer splits into the public `apply` (one clone, the in-place body,
+  commit; same contract for probes and tests) and a `pub(crate)` `apply_in` that works on the
+  caller's frame and calls the inner layers' `apply_in`. `vehicle_job::calculate_staged` and
+  `vehicle_outer` (both on a throwaway copy) call `vehicle_step::apply_in`. Every inner call
+  propagates its error with `?`, so on success the arithmetic and order are unchanged.
+- `packed_candidates::collect_set` (the continuous sweep's packed-mesh candidates) keeps its node
+  stack in a thread-local buffer instead of a new Vec per query, and sizes the output Vecs to at
+  most 64 entries up front.
+- Opponent dents: the `opponent_dents` line now splits `total_ms` into `project_ms` (the
+  projection, spread on the compute pool) and `write_ms` (mesh writes on the main thread).
+  Milan: about 104 ms project and 57 ms write per 64 updates, so about 1.6 + 0.9 ms per update.
+- Headless serial A/B (`-Gpu -Exclusive`, base = b8b503db6, c = collect_set, ci = c + in place;
+  order base, c, ci twice): stdout identical in all runs on both tracks.
+
+  | track | stage, ms/tick | base | c | ci |
+  |---|---|---|---|---|
+  | Milan, 12 cars | `Continuous` | 1.550 / 1.566 | 1.372 / 1.328 | 1.350 / 1.361 |
+  | Milan, 12 cars | `VehicleStage` | 1.272 / 1.240 | 1.249 / 1.221 | 0.991 / 0.998 |
+  | Milan, 12 cars | `WorldTick` | 4.21 / 4.17 | 3.94 / 3.85 | 3.66 / 3.66 |
+  | Le Mans, 16 cars | `Continuous` | 1.547 / 1.575 | 1.464 / 1.445 | 1.452 / 1.420 |
+  | Le Mans, 16 cars | `VehicleStage` | 1.613 / 1.633 | 1.704 / 1.650 | 1.301 / 1.287 |
+  | Le Mans, 16 cars | `WorldTick` | 4.54 / 4.62 | 4.57 / 4.49 | 4.09 / 4.04 |
+
+- In-game A/B (three names exes, order base, c, ci, ci, c, base; 1080p windowed, enhanced, no
+  vsync, `GRID_SERIES_SEED=1001`): Milan `VehicleStage` 0.429 / 0.434 → 0.388 / 0.373 ms per
+  tick, `Continuous` 0.31 → 0.29; Le Mans `VehicleStage` 0.49 → 0.48. In game the car jobs run
+  in parallel, so the wall-time stages shrink less than the CPU time; `main_ms` moves by −0.18 ms
+  on Milan and +0.20 ms on Le Mans, inside the run-to-run spread. Lands under the CPU-ms rule.

@@ -171,10 +171,27 @@ pub fn apply(
     delta: f32,
     gravity: f32,
     query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<Material>, Error>,
+) -> Result<[Option<Material>; 4], Error> {
+    let mut next = frame.clone();
+    let result = apply_in(&mut next, pair, delta, gravity, query, material)?;
+    *frame = next;
+    Ok(result)
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+pub(crate) fn apply_in(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    delta: f32,
+    gravity: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
     mut material: impl FnMut(u32) -> Result<Option<Material>, Error>,
 ) -> Result<[Option<Material>; 4], Error> {
     validate(&frame.body, delta)?;
-    let mut next = frame.clone();
+    let next = frame;
     let previous = v(&next.body, 0x1610);
     let inactive = byte(&next.body, 0xe38) != 0
         || (f(&next.body, 0x1648) < 0.5
@@ -189,9 +206,7 @@ pub fn apply(
         next.view[o / 4] = 1f32.to_bits();
     }
     let result = if delta > 0. {
-        crate::vehicle_contact_update::apply_driver(
-            &mut next, pair, delta, gravity, query, material,
-        )?
+        crate::vehicle_contact_update::apply_driver_in(next, pair, delta, gravity, query, material)?
     } else {
         let mut result = [None; 4];
         for (i, m) in result.iter_mut().enumerate() {
@@ -203,7 +218,6 @@ pub fn apply(
         result
     };
     finish(&mut next.body, previous, delta)?;
-    *frame = next;
     Ok(result)
 }
 

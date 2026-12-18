@@ -42,7 +42,7 @@ pub fn calculate(
         .body
         .copy_from_slice(&synced.vehicle[..crate::vehicle_force::BODY_WORDS]);
     let materials =
-        crate::vehicle_step::apply(&mut next.frame, pair, delta, gravity, query, material)?;
+        crate::vehicle_step::apply_in(&mut next.frame, pair, delta, gravity, query, material)?;
     next.owner.vehicle[..crate::vehicle_force::BODY_WORDS].copy_from_slice(&next.frame.body);
     next.owner = vehicle_publication::calculate(&next.owner, delta)?;
     next.owner.vehicle[0x9a0 / 4] &= !255;

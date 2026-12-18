@@ -139,7 +139,7 @@ pub(crate) fn calculate_staged(
         .body
         .copy_from_slice(&next.owner.vehicle[..vehicle_force::BODY_WORDS]);
     let materials =
-        crate::vehicle_step::apply(&mut next.frame, pair, delta, gravity, query, material)?;
+        crate::vehicle_step::apply_in(&mut next.frame, pair, delta, gravity, query, material)?;
     next.owner.vehicle[..vehicle_force::BODY_WORDS].copy_from_slice(&next.frame.body);
     next.owner = if let Some(publication) = publication {
         let owner = std::mem::replace(

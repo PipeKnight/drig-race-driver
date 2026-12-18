@@ -357,11 +357,21 @@ fn traction(s: &mut Frame) {
 }
 
 /// Execute on a clone. Errors preserve body, view, solver and diagnostics.
+pub fn apply(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<(), Error> {
+    let mut next = frame.clone();
+    apply_in(&mut next, roll, delta)?;
+    *frame = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
 #[allow(
     clippy::assign_op_pattern,
     reason = "Preserve observed factor-first arithmetic"
 )]
-pub fn apply(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<(), Error> {
+pub(crate) fn apply_in(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<(), Error> {
     let b = &frame.body;
     let engine_offsets = [
         0, 4, 8, 0xa8, 0xb4, 0xbc, 0xc4, 0xc8, 0xd0, 0xd4, 0xdc, 0xe0, 0xe4, 0xe8, 0xec, 0xf4,
@@ -410,7 +420,7 @@ pub fn apply(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<()
     {
         return Err(Error("invalid post-control propulsion input"));
     }
-    let mut s = frame.clone();
+    let s = frame;
     let gear = s.body[0x196c / 4] as usize;
     let mut ratio = f(&s.body, 0x18f4 + gear * 4);
     if ratio == 0. {
@@ -422,8 +432,8 @@ pub fn apply(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<()
     let torque = (engine(&mut s.body, delta)? as f64 / ratio as f64) as f32;
     set(&mut s.view, 0x58, torque);
     set(&mut s.body, 0x1f60, torque);
-    differential(&mut s, delta)?;
-    traction(&mut s);
+    differential(s, delta)?;
+    traction(s);
     let t = (delta * 10.).min(1.);
     let keep = 1. - t;
     for i in 0..4 {
@@ -456,10 +466,9 @@ pub fn apply(frame: &mut Frame, roll: [Option<f32>; 4], delta: f32) -> Result<()
             s.view[(0x250 + i * 16 + 12) / 4] = 1_f32.to_bits();
         }
     }
-    vehicle_force::apply(&mut s, delta)?;
+    vehicle_force::apply_in(s, delta)?;
     s.view[0x250 / 4..0x290 / 4].copy_from_slice(&points);
     s.body[0x15a8 / 4..0x15b4 / 4].copy_from_slice(&s.view[0x48 / 4..0x54 / 4]);
-    *frame = s;
     Ok(())
 }
 

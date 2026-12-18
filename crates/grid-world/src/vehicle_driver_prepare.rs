@@ -46,8 +46,23 @@ fn speed(a: [f32; 4]) -> Result<f32, Error> {
 }
 /// Caller supplies gravity and the previous wheel materials' downforce flags.
 /// All frame storage is committed together; no source/world or pose advance here.
-#[allow(clippy::assign_op_pattern, clippy::neg_multiply)] // Observed float operand order.
 pub fn apply(
+    frame: &mut Frame,
+    delta: f32,
+    gravity: f32,
+    high_downforce: [bool; 4],
+) -> Result<(), Error> {
+    let mut next = frame.clone();
+    apply_in(&mut next, delta, gravity, high_downforce)?;
+    *frame = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
+#[allow(clippy::assign_op_pattern, clippy::neg_multiply)] // Observed float operand order.
+pub(crate) fn apply_in(
     frame: &mut Frame,
     delta: f32,
     gravity: f32,
@@ -105,7 +120,7 @@ pub fn apply(
     {
         return Err(Error("invalid driver preparation operand"));
     }
-    let mut next = frame.clone();
+    let next = frame;
     let b: &mut [u32] = &mut next.body;
     set(b, 0x1568, delta + f(b, 0x1568));
     // A036A7..A036E0: a detached wheel (body +2278 + i) stops spinning.
@@ -271,7 +286,6 @@ pub fn apply(
     {
         return Err(Error("nonfinite driver preparation output"));
     }
-    *frame = next;
     Ok(())
 }
 // A03670 mode transition with clutch assistance (+1971): neutral or the idle

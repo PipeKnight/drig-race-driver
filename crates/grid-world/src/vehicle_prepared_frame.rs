@@ -27,11 +27,26 @@ fn draw(b: &mut [u32]) -> u32 {
 }
 
 /// Prepared contacts and vectors are inputs; no pose/world frame is advanced.
+pub fn apply(
+    frame: &mut Frame,
+    pair: [usize; 2],
+    materials: [Option<Material>; 4],
+    delta: f32,
+) -> Result<(), Error> {
+    let mut next = frame.clone();
+    apply_in(&mut next, pair, materials, delta)?;
+    *frame = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `frame` on an error, which
+/// may leave it partly written: the vehicle step's layers share one copy
+/// instead of each taking its own (F1575).
 #[allow(
     clippy::assign_op_pattern,
     reason = "Preserve observed value-first sums"
 )]
-pub fn apply(
+pub(crate) fn apply_in(
     frame: &mut Frame,
     pair: [usize; 2],
     materials: [Option<Material>; 4],
@@ -50,7 +65,7 @@ pub fn apply(
     {
         return Err(Error("invalid post-grip interval inputs"));
     }
-    let mut s = frame.clone();
+    let s = frame;
     let b = &s.body;
     let drag = surface_drag::apply(surface_drag::Input {
         body: ImpulseBody {
@@ -121,8 +136,7 @@ pub fn apply(
     for i in 0..4 {
         set(&mut s.view, 0x8c + i * 4, 0.);
     }
-    vehicle_controls::apply(&mut s, pair, materials.map(|m| m.map(|m| m.roll)), delta)?;
-    *frame = s;
+    vehicle_controls::apply_in(s, pair, materials.map(|m| m.map(|m| m.roll)), delta)?;
     Ok(())
 }
 
