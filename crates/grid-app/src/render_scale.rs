@@ -583,6 +583,9 @@ impl UiMaterial for SceneDisplay {
     fn specialize(descriptor: &mut RenderPipelineDescriptor, key: UiMaterialKey<Self>) {
         if key.bind_group_data && let Some(fragment) = &mut descriptor.fragment {
             fragment.shader_defs.push("DRIG_TEMPORAL_SHARPEN".into());
+            if crate::dev::var("GRID_METALFX_SHARPEN").as_deref() != Ok("1") {
+                fragment.shader_defs.push("DRIG_TEMPORAL_SOFT".into());
+            }
         }
         for target in descriptor.fragment.iter_mut().flat_map(|f| f.targets.iter_mut().flatten()) {
             target.blend = None;

@@ -84,7 +84,12 @@ fn rgb10_codes(colour: vec3<f32>) -> vec3<f32> {
 fn encode_scene_rgb10(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let texel = textureLoad(src, vec2<i32>(input.position.xy), 0);
     // Both MainDS and Swig consume this unexposed display-code target.
-    return vec4(rgb10_codes(to_display(texel.rgb)), saturate(texel.a));
+    // MetalFX reconstructs RGB only. Keep the original motion partition.
+    var motion_alpha = texel.a;
+    if any(textureDimensions(extra) != textureDimensions(src)) {
+        motion_alpha = textureLoad(extra, vec2<i32>(input.uv * vec2<f32>(textureDimensions(extra))), 0).a;
+    }
+    return vec4(rgb10_codes(to_display(texel.rgb)), saturate(motion_alpha));
 }
 
 @fragment

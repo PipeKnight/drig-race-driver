@@ -1,5 +1,5 @@
-//! MetalFX runs between the viewer's final sRGB pass and the
-//! full-resolution UI camera. Keep the ordinary display until a frame is ready.
+//! Temporal can reconstruct the linear scene before Type2. The late path scales
+//! the final sRGB pass before the full-resolution UI camera.
 use bevy::{
     anti_alias::smaa::Smaa,
     core_pipeline::{
@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn drig_temporal_encode(
         handle: *mut c_void,
         buffer: *const c_void,
+        source: *const c_void,
         depth: *const c_void,
         motion: *const c_void,
         x: f32,
@@ -84,6 +85,7 @@ impl Scaler {
     fn encode(
         &self,
         ctx: &mut RenderContext,
+        input: &Texture,
         prepass: Option<&ViewPrepassTextures>,
         jitter: Vec2,
         reset: bool,
@@ -112,7 +114,8 @@ impl Scaler {
                 else {
                     return false;
                 };
-                let (Some(z), Some(v)) = (
+                let (Some(c), Some(z), Some(v)) = (
+                    input.as_hal::<wgpu::hal::api::Metal>(),
                     depth.texture.texture.as_hal::<wgpu::hal::api::Metal>(),
                     motion.texture.texture.as_hal::<wgpu::hal::api::Metal>(),
                 ) else {
@@ -121,6 +124,7 @@ impl Scaler {
                 drig_temporal_encode(
                     self.handle.as_ptr(),
                     buffer,
+                    std::ptr::from_ref(c.raw_handle()).cast(),
                     std::ptr::from_ref(z.raw_handle()).cast(),
                     std::ptr::from_ref(v.raw_handle()).cast(),
                     jitter.x,
@@ -207,6 +211,127 @@ pub(crate) fn uses_scene_sample(world: &World, entity: Entity) -> bool {
         .is_some_and(|s| !s.unsupported.load(Ordering::Acquire))
 }
 
+// Shared completion stamp prevents the late scaler from overwriting the grade.
+#[derive(Resource, Default)]
+pub(crate) struct Early {
+    done: Option<(Entity, u32)>,
+}
+
+struct LinearScene {
+    output: TextureId,
+    input_size: wgpu::Extent3d,
+    scaler: Scaler,
+    resolved: bevy::render::render_resource::TextureView,
+    last: GlobalTransform,
+}
+
+#[derive(Default)]
+struct LinearCache(Option<LinearScene>);
+
+type Camera<'a> = (&'a Spatial, Option<&'a TemporalJitter>, &'a ExtractedView);
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Reconstruct<'w, 's> {
+    cameras: Query<'w, 's, Camera<'static>>,
+    gpu: Res<'w, RenderAssets<GpuImage>>,
+    state: ResMut<'w, Early>,
+    cache: Local<'s, LinearCache>,
+}
+
+impl Reconstruct<'_, '_> {
+    pub(crate) fn before_grade(
+        &mut self,
+        ctx: &mut RenderContext,
+        entity: Entity,
+        frame: u32,
+        input: &Texture,
+        prepass: Option<&ViewPrepassTextures>,
+    ) -> Option<(
+        bevy::render::render_resource::TextureView,
+        bevy::render::render_resource::TextureView,
+        UVec2,
+    )> {
+        let Ok((fx, jitter, view)) = self.cameras.get(entity) else {
+            self.cache.0 = None;
+            return None;
+        };
+        if !fx.temporal || late_temporal() {
+            self.cache.0 = None;
+            return None;
+        }
+        let output = self.gpu.get(&fx.output)?;
+        let size = output.texture.size();
+        let create = self
+            .cache
+            .0
+            .as_ref()
+            .is_none_or(|s| s.output != output.texture.id() || s.input_size != input.size());
+        if create {
+            let resolved = ctx
+                .render_device()
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("MetalFX linear scene"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::STORAGE_BINDING
+                        | TextureUsages::TEXTURE_BINDING
+                        | TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+            // Mark the surface initialized before the raw command encoder writes it.
+            let surface = resolved.create_view(&default());
+            ctx.command_encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("MetalFX linear initialization"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &surface,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: default(),
+                    })],
+                    ..default()
+                });
+            self.cache.0 = Some(LinearScene {
+                output: output.texture.id(),
+                input_size: input.size(),
+                scaler: Scaler::new(input, &resolved, true)?,
+                resolved: surface,
+                last: view.world_from_view,
+            });
+        }
+        let scene = self.cache.0.as_mut()?;
+        let reset = create
+            || fx.cut
+            || self.state.done != Some((entity, frame.wrapping_sub(1)))
+            || camera_cut(scene.last, view.world_from_view);
+        if !scene
+            .scaler
+            .encode(ctx, input, prepass, metal_offset(jitter), reset)
+        {
+            return None;
+        }
+        if create {
+            println!(
+                "metalfx temporal=active input={}x{} output={}x{} order=before_type2",
+                input.width(),
+                input.height(),
+                size.width,
+                size.height
+            );
+        }
+        self.state.done = Some((entity, frame));
+        scene.last = view.world_from_view;
+        Some((
+            scene.resolved.clone(),
+            output.texture_view.clone(),
+            UVec2::new(size.width, size.height),
+        ))
+    }
+}
+
 struct Cached {
     textures: (TextureId, TextureId),
     scaler: Option<Scaler>,
@@ -224,8 +349,16 @@ fn encode(
     images: Res<RenderAssets<GpuImage>>,
     mut ctx: RenderContext,
     mut cache: Local<Option<Cached>>,
+    early: Res<Early>,
+    frame: Res<bevy::diagnostic::FrameCount>,
 ) {
+    let entity = view.entity();
     let (spatial, prepass, jitter, view) = view.into_inner();
+    if spatial.temporal && early.done == Some((entity, frame.0)) {
+        *cache = None;
+        spatial.ready.store(true, Ordering::Release);
+        return;
+    }
     let (Some(input), Some(output)) = (images.get(&spatial.input), images.get(&spatial.output))
     else {
         return;
@@ -249,14 +382,10 @@ fn encode(
         || cache
             .last
             .is_none_or(|last| camera_cut(last, view.world_from_view));
-    let encoded = cache.scaler.as_ref().is_some_and(|s| {
-        s.encode(
-            &mut ctx,
-            prepass,
-            jitter.map_or(Vec2::ZERO, |j| j.offset),
-            reset,
-        )
-    });
+    let encoded = cache
+        .scaler
+        .as_ref()
+        .is_some_and(|s| s.encode(&mut ctx, input, prepass, metal_offset(jitter), reset));
     if spatial.temporal && encoded && !reset && jitter.is_some() && !cache.sampled {
         println!(
             "metalfx_history jitter=true depth=true motion=true input={}x{}",
@@ -292,8 +421,23 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(configured());
     app.add_systems(PostUpdate, select_aerial.after(prepare_camera));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.add_systems(Core3d, encode.after(upscaling));
+        render
+            .init_resource::<Early>()
+            .add_systems(Core3d, encode.after(upscaling));
     }
+}
+
+// Keep the previous ordering available for developer comparisons. A view
+// without the Type2 motion path always uses the late encoder.
+fn late_temporal() -> bool {
+    static LATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LATE.get_or_init(|| crate::dev::var("GRID_TEMPORAL_ORDER").as_deref() == Ok("late"))
+}
+
+// Bevy samples at pixel centre + offset (right-handed perspective,
+// w = -z). MetalFX expects the displacement back to the pixel centre.
+fn metal_offset(jitter: Option<&TemporalJitter>) -> Vec2 {
+    jitter.map_or(Vec2::ZERO, |j| -j.offset)
 }
 
 fn camera_cut(a: GlobalTransform, b: GlobalTransform) -> bool {
@@ -411,8 +555,15 @@ impl AerialCoverage {
     }
 }
 
+// OriginalView is held only while Temporal owns the scaled camera. The
+// coverage mesh must be restored on native rendering or scaler fallback.
+type CoveredCamera = (
+    With<crate::ViewerCamera>,
+    Or<(With<SpatialCoverage>, With<OriginalView>)>,
+);
+
 fn select_aerial(
-    active: Query<(), (With<crate::ViewerCamera>, With<SpatialCoverage>)>,
+    active: Query<(), CoveredCamera>,
     mut wires: Query<(&AerialCoverage, &mut Mesh3d)>,
 ) {
     for (wire, mut mesh) in &mut wires {
@@ -538,6 +689,25 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporal_offsets_follow_bevy_perspective_in_pixels() {
+        let size = Vec2::new(1512., 945.);
+        let projection = Mat4::perspective_infinite_reverse_rh(1.0, 1.6, 0.1);
+        let point = Vec3::new(0.7, -0.5, -4.);
+        let centre = projection.project_point3(point);
+        assert_eq!(metal_offset(None), Vec2::ZERO);
+        for frame in 0..32 {
+            let jitter = TemporalJitter {
+                offset: offset(frame),
+            };
+            let mut shifted = projection;
+            jitter.jitter_projection(&mut shifted, size);
+            let delta =
+                (shifted.project_point3(point) - centre).truncate() * size * Vec2::new(0.5, -0.5);
+            assert!(delta.abs_diff_eq(metal_offset(Some(&jitter)), 0.0001));
+        }
+    }
+
     #[test]
     fn aerial_preserves_centre_and_leaves_thick_or_short_parts_alone() {
         let mut wire = [[0.0084, 0., 0.], [0.0116, 0.24, 0.02]];

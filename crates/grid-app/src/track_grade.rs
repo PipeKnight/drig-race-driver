@@ -384,6 +384,11 @@ pub fn install(app: &mut App) {
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
     ));
     history::install(app);
+    // Offscreen views install Type2 without the window scaler.
+    #[cfg(target_os = "macos")]
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.init_resource::<crate::spatial::Early>();
+    }
     #[cfg(target_os = "macos")]
     if crate::spatial::selective() {
         thin::install(app);
@@ -823,6 +828,8 @@ fn draw(
     uniforms: Res<ComponentUniforms<EffectUniform>>,
     frame: Res<FrameCount>,
     history: history::Record,
+    #[cfg(target_os = "macos")] mut reconstruct: crate::spatial::Reconstruct,
+    #[cfg(target_os = "macos")] mut high: Local<Option<Images>>,
     #[cfg(target_os = "macos")] thin_frames: Query<&thin::Frame>,
     #[cfg(target_os = "macos")] mut thin_pass: Option<ResMut<thin::Pass>>,
     mut ctx: RenderContext,
@@ -885,6 +892,26 @@ fn draw(
     if images.prepared_frame != Some(frame.0) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    let early = if swig.is_some() && *msaa == Msaa::Off {
+        reconstruct.before_grade(&mut ctx, view, frame.0, target.main_texture(), prepass)
+    } else {
+        None
+    };
+    // A reconstructed scene has display dimensions. The motion prepass still
+    // uses the original viewport. Keep the two adaptation histories separate.
+    #[cfg(target_os = "macos")]
+    let images = if let Some((_, _, size)) = &early {
+        if high.as_ref().is_some_and(|h| {
+            h.view != view || h.size != *size || h.motion_extent != images.motion_extent
+        }) {
+            *high = None;
+        }
+        high.get_or_insert_with(|| Images::new(ctx.render_device(), view, *size, images.motion_extent))
+    } else {
+        *high=None;
+        images
+    };
     let cur = images.current;
     let prev = 1 - cur;
     let swig = if let Some((encode, main_ds, shader)) = swig {
@@ -944,7 +971,14 @@ fn draw(
         motion_viewport: &images.motion_viewport,
         index: index.index(),
     };
-    let write = target.post_process_write();
+    #[cfg(not(target_os = "macos"))]
+    let early: Option<(TextureView, TextureView, UVec2)> = None;
+    let (source, destination) = if let Some((src, dst, _)) = &early {
+        (src, dst)
+    } else {
+        let write = target.post_process_write();
+        (write.source, write.destination)
+    };
     let mut pass = |stage: &RenderPipeline,
                     source: &TextureView,
                     other: &TextureView,
@@ -953,14 +987,18 @@ fn draw(
                     output: &TextureView| {
         bindings.draw(&mut ctx, stage, [source, other, previous, adapted], output);
     };
+
+    if let Some((encode, _, _, codes)) = &swig {
+        let alpha = if early.is_some() { target.main_texture_view() } else { source };
+        pass(encode, source, alpha, source, source, &codes.unexposed);
+    }
     let mut from = |stage: &RenderPipeline, source: &TextureView, output: &TextureView| {
         pass(stage, source, source, source, source, output);
     };
-    if let Some((encode, main_ds, _, codes)) = &swig {
-        from(encode, write.source, &codes.unexposed);
+    if let Some((_, main_ds, _, codes)) = &swig {
         from(main_ds, &codes.unexposed, &images.scene);
     } else {
-        from(display_x4, write.source, &images.scene);
+        from(display_x4, source, &images.scene);
     }
     from(down_x4, &images.scene, &images.meter_ds);
     from(down_x4, &images.meter_ds, &images.meter_32);
@@ -1040,13 +1078,13 @@ fn draw(
         );
         &codes.exposed
     } else {
-        write.source
+        source
     };
     bindings.draw(
         &mut ctx,
         merge,
         [final_scene, &images.soft, &images.bloom[cur], &images.luminance[cur]],
-        write.destination,
+        destination,
     );
     history.record(view, frame.0, images, effect, motion.is_some(), &mut ctx);
     images.current = prev;
