@@ -2069,8 +2069,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006C53C0	livery_compositor_bind	func	not ported	docs/TEAM_LIVERY.md:32	F798	[V]		[V] 0x6C53C0 binds `TDiffuseAlphaMap` (the car's `livery_user` main
 0x006C7D40	livery_compositor_run	func	crates/grid-app/src/team_livery.rs:2 grid-app::team_livery	docs/TEAM_LIVERY.md:34 ; docs/FIDELITY_BACKLOG.md:120	F798	[V]		compositor (0x6C7D40, shaders `livery_map_livery_and_blend` and
 0x006CC080	livery_compositor_release	func	not ported	docs/TEAM_LIVERY.md:34	F798	[V]		constants; 0x6C7D40 runs the passes below; 0x6CC080 releases them.
-0x006CE260		func	crates/grid-tools/src/hud_audio.rs:298 grid-tools::hud_audio::light_cue					Start-light sounds of the original sequence (0x6CE350 start, 0x6CE260
-0x006CE350	light_cue	func	crates/grid-tools/src/hud_audio.rs:298 grid-tools::hud_audio::light_cue	docs/AUDIO_RESEARCH.md:246				Start-light sounds of the original sequence (0x6CE350 start, 0x6CE260
+0x006CE070	start_lights_advance	func	crates/grid-app/src/start_lights.rs	docs/RACE_MODE.md:69	F1602	[D]		With the board loaded, binds the pre-green TEmissiveMap range in one call and clamps the index up to at least numStages-3; the final advance binds green alone.
+0x006CE260	start_lights_update	func	crates/grid-app/src/start_lights.rs ; crates/grid-tools/src/hud_audio.rs	docs/RACE_MODE.md:69 ; docs/AUDIO_RESEARCH.md:246	F1602	[D]		Timed advance; posts green and stops on the final index.
+0x006CE350	light_cue	func	crates/grid-app/src/start_lights.rs ; crates/grid-tools/src/hud_audio.rs	docs/RACE_MODE.md:69 ; docs/AUDIO_RESEARCH.md:246	F1602	[D]		Normal start sets a one-second interval and advances from zero; skip selects the last stage.
 0x006CE383		label	crates/grid-tools/src/hud_audio.rs:299 grid-tools::hud_audio::light_cue	docs/AUDIO_RESEARCH.md:246	F452 G130	[O]		inside 0x006CE350; update): the stage advances every 1.0 s (0x6CE383) from stage 1 at the
 0x006D0000		label	not ported	docs/REPLAY.md:295				inside 0x006CFB50; and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
 0x006D7070	subscribe_begin_start_light_sequence	func	not ported	docs/AUDIO_RESEARCH.md (§51 Stop flag)	F1416	[D]		message subscription helper used by 0x44C670 at 0x44C6A8; prototype vtable 0xD1014C, name getter 0x468E90 → "BeginStartLightSequence" (0xCB1110)

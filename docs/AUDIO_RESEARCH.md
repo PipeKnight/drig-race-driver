@@ -243,11 +243,12 @@ GRID was not launched.
   AL_FORMAT_STEREO16 (0x1103) instead of MONO16 for WIP banks; 0x10 loops.
 - Triggers:
   - start lights: `StartLightsMessage` handler 0x63E710 (state 0 red, 1 green;
-    skipped if the message's silent byte +8 is set). The sequence
-    0x6CE350/0x6CE260 advances one stage every 1.0 s (0x6CE383) from stage 1;
-    each advance posts red, and green at stage numStages−1. So numStages−2
-    reds at 0, 1, … s and green at numStages−2 s (Donington 4 reds and green
-    at 4 s; 7-stage tracks 5 reds and green at 5 s);
+    skipped if the message's silent byte +8 is set). The normal start
+    0x6CE350 posts red. With the board loaded, 0x6CE070 already moves the
+    index to numStages−3. At 1 s intervals (0x6CE383), 0x6CE260 then posts
+    red and finally green. Thus **two** red cues, independent of texture
+    count. The earlier numStages−2 interpretation missed the index jump.
+    See [Start lights](RACE_MODE.md#start-lights) for the video check;
   - drift scorer (player only, sound object +0x78): `drift_score_up` every
     score step (0x643E3D); `drift_activate` when a drift is counted with combo
     0, else `drift_combo_x{min(combo+1, 10)}`; `drift_rating_x{r}` with r the
@@ -421,10 +422,11 @@ Evidence: worktree `local/audio-crowd-research/`, `local/gtfix/decomp/crowd1`–
 - `grid_tools::drift::Scorer` queues the player's HUD cues (score step, activate/combo,
   rating, valid close, bank unless at race end, fail; at most 64 queued).
 - grid-app `hud_sound`: one stereo source on the HUD group (Normal row, camera, Effects
-  trim; it stays audible when paused, as the Paused row keeps 0 for HUD). Start lights follow
-  the original's 1 s stage timer from the countdown start (red for each second up to
-  stages − 3, green at GO), which differs from the port's visual board cadence. Drift cues come
-  from the player's scorer; flashback flashes play shot 1, shot 2 and zoom up.
+  trim; it stays audible when paused, as the Paused row keeps 0 for HUD). Start lights use
+  the board's clock: red at two seconds and one second before GO, then green at GO.
+  `light_cue` counts the active intervals, not all the XML textures: the first advance
+  skips intermediate maps. Drift cues come from the player's scorer; flashback flashes
+  play shot 1, shot 2 and zoom up.
 - Not ported: the OSD timer box countdown_timer/go (modes not traced), drift_countdown_1
   (pssg animation notes), race intro/outro/results screen sounds, the monophonic leaderboard
   hover.

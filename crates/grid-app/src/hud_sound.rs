@@ -106,10 +106,9 @@ pub(crate) fn overlay_cue(was: bool, is: bool) -> Option<Cue> {
 #[derive(Resource)]
 pub(crate) struct HudSound {
     table: Option<Arc<Table>>,
-    /// Countdown seconds already passed (start lights) and the last
+    /// Seconds since the red row came on (start lights) and the last
     /// flashback flash seen.
     countdown: Option<f64>,
-    green: bool,
     flash: Option<usize>,
     /// The race was stopped or replayed last frame (`loops_end`).
     quiet: bool,
@@ -201,7 +200,6 @@ pub(crate) fn install_systems(app: &mut App, bank: Arc<Bank>, table: Option<Arc<
     app.insert_resource(HudSound {
         table,
         countdown: None,
-        green: false,
         flash: None,
         quiet: false,
     })
@@ -334,7 +332,7 @@ fn update(
     mut sound: ResMut<HudSound>,
     sink: Res<HudSink>,
     listening: super::engine_sound::Listening,
-    (start, presentation): (Option<Res<super::StartSequence>>, Option<Res<super::race_start::Presentation>>),
+    presentation: Option<Res<super::race_start::Presentation>>,
     drift: Option<ResMut<super::drift_event::DriftEvent>>,
     flashback: Option<Res<super::flashback::Flashback>>,
     driving: Option<Res<super::Driving>>,
@@ -351,36 +349,23 @@ fn update(
     });
     sink.level(level);
     let mut cues = Vec::new();
-    // Start lights: the original's 1 s stage timer from the countdown start.
-    let (seconds, stages) = start.map_or((super::START_SEQUENCE_SECONDS, 6), |s| (s.seconds, s.textures.len()));
-    let light_phase = if presentation.as_ref().is_some_and(|p| !p.lights()) {
-        // The trial still reports its held Countdown before the first
-        // visible light. Clear an earlier run's red history on restart.
-        sound.countdown = None;
-        sound.green = false;
-        None
-    } else {
-        listening.trial.as_ref().map(|t| t.state.phase())
+    let phase = listening.trial.as_ref()
+        .filter(|_| presentation.as_ref().is_none_or(|p| p.lights()))
+        .map(|t| t.state.phase());
+    // The active timer has dark, two red beats and green regardless of
+    // how many intermediate textures the board bound on the first beat.
+    let elapsed = match phase {
+        Some(Phase::Countdown(left)) => super::start_lights::red_elapsed(*left),
+        _ => None,
     };
-    match light_phase {
-        Some(Phase::Countdown(left)) => {
-            let remaining = f64::from(*left) * f64::from(grid_tools::source_vehicle::DELTA);
-            let elapsed = (seconds - remaining).max(0.);
-            if let Some(cue) = hud_audio::light_cue(sound.countdown, elapsed, stages)
-                && cue == Cue::LightRed
-            {
-                cues.push(cue);
-            }
-            sound.countdown = Some(elapsed);
-            sound.green = false;
+    if let Some(t) = elapsed {
+        if let Some(cue) = hud_audio::light_cue(sound.countdown, t, super::start_lights::RED_BEATS + 2) {
+            cues.push(cue);
         }
-        Some(Phase::Running) if sound.countdown.is_some() && !sound.green => {
-            sound.green = true;
-            sound.countdown = None;
-            cues.push(Cue::LightGreen);
-        }
-        _ => {}
+    } else if matches!(phase, Some(Phase::Running)) && sound.countdown.is_some() {
+        cues.push(Cue::LightGreen);
     }
+    sound.countdown = elapsed;
     // The player's drift scorer.
     if let Some(mut drift) = drift
         && let Some(player) = drift.entries.first_mut()

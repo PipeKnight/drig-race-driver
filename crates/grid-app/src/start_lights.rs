@@ -2,17 +2,71 @@
 
 use super::*;
 
-/// Start-light board of the route's track (`start_lights.xml`). The emissive
-/// texture is swapped per stage; `stage` 0 is the idle board.
+/// The material ID varies; its authored emissive binding identifies the board.
+pub(crate) const BOARD_MAP: &str = "start_lights_e.tga";
+
+/// Zero-based index into the route's sequence. Stage zero is dark; the
+/// object's default emissive map is a composite with *both* rows lit.
 #[derive(Resource)]
 pub(crate) struct StartLights {
+    pub(crate) name: String,
     pub(crate) material: Handle<StandardMaterial>,
-    /// Idle, then the shipped stages.
     pub(crate) textures: Vec<Handle<Image>>,
     pub(crate) stage: usize,
 }
-/// The route's shipped start-light sequence: stage textures after the idle
-/// board and its time, which is also the race countdown. Defaults to
+
+#[derive(Event)]
+struct StageChanged {
+    stage: usize,
+    texture: Handle<Image>,
+}
+
+type WriterSlots<M> = fn(&mut M) -> (&mut Handle<Image>, Option<&mut StandardMaterial>);
+
+impl StartLights {
+    /// The authored scenery and reflection passes sample their own non-sRGB
+    /// maps, not StandardMaterial's emissive slot. Prepare each writer's
+    /// views once with its own sampler; switch handles only on stage changes.
+    pub(crate) fn bind_writer<M: Asset>(
+        &self,
+        commands: &mut Commands,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<M>,
+        handle: &Handle<M>,
+        slots: WriterSlots<M>,
+    ) {
+        let mut material = materials.get_mut(handle).expect("new start-light material");
+        let (target, base) = slots(&mut material);
+        let sampler = images.get(&*target).expect("start-light emission map").sampler.clone();
+        let textures: Vec<_> = self.textures.iter().map(|texture| {
+            let mut view = images.get(texture).expect("loaded start-light stage").clone();
+            view.texture_descriptor.format = view.texture_descriptor.format.remove_srgb_suffix();
+            view.sampler = sampler.clone();
+            view.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            images.add(view)
+        }).collect();
+        *target = textures[self.stage].clone();
+        if let Some(base) = base {
+            base.emissive_texture = Some(self.textures[self.stage].clone());
+        }
+        if crate::settings::diagnostics().present_trace {
+            println!("start_lights writer={} stages={}", std::any::type_name::<M>(), textures.len());
+        }
+        let handle = handle.clone();
+        commands.add_observer(move |event: On<StageChanged>, mut assets: ResMut<Assets<M>>| {
+            if let Some(mut writer) = assets.get_mut(&handle) {
+                let (target, base) = slots(&mut writer);
+                *target = textures[event.stage].clone();
+                // At dusk the mapped pass blends back to its cloned PBR base.
+                if let Some(base) = base {
+                    base.emissive_texture = Some(event.texture.clone());
+                }
+            }
+        });
+    }
+}
+
+/// The route's shipped stage textures and race countdown. Defaults to
 /// Donington (startlights_lights_horizontal, 6 stages over 4.0 s); Nürburgring
 /// and Istanbul Park ship 7 stages over 5.0 s.
 #[derive(Resource, Clone, Debug)]
@@ -32,9 +86,7 @@ impl StartSequence {
     pub(crate) fn load(root: &Path, route: &Route) -> Result<Self, Box<dyn std::error::Error>> {
         let shipped = grid_tools::start_lights::load(root, route)?;
         Ok(Self {
-            textures: std::iter::once(START_LIGHT_TEXTURES[0].to_owned())
-                .chain(shipped.stages)
-                .collect(),
+            textures: shipped.stages,
             seconds: f64::from(shipped.seconds),
         })
     }
@@ -53,8 +105,7 @@ impl StartSequence {
         }
     }
 }
-pub(crate) const START_LIGHT_TEXTURES: [&str; 7] = [
-    "start_lights_e.tga",
+pub(crate) const START_LIGHT_TEXTURES: [&str; 6] = [
     "start_lights_1_e.tga",
     "start_lights_2_e.tga",
     "start_lights_3_e.tga",
@@ -63,50 +114,116 @@ pub(crate) const START_LIGHT_TEXTURES: [&str; 7] = [
     "start_lights_7_e.tga",
 ];
 pub(crate) const START_SEQUENCE_SECONDS: f64 = 4.0;
+pub(crate) const RED_BEATS: usize = 2;
 
+/// The live board binds the entire pre-green range in a single advance
+/// and skips to the last two one-second intervals (0x006CE070). Keep the
+/// race clock independent: the earlier part of a longer grid hold is dark.
+pub(crate) fn red_elapsed(left: u32) -> Option<f64> {
+    let dt = f64::from(grid_tools::source_vehicle::DELTA);
+    let ticks = (RED_BEATS as f64 / dt).ceil() as u32;
+    ticks.checked_sub(left).map(|elapsed| f64::from(elapsed) * dt)
+}
 
-/// Stage of the start-light board: stages 1..n-1 come on across the race
-/// countdown, the last stage (the green row) shows for 3 s from GO, otherwise
-/// idle. Mapping of the shipped "n stages over t s" to the countdown is [I]:
-/// Donington 1..5 then texture 7, Nürburgring and Istanbul Park 1..6 then 7.
 pub(crate) fn start_light_stage(
-    phase: Option<(&grid_tools::time_trial::Phase, f64)>,
-    seconds: f64,
+    phase: Option<&grid_tools::time_trial::Phase>,
     stages: usize,
 ) -> usize {
     use grid_tools::time_trial::Phase;
-    let lit = stages.saturating_sub(1).max(1);
+    let green = stages.saturating_sub(1);
     match phase {
-        Some((Phase::Countdown(left), _)) => {
-            let remaining = f64::from(*left) * f64::from(grid_tools::source_vehicle::DELTA);
-            let elapsed = (seconds - remaining).max(0.);
-            ((elapsed / (seconds / lit as f64)) as usize + 1).min(lit)
-        }
-        Some((Phase::Running, elapsed)) if elapsed < 3. => stages,
+        Some(Phase::Countdown(left)) if red_elapsed(*left).is_some() => green.saturating_sub(1),
+        Some(Phase::Running | Phase::Finished(_)) => green,
         _ => 0,
     }
 }
 pub(crate) fn update_start_lights(
+    mut commands: Commands,
     trial: Option<Res<time_trial::Trial>>,
     lights: Option<ResMut<StartLights>>,
-    start: Option<Res<StartSequence>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     grid_presentation: Option<Res<race_start::Presentation>>,
 ) {
     let Some(mut lights) = lights else {
         return;
     };
-    let seconds = start.map_or(START_SEQUENCE_SECONDS, |s| s.seconds);
     let stage = start_light_stage(
         trial.as_ref().filter(|_| grid_presentation.as_ref().is_none_or(|p| p.lights()))
-            .map(|t| (t.state.phase(), t.state.elapsed())),
-        seconds,
-        lights.textures.len() - 1,
+            .map(|t| t.state.phase()),
+        lights.textures.len(),
     );
     if stage != lights.stage {
         lights.stage = stage;
-        if let Some(mut m) = materials.get_mut(&lights.material) {
-            m.emissive_texture = Some(lights.textures[stage].clone());
+        if crate::settings::diagnostics().present_trace {
+            println!("start_lights stage={} phase={:?}", stage + 1, trial.as_ref().map(|t| t.state.phase()));
         }
+        let texture = lights.textures[stage].clone();
+        if let Some(mut m) = materials.get_mut(&lights.material) {
+            m.emissive_texture = Some(texture.clone());
+        }
+        commands.trigger(StageChanged { stage, texture });
     }
+}
+
+#[test]
+fn stage_changes_reach_independent_writer_maps_and_reset_without_new_images() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::render_resource::TextureFormat;
+    use grid_tools::time_trial::Mode;
+    #[derive(Asset, TypePath)]
+    struct Writer {
+        encoded: Handle<Image>,
+        base: StandardMaterial,
+    }
+    let mut world = World::new();
+    let mut images = Assets::<Image>::default();
+    let mut materials = Assets::<StandardMaterial>::default();
+    let mut writers = Assets::<Writer>::default();
+    let textures: Vec<_> = (0..4).map(|_| images.add(Image::default())).collect();
+    let mut writer_map = Image::default();
+    writer_map.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    let writer = writers.add(Writer {
+        encoded: images.add(writer_map),
+        base: StandardMaterial::default(),
+    });
+    let lights = StartLights {
+        name: "objects/board".into(),
+        material: materials.add(StandardMaterial::default()),
+        textures,
+        stage: 0,
+    };
+    lights.bind_writer(&mut world.commands(), &mut images, &mut writers, &writer, |m| {
+        (&mut m.encoded, Some(&mut m.base))
+    });
+    world.insert_resource(materials);
+    world.insert_resource(writers);
+    world.insert_resource(lights);
+    world.insert_resource(time_trial::Trial::new(1, Mode::Wheels, false).unwrap());
+    world.flush();
+    let map = |world: &World| {
+        let board = world.resource::<StartLights>();
+        let copy = world.resource::<Assets<Writer>>().get(&writer).unwrap();
+        assert_eq!(copy.base.emissive_texture.as_ref(), Some(&board.textures[board.stage]));
+        copy.encoded.clone()
+    };
+    let dark = map(&world);
+    assert_eq!(images.get(&dark).unwrap().texture_descriptor.format, TextureFormat::Rgba8Unorm);
+    let check = |world: &mut World, stage| {
+        world.run_system_once(update_start_lights).unwrap();
+        let board = world.resource::<StartLights>();
+        let source = world.resource::<Assets<StandardMaterial>>().get(&board.material).unwrap();
+        assert_eq!(source.emissive_texture.as_ref(), Some(&board.textures[stage]));
+        map(world)
+    };
+    for _ in 0..100 {
+        world.resource_mut::<time_trial::Trial>().state.countdown_tick();
+    }
+    let red = check(&mut world, 2);
+    for _ in 0..100 {
+        world.resource_mut::<time_trial::Trial>().state.countdown_tick();
+    }
+    let green = check(&mut world, 3);
+    assert!(dark != red && red != green && green != dark);
+    world.resource_mut::<time_trial::Trial>().state.reset();
+    assert_eq!(check(&mut world, 0), dark);
 }

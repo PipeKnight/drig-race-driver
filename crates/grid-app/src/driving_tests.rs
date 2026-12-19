@@ -99,20 +99,32 @@ fn only_explicit_zero_can_use_the_narrow_manual_glass_branch() {
 
 #[test]
 fn start_light_stages_follow_the_shipped_sequence() {
-    use grid_tools::time_trial::Phase;
-    let ticks = |seconds: f64| (seconds / f64::from(grid_tools::source_vehicle::DELTA)) as u32;
-    let at = |left: f64, seconds, stages| {
-        start_light_stage(Some((&Phase::Countdown(ticks(left)), 0.)), seconds, stages)
-    };
-    // Donington: 6 stages over 4.0 s, lights 1..5 across the countdown.
-    assert_eq!([4.0, 3.1, 2.3, 1.5, 0.7, 0.].map(|l| at(l, 4.0, 6)), [1, 2, 3, 4, 5, 5]);
-    // Nürburgring and Istanbul Park: 7 stages over 5.0 s, lights 1..6.
-    assert_eq!([5.0, 4.1, 3.1, 2.1, 1.1, 0.1].map(|l| at(l, 5.0, 7)), [1, 2, 3, 4, 5, 6]);
-    assert_eq!(start_light_stage(Some((&Phase::Running, 1.)), 5.0, 7), 7);
-    assert_eq!(start_light_stage(Some((&Phase::Running, 3.5)), 5.0, 7), 0);
-    assert_eq!(start_light_stage(None, 4.0, 6), 0);
+    use grid_tools::time_trial::{Phase, State};
+    let dt = f64::from(grid_tools::source_vehicle::DELTA);
+    for (seconds, stages) in [(2., 4), (4., 6), (5., 7)] {
+        let mut state = State::new(1, dt, seconds).unwrap();
+        for _ in 0..2 {
+            assert_eq!(start_light_stage(None, stages), 0, "pre-grid");
+            let mut red_ticks = 0;
+            while let Phase::Countdown(left) = *state.phase() {
+                let stage = start_light_stage(Some(state.phase()), stages);
+                if left > 125 {
+                    assert_eq!(stage, 0);
+                } else {
+                    assert_eq!(stage, stages - 2, "entire red row");
+                    red_ticks += 1;
+                }
+                state.countdown_tick();
+            }
+            assert_eq!(red_ticks, 125);
+            assert_eq!(start_light_stage(Some(state.phase()), stages), stages - 1);
+            state.reset();
+        }
+    }
     let default = StartSequence::default();
-    assert_eq!((default.textures.len(), default.seconds), (7, 4.0));
+    assert_eq!((default.textures.len(), default.seconds), (6, 4.0));
+    assert_eq!(default.textures[0], "start_lights_1_e.tga");
+    assert_eq!(default.textures.last().unwrap(), "start_lights_7_e.tga");
 }
 
 #[test]

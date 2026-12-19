@@ -66,16 +66,51 @@ heard from the rendered camera ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md)); still m
 windowed run panicked on a Bevy query conflict (two AudioSink queries), fixed with a disjoint
 filter. Windowed 4-car race: output started, no decoder failure, simulation real-time.
 
-## Start lights (F296)
+## Start lights
 
-`tracks/europe/donington/start_lights.xml`: object `startlights_lights_horizontal`, 6 stages over 4.0 s,
-textures `start_lights_1_e` ... `5_e` and `7_e`; the material `start_lights` (object_simple_emissive.fx) has
-diffuse `start_lights_d` and emissive `start_lights_e` (idle). Race countdowns now last 4.0 s; the emissive
-texture shows stages 1..5 across the countdown and stage 6 (texture 7, the green row) for 3 s from GO.
-That mapping is [I]; renders at ~1 s / ~2.9 s / after GO show 1 red, 3 red and the green row.
-Since 2026-10-17 the sequence is read per track (`grid_tools::start_lights`, [ISTANBUL_PARK.md](ISTANBUL_PARK.md)
-section 3): Nürburgring and Istanbul Park ship 7 stages over 5.0 s, so their races count down 5.0 s with stages
-1..6 across the countdown and stage 7 from GO; Donington is unchanged.
+The board uses the ordered `start_lights.xml` textures, including its **first** entry for
+idle. Across all 15 installed tracks `start_lights_1_e` is black; the material default
+`start_lights_e` illuminates both rows. It is not the idle state. `start_lights_d` still
+shows the unlit coloured lenses. The last entry is green only.
+
+**The red row comes on together.** In the owner's [Donington video](DONINGTON_RACE_VIDEO_2026-10-09.md),
+255 consecutive frames from 47.7006 through 51.9333 s show 101 dark, 119 with all
+four red lamps lit, then 35 with green only. The first red frame is at 49.3832 s,
+the first green at 51.3659 s (1.983 s apart). No intermediate red counts appear.
+
+The normal start (`0x006CE350`) advances from zero. With the board present,
+`0x006CE070` visits the pre-green `TEmissiveMap` range in **one call**, leaving
+the penultimate map bound, and raises the index to at least `numStages - 3`.
+The next advance rebinds the red row. The last binds only green. `0x006CE260`
+advances at one-second intervals and stops on green; the skip path goes straight
+there. The sequence does not revert to the composite map three seconds later.
+This supersedes F296 and explains the two [red cues](AUDIO_RESEARCH.md).
+
+DRIG keeps the existing race hold and aligns those two seconds to GO. The XML
+duration is not a measurement of the original total hold. A grid presentation or
+restart resets the signal. The other tracks follow the same code and asset order;
+the frame timings above were measured only at Donington.
+
+| Track | DRIG race hold | Lit red cells in the atlas during final 2 s | GO |
+|---|---:|---|---|
+| Yokohama Docks | 2 s | 2 lamps | green |
+| Donington | 4 s | 4 lamps | green |
+| Other installed tracks, including Jarama | 5 s | 5 lamps | green |
+
+The track supplies the sequence, but the layout decides whether there is a
+physical board. Of 92 installed `route_*/ornaments.bin` tables under these
+tracks, 83 contain transforms for the object named by `lights object=` in
+the XML. Haruna routes 1, 3, 6, 8 and 9 and Yokohama Docks routes 3–6 have
+none. Keep the countdown there without drawing an unplaced prototype.
+
+The `TEmissiveMap` binding identifies the board. The shader instance is called
+`startlights_lights` at Yokohama Docks and `start_lights` elsewhere. Some boards
+have no occlusion map and use fixed fill. The main scenery pass and reflected
+scenery use separate texture bindings. Each writer uses the current stage at
+creation and switches its own non-sRGB view with the race clock. Keep the PBR
+copy current too, since the Le Mans timeline blends between the two paths.
+Updating the standard material alone left the mapped board frozen even when
+the correct green texture was selected.
 
 ## Gaps (F299)
 

@@ -12,6 +12,12 @@ definitions; 68 of the near definitions bind the UV1 occlusion map required by
 the selected near AO program. The Le Mans package has 12 near definitions, 11
 with that binding.
 
+The [start-light board](RACE_MODE.md#start-lights) can ship without a UV1
+occlusion map under the ordinary group name. Select fixed fill for that
+binding instead of dropping the board to the standard material. When the
+AO map is present, keep the near AO program. The stage also updates the
+PBR copy used during a timeline blend.
+
 - Near AO: multiply direct sun, backlight, ambient and projected RGB by
   `1 + objectao_scale × (occlusion.g − 1) + emissive.r` before albedo. The
   environment lobe uses the same AO-plus-red factor.
