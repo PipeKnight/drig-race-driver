@@ -2179,6 +2179,15 @@ impl Cameras {
         self.exterior_view()
     }
 
+    /// Draw a real interior frame under the loading cover. As for the
+    /// grid pan, frame() restores the selected rig on the next update.
+    pub(crate) fn warm_cockpit(&mut self) -> Option<Shot> {
+        let head = self.views.0.iter().position(|v| v.ident == "head-cam" && inside(&v.rig))?;
+        let shot = self.shots[head]?;
+        self.shown = Some(head);
+        Some(shot)
+    }
+
     /// Frame a presentation shot with the standard exterior lens without
     /// changing the view saved for driving.
     pub(crate) fn exterior_view(&mut self) -> Option<Shot> {
@@ -2730,6 +2739,23 @@ mod tests {
         assert_eq!(cameras.ident(), "bonnet");
         assert_eq!(cameras.frame(&at(t), false, Look::default(), |o| o), cameras.shots[8].unwrap());
         assert_eq!(cameras.ident(), "head-cam");
+    }
+
+    #[test]
+    fn covered_cockpit_does_not_change_the_selected_view() {
+        let pose = sample(Mat4::IDENTITY, Vec3::ZERO, 0);
+        for ident in ["chase_close", "bumper", "head-cam"] {
+            let mut cameras = Cameras::new(lacetti(), ident, None);
+            assert!(cameras.warm_cockpit().is_none());
+            cameras.frame(&pose, false, Look::default(), |o| o);
+            let original = cameras.own_car();
+            assert!(cameras.warm_cockpit().is_some());
+            assert_eq!(cameras.ident(), ident);
+            assert_eq!(cameras.own_car(), OwnCar::Interior);
+            cameras.frame(&pose, false, Look::default(), |o| o);
+            assert_eq!(cameras.own_car(), original);
+            assert_eq!(cameras.ident(), ident);
+        }
     }
 
     #[test]

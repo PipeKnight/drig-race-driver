@@ -205,6 +205,7 @@ fn resize_mask(
 
 #[derive(Resource, Default)]
 struct Coverage {
+    warming: bool,
     viewer: Option<MainEntity>,
     draws: Vec<Draw>,
     sun: Option<MainEntity>,
@@ -239,6 +240,7 @@ type ExteriorQuery =
 
 #[expect(clippy::too_many_arguments)] // The fit uses the same live mesh transforms as the depth draws.
 fn extract(
+    warm: Extract<Option<Res<crate::pipeline_warmup::Warmup>>>,
     cameras: Extract<Option<Res<crate::camera::Cameras>>>,
     replay: Extract<Option<Res<crate::replay::Replay>>>,
     viewer: Extract<ViewerQuery>,
@@ -248,6 +250,7 @@ fn extract(
     suns: Extract<Query<&GlobalTransform, With<crate::source_light_trial::SourceSun>>>,
     mut coverage: ResMut<Coverage>,
 ) {
+    coverage.warming = warm.as_ref().is_some_and(|w| w.cockpit());
     coverage.viewer = None;
     coverage.draws.clear();
     coverage.sun = None;
@@ -696,6 +699,21 @@ fn rasterize_shell(
     let extent = target.texture.size();
     if extent.width <= 1 {
         return;
+    }
+    // The fitted sun sees only a subset of the exterior at the grid.
+    // A turn can bring a different vertex stride into the shell pass.
+    // Queue every exterior layout behind the cover, without adding draws
+    // or waiting for the first missing pipeline in resolve_draw.
+    if coverage.warming {
+        for draw in &coverage.exterior {
+            if let Some(mesh) = meshes.get(draw.mesh)
+                && mesh.primitive_topology() == PrimitiveTopology::TriangleList
+            {
+                for kind in [Pass::Shell, Pass::Cabin] {
+                    let _ = variants.specialize(&cache, &pipeline, (None, 1, kind), &mesh.layout);
+                }
+            }
+        }
     }
     let viewer = view.retained_view_entity.main_entity;
     let offset = lights.into_iter().flat_map(|lights| &lights.lights)

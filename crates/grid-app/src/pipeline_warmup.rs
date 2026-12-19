@@ -14,7 +14,8 @@
 //! mesh that can fade ([`Fades`]) also gets a step-0 fade range (drawn whole,
 //! but with the dither variant) and every shadow-level part a step-0 shadow proxy
 //! until it is quiet again; then all of that is undone and the cover lifts
-//! once the cache is quiet a third time. `GRID_PIPELINE_WARMUP=0` skips it.
+//! once the cache is quiet again. On macOS, exercise the cockpit-only
+//! pipelines under the cover before restoring the selected race view. `GRID_PIPELINE_WARMUP=0` skips it.
 //! While the cover is up and pipelines compile, the render thread pauses
 //! [`YIELD_MS`] after each frame, which lets the background compiles run at
 //! full speed (the phase lines print `ms=` since the cover went up).
@@ -141,6 +142,8 @@ enum Phase {
     Plain,
     /// Also with the fade (dither) and shadow-proxy variants.
     Dither,
+    /// Normal visibility with the cockpit drawn behind the cover on Metal.
+    Cockpit,
     /// Undone; the cover stays until the cache is quiet.
     Restore,
     Done,
@@ -249,6 +252,10 @@ impl Warmup {
         self.phase == Phase::Dither
     }
 
+    pub(crate) fn cockpit(&self) -> bool {
+        self.phase == Phase::Cockpit
+    }
+
     /// The scene is back to its own visibility and the cover still up.
     pub fn restoring(&self) -> bool {
         self.phase == Phase::Restore
@@ -349,6 +356,11 @@ fn step(
     mut warm: ResMut<Warmup>,
     counters: Res<Counters>,
     probes: Option<Res<crate::water_probe::Capture>>,
+    cockpit: Option<Res<crate::cockpit::Cockpit>>,
+    optics: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        (With<Fades>, With<crate::car_reflection_overlay::lamp_linear_trial::Draw>),
+    >,
     cameras: Query<Entity, With<crate::ViewerCamera>>,
     meshes: Query<(Entity, Has<NoFrustumCulling>, Option<&VisibilityRange>, Has<Fades>), With<Mesh3d>>,
     mut visibility: Query<(Entity, &mut Visibility), (Without<Node>, Or<(With<Mesh3d>, With<Children>)>)>,
@@ -457,10 +469,40 @@ fn step(
                             shown.set_if_neq(wanted);
                         }
                     }
-                    warm.phase = Phase::Restore;
+                    // Metal compiles synchronously. Showing hidden meshes does
+                    // not enable the cockpit-only ownership and shadow passes.
+                    // Exercise those with normal culling, then restore the real
+                    // camera before captures, the countdown and the first tick.
+                    warm.phase = if cfg!(target_os = "macos") && cockpit.is_some()
+                        && !warm.show_menu && warm.frames < MAX_FRAMES
+                    {
+                        Phase::Cockpit
+                    } else {
+                        Phase::Restore
+                    };
                 } else {
+                    // A car changing LOD can briefly draw its stock material
+                    // before the optics bindings are ready. Normal Dither
+                    // draws only the replacement. Exercise the fallback too
+                    // without changing the real car or its shadow casters.
+                    if cfg!(target_os = "macos") {
+                        let mut seen = std::collections::HashSet::new();
+                        for (mesh, stock) in &optics {
+                            if seen.insert((mesh.id(), stock.id())) {
+                                specimens.add_bundle((
+                                    mesh.clone(), stock.clone(), bevy::light::NotShadowCaster,
+                                    crate::ornament_lod::fade_range(false, 0),
+                                ));
+                            }
+                        }
+                    }
                     warm.phase = Phase::Dither;
                 }
+            }
+        }
+        Phase::Cockpit => {
+            if next {
+                warm.phase = Phase::Restore;
             }
         }
         Phase::Restore => {
@@ -907,6 +949,33 @@ mod tests {
             assert!(!state.ready());
             assert_eq!(state.covers_menu(), !show_menu);
             assert_eq!(app.world().get::<GlobalZIndex>(state.cover.unwrap()).unwrap().0, expected_layer);
+        }
+    }
+
+    #[test]
+    fn cockpit_warmup_stays_covered_and_restores_before_play() {
+        for menu in [false, true] {
+            let mut app = App::new();
+            app.insert_resource(Counters::default())
+                .init_resource::<crate::cockpit::Cockpit>()
+                .insert_resource(Warmup { show_menu: menu, ..default() })
+                .add_systems(PostUpdate, step);
+            app.world_mut().spawn(crate::ViewerCamera);
+            app.world_mut().spawn(Mesh3d(Handle::default()));
+            let mut preview = false;
+            let mut restored = false;
+            for _ in 0..(QUIET_FRAMES * 5 + 2) {
+                app.world_mut().run_schedule(PostUpdate);
+                let state = app.world().resource::<Warmup>();
+                if state.cockpit() {
+                    assert!(state.cover.is_some() && !state.ready() && !state.showing_all());
+                    assert!(!restored);
+                    preview = true;
+                }
+                restored |= state.restoring();
+            }
+            assert_eq!(preview, cfg!(target_os = "macos") && !menu);
+            assert!(restored && app.world().resource::<Warmup>().ready());
         }
     }
 

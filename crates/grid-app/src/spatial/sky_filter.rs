@@ -78,11 +78,14 @@ impl<K: PartialEq> History<K> {
         };
         let source = std::mem::replace(&mut h.previous, eye);
         // Keep the entire reference kernel and map resolution. Bound the
-        // spatial approximation to 1 m vertically and 32 m of displacement,
-        // with a full refresh at least every 24 rendered frames.
-        if h.skipped < 23
+        // source displacement even at a cut. The atmospheric basis uses
+        // position and a world axis, never camera orientation. Temporal
+        // still rejects its own image history independently at a cut.
+        // Refresh after at most 2 s at 60 FPS even at rest.
+        if h.skipped < 119
             && h.filtered.is_some_and(|origin| {
-                (origin.y - source.y).abs() <= 1.0 && origin.distance_squared(source) <= 32.0 * 32.0
+                (origin.y - source.y).abs() <= 4.0
+                    && origin.distance_squared(source) <= 128.0 * 128.0
             })
         {
             h.skipped += 1;
@@ -104,9 +107,12 @@ fn reuse(
             &RenderEnvironmentMap,
             &ExtractedView,
             &ExtractedAtmosphere,
-            &super::Spatial,
         ),
-        (With<AtmosphereProbeBindGroups>, With<GeneratorBindGroups>),
+        (
+            With<super::Spatial>,
+            With<AtmosphereProbeBindGroups>,
+            With<GeneratorBindGroups>,
+        ),
     >,
     suns: Query<&ExtractedDirectionalLight>,
     pipelines: Option<Res<GeneratorPipelines>>,
@@ -114,14 +120,13 @@ fn reuse(
     mut history: Local<Option<History<Key>>>,
     mut reported: Local<bool>,
 ) {
-    let (Ok((entity, map, view, sky, fx)), Ok(sun), Some(p)) =
+    let (Ok((entity, map, view, sky)), Ok(sun), Some(p)) =
         (probes.single(), suns.single(), pipelines)
     else {
         *history = None;
         return;
     };
     if !race.0
-        || (fx.temporal && fx.cut)
         || cache.waiting_pipelines().next().is_some()
         || [
             p.downsample_first,
@@ -172,10 +177,22 @@ mod tests {
     fn new_sky_requires_two_passes_and_expires_even_at_rest() {
         let mut history = None;
         for key in [1, 2] {
-            for frame in 0..26 {
+            for frame in 0..122 {
                 let skip = History::can_reuse(&mut history, key, Vec3::ZERO);
-                assert_eq!(skip, (2..25).contains(&frame), "frame {frame}");
+                assert_eq!(skip, (2..121).contains(&frame), "frame {frame}");
             }
+        }
+    }
+
+    #[test]
+    fn height_is_relative_to_the_filtered_cube_even_on_a_gradual_climb() {
+        let mut history = None;
+        for height in 0..=7 {
+            let eye = Vec3::Y * height as f32;
+            assert_eq!(
+                History::can_reuse(&mut history, (), eye),
+                matches!(height, 2..=5 | 7)
+            );
         }
     }
 
@@ -184,9 +201,9 @@ mod tests {
         let mut history = None;
         let mut skip = |eye| History::can_reuse(&mut history, (), eye);
         assert!(!skip(Vec3::ZERO));
-        assert!(!skip(Vec3::X * 20.));
-        assert!(skip(Vec3::X * 35.));
-        assert!(!skip(Vec3::X * 35. + Vec3::Y * 2.));
+        assert!(!skip(Vec3::X * 100.));
+        assert!(skip(Vec3::X * 135.));
+        assert!(!skip(Vec3::X * 135. + Vec3::Y * 5.));
         assert!(!skip(Vec3::NAN));
         assert!(!skip(Vec3::ZERO));
         assert!(!skip(Vec3::ZERO));
