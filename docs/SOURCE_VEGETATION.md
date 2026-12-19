@@ -493,8 +493,49 @@ force direction, not more offsets. The activity at byte 44 does not replace
 the near weight at byte 42. A zero bluster scale does **not** disable bend.
 Use the captured local matrix for this control: the XZ rotation of the Milan
 birch differs from a simple product of its saved ancestors (about 0.083 in
-one matrix element). Check the node composition before using this as an
+one matrix element). See [full-tree transforms](#full-tree-transforms) for
+the independent reconstruction. The original control alone is not an
 end-to-end asset test.
+
+### Full-tree transforms
+
+The full-tree path composes **already rooted** matrices [D]. At species
+creation (0x981D40), 0x9541C0 visits the selected `_x0` subtree and
+0x4F0900 resolves each local matrix at +0x50 against its parent's rooted
+matrix, writing +0x90. During full geometry setup (0x981690), 0x962060
+counts the render nodes. A second walk (0x97E0A0) multiplies the +0x90
+matrix by the incoming accumulator. Children inherit the product, siblings
+inherit the original accumulator. 0x979AC0 stores the product for the draw.
+
+In row-vector notation, let `W(n)` be the ordinary product from node `n`
+up to the prototype root. For a render node `f` below trunk `t` below
+`x0`, the local shader matrix is `W(f) W(t) W(x0)`. Place that result
+once per instance. Keep the same matrix for wind coordinates and rendering.
+This is specific to full-tree assembly; neither distant `_x2` cards nor
+the general scene reader perform the second walk. Spring sampling still
+uses the placement and prototype bounds.
+
+Observed main-view c36–39 [O], with the same original traces as above.
+Counts include repeated instances sharing a draw's constants, not distinct
+matrices. The last columns give maximum absolute element error.
+
+| Bank and prototype | Instances | Ordinary | Second walk |
+|---|---:|---:|---:|
+| Garage 01 birch_tl02 | 90 | 0.37519 | <0.000001 |
+| Milan birch_tl02 | 294 | 0.08301 | <0.000001 |
+| Milan maple_red_01 | 63 | 0 | 0 |
+| San Francisco birch_sil_01 | 27 | 0.04784 | <0.000001 |
+| San Francisco palm_tall_01 | 69 | <0.000001 | <0.000001 |
+
+The garage trunk both translates and rotates. Its observed foliage
+translation is (-0.716126, 1.262177, 0.255692), versus the ordinary
+(-1.09132, 1.26218, 0.06912). Doubling just the yaw cannot explain this.
+Holding the recorded eye, placement and wind constant for each of the nine
+Milan near draws, the change moves the 132 projected corners by 5.86–6.73
+pixels at p95 (1280×1024, before occlusion). Across 18 installed banks,
+23 of 235 full draws in 15 banks change by more than 0.0001 in at least
+one element: 15 facing and eight mesh foliage draws. This inventory measures
+potential impact; it does not establish visibility in every layout.
 
 ### Tree wind inputs and integration
 
@@ -519,8 +560,10 @@ following placement update.
 and XML paths 0x983D80 and 0x982F70 pass the prototype bounds to 0x981D40.
 Use `q = translation + (prototype_max - prototype_min)` to pick a corner
 of the **placed** box: minimum on axes where q exceeds the reference eye,
-maximum otherwise. The Euclidean distance to this corner is independent
-of the projected render LOD metric. Reset displacement, velocity and
+maximum otherwise. The native distance uses four lanes (corner W=1, eye
+W=0), so `distance = sqrt(dot(delta_xyz, delta_xyz) + 1)`. It is independent
+of the projected render LOD metric. The renderer currently uses XYZ only;
+see [the attenuation control](#vehicle-wake-exposure). Reset displacement, velocity and
 activity at 40 m or beyond, or if the style, positive speed limit or
 positive air resistance is missing. **Do not wait for positive draw
 weight to start the spring.** The Milan sequence already has nonzero
@@ -593,6 +636,83 @@ attenuation. Direction RMS is below 0.00045 in all three spans. Sampling
 at the trunk plus 2 m instead raises displacement RMS to 47.25, 0.84 and
 57.79 mm. Local vehicle or helicopter effects were not isolated. A running
 scene does not need the trace, a fitted time offset or a fixed generation.
+
+### Vehicle wake exposure
+
+**Query mode [D].** `wind_component_drag` forwards the tree's nonzero
+mode and a unit scale to slot zero of the wind service (0xCFB534 →
+0x7E0EA0). Zero mode returns only directed noise-scaled wind. Nonzero
+mode also samples the moving vortex and the local grid (0x7DC500);
+it is not a switch for vehicles alone. At unit scale the local vector
+is added to the ambient and vortex terms before component drag. The
+grid visits the query's XZ cell and its eight neighbours, tests active
+entries against XYZ bounds (0x7DC020) and calls their +8 sampler.
+
+**Which cars [D].** 0x7E53E0 reads the grid and pool limits from the wind
+settings. 0x7E4390 attaches the grid created by 0x7E06C0 with separate
+local-effect pools; 0x7E5C60 releases it on field teardown.
+0x7E4400 updates active lists via 0x7DC430. *After* that step, the scene
+publisher at 0x5FCDD0 visits the vehicle manager in index order and
+0x7DC330 admits a previously untracked physical body at speed squared
+at least 100 if a slot is free. 0x7DC110 starts the accumulator at 0.1 s.
+This is a finite pool, not one permanently attached effect per car.
+
+For the vehicle table at 0xCFB4E0:
+
+- 0x7E14A0 saves position and velocity in a ten-entry ring. When accumulated
+  time exceeds 0.1 s, subtract full intervals but append at most one sample
+  per update. A sample below 10 m/s detaches the vehicle; surviving samples
+  continue to age. Lifetime is 1 s (0xE4D9D4). For normalized age `a`,
+  outer radius is `3 + 9a` metres, inner radius `1 + 8a` through half
+  life and `5 + 6(a - 0.5)` thereafter. Live samples expand the XYZ box.
+- 0x7E19C0 tests the **3D** offset from a projected point along the
+  sampled trail, including a final segment to the current attached body.
+  The selected sample's outer radius is a strict cutoff. At the inner
+  boundary the vector mixes half the saved velocity and half the outward
+  radial expansion velocity. The outer band scales this by the remaining
+  radial fraction to power 0.3. Inside, the sampler blends from a velocity
+  and vortex term using the cubed distance fraction. Remaining lifetime
+  contributes a further power of 0.6. A stationary disk at the current
+  car position would not represent this field.
+
+**Race check [O].** Match car skinning palettes (first 3×4 at VS c12,
+velocity/depth or shadow pass) and 56-byte foliage uploads by successful
+Present. Use the same independent ambient prediction and phase clock as
+above. Distances are to the wind query, not the trunk. Speeds are centred
+four-frame estimates from nearby rendered poses, not physics telemetry.
+
+| Tree | Near presentations | Closest frame | m | m/s | Max XZ direction error | XYZ bend RMS mm |
+|---|---|---:|---:|---:|---:|---:|
+| SF 36 | 3881–4050 | 4010 | 13.22 | 16.61 | 0.00118 | 0.111 |
+| SF 37 | 4001–4120 | 4075 | 13.72 | 18.83 | 0.00141 | 0.165 |
+| SF 38 | 4081–4240 | 4093 | 14.15 | 26.51 | 0.00088 | 0.162 |
+| SF 39 | 4141–4240 | 4213 | 17.37 | 22.00 | 0.00092 | 10.834 |
+| Milan 45 | 4351–4515 | 4429 | 15.99 | 22.76 | 0.00134 | 1.464 |
+
+The 715 positive-weight records show no direction residual above 0.00141.
+For displacement, palm 36 is already moving: fit initial displacement
+and velocity to its first 15 samples only and score the next 155. A cold
+start there fails (289 mm RMS). The other four have pre-roll and start
+from zero. Across the 700 scored rows, direction RMS per tree is below
+0.00043, versus 0.41–0.51 using trunk plus 2 m.
+
+**Attenuation control.** The above and earlier forward checks used XYZ
+distance. Palm 39 stays just inside the attenuation band at 30.21–30.23 m.
+At 0x962A40 the fourth corner component is explicitly set to one and the
+eye's to zero before the sum of four squares. Vary only the squared fourth
+component between 0, 1 and 2. Palm 39 bend RMS goes from 10.834 to **0.095**
+to 9.976 mm; Milan 45 from 1.464 to **0.046** to 1.429 mm. At one, all five
+are below 0.18 mm. The small persistent loss compounds every step in the
+30–40 m band. This accounts for the residual without a passing-car term.
+No visible gameplay discrepancy was established for that distance refinement.
+
+Extending the search to available poses up to one second earlier does
+not lower these minima. These are **outside-range controls**: rendered
+origins are proxies, omitted cars are unknown and discrete poses are not
+continuous trail segments. The observations support ambient prediction
+here, not the absence of vehicle wind. Test a query inside a live trail
+with an unexposed control before changing the shared field. No helicopter
+effect is isolated by this comparison.
 
 ### Near foliage in the renderer
 

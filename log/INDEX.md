@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1609](F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
 | [F1606](F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |

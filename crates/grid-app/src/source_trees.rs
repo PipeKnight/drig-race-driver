@@ -18,9 +18,8 @@ use std::{
     path::Path,
 };
 
-/// The level of a draw: 0 under the species' `_x0` node (full geometry), 1
-/// under its `_x2` node (the card); `None` for other nodes.
-fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<u8> {
+/// Level and its root: `_x0` is full geometry, `_x2` is the card.
+fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<(u8, usize)> {
     let mut parent = tree.nodes[node].parent;
     while let Some(i) = parent {
         // `_x0` is a NODE over the trunk and foliage nodes, `_x2` a RENDERNODE.
@@ -28,10 +27,10 @@ fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<u8> {
             && let Ok(id) = tree.string(i, b"id")
         {
             if id.ends_with(b"_x0") {
-                return Some(0);
+                return Some((0, i));
             }
             if id.ends_with(b"_x2") {
-                return Some(1);
+                return Some((1, i));
             }
         }
         if tree.name(i) == b"ROOTNODE" {
@@ -40,6 +39,36 @@ fn level_of(tree: &pssg::Tree<'_>, node: usize) -> Option<u8> {
         parent = tree.nodes[i].parent;
     }
     None
+}
+
+/// 0x9541C0 resolves each node to prototype space before 0x97E0A0
+/// accumulates those matrices again from `_x0` to the render node.
+/// The ordinary static draw already includes the render node's rooted
+/// matrix. Append the rooted parents, stopping at (and including) `_x0`.
+fn full_tree_transform(
+    tree: &pssg::Tree<'_>,
+    stream: usize,
+    root: usize,
+    mut transform: [f32; 16],
+) -> grid_formats::Result<[f32; 16]> {
+    let parent = |i: usize| {
+        tree.nodes[i].parent.ok_or(grid_formats::Error {
+            offset: tree.nodes[i].offset,
+            message: "tree draw outside level root",
+        })
+    };
+    let mut node = parent(stream)?;
+    while node != root {
+        node = parent(node)?;
+        transform = scene::compose(&transform, &scene::node_matrix(tree, node)?);
+    }
+    if transform.iter().any(|v| !v.is_finite()) {
+        return Err(grid_formats::Error {
+            offset: tree.nodes[stream].offset,
+            message: "nonfinite tree draw transform",
+        });
+    }
+    Ok(transform)
 }
 
 /// Tree records have different defaults from ordinary scenery (0x9637C0).
@@ -106,10 +135,11 @@ pub fn append(
     // Both levels with the original's distance switch (ornament_lod), else
     // the closest level everywhere (GRID_ORNAMENT_LOD=0).
     let lod = super::ornament_lod::enabled();
-    let selected: BTreeMap<_, u8> = (0..tree.nodes.len())
+    let selected: BTreeMap<_, _> = (0..tree.nodes.len())
         .filter(|&i| tree.name(i) == b"RENDERSTREAMINSTANCE")
-        .filter_map(|i| level_of(&tree, i).filter(|&l| l == 0 || lod).map(|l| (i, l)))
-        .map(|(i, l)| Ok((tree.string(i, b"id")?, l)))
+        .filter_map(|i| level_of(&tree, i).map(|(level, root)| (level, root, i)))
+        .filter(|&(level, ..)| level == 0 || lod)
+        .map(|(level, root, i)| Ok((tree.string(i, b"id")?, (level, root, i))))
         .collect::<grid_formats::Result<_>>()?;
     let bytes = read(&root.join(route.file("trees.bin")))?;
     let placements = tree_placements::read(&bytes)?;
@@ -215,7 +245,7 @@ pub fn append(
             let name = std::str::from_utf8(p.name)?;
             let has_card = draws.iter().any(|d| {
                 d.prototype == Some(format!("{name} Root").as_bytes())
-                    && selected.get(d.id) == Some(&1)
+                    && matches!(selected.get(d.id), Some((1, ..)))
             });
             let authored = attributes.get(name).map(|a| a.distances).unwrap_or_else(|| {
                 missing += 1;
@@ -245,13 +275,18 @@ pub fn append(
     }
     let mut level_parts = Vec::new();
     for d in draws {
-        let Some(&level) = selected.get(d.id) else {
+        let Some(&(level, level_root, stream)) = selected.get(d.id) else {
             continue;
         };
         closest_draws += usize::from(level == 0);
         let prototype = std::str::from_utf8(d.prototype.ok_or("tree draw prototype absent")?)?;
         let Some(p) = by_name.get(prototype) else {
             continue;
+        };
+        let transform = if level == 0 {
+            full_tree_transform(&tree, stream, level_root, d.transform)?
+        } else {
+            d.transform
         };
         matched.insert(prototype.to_string());
         let tex = *diffuse
@@ -307,7 +342,7 @@ pub fn append(
             .instances
             .iter()
             .map(|instance| {
-                Mat4::from_cols_array(&scene::compose(&d.transform, &instance.transform))
+                Mat4::from_cols_array(&scene::compose(&transform, &instance.transform))
             })
             .collect();
         let lo = source
@@ -354,7 +389,7 @@ pub fn append(
             needed_normals.insert(normal);
         }
         if level == 0 && leaves.contains(d.material) && !sheets.contains(d.material) && !cards.contains(d.material) {
-            tree_cards.wind.bind(&part_name, p, Mat4::from_cols_array(&d.transform), facing.contains(d.material));
+            tree_cards.wind.bind(&part_name, p, Mat4::from_cols_array(&transform), facing.contains(d.material));
         }
         if lod {
             let first = first_instance[prototype];
@@ -444,6 +479,34 @@ pub fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn purchased_tree_draws_match_nested_and_unrotated_vertex_constants() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        // Main-view c36..39. The garage parent translates as well as turning,
+        // so applying just its rotation a second time cannot pass this test.
+        for (venue, joint, xz, translation) in [
+            ("frontend/garage_01", "birch_tl02_fo", -0.1666069, [-0.7161262, 1.262177, 0.2556924]),
+            ("europe/milan", "birch_tl02_fo", -0.1666069, [0., 3.979657, 0.]),
+            ("usa/san_fran", "birch_sil_01_fo", 0., [0., 6.059385, -0.009335518]),
+            ("usa/san_fran", "palm_tall_01_fo", 0., [-0.09516525, 8.977944, 0.1077769]),
+        ] {
+            let bytes = read(&Path::new(&root).join("tracks").join(venue).join("trees.pssg")).unwrap();
+            let tree = pssg::read_tree(&bytes).unwrap();
+            let meshes = mesh::read_static_meshes(&tree).unwrap();
+            let draws = scene::read_static_draws(&tree, &meshes).unwrap();
+            let draw = draws.iter().find(|d| d.joint == joint.as_bytes()).unwrap();
+            let stream = (0..tree.nodes.len())
+                .find(|&i| tree.name(i) == b"RENDERSTREAMINSTANCE" && tree.string(i, b"id") == Ok(draw.id))
+                .unwrap();
+            let (level, root) = level_of(&tree, stream).unwrap();
+            assert_eq!(level, 0);
+            let m = full_tree_transform(&tree, stream, root, draw.transform).unwrap();
+            assert!((m[2] - xz).abs() < 0.000002, "{venue} {joint}");
+            assert!(Vec3::from_slice(&m[12..]).distance(Vec3::from_array(translation)) < 0.000002, "{venue} {joint}");
+        }
+    }
 
     #[test]
     fn tree_detail_changes_the_crossover_without_losing_close_or_distant_trees() {

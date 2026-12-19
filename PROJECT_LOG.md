@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](log/F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
 | [F1606](log/F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
 | [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 | [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
-| [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
