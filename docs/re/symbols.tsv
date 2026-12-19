@@ -2750,7 +2750,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007DC020	wind_local_contains	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Test the sample against the active effect's XYZ bounds.
 0x007DC110	wind_wake_activate	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Move a free wake to the active list, reset its ring and prime the interval.
 0x007DC2F0	wind_vehicle_body	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Resolve a manager index to the physical body for wake admission.
-0x007DC330	wind_wake_admit	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Check for duplicate vehicle, speed squared at least 100 and a free wake.
+0x007DC330	wind_wake_admit	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Check for duplicate vehicle, speed squared at least 100 and a free wake.
 0x007DC430	wind_local_step	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Step both active lists through slot +0x14.
 0x007DC500	wind_local_sample	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Visit neighbouring grid cells; accumulate local velocity and minimum attenuation.
 0x007DD1C0		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:516	F806	[V]		No parser value gives type 2, so the update's ResetCar branch (0x7DD1C0) is
@@ -2764,8 +2764,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x007E0EA0	wind_velocity_query	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Nonzero mode includes local grid and vortex in addition to ambient.
 0x007E1110	final_boundary_reset_ctor	func	crates/grid-tools/src/reset_line_crossing.rs:21 grid-tools::reset_line_crossing	docs/RESET_AND_RESPAWN_RESEARCH.md:548	F806	[V]		"finalboundary", type 4: 0x7E1110, handler 0x5EBC90 disqualifies the
 0x007E1250		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:520				pose) into +0x2C. The route file is `resetlines.cqtc`. 0x7E1250 sets +0x50 and the
-0x007E14A0	wind_vehicle_wake_step	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Record body samples, age ten-slot trail, expand radii and refresh bounds.
-0x007E19C0	wind_vehicle_wake_sample	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Project onto trail and evaluate inner and outer flow with lifetime fade.
+0x007E1340	wind_local_reindex	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Index an active effect by the XZ centre of its expanded bounds; unlink outside the grid.
+0x007E14A0	wind_vehicle_wake_step	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Record body samples, age ten-slot trail, expand radii and refresh bounds.
+0x007E19C0	wind_vehicle_wake_sample	func	crates/grid-app/src/route_cloth_motion/wind/wake.rs	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Project onto trail and evaluate inner and outer flow with lifetime fade.
 0x007E4390	wind_activate_field	func	not ported	docs/SOURCE_VEGETATION.md#vehicle-wake-exposure		[D]		Initialize the field and attach the local grid at +0x1C.
 0x007E4400	wind_plugin_step	func	not ported	log/F1326.md	F1326	[D]		Scene wind callee at 0x005FD149, this in ECX and f32 time step at ESP+4 on entry.
 0x007E4D80		func	not ported	docs/RESET_AND_RESPAWN_RESEARCH.md:521				loaded flag +0x41 (called from 0x669700 at 0x669ECD); 0x7E4D80 frees it (from 0x63E4E0).

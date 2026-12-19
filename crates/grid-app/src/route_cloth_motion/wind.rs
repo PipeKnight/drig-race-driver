@@ -6,6 +6,8 @@
 use bevy::math::{Quat, Vec3};
 use grid_tools::series::Mt;
 
+pub(crate) mod wake;
+
 const MAX_NOISE_SIDE: usize = 1024;
 const MAX_VORTEX_SIDE: usize = 16;
 
@@ -183,9 +185,14 @@ impl Field {
         let shift = direction
             .to_array()
             .map(|d| offset(d, config.vortex_move_with_wind, span));
-        let coord = ((point + Vec3::from_array(shift) + Vec3::splat(10_000.))
-            / config.vortex_cell_size)
-            .abs();
+        let vortex = self.vortex(point + Vec3::from_array(shift), elapsed);
+        (direction * ambient + vortex * config.turbulence) * strength
+    }
+
+    // The wake core samples the same rotating cells without ambient advection.
+    pub(crate) fn vortex(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        let config = &self.config;
+        let coord = ((point + Vec3::splat(10_000.)) / config.vortex_cell_size).abs();
         let base = coord.floor();
         let fraction = coord - base;
         let taper = (10. * fraction.min(Vec3::ONE - fraction).min_element()).min(1.);
@@ -198,7 +205,7 @@ impl Field {
         } else {
             Quat::from_axis_angle(cell.axis, angle) * cell.initial_direction
         };
-        (direction * ambient + vortex * (config.turbulence * taper)) * strength
+        vortex * taper
     }
 }
 

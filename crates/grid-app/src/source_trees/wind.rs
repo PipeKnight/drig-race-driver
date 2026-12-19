@@ -283,7 +283,7 @@ pub(super) fn update(
     }
     let dt = forest.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());
     forest.step(segment, camera.translation, dt, |point, t| {
-        field.0.foliage(point, t)
+        field.foliage(point, t)
     });
 }
 

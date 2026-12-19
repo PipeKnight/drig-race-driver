@@ -821,7 +821,7 @@ fn install(app: &mut App, prepared: Prepared) -> AnyResult<()> {
             (
                 advance_clock.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<super::Driving>),
                 update_actors,
-                near::flag_rod::cloth::animate,
+                near::flag_rod::cloth::animate.after(crate::route_cloth_live::update_wakes),
             )
                 .chain()
                 .after(crate::drive_present)

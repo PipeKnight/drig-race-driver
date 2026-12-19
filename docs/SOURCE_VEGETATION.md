@@ -710,9 +710,66 @@ Extending the search to available poses up to one second earlier does
 not lower these minima. These are **outside-range controls**: rendered
 origins are proxies, omitted cars are unknown and discrete poses are not
 continuous trail segments. The observations support ambient prediction
-here, not the absence of vehicle wind. Test a query inside a live trail
-with an unexposed control before changing the shared field. No helicopter
-effect is isolated by this comparison.
+here, not the absence of vehicle wind.
+
+**Inside a trail [O].** In a separate diagnostic copy only, lower two
+queries in San Francisco and keep neighbouring placements unchanged.
+SF12 captured 303 consecutive positive-weight presentations of palm 37
+(3728–4030). Palm 36 did not appear. Palm 38 had zero draw weight but
+138 nonzero spring displacements; use those as a state control, excluding
+distant stale direction values. Measure XZ error against the independent
+ambient prediction, with no adjustment of the phase from the observed bend.
+
+- Before the first response (3728–3849), maximum direction error was
+  0.000653. The first body passed at 27.4 m/s, 5.32 m from the query.
+  At 3850 activity rose from 0.058 to 0.248, reaching one at 3853.
+- For mutual-nearest velocity/depth body segments at 10–60 m/s, take
+  interior projections and mark presentations 0.15–0.8 s later inside
+  the growing outer radius. Of 78 such candidates, 77 had direction
+  error above 0.01, versus 22 of 225 other frames. This narrow screen
+  misses some of the one-second history. The control peaked below 0.00137,
+  including 57 frames simultaneous with a deviation on palm 37.
+- Using body tracks and backward differences for velocity, starting
+  their sampling clocks at zero at first sight, reduces bend RMS from
+  4.36 to 0.424 m from 3850 through 4030. Both predictions use the first
+  15 frames only for initial spring state. Over all 303 frames, direction
+  RMS falls from 0.303 to 0.0423. The estimate is sensitive to track
+  continuity. A 1 m constant-velocity association gate breaks three
+  trajectories at body palette changes (e.g. 3866–3867: six to five
+  velocity draws, heading almost unchanged); RMS then rises to 1.57 m.
+  Gates of 1.5, 2, 2.5 and 3 m all give the same ten track fragments.
+  On the first passage (3850–3865), RMS drops from 0.293 to 0.057 m.
+  Rendered poses lack exact physics origins, admission times and hidden
+  vehicles. This supports a local flow contribution, not exact numerical
+  parity or the frequency of such large bends in unmodified placements.
+
+**Runtime.** `route_cloth_motion/wind/wake.rs` uses the authored grid
+and pool limit (all 18 installed banks: 50 m cells and ten wakes).
+0x7E1340 indexes the centre of the trail's live bounds. With a small
+pool the renderer scans occupied slots, testing the same neighbouring
+cells and bounds rather than allocating empty cell lists. A sample ages
+on its insertion frame. Its expansion speed is the change in inner
+radius divided by the step. The core adds half the saved speed times
+the rotating cell vector, sampled **without** the ambient translation,
+reflecting any positive component along the saved velocity. Contributions
+from overlapping trails add. The local term is independent of the cloth
+ambient multiplier.
+
+The scene updates from physical player and opponent bodies once per
+presentation. Trees read current flow; cloth at route and hand pins
+uses the previous completed field. Pause and Instant Replay hold the
+trails. A new segment or backward tick clears them to avoid connecting
+unrelated positions. Global ripple remains an ambient query at the
+origin. The positive control covers trees; local cloth response and
+helicopters have not been independently measured.
+
+**Unmodified route screen.** Among the 60 layouts with near foliage in
+the earlier screen, 24 have positive-resistance trees with a query less
+than 12 m from an authored progress segment raised by 0.45 m. These
+are possible exposures, not a count of visible responses: road elevation,
+lateral car position, timing, pool occupancy and the camera all matter.
+The screen only keeps up to eight nearest placements per species/layout.
+It is not a runtime filter.
 
 ### Near foliage in the renderer
 

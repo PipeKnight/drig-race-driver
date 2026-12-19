@@ -322,7 +322,7 @@ pub(in crate::crowd_billboards) fn animate(
             .simulation
             .advance(template, &clock, edge, across, |pin, t| {
                 breeze.as_ref().map_or(Vec3::ZERO, |field| {
-                    body.rotation.inverse() * field.0.sample(body.transform_point(pin), t)
+                    body.rotation.inverse() * field.cloth(body.transform_point(pin), t)
                 })
             })
         {

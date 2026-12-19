@@ -12,11 +12,67 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+use wind::wake::{Body, Grid, Wakes};
 
 /// The active scene field is shared with hand-held cloth even on routes
 /// without stationary flag actors.
 #[derive(Resource)]
-pub(crate) struct ActiveWind(pub(crate) Arc<wind::Field>);
+pub(crate) struct ActiveWind {
+    field: Arc<wind::Field>,
+    wakes: Option<Wakes>,
+    last: Option<(u64, u64)>,
+    fixed_delta: Option<f64>,
+}
+
+impl ActiveWind {
+    fn local(&self, point: Vec3, elapsed: f64, previous: bool) -> Vec3 {
+        self.wakes.as_ref().map_or(Vec3::ZERO, |wakes| {
+            wakes.velocity(point, previous, || self.field.vortex(point, elapsed))
+        })
+    }
+
+    pub(crate) fn foliage(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        self.field.foliage(point, elapsed) + self.local(point, elapsed, false)
+    }
+
+    pub(crate) fn cloth(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        self.field.sample(point, elapsed) + self.local(point, elapsed, true)
+    }
+}
+
+pub(crate) fn update_wakes(
+    mut wind: ResMut<ActiveWind>,
+    driving: Option<Res<Driving>>,
+    replay: Option<Res<crate::replay::Replay>>,
+    time: Res<Time>,
+    mut bodies: Local<Vec<Body>>,
+) {
+    let Some(driving) = driving else { return };
+    let drive = Drive::read(&driving, replay.as_deref());
+    if drive.paused || drive.failed || drive.replay {
+        return;
+    }
+    let dt = wind.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());
+    let last = wind.last.replace((drive.segment, drive.tick));
+    let Some(wakes) = &mut wind.wakes else { return };
+    // Never draw a trail segment across a restart or a Flashback cut.
+    if last.is_none_or(|(segment, tick)| segment != drive.segment || tick > drive.tick) {
+        wakes.clear();
+        return;
+    }
+    bodies.clear();
+    let opponents = driving
+        .opponents
+        .iter()
+        .flat_map(|o| o.multi.cars.iter().skip(1));
+    for car in std::iter::once(&driving.runtime).chain(opponents) {
+        bodies.push(Body {
+            position: Vec3::from_slice(&car.pose()[12..15]),
+            velocity: Vec3::from_slice(&car.velocity()),
+        });
+    }
+    wakes.advance(&bodies, dt as f32);
+}
 
 pub(crate) fn inspection_enabled() -> bool {
     crate::dev::var("GRID_ROUTE_CLOTH_LIVE").as_deref() == Ok("on")
@@ -26,6 +82,7 @@ pub(crate) fn inspection_enabled() -> bool {
 struct Pending {
     route: Route,
     config: wind::Config,
+    grid: Option<Grid>,
     noise: wind::Noise,
     inspection: Option<Transform>,
     fixed_view_delta: Option<f64>,
@@ -79,9 +136,25 @@ impl Pending {
         };
         let noise =
             crate::scene_load::read_limit(&root.join("tracks/windNoise.per"), 20 + 1024 * 1024)?;
+        // A missing local-effect table must not disable ambient wind.
+        let grid = (|| {
+            Grid::new(
+                Vec2::new(
+                    get("localEffectBottomCornerX").ok()?,
+                    get("localEffectBottomCornerZ").ok()?,
+                ),
+                Vec2::new(
+                    get("localEffectTopCornerX").ok()?,
+                    get("localEffectTopCornerZ").ok()?,
+                ),
+                get("localEffectGridElementSize").ok()?,
+                get("localEffectMaxWakes").ok()?,
+            )
+        })();
         Ok(Self {
             route: route.clone(),
             config,
+            grid,
             noise: wind::Noise::decode(&noise)?,
             inspection,
             fixed_view_delta,
@@ -144,7 +217,14 @@ pub(crate) fn install(
         }
     };
     app.insert_resource(pending)
-        .add_systems(Startup, activate.after(crate::scene_setup::setup));
+        .add_systems(Startup, activate.after(crate::scene_setup::setup))
+        .add_systems(
+            Update,
+            update_wakes
+                .after(crate::drive_present)
+                .after(crate::replay::frame_camera)
+                .run_if(resource_exists::<ActiveWind>),
+        );
     crate::scenery_ripple::install(app);
     if app.world().contains_resource::<Prepared>() {
         app.add_systems(
@@ -193,15 +273,19 @@ fn view(focus: Vec3, camera: Transform) -> Option<View> {
 }
 
 fn focus(world: &World, drive: Option<Drive>) -> Vec3 {
-    drive.map_or_else(|| world.resource::<crate::Orbit>().target, |drive| drive.focus)
+    drive.map_or_else(
+        || world.resource::<crate::Orbit>().target,
+        |drive| drive.focus,
+    )
 }
 
 fn activate(world: &mut World) {
-    let Some(pending) = world.remove_resource::<Pending>() else {
+    let Some(mut pending) = world.remove_resource::<Pending>() else {
         return;
     };
     let inspect = pending.inspection;
     let fixed_view_delta = pending.fixed_view_delta;
+    let grid = pending.grid.take();
     let owner = world
         .get_resource::<SceneWind>()
         .cloned()
@@ -214,14 +298,21 @@ fn activate(world: &mut World) {
             return;
         }
     };
-    world.insert_resource(ActiveWind(field.clone()));
+    world.insert_resource(ActiveWind {
+        field: field.clone(),
+        wakes: grid.map(Wakes::new),
+        last: None,
+        fixed_delta: fixed_view_delta,
+    });
     crate::source_trees::wind::activate(world, fixed_view_delta);
     crate::scenery_ripple::activate(world, &field, fixed_view_delta);
     if !world.contains_resource::<Prepared>() {
         println!("cloth_live event=activate generation={generation} actors=0 garage={garage}");
         return;
     }
-    let drive = world.get_resource::<Driving>().map(|driving| Drive::read(driving, None));
+    let drive = world
+        .get_resource::<Driving>()
+        .map(|driving| Drive::read(driving, None));
     let Some((entity, transform)) = viewer(world) else {
         println!("cloth_live event=cached generation={generation} reason=no_unique_live_camera");
         return;
@@ -242,7 +333,7 @@ fn activate(world: &mut World) {
     };
     let prepared = world.resource::<Prepared>();
     let segment = drive.map_or(0, |drive| drive.segment);
-    let live = Live::new(prepared, field, segment, initial, inspection, fixed_view_delta);
+    let live = Live::new(prepared, segment, initial, inspection, fixed_view_delta);
     println!(
         "cloth_live event=activate generation={generation} segment={segment} actors={} fixed_camera={} fixed_view_delta={fixed_view_delta:?}",
         live.actors.len(),
@@ -268,7 +359,6 @@ struct Actor {
 
 #[derive(Resource)]
 struct Live {
-    field: Arc<wind::Field>,
     clock: Clock,
     initial_back: Vec3,
     inspection: Option<(Transform, Projection)>,
@@ -285,7 +375,6 @@ struct Live {
 impl Live {
     fn new(
         prepared: &Prepared,
-        field: Arc<wind::Field>,
         segment: u64,
         initial: View,
         inspection: Option<(Transform, Projection)>,
@@ -299,7 +388,6 @@ impl Live {
             .max()
             .unwrap_or(0);
         Self {
-            field,
             clock: Clock::new(initial),
             initial_back: initial.back,
             inspection,
@@ -357,7 +445,12 @@ impl Live {
         true
     }
 
-    fn step(&mut self, prepared: &Prepared, delta: f64) -> Option<(usize, f64)> {
+    fn step(
+        &mut self,
+        prepared: &Prepared,
+        field: &ActiveWind,
+        delta: f64,
+    ) -> Option<(usize, f64)> {
         if !delta.is_finite() || delta <= 0. {
             return None;
         }
@@ -373,7 +466,7 @@ impl Live {
                 continue;
             };
             let airflow = if wind {
-                self.field.sample(head, step.wind_elapsed)
+                field.cloth(head, step.wind_elapsed)
             } else {
                 Vec3::ZERO
             };
@@ -381,7 +474,8 @@ impl Live {
                 .scratch
                 .advance(&source.shape, &mut actor.pose, step.cloth_delta, airflow)
             {
-                self.scratch.copy_pre_step_normals(&mut actor.render_normals);
+                self.scratch
+                    .copy_pre_step_normals(&mut actor.render_normals);
                 actor.dirty = Dirty::Pose;
                 active += 1;
             }
@@ -427,9 +521,9 @@ fn present(world: &mut World) {
     if !world.contains_resource::<Live>() || !world.contains_resource::<Prepared>() {
         return;
     }
-    let drive = world.get_resource::<Driving>().map(|driving| {
-        Drive::read(driving, world.get_resource::<crate::replay::Replay>())
-    });
+    let drive = world
+        .get_resource::<Driving>()
+        .map(|driving| Drive::read(driving, world.get_resource::<crate::replay::Replay>()));
     let focus = focus(world, drive);
     let delta = world.resource::<Time>().delta_secs_f64();
     let tick = drive.map_or(0, |drive| drive.tick);
@@ -477,7 +571,7 @@ fn present(world: &mut World) {
                 live.last_tick = tick;
                 let delta = live.fixed_view_delta.unwrap_or(delta);
                 // This view and the elapsed task time feed the next scene update.
-                if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, delta)
+                if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, world.resource::<ActiveWind>(), delta)
                     && (live.scene_step == 1 || live.scene_step.is_multiple_of(120))
                 {
                     let countdown = world.get_resource::<crate::time_trial::Trial>()
@@ -518,21 +612,37 @@ mod tests {
                 .spawn((ViewerCamera, Camera::default(), Transform::default()));
             let dt = 1. / 60.;
             install(&mut app, Path::new(&root), &route, None, Some(dt));
-            drive_to(&mut app, 150);
+            // Let the four-second starting lights finish and the field reach
+            // wake speed. During the countdown every car is still held.
+            drive_to(&mut app, 600);
             let state = |app: &App| {
                 let live = app.world().resource::<Live>();
                 (live.segment, live.scene_step, live.clock)
             };
             let (segment, step, mut clock) = state(&app);
             assert!(step > 0);
+            let trails = |app: &App| {
+                app.world()
+                    .resource::<ActiveWind>()
+                    .wakes
+                    .as_ref()
+                    .unwrap()
+                    .history()
+                    .collect::<Vec<_>>()
+            };
             tap(&mut app, KeyCode::Enter);
             assert!(replay(&app).session.is_some());
+            let held = trails(&app);
+            assert!(!held.is_empty(), "expected an active trail at replay entry");
             for _ in 0..15 {
                 frame(&mut app);
                 assert_eq!(state(&app), (segment, step, clock));
+                assert_eq!(trails(&app), held);
             }
             tap(&mut app, KeyCode::Escape);
             assert!(replay(&app).session.is_none());
+            frame(&mut app);
+            assert_ne!(trails(&app), held);
             let (resumed, next, mut actual) = state(&app);
             assert_eq!(resumed, segment);
             assert!(next > step);

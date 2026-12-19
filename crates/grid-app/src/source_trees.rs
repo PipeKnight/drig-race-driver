@@ -1233,6 +1233,7 @@ pub fn install(app: &mut App) {
     app.add_systems(Update, wind::update
         .run_if(resource_exists::<wind::Forest>)
         .run_if(resource_exists::<crate::route_cloth_live::ActiveWind>)
+        .after(crate::route_cloth_live::update_wakes)
         .after(super::drive_present)
         .after(super::replay::frame_camera)
         .before(present));
