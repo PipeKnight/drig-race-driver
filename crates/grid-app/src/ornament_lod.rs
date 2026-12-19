@@ -67,7 +67,7 @@ struct ShadowProxies {
 }
 
 /// Reference FOV of the distances: 55 degrees (0x979430, tan(0.47996554)).
-const REFERENCE_HALF_FOV: f32 = 0.479_965_54;
+pub(crate) const REFERENCE_HALF_FOV: f32 = 0.479_965_54;
 /// Overlap of a scenery level into the next, metres (0x95D2A0).
 const SCENERY_OVERLAP: f32 = 20.;
 /// `lod_distance_00..02` of a prototype without a record (0x9522F0).

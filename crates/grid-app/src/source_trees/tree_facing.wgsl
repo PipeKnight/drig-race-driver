@@ -7,7 +7,7 @@
 struct Placement {
     world: mat4x4<f32>,
     inverse: mat4x4<f32>,
-    // kind (0 sphere, 1 sheet, 2 card), first source vertex, vertex count, scale (f32 bits)
+    // kind (0 sphere, 1 sheet, 2 card, 3 mesh foliage), first source vertex, vertex count, scale (f32 bits)
     a: vec4<u32>,
     // stride, POSITION, NORMAL, UV0 (in u32 words; NONE when absent)
     b: vec4<u32>,
@@ -21,19 +21,32 @@ struct View {
     right: vec4<f32>,
     up: vec4<f32>,
     eye: vec4<f32>,
+    waves: array<vec4<f32>, 4>,
+}
+
+struct Job {
+    placement: u32,
+    start: u32,
+    bend: vec2<f32>,
+    rustle: f32,
+    scale: f32,
 }
 
 @group(0) @binding(0) var<storage, read_write> slab: array<u32>;
 @group(0) @binding(1) var<storage, read> placements: array<Placement>;
-// Three vec4 per source vertex: (centre.xyz, offset.x), (offset.y, atlas.uv, o.x), (o.y, 0, 0, 0)
+// Three vec4 per source vertex: (centre.xyz, offset.x), (offset.y, atlas.uv, o.x), (o.y, prototype.xyz)
 @group(0) @binding(2) var<storage, read> sources: array<vec4<f32>>;
-// (placement, first word of the mesh's vertices in the bound slab range)
-@group(0) @binding(3) var<storage, read> jobs: array<vec2<u32>>;
+@group(0) @binding(3) var<storage, read> jobs: array<Job>;
 @group(0) @binding(4) var<uniform> view: View;
 
 const NONE: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265358979323846;
 const Y: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
+
+fn wave(x: f32) -> f32 {
+    let i = u32(fract(x) * 16.0) % 16u;
+    return view.waves[i / 4u][i % 4u];
+}
 
 // glam's try_normalize: None unless 1/length is finite and positive.
 fn try_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -66,8 +79,8 @@ fn face(
         return;
     }
     let job = jobs[index];
-    let p = placements[job.x];
-    let base = job.y;
+    let p = placements[job.placement];
+    let base = job.start;
     let kind = p.a.x;
     let first = p.a.y;
     let count = p.a.z;
@@ -109,18 +122,32 @@ fn face(
         let s1 = sources[(first + i) * 3u + 1u];
         let s2 = sources[(first + i) * 3u + 2u];
         let centre = s0.xyz;
-        let offset = vec2<f32>(s0.w, s1.x);
+        var offset = vec2<f32>(s0.w, s1.x);
+        var delta = vec2<f32>(0.0);
         var right = view.right.xyz;
         var up = view.up.xyz;
-        if kind != 0u {
+        if kind == 1u || kind == 2u {
             let placed = (p.world * vec4<f32>(centre, 1.0)).xyz;
             right = try_normalize(cross(Y, vec3<f32>(eye.x - placed.x, 0.0, eye.z - placed.z)), vec3<f32>(1.0, 0.0, 0.0));
             up = Y;
+        } else if job.rustle != 0.0 || any(job.bend != vec2<f32>(0.0)) {
+            let local = s2.yzw;
+            let scaled = local * job.scale;
+            delta = job.bend * (local.y * local.y);
+            if kind == 3u {
+                let radial = max(abs(local.x), abs(local.z));
+                delta += vec2<f32>(wave(scaled.x), wave(scaled.z)) * (job.rustle * radial);
+            } else {
+                let angle = job.rustle * wave(scaled.x) * fract(scaled.y);
+                let x = offset.x * cos(angle) - offset.y * sin(angle);
+                offset = vec2<f32>(x + angle, x * sin(angle) + offset.y * cos(angle));
+            }
         }
-        let point = centre + (p.inverse * vec4<f32>((right * offset.x + up * offset.y) * scale, 0.0)).xyz;
+        let drift = vec3<f32>(delta.x, 0.0, delta.y);
+        let point = centre + (p.inverse * vec4<f32>((right * offset.x + up * offset.y) * scale + drift, 0.0)).xyz;
         let at = base + i * stride;
         put3(at + position_at, point);
-        if normal_at != NONE {
+        if normal_at != NONE && kind != 3u {
             var normal = upright;
             if kind == 0u {
                 normal = try_normalize(centre, Y);

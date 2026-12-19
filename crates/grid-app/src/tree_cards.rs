@@ -39,6 +39,7 @@ impl MaterialExtension for CardLight {
 /// What the forest loader found for its cards.
 #[derive(Resource, Default)]
 pub struct Cards {
+    pub(crate) wind: crate::source_trees::wind::Forest,
     /// Part name: (normal atlas key, LightWrap, InvFoliageDensity).
     pub parts: BTreeMap<String, (String, f32, f32)>,
     /// Normal atlases by key (DDS bytes, linear).

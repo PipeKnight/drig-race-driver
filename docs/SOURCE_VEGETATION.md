@@ -450,8 +450,8 @@ separate checks before changing vertex presentation.
 The high-quality race draws **do move**. In the Milan and San Francisco
 traces, the same placements receive different horizontal displacements and
 rustle phases on consecutive presentations. The shadow geometry does not
-receive those updates. This is reference evidence; the port still uses
-static foliage.
+receive those updates. See [the runtime path](#near-foliage-in-the-renderer)
+for how the port uses this evidence.
 
 Both runs used 1280×1024 windowed, `trees.lodQuality=2` and shadows enabled
 at 1024, mask quality 1. Match the program by its creation payload, the
@@ -559,9 +559,67 @@ displacements. Refit initial velocity identically for each control.
 Omitting attenuation raises the birch error to 40.26 mm. Using the previous
 draw's eye instead of the current one gives 0.625 mm. One approach is not
 enough to select the time of the view update. Force and activity are half
-precision; saturated samples cannot be inverted. Next compare a forward
-run from reset using the shared scene wind and verify the reference eye,
-sample mode, clock and transforms independently of the measured lanes.
+precision; saturated samples cannot be inverted.
+
+### Independent forward check
+
+The tree query differs from the cloth query in **two** places. Use unit
+ambient velocity instead of the cloth multiplier of 1.5, keeping the vortex
+term unchanged. Sample at the end of the current tree step. This distinction
+affects direction as well as strength: scaling the entire cloth vector down
+would also reduce turbulence.
+
+For timing, unwrap the 16-sine register uploads from the first tree draw of
+the race. Start the field at zero there. Across the missing stretch of each
+trace use one extra turn (about 2.094 s), consistent with the number of
+intervening presentations and the surrounding frame intervals. This choice
+is inferred; the first palm spans do not cross a gap. The common scene field
+uses the second generation after the garage. Use installed wind settings,
+noise grid, style and placement geometry. Start each visible series with
+zero displacement and velocity. Do not initialize, correct or drive the
+prediction with any uploaded force, activity, displacement or direction.
+
+| Placement and interval | Steps scored | XZ RMS mm | Current eye | Previous wind time | Cloth ambient | First generation |
+|---|---:|---:|---:|---:|---:|---:|
+| Palm 36, 3778–3799 | 22 | 0.037 | 0.037 | 4.49 | 140.55 | 31.85 |
+| Palm 37, 3778–3799 | 22 | 0.016 | 0.016 | 0.109 | 2.29 | 0.509 |
+| Birch 45, 4335–4450 | 116 | 1.429 | 6.30 | 5.08 | 145.47 | 33.50 |
+
+These are independent Python calculations, not a claim that the Rust
+renderer reproduces reference pixels. Both palms start at the observed
+reset. The birch is already moving at the first available sample (4320);
+discard 15 rows for settling and use the preceding eye for the state
+attenuation. Direction RMS is below 0.00045 in all three spans. Sampling
+at the trunk plus 2 m instead raises displacement RMS to 47.25, 0.84 and
+57.79 mm. Local vehicle or helicopter effects were not isolated. A running
+scene does not need the trace, a fitted time offset or a fixed generation.
+
+### Near foliage in the renderer
+
+`source_trees/wind.rs` joins each route's `fx_id` to `effects/tree_fx.xml`
+and prepares one spring per eligible placement, shared across its leaf draws.
+The installed styles need only rustle and horizontal bend; bluster, lift
+and compression have zero gain. The activity lane is not an input to either
+active term. The presentation clock holds on pause and replay, continues
+after Flashback and resets on a new race segment. The state taper uses
+the preceding eye; the draw weight uses the current camera and lens. Low
+and medium tree quality have d0 zero and allocate no wind jobs. Broken or
+absent style metadata leaves the affected foliage at rest.
+
+The CPU stream and `tree_facing.wgsl` read the same 16 transposed sine
+values. Both index by the fractional part of scaled prototype coordinates,
+including negatives. Start from immutable centres and signed corners for
+facing leaves, or immutable positions and original normals for mesh leaves.
+Transform offsets back through the inverse placement. The mesh radius is
+half the larger horizontal prototype span; height is the Y span. The port
+retains its existing node transforms, including the unresolved difference
+on the Milan birch. Sheets, cards and the separate sun-facing shadow meshes
+do not read the animated stream.
+
+For matched checks, `GRID_TREE_WIND=0` omits this motion; `GRID_TREE_WIND=trace`
+reports segment, time and nonzero-weight CPU/GPU jobs by geometry type.
+`GRID_TREE_FACING=cpu` forces the fallback. The counts measure submitted
+jobs, not occlusion or final pixels.
 
 ### Race shadow cards
 

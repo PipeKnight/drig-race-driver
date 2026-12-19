@@ -215,6 +215,7 @@ fn activate(world: &mut World) {
         }
     };
     world.insert_resource(ActiveWind(field.clone()));
+    crate::source_trees::wind::activate(world, fixed_view_delta);
     crate::scenery_ripple::activate(world, &field, fixed_view_delta);
     if !world.contains_resource::<Prepared>() {
         println!("cloth_live event=activate generation={generation} actors=0 garage={garage}");

@@ -147,6 +147,15 @@ pub(crate) struct Field {
 impl Field {
     /// Sample ambient and vortex terms for one group head. Vehicle wakes are separate.
     pub(crate) fn sample(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        self.velocity(point, elapsed, 1.5)
+    }
+
+    /// Tree drag uses unamplified ambient flow, with the same vortex as cloth.
+    pub(crate) fn foliage(&self, point: Vec3, elapsed: f64) -> Vec3 {
+        self.velocity(point, elapsed, 1.)
+    }
+
+    fn velocity(&self, point: Vec3, elapsed: f64, ambient: f32) -> Vec3 {
         let config = &self.config;
         let span = config.vortex_cell_size * config.vortex_side as f32;
         let direction = config.direction;
@@ -189,7 +198,7 @@ impl Field {
         } else {
             Quat::from_axis_angle(cell.axis, angle) * cell.initial_direction
         };
-        (direction * 1.5 + vortex * (config.turbulence * taper)) * strength
+        (direction * ambient + vortex * (config.turbulence * taper)) * strength
     }
 }
 

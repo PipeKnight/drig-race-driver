@@ -16,7 +16,7 @@
 //! The CPU path stays: until the pipeline is compiled, on adapters without compute shaders
 //! or enough storage buffers, without a render world, for a mesh whose slab lacks
 //! `STORAGE` (Bevy's large-object slabs), and with `GRID_TREE_FACING=cpu` (review).
-use super::{Facing, blend_views};
+use super::{Facing, blend_views, wind::Motion};
 use bevy::{
     asset::{AssetId, uuid_handle},
     prelude::*,
@@ -45,6 +45,8 @@ const NONE: u32 = u32::MAX;
 const PLACEMENT_WORDS: usize = 48;
 /// f32 per source vertex (three vec4).
 const SOURCE_FLOATS: usize = 12;
+const VIEW_FLOATS: usize = 12 + 16;
+const VIEW_BYTES: usize = VIEW_FLOATS * 4;
 
 /// Whether the GPU path may be used at all (`GRID_TREE_FACING=cpu` turns it off).
 fn wanted() -> bool {
@@ -66,8 +68,8 @@ pub(super) struct GpuFacing {
     sources: HashMap<usize, (Arc<Vec<u8>>, u32, u32)>,
     source_data: Vec<f32>,
     sources_generation: u64,
-    jobs: Vec<(u32, AssetId<Mesh>)>,
-    view: [f32; 12],
+    jobs: Vec<(u32, AssetId<Mesh>, Motion)>,
+    view: [f32; VIEW_FLOATS],
 }
 
 impl GpuFacing {
@@ -83,7 +85,7 @@ impl GpuFacing {
             source_data: Vec::new(),
             sources_generation: 0,
             jobs: Vec::new(),
-            view: [0.; 12],
+            view: [0.; VIEW_FLOATS],
         }
     }
 
@@ -94,19 +96,20 @@ impl GpuFacing {
 
     /// Starts a frame: the camera's right, up and position; clears the jobs. Returns the
     /// meshes to face on the CPU anyway (usually none).
-    pub(super) fn begin(&mut self, right: Vec3, up: Vec3, eye: Vec3) -> HashSet<AssetId<Mesh>> {
+    pub(super) fn begin(&mut self, right: Vec3, up: Vec3, eye: Vec3, waves: &[f32; 16]) -> HashSet<AssetId<Mesh>> {
         self.jobs.clear();
         let blend = if blend_views() { 1. } else { 0. };
-        self.view = [right.x, right.y, right.z, blend, up.x, up.y, up.z, 0., eye.x, eye.y, eye.z, 0.];
+        self.view[..12].copy_from_slice(&[right.x, right.y, right.z, blend, up.x, up.y, up.z, 0., eye.x, eye.y, eye.z, 0.]);
+        self.view[12..].copy_from_slice(waves);
         let cpu = self.cpu_meshes.lock().unwrap_or_else(|e| e.into_inner());
         if cpu.is_empty() { HashSet::new() } else { cpu.clone() }
     }
 
     /// Queues `entity`'s placement for this frame; false if it has none (CPU path).
-    pub(super) fn push(&mut self, entity: Entity, mesh: AssetId<Mesh>) -> bool {
+    pub(super) fn push(&mut self, entity: Entity, mesh: AssetId<Mesh>, motion: Motion) -> bool {
         match self.slots.get(&entity) {
             Some(&(slot, _)) => {
-                self.jobs.push((slot, mesh));
+                self.jobs.push((slot, mesh, motion));
                 true
             }
             None => false,
@@ -137,6 +140,7 @@ impl GpuFacing {
         };
         let word = |at: Option<usize>| at.map_or(NONE, |at| (at / 4) as u32);
         let kind = match (source.cylindrical, source.atlas.is_some()) {
+            _ if source.wind.is_some_and(|d| d.mesh) => 3,
             (false, _) => 0,
             (true, false) => 1,
             (true, true) => 2,
@@ -197,7 +201,8 @@ fn source_floats(source: &super::FacingSource) -> Vec<f32> {
     for (i, (c, o)) in source.centers.iter().zip(&source.offsets).enumerate() {
         let atlas = source.atlas.as_ref().map_or([0.; 2], |a| a[i]);
         let n = (Vec2::from_array(*o) - middle) / half;
-        out.extend_from_slice(&[c[0], c[1], c[2], o[0], o[1], atlas[0], atlas[1], n.x, n.y, 0., 0., 0.]);
+        let p = source.wind.map_or(Vec3::ZERO, |d| d.local.transform_point3(Vec3::from_array(*c)));
+        out.extend_from_slice(&[c[0], c[1], c[2], o[0], o[1], atlas[0], atlas[1], n.x, n.y, p.x, p.y, p.z]);
     }
     out
 }
@@ -254,8 +259,8 @@ struct RenderFacing {
     placements_generation: u64,
     sources: Vec<f32>,
     sources_generation: u64,
-    jobs: Vec<(u32, AssetId<Mesh>)>,
-    view: [f32; 12],
+    jobs: Vec<(u32, AssetId<Mesh>, Motion)>,
+    view: [f32; VIEW_FLOATS],
     buffers: Option<Buffers>,
 }
 
@@ -279,7 +284,7 @@ impl RenderFacing {
             sources: Vec::new(),
             sources_generation: u64::MAX,
             jobs: Vec::new(),
-            view: [0.; 12],
+            view: [0.; VIEW_FLOATS],
             buffers: None,
         }
     }
@@ -330,7 +335,7 @@ fn init_pipeline(mut commands: Commands, cache: Res<PipelineCache>, facing: Res<
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
-                uniform_buffer_sized(false, NonZeroU64::new(48)),
+                uniform_buffer_sized(false, NonZeroU64::new(VIEW_BYTES as u64)),
             ),
         ),
     );
@@ -446,7 +451,7 @@ fn dispatch(
             jobs: storage(&device, "tree facing jobs", &[0; 1024]),
             view: device.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("tree facing view"),
-                contents: &[0; 48],
+                contents: &[0; VIEW_BYTES],
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             }),
         });
@@ -468,7 +473,7 @@ fn dispatch(
     let placements = facing.placements.len() / PLACEMENT_WORDS;
     let mut per_buffer: HashMap<BufferId, SlabJobs> = HashMap::new();
     let mut lacking = Vec::new();
-    for &(slot, mesh) in &facing.jobs {
+    for (job, &(slot, mesh, _)) in facing.jobs.iter().enumerate() {
         if slot as usize >= placements {
             continue;
         }
@@ -488,7 +493,7 @@ fn dispatch(
             continue;
         }
         let entry = per_buffer.entry(slice.buffer.id()).or_insert_with(|| (slice.buffer.clone(), Vec::new()));
-        entry.1.push((start, start + count * stride, slot));
+        entry.1.push((start, start + count * stride, job as u32));
     }
     if !lacking.is_empty() {
         facing.cpu_meshes.lock().unwrap_or_else(|e| e.into_inner()).extend(lacking);
@@ -509,8 +514,12 @@ fn dispatch(
     for (_, window) in &groups {
         let start = job_words.len().div_ceil(align_words) * align_words;
         job_words.resize(start, 0);
-        job_words.extend(window.jobs.iter().flatten());
-        ranges.push((start as u64 * 4, window.jobs.len() as u64 * 8));
+        for &[job, offset] in &window.jobs {
+            let (slot, _, motion) = facing.jobs[job as usize];
+            job_words.extend([slot, offset, motion.bend.x.to_bits(), motion.bend.y.to_bits(),
+                motion.rustle.to_bits(), motion.scale.to_bits()]);
+        }
+        ranges.push((start as u64 * 4, window.jobs.len() as u64 * 24));
     }
     let job_bytes = words_bytes(job_words);
     if buffers.jobs.size() < job_bytes.len() as u64 {
@@ -608,8 +617,8 @@ mod tests {
         assert_eq!(record[40] as usize, layout.offset(Mesh::ATTRIBUTE_UV_1).unwrap() / 4);
         // Card normal inputs: offsets normalised to their bounds.
         assert_eq!(&gpu.source_data[7..9], &[-1., -1.]);
-        assert!(gpu.push(a, AssetId::default()));
-        assert!(!gpu.push(Entity::from_raw_u32(3).unwrap(), AssetId::default()));
+        assert!(gpu.push(a, AssetId::default(), Motion::default()));
+        assert!(!gpu.push(Entity::from_raw_u32(3).unwrap(), AssetId::default(), Motion::default()));
         gpu.unregister(a);
         gpu.register(a, &source.placed(Mat4::IDENTITY));
         assert_eq!(gpu.placements.len(), 2 * PLACEMENT_WORDS, "slot reused");

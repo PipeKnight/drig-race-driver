@@ -42,6 +42,7 @@ pub(crate) struct PaintMaskResources<'w> {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct RouteMeshes<'w> {
+    forest: Option<Res<'w, source_trees::wind::Forest>>,
     planar: Option<ResMut<'w, track_surface::PlanarInputs>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     cloth: Option<ResMut<'w, route_cloth_cache::Prepared>>,
@@ -83,6 +84,7 @@ pub(crate) fn setup(
 ) {
     let _memory_tag = crate::mem_report::enter(crate::mem_report::Tag::Scene);
     let RouteMeshes {
+        forest,
         planar,
         mut meshes,
         mut cloth,
@@ -502,7 +504,8 @@ pub(crate) fn setup(
         let player_part = model.is_none_or(|m| m == 0);
         let ripple = scenery_ripple::Source::take(&mut part.mesh);
         let original = deformable.then(|| part.mesh.clone());
-        let facing = source_trees::FacingSource::from_mesh(&part.name, &part.mesh);
+        let draw = forest.as_ref().and_then(|f| f.parts.get(&part.name)).copied();
+        let facing = source_trees::FacingSource::from_draw(&part.name, &part.mesh, draw);
         let mut initial_bounds = part
             .mesh
             .compute_aabb()
@@ -646,7 +649,7 @@ pub(crate) fn setup(
                 // the mesh asset; Bevy would recompute the bounds from those
                 // centres on every `Mesh3d` change (spawn, ornament fades)
                 // and cull a tree whose centre leaves the frustum.
-                entity.insert((source.placed(matrix), bevy::camera::visibility::NoAutoAabb));
+                entity.insert((source.placed_at(matrix, index), bevy::camera::visibility::NoAutoAabb));
             }
             // Transparent laser cards and cached cloth draw outside the static caster list.
             if (laser.is_some() || part.material.starts_with(route_cloth_cache::MATERIAL_PREFIX)

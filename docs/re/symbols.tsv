@@ -3085,7 +3085,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0086D750	vis_job_submit	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#planar-visibility-query		[D]		Passes the caller's job pointer to 0x0086D650.
 0x00871D40		func	crates/grid-app/src/replay/stream.rs:10 grid-app::replay::stream	docs/REPLAY.md:60		[D]		with overlapped unbuffered I/O at 0x871D40) created with the limit
 0x00872580		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:50				not a function entry in the master analysis; | 0x00872580 | `update_task_tick` | Update-task tick (vtable 0xCE96B0). |
-0x00872910	wind_component_drag	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Sample wind and return air resistance times signed squared velocity per component.
+0x00872910	wind_component_drag	func	crates/grid-app/src/source_trees/wind.rs:48 grid-app::source_trees::wind::Spring::advance	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Sample wind and return air resistance times signed squared velocity per component.
 0x00872DF0		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:215				constructor `0x892480`, emitter update `0x89F1B0`, spawn `0x890A10` (position `0x872DF0`,
 0x00873880		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:216				velocity `0x873880`), particle update `0x8A9CC0`, render `0x886BD0`; create one-shot /
 0x00875620		func	crates/grid-formats/src/kickup.rs:168 grid-formats::kickup	docs/GROUND_EFFECTS_RESEARCH.md:305 ; docs/TYRE_SMOKE_RESEARCH.md:125	F316	[V]		`agescale` initial and final width (defaults 1, emitter defaults 875620).
@@ -3491,9 +3491,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00953200	trees_rebind_day_night_slots	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		Rebinds 10 tree material slots via vtable +0x4C: +0x2C day, +0x2D night
 0x00953B10	tree_copy_fx_style	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Copy the 40-byte style into the full-geometry record at +0x440 or install defaults.
 0x00953BC0	trees_select_day_night_shader	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		Picks tree shader +0x70 (day) or +0x78 (night) and re-reads wind parameters (windRustleScale, windBlusterScale, windLiftFactor, ...)
-0x00954400	tree_find_fx_style	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Resolve a route fx_id in the manager table at +0x1AC, stride 0x28.
+0x00954400	tree_find_fx_style	func	crates/grid-app/src/source_trees/wind.rs:132 grid-app::source_trees::wind::Forest::prepare	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Resolve a route fx_id in the manager table at +0x1AC, stride 0x28.
 0x009545B0	trees_find_nearest	func	not ported	docs/BARRIER_COLLISION.md		[V]		nearest tree for a vegetation soft shape
-0x009546F0	tree_fx_read	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Read speed limit, frequencies and per-style coefficients from tree_fx.xml.
+0x009546F0	tree_fx_read	func	crates/grid-app/src/source_trees/wind.rs:28 grid-app::source_trees::wind::Style::read	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Read speed limit, frequencies and per-style coefficients from tree_fx.xml. Port reads the active terms.
 0x00954A80	trees_set_night	func	not ported	docs/NIGHT_LIGHTS.md:139	F1440	[D]		TreesPlugin: on lamp-fade crossing, calls 0x953200 and 0x953BC0 with the night bool
 0x00955060	crowd_path_initialize_rate	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md:1077		[A]		time and cursors via 0x00955060 and 0x00986930. The update at 0x00760820 advances
 0x00958200		func	crates/grid-tools/src/dynamic_props.rs:934 grid-tools::dynamic_props (in read)	docs/JOINTS_RESEARCH.md:208	F501	[D]		0x958200) or the linked entity's piece (`link<index>`).
@@ -3519,8 +3519,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00961640	tree_attributes_write_debug	func	not ported	docs/TRACK_LOD.md:407		[O]		0095CD90, 00961640, 009637C0, 00952B30, 009521E0, 0064ADB0, 0064B100, 0064C7E0, 00898EB0,
 0x00961AA0	tree_fx_write_debug	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Serializes settings to tree_fx_out.xml.
 0x00962250	tree_full_append	func	not ported	docs/SOURCE_VEGETATION.md:153	F735	[O]		So the card (`+0xF0`, 0x9606D0) and the full tree (`+0xF4`, 0x970BE0 -> 0x962250) are both drawn
-0x00962A40	tree_bend_update	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Per-placement wind force, activity, displacement spring substeps and 30 to 40 m attenuation.
-0x009637C0	tree_attributes_read	func	crates/grid-app/src/source_trees.rs:58 grid-app::source_trees::tree_distances	docs/SOURCE_VEGETATION.md:124 ; docs/TRACK_LOD.md:407	F719 F718	[O]	tree_distances	Species distances default to 30/100/300. Quality also folds the instance counts.
+0x00962A40	tree_bend_update	func	crates/grid-app/src/source_trees/wind.rs:216 grid-app::source_trees::wind::Forest::step	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Per-placement wind force, activity, displacement spring substeps and 30 to 40 m attenuation. Inactive activity channel omitted.
+0x009637C0	tree_attributes_read	func	crates/grid-app/src/source_trees.rs:64 grid-app::source_trees::tree_attributes	docs/SOURCE_VEGETATION.md:124 ; docs/TRACK_LOD.md:407	F719 F718	[O]		Species distances default to 30/100/300. Resolve fx_id for wind. Quality also folds the instance counts.
 0x00963BA0		func	not ported	docs/FLOATING_AUDIT.md:127	F689			and passes the matrix unchanged to 0x963BA0. Neither function makes a ground or collision
 0x00963C30	tree_instance_ctor	func	not ported	docs/SOURCE_VEGETATION.md:136				(made by 0x963C30 in 0x971A20: box at +0x20, type at +0xA4), which takes `v` from the ornament
 0x00963D90	crowd_audio_Cell	func	crates/grid-tools/src/crowd_audio.rs:42 grid-tools::crowd_audio::Cell	docs/AUDIO_RESEARCH.md:1911			Cell	A visual crowd cell as the audio sees it (0x963D90, 0x97A630).
@@ -3542,7 +3542,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0096FBC0	ornament_evaluate_instance	func	not ported	docs/TRACK_LOD.md:214 ; docs/ROAD_MATERIAL_RESPONSE.md#pass-specific-ornament-distance	F713	[O]		Pass 0x404 replaces the type +0x3C distance with 70 m for non-key types (+0x41 clear) before 0x965790; 0x402 rejects them instead
 0x00970BE0	tree_full_dispatch	func	not ported	docs/SOURCE_VEGETATION.md:153		[O]		Passes full-tree buffers 0/1 and the near ramp to 0x962250 for pass 0x400.
 0x00970C40	tree_shader_select	func	crates/grid-app/src/source_trees.rs:721 grid-app::source_trees::casts_sun_shadow	docs/SOURCE_VEGETATION.md:248	F781	[D]	casts_sun_shadow	Whether a tree part casts a sun shadow. The tree setup 0x970C40 binds
-0x00971650	tree_wind_update	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Advance both phase arrays by step times frequency, publish sine tables, then update bend.
+0x00971650	tree_wind_update	func	crates/grid-app/src/source_trees/wind.rs:216 grid-app::source_trees::wind::Forest::step	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Advance both phase arrays by step times frequency, publish sine tables, then update bend. Only rustle has nonzero gain.
 0x00971A20		func	not ported	docs/LE_MANS.md:274 ; docs/SOURCE_VEGETATION.md:136 ; docs/TYRE_SMOKE_RESEARCH.md:1184				renderer branches 0x96F420 / 0x971A20 in mode 1. The projector maths and
 0x00972500	tree_lod_select	func	crates/grid-app/src/ornament_lod.rs:475 grid-app::ornament_lod::impostor_switch	docs/SOURCE_VEGETATION.md:135	F735 F719 F718	[O]	impostor_switch	(0x972500, thresholds from 0x986550 with `D = d1 - d0`) fades the full
 0x00972DA0		func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture	F998			Traverses scene render nodes via the list at +0xF0. See 0x00975990 for the per-car fade-resource owner.

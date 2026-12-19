@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1607](F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
 | [F1606](F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
 | [F1605](F1605.md) | 2026-12-18 | Check Race Day fields, personal records and repeated starts |
 | [F1604](F1604.md) | 2026-12-19 | Split the SMAA lamp replay and bound marking transfers |

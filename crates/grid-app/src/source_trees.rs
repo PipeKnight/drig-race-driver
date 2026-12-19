@@ -1,6 +1,7 @@
-//! Static closest-LOD source forest. No wind, collision or original shader claim.
+//! Source forest, distance levels, near foliage wind and per-view expansion.
 mod gpu_facing;
 mod visibility_census;
+pub(crate) mod wind;
 use super::mesh_stream::{MeshStream, VertexLayout, put};
 use super::{Car, Part, read};
 use bevy::mesh::VertexAttributeValues;
@@ -55,7 +56,12 @@ fn quality_distances([d0, d1, far]: [f32; 3], lod_quality: u8) -> [f32; 3] {
 }
 
 /// `tree_attributes.xml` (0x9637C0): `lod_distance_00..02` by species name.
-fn tree_distances(root: &Path, route: &Route) -> Result<BTreeMap<String, [f32; 3]>, Box<dyn Error>> {
+struct Attributes {
+    distances: [f32; 3],
+    fx: Option<u32>,
+}
+
+fn tree_attributes(root: &Path, route: &Route) -> Result<BTreeMap<String, Attributes>, Box<dyn Error>> {
     let path = root.join(route.file("tree_attributes.xml"));
     let mut distances = BTreeMap::new();
     if !grid_formats::game_fs::is_file(&path) {
@@ -75,7 +81,10 @@ fn tree_distances(root: &Path, route: &Route) -> Result<BTreeMap<String, [f32; 3
                 *value = v;
             }
         }
-        distances.insert(name.to_owned(), d);
+        distances.insert(name.to_owned(), Attributes {
+            distances: d,
+            fx: field("fx_id").and_then(|v| v.trim().parse().ok()),
+        });
     }
     Ok(distances)
 }
@@ -194,7 +203,8 @@ pub fn append(
     let mut world_max = Vec3::splat(f32::NEG_INFINITY);
     // Level types and instances, appended after the ornaments' (one type per
     // placed species; an instance's box is the species bounds placed).
-    let distances = tree_distances(root, route)?;
+    let attributes = tree_attributes(root, route)?;
+    tree_cards.wind = wind::Forest::prepare(root, &placements, &attributes, lod_quality);
     let (kind_base, instance_base) = (car.ornament_lods.types.len() as u32, car.ornament_lods.instances.len() as u32);
     let mut levels = super::ornament_lod::Levels::default();
     let mut first_instance = BTreeMap::new();
@@ -207,7 +217,7 @@ pub fn append(
                 d.prototype == Some(format!("{name} Root").as_bytes())
                     && selected.get(d.id) == Some(&1)
             });
-            let authored = distances.get(name).copied().unwrap_or_else(|| {
+            let authored = attributes.get(name).map(|a| a.distances).unwrap_or_else(|| {
                 missing += 1;
                 TREE_DEFAULTS
             });
@@ -343,6 +353,9 @@ pub fn append(
             tree_cards.parts.insert(part_name.clone(), (format!("trees/{}", std::str::from_utf8(normal)?), wrap, density));
             needed_normals.insert(normal);
         }
+        if level == 0 && leaves.contains(d.material) && !sheets.contains(d.material) && !cards.contains(d.material) {
+            tree_cards.wind.bind(&part_name, p, Mat4::from_cols_array(&d.transform), facing.contains(d.material));
+        }
         if lod {
             let first = first_instance[prototype];
             level_parts.push((part_name.clone(), (level, (first..first + matrices.len() as u32).collect())));
@@ -410,13 +423,14 @@ pub fn append(
         "source_tree_sheets draws={sheet_draws} triangles={sheet_triangles} expansion=cylindrical-world-up orientation=main-camera saved_rgb={sheet_colours} physics=unchanged"
     );
     println!(
-        "source_trees enabled=true prototypes={} instances={} library_draws={library_draws} closest_draws={closest_draws} placed_draws={count} triangles={triangles} textures={} bounds={world_min:?}..{world_max:?} lod={} tree_attributes_missing={missing} card_parts={} card_parts_with_normal_atlas={} wind=false physics=unchanged alpha=authored-mask05 sampler=existing-repeat tree_lod_quality={lod_quality}",
+        "source_trees enabled=true prototypes={} instances={} library_draws={library_draws} closest_draws={closest_draws} placed_draws={count} triangles={triangles} textures={} bounds={world_min:?}..{world_max:?} lod={} tree_attributes_missing={missing} card_parts={} card_parts_with_normal_atlas={} wind={} physics=unchanged alpha=authored-mask05 sampler=existing-repeat tree_lod_quality={lod_quality}",
         matched.len(),
         placements.total_instances,
         images.len(),
         if lod { "source-x0-x2-distance" } else { "source-x0" },
         parts.iter().filter(|p| p.name.starts_with("trees/card/")).count(),
-        tree_cards.parts.len()
+        tree_cards.parts.len(),
+        !tree_cards.wind.parts.is_empty()
     );
     car.parts.extend(parts);
     car.ornament_lods.types.extend(levels.types);
@@ -811,6 +825,7 @@ pub fn env_pass_rule() -> bool {
 /// ([`eye_faced`]).
 #[derive(Clone)]
 pub struct FacingSource {
+    wind: Option<wind::Draw>,
     cylindrical: bool,
     /// [`casts_sun_shadow`]: a sheet has no shadow twin.
     casts: bool,
@@ -825,10 +840,16 @@ pub struct FacingSource {
     layout: VertexLayout,
 }
 impl FacingSource {
+    #[cfg(test)]
     pub fn from_mesh(name: &str, mesh: &Mesh) -> Option<Self> {
+        Self::from_draw(name, mesh, None)
+    }
+
+    pub(crate) fn from_draw(name: &str, mesh: &Mesh, wind: Option<wind::Draw>) -> Option<Self> {
         let card = name.starts_with("trees/card/");
         let cylindrical = card || name.starts_with("trees/sheet/");
-        if !cylindrical && !name.starts_with("trees/facing/") {
+        let ordinary = wind.is_some_and(|d| d.mesh);
+        if !ordinary && !cylindrical && !name.starts_with("trees/facing/") {
             return None;
         }
         let atlas = if card {
@@ -844,17 +865,21 @@ impl FacingSource {
         else {
             return None;
         };
-        let Some(VertexAttributeValues::Float32x2(offsets)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
-        else {
+        let offsets = if ordinary {
+            vec![[0.; 2]; centers.len()]
+        } else if let Some(VertexAttributeValues::Float32x2(offsets)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) {
+            offsets.clone()
+        } else {
             return None;
         };
         assert_eq!(centers.len(), offsets.len(), "validated foliage streams");
         Some(Self {
+            wind,
             cylindrical,
             casts: casts_sun_shadow(name),
             atlas,
             centers: centers.clone(),
-            offsets: offsets.clone(),
+            offsets,
             packed: std::sync::Arc::new(mesh.create_packed_vertex_buffer_data()),
             layout: VertexLayout::of(mesh),
         })
@@ -865,13 +890,17 @@ impl FacingSource {
             .map(|v| Vec2::from_array(*v).length())
             .fold(0., f32::max)
     }
+    #[cfg(test)]
     pub fn placed(&self, matrix: Mat4) -> Facing {
+        self.placed_at(matrix, 0)
+    }
+    pub(crate) fn placed_at(&self, matrix: Mat4, index: usize) -> Facing {
         let inverse = matrix.inverse();
         // Original zero-wind facing VS uses a radial local normal, not the
         // intentionally nonfinite saved NORMAL stream of collapsed quads.
         // Neither normal depends on the camera, so it is written once here.
         let mut vertices = self.packed.to_vec();
-        if let Some(at) = self.layout.offset(Mesh::ATTRIBUTE_NORMAL) {
+        if !self.wind.is_some_and(|d| d.mesh) && let Some(at) = self.layout.offset(Mesh::ATTRIBUTE_NORMAL) {
             for (i, p) in self.centers.iter().enumerate() {
                 let normal = (if self.cylindrical {
                     inverse.transform_vector3(Vec3::Y)
@@ -884,6 +913,7 @@ impl FacingSource {
             }
         }
         Facing {
+            plant: self.wind.map(|d| d.first + index),
             source: self.clone(),
             world: matrix,
             inverse,
@@ -894,6 +924,7 @@ impl FacingSource {
 }
 #[derive(Component)]
 pub struct Facing {
+    plant: Option<usize>,
     source: FacingSource,
     world: Mat4,
     inverse: Mat4,
@@ -1136,6 +1167,12 @@ pub(crate) fn swap_shadow_twins(
 pub fn install(app: &mut App) {
     visibility_census::install(app);
     gpu_facing::install(app);
+    app.add_systems(Update, wind::update
+        .run_if(resource_exists::<wind::Forest>)
+        .run_if(resource_exists::<crate::route_cloth_live::ActiveWind>)
+        .after(super::drive_present)
+        .after(super::replay::frame_camera)
+        .before(present));
     app.add_systems(Update, shadow_twins).add_systems(
         PostUpdate,
         swap_shadow_twins
@@ -1530,7 +1567,8 @@ type FacingDraw<'a> = (Entity, Ref<'a, Facing>, Ref<'a, Mesh3d>, Option<&'a Inhe
 /// here and faced on the GPU; the CPU path below remains the fallback.
 #[allow(clippy::too_many_arguments)]
 fn present(
-    camera: Query<&Transform, With<super::ViewerCamera>>,
+    camera: Query<(&Transform, Option<&Projection>), With<super::ViewerCamera>>,
+    forest: Option<Res<wind::Forest>>,
     foliage: Query<FacingDraw>,
     stream: Res<MeshStream>,
     gpu: Option<ResMut<gpu_facing::GpuFacing>>,
@@ -1544,16 +1582,24 @@ fn present(
     if let Some(visibility) = visibility.as_deref_mut() {
         visibility.begin(frame.as_deref().map(|f| f.0), mesh_events.as_deref());
     }
-    let Ok(camera) = camera.single() else {
+    let Ok((camera, projection)) = camera.single() else {
         if let Some(visibility) = visibility.as_deref_mut() { visibility.finish(); }
         census.finish(started, false);
         return;
     };
     if let Some(visibility) = visibility.as_deref_mut() { visibility.camera(camera); }
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
+    let k = match projection {
+        Some(Projection::Perspective(lens)) => super::ornament_lod::REFERENCE_HALF_FOV.tan() / (lens.fov * 0.5).tan(),
+        _ => 1.,
+    };
+    let waves = forest.as_ref().map_or(&[0.; 16], |f| &f.waves);
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = *TRACE.get_or_init(|| crate::dev::var("GRID_TREE_WIND").as_deref() == Ok("trace"));
+    let mut moving = [0u32; 4];
     let keys = census.keys_active().then(|| facing_keys(right, up, camera.translation));
     let mut gpu = gpu.filter(|g| g.active());
-    let cpu_meshes = gpu.as_deref_mut().map(|g| g.begin(right, up, camera.translation)).unwrap_or_default();
+    let cpu_meshes = gpu.as_deref_mut().map(|g| g.begin(right, up, camera.translation, waves)).unwrap_or_default();
     for (entity, facing, handle, inherited) in &foliage {
         // A hidden level (ornament_lod) keeps its last vertices; it is
         // rewritten on its first shown frame.
@@ -1569,9 +1615,16 @@ fn present(
         if let Some(keys) = keys {
             census.observe(entity, &facing, handle.id(), keys);
         }
+        let motion = match (&forest, facing.plant, source.wind) {
+            (Some(f), Some(index), Some(draw)) => f.motion(index, camera.translation, k, draw.mesh),
+            _ => wind::Motion::default(),
+        };
         let on_gpu = gpu
             .as_deref_mut()
-            .is_some_and(|g| !cpu_meshes.contains(&handle.id()) && g.push(entity, handle.id()));
+            .is_some_and(|g| !cpu_meshes.contains(&handle.id()) && g.push(entity, handle.id(), motion));
+        if trace && (motion.rustle != 0. || motion.bend != Vec2::ZERO) {
+            moving[usize::from(on_gpu) * 2 + usize::from(source.wind.is_some_and(|d| d.mesh))] += 1;
+        }
         if !on_gpu { stream.write(handle.id(), |bytes| {
             let start = bytes.len();
             bytes.extend_from_slice(&facing.vertices);
@@ -1586,6 +1639,12 @@ fn present(
                         facing.inverse,
                         facing.scale,
                     )
+                } else if let Some(draw) = source.wind && (motion.rustle != 0. || motion.bend != Vec2::ZERO) {
+                    let center = Vec3::from_array(*p);
+                    let mut offset = Vec2::from_array(*uv);
+                    let delta = motion.deform(draw.local.transform_point3(center), draw.mesh, &mut offset, waves);
+                    expanded(center, offset, right, up, facing.inverse, facing.scale)
+                        + facing.inverse.transform_vector3(delta)
                 } else {
                     expanded(
                         Vec3::from_array(*p),
@@ -1639,6 +1698,11 @@ fn present(
         if let Some(visibility) = visibility.as_deref_mut() { visibility.produced(entity, &facing, &handle); }
     }
     if let Some(visibility) = visibility.as_deref_mut() { visibility.finish(); }
+    if trace && let Some(forest) = forest {
+        println!("tree_wind event=present frame={} segment={} elapsed={:.6} cpu_facing={} cpu_mesh={} gpu_facing={} gpu_mesh={}",
+            frame.as_deref().map_or(0, |f| f.0), forest.segment, forest.elapsed,
+            moving[0], moving[1], moving[2], moving[3]);
+    }
     census.finish(started, true);
 }
 

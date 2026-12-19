@@ -23,6 +23,9 @@ pub(crate) fn install_scene_environment(
 ) -> Result<(), Box<dyn std::error::Error>> {
     ornament_lod::install(app);
     if track && graphics.source_trees {
+        if !tree_cards.wind.parts.is_empty() {
+            app.insert_resource(std::mem::take(&mut tree_cards.wind));
+        }
         source_trees::install(app);
         tree_cards::install(app, std::mem::take(tree_cards));
     }
