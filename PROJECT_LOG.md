@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1599](log/F1599.md) | 2026-12-19 | Withdraw owner queue Q60: the weekly-limit pause covers Claude sessions only |
 | [F1598](log/F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 | [F1597](log/F1597.md) | 2026-12-18 | Input-to-display latency trace and matrix |
 | [F1596](log/F1596.md) | 2026-12-18 | Smooth near reflections: view face every frame and two near faces (row 474) |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1542](log/F1542.md) | 2026-12-17 | Join Jarama group states to two presented uploads and retain the startup wind mismatch |
 | [F1541](log/F1541.md) | 2026-12-15 | Identify the Charger metal shadow and trace chase bloom stores |
 | [F1540](log/F1540.md) | 2026-12-14 | Check cockpit 10 against six matched camera views |
-| [F1539](log/F1539.md) | 2026-12-17 | Lamp transfer scissor and lamp replay GPU spans |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
