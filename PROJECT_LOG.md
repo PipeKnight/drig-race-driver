@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
 | [F1607](log/F1607.md) | 2026-12-19 | Animate nearby foliage from the active scene wind |
 | [F1606](log/F1606.md) | 2026-12-19 | Measure near foliage motion in Milan and San Francisco races |
 | [F1605](log/F1605.md) | 2026-12-18 | Check Race Day fields, personal records and repeated starts |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 | [F1550](log/F1550.md) | 2026-12-17 | Pipeline warm-up: dither variants only for meshes that can fade (row 393) |
 | [F1549](log/F1549.md) | 2026-12-17 | Q39 desktop FPS matrix after the lamp scissor |
-| [F1548](log/F1548.md) | 2026-12-15 | Trace the chase camera residual across cockpit builds |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

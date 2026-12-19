@@ -848,7 +848,10 @@ the window:
   host last set it. The loading screen keeps the size.
 - **Every frame:** the host forwards the window's input and window messages with the window
   entity remapped, copies size, scale factor, focus and cursor to the screen, runs the screen's
-  `update()`, and copies its title back.
+  `update()`, and copies its title back. When a left press follows a cursor move in the same
+  batch, the inner window uses the position at the press for that update. A subsequent move
+  or exit from the window cannot redirect or erase the press. The next update follows the
+  outer cursor again.
 - **Gamepads:** the host has the process's one gamepad backend (`GilrsPlugin`); screens are built
   without it. Each gilrs instance starts a force-feedback thread that never ends (gilrs 0.11.2
   `ff/server.rs`: its loop ignores the closed channel), so a backend per screen left two threads

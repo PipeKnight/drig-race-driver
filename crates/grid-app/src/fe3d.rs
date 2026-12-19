@@ -23,7 +23,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{
         AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
-        RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
+        Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
     },
     shader::ShaderRef,
 };
@@ -505,7 +505,11 @@ pub fn values(m: &osd::Material) -> Option<Values> {
 
 /// One front-end material instance.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(bool)]
 pub struct Fe3dMaterial {
+    /// Closed panels can draw their underside over the face in this
+    /// depth-independent pass. Flat glyphs may be mirrored and stay two-sided.
+    pub(crate) cull_back_faces: bool,
     /// The front end blends without depth testing. Keep geometry sorting
     /// except for explicit background and foreground layers of a panel.
     pub(crate) sort_bias: f32,
@@ -531,6 +535,12 @@ pub struct Fe3dMaterial {
     pub diffuse: Handle<Image>,
 }
 
+impl From<&Fe3dMaterial> for bool {
+    fn from(material: &Fe3dMaterial) -> Self {
+        material.cull_back_faces
+    }
+}
+
 impl Material for Fe3dMaterial {
     fn vertex_shader() -> ShaderRef {
         SHADER.into()
@@ -554,7 +564,7 @@ impl Material for Fe3dMaterial {
         _: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let vertex = layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
@@ -563,7 +573,7 @@ impl Material for Fe3dMaterial {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(3),
         ])?;
         descriptor.vertex.buffers = vec![vertex];
-        descriptor.primitive.cull_mode = None;
+        descriptor.primitive.cull_mode = key.bind_group_data.then_some(Face::Back);
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = Some(false);
             depth.depth_compare = Some(CompareFunction::Always);

@@ -1275,6 +1275,17 @@ impl Menu {
         self.update_prompt = true;
     }
 
+    /// Pointer hits belong to the page visible before this frame's navigation.
+    /// Never apply one to a page just opened by a key or controller action.
+    fn input(&mut self, nav: Nav, hit: Option<usize>) -> Option<Command> {
+        if nav == Nav::default() && let Some(row) = hit {
+            trace!("Garage press page={:?} row={row}", self.page);
+            self.click(row)
+        } else {
+            self.step(nav)
+        }
+    }
+
     /// One frame of input; queues its widget sound in `sounds`.
     pub fn step(&mut self, nav: Nav) -> Option<Command> {
         let (cursor, choice, prompt) = (self.cursor, self.choice.clone(), self.exit_prompt);
@@ -2353,7 +2364,7 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
             for i in 0..ROWS {
                 screen.spawn((
                     RowText(i),
-                    crate::garage_menu::RaceDayHit(i),
+                    crate::garage_menu::GarageHit(i),
                     Button,
                     Node { display: Display::None, position_type: PositionType::Absolute, ..default() },
                 ));
@@ -2390,6 +2401,12 @@ fn update(
     {
         menu.ask_update();
         log_line!("drive_event_menu version=1 event=update_prompt");
+        // The sampled controls still belong to Selection, not the new prompt.
+        if let Some(art) = art.as_deref_mut() {
+            art.visible = false;
+        }
+        crate::hud_sound::drain(&mut menu.sounds, sink.as_deref());
+        return;
     }
     menu.set_update(crate::update::row());
     let mut repeat = menu.repeat;
@@ -2422,12 +2439,10 @@ fn update(
     }
     let prompt = menu.exit_prompt.is_some();
     let page = menu.page;
-    let mut command = if auto_quit { Some(Command::Quit) } else { menu.step(nav) };
-    for (interaction, row) in &clicks {
-        if *interaction == Interaction::Pressed {
-            command = command.or(menu.click(row.0));
-        }
-    }
+    let hit = clicks.iter().find_map(|(interaction, row)| {
+        (*interaction == Interaction::Pressed).then_some(row.0)
+    });
+    let command = if auto_quit { Some(Command::Quit) } else { menu.input(nav, hit) };
     if menu.exit_prompt.is_some() != prompt {
         log_line!("drive_event_menu version=1 event=exit_prompt open={}", u8::from(!prompt));
     }
@@ -2849,6 +2864,19 @@ env PATH=/x
         assert_eq!(menu.click(last), None);
         assert_eq!(menu.page, Page::Options);
         assert_eq!(menu.sounds, [Cue::UdlrMove, Cue::ItemDiscrete, Cue::UdlrMove, Cue::Select]);
+    }
+
+    #[test]
+    fn simultaneous_confirm_and_click_do_not_cross_pages() {
+        let mut menu = Menu::new(catalog(), &Choice::default());
+        assert_eq!(menu.input(press(|n| n.select = true), Some(0)), None);
+        assert_eq!(menu.page, Page::Options);
+        assert_eq!(menu.rows()[menu.cursor], Row::GoToRace);
+        assert_eq!(menu.input(press(|n| n.back = true), Some(0)), None);
+        assert_eq!(menu.page, Page::Selection);
+        assert_eq!(menu.rows()[menu.cursor], Row::Continue);
+        assert_eq!(menu.input(Nav::default(), Some(0)), None);
+        assert_eq!(menu.rows()[menu.cursor], Row::Discipline);
     }
 
     #[test]

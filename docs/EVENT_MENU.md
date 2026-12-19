@@ -122,8 +122,14 @@ process fallback and installs without the full garage assets use that panel.
 
 - Keyboard, pad and touch go through the input layer's Menu actions: Up/Down choose a row, Left/Right change it, and Select on an event row continues to Race Options. Back from Options restores the setup's focus and choices; Back from Driver Assists returns to Options. From the top Race Day screen, Back opens the Exit Game prompt (`pc_exit_prompt_title`/`_subtitle`, Yes selected); when Race Day was opened from Main, Back returns to Main with its Race Day link selected. The desktop host retains the link across races and restores it when attaching the rebuilt garage. On a cold start, a covered 3D menu shows Loading and ignores selection until the reveal begins. A static menu over the cover can still be used while its backdrop warms up.
 - Held directions repeat with the original's delays (0.35 s, then every 0.15 s).
-- Mouse (AUTHORED): a click selects a row; a second click changes the value or activates the action. The selection screen retains a clickable Continue row.
+- Mouse (AUTHORED): click a row to focus it, then click the focused row to change its value or activate it. A focused Main link, including Race Day on return, takes one click. The hit area follows the animated, localized label in Main and the moving controls in Race Day. The selection screen also has a clickable Continue row. Keyboard and controller actions take priority over a simultaneous click, so a press cannot carry over to the page just opened.
 - Phone: the P11 menu zones (UP, DOWN, `<`, `>`, OK, BACK). A connected pad hides them (`device=auto`, P11b).
+
+The 3D option rows use closed backplates (`null=pill`). Their underside can
+draw after their face in the depth-independent front-end pass, hiding the
+lit face and making the selected text hard to read. These parts use back-face
+culling. Arrow symbols and text are separate, two-sided meshes. See
+[F1608](../log/F1608.md).
 
 ## Saving
 

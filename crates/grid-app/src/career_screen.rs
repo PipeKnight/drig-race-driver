@@ -4226,8 +4226,22 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((Camera2d, crate::ViewerCamera));
 }
 
-fn spawn(mut commands: Commands, viewer: Single<Entity, With<crate::ViewerCamera>>) {
+fn spawn(
+    mut commands: Commands,
+    viewer: Single<Entity, With<crate::ViewerCamera>>,
+    menu: Option<Res<crate::garage_menu::Menu>>,
+) {
     let camera = *viewer;
+    if let Some(menu) = menu {
+        for i in 0..menu.main_button_count() {
+            commands.spawn((
+                UiTargetCamera(camera),
+                crate::garage_menu::GarageHit(i),
+                Button,
+                Node { display: Display::None, position_type: PositionType::Absolute, ..default() },
+            ));
+        }
+    }
     let font = |size: f32| TextFont {
         font_size: FontSize::Px(size),
         ..default()
@@ -4349,13 +4363,16 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
     }
 }
 
+type RowClicks<'w, 's, T> =
+    Query<'w, 's, (&'static Interaction, &'static T), Changed<Interaction>>;
+
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut screen: ResMut<Screen>,
     lookup: Res<Lookup>,
     labels: Res<Labels>,
     actions: Res<crate::input::Actions>,
-    clicks: Query<(&Interaction, &RowText), Changed<Interaction>>,
+    (clicks, main_clicks): (RowClicks<RowText>, RowClicks<crate::garage_menu::GarageHit>),
     time: Res<Time<Real>>,
     mut fade: ResMut<crate::transition::Fade>,
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
@@ -4405,7 +4422,14 @@ fn update(
                 nav.select = true;
             }
         }
-        let moved = garage.step(1, nav.up, nav.down);
+        let mut moved = garage.step(1, nav.up, nav.down);
+        if nav == Nav::default()
+            && let Some((_, hit)) = main_clicks.iter().find(|(state, _)| **state == Interaction::Pressed)
+            && let Some(activate) = garage.press_main(hit.0)
+        {
+            nav.select = activate;
+            moved = !activate;
+        }
         if nav.back || nav.pause {
             act(&mut screen, Action::Quit, &mut fade, &mut done, &lookup, &labels);
         } else if nav.select {

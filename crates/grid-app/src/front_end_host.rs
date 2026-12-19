@@ -848,7 +848,7 @@ mod host {
             follow_handle(world, outer, shown);
             forward(shown.app.world_mut(), shown.window, events);
             forward_pads(world, shown, pads);
-            sync_in(world, outer, shown);
+            sync_in(world, outer, shown, events);
             shown.app.update();
             #[cfg(target_os = "macos")]
             forward_rumble(world, shown);
@@ -1024,7 +1024,7 @@ mod host {
                 .chain(connected.iter().flat_map(|(pad, _)| crate::macos_pad::snapshot(world, *pad)))
                 .collect();
             forward_pads(world, &mut shown, &connections);
-            sync_in(world, outer, &mut shown);
+            sync_in(world, outer, &mut shown, &[]);
             world
                 .resource_mut::<NextState<FrontEnd>>()
                 .set(screen.state());
@@ -1273,8 +1273,43 @@ mod host {
         shown.handle = next;
     }
 
+    /// Bevy UI tests `just_pressed` against the window's current cursor. A
+    /// later move or leave in the same batch would redirect or lose a click.
+    /// Only override this update when the batch locates the press itself.
+    fn press_position(outer: Entity, events: &[WindowEvent]) -> Option<Vec2> {
+        let mut position = None;
+        for event in events {
+            match event {
+                WindowEvent::CursorMoved(m) if m.window == outer => position = Some(m.position),
+                WindowEvent::CursorLeft(m) if m.window == outer => position = None,
+                WindowEvent::MouseButtonInput(m) if m.window == outer
+                    && m.button == MouseButton::Left && m.state.is_pressed() => return position,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_pointer_press_uses_its_own_position_even_if_the_cursor_leaves_before_update() {
+        use bevy::input::{ButtonState, mouse::MouseButtonInput};
+        use bevy::window::{CursorLeft, CursorMoved};
+        let window = Entity::PLACEHOLDER;
+        let moved = |position| WindowEvent::CursorMoved(CursorMoved { window, position, delta: None });
+        let left = || WindowEvent::CursorLeft(CursorLeft { window });
+        let button = |state| WindowEvent::MouseButtonInput(MouseButtonInput {
+            window, button: MouseButton::Left, state,
+        });
+        let at = Vec2::new(120., 60.);
+        let press = || button(ButtonState::Pressed);
+        assert_eq!(press_position(window, &[moved(at), press(), left()]), Some(at));
+        assert_eq!(press_position(window, &[moved(at), press(), moved(Vec2::ZERO)]), Some(at));
+        assert_eq!(press_position(window, &[moved(at), left(), press()]), None);
+        assert_eq!(press_position(window, &[moved(at), button(ButtonState::Released)]), None);
+    }
+
     /// Outer → inner: size, scale factor, focus and cursor.
-    fn sync_in(world: &World, outer: Entity, shown: &mut Shown) {
+    fn sync_in(world: &World, outer: Entity, shown: &mut Shown, events: &[WindowEvent]) {
         let Some(from) = world.get::<Window>(outer) else {
             return;
         };
@@ -1289,7 +1324,9 @@ mod host {
         if to.focused != from.focused {
             to.focused = from.focused;
         }
-        let cursor = from.physical_cursor_position();
+        let cursor = press_position(outer, events)
+            .map(|logical| logical * from.scale_factor())
+            .or_else(|| from.physical_cursor_position());
         if to.physical_cursor_position() != cursor {
             to.set_physical_cursor_position(cursor.map(|p| p.as_dvec2()));
         }

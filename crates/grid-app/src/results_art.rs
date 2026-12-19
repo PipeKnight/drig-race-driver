@@ -1678,6 +1678,7 @@ pub(crate) fn install_loading_boards(
                     values.colour = colour.extend(values.colour.w);
                 }
                 materials.add(Fe3dMaterial {
+                    cull_back_faces: false,
                     sort_bias: 0.,
                     reflection: reflection.clone(),
                     dirt: texture(&m.dirt),
@@ -2079,6 +2080,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
+                cull_back_faces: false,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),

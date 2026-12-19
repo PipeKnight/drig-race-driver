@@ -209,6 +209,7 @@ pub(crate) struct RaceDayRow {
 #[derive(Clone)]
 struct RowPiece {
     item: String,
+    backplate: bool,
     motion: usize,
     translation: usize,
     parent: Mat4,
@@ -333,6 +334,9 @@ fn row_piece(
     };
     Some(RowPiece {
         item: item.to_owned(),
+        // The kit parts use a solid pill; the separate arrow and label
+        // nodes are overlays, not part of its front/back shell.
+        backplate: node.name() == "null=pill",
         motion,
         translation,
         parent,
@@ -723,11 +727,12 @@ struct Label {
     best_layout: Option<(osd::TextLayout, [f32; 6])>,
     last_text: String,
     car_picture: bool,
+    main_hit: Option<(usize, [f32; 6])>,
 }
 
 /// Invisible Bevy UI button placed over the animated garage row.
 #[derive(Component)]
-pub(crate) struct RaceDayHit(pub(crate) usize);
+pub(crate) struct GarageHit(pub(crate) usize);
 
 #[derive(Resource)]
 pub(crate) struct Menu {
@@ -763,6 +768,24 @@ impl Menu {
 
     pub(crate) fn bind_preview(&mut self, preview: RaceDayPreview) {
         self.preview = Some(preview);
+    }
+
+    pub(crate) fn main_button_count(&self) -> usize {
+        self.screens.iter().find(|s| s.id == "g_main").map_or(0, |s| s.buttons.len())
+    }
+
+    /// Like the Race Day rows: focus on the first press, activate on a
+    /// press on the focused row. Ignore stale presses from another page.
+    pub(crate) fn press_main(&mut self, index: usize) -> Option<bool> {
+        if self.active != Some("g_main") || !self.visible {
+            return None;
+        }
+        let screen = self.screens.iter_mut().find(|s| s.id == "g_main")?;
+        screen.buttons.get(index)?;
+        let activate = screen.selection == index;
+        screen.selection = index;
+        trace!("Garage press screen=g_main row={index} activate={activate}");
+        Some(activate)
     }
 
     pub(crate) fn selected_link(&self, zone: u8) -> Option<&str> {
@@ -825,6 +848,7 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
+                cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
                 // The card's text is a foreground layer. Centre depth varies
                 // with the camera angle and can put the opaque map over it.
                 sort_bias: match &text.card {
@@ -839,6 +863,14 @@ pub(crate) fn install(
                 constants: screen.lights.constants(None, None, 0.),
             };
             let mut label = Label {
+                // Use the localized mesh, not the template text box. The
+                // latter extends well past the end of short labels.
+                main_hit: text.button.filter(|_| screen.id == "g_main").and_then(|index| {
+                    let aabb = bevy::camera::primitives::MeshAabb::compute_aabb(&text.mesh)?;
+                    let lo = aabb.center - aabb.half_extents;
+                    let hi = aabb.center + aabb.half_extents;
+                    Some((index, [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]))
+                }),
                 best_layout: None,
                 screen: screen.id,
                 shape: text.shape,
@@ -938,7 +970,7 @@ fn draw(
         &mut Mesh3d,
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
     )>,
-    mut hits: Query<(&RaceDayHit, &mut Node)>,
+    mut hits: Query<(&GarageHit, &mut Node)>,
     viewer: Option<SceneCamera<'_, '_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
@@ -1075,18 +1107,22 @@ fn draw(
         }
         let world = screen.mount * Mat4::from_translation(page_offset) * shape;
         *transform = Transform::from_matrix(world);
-        if let Some((piece, row)) = row.filter(|(piece, _)| selected_page && piece.text.is_none())
+        let hit = row.filter(|(piece, _)| piece.text.is_none())
+            .map(|(piece, row)| (row.index, piece.bounds))
+            .or(label.main_hit);
+        if selected_page
+            && let Some((index, local)) = hit
             && let Some(viewer) = viewer.as_ref()
             && let Some(bounds) = viewport
         {
             let view = GlobalTransform::from(*viewer.1);
-            let [x0, y0, _, x1, y1, z] = piece.bounds;
+            let [x0, y0, _, x1, y1, z] = local;
             for corner in [Vec3::new(x0, y0, z), Vec3::new(x0, y1, z),
                 Vec3::new(x1, y0, z), Vec3::new(x1, y1, z)] {
                 if let Ok(point) = viewer.0.world_to_viewport(&view, world.transform_point3(corner)) {
                     let point = (point - bounds.min) / bounds.size();
                     let rect = Rect::from_corners(point, point);
-                    hit_areas.entry(row.index).and_modify(|area| *area = area.union(rect)).or_insert(rect);
+                    hit_areas.entry(index).and_modify(|area| *area = area.union(rect)).or_insert(rect);
                 }
             }
         }
@@ -1107,7 +1143,7 @@ fn draw(
         let left = percent(area.min.x * 100.);
         let top = percent(area.min.y * 100.);
         if node.display == Display::None || node.left != left || node.top != top {
-            trace!("Race Day row {} hit rectangle {:?}", hit.0, area);
+            trace!("Garage row {} hit rectangle {:?}", hit.0, area);
         }
         node.display = Display::Flex;
         node.left = left;
@@ -1149,7 +1185,7 @@ mod tests {
                 for item in items {
                     assert!(screen.race_items.iter().any(|name| name == item), "{id}: {item}");
                     assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
-                        .is_some_and(|piece| piece.item == *item && piece.text.is_none())), "{id}: {item}");
+                        .is_some_and(|piece| piece.item == *item && piece.backplate)), "{id}: {item}");
                 }
                 if id == RACE_DAY_SELECT {
                     for personal in [true, false] {
@@ -1246,6 +1282,13 @@ mod tests {
                 active: None, entered: 0., outgoing: None, visible: true,
                 requested_page: None, backwards: false,
             };
+            assert_eq!(menu.press_main(1), None);
+            menu.active = Some("g_main");
+            assert_eq!(menu.press_main(menu.main_button_count()), None);
+            assert_eq!(menu.press_main(1), Some(false));
+            assert_eq!(menu.selected_link(1), Some("free_race"));
+            assert_eq!(menu.press_main(1), Some(true));
+            assert_eq!(menu.press_main(0), Some(false));
             assert!(menu.step(1, true, false));
             assert_eq!(menu.selected_link(1), Some("exit"));
             assert!(menu.step(2, false, true));
