@@ -1,6 +1,8 @@
 //! Encoded replay at the one stock transparent owner.
 #[path = "encoded_lamp_owner/opaque_backing.rs"]
 mod opaque_backing;
+#[path = "encoded_lamp_owner/marking_bounds.rs"]
+mod marking_bounds;
 
 use super::{Draw, DrawKind};
 use crate::cockpit::windscreen;
@@ -69,6 +71,7 @@ struct Covers {
     /// World-space boxes of the entities the last main-view replay drew,
     /// extracted with this frame's transforms (see [`Bounds`]).
     bounds: HashMap<MainEntity, (Vec3, Vec3)>,
+    markings: marking_bounds::Markings,
     /// Main entities of the last replayed phase: whose boxes to extract next.
     wanted: Mutex<Vec<MainEntity>>,
 }
@@ -196,10 +199,12 @@ type CoverDiagnostics = (
     Has<GlobalTransform>,
 );
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)] // Bevy queries for the three material owners and their geometry.
 fn extract(
     camera: Extract<Query<Entity, With<crate::ViewerCamera>>>,
     draws: Extract<Query<(Entity, &Draw)>>,
-    decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>)>>,
+    decals: Extract<Query<(Entity, &MeshMaterial3d<DecalMaterial>, &Mesh3d)>>,
+    meshes: Extract<Res<Assets<Mesh>>>,
     windscreens: Extract<Query<(Entity, &MeshMaterial3d<windscreen::Material>)>>,
     boxes: Extract<Query<(&GlobalTransform, &Aabb), Without<NoFrustumCulling>>>,
     names: Extract<Query<CoverDiagnostics>>,
@@ -209,11 +214,18 @@ fn extract(
     covers.materials.clear();
     let wanted = std::mem::take(covers.wanted.get_mut().unwrap_or_else(|e| e.into_inner()));
     covers.bounds.clear();
+    covers.markings.clear();
     static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let frame = FRAME.fetch_add(1, Ordering::Relaxed);
     for entity in wanted {
         if let Ok((transform, aabb)) = boxes.get(entity.id()) {
             covers.bounds.insert(entity, world_box(transform, aabb));
+            if tuning().markings && covers.decals
+                && let Ok((_, _, handle)) = decals.get(entity.id())
+                && let Some(mesh) = meshes.get(handle.id())
+            {
+                covers.markings.add(entity, transform, mesh);
+            }
         } else {
             fallback(Fallback::Unboxed);
             unboxed_report(&names, entity.id(), frame);
@@ -237,7 +249,7 @@ fn extract(
         );
     }
     if covers.decals {
-        covers.materials.extend(decals.iter().map(|(entity, material)| {
+        covers.materials.extend(decals.iter().map(|(entity, material, _)| {
             (
                 entity.into(),
                 Cover {
@@ -692,6 +704,10 @@ impl Bounds<'_> {
 
 /// Span planning settings, read once.
 struct Tuning {
+    /// Finish the opaque replay independently of the rest of the main view.
+    split: bool,
+    /// Tighten large marking transfers after span membership has been decided.
+    markings: bool,
     /// Limit seed, resolve and lens-write transfers to the cover span's projected bounds
     /// (`GRID_LAMP_SCISSOR=0` draws them over the whole target).
     scissor: bool,
@@ -719,6 +735,8 @@ fn tuning() -> &'static Tuning {
     TUNING.get_or_init(|| {
         let var = |name| crate::dev::var(name).ok();
         let tuning = Tuning {
+            split: var("GRID_LAMP_SPLIT").as_deref() != Some("0"),
+            markings: var("GRID_LAMP_MARKING_BOUNDS").as_deref() != Some("0"),
             scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
             backing_scissor: var("GRID_LAMP_BACKING_SCISSOR").as_deref() != Some("0"),
             merge: var("GRID_LAMP_SPAN_MERGE").as_deref() != Some("0"),
@@ -728,9 +746,9 @@ fn tuning() -> &'static Tuning {
             bounds_debug: var("GRID_LAMP_BOUNDS_DEBUG").and_then(|v| v.parse().ok()),
         };
         println!(
-            "lamp_span_merge version=2 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={}",
+            "lamp_span_merge version=3 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={}",
             tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor,
-            tuning.backing_scissor
+            tuning.backing_scissor, tuning.split, tuning.markings
         );
         tuning
     })
@@ -1307,7 +1325,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 Err(reason)
             }
         });
-    let (spans, counts) = match planned {
+    let (mut spans, counts) = match planned {
         Ok(spans) => spans,
         Err(reason) => {
             report_once(reason);
@@ -1366,6 +1384,9 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
     // stay inside that union, so transfers outside it change nothing.
     let clip = tuning().scissor && bounds.merge;
+    if clip && tuning().markings {
+        covers.markings.tighten(&mut spans, &bounds);
+    }
     let backing_rect = if clip && tuning().backing_scissor { backing_rect(&spans, bounds.full) } else { None };
     let mut backing = sample_passes.zip(sample_bindings.as_ref())
         .filter(|_| variant == 0 || !tuning().ab_backing)
@@ -1387,6 +1408,10 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
+    // The opaque phase and alpha mask are repeated at 1x and 2x. They
+    // otherwise extend the camera's longest CommandEncoder::finish. Keep
+    // both layers in GPU order but finish them separately from the view.
+    let split = backing.is_some() && tuning().split && ctx.split_view_encoder();
     let timed = diagnostics.time_span(ctx.command_encoder(), "lamp_backing_opaque");
     if let Some(prepared) = &backing
         && let Err(error) = prepared.draw_opaque(&input, ctx)
@@ -1395,6 +1420,10 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         backing = None;
     }
     timed.end(ctx.command_encoder());
+    if split && ctx.split_view_encoder() {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| println!("lamp_backing_split active=true"));
+    }
     if backing.is_some() {
         fallback(Fallback::BackingFrames);
         if backing_rect.is_none() {
