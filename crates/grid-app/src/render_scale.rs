@@ -837,6 +837,8 @@ fn present_spatial(
 /// Windowed runs only (offscreen captures keep their own image target).
 pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let height = profile.video_render_height();
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    crate::sky_filter::install(app);
     #[cfg(target_os = "macos")]
     {
         crate::spatial::install(app);

@@ -499,10 +499,7 @@ fn encode(
     }
 }
 
-mod sky_filter;
-
 pub(crate) fn install(app: &mut App) {
-    sky_filter::install(app);
     app.add_plugins((
         ExtractComponentPlugin::<Spatial>::default(),
         ExtractComponentPlugin::<OriginalView>::default(),

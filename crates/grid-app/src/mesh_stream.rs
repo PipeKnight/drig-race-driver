@@ -234,11 +234,19 @@ fn extract(main: Extract<Option<Res<MeshStream>>>, mut render: ResMut<RenderWrit
     std::mem::swap(&mut *writes, &mut render.0);
 }
 
-/// Whether [`upload`] coalesces the frame's writes (`GRID_MESH_STREAM_COPY=1`,
-/// F943). Off by default: one `queue.write_buffer` per streamed mesh.
+/// F943. Batch the many small mesh writes on macOS. Leave the existing
+/// per-mesh path available as a developer control and on other platforms.
+fn batch_uploads(macos: bool, setting: Option<&str>) -> bool {
+    match setting {
+        Some("0") => false,
+        Some("1") => true,
+        _ => macos,
+    }
+}
+
 fn coalesce() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::dev::var("GRID_MESH_STREAM_COPY").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| batch_uploads(cfg!(target_os = "macos"), crate::dev::var("GRID_MESH_STREAM_COPY").ok().as_deref()))
 }
 
 /// The render-side staging buffer of the coalesced upload; it only grows.
@@ -872,6 +880,15 @@ fn pad_vertices(mesh: &mut Mesh, count: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_policy_keeps_both_controls() {
+        for mac in [true, false] {
+            assert_eq!(super::batch_uploads(mac, None), mac);
+            assert!(super::batch_uploads(mac, Some("1")));
+            assert!(!super::batch_uploads(mac, Some("0")));
+        }
+    }
 
     #[test]
     fn replace_streams_only_the_moved_runs_of_a_same_structure_mesh() {

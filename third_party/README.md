@@ -239,6 +239,10 @@ registry source (`~/.cargo/registry/src/`), not through `git apply`, which write
   - `src/light_probe/generate.rs`: `prepare_generated_environment_map_bind_groups` reuses a light
     probe's bind groups while its input key (texture, view, sampler and layout ids, sizes) is
     unchanged; Bevy never reuses these ids.
+    DRIG can also stage a static sky update across consecutive frames on macOS.
+    The private diffuse map and the frozen mip chain share the binding lifetime.
+    The publish pass filters specular light and copies diffuse light to the live map.
+    [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
   - `src/atmosphere/resources.rs` and `src/atmosphere/environment.rs` (F905):
