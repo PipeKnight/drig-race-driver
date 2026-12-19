@@ -173,7 +173,7 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   ornament dither (F703, F713). Shadows follow the ornament rule (one level casts inside D,
   through the fading proxy at D), but a tree casts through its full tree, not its card
   (`Type::impostor`): a card turned to the eye throws the wrong shape from the sun and darkened
-  the road under it [AUTHORED for trees: the original's tree shadow pass 0x97A250 is not traced].
+  the road under it [AUTHORED; see [race shadow cards](#race-shadow-cards) for the original pass].
   `GRID_ORNAMENT_LOD=0` keeps the full trees everywhere.
 - Cards are expanded on the CPU about world up like the tree sheets and blend two atlas views as
   the original does (`tree_lowlod.cg.vp` [V static]: view `ceil(x) + 1` at U offset
@@ -444,3 +444,141 @@ radius. Both use the local node transform *before* world placement.
 This isolated test does not establish a moving race draw, the shadow
 variant or the effect's visibility in ordinary driving. Keep those as
 separate checks before changing vertex presentation.
+
+### Moving race foliage (2026-12-19)
+
+The high-quality race draws **do move**. In the Milan and San Francisco
+traces, the same placements receive different horizontal displacements and
+rustle phases on consecutive presentations. The shadow geometry does not
+receive those updates. This is reference evidence; the port still uses
+static foliage.
+
+Both runs used 1280×1024 windowed, `trees.lodQuality=2` and shadows enabled
+at 1024, mask quality 1. Match the program by its creation payload, the
+instance by its translation and low 24 colour bits, and the draw by the
+stream offset and instance count. Keep **all** ranges appended with
+`NOOVERWRITE` since the last discard, not just the last lock. Of 402 and
+141 sampled instance records, respectively, 45 in each belong to the garage
+and have zero weight. The remaining 357 and 96 match the race banks. Layouts
+can share placements; their indices need not agree. Use the coordinates,
+not the index, to identify an instance across layouts.
+
+| Placement (route 0 numbering) | Positive records | Consecutive pairs | First → last, p95 at fixed eye | Rustle alone | Bend alone |
+|---|---:|---:|---:|---:|---:|
+| Milan `birch_tl02` 45 | 9 | 6 | 1.24 px | 0.84 px | 1.18 px |
+| San Francisco `palm_tall_01` 36 | 12 | 8 | 6.26 px | 0.84 px | 6.31 px |
+| Palm 37 | 6 | 4 | 6.06 px | 0.60 px | 6.15 px |
+| Palm 38 | 9 | 6 | 2.29 px | 0.98 px | 2.14 px |
+| Palm 39 | 6 | 4 | 0.21 px | 0.20 px | 0.14 px |
+
+These are projected displacements of the source vertices, not final-image
+errors. For each placement hold the view and facing axes of its most
+populated point mask. Use the observed local matrix, scales, weight, tables
+and force lanes. Submit the first and last inputs, then the first again,
+through the bound x1 vertex program in a windowless D3D9 point test. Also
+test adjacent pairs. All 28 adjacent pairs change coverage; zero-weight
+controls and A/B/A returns are exact. With each draw's own camera, CPU
+clip positions through the same rasterizer give identical coverage on 35/42
+masks, 18 XOR pixels total on the other seven (8,127 occupied pixels summed
+over all 42). This does not establish bitwise equality. The earlier box/FOV
+prediction is within 0.002 of all 42 positive weights.
+
+**Two terms.** Both sampled styles use rustle scale 0.03 (facing c23,
+mesh c45) and zero bluster scale (c30, c46 respectively). Mesh compression
+and lift are zero. In addition to the rustle described above, both add a
+world XZ offset `scale * weight * (p.y / height)^2 * bend.xz`. Here `p`
+is the local node position multiplied by instance scale, `height` is c21
+and bend is the first two halves at byte 48. The next two halves carry
+force direction, not more offsets. The activity at byte 44 does not replace
+the near weight at byte 42. A zero bluster scale does **not** disable bend.
+Use the captured local matrix for this control: the XZ rotation of the Milan
+birch differs from a simple product of its saved ancestors (about 0.083 in
+one matrix element). Check the node composition before using this as an
+end-to-end asset test.
+
+### Tree wind inputs and integration
+
+`tree_fx_read` (0x9546F0) [D] reads `effects/tree_fx.xml`. The sibling
+0x961AA0 writes debug settings, not live state. The attribute reader
+0x9637C0 resolves `fx_id` through 0x954400 into a 40-byte style, with a
+manager fallback. Full geometry setup copies it via 0x953B10. The 96 route
+attribute files use IDs 0/1/2/3/4 in 335/262/68/10/6 records. Their rustle
+scales are 0/0.03/0.04/0.01/0.03 and air resistances 0/0.8/0.8/0/1.5.
+In particular style 3 can rustle without bending. These are asset values,
+not a per-species switch.
+
+`tree_manager_init` (0x97E260) [D] seeds both 16-element angle arrays at
+`i * (1/15) * 2π`. The plugin callback 0x72A8B0 forwards its float step
+to `tree_wind_update` (0x971650). Each angle advances by the signed step
+times its XML frequency (bluster 0, rustle 3 radians/s), modulo the widened
+float turn, then is stored as float. The sines go to the full-geometry
+records. The same step, not the camera speed or a draw count, feeds the
+following placement update.
+
+`tree_bend_update` (0x962A40) [D] visits the placement array. The binary
+and XML paths 0x983D80 and 0x982F70 pass the prototype bounds to 0x981D40.
+Use `q = translation + (prototype_max - prototype_min)` to pick a corner
+of the **placed** box: minimum on axes where q exceeds the reference eye,
+maximum otherwise. The Euclidean distance to this corner is independent
+of the projected render LOD metric. Reset displacement, velocity and
+activity at 40 m or beyond, or if the style, positive speed limit or
+positive air resistance is missing. **Do not wait for positive draw
+weight to start the spring.** The Milan sequence already has nonzero
+displacement on presentations 4320–4350, before the first positive weight.
+
+1. Sample wind at `q + (0,2,0)`. `wind_component_drag` (0x872910)
+   transforms each velocity component `u` to `resistance * abs(u) * u`.
+   Limit the resulting vector length to `L = resistance * speed_max²`
+   (speed_max 30). Ignore fractions `length / L` at or below 0.001.
+2. With the limited fraction `r`, update activity once per step as
+   `clamp(activity + 2*r - 0.5*abs(dt), 0, 1)`. Save force direction
+   separately. At negligible force the direction defaults to +X.
+3. Begin with `h = 0.9*abs(dt)`; halve h and double the substep count until
+   `h <= 0.032`. Reuse the force. Per substep, `a = (force - k*x)/mass`
+   (zero for nonpositive mass), `x += h*v + 0.5*h²*a`, then
+   `v = (v + h*a) * (1 - damping)`. The styles with nonzero resistance
+   use k=80, mass=100 and damping=0.001.
+4. Once after the substeps multiply activity, displacement **and velocity**
+   by `clamp(4 - distance/10, 0, 1)`. This is a state attenuation between
+   30 and 40 m, not the vertex ramp between 0.75 d0 and d0.
+
+**Conditional check, not a reconstruction of the wind field.** In two
+131-presentation windows, use contiguous positive-weight runs of at least
+five samples with activity strictly between zero and one. Recover dt from
+unwrapped phase, force length from activity changes (undo attenuation first)
+and direction from the upload. Infer initial velocity from the first two
+displacements only. Advance without resetting; compare all subsequent XZ
+displacements. Refit initial velocity identically for each control.
+
+| Presentations (zero based) | Predictions | RMS mm | Without force | With unscaled dt |
+|---|---:|---:|---:|---:|
+| Palm 36, 3778–3799 | 20 | 0.024 | 110.21 | 22.45 |
+| Palm 36, 3830–3874 | 43 | 4.51 | 40.36 | 59.40 |
+| Birch 45, 4351–4441 | 89 | 2.81 | 107.95 | 16.69 |
+
+Omitting attenuation raises the birch error to 40.26 mm. Using the previous
+draw's eye instead of the current one gives 0.625 mm. One approach is not
+enough to select the time of the view update. Force and activity are half
+precision; saturated samples cannot be inverted. Next compare a forward
+run from reset using the shared scene wind and verify the reference eye,
+sample mode, clock and transforms independently of the measured lanes.
+
+### Race shadow cards
+
+The shadow pass `tree_shadow_collect` (0x97A250) [D] checks placement
+boxes and calls 0x972500. With the world cascade code 0x401 the selector
+replaces positive visibility by the fully drawn card threshold at +0x98.
+0x970BE0 admits full geometry only for 0x400. This explains why a full
+foliage shadow program in the pack does not imply a moving foliage shadow.
+
+In the sampled windows all 93 indexed tree shadow draws per trace used the
+low-LOD shadow program and 64-byte vertices. For each positive colour record,
+transform the saved `_x2` billboard centre by the node and placement matrices.
+Require a four-vertex match within 0.2 mm and check its placement axes.
+Matching the trunk origin instead finds **none**. The centre and axes match
+in **42/42** cases (63 card submissions including repeated passes). Each
+placement's four packed vertices are byte-identical across its samples. The
+program takes the pass eye, projection and shadow depth, no rustle or bend.
+This tests the caster input, not a fixed shadow-map pixel as cascades move.
+Keep leaf deformation out of caster geometry. The port's full-tree caster
+difference remains tracked in backlog row 252.

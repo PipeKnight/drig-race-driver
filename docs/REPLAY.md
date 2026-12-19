@@ -459,6 +459,14 @@ player's logged inputs and a re-run of the ticks up to that frame, then cuts the
 (`Replay::freeze`, `Replay::finish`). The original's jump-in rules and the 10 s rewind constants
 used by the flashback path (0xDB4FE4) are in FLASHBACK.md 2.
 
+Track flags use the scene clock. Like wind-driven scenery, they hold their
+last displayed shape during replay. The pending cloth step (positions,
+velocities and pre-step normals) stays paired with its wind time. Exiting
+replay publishes that step when driving resumes. A Flashback to an earlier
+tick uses the returned car and camera for the next visibility test. Only a
+race restart resets the folds. This is presentation continuity; the replay
+stream does not contain a history of cloth particles.
+
 ## 6. Open items
 
 - The vehicle component's own replay fields were not traced; the highlight monitors'

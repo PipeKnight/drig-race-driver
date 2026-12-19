@@ -10,8 +10,11 @@
 
 use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule, ScheduleLabel, SingleThreadedExecutor};
 use bevy::prelude::*;
-use bevy::render::renderer::{PendingCommandBuffers, RenderContext, RenderDevice, ViewEncoder};
-use bevy::tasks::block_on;
+use bevy::render::renderer::{
+    PendingCommandBuffers, RenderContext, RenderDevice, ViewEncoder, parallel_finish_enabled,
+    set_parallel_finish_default,
+};
+use bevy::tasks::{ComputeTaskPool, TaskPool, block_on};
 
 /// Steps per schedule run: one per system, plus one more in each system that
 /// also adds a finished buffer.
@@ -40,7 +43,8 @@ impl Gpu {
 
 /// System `k`: records one step in the render context's encoder; every third
 /// system also records a step of its own and adds it as a finished buffer, and
-/// system 4 adds its buffer before it records.
+/// system 4 adds its buffer before it records. System 1 isolates its step
+/// between two deferred splits, like the opaque replay in the main view.
 fn step<const K: u32>(mut context: RenderContext, mut gpu: ResMut<Gpu>, device: Res<RenderDevice>) {
     let add = |gpu: &mut Gpu, context: &mut RenderContext| {
         let mut own = device.create_command_encoder(&Default::default());
@@ -50,7 +54,14 @@ fn step<const K: u32>(mut context: RenderContext, mut gpu: ResMut<Gpu>, device: 
     if K == 4 {
         add(&mut gpu, &mut context);
     }
+    if K == 1 {
+        context.split_view_encoder();
+    }
     gpu.record(context.command_encoder());
+    if K == 1 {
+        context.split_view_encoder();
+        assert!(!context.split_view_encoder(), "no empty buffer after a split");
+    }
     if K % 3 == 2 {
         add(&mut gpu, &mut context);
     }
@@ -63,6 +74,8 @@ fn steps_per_run() -> u32 {
 #[test]
 #[ignore = "needs a GPU adapter"]
 fn shared_view_encoder_keeps_the_systems_order() {
+    ComputeTaskPool::get_or_init(TaskPool::default);
+    set_parallel_finish_default(true);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("a GPU adapter");
@@ -118,7 +131,9 @@ fn shared_view_encoder_keeps_the_systems_order() {
     // Shared: system 4's added buffer splits the encoder, as does each added
     // buffer of systems 2, 5 and 8: four added buffers, four encoders, plus the
     // open encoder at the end (the last system adds after recording, so none).
-    assert_eq!(shared.len(), 8, "shared encoder: one per run of systems between added buffers");
+    // With parallel finish, system 1 also splits the first run into three.
+    let expected = if parallel_finish_enabled() { 10 } else { 8 };
+    assert_eq!(shared.len(), expected, "shared encoder: one per run between boundaries");
     assert_eq!(upstream.len() as u32, steps_per_run(), "upstream: one buffer per step");
     queue.submit(shared);
     queue.submit(upstream);

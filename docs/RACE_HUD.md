@@ -870,7 +870,11 @@ decode path (`texture_upload::decode_format_levels`, the BC fallback) decodes th
 that ships `dxt3` loads through the same path; before, the bundle failed to read.
 
 Checks: `tools/results_window_check.py` runs a 1-lap autopilot race in a real window and saves the
-results screen (`[diagnostics] results_shot = S`, GRID_RESULTS_SHOT). `results_art_off` (GRID_RESULTS_ART_OFF=1)
+results screen (`[diagnostics] results_shot = S`, GRID_RESULTS_SHOT).
+`GRID_RESULTS_SHOT_SCREEN=results`, `stats` or `scoreboard` selects the board to capture.
+Without it, the timer starts on the first board. Switching or hiding the board resets the
+timer. The screenshot waits for the selected board to be drawn and the fade to clear.
+`results_art_off` (GRID_RESULTS_ART_OFF=1)
 is experimental: it keeps the plain panel, for the "before" side of a matched pair only.
 
 Drift scoreboard (F823). The drift scoreboard (`screen/drift_scoreboard`, §6.6) draws through

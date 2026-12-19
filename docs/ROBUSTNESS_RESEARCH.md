@@ -788,6 +788,97 @@ wgpu-core's `handle_hal_error` calls `Device::lose`, which calls it at once [D].
 **Left open.** Something still maps a buffer after the loss is recorded (backlog row 191). The
 exit is clean, but the reset below needs every mapping to stop after a loss.
 
+### Race Day Vulkan losses (18 December 2026, rows 191 and 198)
+
+Two real losses on the RTX 4070, NVIDIA 621.47, both at Donington with 11 opponents.
+Evidence under `local/integration/raceday-58e303cf9/`, `window.log` and `gpu-device-lost.txt` in each:
+
+- `window-control-20261218-145936` (earlier `4cfa1b857006-raceday-dx12-shader-stages-f99a9286cadf`):
+  during Plain warm-up, before the start. The subsequent panic was on the main thread.
+- `rewind-keys-9e67bcf38-20261218-222637` (`9e67bcf38`): after a successful keyboard Flashback,
+  retirement and exit from the Results replay, before Continue. The last screenshot was saved
+  at 20:34:02.175 UTC, about 3.9 s before the loss, with no pending screenshot request in the log.
+  Windows System and Application had no entries between 20:32:06 and 20:34:41 UTC.
+
+Both reports have `lost_backends=Vulkan`, reason `Unknown`, the wgpu 29.0.4 `wgpu_core.rs:2253`
+mapping panic and exit 30. In the second log the first loss message precedes both the swap-chain
+validation error and the panic on Compute Task Pool (4). The mapping site does not identify the
+original GPU failure. The two traces do not establish a shared trigger or implicate Flashback.
+
+**Validation control.** `rewind-validation-9e67bcf38-20261218-223731/window.log` confirmed
+`VK_LAYER_KHRONOS_validation` (Vulkan SDK 1.4.363.1, `WGPU_DEBUG=1 WGPU_VALIDATION=1`).
+There were 16 `VUID-VkPresentInfoKHR-pImageIndices-01430` errors (presenting an image still
+in `VK_IMAGE_LAYOUT_UNDEFINED`) and 20 `VUID-vkAcquireNextImageKHR-semaphore-01286` errors
+(reusing a signalled semaphore). Each of the six screen attachments hit its first error before
+the first timed screenshot. In Main, Menu and Race they were all before warm-up Done.
+Separately, the loader reported a missing Epic overlay manifest. The test timed out in Instant
+Replay awaiting a jump; no loss occurred. A validation error is a failure even when the game
+remains playable.
+
+**Code path.** Bevy 0.19.1 `OutputColorAttachment::get_attachment` marks a target as needing
+presentation before a render pass actually consumes it. If the blit pipeline is not ready,
+`bevy_core_pipeline/src/upscaling/node.rs` used to create the fallback pass only on Apple.
+The existing no-camera clear in `schedule.rs` excludes windows targeted by a camera.
+Screenshots redirect the camera to an intermediate texture: the copy-back pass in
+`bevy_render/src/view/window/screenshot.rs` can independently miss its pipeline. In both paths,
+consume the attachment with its existing load/store operations even if no draw can be encoded.
+This lets wgpu wait on the acquire semaphore and transition the surface for presentation.
+
+**DX12 control.** `dxc-first-instance-20261218-224737/gpu-device-lost.txt` and `window.log`:
+same circuits and renderer build, DX12/DXC with `WGPU_VALIDATION_INDIRECT_CALL=1`. Both races
+returned to the menu. Main then lost the device during Plain warm-up, `DXGI_ERROR_DEVICE_HUNG`
+(`0x887A0006`), exit 30. DRED: 51 of 72 lists unfinished; `main_opaque_pass_3d` completed
+9/156, first incomplete operation `ExecuteIndirect`. Device state `page_fault` but no fault
+address. This locates work in flight, not necessarily the failing operation.
+
+**Window retest, 19 December.** Release `c13a9e2a2432`, Vulkan SDK 1.4.363.1, evidence under
+`local/integration/raceday-58e303cf9/render-c13a9e2a2-20261219-014317/`. The same eight screen
+attachments in `vk-nav` went from 12 invalid presents and 13 signalled acquire semaphores
+(`../vk-nav-before-20261218-225218/`) to zero of either. The layer was active. Navigation
+completed, including restored focus; `vk-nav/before-after.png` shows all four pages. Both
+`keys` and `vk` reached the first retirement board and exited its Full Replay with the
+layer active. Neither reported a validation error or a device loss through that point.
+Both timed out waiting for focus to move from Replay to Continue. These were incomplete
+traversals. `finish` completed two races without the layer. The earlier losses are still
+unexplained; this comparison tests presentation during warm-up, not long-run stability.
+
+**Acquisition waits, 19 December.** In `render-c13a9e2a2-20261219-091428/keys` the
+focus acknowledgement took 747 ms. At 07:16:37 UTC, after focus returned but before
+Continue, wgpu reported `Unexpected`, then surface `Validation` and exit 30. In
+`render-c13a9e2a2-20261219-091830/keys` the same keyboard jump (1190 → 571), retirement
+and 253-frame Full Replay returned to the garage. Continue was focused in 642 ms and
+accepted in 165 ms. The second race reached its retirement board before the same failure
+at 07:24:09 UTC. Neither run logged a Khronos validation error.
+
+`wgpu-core/src/present.rs` gives acquisition 1000 ms. In wgpu-hal 29.0.4
+`vulkan/swapchain/native.rs`, the wait for the previous submission returned `Ok(false)`
+on timeout, but its caller ignored the boolean and reused the semaphore. Independently,
+after a successful `vkAcquireNextImageKHR`, `vkWaitForFences` could return `VK_TIMEOUT`.
+The generic error conversion maps that to `DeviceError::Unexpected`, which wgpu-core
+reports as device loss. This is distinct from a driver reporting `VK_ERROR_DEVICE_LOST`.
+The earlier logs lack the raw result and cannot identify which operation failed.
+
+On the first timeout, leave the slot unused. On the second, return a surface timeout
+and keep the acquired image and its semaphore slot. The next frame waits on the same
+fence before resetting it and passing that image to the renderer. A second acquire
+would lose the first image and reuse a semaphore that has not been consumed. The
+`Vulkan acquire fence timed out` and `ready for retained image` messages distinguish
+this path from an ordinary timeout inside `vkAcquireNextImageKHR`.
+
+**Controlled timeout [V], not a diagnosis of the earlier losses.** A process-local
+test layer returned `VK_TIMEOUT` twice on the same image fence after acquisition 12,
+then once on the pre-acquire timeline wait after acquisition 17. It did not stall the
+driver. `wsi-aba516623-20261219-104408/before` on `58e303cf9` reported the same
+`Unexpected` loss, exit 30, on the **first** timeout. `after` on `aba516623` completed
+navigation, but the checker lacked wgpu-hal log evidence. With
+`RUST_LOG=info,wgpu_hal::vulkan::instance=debug,wgpu_hal::vulkan::swapchain::native=info`,
+`render-aba516623-20261219-110454/vk-timeout/window.log` confirms two timeouts for
+image 0, the same fence becoming ready with the acquisition count still at 12 and a
+third timeout before reuse. Bevy logged three surface `Timeout` errors. There was no
+device loss or validation error. Eight screen attachments, eleven screenshots and
+restored Main focus passed with the Khronos layer active. The synthetic events
+demonstrate the mapping and recovery path, not how often either wait expires in play.
+
 ### What a reset would need (11 December 2026)
 
 This is a source survey of the vendored Bevy 0.19.1 (`third_party/bevy_render`, `bevy_pbr`,

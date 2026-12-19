@@ -660,7 +660,7 @@ fn spawn(
         .iter()
         .map(|m| {
             materials.add(Fe3dMaterial {
-                backdrop: false,
+                sort_bias: 0.,
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
                 pattern: texture(&m.pattern),

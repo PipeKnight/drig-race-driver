@@ -376,6 +376,25 @@ impl<'w, 's> RenderContext<'w, 's> {
         self.state.command_encoder()
     }
 
+    /// DRIG: end a heavy section of the shared view between passes. Keep the
+    /// encoder unfinished, in submission order, so `ViewEncoder::end` can
+    /// schedule its backend encoding alongside the rest of the view. No-op
+    /// outside a shared view or without parallel finish.
+    pub fn split_view_encoder(&mut self) -> bool {
+        if !parallel_finish_enabled() {
+            return false;
+        }
+        self.ensure_device();
+        if self.state.0.borrowed
+            && let Some(view) = &self.view_encoder
+            && let Some(encoder) = self.state.0.command_encoder.take()
+        {
+            view.lock().items.push(PendingItem::Encoder(encoder));
+            return true;
+        }
+        false
+    }
+
     /// Begins a tracked render pass with the given descriptor.
     pub fn begin_tracked_render_pass<'a>(
         &'a mut self,

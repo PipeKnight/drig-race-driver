@@ -132,10 +132,36 @@ pub(crate) struct Progress {
     pub total_m: f64,
     /// Accepted laps from attempts that reached the race-history boundary.
     pub total_laps: u64,
+    /// Fastest speed (m/s) on a timeline that reached post-race.
+    pub top_speed_mps: f64,
+    pub lap_bests: LapBests,
     /// Metres driven per car (the car stem).
     pub car_m: BTreeMap<String, f64>,
     pub rolls: u32,
     pub event: Option<EventRounds>,
+}
+
+/// Seconds for a specific course, direction and vehicle, independent of the
+/// number of laps requested. The legacy solo trial file has a different key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LapBests(BTreeMap<String, f64>);
+
+impl LapBests {
+    fn key(route: &str, side: u8, car: &str) -> String {
+        format!("{route}:{side}:{car}").to_ascii_lowercase()
+    }
+
+    pub(crate) fn get(&self, route: &str, side: u8, car: &str) -> Option<f64> {
+        self.0.get(&Self::key(route, side, car)).copied()
+    }
+
+    fn record(&mut self, route: &str, side: u8, car: &str, seconds: f64) {
+        if seconds.is_finite() && seconds > 0. {
+            self.0.entry(Self::key(route, side, car))
+                .and_modify(|best| *best = best.min(seconds))
+                .or_insert(seconds);
+        }
+    }
 }
 
 /// The rounds of the current career event so far.
@@ -185,6 +211,8 @@ impl Progress {
             "version": 1,
             "total_m": self.total_m,
             "total_laps": self.total_laps,
+            "top_speed_mps": self.top_speed_mps,
+            "lap_bests": self.lap_bests.0,
             "car_m": self.car_m,
             "rolls": self.rolls,
             "event": self.event.as_ref().map(|e| json!({
@@ -204,6 +232,13 @@ impl Progress {
         Self {
             total_m: f(&v["total_m"]),
             total_laps: v["total_laps"].as_u64().unwrap_or_default(),
+            top_speed_mps: f(&v["top_speed_mps"]),
+            lap_bests: LapBests(v["lap_bests"].as_object().into_iter().flatten()
+                .filter_map(|(key, value)| {
+                    let seconds = f(value);
+                    (seconds > 0.).then(|| (key.clone(), seconds))
+                })
+                .collect()),
             car_m: v["car_m"]
                 .as_object()
                 .map(|cars| cars.iter().map(|(k, m)| (k.clone(), f(m))).collect())
@@ -716,16 +751,29 @@ impl RaceAchievements {
 
     /// Mirrors the profile-history update on post-race entry. Pausing and
     /// restarting the live attempt do not pass through this boundary.
-    pub(crate) fn record_accepted_laps(&mut self, driving: &crate::Driving, trial: &crate::time_trial::Trial) {
+    pub(crate) fn record_history(&mut self, driving: &crate::Driving, trial: &crate::time_trial::Trial) {
         if self.history_segment == Some(driving.segment) || !tracked_player(driving) {
             return;
         }
         self.history_segment = Some(driving.segment);
         let laps = trial.state.completed_laps() as u64;
-        if laps == 0 {
+        // Unlike distance, do not persist a transient peak during the race:
+        // the player can still rewind or discard this attempt.
+        let speed = f64::from(self.tracker.stats().top_speed);
+        if self.last.is_some_and(|(segment, _)| segment == driving.segment)
+            && speed.is_finite() && speed > self.progress.top_speed_mps
+        {
+            self.progress.top_speed_mps = speed;
+        } else if laps == 0 {
             return;
         }
         self.progress.total_laps = self.progress.total_laps.saturating_add(laps);
+        if let Some(seconds) = trial.state.best_completed_lap() {
+            let route = driving.runtime.route();
+            self.progress.lap_bests.record(
+                route.path(), route.subroute(), driving.runtime.car().stem(), seconds,
+            );
+        }
         self.save_progress(crate::settings::data_dir());
         log_line!(
             "drive_race_history version=1 segment={} accepted_laps={laps} total_laps={} saved={}",
@@ -1540,10 +1588,31 @@ mod tests {
     }
 
     #[test]
+    fn personal_bests_separate_layout_direction_and_car_and_ignore_bad_times() {
+        let mut p = Progress::from_json(&json!({
+            "version": 1,
+            "lap_bests": {"a:0:x": -1, "b:0:y": null, "c:0:z": "unknown"}
+        }));
+        assert!(p.lap_bests.0.is_empty());
+        p.lap_bests.record("a", 0, "x", f64::NAN);
+        p.lap_bests.record("a", 0, "x", 94.);
+        p.lap_bests.record("a", 0, "X", 93.5);
+        p.lap_bests.record("a", 0, "x", 95.);
+        p.lap_bests.record("a", 1, "x", 101.);
+        p.lap_bests.record("b", 0, "x", 62.);
+        let bests = Progress::from_json(&p.to_json()).lap_bests;
+        assert_eq!(bests.get("a", 0, "x"), Some(93.5));
+        assert_eq!(bests.get("a", 1, "x"), Some(101.));
+        assert_eq!(bests.get("b", 0, "x"), Some(62.));
+        assert_eq!(bests.get("a", 0, "y"), None);
+    }
+
+    #[test]
     fn progress_survives_a_save() {
         let mut p = Progress {
             total_m: 1234.5,
             total_laps: 41,
+            top_speed_mps: 60.25,
             rolls: 7,
             ..Progress::default()
         };

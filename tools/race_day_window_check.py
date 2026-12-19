@@ -6,12 +6,14 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/history-01 --history
 
 The default changes an assist, retires, watches a replay and launches a
-different series with the menu keys. --finish selects Race Day on Main,
-then uses the scripted menu and AI driver to finish a lap. --history also
+different series with the menu keys. --finish drives the first race to
+completion with the AI, exits the replay and changes series with the same
+menu keys. --history uses automated menu entry after Main and also
 checks the saved lap count across Pause Restart, retirement, Results Restart
 and a two-lap finish. The settings and captures live in a new directory.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
+With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
 """
 import argparse
 from array import array
@@ -45,9 +47,29 @@ def image_detail(path):
     width, height, rows = png_rgb(path)
     colors = {tuple(c >> 3 for c in row[x:x + 3])
               for row in rows[height // 4:3 * height // 4:8] for x in range(0, width * 3, 24)}
+    if path.stem in ("main", "main-return", "selection") or path.stem.endswith("-returned"):
+        # A visible 2D panel can hide a missing garage. Sample both outer
+        # margins, away from the panel and the letterbox bars at 1280x720.
+        for side, start in (("left", 0), ("right", (7 * width // 8) * 3)):
+            margin = {tuple(row[x:x + 3])
+                      for row in rows[height // 4:3 * height // 4:8]
+                      for x in range(start, start + (width // 8) * 3, 24)}
+            if len(margin) < 16:
+                raise ValueError(f"{path.name}: flat {side} garage background ({len(margin)} colours)")
     if len(colors) < 16:
         raise ValueError(f"{path.name}: only {len(colors)} centre colour bins")
     return len(colors)
+
+
+def check_opening(path):
+    """A covered Main must still show the bottom-right loading row."""
+    width, height, rows = png_rgb(path)
+    if any(max(row) > 24 for row in rows[height // 4:3 * height // 4:8]):
+        return  # warm-up already finished
+    bright = sum(min(row[x:x + 3]) > 90 for row in rows[-100:]
+                 for x in range((width - 300) * 3, width * 3, 3))
+    if bright < 64:
+        raise ValueError(f"{path.name}: no loading row on covered Main")
 
 
 def check_audio(path):
@@ -82,6 +104,7 @@ def read_log(pipe, log, events):
                                  "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
                                  "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
                                  "window_shot at_s="))
+                    or "pause_input screen=" in line
                     or "Screenshot saved to " in line or FAILURE.search(line)):
                 file.flush()
                 events.put(line)
@@ -89,7 +112,6 @@ def read_log(pipe, log, events):
 
 
 def exercise(process, events, out, args):
-    finish = args.finish or args.history
     deadline = time.monotonic() + args.timeout
     hwnd = None
     history = []
@@ -114,6 +136,10 @@ def exercise(process, events, out, args):
                 # Let the app close its log and write its recovery report.
                 process.wait(timeout=20)
                 raise RuntimeError(f"Device lost (exit {process.returncode}): {line}")
+            # Planned retirements follow the pause command. A wreck or DQ
+            # instead of the requested lap cannot be resolved by waiting.
+            if line.startswith("drive_post_race ") and "stage=results reason=" in line:
+                raise RuntimeError(f"Race ended early while waiting for {pattern}: {line}")
             if FAILURE.search(line):
                 raise RuntimeError(f"Expected {pattern}, got {line!r}")
             history.append(line)
@@ -137,6 +163,33 @@ def exercise(process, events, out, args):
                     raise ctypes.WinError()
                 threading.Event().wait(0.13)  # key hold / release, below the menu repeat delay
 
+    def press_until(key, pattern, action):
+        # Replay still owns its exit frame. The input layer samples the keys
+        # once per frame: a short down/up pair can disappear between frames.
+        target = window()
+        vk, scan = key
+        started = time.monotonic()
+        if not user.PostMessageW(target, 0x100, vk, 1 | (scan << 16)):
+            raise ctypes.WinError()
+        try:
+            expect(pattern, 15)
+        finally:
+            if not user.PostMessageW(target, 0x101, vk, 1 | (scan << 16) | (3 << 30)):
+                raise ctypes.WinError()
+        print(f"Input: {action} after {(time.monotonic() - started) * 1000:.0f} ms", flush=True)
+
+    def pause_press(key, link, confirm=False):
+        screen = fr"Confirm\({link}\)" if confirm else "Main"
+        state = fr"pause_input screen={screen} focus={link} neutral="
+        press_until(key, state + "false$", f"{link} {'popup' if confirm else 'focused'}")
+        # A second Down or Enter needs a separate, sampled release.
+        expect(state + "true$", 15)
+
+    def retire():
+        pause_press(UP, "RetireRace")
+        pause_press(ENTER, "RetireRace", confirm=True)
+        press_until(ENTER, "action=retire-race ", "retirement accepted")
+
     def shot(name, dest):
         expect(r"Screenshot saved to .*[/\\]" + re.escape(name) + "$")
         shutil.copyfile(out / name, out / dest)
@@ -155,37 +208,65 @@ def exercise(process, events, out, args):
         if state.get("total_laps") != expected:
             raise RuntimeError(f"Expected {expected} saved laps, got {state.get('total_laps')}")
 
+    def saved_speed():
+        state = json.loads((out / "achievements/progress.json").read_text(encoding="utf-8"))
+        return state.get("top_speed_mps", 0)
+
+    def saved_best():
+        state = json.loads((out / "achievements/progress.json").read_text(encoding="utf-8"))
+        records = state.get("lap_bests", {})
+        if records.get("tracks/europe/donington/route_0:1:sup") != 23.5:
+            raise RuntimeError("Race overwrote a different direction's PB")
+        return records.get("tracks/europe/donington/route_0:0:sup")
+
     def result_board():
         expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
         expect(r"results_art board rows=12 drift=false drawn=[1-9]\d* screen=Results .*flags=11 teams=11 points=0")
 
+    def results_shot(dest):
+        board = expect(r"^results_shot .*")[0]
+        if not board.endswith(" art=on rows=12 screen=Results"):
+            raise RuntimeError(f"Unexpected results_shot: {board}")
+        shot("window-shot-results.png", dest)
+        image_detail(out / dest)
+
     def restart_attempts():
         saved_laps(7)
         expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
-        tap(BACK)
-        expect("action=open screen=Main")
-        tap(DOWN, DOWN, ENTER, ENTER)
+        press_until(BACK, "action=open screen=Main", "pause opened")
+        pause_press(DOWN, "InstantReplay")
+        pause_press(DOWN, "Restart")
+        pause_press(ENTER, "Restart", confirm=True)
+        press_until(ENTER, "action=restart_darken ", "restart accepted")
         expect("action=restart$")
         expect("segment=1 phase=Go ")
         saved_laps(7)
         expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
-        tap(BACK)
-        expect("action=open screen=Main")
+        press_until(BACK, "action=open screen=Main", "pause opened")
         saved_laps(7)
-        tap(UP, ENTER, ENTER)
-        expect("action=retire-race ")
+        if saved_best() is not None or saved_speed() != 0:
+            raise RuntimeError("Uncommitted attempt reached the profile")
+        retire()
         expect("segment=1 accepted_laps=1 total_laps=8 saved=true$")
         result_board()
-        shot("window-shot-results.png", "one-lap-retirement.png")
+        results_shot("one-lap-retirement.png")
         saved_laps(8)
+        retired = saved_best()
+        peak = saved_speed()
+        if not retired or retired <= 0 or not peak > 0:
+            raise RuntimeError("Retirement lost the accepted lap or peak speed")
         tap(LEFT, ENTER, ENTER)
         expect("command=Restart stage=Hidden")
         expect("segment=2 phase=Go ")
         saved_laps(8)
         expect(r"drive_trial_event .*type=lap .*completed=1 target=2$", 240)
         saved_laps(8)
+        if saved_best() != retired or saved_speed() != peak:
+            raise RuntimeError("Restart changed the records before the next finish")
+        return retired, peak
 
     def race(series):
+        finish = args.history or (args.finish and series == "pro_tuned")
         begin = len(history)
         route = "tracks/europe/donington/route_0"
         car = "sup" if series == "pro_tuned" else r"(?!sup )\S+"
@@ -198,48 +279,59 @@ def exercise(process, events, out, args):
         setup = history[begin:]
         if not any(f"drive_replay version=1 route={route} opponents=11 grid_position=12" in l for l in setup):
             raise RuntimeError(f"{series}: expected the player at the back of a full grid")
-        if not finish and not any(l.startswith("drive_assists tcs=25%") for l in setup):
-            raise RuntimeError(f"{series}: changed assist missing in the live race")
+        # Both --finish races use the AI's driving aids, even when the
+        # second one ends by retirement. Check the player's choice at Go.
+        scripted = args.finish or args.history
+        if any(l.startswith("drive_autopilot enabled=true") for l in setup) != scripted:
+            raise RuntimeError(f"{series}: unexpected driver")
+        tcs = "on" if scripted else "25%"
+        if not any(l.startswith(f"drive_assists tcs={tcs},") for l in setup):
+            raise RuntimeError(f"{series}: expected live TCS {tcs}")
+        if not args.history:
+            profile = (out / "event-menu.ini").read_text(encoding="utf-8")
+            if not re.search(r"(?m)^tcs=25%(?:\s|$)", profile):
+                raise RuntimeError(f"{series}: changed assist missing in the event profile")
         lights = int(expect(r"phase=Lights tick=(\d+)", 180)[1])
         go = int(expect(r"phase=Go tick=(\d+)")[1])
         if go <= lights:
             raise RuntimeError("Start lights did not hold the grid")
         shot("window-shot-tick-700.png", f"{series}-race.png")
+        # A late readback can otherwise lead to a misleading timeout on a
+        # later input, long after the race has already failed to draw.
+        image_detail(out / f"{series}-race.png")
         if finish:
             if args.history:
-                restart_attempts()
+                retired, peak = restart_attempts()
             expect(fr"drive_trial_event .*type=lap .*completed={laps} target={laps}$", 360)
-            expect(fr"drive_trial_event .*type=finish .*laps={laps} ")
+            finished = expect(fr"drive_trial_event .*type=finish .*laps={laps} .*best_lap=([0-9.]+) ")
             expect("stage=stats$")
             if args.history:
                 expect("segment=2 accepted_laps=2 total_laps=10 saved=true$")
                 saved_laps(10)
-            tap(ENTER)
-            expect("stage=finish_replay$")
+                expected_pb = min(retired, float(finished[1]))
+                if saved_speed() < peak:
+                    raise RuntimeError("Finish lost the earlier peak speed")
+                if abs(saved_best() - expected_pb) > 1e-8:
+                    raise RuntimeError(f"Expected best accepted lap {expected_pb}, got {saved_best()}")
+            press_until(ENTER, "stage=finish_replay$", "finish replay opened")
             expect("event=finish_replay_ready$")
-            tap(BACK)
-            expect("event=exit origin=Results")
+            press_until(BACK, "event=exit origin=Results", "finish replay closed")
         else:
-            tap(BACK)
-            expect("action=open screen=Main")
-            tap(UP, ENTER, ENTER)
-            expect("action=retire-race ")
+            press_until(BACK, "action=open screen=Main", "pause opened")
+            retire()
         result_board()
+        if not args.history:
+            results_shot(f"{series}-results.png")
         if not finish:
-            expect("results_shot .*art=on rows=12 screen=Results")
-            shot("window-shot-results.png", f"{series}-results.png")
             if any("stage=stats" in l or "stage=finish_replay" in l for l in history[begin:]):
                 raise RuntimeError("Retirement entered finish presentation")
             if series == "pro_tuned":
-                tap(RIGHT, ENTER)
-                expect(r"command=Replay\(Full\) stage=Results")
+                press_until(RIGHT, r"items=\[Continue, Replay, Restart\] focus=1 art=true$", "Replay focused")
+                press_until(ENTER, r"command=Replay\(Full\) stage=Results", "Replay accepted")
                 expect(r"event=start kind=Full origin=Results .* frames=[1-9]\d* ")
-                tap(BACK)
-                expect("event=exit origin=Results")
-                tap(LEFT)
-                expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
-        tap(ENTER)
-        expect("command=Continue stage=Results")
+                press_until(BACK, "event=exit origin=Results", "replay closed")
+                press_until(LEFT, r"items=\[Continue, Replay, Restart\] focus=0 art=true$", "Continue focused")
+        press_until(ENTER, "command=Continue stage=Results", "Continue accepted")
         expect("event=exit screen=Race code=21")
         expect("event=attach screen=Loading")
         expect("raceday_garage event=ready")
@@ -251,7 +343,7 @@ def exercise(process, events, out, args):
             saved_laps(10)
             if sum(l.startswith("drive_race_history ") for l in history) != 2:
                 raise RuntimeError("Unexpected history write count")
-        if not finish:
+        if not args.history:
             garage_shot(f"{series}-returned.png")
         return go - lights
 
@@ -265,10 +357,12 @@ def exercise(process, events, out, args):
     expect("raceday_garage event=ready")
     expect("event=attach screen=Menu")
     window()
-    if not finish:
+    if not args.history:
         garage_shot("selection.png")
         tap(ENTER)
         expect("event=page page=Options")
+        if args.navigation:
+            garage_shot("options.png")
         tap(BACK)
         expect("event=page page=Selection")
         if not args.navigation:
@@ -283,13 +377,13 @@ def exercise(process, events, out, args):
         if not args.navigation:
             tap(DOWN, DOWN, ENTER)
     holds = [] if args.navigation else [race("pro_tuned")]
-    if not finish and not args.navigation:
+    if not args.history and not args.navigation:
         # Continue wraps to Discipline; Pro Muscle follows Pro Tuned.
         tap(DOWN, RIGHT, ENTER)
         expect("event=page page=Options")
         tap(ENTER)
         holds.append(race("pro_muscle"))
-    if not finish:
+    if not args.history:
         tap(BACK)
         expect("event=back_to_main_menu")
     expect("event=attach screen=Career")
@@ -310,12 +404,24 @@ def exercise(process, events, out, args):
     return holds
 
 
+def check_renderer(text):
+    if FAILURE.search(text) or text.count("event=open window=one") != 1:
+        raise RuntimeError("Unexpected renderer or host state")
+    if error := re.search(r"ERROR wgpu_hal::vulkan::instance: VALIDATION .*", text):
+        raise RuntimeError(f"Vulkan validation failed: {error[0]}")
+    if os.environ.get("WGPU_VALIDATION") == "1" and "backend: Vulkan" in text:
+        if 'Insert instance layer "VK_LAYER_KHRONOS_validation"' not in text:
+            raise RuntimeError("Vulkan validation not confirmed; check VK_LAYER_PATH and VK_LOADER_DEBUG=layer")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("out", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--navigation", action="store_true", help="return to Main without launching a race")
+    mode.add_argument("--first-visit", action="store_true",
+                      help="navigate without a saved event and check the initial selection")
     mode.add_argument("--finish", action="store_true")
     mode.add_argument("--history", action="store_true")
     parser.add_argument("--check-audio", action="store_true",
@@ -325,6 +431,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=720)
     parser.add_argument("--sha256")
     args = parser.parse_args()
+    args.navigation |= args.first_visit
     if args.navigation and args.check_audio:
         parser.error("--check-audio requires a race")
     out = args.out.resolve()
@@ -334,23 +441,39 @@ def main():
         parser.error("Unexpected executable SHA-256")
     out.mkdir(parents=True)
     if args.history:
+        # A legacy solo result on the same circuit belongs to another
+        # car and ruleset. It must neither win the PB nor be overwritten.
+        legacy = out / "playtest/time-trial-records.tsv"
+        legacy.parent.mkdir()
+        solo = (b"GRID_TRIAL_BESTS\t1\tlac\tdonington-route0\tassisted-auto\trules1\n"
+                b"2\tdeformation\t60000000000\t125000000000\tcontrol\n")
+        legacy.write_bytes(solo)
         (out / "achievements").mkdir()
         (out / "achievements/progress.json").write_text(
-            '{"version":1,"total_m":142.5,"total_laps":7}', encoding="ascii")
+            json.dumps({"version": 1, "total_m": 142.5, "total_laps": 7,
+                        "lap_bests": {"tracks/europe/donington/route_0:1:sup": 23.5}}),
+            encoding="ascii")
     (out / "settings.ini").write_text(
+        "[update]\ncheck = off\n" if args.first_visit else
         "[event]\ntype = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n"
         f"laps = {2 if args.history else 1}\ndifficulty = normal\ngrid = back\n[update]\ncheck = off\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GRID_")}
+    if not args.navigation:
+        env["RUST_LOG"] = ",".join(filter(None, (env.get("RUST_LOG"), "grid_app::pause_menu=trace")))
+    if env.get("WGPU_VALIDATION") == "1":
+        env.setdefault("WGPU_DEBUG", "1")
+        env.setdefault("VK_LOADER_DEBUG", "layer")
     env.update(GRID_WINDOW_SHOTS="0.6,5,9,16,30,60,100,150,200",
                GRID_WINDOW_SHOT_TICKS="300,700", GRID_SERIES_SEED="17")
     if args.check_audio:
         env["GRID_AUDIO_RECORD"] = str(out)
-    if args.finish or args.history:
-        env.update(GRID_MENU_AUTO="30000", GRID_MENU_AUTO_RACES="1", GRID_AUTOPILOT="1")
+    if args.finish:
+        env.update(GRID_MENU_DRIVE_TICKS="30000", GRID_AUTOPILOT="1")
     if args.history:
-        env["GRID_ACHIEVEMENTS_CHECK"] = "1"
-    if not args.finish:
-        env["GRID_RESULTS_SHOT"] = "1.5"
+        env.update(GRID_MENU_AUTO="30000", GRID_MENU_AUTO_RACES="1", GRID_AUTOPILOT="1",
+                   GRID_ACHIEVEMENTS_CHECK="1")
+    # Stats and Results share a renderer; capture only the visible table.
+    env.update(GRID_RESULTS_SHOT="1.5", GRID_RESULTS_SHOT_SCREEN="results")
     events = queue.Queue()
     log = out / "window.log"
     print(f"Race Day: sha256={digest} log={log}", flush=True)
@@ -367,25 +490,37 @@ def main():
                 process.wait(timeout=10)
             reader.join(timeout=10)
     text = log.read_text(encoding="utf-8")
-    if FAILURE.search(text) or text.count("event=open window=one") != 1:
-        raise RuntimeError("Unexpected renderer or host state")
+    if args.history and legacy.read_bytes() != solo:
+        raise RuntimeError("Race replaced the separate solo trial file")
+    check_renderer(text)
     if ("drive_autopilot enabled=true" in text) != (args.finish or args.history):
         raise RuntimeError("Unexpected driving mode")
     images = ["main.png", "main-return.png"]
     if args.navigation:
+        if args.first_visit:
+            expected = "event=selection type=pro_tuned route=tracks/japan/okutama/route_0 car=sup "
+            first = next((line for line in text.splitlines() if "drive_event_menu " in line
+                          and "event=selection " in line), "")
+            if expected not in first or "event=open types=pro_tuned:" not in text:
+                raise RuntimeError(f"Unexpected first event: {first}")
+            preview = next((line for line in text.splitlines() if line.startswith("raceday_preview ")), "")
+            if not re.fullmatch(r"raceday_preview route=okutama_0 meshes=[1-9]\d* "
+                                r"picture=car_free_race_sup_00 loaded=true", preview):
+                raise RuntimeError(f"Unexpected first card: {preview}")
+        if not args.observe_focus:
+            check_opening(out / "main-opening.png")
         if "event=build screen=Race" in text:
             raise RuntimeError("Unexpected race build while navigating")
-        detail = {name: image_detail(out / name) for name in images + ["selection.png"]}
+        detail = {name: image_detail(out / name) for name in images + ["selection.png", "options.png"]}
         print(f"PASS: Main -> Race Day -> Options -> Race Day -> Main; one window, colour bins={detail}")
         return
     images.append("pro_tuned-race.png")
     if args.history:
         images.append("one-lap-retirement.png")
         description = "both restarts + saved laps 7 -> 7 -> 8 -> 8 -> 10"
-    elif args.finish:
-        description = "AI finish + replay"
     else:
-        description = "two series, retire + replay"
+        description = ("AI finish + replay, second series + retire" if args.finish
+                       else "two series, retire + replay")
         images += ["selection.png", "pro_muscle-race.png"]
         images += [f"{s}-{p}.png" for s in ("pro_tuned", "pro_muscle") for p in ("results", "returned")]
     detail = {name: image_detail(out / name) for name in images}

@@ -506,9 +506,9 @@ pub fn values(m: &osd::Material) -> Option<Values> {
 /// One front-end material instance.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Fe3dMaterial {
-    /// Composited backdrop on a dedicated FE art camera. Other FE meshes
-    /// keep the regular geometry-based transparent order.
-    pub(crate) backdrop: bool,
+    /// The front end blends without depth testing. Keep geometry sorting
+    /// except for explicit background and foreground layers of a panel.
+    pub(crate) sort_bias: f32,
     /// TR1, the reflection cube.
     #[texture(0, dimension = "cube")]
     #[sampler(1)]
@@ -542,7 +542,7 @@ impl Material for Fe3dMaterial {
         AlphaMode::Blend
     }
     fn depth_bias(&self) -> f32 {
-        if self.backdrop { f32::NEG_INFINITY } else { 0. }
+        self.sort_bias
     }
     fn enable_prepass() -> bool {
         false

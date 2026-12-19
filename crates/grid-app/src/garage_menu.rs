@@ -183,6 +183,8 @@ struct Text {
 }
 
 enum CardPiece {
+    PersonalBest(osd::TextLayout, [f32; 6]),
+    WorldRecord,
     CarImage,
     RouteGrid,
     Route(String),
@@ -191,6 +193,7 @@ enum CardPiece {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RaceDayPreview {
     pub(crate) picture: String,
+    pub(crate) personal_best: String,
     pub(crate) route: Option<String>,
 }
 
@@ -623,7 +626,10 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
                 translations,
                 race_row,
                 card: match preview {
+                    Some(PreviewPiece::PersonalBest) => node.text.clone()
+                        .map(|layout| CardPiece::PersonalBest(layout, node.bounds)),
                     Some(PreviewPiece::CarImage) => Some(CardPiece::CarImage),
+                    Some(PreviewPiece::WorldRecord) => Some(CardPiece::WorldRecord),
                     Some(PreviewPiece::RouteGrid) => Some(CardPiece::RouteGrid),
                     Some(PreviewPiece::Route(key)) => Some(CardPiece::Route(key.to_ascii_lowercase())),
                     _ => None,
@@ -714,6 +720,7 @@ struct Label {
     material_focus: Option<FocusCue>,
     translations: Vec<(usize, Mat4)>,
     race_row: Option<RowPiece>,
+    best_layout: Option<(osd::TextLayout, [f32; 6])>,
     last_text: String,
     car_picture: bool,
 }
@@ -818,7 +825,12 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
-                backdrop: false,
+                // The card's text is a foreground layer. Centre depth varies
+                // with the camera angle and can put the opaque map over it.
+                sort_bias: match &text.card {
+                    Some(CardPiece::PersonalBest(..) | CardPiece::WorldRecord) => f32::INFINITY,
+                    _ => 0.,
+                },
                 reflection: reflection.clone(),
                 dirt: texture("TDirt1"),
                 pattern: texture("TPattern"),
@@ -826,7 +838,8 @@ pub(crate) fn install(
                 values: fe3d::values(material).expect("known front-end family"),
                 constants: screen.lights.constants(None, None, 0.),
             };
-            let label = Label {
+            let mut label = Label {
+                best_layout: None,
                 screen: screen.id,
                 shape: text.shape,
                 button: text.button,
@@ -839,6 +852,9 @@ pub(crate) fn install(
                 car_picture: matches!(text.card, Some(CardPiece::CarImage)),
             };
             match text.card {
+                Some(CardPiece::PersonalBest(layout, bounds)) => {
+                    label.best_layout = Some((layout, bounds));
+                }
                 Some(CardPiece::Route(key)) => {
                     preview_bank.add_route(key, label, text.mesh, render_material);
                     continue;
@@ -1013,6 +1029,8 @@ fn draw(
             frame
         });
         let mut material = materials.get_mut(&material.0);
+        let mut dynamic_text = label.best_layout.as_ref().zip(menu.preview.as_ref())
+            .map(|((layout, bounds), preview)| (layout, &preview.personal_best, bounds));
         if let Some((piece, row)) = row {
             let motion = &menu.motions[piece.motion];
             let default = motion.animation.default_frame;
@@ -1040,12 +1058,19 @@ fn draw(
                 }
                 if let Some((layout, value)) = &piece.text {
                     let text = if *value { &row.value } else { &row.header };
-                    if label.last_text != *text {
-                        let glyphs = osd_scene::text_mesh(&menu.fonts[&layout.font], text, layout, &piece.bounds);
-                        mesh.0 = meshes.add(fe3d::mesh(&glyphs, &piece.bounds, material.values.a.y as u32));
-                        label.last_text.clone_from(text);
-                    }
+                    dynamic_text = Some((layout, text, &piece.bounds));
                 }
+            }
+        }
+        if let Some((layout, text, bounds)) = dynamic_text
+            && label.last_text != *text
+            && let Some(material) = material.as_deref()
+        {
+            let glyphs = osd_scene::text_mesh(&menu.fonts[&layout.font], text, layout, bounds);
+            mesh.0 = meshes.add(fe3d::mesh(&glyphs, bounds, material.values.a.y as u32));
+            label.last_text.clone_from(text);
+            if label.best_layout.is_some() {
+                log_line!("raceday_personal_best text={text:?}");
             }
         }
         let world = screen.mount * Mat4::from_translation(page_offset) * shape;
@@ -1127,6 +1152,17 @@ mod tests {
                         .is_some_and(|piece| piece.item == *item && piece.text.is_none())), "{id}: {item}");
                 }
                 if id == RACE_DAY_SELECT {
+                    for personal in [true, false] {
+                        let record = screen.texts.iter().filter(|piece| match &piece.card {
+                            Some(CardPiece::PersonalBest(..)) => personal,
+                            Some(CardPiece::WorldRecord) => !personal,
+                            _ => false,
+                        }).collect::<Vec<_>>();
+                        assert_eq!(record.len(), 1, "room {room}: personal={personal}");
+                        // drawable() substitutes a three-vertex degenerate
+                        // triangle for an empty glyph run.
+                        assert!(record[0].mesh.count_vertices() > 3, "room {room}: empty record");
+                    }
                     let ramp_routes: HashSet<_> = screen.texts.iter().filter_map(|piece| {
                         let Some(CardPiece::Route(route)) = &piece.card else { return None };
                         (fe3d::family(&prepared.materials[piece.material].effect) == Some(fe3d::RAMP))

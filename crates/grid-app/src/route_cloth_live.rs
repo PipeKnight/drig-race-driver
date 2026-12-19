@@ -276,7 +276,6 @@ struct Live {
     last_tick: u64,
     scene_step: u64,
     first_frame: bool,
-    cached_only: bool,
     published: bool,
     actors: Vec<Actor>,
     scratch: Scratch,
@@ -308,7 +307,6 @@ impl Live {
             last_tick: 0,
             scene_step: 0,
             first_frame: true,
-            cached_only: false,
             published: false,
             actors: actors
                 .iter()
@@ -345,7 +343,6 @@ impl Live {
         self.segment = drive.segment;
         self.last_tick = 0;
         self.scene_step = 0;
-        self.cached_only = false;
         self.published = false;
         self.clock = Clock::new(View {
             focus: drive.focus,
@@ -359,19 +356,8 @@ impl Live {
         true
     }
 
-    fn cache_for_segment(&mut self, prepared: &Prepared, drive: Drive, reason: &str) {
-        if !self.cached_only {
-            self.cached_only = true;
-            self.rewind_to_rest(prepared);
-            println!(
-                "cloth_live event=cached segment={} tick={} reason={reason} until=restart",
-                drive.segment, drive.tick
-            );
-        }
-    }
-
     fn step(&mut self, prepared: &Prepared, delta: f64) -> Option<(usize, f64)> {
-        if self.cached_only || !delta.is_finite() || delta <= 0. {
+        if !delta.is_finite() || delta <= 0. {
             return None;
         }
         let step = self.clock.advance(delta);
@@ -451,26 +437,20 @@ fn present(world: &mut World) {
         world.resource_scope(|world, mut prepared: Mut<Prepared>| {
             let restarted = drive.is_some_and(|drive| live.sync_segment(&prepared, drive));
             let hold_rest = std::mem::take(&mut live.first_frame) || restarted;
-            if let Some(drive) = drive {
-                if drive.replay || drive.tick < live.last_tick {
-                    // Recorded car replay has no corresponding cloth state.
-                    live.cache_for_segment(&prepared, drive, "replay_or_flashback");
-                }
-                live.last_tick = drive.tick;
-            }
             // The mesh upload reads the last completed group, before this
-            // frame's solve. Keep its positions paired with its own normals.
-            // A pause holds the displayed pose; a reset discards pending work.
-            if !paused || restarted || live.cached_only {
+            // frame's solve. Replay has no historical cloth channel. Hold the
+            // displayed mesh AND the pending solve, just like a pause. Only a
+            // new race segment discards the folds and their velocities.
+            if !paused || restarted {
                 let written = live.flush(&mut prepared, world);
-                if written != 0 && (live.cached_only || restarted || !live.published) {
+                if written != 0 && (restarted || !live.published) {
                     println!(
                         "cloth_live event=publish segment={} tick={tick} scene_step={} actors={written} cached={}",
                         live.segment,
                         live.scene_step,
-                        live.cached_only || restarted
+                        restarted
                     );
-                    live.published = !live.cached_only && !restarted;
+                    live.published = !restarted;
                 }
             }
             if !paused
@@ -485,6 +465,15 @@ fn present(world: &mut World) {
                         .expect("live viewer transform") = *fixed;
                     transform = *fixed;
                 }
+                let current = view(focus, transform);
+                // Flashback can move the car to a different part of the track.
+                // Rebase the visibility test, not the presentation-time wind.
+                if tick < live.last_tick
+                    && let Some(view) = current
+                {
+                    live.clock.publish_view(view);
+                }
+                live.last_tick = tick;
                 let delta = live.fixed_view_delta.unwrap_or(delta);
                 // This view and the elapsed task time feed the next scene update.
                 if !hold_rest && let Some((active, elapsed)) = live.step(&prepared, delta)
@@ -497,7 +486,7 @@ fn present(world: &mut World) {
                         live.segment, live.scene_step,
                     );
                 }
-                if let Some(view) = view(focus, transform) {
+                if let Some(view) = current {
                     live.clock.publish_view(view);
                 }
             }
@@ -508,6 +497,53 @@ fn present(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn instant_replay_holds_the_scene_wind_and_exit_resumes_without_a_restart() {
+        use crate::pause_menu::race_tests::{big_stack, drive_to, race_app_with, tap};
+        use crate::replay::race_tests::{frame, replay, with_replay};
+        use grid_tools::route::DONINGTON;
+
+        big_stack(|| {
+            let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+            let route = Route::new(DONINGTON).unwrap();
+            let mut app = with_replay(
+                race_app_with(DONINGTON, &["lac", "bmw"], 2, false),
+                DONINGTON,
+            );
+            app.init_resource::<Time>().init_resource::<Prepared>();
+            app.world_mut()
+                .spawn((ViewerCamera, Camera::default(), Transform::default()));
+            let dt = 1. / 60.;
+            install(&mut app, Path::new(&root), &route, None, Some(dt));
+            drive_to(&mut app, 150);
+            let state = |app: &App| {
+                let live = app.world().resource::<Live>();
+                (live.segment, live.scene_step, live.clock)
+            };
+            let (segment, step, mut clock) = state(&app);
+            assert!(step > 0);
+            tap(&mut app, KeyCode::Enter);
+            assert!(replay(&app).session.is_some());
+            for _ in 0..15 {
+                frame(&mut app);
+                assert_eq!(state(&app), (segment, step, clock));
+            }
+            tap(&mut app, KeyCode::Escape);
+            assert!(replay(&app).session.is_none());
+            let (resumed, next, mut actual) = state(&app);
+            assert_eq!(resumed, segment);
+            assert!(next > step);
+            for _ in step..next {
+                clock.advance(dt);
+            }
+            assert_eq!(
+                actual.advance(dt).wind_elapsed,
+                clock.advance(dt).wind_elapsed
+            );
+        });
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]

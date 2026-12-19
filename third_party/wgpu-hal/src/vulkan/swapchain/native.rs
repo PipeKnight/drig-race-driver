@@ -296,6 +296,7 @@ impl Surface for NativeSurface {
             device: Arc::clone(&device.shared),
             images,
             fence,
+            pending_image: None,
             config: config.clone(),
             acquire_semaphores,
             next_acquire_index: 0,
@@ -316,6 +317,9 @@ pub(crate) struct NativeSwapchain {
     images: Vec<vk::Image>,
     /// Fence used to wait on the acquired image.
     fence: vk::Fence,
+    /// DRIG patch: a successful acquire whose readiness fence timed out.
+    /// The image, fence and current acquire semaphore still belong together.
+    pending_image: Option<(u32, bool)>,
     config: crate::SurfaceConfiguration,
 
     /// Semaphores used between image acquisition and the first submission
@@ -435,56 +439,48 @@ impl Swapchain for NativeSwapchain {
             .try_lock()
             .expect("Failed to lock a SwapchainSemaphores.");
 
-        // Wait for all commands writing to the previously acquired image to
-        // complete.
-        //
-        // Almost all the steps in the usual acquire-draw-present flow are
-        // asynchronous: they get something started on the presentation engine
-        // or the GPU, but on the CPU, control returns immediately. Without some
-        // sort of intervention, the CPU could crank out frames much faster than
-        // the presentation engine can display them.
-        //
-        // This is the intervention: if any submissions drew on this image, and
-        // thus waited for `locked_swapchain_semaphores.acquire`, wait for all
-        // of them to finish, thus ensuring that it's okay to pass `acquire` to
-        // `vkAcquireNextImageKHR` again.
-        self.device.wait_for_fence(
-            fence,
-            acquire_semaphore_guard.previously_used_submission_index,
-            timeout_ns,
-        )?;
-
-        // will block if no image is available
-        let (index, suboptimal) = match unsafe {
-            profiling::scope!("vkAcquireNextImageKHR");
-            self.functor.acquire_next_image(
-                self.raw,
+        let (index, suboptimal) = if let Some(image) = self.pending_image {
+            image
+        } else {
+            // DRIG patch: the previous submission must have consumed this
+            // semaphore before we can pass it to vkAcquireNextImageKHR again.
+            if !self.device.wait_for_fence(
+                fence,
+                acquire_semaphore_guard.previously_used_submission_index,
                 timeout_ns,
-                acquire_semaphore_guard.acquire,
-                self.fence,
-            )
-        } {
-            // We treat `VK_SUBOPTIMAL_KHR` as `VK_SUCCESS` on Android.
-            // See the comment in `Queue::present`.
-            #[cfg(target_os = "android")]
-            Ok((index, _)) => (index, false),
-            #[cfg(not(target_os = "android"))]
-            Ok(pair) => pair,
-            Err(error) => {
-                return match error {
-                    vk::Result::TIMEOUT => Err(crate::SurfaceError::Timeout),
-                    vk::Result::NOT_READY | vk::Result::ERROR_OUT_OF_DATE_KHR => {
-                        Err(crate::SurfaceError::Outdated)
-                    }
-                    vk::Result::ERROR_SURFACE_LOST_KHR => Err(crate::SurfaceError::Lost),
-                    // We don't use VK_EXT_full_screen_exclusive
-                    // VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
-                    other => Err(map_host_device_oom_and_lost_err(other).into()),
-                };
+            )? {
+                log::warn!("Vulkan acquire timed out waiting for the previous submission");
+                return Err(crate::SurfaceError::Timeout);
+            }
+
+            match unsafe {
+                profiling::scope!("vkAcquireNextImageKHR");
+                self.functor.acquire_next_image(
+                    self.raw,
+                    timeout_ns,
+                    acquire_semaphore_guard.acquire,
+                    self.fence,
+                )
+            } {
+                // Treat VK_SUBOPTIMAL_KHR as VK_SUCCESS on Android (see Queue::present).
+                #[cfg(target_os = "android")]
+                Ok((index, _)) => (index, false),
+                #[cfg(not(target_os = "android"))]
+                Ok(pair) => pair,
+                Err(error) => {
+                    return Err(match error {
+                        vk::Result::TIMEOUT => crate::SurfaceError::Timeout,
+                        vk::Result::NOT_READY | vk::Result::ERROR_OUT_OF_DATE_KHR => {
+                            crate::SurfaceError::Outdated
+                        }
+                        vk::Result::ERROR_SURFACE_LOST_KHR => crate::SurfaceError::Lost,
+                        other => map_host_device_oom_and_lost_err(other).into(),
+                    });
+                }
             }
         };
 
-        // Wait for the image was acquired to be fully ready to be rendered too.
+        // Wait for the acquired image to be ready for rendering.
         //
         // This wait is very important on Windows to avoid bad frame pacing on
         // Windows where the Vulkan driver is using a DXGI swapchain. See
@@ -496,10 +492,21 @@ impl Swapchain for NativeSwapchain {
         // acquire.
         unsafe {
             // The `wait_all` argument must be `true` to avoid crash on some Android devices. See https://github.com/gfx-rs/wgpu/pull/8769
-            self.device
+            match self
+                .device
                 .raw
                 .wait_for_fences(&[self.fence], true, timeout_ns)
-                .map_err(map_host_device_oom_and_lost_err)?;
+            {
+                Ok(()) => {}
+                Err(vk::Result::TIMEOUT) => {
+                    // VK_TIMEOUT is not a device error. The acquire succeeded:
+                    // retry just this wait before resetting the fence.
+                    self.pending_image = Some((index, suboptimal));
+                    log::warn!("Vulkan acquire fence timed out for image {index}; retaining image");
+                    return Err(crate::SurfaceError::Timeout);
+                }
+                Err(other) => return Err(map_host_device_oom_and_lost_err(other).into()),
+            }
 
             self.device
                 .raw
@@ -507,6 +514,9 @@ impl Swapchain for NativeSwapchain {
                 .map_err(map_host_device_oom_and_lost_err)?;
         }
 
+        if self.pending_image.take().is_some() {
+            log::info!("Vulkan acquire fence ready for retained image {index}");
+        }
         drop(acquire_semaphore_guard);
         // We only advance the surface semaphores if we successfully acquired an image, otherwise
         // we should try to re-acquire using the same semaphores.
