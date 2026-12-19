@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1603](F1603.md) | 2026-12-19 | Resume scene wind and track cloth after Instant Replay |
 | [F1602](F1602.md) | 2026-12-18 | Restore independent start signal stages on race gantries |
 | [F1601](F1601.md) | 2026-12-19 | Check near foliage eligibility and respect tree detail in scene LOD |
 | [F1600](F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
