@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1611](log/F1611.md) | 2026-12-19 | Reduce the GPU cost of sampled transparent replay |
 | [F1610](log/F1610.md) | 2026-12-19 | Keep separate leg results and close paired events once |
 | [F1609](log/F1609.md) | 2026-12-19 | Correct nested foliage transforms and test vehicle wake exposure |
 | [F1608](log/F1608.md) | 2026-12-19 | Check projected garage controls and focused row lighting |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1554](log/F1554.md) | 2026-12-16 | Mac opponent twitch and presentation timing (row 290) |
 | [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 | [F1552](log/F1552.md) | 2026-12-17 | Scripted wreck restart exercised live (row 443) |
-| [F1551](log/F1551.md) | 2026-12-17 | Main CI Clippy: cockpit ownership pass |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

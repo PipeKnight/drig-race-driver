@@ -2,7 +2,7 @@
 use bevy::{
     asset::uuid_handle,
     core_pipeline::{
-        core_3d::{AlphaMask3d, Opaque3d, main_opaque_pass_3d, main_transparent_pass_3d},
+        core_3d::{AlphaMask3d, MainTransparentPassInput, Opaque3d, main_opaque_pass_3d, main_transparent_pass_3d},
         prepass::DeferredPrepass,
         schedule::{Core3d, Core3dSystems},
     },
@@ -49,8 +49,55 @@ struct Pipeline {
 
 #[derive(Default)]
 struct State {
-    variants: HashMap<CachedRenderPipelineId, [CachedRenderPipelineId; 2]>,
+    variants: HashMap<CachedRenderPipelineId, ([CachedRenderPipelineId; 2], bool)>,
     targets: Option<Targets>,
+    centre: Option<CentreKey>,
+}
+
+// Only the centre has stock coverage. Its private alpha is an ownership
+// flag, so consumers may use RGB and depth only, after both resolves.
+#[derive(PartialEq, Eq)]
+struct CentreKey {
+    frame: u32,
+    view: Entity,
+    colour: TextureId,
+    depth: TextureId,
+}
+
+impl CentreKey {
+    fn new(world: &World, view: Entity, target: &ViewTarget, depth: &ViewDepthTexture) -> Option<Self> {
+        Some(Self {
+            frame: world.get_resource::<bevy::diagnostic::FrameCount>()?.0,
+            view,
+            colour: target.main_texture().id(),
+            depth: depth.texture.id(),
+        })
+    }
+}
+
+/// Hand the already consumed centre to the later replay exactly once.
+/// The next crowd draw clears both textures before using them again.
+pub(crate) fn take_centre(input: &MainTransparentPassInput) -> Option<(TextureView, TextureView)> {
+    let key = CentreKey::new(input.world, input.view_entity, input.target, input.depth)?;
+    let mut state = input.world.get_resource::<Pipeline>()?.state.lock().ok()?;
+    if state.centre.take()? != key {
+        return None;
+    }
+    let targets = state.targets.as_ref()?;
+    let layer = &targets.layers[0];
+    (targets.extent == input.target.main_texture().size())
+        .then(|| (layer.colour.clone(), layer.depth.clone()))
+}
+
+// Neither the changed attachment alpha nor the owner shader's changed
+// output alpha may feed a subsequent RGB blend.
+pub(crate) fn independent_rgb(blend: Option<BlendState>, owner: bool) -> bool {
+    let Some(blend) = blend else { return true };
+    [blend.color.src_factor, blend.color.dst_factor].into_iter().all(|factor| match factor {
+        BlendFactor::DstAlpha | BlendFactor::OneMinusDstAlpha | BlendFactor::SrcAlphaSaturated => false,
+        BlendFactor::SrcAlpha | BlendFactor::OneMinusSrcAlpha => !owner,
+        _ => true,
+    })
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -417,14 +464,16 @@ fn draw(
     let Ok(mut state) = pipeline.state.lock() else {
         return;
     };
+    state.centre = None;
     let mut variants = [
         bevy::platform::collections::HashMap::default(),
         bevy::platform::collections::HashMap::default(),
     ];
     let mut ready = true;
+    let mut shareable = true;
     for id in ids {
-        let keys = if let Some(keys) = state.variants.get(&id) {
-            *keys
+        let (keys, compatible) = if let Some(entry) = state.variants.get(&id) {
+            *entry
         } else {
             let desc = cache.get_render_pipeline_descriptor(id);
             let (Some(centre), Some(pair)) =
@@ -432,13 +481,18 @@ fn draw(
             else {
                 return;
             };
+            let owner = crowd_role(desc).is_some_and(|(card, standing)| card || standing);
+            let compatible = desc.fragment.as_ref()
+                .and_then(|f| f.targets.first()?.as_ref())
+                .is_some_and(|t| independent_rgb(t.blend, owner));
             let keys = [
                 cache.queue_render_pipeline(centre),
                 cache.queue_render_pipeline(pair),
             ];
-            state.variants.insert(id, keys);
-            keys
+            state.variants.insert(id, (keys, compatible));
+            (keys, compatible)
         };
+        shareable &= compatible;
         for (map, key) in variants.iter_mut().zip(keys) {
             if let (Some(stock), Some(replay)) = (
                 cache.get_render_pipeline(id),
@@ -550,10 +604,28 @@ fn draw(
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }
+    if shareable {
+        state.centre = CentreKey::new(world, view_entity, target, depth);
+    }
     if !pipeline.reported.swap(true, Ordering::Relaxed) {
         println!(
             "crowd_paired_coverage samples=2 independent_depth=true centre_verified_in_shader=true"
         );
+    }
+}
+
+#[test]
+fn private_alpha_must_not_affect_centre_rgb() {
+    assert!(independent_rgb(None, true));
+    assert!(independent_rgb(Some(BlendState::REPLACE), true));
+    assert!(independent_rgb(Some(BlendState::ALPHA_BLENDING), false));
+    assert!(!independent_rgb(Some(BlendState::ALPHA_BLENDING), true));
+    for factor in [BlendFactor::DstAlpha, BlendFactor::OneMinusDstAlpha, BlendFactor::SrcAlphaSaturated] {
+        let mut blend = BlendState::REPLACE;
+        blend.color.src_factor = factor;
+        assert!(!independent_rgb(Some(blend), false));
+        blend.color = BlendComponent { dst_factor: factor, ..BlendComponent::REPLACE };
+        assert!(!independent_rgb(Some(blend), false));
     }
 }
 

@@ -96,6 +96,7 @@ impl Pipelines {
     }
 }
 
+#[derive(Clone)]
 struct Layer {
     colour: TextureView,
     depth: TextureView,
@@ -118,7 +119,7 @@ impl Layer {
 }
 
 struct Targets {
-    reference: Layer,
+    private_reference: Option<Layer>,
     pair: Layer,
     writes: TextureView,
     extent: Extent3d,
@@ -127,7 +128,7 @@ struct Targets {
 impl Targets {
     fn new(device: &RenderDevice, extent: Extent3d) -> Self {
         Self {
-            reference: Layer::new(device, extent, 1, "lamp opaque reference"),
+            private_reference: None,
             // A positive half-pixel viewport translation maps the two native
             // lanes into their texel. Keep the viewport width and height exact.
             pair: Layer::new(device, Extent3d { width: extent.width + 1, height: extent.height + 1, ..extent },
@@ -150,6 +151,8 @@ pub(super) struct Prepared<'a> {
     cutout: &'a BinnedRenderPhase<AlphaMask3d>,
     pipelines: HashMap<RenderPipelineId, &'a RenderPipeline>,
     targets: &'a Targets,
+    reference: Layer,
+    pub(super) shared: bool,
     paint_ranges: Vec<Range<usize>>,
     /// Scissor for the replay: the union of the sampled cover spans' transfer
     /// rectangles. The seed reads the backing only inside its span's rectangle,
@@ -206,6 +209,10 @@ pub(super) fn prepare<'a>(
     collect_bins!(cutout, cutout_draw);
 
     let mut paint_ranges = Vec::new();
+    let mut reuse = super::tuning().reuse_centre;
+    if super::tuning().centre_ab {
+        reuse &= input.world.get_resource::<bevy::diagnostic::FrameCount>().is_some_and(|f| f.0 % 2 == 0);
+    }
     for range in spans.iter().flat_map(|span| match span {
         Span::Stock { ranges, .. } => ranges.as_slice(),
         Span::Cover { .. } => &[],
@@ -222,6 +229,9 @@ pub(super) fn prepare<'a>(
                         })
                 })
             {
+                let fragment = cache.get_render_pipeline_descriptor(item.pipeline).fragment.as_ref()?;
+                reuse &= fragment.targets.first()?.as_ref()
+                    .is_some_and(|target| crate::crowd_pairs::independent_rgb(target.blend, false));
                 ids.insert(item.pipeline);
                 paint_ranges.push(i..i + count);
             }
@@ -272,16 +282,27 @@ pub(super) fn prepare<'a>(
     if state.targets.as_ref().is_none_or(|targets| targets.extent != extent) {
         state.targets = Some(Targets::new(device, extent));
     }
-    let targets = state.targets.as_ref()?;
+    let targets = state.targets.as_mut()?;
+    // The earlier single-sample replay uses the same opaque and cutout
+    // batches and unshifted viewport. Its alpha is private: seed_opaque_backing
+    // compares RGB and depth only. Never share the translated 2x coverage.
+    let centre = if reuse { crate::crowd_pairs::take_centre(input) } else { None };
+    let shared = centre.is_some();
+    let reference = match centre {
+        Some((colour, depth)) => Layer { colour, depth },
+        None => targets.private_reference.get_or_insert_with(|| {
+            Layer::new(device, extent, 1, "lamp opaque reference")
+        }).clone(),
+    };
     let seed_group = device.create_bind_group(
         "lamp opaque backing seed",
         &cache.get_bind_group_layout(&passes.seed_layout),
         &BindGroupEntries::sequential((
-            input.target.main_texture_view(), &samples.depth_source, &targets.reference.colour,
-            &targets.reference.depth, &targets.pair.colour, &targets.pair.depth, &targets.writes,
+            input.target.main_texture_view(), &samples.depth_source, &reference.colour,
+            &reference.depth, &targets.pair.colour, &targets.pair.depth, &targets.writes,
         )),
     );
-    Some(Prepared { opaque, cutout, pipelines, targets, paint_ranges, rect, seed, seed_group, record_writes })
+    Some(Prepared { opaque, cutout, pipelines, targets, reference, shared, paint_ranges, rect, seed, seed_group, record_writes })
 }
 
 impl Prepared<'_> {
@@ -318,7 +339,12 @@ impl Prepared<'_> {
         clear: bool,
         stock: Option<&[Range<usize>]>,
     ) -> Result<(), DrawError> {
-        for (samples, layer) in [(1, &self.targets.reference), (2, &self.targets.pair)] {
+        for (samples, layer) in [(1, &self.reference), (2, &self.targets.pair)] {
+            // Only the initial opaque pass is redundant. Paint is still
+            // applied to both layers at each stock boundary.
+            if clear && samples == 1 && self.shared {
+                continue;
+            }
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some(match (samples, clear) {
                     (1, true) => "lamp opaque reference",

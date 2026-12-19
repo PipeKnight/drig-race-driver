@@ -1,7 +1,8 @@
 # Anti-aliasing cost: SMAA against DLAA (row 420)
 
 Row 420 asked why SMAA is slower than DLAA at the same resolution. The [December 19 change](#parallel-finish-and-marking-bounds)
-keeps SMAA Ultra and cuts the work on the critical path of the transparent replay. The December 18
+keeps SMAA Ultra and cuts the work on the critical path of the transparent replay.
+The [follow-up](#reuse-the-completed-centre-rows-447-and-476) avoids repeating an opaque draw. The December 18
 measurements and hypotheses below are the original F1593 baseline. Tags: [O] observation,
 [I] interpretation, [H] hypothesis not yet tested.
 
@@ -129,7 +130,7 @@ reproduced here: the gap is now 58.7 against 64.9 FPS.
    Whether the lamp lenses, covers and windows look the same under TAA, DLAA and SMAA was not checked
    (row 486).
 
-## Lane-load candidate (not measured, not landed)
+## Original F1593 lane-load candidate (not measured, not landed)
 
 `lane-load-candidate.patch` (evidence folder) lets the lane seed write `code` and `mask` inside the span
 rectangle, so the lanes pass loads them instead of clearing the whole target (`GRID_LAMP_LANE_LOAD=0`
@@ -244,3 +245,142 @@ amplification. `before-after.png` shows tick 1500; `detail.png` shows the cars a
   `GRID_BEVY_VIEW_ENCODER=0` separately. Neither split the view. The GPU history test
   `tests/view_encoder.rs` checks ordering with deferred splits between ordinary systems and
   prefinished buffers, as well as an empty split and the nonshared path.
+
+## Follow-up: temporary attachments and later readers (row 447, experiment only)
+
+The control for this experiment is **after** the F1604 encoder split and marking bounds.
+The same binary selects two independent changes. Neither touches the order of the main
+transparent draws, the two-sample viewport offset or the centre depth copy.
+
+- **Local seed.** The seed runs over the same rectangle as the resolve, before the lane
+  geometry. The reference clears both attachments and then seeds RGB10A2. The candidate
+  loads them, overwrites both colour samples and initializes their R8 mask to zero in
+  the seed. The depth test is `Always`. Geometry may never rely on the loaded values:
+  everything that can reach the resolve or optical history is inside the initialized
+  rectangle. This also applies to the simple, no-backing two-sample seed used by TAA.
+  The single-sample pass and two-sample depth still clear as before.
+- **Backing lifetime.** Only a paired seed reads the private reference, pair and prior-write
+  mask. Traverse the spans backwards to bound the union of **later** reads. An unknown
+  sampled rectangle forces a full read; a centre-only cover does not read the backing.
+  Prior writes matter only in the intersection of this span and those later reads,
+  even for zero-alpha depth writes. No paint or history is needed after the last read.
+  Paint in the prefix can follow the opaque draws in the same pair of passes. Between
+  reads, the only operations on either private colour/depth layer are paint draws, so
+  they can share one pass per layer in the original order. This does not move the
+  paint in the main view. The complete original pipeline eligibility check still runs.
+
+The diagnostic patch is retained under `local/aa447a/experiment.patch` (base `b83b3a6d6`,
+executable `10C12BD7C778`). Four 1440p runs, counting actual operations in blocks of 300
+backed frames: total replay passes per frame fell from 47.16 to 42.29 on Donington and
+81.85 to 78.17 on Shibuya. Separate paint passes fell from two to zero, history passes from
+7.28 to 4.44 and 13.35 to 11.66. The body finish still draws in both initial layers.
+**No reliable timing win established.** The first matrix suffered severe external variability
+and a minimized window (0×0), and a retry lost focus. The isolated changes did not give a
+consistent gain in the remaining controls. Both variants were removed before testing the
+shared centre below. Do not treat the number of passes removed as a time saving.
+
+## Reuse the completed centre (rows 447 and 476)
+
+The spectator coverage pass already draws the opaque and alpha-tested batches at the
+unshifted pixel centre. Its two resolve draws finish reading that private colour/depth
+pair before the lamp replay. The latter used to draw the same batches at the same centre
+again, restricted to the backing union. The earlier draw covers the entire union. Hand
+its attachments to the lamp pass instead of redrawing the centre or copying the textures.
+
+The two consumers do **not** agree on alpha. The first uses it to mark owners and
+clears to transparent black. The second originally cleared to opaque black, but
+`seed_opaque_backing` tests only RGB and depth against the current scene. Sharing is
+allowed only when the opaque, cutout and paint blends cannot use destination alpha
+for RGB, and when fragments with changed output alpha cannot use it to blend RGB.
+Both passes already reject alpha-to-coverage. The 2× replays have different coverage
+shaders and remain independent. Paint updates **both** layers at the original stock
+boundaries. The history reset, depth copies, sample clears, resolve and order of all
+main-view draws stay in place.
+
+`crowd_pairs.rs` publishes the centre after both resolves. The hand-off is single-use,
+keyed by extracted frame, view entity, main colour and depth texture IDs, with a size
+check. The next producer clears both attachments. If the producer is disabled, not ready,
+incompatible or absent, the lamp replay allocates its old private centre on demand.
+`GRID_LAMP_CENTRE=0` forces that control. `GRID_LAMP_CENTRE=ab` alternates eligibility
+by extracted frame; only that diagnostic mode gives the shared path a separate timer.
+
+### Isolated opaque replay
+
+Base `6176acbd1`, `local/aa447b/`, release `5C3A5D801154`, RTX 4070/Vulkan. Both arms
+include F1604. Four ordinary SMAA windows under the exclusive lock, 2,000 ticks each,
+`GRID_GPU_PASSES=1`, 5 s reports. Discard the first report after warm-up; compare
+`lamp_backing_opaque` and `lamp_backing_shared` **within** each remaining report.
+These are mutually exclusive samples of the same block, not additive frame costs.
+
+| Scene | GPU ms private → shared | CPU ms encoding the block | Faster GPU reports |
+|---|---:|---:|---:|
+| Donington 1080p | 2.183 → 1.065 | 0.378 → 0.214 | 6/6 |
+| Donington 1440p | 3.622 → 1.932 | 0.364 → 0.211 | 6/6 |
+| Shibuya 1080p | 1.794 → 0.979 | 0.609 → 0.352 | 6/6 |
+| Shibuya 1440p | 2.995 → 1.651 | 0.585 → 0.357 | 6/6 |
+
+### Whole-frame and image checks
+
+The project locks exclude competing builds and participating captures, not unrelated
+applications. A separate GPU workload overlapped the alternating profiles and first
+whole-frame series. Treat the block times above as **paired under load**, not idle costs.
+In `perf.log` (16 ordinary windows, both orders, 579 focused intervals) the whole-frame
+GPU median improved in all eight pairs. The average saving was 0.75/1.53 ms on Donington
+and 1.30/1.84 ms on Shibuya at 1080p/1440p. FPS improved in only five pairs. Do not
+compare these absolute rates to the earlier F1604 runs.
+The second series (`perf2.log`) overlapped a different load after waiting in the
+queue. Six of eight pairs failed the focus or interval-count checks. Exclude that
+entire series rather than selecting its two better 1440p results.
+
+The next attempt (`perf3.log`) stopped when the second window lacked focus. The
+final series (`idle.log`, `idle.json`, independently checked in `audit.json`) used
+fresh runs with a pre-launch load check and bounded focus retries. GPU utilization
+before launch was 3–24%, memory in use 1,642–2,194 MiB. Two runs lost focus and
+were replaced. Both orders, 16 accepted 2,400-tick runs, 580 focused one-second
+intervals after dropping the first two driving intervals per run. Same settings and
+aggregation as F1604. A is the private centre, B the default shared centre.
+
+| Scene | GPU ms A → B | Main view transparent ms | FPS | 1% low | render_ms | r_submit | r_encode |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Donington 1080p | 8.040 → 7.723 | 4.775 → 4.328 | 38.55 → 40.13 | 35.02 → 30.03 | 24.60 → 23.07 | 6.86 → 6.68 | 6.34 → 5.85 |
+| Donington 1440p | 12.122 → 11.297 | 7.884 → 6.723 | 39.73 → 41.44 | 25.02 → 35.02 | 24.42 → 23.48 | 7.17 → 7.14 | 5.83 → 5.46 |
+| Shibuya 1080p | 7.867 → 7.457 | 4.759 → 4.394 | 41.49 → 40.68 | 30.00 → 35.02 | 23.75 → 23.55 | 6.44 → 6.41 | 6.52 → 6.46 |
+| Shibuya 1440p | 11.457 → 10.828 | 7.422 → 6.612 | 42.80 → 43.93 | 30.00 → 35.02 | 22.89 → 23.37 | 6.65 → 7.04 | 5.60 → 5.83 |
+
+All eight pairs had lower whole-frame GPU medians (0.020–0.930 ms saved).
+Equal-weight mean: 9.872 → 9.326 ms, down 5.5%. The transparent column averages
+the main camera's `g_transp` reports, not overlapping per-pass timers. The render
+thread remained much slower than the GPU. Its time and FPS each improved in only
+four pairs. Even the private Donington 1440p control went from 30.45 to 49.01 FPS
+between orders. Keep the GPU saving; do not infer a repeatable FPS gain from the
+40.64 → 41.54 mean or compare rates across different machine loads.
+
+`images.log`: 21 Enhanced + Type2 capture windows and three fallback checks. Same
+1,560-tick A/B/B/A protocol as F1604, 18 matched SMAA positions across Donington,
+Shibuya and forced-night Shibuya. `before-after.png`, `detail.png`, `road.png`:
+no visible A/B change in glass, tail lamps, bodywork, markings or road reflections.
+These are not pixel-identical captures. At a channel difference above 16, repeat
+totals were 124,818 and 55,218 pixels; cross-arm totals ranged from 46,665 to
+141,460. At each pixel and channel, compare the two ranges spanned by the repeats.
+At a gap above 16 there were 26,722 pixels across all positions, only 11 in the
+central car crop and 16 in the overlapping lower road crop. The largest outlier,
+Shibuya tick 800, is concentrated in the sky around the moving beams (`shi-800.jpg`).
+
+Off used the shared centre. TAA and DLAA ran on Donington and forced-night Shibuya.
+All four requested DLSS modes were active on Shibuya. Disabling parallel finish
+or the shared view encoder separately still allowed centre reuse. Disabling the
+producer (`GRID_PERF_TEST=no_crowd_pairs`) retained the independent lamp replay
+and encoder split without a shared-centre marker.
+
+### Reading the remaining full-target count (row 476)
+
+With merge, scissor and backing scissor enabled, `backing_full` counts a successful
+backing with `backing_rect == None`. The backing requires `has_lanes`, so there is
+at least one sampled span. `transfer_rect` returns `None` for an empty or full clipped
+union **inside a span**. `backing_rect` propagates that `None` immediately. In contrast,
+several partial spans that together reach all four screen edges give `Some(full)`,
+which does not increment the counter even though the scissor covers the viewport.
+Thus the 62% on Shibuya cannot be explained by combining separate partial spans.
+It is a lower bound on full-area work, not an attribution to a specific mesh.
+Inspect the retained batches of sampled spans after `Markings::tighten`; an incomplete
+mesh set or empty tighter result conservatively retains the original rectangle.

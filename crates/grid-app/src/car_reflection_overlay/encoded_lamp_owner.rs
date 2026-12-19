@@ -704,6 +704,9 @@ impl Bounds<'_> {
 
 /// Span planning settings, read once.
 struct Tuning {
+    /// Reuse the completed centre replay. `ab` alternates frames for profiling.
+    reuse_centre: bool,
+    centre_ab: bool,
     /// Finish the opaque replay independently of the rest of the main view.
     split: bool,
     /// Tighten large marking transfers after span membership has been decided.
@@ -734,7 +737,10 @@ fn tuning() -> &'static Tuning {
     static TUNING: std::sync::OnceLock<Tuning> = std::sync::OnceLock::new();
     TUNING.get_or_init(|| {
         let var = |name| crate::dev::var(name).ok();
+        let centre = var("GRID_LAMP_CENTRE");
         let tuning = Tuning {
+            reuse_centre: centre.as_deref() != Some("0"),
+            centre_ab: centre.as_deref() == Some("ab"),
             split: var("GRID_LAMP_SPLIT").as_deref() != Some("0"),
             markings: var("GRID_LAMP_MARKING_BOUNDS").as_deref() != Some("0"),
             scissor: var("GRID_LAMP_SCISSOR").as_deref() != Some("0"),
@@ -746,9 +752,9 @@ fn tuning() -> &'static Tuning {
             bounds_debug: var("GRID_LAMP_BOUNDS_DEBUG").and_then(|v| v.parse().ok()),
         };
         println!(
-            "lamp_span_merge version=3 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={}",
+            "lamp_span_merge version=4 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={} reuse_centre={} centre_ab={}",
             tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor,
-            tuning.backing_scissor, tuning.split, tuning.markings
+            tuning.backing_scissor, tuning.split, tuning.markings, tuning.reuse_centre, tuning.centre_ab
         );
         tuning
     })
@@ -1408,11 +1414,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     // GPU spans for `GRID_GPU_PASSES=1` (`gpu_passes`); no recorder otherwise.
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
-    // The opaque phase and alpha mask are repeated at 1x and 2x. They
-    // otherwise extend the camera's longest CommandEncoder::finish. Keep
-    // both layers in GPU order but finish them separately from the view.
+    // Keep the remaining replay in GPU order but finish separately from
+    // the view. The 1x layer can already be ready from the earlier pass.
     let split = backing.is_some() && tuning().split && ctx.split_view_encoder();
-    let timed = diagnostics.time_span(ctx.command_encoder(), "lamp_backing_opaque");
+    let shared = backing.as_ref().is_some_and(|p| p.shared);
+    let name = if tuning().centre_ab && shared { "lamp_backing_shared" } else { "lamp_backing_opaque" };
+    let timed = diagnostics.time_span(ctx.command_encoder(), name);
     if let Some(prepared) = &backing
         && let Err(error) = prepared.draw_opaque(&input, ctx)
     {
@@ -1420,6 +1427,10 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         backing = None;
     }
     timed.end(ctx.command_encoder());
+    if shared && backing.is_some() {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| println!("lamp_backing_centre shared=true samples=1"));
+    }
     if split && ctx.split_view_encoder() {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| println!("lamp_backing_split active=true"));
