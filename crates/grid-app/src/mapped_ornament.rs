@@ -47,7 +47,7 @@ const ENVIRONMENT_SAMPLER_BINDING: u32 = 108;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EmissiveProgram {
     SimpleAo,
-    SimpleInstanced,
+    SimpleFixed,
     Lod,
 }
 
@@ -55,7 +55,7 @@ impl EmissiveProgram {
     fn for_group(group: &[u8]) -> Option<Self> {
         match group {
             b"object_simple_emissive.fx" | b"object_simple_emissive_scenery.fx" => Some(Self::SimpleAo),
-            b"object_simple_emissive_instanced.fx" => Some(Self::SimpleInstanced),
+            b"object_simple_emissive_instanced.fx" => Some(Self::SimpleFixed),
             b"object_lod_emissive.fx" | b"object_lod_emissive_scenery.fx"
             | b"object_lod_emissive_instanced.fx" => Some(Self::Lod),
             _ => None,
@@ -242,6 +242,16 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                 _ => continue,
             };
             *field = Some(String::from_utf8_lossy(binding.texture).into_owned());
+        }
+    }
+    // Some boards bind only diffuse and emission. They have no UV1
+    // occlusion input, so use the fixed-fill emitter for those draws.
+    for maps in mapped.values_mut() {
+        if maps.emissive_program == Some(EmissiveProgram::SimpleAo)
+            && maps.ao.is_none()
+            && maps.emission.as_deref() == Some(crate::start_lights::BOARD_MAP)
+        {
+            maps.emissive_program = Some(EmissiveProgram::SimpleFixed);
         }
     }
     // Both encoded inputs come from the final scene handles together.
@@ -833,7 +843,7 @@ fn fixed_emissive_inputs(
         // The fixed ripple constructor publishes EmissiveTime=3. The cheap
         // pass uses (EmissiveTime / 3) * the material's saved power.
         let gain = map.ripple_power.unwrap_or(1.);
-        let fixed_fill = matches!(map.emissive_program, Some(EmissiveProgram::SimpleInstanced | EmissiveProgram::Lod));
+        let fixed_fill = matches!(map.emissive_program, Some(EmissiveProgram::SimpleFixed | EmissiveProgram::Lod));
         Some((name.clone(), CubeEmission { image, ao, gain, fixed_fill }))
     }).collect())
 }
@@ -1152,6 +1162,8 @@ pub(crate) fn install(
 pub(crate) fn attach(
     mut commands: Commands,
     bindings: Res<Bindings>,
+    start: Option<Res<crate::StartLights>>,
+    mut images: ResMut<Assets<Image>>,
     witness: Option<Res<crate::ornament_phase_witness::Witness>>,
     device: Res<RenderDevice>,
     meshes: Res<Assets<Mesh>>,
@@ -1293,8 +1305,16 @@ pub(crate) fn attach(
                 extension.light.night.y = -(height as f32);
                 println!("ornament_phase_witness selected={} material={}", name.unwrap().as_str(), source.0);
             }
+            let board = start.as_deref().filter(|lights| {
+                material.0 == lights.material && extension.emission.is_some()
+            });
             let extension = MappedExtension { light: extension, shared_timeline: shared.supported };
             let handle = mapped.add(MappedMaterial { base, extension });
+            if let Some(lights) = board {
+                lights.bind_writer(&mut commands, &mut images, &mut mapped, &handle, |writer| {
+                    (writer.extension.light.emission.as_mut().expect("start-light emission"), Some(&mut writer.base))
+                });
+            }
             if is_night_emissive && shared_night.is_none() {
                 night.register(material.0.id(), &handle);
             }
@@ -1332,7 +1352,7 @@ pub(crate) fn attach(
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
 fn packed_emission_requires_the_actual_maps_and_pass() {
     let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-    for (track, ao, fixed, ripple) in [("japan/shibuya", 68, 18, 4), ("europe/le_mans", 11, 0, 0)] {
+    for (track, ao, fixed, ripple) in [("japan/shibuya", 68, 19, 4), ("europe/le_mans", 11, 1, 0)] {
         let dir = root.join("tracks").join(track);
         let bytes = grid_formats::game_fs::read(dir.join("objects.pssg")).unwrap();
         let maps = read_maps(&pssg::read_tree(&bytes).unwrap()).unwrap();

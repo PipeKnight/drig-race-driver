@@ -1125,7 +1125,11 @@ pub(crate) fn setup(
         night_emissive.len()
     );
     commands.insert_resource(object_materials::NightEmissive { materials: night_emissive, unit: emissive_unit, time: emissive_time });
-    if let Some(material) = material_handles.get("objects/start_lights").cloned()
+    if let Some((name, material)) = material_handles.iter().find(|(name, _)| {
+        car.object_emissive_materials.get(*name)
+            .and_then(|binding| binding.texture.split_once('#'))
+            .is_some_and(|(_, map)| map == start_lights::BOARD_MAP)
+    })
         && start_light_images.iter().all(Option::is_some)
     {
         let textures: Vec<Handle<Image>> = start_light_images.into_iter().flatten().collect();
@@ -1134,23 +1138,24 @@ pub(crate) fn setup(
             .map_or(0, |texture| {
                 let stage = start.textures.iter().position(|name| name == &texture)
                     .expect("capture texture belongs to the authored start sequence");
-                println!("ordinary_fixture start_texture={texture} stage={stage}");
+                println!("ordinary_fixture start_texture={texture} stage={}", stage + 1);
                 stage
             });
-        if let Some(mut m) = materials.get_mut(&material) {
+        if let Some(mut m) = materials.get_mut(material) {
             // The authored simple-emissive program adds the selected atlas at unit gain.
             m.emissive = LinearRgba::WHITE;
             m.emissive_exposure_weight = 0.;
             m.emissive_texture = Some(textures[stage].clone());
         }
         commands.insert_resource(StartLights {
-            material,
+            name: name.clone(),
+            material: material.clone(),
             textures,
             stage,
         });
         println!(
             "start_lights enabled=true stages={} sequence_seconds={}",
-            start.textures.len() - 1,
+            start.textures.len(),
             start.seconds
         );
     }

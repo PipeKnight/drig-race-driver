@@ -70,12 +70,10 @@ Before this change the app and the soak used Donington's sequence (6 stages over
   `startLightSequence`; siblings `lights object=` and `sequence numStages= time=`;
   `stage id= texture=` in id order). Unit tests in `grid-formats/tests/start_lights.rs`.
 - `grid_tools::start_lights::load(root, route)` reads the route's track file.
-- grid-app: a `StartSequence` resource (idle texture + the shipped stages, and the
-  time) drives the board textures, the race countdown (`Trial` state) and the
-  AI grid revving threshold (half the countdown). The stage mapping generalises the
-  F296 [I] rule: stages 1..n-1 across the countdown, the last stage (green row) for
-  3 s from GO. Donington is unchanged (stages 1..5 then texture 7, 4.0 s); unit test
-  `start_light_stages_follow_the_shipped_sequence`.
+- grid-app: `StartSequence` holds the shipped stages and time. The first map is
+  dark, then the red row lights together for two seconds, then green at GO. See
+  [Start lights](RACE_MODE.md#start-lights) and `start_light_stages_follow_the_shipped_sequence`.
+  The time also drives the race countdown (`Trial`) and the AI grid revving threshold.
 - grid-soak `Session` holds a race for the track's sequence time
   (`Session::start_sequence`).
 

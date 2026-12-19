@@ -902,6 +902,7 @@ fn warm_piece_writers(
 fn attach(
     mut commands: Commands,
     mut inputs: ResMut<Inputs>,
+    start: Option<Res<crate::StartLights>>,
     lods: Option<Res<crate::ornament_lod::Lods>>,
     sources: Query<(
         Entity,
@@ -1050,6 +1051,12 @@ fn attach(
             ));
             props += 1;
         }
+    }
+    if let Some(lights) = start
+        && let Some(Some(handle)) = material_cache.get(&lights.name)
+        && inputs.definitions[&lights.name].emission.is_some()
+    {
+        lights.bind_writer(&mut commands, &mut images, &mut writers, handle, |writer| (&mut writer.emission, None));
     }
     println!("planar_road prepared scenery_writers={attached} prop_writers={props}");
 }

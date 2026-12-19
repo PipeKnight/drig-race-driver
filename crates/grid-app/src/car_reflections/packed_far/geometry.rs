@@ -279,6 +279,7 @@ type SourceParts<'w, 's> = Query<
 fn attach(
     mut commands: Commands,
     sources: Option<Res<Sources>>,
+    start: Option<Res<crate::StartLights>>,
     lods: Option<Res<Lods>>,
     visibility: Option<Res<RouteVisibility>>,
     admission: Res<Admission>,
@@ -397,7 +398,7 @@ fn attach(
                         textures.insert(key, handle.clone());
                         Some(handle)
                     };
-                    Some(materials.add(PackedAo {
+                    let handle = materials.add(PackedAo {
                         diffuse: bind(diffuse, diffuse_anisotropy)?,
                         ao: bind(ao, ao_anisotropy)?,
                         emission: bind(emission, emission_anisotropy)?,
@@ -409,7 +410,15 @@ fn attach(
                             Vec4::ZERO
                         },
                         ambient_addend: ambient.map_or(Vec4::ZERO, |addend| addend.extend(1.)),
-                    }))
+                    });
+                    if emissive.is_some() && let Some(lights) = &start
+                        && material.0 == lights.material
+                    {
+                        lights.bind_writer(&mut commands, &mut images, &mut materials, &handle, |writer| {
+                            (&mut writer.emission, None)
+                        });
+                    }
+                    Some(handle)
                 });
             let Some(handle) = handle else { continue };
             // Do not parent to the ordinary entity: a Children component
