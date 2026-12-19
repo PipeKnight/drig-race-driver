@@ -317,6 +317,108 @@ fn a_wreck_freezes_the_race_and_its_sounds() {
     });
 }
 
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn derby_disqualification_closes_the_field_before_the_next_tick() {
+    use crate::demolition_event::{DemolitionEvent, tick};
+    use crate::post_race::{Cell, Stage};
+    use grid_tools::race::{Out, Status};
+    big_stack(|| {
+        for route in [grid_tools::route::DETROIT_STADIUM, grid_tools::route::DETROIT_STADIUM_SHORT] {
+            let mut app = race_app_with(route, &["stk"], 2, false);
+            app.world_mut().resource_mut::<crate::post_race::PostRace>().results_mode =
+                crate::post_race::ResultsMode::RaceDayField;
+            app.insert_resource(DemolitionEvent::new(Default::default(), OPPONENTS + 1))
+                .add_systems(Update, tick.after(crate::drive_tick));
+            drive_to(&mut app, 400);
+            {
+                let mut d = app.world_mut().resource_mut::<Driving>();
+                let field = &mut d.opponents.as_mut().unwrap().standings;
+                field.retire(1, Out::Disqualified);
+                assert_eq!(field.status(2), Status::Racing);
+                // PlayerReset's flipped-car trigger is covered in grid-tools.
+                assert!(d.runtime.disqualify());
+            }
+            app.update();
+            let frozen = digest(&app);
+            let d = app.world().resource::<Driving>();
+            let field = &d.opponents.as_ref().unwrap().standings;
+            assert!(field.over(), "{route}");
+            assert_eq!(field.status(0), Status::Out(Out::Disqualified));
+            assert_eq!(field.status(1), Status::Out(Out::Disqualified));
+            assert_eq!(field.status(2), Status::Estimated);
+            assert_eq!(field.finished(0), None);
+            for _ in 0..20 {
+                app.update();
+            }
+            assert_eq!(post(&app).stage, Stage::Results);
+            assert_eq!(digest(&app), frozen);
+            assert!(sounds_stopped(&mut app));
+            let rows = results(&app);
+            let player = rows.iter().find(|row| row.car == 0).unwrap();
+            assert!(matches!(player.time, Cell::Out(Out::Disqualified, _)));
+            assert!(!player.estimated);
+            tap(&mut app, KeyCode::ArrowLeft);
+            tap(&mut app, KeyCode::Enter);
+            tap(&mut app, KeyCode::Enter);
+            let d = app.world().resource::<Driving>();
+            assert_eq!(d.segment, 1);
+            assert!(!d.runtime.disqualified());
+            assert!(!d.opponents.as_ref().unwrap().standings.over());
+            assert_eq!(post(&app).stage, Stage::Hidden);
+            assert!(!sounds_stopped(&mut app));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn solo_retirement_holds_the_clock_without_a_finish_and_restart_releases_it() {
+    use crate::post_race::{Cell, Stage};
+    use grid_tools::lap_progress::Event;
+    big_stack(|| {
+        let mut app = race_app();
+        app.world_mut().resource_mut::<Driving>().opponents = None;
+        app.world_mut().resource_mut::<time_trial::Trial>().race = false;
+        drive_to(&mut app, 400);
+        tap(&mut app, KeyCode::Escape);
+        let paused = ticks(&app);
+        // An accepted lap before retirement must remain visible, without
+        // turning the incomplete two-lap attempt into a finish.
+        {
+            let trial = &mut app.world_mut().resource_mut::<time_trial::Trial>();
+            trial.state = grid_tools::time_trial::State::new(2, 0.1, 0.).unwrap();
+            trial.state.finish_tick(1, &[Event::Started { when: 0. }]).unwrap();
+            trial.state.finish_tick(2, &[Event::Finished(grid_tools::time_trial::Completed {
+                number: 1, seconds: 0.18, sectors: vec![Some(0.18)], valid: true, missed_gate: None,
+            })]).unwrap();
+        }
+        tap(&mut app, KeyCode::ArrowUp);
+        tap(&mut app, KeyCode::Enter);
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(post(&app).stage, Stage::Results);
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(ticks(&app), paused);
+        assert!(sounds_stopped(&mut app));
+        let trial = app.world().resource::<time_trial::Trial>();
+        assert!(!trial.finished() && !trial.driving());
+        assert_eq!(trial.state.completed_laps(), 1);
+        let rows = results(&app);
+        assert_eq!(rows[0].time, Cell::Out(grid_tools::race::Out::Retired, 1));
+        assert_eq!(rows[0].best, Some((0.18, 1)));
+        tap(&mut app, KeyCode::ArrowLeft);
+        tap(&mut app, KeyCode::Enter);
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(post(&app).stage, Stage::Hidden);
+        assert_eq!(app.world().resource::<Driving>().segment, 1);
+        assert!(ticks(&app) > 0 && ticks(&app) < paused);
+        assert_eq!(app.world().resource::<time_trial::Trial>().state.completed_laps(), 0);
+        assert!(!sounds_stopped(&mut app));
+    });
+}
+
 pub(crate) fn big_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)

@@ -294,9 +294,10 @@ fn layout(font: &Font, text: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> osd::M
 /// docs/RACE_HUD.md §6.7): glyphs `height` from the font's descender to its
 /// ascender [I], `tracking` em apart [I], the case applied [D enum], and the
 /// line aligned in the node's bounds by `h_align` / `v_align` [D enums;
-/// I: against the bounds]. `clampuniform` scales oversized lines before alignment.
+/// I: against the bounds]. `clampuniform` scales oversized lines on both
+/// axes; `clampwidth` keeps the baseline and height of neighboring cells.
 pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> osd::Mesh {
-    let (chars, em, pen, _) = line(font, text, t, bounds);
+    let (chars, em, pen, _, scale_x) = line(font, text, t, bounds);
     // A text box with no y extent but a z extent lies in the node's x-z
     // plane, up along -z: the front-end's pill labels (`pill_header`) sit
     // under a node turned 90 degrees about x, with bounds z -1.15..0 [O]. The
@@ -311,6 +312,14 @@ pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
         _ => (y0 + y1) / 2. - (font.ascender + font.descender) * em / 2.,
     };
     let mut m = glyphs(font, &chars, em, t.tracking, pen, baseline);
+    if scale_x < 1. {
+        for p in &mut m.positions {
+            p[0] = pen + (p[0] - pen) * scale_x;
+        }
+        for n in &mut m.normals {
+            *n = Vec3::new(n[0] / scale_x, n[1], n[2]).normalize_or_zero().to_array();
+        }
+    }
     if flat {
         for p in m.positions.iter_mut().chain(m.normals.iter_mut()) {
             *p = [p[0], p[2], -p[1]];
@@ -322,13 +331,13 @@ pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
 /// The local x span [`text_mesh`] sets `text` over: the pen's start and end
 /// (advances, kerning and tracking).
 pub(crate) fn text_span(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> [f32; 2] {
-    let (_, _, pen, width) = line(font, text, t, bounds);
+    let (_, _, pen, width, _) = line(font, text, t, bounds);
     [pen, pen + width]
 }
 
 /// The characters of `text` in the layout's case, the em size, the pen's
-/// start and the line's width.
-fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec<char>, f32, f32, f32) {
+/// start, the fitted line width and the remaining horizontal scale.
+fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec<char>, f32, f32, f32, f32) {
     let text = match t.case {
         1 => text.to_lowercase(),
         2 => text.to_uppercase(),
@@ -348,8 +357,13 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         + t.tracking * em * chars.len().saturating_sub(1) as f32;
     let [x0, _, _, x1, _, _] = *bounds;
     let available = x1 - x0;
-    if t.wrapping == 3 && available > 0. && width > available {
-        em *= available / width;
+    let mut scale_x = 1.;
+    if matches!(t.wrapping, 2 | 3) && available > 0. && width > available {
+        if t.wrapping == 3 {
+            em *= available / width;
+        } else {
+            scale_x = available / width;
+        }
         width = available;
     }
     let pen = match t.h_align {
@@ -357,7 +371,7 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         2 => (x0 + x1 - width) / 2.,
         _ => x0,
     };
-    (chars, em, pen, width)
+    (chars, em, pen, width, scale_x)
 }
 
 /// The glyphs of `chars` from `pen` along `baseline`, `em` units per em,
@@ -1387,7 +1401,7 @@ mod tests {
     }
 
     #[test]
-    fn clampuniform_shrinks_a_long_line_before_aligning_it() {
+    fn clamped_lines_fit_before_alignment_and_only_uniform_changes_height() {
         let f = sample();
         let t = osd::TextLayout {
             font: String::new(),
@@ -1404,7 +1418,15 @@ mod tests {
         assert_eq!(text_span(&f, "0", &t, &bounds), [11., 16.]);
         assert_eq!(text_span(&f, "00", &t, &bounds), [10., 16.]);
         let clamped = text_mesh(&f, "00", &t, &bounds);
+        let width_only = osd::TextLayout { wrapping: 2, ..t.clone() };
+        assert_eq!(text_span(&f, "00", &width_only, &bounds), [10., 16.]);
+        assert_eq!(text_span(&f, "0", &width_only, &bounds), [11., 16.]);
+        let fitted = text_mesh(&f, "00", &width_only, &bounds);
         let unclamped = text_mesh(&f, "00", &osd::TextLayout { wrapping: 0, ..t }, &bounds);
+        for ((p, q), r) in fitted.positions.iter().zip(&clamped.positions).zip(&unclamped.positions) {
+            assert!((p[0] - q[0]).abs() < 1e-5);
+            assert_eq!(p[1..], r[1..]);
+        }
         assert!((clamped.positions[0][1] / unclamped.positions[0][1] - 0.6).abs() < 1e-5);
     }
 

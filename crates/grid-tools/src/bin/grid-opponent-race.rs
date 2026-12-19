@@ -291,6 +291,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 root,
                 route.path(),
                 difficulty,
+                demolition,
             )?)
     };
     let race_laps = if open { 1 } else { race_laps };

@@ -549,11 +549,19 @@ pub fn load_world_record(root: &std::path::Path, route: &str) -> Result<f32, Box
 /// difficulty `ai_ratio`: the career rank 2 `difficulty` row of its star
 /// level (as the drift virtual race, docs/DISCIPLINES.md) and the
 /// AUTHORED seed 0x5EED in place of the original's clock.
+/// A timing pool supplies seconds per sector, not points. In particular,
+/// Derby has a pool base but no world record. Drift pools are scores.
 pub fn circuit_estimator(
     root: &std::path::Path,
     route: &str,
     ai_ratio: f32,
+    demolition: bool,
 ) -> Result<LapEstimator, Box<dyn std::error::Error>> {
+    if demolition
+        && let Some(lap) = free_run_estimator(root, route, "Demolition_D", ai_ratio)?
+    {
+        return Ok(lap);
+    }
     let row = difficulty(2, crate::flashback::star_level(ai_ratio));
     Ok(LapEstimator::new(load_world_record(root, route)?, row, 0x5eed))
 }

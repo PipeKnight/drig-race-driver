@@ -371,7 +371,10 @@ impl Standings {
     /// Estimate the cars ended early with the circuit race's lap estimator
     /// (0x67FFB0) instead of the AUTHORED mean race speed.
     pub fn with_estimator(mut self, estimator: LapEstimator) -> Self {
-        self.estimator = Some(estimator);
+        // A missing world record is -1 s. It is not a lap: converting a
+        // negative estimate to unsigned microseconds would wrap. Keep the
+        // mean-speed fallback for events without a usable timing source.
+        self.estimator = (estimator.base > 0).then_some(estimator);
         self
     }
 
@@ -1012,6 +1015,39 @@ mod tests {
 
     fn estimator(record: f32, seed: u32) -> LapEstimator {
         LapEstimator::new(record, crate::virtual_race::difficulty(2, 1), seed)
+    }
+
+    #[test]
+    fn missing_lap_base_uses_motion_instead_of_unsigned_time() {
+        for base in [crate::virtual_race::NO_WORLD_RECORD, 0.] {
+            let mut s = standings(1, &[0., -10.]).with_estimator(estimator(base, 1));
+            s.finalize(&[0., 20.], 2., &[0]);
+            assert_eq!(s.status(1), Status::Estimated);
+            assert_eq!(s.finished(1), Some(52.5));
+            assert_eq!(s.best_lap(1), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn derby_early_exit_estimates_the_field_from_the_selected_pool() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (route, base) in [(crate::route::DETROIT_STADIUM, 30.), (crate::route::DETROIT_STADIUM_SHORT, 25.)] {
+            for why in [Out::Retired, Out::Disqualified] {
+                let lap = crate::virtual_race::circuit_estimator(&root, route, 0.606, true).unwrap();
+                let mut s = standings(6, &[0., -5., 1.]).with_estimator(lap);
+                s.retire(0, why);
+                s.finalize(&[0., 5., 5.], 2., &[0]);
+                assert_eq!(s.status(0), Status::Out(why));
+                assert_eq!(s.finished(0), None);
+                for car in [1, 2] {
+                    assert_eq!(s.status(car), Status::Estimated);
+                    assert_eq!(s.lap_times(car).len(), 6);
+                    let seconds = s.finished(car).unwrap();
+                    assert!((base * 6. ..=base * 6. * 1.13).contains(&seconds), "{route}: {seconds}");
+                }
+            }
+        }
     }
 
     #[test]

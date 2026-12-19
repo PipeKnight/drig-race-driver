@@ -1847,7 +1847,8 @@ fn scene_app(
             &root, &player_car, car.track.then_some(0), player_livery, &car.textures,
         );
     }
-    let race_day_player_team = from_menu && career_result.is_none() && (drift_format.is_some() || pro_touge);
+    let race_day_player_team = from_menu && career_result.is_none()
+        && (drift_format.is_some() || pro_touge || demolition || !car_classes.is_empty());
     // The career team's livery (docs/TEAM_LIVERY.md) on the player and the team-mate; a model
     // without a livery_user package, or a failed composite, keeps the shipped livery.
     // Whether the player wears the team's user livery: the original carries

@@ -106,7 +106,10 @@ pub(crate) struct ResultEntrants<'a> {
 
 /// Presentation metadata keyed by runtime car index, not grid or finish position.
 #[derive(Resource)]
-pub(crate) struct DriverRoster(Vec<DriverIdentity>);
+pub(crate) struct DriverRoster {
+    drivers: Vec<DriverIdentity>,
+    class_badges: std::collections::BTreeMap<String, String>,
+}
 
 impl DriverRoster {
     pub(crate) fn load(
@@ -128,7 +131,18 @@ impl DriverRoster {
         let own_team = profile.results_team.as_ref().filter(|name| !name.is_empty());
         let player = DriverIdentity { team: own_team.cloned(), ..default() };
         let mut identities = vec![player];
-        let Ok(db) = grid_tools::read_database(root) else { return Self(identities) };
+        let Ok(db) = grid_tools::read_database(root) else {
+            return Self { drivers: identities, class_badges: default() };
+        };
+        // The label key and the badge's file stem are separate database
+        // columns. Neither depends on the current language or finishing rank.
+        let class_badges = db.table("vehicle_class").into_iter().flat_map(|table| table.rows())
+            .filter(|class| class.int("lemans_sort_order").is_some_and(|order| order > 0))
+            .filter_map(|class| {
+                let key = class.text("type_string_id")?;
+                let file = class.text("file_string")?;
+                Some((format!("db_{key}"), format!("le_mans_class_le_mans_{file}")))
+            }).collect();
         let entries = db.table("driver");
         let teams = db.table("team");
         let nations = db.table("nationality");
@@ -182,25 +196,25 @@ impl DriverRoster {
             }
             identities.push(identity);
         }
-        Self(identities)
+        Self { drivers: identities, class_badges }
     }
 
     /// The database name of runtime car `car` (0 is the player, who has none;
     /// `None` also where the profile gives an alias or the driver is unknown).
     pub(crate) fn name(&self, car: usize) -> Option<&str> {
-        self.0.get(car).and_then(|driver| driver.name.as_deref())
+        self.drivers.get(car).and_then(|driver| driver.name.as_deref())
     }
 
     pub(crate) fn paired_drivers(
         &self, labels: &Labels, profile: &crate::settings::Settings, touge: bool,
     ) -> [drift_scene::panels::Driver; 2] {
-        let rival = if touge { 1 } else { self.0.len().saturating_sub(1).max(1) };
+        let rival = if touge { 1 } else { self.drivers.len().saturating_sub(1).max(1) };
         let rival_alias = profile.opponent_names.as_deref().and_then(|names| names.get(rival - 1))
             .filter(|name| !name.is_empty()).map(String::as_str);
         let rival_name = rival_alias.or_else(|| self.name(rival)).map(str::to_owned)
             .unwrap_or_else(|| format!("AI {rival}"));
         let driver = |index, name| {
-            let identity = self.0.get(index);
+            let identity = self.drivers.get(index);
             drift_scene::panels::Driver {
                 name,
                 team: identity.and_then(|driver: &DriverIdentity| driver.team.clone()).unwrap_or_default(),
@@ -210,20 +224,28 @@ impl DriverRoster {
         [driver(0, labels.get("default_player_name").to_owned()), driver(rival, rival_name)]
     }
 
-    pub(crate) fn flag_textures(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().filter_map(|driver| driver.flag.as_deref())
+    pub(crate) fn badge_textures(&self) -> impl Iterator<Item = &str> {
+        self.drivers.iter().filter_map(|driver| driver.flag.as_deref())
+            .chain(self.class_badges.values().map(String::as_str))
     }
 
     fn fill_view(&self, rows: &mut [Row]) -> Vec<ResultIdentity> {
         rows.iter_mut().map(|row| {
-            let Some(driver) = self.0.get(row.car) else { return ResultIdentity::default() };
+            let class = row.class.as_ref().and_then(|key| self.class_badges.get(key)).cloned();
+            let Some(driver) = self.drivers.get(row.car) else {
+                return ResultIdentity { class, ..default() };
+            };
             if let Some(name) = &driver.name {
                 row.name.clone_from(name);
             }
             if let Some(vehicle) = &driver.vehicle {
                 row.vehicle.clone_from(vehicle);
             }
-            ResultIdentity { team: driver.team.clone(), flag: driver.flag.clone() }
+            ResultIdentity {
+                team: driver.team.clone(),
+                flag: driver.flag.clone(),
+                class,
+            }
         }).collect()
     }
 }
@@ -276,6 +298,7 @@ fn race_day_livery_team<'db>(
 pub(crate) struct ResultIdentity {
     pub team: Option<String>,
     pub flag: Option<String>,
+    pub class: Option<String>,
 }
 
 /// A career race's points table by finishing position (`[game] points`,
@@ -374,6 +397,9 @@ pub(crate) enum ResultsMode {
     #[default]
     Other,
     RaceDay,
+    /// Shared field controls without treating the result as an ordinary
+    /// circuit win (Derby and timed endurance have their own achievements).
+    RaceDayField,
     RaceDayDrift,
     RaceDayTouge,
     Career { has_next_race: bool, pro_mode: bool },
@@ -383,8 +409,12 @@ impl ResultsMode {
     fn pills(self, replay: bool) -> &'static [(Pill, &'static str)] {
         match (self, replay) {
             (Self::Other, _) => &RESULTS_PILLS,
-            (Self::RaceDay | Self::RaceDayDrift | Self::RaceDayTouge, true) => &[CONTINUE, VIEW_REPLAY, RESTART],
-            (Self::RaceDay | Self::RaceDayDrift | Self::RaceDayTouge, false) => &[CONTINUE, RESTART],
+            (Self::RaceDay | Self::RaceDayField | Self::RaceDayDrift | Self::RaceDayTouge, true) => {
+                &[CONTINUE, VIEW_REPLAY, RESTART]
+            }
+            (Self::RaceDay | Self::RaceDayField | Self::RaceDayDrift | Self::RaceDayTouge, false) => {
+                &[CONTINUE, RESTART]
+            }
             (Self::Career { has_next_race: true, pro_mode: false }, true) => {
                 &[CONTINUE, VIEW_REPLAY, EXIT]
             }
@@ -590,7 +620,8 @@ impl PostRace {
     }
 
     pub(crate) fn uses_generic_offline_results(&self) -> bool {
-        self.results_mode.records_circuit_results() || self.shows_touge_legs()
+        self.results_mode.records_circuit_results()
+            || matches!(self.results_mode, ResultsMode::RaceDayField | ResultsMode::RaceDayTouge)
     }
 
     pub(crate) fn has_next_career_race(&self) -> bool {
@@ -1268,7 +1299,7 @@ pub fn update(
             // cars, so the classification is the same, and the cars still
             // racing cannot tick (and sound) on the frame the replay exits
             // before `Finalize` (row 276).
-            finalize_standings(&mut driving, trial.as_deref());
+            finalize_standings(&mut driving, trial.as_deref(), None);
             replay.request(crate::replay::Kind::Full, crate::replay::Origin::Results);
             log_line!(
                 "drive_post_race version=1 segment={} tick={} stage=finish_replay",
@@ -1293,7 +1324,7 @@ pub fn update(
     );
     match command {
         Command::Finalize => {
-            finalize_standings(&mut driving, trial.as_deref());
+            finalize_standings(&mut driving, trial.as_deref(), None);
             if post.shows_touge_legs() && let Some(touge) = touge.as_deref_mut() {
                 touge.record_leg(&driving);
             }
@@ -1337,7 +1368,7 @@ pub fn update(
         // `end_race_finish_race` returns to its front end).
         Command::Continue | Command::Exit => leave.event(),
         Command::RetireAndExit => {
-            crate::pause_menu::retire_player(&mut driving, trial.as_deref());
+            crate::pause_menu::retire_player(&mut driving, trial.as_deref_mut());
             if post.variant == Variant::FreeRace
                 && let (Some(race), Some(trial)) = (race, trial.as_deref())
             {
@@ -1361,10 +1392,19 @@ pub fn update(
 
 /// Classify the cars still racing (`Standings::finalize`) once; the race is
 /// over from then on (`race_frozen`).
-fn finalize_standings(driving: &mut crate::Driving, trial: Option<&crate::time_trial::Trial>) {
+pub(crate) fn finalize_standings(
+    driving: &mut crate::Driving,
+    trial: Option<&crate::time_trial::Trial>,
+    player_out: Option<Out>,
+) {
     if let Some(opponents) = &mut driving.opponents
         && !opponents.standings.over()
     {
+        // Mark the player before timed classification can award a finish,
+        // but after the guard: this may be the last car still racing.
+        if let Some(reason) = player_out {
+            opponents.standings.retire(0, reason);
+        }
         let speeds = opponents.speeds(&driving.runtime);
         let time = trial.and_then(|t| t.race_time(driving.runtime.ticks)).unwrap_or(0.);
         opponents.standings.finalize(&speeds, time, &[0]);
@@ -1389,14 +1429,7 @@ pub(crate) fn table(driving: &crate::Driving, trial: Option<&crate::time_trial::
                 .chain(o.multi.cars.iter().skip(1).map(|c| c.car().label().to_string()))
                 .collect();
             // The gate-timed best lap of the player, numbered from the event's laps.
-            let best = trial
-                .and_then(|t| match t.state.phase() {
-                    grid_tools::time_trial::Phase::Finished(r) => {
-                        solo_row("", "", Some(r)).best
-                    }
-                    _ => None,
-                })
-                .or(player_best);
+            let best = trial.and_then(|t| t.state.best_completed_lap_with_number()).or(player_best);
             rows(&o.standings, &o.names, &vehicles, best)
         }
         (None, Some(t)) => {
@@ -1404,7 +1437,12 @@ pub(crate) fn table(driving: &crate::Driving, trial: Option<&crate::time_trial::
                 grid_tools::time_trial::Phase::Finished(r) => Some(r),
                 _ => None,
             };
-            vec![solo_row("You", &vehicle, result)]
+            let mut row = solo_row("You", &vehicle, result);
+            if t.solo_retired {
+                row.time = Cell::Out(Out::Retired, t.state.completed_laps() as u32);
+                row.best = t.state.best_completed_lap_with_number();
+            }
+            vec![row]
         }
         (None, None) => Vec::new(),
     }
@@ -1851,9 +1889,8 @@ impl PostRace {
                 }
                 let classes = rows.iter().any(|r| r.class.is_some());
                 if classes {
-                    // The Le Mans results' Class column [D string
-                    // post_race_positions_table_car_class_header; its place
-                    // in the layout is I: the team column's].
+                    // Plain text uses column 4. The art has a separate team
+                    // column and reads the class badge from the same row.
                     header[4] = l("post_race_positions_table_car_class_header");
                 } else if rows.iter().any(|r| r.points.is_some()) {
                     // A career race's Points column [D string
@@ -1889,6 +1926,7 @@ impl PostRace {
                                 || l("net_lobby_status_dnf"),
                                 |time| grid_tools::race::format_lemans_time(time as f64 / 100.),
                             ),
+                            None if classes && matches!(row.time, Cell::Out(..)) => l("net_lobby_status_dnf"),
                             None => time_text(row, &l),
                         },
                         row.vehicle.clone(),
@@ -2206,6 +2244,7 @@ mod tests {
 
         for (mode, last_pill) in [
             (ResultsMode::RaceDay, Some(Restart)),
+            (ResultsMode::RaceDayField, Some(Restart)),
             (ResultsMode::RaceDayDrift, Some(Restart)),
             (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
@@ -2315,12 +2354,12 @@ mod tests {
             liveries: &["tch_00".into(), "ply_00".into(), "350_00".into(), "missing".into()],
             race_day_player_team: false,
         });
-        assert_eq!(roster.0[0].team.as_deref(), Some("My Team"));
-        assert_eq!(roster.0[1].name.as_deref(), Some("Daniel Lee"));
-        assert_eq!(roster.0[1].team.as_deref(), Some("KenDrift"));
-        assert_eq!(roster.0[2].name, None);
-        assert_eq!(roster.0[2].team.as_deref(), Some("My Team"));
-        assert_eq!(roster.0[3], DriverIdentity::default());
+        assert_eq!(roster.drivers[0].team.as_deref(), Some("My Team"));
+        assert_eq!(roster.drivers[1].name.as_deref(), Some("Daniel Lee"));
+        assert_eq!(roster.drivers[1].team.as_deref(), Some("KenDrift"));
+        assert_eq!(roster.drivers[2].name, None);
+        assert_eq!(roster.drivers[2].team.as_deref(), Some("My Team"));
+        assert_eq!(roster.drivers[3], DriverIdentity::default());
         let row = |car| Row { car, ..solo_row("Rival", "BMW", None) };
         let mut rows = [row(3), row(2), row(0), row(1)];
         let metadata = roster.fill_view(&mut rows);

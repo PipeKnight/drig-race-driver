@@ -402,7 +402,12 @@ mod tests {
                 // has run by then (`Device::lose` calls it first). The game's
                 // callback exits before that panic, but this test's only records.
                 let poll = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                    // A removed device may never signal the last fence. Keep
+                    // this wait inside the same budget as the submit loop.
+                    let _ = device.poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(deadline.saturating_duration_since(std::time::Instant::now())),
+                    });
                 }));
                 if poll.is_err() {
                     break;

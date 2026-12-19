@@ -171,6 +171,12 @@ The race set-up (track, cars, AI, collision) is about 1,200 lines in `race_app`,
   direction-specific records and the final handoff. The first two compare
   the displayed times to the combined counters and check the exit fade.
   The third retires on the reverse leg and rejects a combined scene.
+  `--field derby` retires early in a full stadium field and checks the
+  estimated lap times. `--field derby-finish` drives the shorter layout
+  to a finish, replay and Results. `--field endurance` and `--field series`
+  compare the timed and lap-based class tables. `--field solo` checks
+  retirement without opponents. Each case checks the saved lap count
+  and returns to Main in the original window.
   A wreck or disqualification while waiting for a lap fails at the terminal
   event. The first Results capture must show the expected table.
   To check cold Vulkan presentation, run `--first-visit` and the default

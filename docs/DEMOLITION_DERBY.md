@@ -70,6 +70,15 @@ Tags: [V] observed, [D] data, [I] interpretation, AUTHORED port choice.
 - The AI uses the `single_demolition_race` section.
 - `demolition_event` applies the not-moving rule to the AI cars. A disqualified car stays on track with its controls off (`rtRemoveFromTrack` false [D]).
 - The flipped player is disqualified and goes to the results; disqualified cars read "Disqualified".
+- The app applies AI disqualifications due on that same fixed tick before it
+  closes the remaining field. Results and replay then see one classification.
+  Restart clears the disqualifications and the stopped-car timers.
+- Early exit: neither stadium has a `world_record`. The app and headless
+  runner use the selected `Demolition_D` timing pool (`base_result_list`:
+  30 seconds on route 8, 25 on route 9). These are estimates for unfinished
+  opponents, not player lap records. If no positive timing base exists,
+  standings use the existing speed estimate instead of treating the missing
+  record sentinel as unsigned microseconds.
 
 ### Also in this change
 

@@ -31,12 +31,12 @@ pub(crate) fn cap_catch_up(app: &mut App) {
 }
 
 /// The race is frozen and `drive_tick` ticks no car: a single-car event at
-/// the player's finish, a field race once every car finished or is out. A
+/// the player's finish or retirement, a field race once every car finished or is out. A
 /// field race freezes without the player's finish too: a wreck or Retire from
 /// Race finalises the standings, and so does F. The sounds stop on the same
 /// rule (`engine_sound::Listening::stopped`, backlog row 95).
 pub(crate) fn race_frozen(trial: Option<&time_trial::Trial>, driving: &Driving) -> bool {
-    trial.is_some_and(|t| frozen(t.finished(), driving.opponents.as_ref().map(|o| o.standings.over())))
+    trial.is_some_and(|t| frozen(t.finished() || t.solo_retired, driving.opponents.as_ref().map(|o| o.standings.over())))
 }
 
 /// The driving script's last tick ran (`--drive-ticks`, the front end's auto
@@ -46,10 +46,10 @@ pub(crate) fn script_ended(driving: &Driving) -> bool {
     driving.scripted_ticks.is_some_and(|n| driving.runtime.ticks >= n)
 }
 
-/// [`race_frozen`] from the player's finish and, in a field race, whether
+/// [`race_frozen`] from the solo attempt's end and, in a field race, whether
 /// the standings are over.
-pub(crate) fn frozen(finished: bool, over: Option<bool>) -> bool {
-    over.unwrap_or(finished)
+pub(crate) fn frozen(solo_over: bool, over: Option<bool>) -> bool {
+    over.unwrap_or(solo_over)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -712,17 +712,7 @@ pub(crate) fn drive_actions(
         && let Some(trial) = trial.as_ref()
         && trial.finished()
     {
-        let driving = &mut *driving;
-        if let Some(opponents) = &mut driving.opponents
-            && !opponents.standings.over()
-        {
-            let speeds = opponents.speeds(&driving.runtime);
-            let time = trial.race_time(driving.runtime.ticks).unwrap_or(0.);
-            opponents.standings.finalize(&speeds, time, &[0]);
-            for line in opponents.standings.classification(&opponents.names) {
-                log_line!("drive_race_result {line}");
-            }
-        }
+        crate::post_race::finalize_standings(&mut driving, Some(trial), None);
     }
     // Without the pause menu (no input layer) Escape still exits.
     if actions.is_none() && input.just_pressed(KeyCode::Escape) {

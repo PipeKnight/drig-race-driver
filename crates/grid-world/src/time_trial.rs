@@ -90,7 +90,14 @@ impl State {
     /// Fastest accepted lap, including an attempt stopped before its target.
     /// Like the count, this follows reset and checkpoint restoration.
     pub fn best_completed_lap(&self) -> Option<f64> {
-        self.laps.iter().map(|lap| lap.seconds).reduce(f64::min)
+        self.best_completed_lap_with_number().map(|(seconds, _)| seconds)
+    }
+    /// One-based rank among accepted laps, as in the final results. Invalid
+    /// attempts do not shift the lap number shown after an early retirement.
+    pub fn best_completed_lap_with_number(&self) -> Option<(f64, usize)> {
+        self.laps.iter().enumerate()
+            .min_by(|(_, a), (_, b)| a.seconds.total_cmp(&b.seconds))
+            .map(|(index, lap)| (lap.seconds, index + 1))
     }
     pub fn elapsed(&self) -> f64 {
         match &self.phase {
@@ -313,8 +320,10 @@ mod tests {
         let checkpoint = s.clone();
         s.finish_tick(5, &[lap(3, 0.13, true), Event::Started { when: 0.5 }]).unwrap();
         assert_eq!(s.best_completed_lap(), Some(0.13));
+        assert_eq!(s.best_completed_lap_with_number(), Some((0.13, 2)));
         s = checkpoint;
         assert_eq!(s.best_completed_lap(), Some(0.25));
+        assert_eq!(s.best_completed_lap_with_number(), Some((0.25, 1)));
         s.reset();
         assert_eq!(s.best_completed_lap(), None);
     }

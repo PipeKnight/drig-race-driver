@@ -5,6 +5,7 @@ Run under the GPU lock, with a Release developer build and a full game copy:
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/finish-01 --finish
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/history-01 --history
   py -I tools/race_day_window_check.py target/release/grid-app.exe local/legs-01 --paired natural
+  py -I tools/race_day_window_check.py target/release/grid-app.exe local/field-01 --field derby
 
 The default changes an assist, retires, watches a replay and launches a
 different series with the menu keys. --finish drives the first race to
@@ -13,7 +14,8 @@ menu keys. --history uses automated menu entry after Main and also
 checks the saved lap count across Pause Restart, retirement, Results Restart
 and a two-lap finish. --paired checks both Pro Touge leg boards, Replay,
 direction-specific records and the return to Main after a complete, skipped
-or retired second leg. The settings and captures live in a new directory.
+or retired second leg. --field checks a special-event classification and
+the return to Main. The settings and captures live in a new directory.
 No global input or desktop capture.
 Image checks reject blank frames, not visual differences.
 With WGPU_VALIDATION=1 on Vulkan, require the Khronos layer and fail on its errors.
@@ -44,6 +46,16 @@ UP, DOWN, LEFT, RIGHT = (38, 0x148), (40, 0x150), (37, 0x14B), (39, 0x14D)
 ANSI = re.compile(r"\x1b\[[\d;]*m")
 FAILURE = re.compile(r"panicked at|Validation Error|event=go_failed|Cannot save screenshot|Failed to map screenshot"
                      r"|^gpu_device_lost |^gpu_uncaptured_error |Couldn't get swap chain texture: Validation")
+
+# Event, route, car and any field-specific settings. The class fields
+# come from the actual grid, not the catalogue's nominal maximum.
+FIELDS = {
+    "derby": ("Demolition_D", "tracks/usa/detroit/route_8", "stk", "opponents = 11"),
+    "derby-finish": ("Demolition_D", "tracks/usa/detroit/route_9", "stk", "opponents = 1"),
+    "endurance": ("Le_Mans", "tracks/europe/le_mans/route_0", "dbr", "time = 12"),
+    "series": ("le_mans_series", "tracks/europe/donington/route_0", "dbr", ""),
+    "solo": ("time_trial", "tracks/europe/donington/route_0", "sup", ""),
+}
 
 
 def image_detail(path):
@@ -116,7 +128,7 @@ def read_log(pipe, log, events):
 
 def exercise(process, events, out, args):
     deadline = time.monotonic() + args.timeout
-    automated = args.history or args.paired is not None
+    automated = args.history or args.paired is not None or args.field is not None
     hwnd = None
     history = []
     user = ctypes.windll.user32
@@ -416,6 +428,45 @@ def exercise(process, events, out, args):
         saved_laps(8 if args.paired == "retire" else 9)
         return holds
 
+    def field_race():
+        kind, route, car, _ = FIELDS[args.field]
+        expect(fr"event=go type={kind} route={route} car={car} laps=1 ")
+        expect("event=attach screen=Loading")
+        expect("event=attach screen=Race", 180)
+        window()
+        holds = []
+        if args.field != "solo":
+            lights = int(expect(r"phase=Lights tick=(\d+)", 180)[1])
+            go = int(expect(r"phase=Go tick=(\d+)")[1])
+            if go <= lights:
+                raise RuntimeError("Start lights did not hold the grid")
+            holds.append(go - lights)
+        else:
+            expect("type=countdown remaining=GO", 180)
+        shot("window-shot-tick-700.png", "field-race.png")
+        if args.field == "derby-finish":
+            expect(r"drive_trial_event .*type=lap .*completed=1 target=1$", 300)
+            expect(r"drive_trial_event .*type=finish .*laps=1 .*invalid_attempts=0$")
+            expect("stage=stats$")
+            press_until(ENTER, "stage=finish_replay$", "finish replay opened")
+            expect("event=finish_replay_ready$")
+            press_until(BACK, "event=exit origin=Results", "finish replay closed")
+        else:
+            press_until(BACK, "action=open screen=Main", "pause opened")
+            retire()
+        if args.field != "solo":
+            expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
+        expect(r"results_art board rows=\d+ drift=false drawn=[1-9]\d* screen=Results ")
+        shot("window-shot-results.png", "field-table.png")
+        press_until(ENTER, "command=Continue stage=Results", "leave field table")
+        expect("event=exit screen=Race code=21")
+        expect("event=attach screen=Menu")
+        window()
+        saved_laps(8 if args.field == "derby-finish" else 7)
+        if args.check_audio:
+            check_audio(out / "drig-audio.wav")
+        return holds
+
     expect("event=open window=one")
     expect("event=attach screen=Career")
     if args.navigation:
@@ -446,7 +497,9 @@ def exercise(process, events, out, args):
         if not args.navigation:
             tap(DOWN, DOWN, ENTER)
     holds = []
-    if args.paired:
+    if args.field:
+        holds = field_race()
+    elif args.paired:
         holds = paired_race()
     elif not args.navigation:
         holds.append(race("pro_tuned"))
@@ -531,6 +584,57 @@ def check_pair(text, out, mode):
         raise RuntimeError(f"Unexpected lap records for {mode}: {best} vs {expected}")
 
 
+def check_field(text, case):
+    if text.count("event=attach screen=Race\n") != 1 or text.count("event=exit screen=Race code=21\n") != 1:
+        raise RuntimeError("Expected one complete race session")
+    if case == "solo":
+        size = 1
+    else:
+        grid = re.search(r"^drive_replay .* opponents=(\d+) grid_position=", text, re.M)
+        if not grid:
+            raise RuntimeError("No starting grid")
+        size = int(grid[1]) + 1
+    board = re.search(r"^results_art board rows=(\d+) .*screen=Results .*teams=(\d+) .*classes=(\d+)$", text, re.M)
+    rows = [r.split("|") for r in re.findall(r"^drive_post_race_table .* cells=(.*)$", text, re.M)]
+    if not board or int(board[1]) != size or len(rows) != size + 1 or any(len(r) != 6 for r in rows):
+        raise RuntimeError(f"Expected a stable {size}-car table: {rows[:2]}")
+    header, *rows = rows
+    if any(row[0] != str(i) for i, row in enumerate(rows, 1)) or sum(r[1] == "You" for r in rows) != 1:
+        raise RuntimeError("Bad rank order or player identity")
+    if case != "derby-finish":
+        retired = re.search(r"^drive_menu .*tick=(\d+) action=retire-race ", text, re.M)
+        continued = re.search(r"^drive_post_race .*tick=(\d+) command=Continue stage=Results$", text, re.M)
+        if not retired or not continued or retired[1] != continued[1] or "stage=stats" in text:
+            raise RuntimeError("Retirement did not hold the race at the pause tick")
+        if "type=finish tick=" in text or "stage=finish_replay" in text:
+            raise RuntimeError("Retirement produced a finish")
+    expected = 1 if case == "derby-finish" else 0
+    history = re.findall(r"^drive_race_history .*accepted_laps=(\d+) total_laps=(\d+) saved=true$", text, re.M)
+    if history != [(str(expected), str(7 + expected))]:
+        raise RuntimeError(f"Unexpected accepted lap history: {history}")
+    if case == "solo":
+        if rows[0][2] != "Retired (0)" or rows[0][5] != "--":
+            raise RuntimeError(f"Unexpected solo result: {rows[0]}")
+    elif case in ("endurance", "series"):
+        timed = "drive_le_mans version=1 time_limit=720 " in text
+        if timed != (case == "endurance") or size < 15 or int(board[3]) != 12 or int(board[2]) != 12:
+            raise RuntimeError(f"Bad event clock, field size or visible class/team counts: {board[0]}")
+        if header[4] != "Class" or {r[4] for r in rows} != {"LMP1", "LMP2", "GT1", "GT2"}:
+            raise RuntimeError("Missing classes in the complete field")
+        if next(r[2] for r in rows if r[1] == "You") != "DNF":
+            raise RuntimeError("Retired driver received a classification time")
+        if timed and not re.fullmatch(r"1440:00\.00 \*", rows[0][2]):
+            raise RuntimeError(f"Wrong scaled time: {rows[0]}")
+    elif case.startswith("derby"):
+        if size != (12 if case == "derby" else 2) or f"drive_demolition version=1 event=setup cars={size} " not in text:
+            raise RuntimeError("Unexpected Derby field")
+        if case == "derby":
+            if not re.fullmatch(r"00:3[0-3]\.\d\d \*", rows[0][2]) or rows[-1][1] != "You":
+                raise RuntimeError(f"Unexpected early Derby estimate or player rank: {rows[0]}")
+            if any(not re.fullmatch(r"0:3[0-3]\.\d{3}", row[5]) for row in rows[:-1]):
+                raise RuntimeError("An estimated lap fell outside the event base and variance")
+
+
 def check_renderer(text):
     if FAILURE.search(text) or text.count("event=open window=one") != 1:
         raise RuntimeError("Unexpected renderer or host state")
@@ -552,6 +656,7 @@ def main():
     mode.add_argument("--finish", action="store_true")
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--paired", choices=("natural", "skip", "retire"))
+    mode.add_argument("--field", choices=FIELDS)
     parser.add_argument("--check-audio", action="store_true",
                         help="record and verify game audio during each race")
     parser.add_argument("--observe-focus", action="store_true",
@@ -560,7 +665,7 @@ def main():
     parser.add_argument("--sha256")
     args = parser.parse_args()
     args.navigation |= args.first_visit
-    automated = args.history or args.paired is not None
+    automated = args.history or args.paired is not None or args.field is not None
     if args.navigation and args.check_audio:
         parser.error("--check-audio requires a race")
     out = args.out.resolve()
@@ -584,6 +689,9 @@ def main():
             encoding="ascii")
     event = ("type = legal_touge\nroute = tracks/japan/haruna/route_7\ncar = 350\n" if args.paired else
              "type = pro_tuned\nroute = tracks/europe/donington/route_0\ncar = sup\n")
+    if args.field:
+        kind, route, car, extra = FIELDS[args.field]
+        event = f"type = {kind}\nroute = {route}\ncar = {car}\n{extra}\n"
     (out / "settings.ini").write_text(
         "[update]\ncheck = off\n" if args.first_visit else
         f"[event]\n{event}"
@@ -645,7 +753,11 @@ def main():
         detail = {name: image_detail(out / name) for name in images + ["selection.png", "options.png"]}
         print(f"PASS: Main -> Race Day -> Options -> Race Day -> Main; one window, colour bins={detail}")
         return
-    if args.paired:
+    if args.field:
+        check_field(text, args.field)
+        images += ["field-race.png", "field-table.png"]
+        description = f"field ({args.field})"
+    elif args.paired:
         check_pair(text, out, args.paired)
         images.append("pair-table.png")
         if args.paired == "natural":

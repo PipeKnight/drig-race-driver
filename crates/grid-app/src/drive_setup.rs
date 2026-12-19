@@ -259,6 +259,7 @@ pub(crate) fn start_driving(
                         root,
                         route.path(),
                         difficulty,
+                        demolition,
                     )?);
                     match race_limit {
                         Some(limit) => standings.with_time_limit(limit),

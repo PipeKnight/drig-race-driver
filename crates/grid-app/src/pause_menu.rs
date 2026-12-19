@@ -1178,7 +1178,7 @@ pub fn update(
                 "drive_menu version=1 segment={} tick={} action=retire-race screen={:?}",
                 driving.segment, driving.runtime.ticks, menu.screen
             );
-            retire_player(&mut driving, trial.as_deref());
+            retire_player(&mut driving, trial.as_deref_mut());
             driving.paused = false;
             if let Some(post) = post.as_mut() {
                 post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut());
@@ -1288,7 +1288,7 @@ pub fn update(
                 return;
             }
             log("retire-race");
-            retire_player(&mut driving, trial.as_deref());
+            retire_player(&mut driving, trial.as_deref_mut());
             driving.paused = false;
             match post.as_mut() {
                 Some(post) => post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut()),
@@ -1400,23 +1400,12 @@ fn reset_car(driving: &mut crate::Driving) {
 }
 /// Retire from Race: the player is out (`retire_race`), the race is
 /// classified and logged; the results screen follows (post_race).
-pub(crate) fn retire_player(driving: &mut crate::Driving, trial: Option<&crate::time_trial::Trial>) {
+pub(crate) fn retire_player(driving: &mut crate::Driving, trial: Option<&mut crate::time_trial::Trial>) {
     driving.report("retire", driving.last_controls.unwrap_or_default());
-    if let Some(opponents) = &mut driving.opponents
-        && !opponents.standings.over()
-    {
-        use grid_tools::race::{Out, Status};
-        if opponents.standings.status(0) == Status::Racing {
-            opponents.standings.retire(0, Out::Retired);
-        }
-        let speeds = opponents.speeds(&driving.runtime);
-        let time = trial
-            .and_then(|t| t.race_time(driving.runtime.ticks))
-            .unwrap_or(0.);
-        opponents.standings.finalize(&speeds, time, &[0]);
-        for line in opponents.standings.classification(&opponents.names) {
-            log_line!("drive_race_result {line}");
-        }
+    if driving.opponents.is_some() {
+        crate::post_race::finalize_standings(driving, trial.as_deref(), Some(grid_tools::race::Out::Retired));
+    } else if let Some(trial) = trial {
+        trial.solo_retired = true;
     }
 }
 #[derive(Component)]

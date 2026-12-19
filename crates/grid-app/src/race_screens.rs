@@ -121,14 +121,19 @@ pub(crate) fn install_player_screens(
         app,
         profile.osd_fps.unwrap_or(cfg!(target_os = "android")),
     );
-    let race_day_touge = from_menu && career_result.is_none()
-        && profile.discipline.as_deref() == Some("pro_touge");
-    let race_day_drift = from_menu && career_result.is_none()
+    let race_day = from_menu && career_result.is_none();
+    let race_day_touge = race_day && profile.discipline.as_deref() == Some("pro_touge");
+    let race_day_drift = race_day
         && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));
+    let race_day_derby = race_day && profile.discipline.as_deref() == Some("demolition_derby");
+    let race_day_endurance = race_day && standard_grid
+        && profile.series.as_deref().is_some_and(grid_tools::series::is_le_mans_24);
     let results_mode = if race_day_touge {
         post_race::ResultsMode::RaceDayTouge
     } else if race_day_drift {
         post_race::ResultsMode::RaceDayDrift
+    } else if race_day_derby || race_day_endurance {
+        post_race::ResultsMode::RaceDayField
     } else if standard_grid && profile.time_limit.is_none() {
         if career_result.is_some() {
             profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
@@ -144,10 +149,11 @@ pub(crate) fn install_player_screens(
         post_race::ResultsMode::Other
     };
     let race_day_freestyle = race_day_drift && profile.discipline.as_deref() == Some("drift_freestyle");
-    post_race::install(app, variant, standard_grid || race_day_touge || race_day_freestyle, results_mode);
+    let field_presentation = standard_grid || race_day_derby;
+    post_race::install(app, variant, field_presentation || race_day_touge || race_day_freestyle, results_mode);
     app.world_mut().resource_mut::<post_race::PostRace>().race_day_drift_gp =
-        from_menu && career_result.is_none() && profile.discipline.as_deref() == Some("drift_grand_prix");
-    if standard_grid {
+        race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
+    if field_presentation {
         match post_race::ResultsCamera::load(
             root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
         ) {

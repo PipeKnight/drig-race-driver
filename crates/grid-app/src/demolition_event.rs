@@ -27,12 +27,17 @@ impl DemolitionEvent {
 
 /// After each fixed tick: the AI cars' not-moving rule and the classification
 /// of every newly disqualified car.
-pub(crate) fn tick(mut driving: ResMut<crate::Driving>, mut event: ResMut<DemolitionEvent>) {
+pub(crate) fn tick(
+    mut driving: ResMut<crate::Driving>,
+    mut event: ResMut<DemolitionEvent>,
+    trial: Option<Res<crate::time_trial::Trial>>,
+) {
     let driving = &mut *driving;
     let event = &mut *event;
     if event.segment != driving.segment {
         // Restart Race: fresh records (0x64E030).
         event.segment = driving.segment;
+        event.last_tick = 0;
         event.not_moving.iter_mut().for_each(|n| *n = NotMoving::default());
     }
     let ticks = driving.runtime.ticks;
@@ -44,11 +49,8 @@ pub(crate) fn tick(mut driving: ResMut<crate::Driving>, mut event: ResMut<Demoli
         return;
     };
     use grid_tools::race::{Out, Status};
-    if player_out && o.standings.status(0) == Status::Racing {
-        o.standings.retire(0, Out::Disqualified);
-        log_line!("drive_demolition version=1 segment={segment} tick={ticks} car=0 event=disqualified reason=flipped");
-    }
-    if advanced == 0 {
+    let disqualified = player_out && o.standings.status(0) == Status::Racing;
+    if advanced == 0 && !disqualified {
         return;
     }
     for i in 1..o.multi.cars.len().min(event.not_moving.len()) {
@@ -71,5 +73,11 @@ pub(crate) fn tick(mut driving: ResMut<crate::Driving>, mut event: ResMut<Demoli
                 "drive_demolition version=1 segment={segment} tick={ticks} car={i} event=disqualified reason=not-moving"
             );
         }
+    }
+    // Apply this tick's AI disqualifications before estimating the remaining
+    // field. Another fixed tick can run before Results gets its first frame.
+    if disqualified {
+        log_line!("drive_demolition version=1 segment={segment} tick={ticks} car=0 event=disqualified reason=flipped");
+        crate::post_race::finalize_standings(driving, trial.as_deref(), Some(Out::Disqualified));
     }
 }

@@ -13,6 +13,9 @@ pub(crate) struct Trial {
     base: Option<u64>,
     /// Race against opponents: no personal-best presentation.
     pub race: bool,
+    /// There is no field to finalize in a solo race. Hold the attempt
+    /// without inventing a finish or changing its accepted laps.
+    pub solo_retired: bool,
 }
 impl Trial {
     pub fn new(laps: u32, mode: Mode, persist: bool) -> Result<Self, Box<dyn std::error::Error>> {
@@ -45,19 +48,21 @@ impl Trial {
             key: Key { laps, mode },
             base: None,
             race: false,
+            solo_retired: false,
         })
     }
     /// The clock for a Flashback checkpoint (docs/FLASHBACK.md); the
     /// records file is not part of it.
-    pub fn checkpoint(&self) -> (State, Option<u64>) {
-        (self.state.clone(), self.base)
+    pub fn checkpoint(&self) -> (State, Option<u64>, bool) {
+        (self.state.clone(), self.base, self.solo_retired)
     }
-    pub fn restore(&mut self, (state, base): &(State, Option<u64>)) {
+    pub fn restore(&mut self, (state, base, retired): &(State, Option<u64>, bool)) {
         self.state = state.clone();
         self.base = *base;
+        self.solo_retired = *retired;
     }
     pub fn driving(&self) -> bool {
-        matches!(self.state.phase(), Phase::Running)
+        !self.solo_retired && matches!(self.state.phase(), Phase::Running)
     }
     pub fn finished(&self) -> bool {
         matches!(self.state.phase(), Phase::Finished(_))
@@ -84,6 +89,7 @@ impl Trial {
     pub fn reset(&mut self) {
         self.state.reset();
         self.base = None;
+        self.solo_retired = false;
         log_line!(
             "drive_trial_event version=1 type=reset laps={}",
             self.key.laps

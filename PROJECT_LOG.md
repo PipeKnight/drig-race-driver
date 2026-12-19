@@ -204,6 +204,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1613](log/F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
 | [F1612](log/F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
 | [F1611](log/F1611.md) | 2026-12-19 | Reduce the GPU cost of sampled transparent replay |
 | [F1610](log/F1610.md) | 2026-12-19 | Keep separate leg results and close paired events once |
@@ -263,7 +264,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1556](log/F1556.md) | 2026-12-17 | Merge PRs 113, 117 and 116 (macOS smoothing, LOD flash and camera cuts, updater tests) |
 | [F1555](log/F1555.md) | 2026-12-16 | Use the installed shell in macOS updater tests (row 439) |
 | [F1554](log/F1554.md) | 2026-12-16 | Mac opponent twitch and presentation timing (row 290) |
-| [F1553](log/F1553.md) | 2026-12-17 | Row 442: precomputed prop shape reach measured, rejected |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

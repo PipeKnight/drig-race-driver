@@ -126,7 +126,11 @@ const DEFS: [Def; 3] = [
         header: "gadget/list_titles=titles",
         // [I] The list's frame holds twelve.
         visible: 12,
-        content: &[("null=race_results", Variant::Race), ("null=drift_results", Variant::Drift)],
+        content: &[
+            ("null=race_results", Variant::Race),
+            ("null=drift_results", Variant::Drift),
+            ("null=le_mans_leaderboard", Variant::LeMans),
+        ],
         // The shared Results states bind title_1 and table_title.
         title: &["title_1"],
         body: &["table_title"],
@@ -240,6 +244,7 @@ enum Variant {
     Any,
     Race,
     Drift,
+    LeMans,
     Never,
 }
 
@@ -251,7 +256,7 @@ struct Gate {
     header: bool,
     player_only: bool,
     scrollbar: bool,
-    flag: bool,
+    badge: bool,
     /// Which background component the row count selects (true = scroll).
     chrome_scroll: Option<bool>,
     /// A stats page glyph: drawn only on its page (`true`: the big one).
@@ -282,7 +287,7 @@ fn gate(names: &[&str], def: &Def) -> Gate {
         // The row cursor pill; the drift statistics' pills are always lit.
         player_only: row && any("null=track_info_pill"),
         scrollbar: any("null=scrollbar"),
-        flag: def.screen == DEFS[0].screen && row && image_flag,
+        badge: def.screen == DEFS[0].screen && row && (image_flag || any("library/le_mans_class=class")),
         chrome_scroll: if def.screen == DEFS[0].screen {
             if any(CHROME_SCROLL) {
                 Some(true)
@@ -343,7 +348,7 @@ fn view_column(c: Column, fourth: Fourth) -> Option<usize> {
         Column::Driver => Some(1),
         Column::Time => Some(2),
         Column::Car => Some(3),
-        Column::Team => (fourth != Fourth::Points).then_some(4),
+        Column::Team => (!matches!(fourth, Fourth::Points | Fourth::Class)).then_some(4),
         Column::Points => match fourth {
             Fourth::Points => Some(4),
             Fourth::TougeLeg => Some(5),
@@ -418,7 +423,12 @@ fn field(names: &[&str], g: &Gate, def: &Def) -> Option<Field> {
             _ => None,
         };
     }
-    let c = column(text)?;
+    // The Le Mans time column uses different names at the same position
+    // in the heading (difference) and the repeated row (points).
+    let c = match (g.variant, g.header, column(text)?) {
+        (Variant::LeMans, true, Column::Difference) | (Variant::LeMans, false, Column::Points) => Column::Time,
+        (_, _, column) => column,
+    };
     if g.row {
         Some(Field::Cell(c))
     } else if g.header {
@@ -446,12 +456,12 @@ fn text_of(field: Field, slot: Option<usize>, board: &Board) -> String {
     match field {
         Field::Title => v.title.clone(),
         Field::Body => v.body.clone(),
-        Field::Header(Column::Team) if board.fourth == Fourth::Points && !v.identities.is_empty() => {
+        Field::Header(Column::Team) if matches!(board.fourth, Fourth::Points | Fourth::Class) => {
             v.team_header.clone()
         }
         Field::Header(c) => cell(0, c),
         Field::Cell(Column::Team)
-            if matches!(board.fourth, Fourth::Team | Fourth::Points | Fourth::TougeLeg) && !v.identities.is_empty() =>
+            if board.fourth != Fourth::Round && !v.identities.is_empty() =>
         {
             row_identity(slot, board).and_then(|identity| identity.team.clone()).unwrap_or_default()
         }
@@ -491,8 +501,9 @@ fn on_player_row(slot: Option<usize>, board: &Board) -> bool {
 fn visible(gate: &Gate, slot: Option<usize>, board: &Board) -> bool {
     let variant = match gate.variant {
         Variant::Any => true,
-        Variant::Race => !board.drift,
+        Variant::Race => !board.drift && board.fourth != Fourth::Class,
         Variant::Drift => board.drift,
+        Variant::LeMans => board.fourth == Fourth::Class,
         Variant::Never => false,
     };
     let rows = board.view.table.len().saturating_sub(1);
@@ -1528,7 +1539,7 @@ fn screen_zone(xml: &str, cues: &[fe3d::ZoneCue]) -> ScreenZone {
 
 const CONTINUE_ICONS: [&str; 2] = ["controller_icons_pc_enter", "controller_icons_xbox_a"];
 
-fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
+fn prepare(root: &Path, badges: &[String]) -> Result<Prepared, String> {
     let read = |p: &str| grid_formats::game_fs::read(root.join(p)).map_err(|e| format!("{p}: {e}"));
     let bytes: Vec<Vec<u8>> = PACKAGES.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
     let trees: Vec<pssg::Tree> =
@@ -1540,7 +1551,7 @@ fn prepare(root: &Path, flags: &[String]) -> Result<Prepared, String> {
     let bundle_bytes = read(BUNDLE)?;
     let bundle = pssg::read_tree(&bundle_bytes).map_err(|e| format!("{BUNDLE}: {e}"))?;
     let mut images = layout_textures(&layouts, &bundle)?;
-    let ids = flags.iter().map(String::as_str).chain(CONTINUE_ICONS)
+    let ids = badges.iter().map(String::as_str).chain(CONTINUE_ICONS)
         .map(str::as_bytes).collect::<Vec<_>>();
     if let Ok(textures) = texture::read_named(&bundle, &ids) {
         for texture in textures {
@@ -1862,15 +1873,15 @@ pub fn install(app: &mut App, root: &Path) {
     let slot = Arc::new(Mutex::new(None));
     let fill = slot.clone();
     let root = root.to_path_buf();
-    let flags = app.world().get_resource::<crate::post_race::DriverRoster>()
+    let badges = app.world().get_resource::<crate::post_race::DriverRoster>()
         .map_or_else(Vec::new, |roster| {
-            let mut ids = roster.flag_textures().map(str::to_owned).collect::<Vec<_>>();
+            let mut ids = roster.badge_textures().map(str::to_owned).collect::<Vec<_>>();
             ids.sort_unstable();
             ids.dedup();
             ids
         });
     std::thread::spawn(move || {
-        let result = prepare(&root, &flags);
+        let result = prepare(&root, &badges);
         if let Ok(mut s) = fill.lock() {
             *s = Some(result);
         }
@@ -1986,8 +1997,8 @@ impl LiveScreen {
 
 #[derive(Resource)]
 struct Live {
-    flags: HashMap<String, Handle<Image>>,
-    flag_materials: HashMap<(AssetId<Fe3dMaterial>, AssetId<Image>), Handle<Fe3dMaterial>>,
+    badges: HashMap<String, Handle<Image>>,
+    badge_materials: HashMap<(AssetId<Fe3dMaterial>, AssetId<Image>), Handle<Fe3dMaterial>>,
     /// Per screen, in the order of [`SCREENS`].
     screens: Vec<LiveScreen>,
     fonts: HashMap<String, osd_scene::Font>,
@@ -2254,8 +2265,10 @@ fn spawn(
         });
     }
     commands.insert_resource(Live {
-        flags: named.into_iter().filter(|(name, _)| name.starts_with("image_flag_")).collect(),
-        flag_materials: HashMap::new(),
+        badges: named.into_iter().filter(|(name, _)| {
+            name.starts_with("image_flag_") || name.starts_with("le_mans_class_le_mans_")
+        }).collect(),
+        badge_materials: HashMap::new(),
         screens,
         fonts: p.fonts,
         lights,
@@ -2366,6 +2379,7 @@ fn update(
         live.camera_world = current.camera.to_matrix();
         let mut drawn = 0;
         let mut flags_drawn = 0;
+        let mut classes_drawn = 0;
         let mut teams_drawn = 0;
         let mut points_drawn = 0;
         for (mut a, mut visibility, mut mesh, mut material, mut transform) in &mut art {
@@ -2386,22 +2400,25 @@ fn update(
                 transform.set_if_neq(Transform::from_matrix(world));
             }
             let mut on = rest.is_some() && visible(&item.gate, if item.strip.is_some() { None } else { a.slot }, board);
-            let flag = (item.gate.flag && on && board.fourth != Fourth::Class).then(|| {
-                let name = row_identity(a.slot, board)?.flag.as_deref()?;
-                let image = live.flags.get(name)?;
+            let class = item.gate.variant == Variant::LeMans;
+            let badge = (item.gate.badge && on).then(|| {
+                let identity = row_identity(a.slot, board)?;
+                let name = if class { identity.class.as_deref()? } else { identity.flag.as_deref()? };
+                let image = live.badges.get(name)?;
                 let key = (state.id(), image.id());
-                if let Some(flag) = live.flag_materials.get(&key) {
-                    return Some(flag.clone());
+                if let Some(handle) = live.badge_materials.get(&key) {
+                    return Some(handle.clone());
                 }
                 let mut m = materials.get(state)?.clone();
                 m.diffuse = image.clone();
                 let handle = materials.add(m);
-                live.flag_materials.insert(key, handle.clone());
+                live.badge_materials.insert(key, handle.clone());
                 Some(handle)
             }).flatten();
-            on &= !item.gate.flag || flag.is_some();
-            flags_drawn += usize::from(on && flag.is_some());
-            let state = flag.as_ref().unwrap_or(state);
+            on &= !item.gate.badge || badge.is_some();
+            flags_drawn += usize::from(!class && badge.is_some());
+            classes_drawn += usize::from(class && badge.is_some());
+            let state = badge.as_ref().unwrap_or(state);
             if material.0 != *state {
                 material.0 = state.clone();
             }
@@ -2423,7 +2440,7 @@ fn update(
             drawn += usize::from(on);
         }
         println!(
-            "results_art board rows={} drift={} drawn={drawn} screen={:?} motions={} flags={flags_drawn} teams={teams_drawn} points={points_drawn}",
+            "results_art board rows={} drift={} drawn={drawn} screen={:?} motions={} flags={flags_drawn} teams={teams_drawn} points={points_drawn} classes={classes_drawn}",
             board.view.table.len().saturating_sub(1),
             board.drift,
             board.screen,
@@ -2458,7 +2475,7 @@ fn update(
     }
     live.pulse.advance(dt, live.lights.g_rate);
     let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing));
-    for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.flag_materials.values()) {
+    for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.badge_materials.values()) {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants
         {
@@ -2737,6 +2754,7 @@ mod tests {
         b.view.identities[8] = crate::post_race::ResultIdentity {
             team: Some("Team 8".into()),
             flag: Some("image_flag_f_usa".into()),
+            class: None,
         };
         assert_eq!(text_of(Field::Cell(Column::Driver), Some(0), &b), "r8c1");
         assert_eq!(text_of(Field::Cell(Column::Team), Some(0), &b), "Team 8");
@@ -2747,8 +2765,27 @@ mod tests {
     }
 
     #[test]
+    fn class_results_keep_team_and_time_aligned_with_the_scrolled_driver() {
+        let mut b = board(16, 15, false);
+        b.fourth = Fourth::Class;
+        b.view.team_header = "Team".into();
+        b.view.identities.resize_with(16, Default::default);
+        b.view.identities[4].team = Some("Team 4".into());
+        let row = gate(&["null=le_mans_leaderboard", "library_simple=content", ROW], R);
+        let header = gate(&["null=le_mans_leaderboard", "library_simple=content", HEADER], R);
+        assert!(visible(&row, Some(0), &b));
+        assert!(!visible(&gate(&["null=race_results", "library_simple=content", ROW], R), Some(0), &b));
+        assert_eq!(text_of(field(&["text=difference"], &header, R).unwrap(), None, &b), "h2");
+        assert_eq!(text_of(field(&["text=points"], &row, R).unwrap(), Some(0), &b), "r4c2");
+        assert_eq!(text_of(Field::Header(Column::Class), None, &b), "h4");
+        assert_eq!(text_of(Field::Header(Column::Team), None, &b), "Team");
+        assert_eq!(text_of(Field::Cell(Column::Team), Some(0), &b), "Team 4");
+        assert_eq!(text_of(Field::Cell(Column::Driver), Some(0), &b), "r4c1");
+    }
+
+    #[test]
     fn visibility_by_variant_row_and_player() {
-        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, flag: false, chrome_scroll: None, page: None };
+        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, badge: false, chrome_scroll: None, page: None };
         let b = board(5, 2, false);
         assert!(visible(&race, Some(4), &b));
         assert!(!visible(&race, Some(5), &b), "past the last car");
@@ -2828,7 +2865,7 @@ mod tests {
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
         assert_eq!(text_of(Field::Cell(Column::DriftType), Some(2), &b), "r2c0");
-        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, flag: false, chrome_scroll: None, page: None };
+        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, badge: false, chrome_scroll: None, page: None };
         assert!(visible(&row, Some(2), &b) && !visible(&row, Some(3), &b));
         let cursor = Gate { player_only: true, ..row };
         assert!(!visible(&cursor, Some(0), &b), "no player row on the scoreboard");
@@ -2997,9 +3034,18 @@ mod tests {
     fn results_screen_lays_out() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let flags = ["image_flag_f_usa".into(), "image_flag_f_southafrica".into()];
-        let p = prepare(&root, &flags).unwrap();
+        let roster = crate::post_race::DriverRoster::load(
+            &root, &crate::settings::Settings::new(), &crate::pause_menu::Labels::default(),
+            crate::post_race::ResultEntrants { drivers: &[], liveries: &[], race_day_player_team: false },
+        );
+        let badges = flags.iter().cloned().chain(roster.badge_textures().map(str::to_owned)).collect::<Vec<_>>();
+        let p = prepare(&root, &badges).unwrap();
         let l = &p.layouts[0];
-        assert!(l.items.iter().any(|item| item.gate.flag));
+        assert!(l.items.iter().any(|item| item.gate.badge && item.gate.variant == Variant::Race));
+        assert!(l.items.iter().any(|item| item.gate.badge && item.gate.variant == Variant::LeMans));
+        for class in ["lmp1", "lmp2", "gt1", "gt2"] {
+            assert!(p.images.contains_key(&format!("le_mans_class_le_mans_{class}")));
+        }
         assert!(flags.iter().all(|flag| p.images.get(flag).is_some_and(|image| {
             image.texture_descriptor.size.width == 64 && image.texture_descriptor.size.height == 32
         })));

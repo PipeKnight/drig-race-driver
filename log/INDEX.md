@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1613](F1613.md) | 2026-12-19 | Freeze race classification at disqualification and solo retirement |
 | [F1612](F1612.md) | 2026-12-19 | Drive local wind from passing cars and check a live wake in San Francisco |
 | [F1611](F1611.md) | 2026-12-19 | Reduce the GPU cost of sampled transparent replay |
 | [F1610](F1610.md) | 2026-12-19 | Keep separate leg results and close paired events once |

@@ -170,6 +170,13 @@ OSD's remaining-time element (+0x570, update 0x6B4110) in the lap-time
 stacker, titled `osd_time` above the best-lap row, in hours:minutes rounded
 up (0x69DF40) (RACE_HUD.md §6.4, F814).
 
+In the app, both the timed event and the lap-based Series bind the class
+table to the ranked field. The `le_mans_leaderboard` row uses a class image
+where an ordinary row has a flag. The last column's header is named
+`difference` and the row cell `points`; both carry time on this board.
+Team remains separate. Scrolling uses one offset for the driver, team,
+car, badge and time. Only the timed event scales the race clock.
+
 ### 2.5 24-hour field [V]
 
 0x663860 takes the `lemans_24` value to match: free race `Le_Mans` passes 1

@@ -84,7 +84,7 @@ struct Checkpoint {
     failure: Option<String>,
     notices: Vec<String>,
     opponents: Option<Field>,
-    trial: Option<(grid_tools::time_trial::State, Option<u64>)>,
+    trial: Option<(grid_tools::time_trial::State, Option<u64>, bool)>,
     damage: Option<crate::damage_parts::Saved>,
     drift: Option<(Vec<grid_tools::drift::Entry>, u64, u64)>,
     /// Per car (the player's runtime, then the shared world's cars): the
