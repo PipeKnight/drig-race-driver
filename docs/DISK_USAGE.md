@@ -209,7 +209,7 @@ C: had **125.3 GiB** free afterward. Three test builds ran in live worktrees dur
 **Prevention.**
 
 - On session archival, run `prune_build_dirs.ps1 -ForWorktree <worktree> -Apply` before `git worktree remove`.
-- During periodic quota checks, the coordinator runs `prune_build_dirs.ps1 -Apply`.
+- Periodically, the coordinator runs `prune_build_dirs.ps1 -Apply`.
 - `AGENTS.md` records the rule.
 
 ### Size cap: `tools/cap_build_dirs.ps1` (owner, 7 December 2026)

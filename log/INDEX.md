@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1600](F1600.md) | 2026-12-19 | Remove pause and quota notes from the owner queue; platform orders stay out of the repository |
 | [F1599](F1599.md) | 2026-12-19 | Withdraw owner queue Q60: the weekly-limit pause covers Claude sessions only |
 | [F1598](F1598.md) | 2026-12-19 | Stream local crowd reactions to vehicle impacts |
 | [F1597](F1597.md) | 2026-12-18 | Input-to-display latency trace and matrix |
